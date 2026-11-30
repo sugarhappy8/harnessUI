@@ -1846,7 +1846,8 @@ mod tests {
     }
 
     /// [voice 0.3.0] What the Voice tables refuse: a source, kind or state that is not one
-    /// of theirs, text that is not JSON in a JSON column, a second voice with the same
+    /// of theirs, text that is not JSON in a JSON column, a yes-or-no that is neither, a
+    /// size, length or count below zero, an id used twice, a second voice with the same
     /// lower-cased name, a voice without its consent, and a clip made with a model that is
     /// not installed. A clip's text has no limit.
     #[test]
@@ -1869,11 +1870,14 @@ mod tests {
                 .is_err(),
             "the languages are JSON"
         );
-        assert!(
-            conn.execute("UPDATE voice_models SET clones = 2", [])
-                .is_err(),
-            "clones is yes or no"
-        );
+        for yes_or_no in ["clones", "tried", "backbone_local", "mmproj_local"] {
+            let set = format!("UPDATE voice_models SET {yes_or_no} = 2");
+            assert!(conn.execute(&set, []).is_err(), "{yes_or_no} is yes or no");
+        }
+        for size in ["size_bytes", "backbone_size", "mmproj_size"] {
+            let set = format!("UPDATE voice_models SET {size} = -1");
+            assert!(conn.execute(&set, []).is_err(), "{size} is a size");
+        }
         assert!(
             raw_voice_model(&conn, "v", "catalog", None, None).is_err(),
             "an id is one model"
@@ -1913,6 +1917,22 @@ mod tests {
             conn.execute("UPDATE voice_clips SET voice_ids_json = 'a'", [])
                 .is_err(),
             "the voice ids are JSON"
+        );
+        for amount in ["rate", "seconds", "pieces_done", "pieces_total"] {
+            let set = format!("UPDATE voice_clips SET {amount} = -1");
+            assert!(conn.execute(&set, []).is_err(), "{amount} is zero or more");
+        }
+        assert!(
+            conn.execute("UPDATE voices SET seconds = -1", []).is_err(),
+            "a voice's length is zero or more"
+        );
+        assert!(
+            raw_voice_clip(&conn, "done", None, "done", "Hi.", None, "[]").is_err(),
+            "an id is one clip"
+        );
+        assert!(
+            raw_voice(&conn, "a", "ada", "reference", "[]").is_err(),
+            "an id is one voice"
         );
         assert!(
             raw_voice_clip(&conn, "x", Some("not installed"), "done", "Hi.", None, "[]").is_err(),
