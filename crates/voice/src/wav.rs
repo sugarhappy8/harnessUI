@@ -24,6 +24,15 @@ pub const PARAGRAPH_GAP: f32 = 0.6;
 /// The format tag of PCM: whole-number samples, not compressed.
 const PCM: u16 = 1;
 
+/// The format tag of the extensible form of WAV, which is not read.
+const EXTENSIBLE: u16 = 0xFFFE;
+
+/// The longest silence [`silence`] gives, in seconds.
+const MAX_SILENCE_SECONDS: f64 = 60.0;
+
+/// The highest rate [`silence`] counts at: no sound card plays faster than 192 kHz.
+const MAX_SILENCE_RATE: u32 = 192_000;
+
 /// The size a writer gives when it does not know the length: the chunk runs to the end.
 const UNKNOWN_SIZE: u32 = 0xFFFF_FFFF;
 
@@ -143,13 +152,17 @@ pub fn label(bytes: &[u8]) -> Option<(String, String)> {
 
 /// `seconds` of silence at `rate` samples a second. A time of zero or less, or one that is
 /// not a number, gives none.
+///
+/// There is a cap, so that a wrong number (a rate read from a broken file, say) cannot ask
+/// for a huge block of memory: at most 60 seconds, counted at no more than 192,000 samples a
+/// second. That is 11,520,000 samples, or 23 MB.
 pub fn silence(rate: u32, seconds: f32) -> Vec<i16> {
-    let samples = (f64::from(rate) * f64::from(seconds)).round();
-    if samples.is_finite() && samples >= 1.0 {
-        vec![0; samples as usize]
-    } else {
-        Vec::new()
+    if !seconds.is_finite() || seconds <= 0.0 {
+        return Vec::new();
     }
+    let rate = f64::from(rate.min(MAX_SILENCE_RATE));
+    let seconds = f64::from(seconds).min(MAX_SILENCE_SECONDS);
+    vec![0; (rate * seconds).round() as usize]
 }
 
 /// The pieces one after another as one sound. Between two pieces there is silence:
@@ -196,8 +209,10 @@ impl Format {
         let head = data.first_chunk::<16>().ok_or(WavError::NotWav)?;
         let number = |at: usize| u16::from_le_bytes([head[at], head[at + 1]]);
         let rate = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
-        if number(0) != PCM {
-            return Err(WavError::Unsupported("it is not PCM sound"));
+        match number(0) {
+            PCM => {}
+            EXTENSIBLE => return Err(WavError::Unsupported("extensible WAV is not supported")),
+            _ => return Err(WavError::Unsupported("it is not PCM sound")),
         }
         if number(14) != 16 {
             return Err(WavError::Unsupported("it is not 16-bit"));
@@ -262,8 +277,9 @@ fn first_chunk(bytes: &[u8]) -> Result<Option<Chunk<'_>>, WavError> {
     }
     let size = size as usize;
     let data = body.get(..size).ok_or(WavError::Truncated)?;
-    // The last chunk's padding byte may be missing.
-    let after = body.get(size + size % 2..).unwrap_or_default();
+    // An odd size has a padding byte after it, which the last chunk may lack.
+    let padded = size.checked_add(size % 2).ok_or(WavError::Truncated)?;
+    let after = body.get(padded..).unwrap_or_default();
     Ok(Some(Chunk { id, data, after }))
 }
 
@@ -604,6 +620,22 @@ mod tests {
                 "{name}: {result:?}"
             );
         }
+        // The extensible form says so by name.
+        assert_eq!(
+            parse(&wave(&[format(0xfffe, 2, 48_000, 16), data(&[1, 2])])),
+            Err(WavError::Unsupported("extensible WAV is not supported"))
+        );
+    }
+
+    #[test]
+    fn a_chunk_that_says_it_is_larger_than_the_file_is_truncated() {
+        // Sizes near the top of 32 bits, odd and even, in a chunk before `fmt `.
+        for size in [u32::MAX, u32::MAX - 1, 0x8000_0001, 0x7fff_ffff] {
+            let mut file = wave(&[chunk(b"LIST", b"INFO"), mono(), data(&[1, 2])]);
+            file[16..20].copy_from_slice(&size.to_le_bytes());
+            assert_eq!(parse(&file), Err(WavError::Truncated), "{size:#x}");
+            assert_eq!(label(&file), None, "{size:#x}");
+        }
     }
 
     #[test]
@@ -702,6 +734,22 @@ mod tests {
             assert_eq!(silence(24_000, seconds), [0i16; 0], "{seconds}");
         }
         assert_eq!(silence(0, 1.0), [0i16; 0]);
+    }
+
+    #[test]
+    fn silence_is_never_longer_than_a_minute() {
+        assert_eq!(silence(24_000, 60.0).len(), 1_440_000);
+        assert_eq!(silence(24_000, 61.0).len(), 1_440_000);
+        assert_eq!(silence(48_000, 3_600.0).len(), 2_880_000);
+        // Nor is it counted at more than 192,000 samples a second, whatever rate a broken
+        // file gave: a quarter of a second is then 48,000 samples and a minute 11,520,000.
+        assert_eq!(silence(192_000, 0.25).len(), 48_000);
+        assert_eq!(silence(u32::MAX, 0.25).len(), 48_000);
+        assert_eq!(silence(u32::MAX, f32::MAX).len(), 11_520_000);
+        // So joining pieces whose rate is absurd stays small.
+        let piece = pcm(u32::MAX, &[1]);
+        let joined = join(&[(piece.clone(), false), (piece, false)]).unwrap();
+        assert_eq!(joined.samples.len(), 1 + 48_000 + 1);
     }
 
     #[test]
