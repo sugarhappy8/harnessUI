@@ -1477,6 +1477,8 @@ describe("Voice's words (0.3.0)", () => {
     expect(c.noModel).toBe("Pick a voice model first.");
     // Design 6.4, word for word.
     expect(c.notCloning).toBe("This model can't use your voices. Pick a model that clones.");
+    // A model that clones and has no voice of its own, with none of the person's chosen.
+    expect(c.pickVoice).toBe("Pick a voice first.");
     expect(c.namesHint("Mira", "Tom")).toBe(
       'Start a line with a voice\'s name, like "Mira:" or "Tom:", and that voice speaks the line.',
     );
@@ -1485,7 +1487,7 @@ describe("Voice's words (0.3.0)", () => {
     );
     expect(c.privacy).toBe("On this computer: your text and voices stay here");
     const all = [
-      c.region, c.toolbar, c.create, c.count(2), c.noText, c.noModel, c.notCloning,
+      c.region, c.toolbar, c.create, c.count(2), c.noText, c.noModel, c.notCloning, c.pickVoice,
       c.namesHint("Mira", "Tom"), c.namesPlain("Mira"), c.privacy,
     ];
     for (const text of all) plain(text);
@@ -1499,7 +1501,15 @@ describe("Voice's words (0.3.0)", () => {
     // Design 6.4, word for word.
     expect(p.cantUseYours).toBe("This model can't use your voices. Pick a model that clones.");
     expect(p.getting).toBe("Getting this model's voices…");
-    expect(p.modelsOwn).toBe("The model's own voice");
+    // The chip with nothing chosen that the model can use; a model's one voice named "default";
+    // and a model with one voice and nothing to pick.
+    expect(p.pick).toBe("Pick a voice");
+    expect(p.defaultVoice).toBe("Default voice");
+    expect(p.oneVoice).toBe("One voice");
+    // A model that clones and has no voice of its own, while the person has none either: with
+    // the way to make one in the list, and without it (nothing points at a button that is not there).
+    expect(p.noVoices).toBe("This model has no voices of its own. Make a voice from your audio to use it.");
+    expect(p.noVoicesYet).toBe("This model has no voices of its own. It needs a voice made from your audio.");
     expect(p.make).toBe("Make a voice from your audio");
     expect(p.tryAgain).toBe("Try again");
     const m = VOICE.models;
@@ -1520,7 +1530,8 @@ describe("Voice's words (0.3.0)", () => {
     );
     expect(m.getMore).toBe("Get more models");
     const all = [
-      p.chip("Mira"), p.yours, p.cantUseYours, p.getting, p.modelsOwn, p.make, p.tryAgain,
+      p.chip("Mira"), p.yours, p.cantUseYours, p.getting, p.pick, p.defaultVoice, p.oneVoice, p.noVoices, p.noVoicesYet,
+      p.make, p.tryAgain,
       m.chip("Kokoro 82M"), m.choose, m.sheet, m.here, m.tag, m.clones, m.builtIn, m.oneVoice, m.voices(54), m.languages(10),
       m.delete("Kokoro 82M"), m.confirmDelete("Kokoro 82M"), m.getMore,
     ];
@@ -1533,6 +1544,8 @@ describe("Voice's words (0.3.0)", () => {
     // Design 6.5: "Speaking 3 of 12…".
     expect(c.speaking(3, 12)).toBe("Speaking 3 of 12…");
     expect(c.starting).toBe("Getting the voice ready…");
+    // How long it has been spoken for, as Studio says it of a run.
+    expect(c.soFar("0:42")).toBe("0:42 so far");
     expect(c.progress).toBe("Progress");
     expect(c.cancel).toBe("Cancel");
     expect(c.stopped(1, 2)).toBe("Stopped at 1 of 2");
@@ -1550,7 +1563,7 @@ describe("Voice's words (0.3.0)", () => {
     expect(c.fileType).toBe("WAV audio");
     expect(c.fileName).toBe("Voice clip");
     expect(c.modelGone).toBe("The model it was made with is no longer on this computer, so the model chosen was left as it is.");
-    expect(c.voiceGone).toBe("The voice it was made with was not found, so the model's own voice is chosen.");
+    expect(c.voiceGone).toBe("The voice it was made with was not found. Pick another voice.");
     expect(c.joiner).toBe(" · ");
     const p = VOICE.player;
     expect(p.name).toBe("Player");
@@ -1565,7 +1578,7 @@ describe("Voice's words (0.3.0)", () => {
     expect(p.cantPlay).toBe("This clip could not be played.");
     expect(p.tryAgain).toBe("Try again");
     const all = [
-      c.speaking(3, 12), c.starting, c.progress, c.cancel, c.stopped(1, 2), c.stoppedEarly, c.saveAs, c.copyText,
+      c.speaking(3, 12), c.starting, c.soFar("0:42"), c.progress, c.cancel, c.stopped(1, 2), c.stoppedEarly, c.saveAs, c.copyText,
       c.copied, c.noCopy, c.makeAgain, c.delete, c.confirmDelete, c.details, c.fileType, c.fileName, c.modelGone,
       c.voiceGone, p.name, p.play, p.pause, p.loading, p.position, p.at("0:03", "0:42"), p.shown("0:03", "0:42"),
       p.speed("1×"), p.times(1.5), p.cantPlay, p.tryAgain,

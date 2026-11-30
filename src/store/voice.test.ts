@@ -15,12 +15,20 @@ vi.mock("../lib/ipc", () => ipc);
 vi.mock("../components/voice/api");
 
 const api = await import("../components/voice/api");
-const { CLIPS, clip, download, ENGINE, KOKORO, models, PREFS, QWEN, VOICES } = await import(
+const { CHATTERBOX, CLIPS, clip, download, ENGINE, KOKORO, models, PREFS, QWEN, QWEN_READY, SOPRANO, VOICES } = await import(
   "../components/voice/testing/fixtures"
 );
-const { followVoice, isFirstRun, playbackEnded, playbackStarted, processorNote, stopAllPlayback, useVoice } = await import(
-  "./voice"
-);
+const {
+  followVoice,
+  isFirstRun,
+  playbackEnded,
+  playbackStarted,
+  processorNote,
+  stopAllPlayback,
+  useVoice,
+  voiceProblem,
+  voiceToUse,
+} = await import("./voice");
 const { useDownloads } = await import("./downloads");
 
 const INITIAL = useVoice.getState();
@@ -44,6 +52,11 @@ function saved(patch: { models?: VoiceModels; clips?: VoiceClip[]; next?: string
   vi.mocked(api.voiceEngineStatus).mockResolvedValue(patch.engine ?? ENGINE);
   vi.mocked(api.voiceClips).mockResolvedValue({ clips: patch.clips ?? [], next: patch.next ?? null });
   vi.mocked(api.voiceSetPrefs).mockImplementation(async (change) => ({ ...PREFS, ...change }));
+  // A model loaded once for its voices: one never loaded turns out to have none of its own.
+  vi.mocked(api.voiceModelPrepare).mockImplementation(async (id) => {
+    const model = (patch.models ?? models()).installed.find((m) => m.id === id)!;
+    return { ...model, voices: model.voices ?? [] };
+  });
 }
 
 /** The handlers the store gave the three Voice events and `download-progress`, once it follows. */
@@ -223,6 +236,33 @@ describe("the model Voice speaks with", () => {
     expect(useVoice.getState().prefs?.defaultModelId).toBe(QWEN.id);
   });
 
+  it("picking a model whose voices are not known yet loads it once, so they are; one chosen for the person is not loaded", async () => {
+    saved({ models: models([QWEN, KOKORO]) });
+    await useVoice.getState().load();
+    // Chosen for the person as Voice opened: nothing is loaded for that.
+    expect(useVoice.getState().modelId).toBe(QWEN.id);
+    expect(api.voiceModelPrepare).not.toHaveBeenCalled();
+    useVoice.getState().pickModel(KOKORO.id);
+    expect(api.voiceModelPrepare).not.toHaveBeenCalled();
+    useVoice.getState().pickModel(QWEN.id);
+    expect(api.voiceModelPrepare).toHaveBeenCalledExactlyOnceWith(QWEN.id);
+    await flush();
+    expect(useVoice.getState().models?.installed[0]?.voices).toEqual([]);
+    // Known now: picked again, it is not loaded for it.
+    useVoice.getState().pickModel(QWEN.id);
+    expect(api.voiceModelPrepare).toHaveBeenCalledTimes(1);
+  });
+
+  it("a model picked that cannot be loaded for its voices is said on the banner, and stays picked", async () => {
+    saved({ models: models([KOKORO, QWEN]) });
+    await useVoice.getState().load();
+    vi.mocked(api.voiceModelPrepare).mockRejectedValue(REFUSED);
+    useVoice.getState().pickModel(QWEN.id);
+    await flush();
+    expect(useVoice.getState().error).toEqual(REFUSED);
+    expect(useVoice.getState().modelId).toBe(QWEN.id);
+  });
+
   it("a built-in voice the newly picked model does not have gives way to the model's own voice; one it has stays", async () => {
     saved({ models: models([KOKORO, { ...QWEN, voices: ["Vivian"], defaultVoice: "Vivian" }]) });
     await useVoice.getState().load();
@@ -249,6 +289,43 @@ describe("the model Voice speaks with", () => {
     vi.mocked(api.voiceModels).mockResolvedValue(models());
     await useVoice.getState().deleteModel(QWEN.id);
     expect(useVoice.getState().modelId).toBeNull();
+  });
+});
+
+describe("the voice a model can speak with", () => {
+  const mira = { kind: "own", voiceId: "voice-mira" } as const;
+  const usual = { kind: "default" } as const;
+
+  it("a model with one voice and no cloning speaks with that voice, whatever was chosen before", () => {
+    expect(voiceToUse(mira, VOICES, SOPRANO)).toEqual(usual);
+    expect(voiceToUse({ kind: "builtIn", name: "af_bella" }, VOICES, SOPRANO)).toEqual(usual);
+    expect(voiceProblem(mira, VOICES, SOPRANO)).toBeNull();
+  });
+
+  it("any other model speaks with the voice chosen; a voice of the person's that is gone is no voice chosen", () => {
+    expect(voiceToUse(mira, VOICES, QWEN_READY)).toEqual(mira);
+    expect(voiceToUse(mira, VOICES, KOKORO)).toEqual(mira);
+    expect(voiceToUse({ kind: "builtIn", name: "af_bella" }, VOICES, KOKORO)).toEqual({ kind: "builtIn", name: "af_bella" });
+    expect(voiceToUse(usual, VOICES, CHATTERBOX)).toEqual(usual);
+    expect(voiceToUse({ kind: "own", voiceId: "voice-gone" }, VOICES, QWEN_READY)).toEqual(usual);
+    expect(voiceToUse(mira, VOICES, null)).toEqual(mira);
+  });
+
+  it("a voice of the person's cannot be used with a model that does not clone", () => {
+    expect(voiceProblem(mira, VOICES, KOKORO)).toBe("notCloning");
+    expect(voiceProblem(mira, VOICES, QWEN_READY)).toBeNull();
+    expect(voiceProblem(mira, VOICES, CHATTERBOX)).toBeNull();
+  });
+
+  it("a model that clones and has no voice of its own needs one of the person's: its default is no choice", () => {
+    expect(voiceProblem(usual, VOICES, QWEN_READY)).toBe("pickVoice");
+    expect(voiceProblem(usual, [], QWEN_READY)).toBe("pickVoice");
+    expect(voiceProblem({ kind: "own", voiceId: "voice-gone" }, VOICES, QWEN_READY)).toBe("pickVoice");
+    // A model with a voice of its own speaks with it.
+    expect(voiceProblem(usual, VOICES, CHATTERBOX)).toBeNull();
+    expect(voiceProblem(usual, VOICES, KOKORO)).toBeNull();
+    // Never loaded, its voices are not known: nothing is refused before they are.
+    expect(voiceProblem(usual, VOICES, QWEN)).toBeNull();
   });
 });
 

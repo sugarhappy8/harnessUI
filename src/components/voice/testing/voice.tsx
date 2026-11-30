@@ -61,6 +61,12 @@ export function answers(saved: Partial<Saved> = {}) {
   vi.mocked(api.voiceEngineStatus).mockResolvedValue(saved.engine ?? ENGINE);
   vi.mocked(api.voiceClips).mockResolvedValue({ clips: saved.clips ?? [], next: saved.next ?? null });
   vi.mocked(api.voiceSetPrefs).mockImplementation(async (patch) => ({ ...(saved.prefs ?? PREFS), ...patch }));
+  // A model loaded once for its voices: one never loaded turns out to have none of its own.
+  vi.mocked(api.voiceModelPrepare).mockImplementation(async (id) => {
+    const model = (saved.models ?? models()).installed.find((m) => m.id === id);
+    if (!model) throw new Error(`no model ${id}`);
+    return { ...model, voices: model.voices ?? [] };
+  });
   vi.mocked(api.onVoiceEngine).mockImplementation(async (handler) => {
     heard.engine = handler;
     return () => undefined;

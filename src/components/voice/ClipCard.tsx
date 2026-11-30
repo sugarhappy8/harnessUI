@@ -1,7 +1,7 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { ArrowDownToLine, Check, ChevronDown, CircleAlert, Copy, Info, RotateCcw, Trash2 } from "lucide-react";
+import { ArrowDownToLine, Check, ChevronDown, CircleAlert, Copy, Info, Loader2, RotateCcw, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { confirmBox } from "../../lib/confirm";
 import * as ipc from "../../lib/ipc";
@@ -11,14 +11,20 @@ import { toErrorInfo } from "../../store/app";
 import { useVoice } from "../../store/voice";
 import { SavedTo } from "../studio/results";
 import { CARD_BUTTON, GHOST_BUTTON, RUN_CARD } from "../studio/styles";
+import { clock } from "../studio/Working";
 import { lengthWords, Player } from "./Player";
 import type { VoiceClip } from "./types";
+import { voiceWords } from "./VoicePicker";
 
 // A clip's card (0.3.0 Task W2, design 6.1 and 6.5), drawn as a run's card in Studio is
 // (studio/RunCard.tsx): the text's first line as its heading with the clip's length at its
 // right, and the voice and the model as one quiet line under it; the backend's notes ("No voice
 // called 'Bob'"); then, by state: while it is spoken, a thin progress bar over one status line
-// ("Speaking 3 of 12…") with Cancel, which keeps what was made as a shorter clip; once done, the
+// ("Speaking 3 of 12…") with Cancel, which keeps what was made as a shorter clip. A cloning model
+// on an ordinary processor can be several times slower than real time, so a piece can take a
+// minute: the line names the piece being spoken and moves on with each one, a small spinner
+// turns, the time so far counts up each second, and Cancel is there throughout, so the card
+// never looks stuck. Once done, the
 // player (Player.tsx); stopped, a label that says how far it got, and the player for what was
 // made; failed, the player for what was made and the error in an inline alert with its next
 // step and its details when asked for. At its foot, a clip's actions, always in one order: *Save
@@ -29,6 +35,34 @@ import type { VoiceClip } from "./types";
 
 /** A finished card's action: quiet, its icon and words (as a run card's). */
 const CARD_ACTION = `${GHOST_BUTTON} first:-ml-2`;
+
+/** The longest a clip is taken to have been spoken for: past it, its time is not this
+ *  computer's to tell (a clock set since), and no time is said. */
+const SO_FAR_MAX_MS = 6 * 60 * 60 * 1000;
+
+/** The time now, again each second while `active` (as a run's card counts). */
+function useNow(active: boolean): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [active]);
+  return now;
+}
+
+/** The voice and the model a clip was made with, as one line: "Mira, Tom · Qwen3-TTS 1.7B Base".
+ *  A model's voice called "default" is "Default voice". A clip named by its model alone, or by
+ *  nothing (a model whose one voice has no name), names the model once. */
+function madeWith(clip: VoiceClip): string {
+  const voices = clip.voiceLabel
+    .split(",")
+    .map((name) => voiceWords(name.trim()))
+    .filter((name) => name !== "")
+    .join(", ");
+  if (voices === "" || voices.toLowerCase() === clip.modelName.trim().toLowerCase()) return clip.modelName;
+  return `${voices}${VOICE.clip.joiner}${clip.modelName}`;
+}
 
 /** The name *Save as…* offers for a clip's file: its first line without the marks a file name
  *  cannot hold, at most 60 characters, or "Voice clip" when nothing is left. */
@@ -114,6 +148,10 @@ export function ClipCard(props: { clip: VoiceClip }) {
     });
 
   const working = clip.state === "working";
+  // How long it has been spoken for, counted up each second while it is.
+  const now = useNow(working);
+  const since = Date.parse(clip.createdAt);
+  const soFar = working && now >= since && now - since < SO_FAR_MAX_MS ? clock(now - since) : null;
   // What was made can be played: a finished clip, or the pieces made before it stopped or failed.
   const hasSound = clip.state === "done" || (!working && clip.piecesDone > 0);
   const pct = clip.piecesTotal > 0 ? Math.round((Math.min(clip.piecesDone, clip.piecesTotal) / clip.piecesTotal) * 100) : null;
@@ -139,7 +177,9 @@ export function ClipCard(props: { clip: VoiceClip }) {
           )}
         </div>
         <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-meta">
-          <span className="min-w-0 break-words">{`${clip.voiceLabel}${VOICE.clip.joiner}${clip.modelName}`}</span>
+          <span data-clip-made-with className="min-w-0 break-words">
+            {madeWith(clip)}
+          </span>
           {clip.state === "stopped" && (
             <span className="rounded-full bg-bg-muted px-2 py-px text-xs font-medium text-fg-muted">
               {clip.piecesDone > 0 ? VOICE.clip.stopped(clip.piecesDone, clip.piecesTotal) : VOICE.clip.stoppedEarly}
@@ -171,8 +211,17 @@ export function ClipCard(props: { clip: VoiceClip }) {
           >
             <div className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out" style={{ width: `${pct ?? 0}%` }} />
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <p className="min-w-0 flex-1 tabular-nums">{status}</p>
+          <div data-clip-working className="flex flex-wrap items-center gap-2 text-sm">
+            <Loader2 size={14} aria-hidden className="shrink-0 animate-spin text-fg-muted" />
+            <p className="min-w-0 flex-1 tabular-nums">
+              <span>{status}</span>
+              {soFar !== null && (
+                <span className="text-fg-muted">
+                  {VOICE.clip.joiner}
+                  <span data-clip-so-far>{VOICE.clip.soFar(soFar)}</span>
+                </span>
+              )}
+            </p>
             <button type="button" className={CARD_BUTTON} disabled={busy} onClick={cancel}>
               {VOICE.clip.cancel}
             </button>

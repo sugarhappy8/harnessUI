@@ -19,8 +19,8 @@ import type { VoiceModel } from "./types";
 // words of design 6.3: "Clones voices", "7 voices", "One voice", or "Built-in voices" for a
 // model never loaded) with its languages, its size, and its Delete, which asks first through the
 // app's confirm box. Its foot has *Get more models* (Task W5 adds *Add a model file* beside it).
-// Picking a model goes through the store's `pickModel`; one whose voices are not known yet is
-// then loaded once, as design 6.2 says choosing it does. The sheet opens with focus on the
+// Picking a model goes through the store's `pickModel`, which also loads one whose voices are
+// not known yet, as design 6.2 says choosing it does. The sheet opens with focus on the
 // model chosen; the arrow keys move through the models, Enter picks, Esc closes it, and focus
 // goes back to the chip. Every model here runs on this computer, so the sheet has no place
 // filter and no search; a voice model's licence is shown where it is downloaded, not here.
@@ -126,10 +126,7 @@ function SheetBody(props: { onClose(): void; onHandOff(): void }) {
   }, []);
 
   const pick = (model: VoiceModel) => {
-    const voice = useVoice.getState();
-    voice.pickModel(model.id);
-    // Choosing a model whose voices are not known yet loads it once (design 6.2).
-    if (model.voices === null) voice.prepareModel(model.id).catch(voice.fail);
+    useVoice.getState().pickModel(model.id);
     props.onClose();
   };
   const remove = (model: VoiceModel) => {

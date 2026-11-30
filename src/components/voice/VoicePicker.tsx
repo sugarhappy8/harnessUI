@@ -4,7 +4,7 @@ import { AudioLines, Check, ChevronDown, CircleAlert, Loader2, Plus, RotateCcw }
 import type { ErrorInfo } from "../../lib/types";
 import { VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
-import { useVoice } from "../../store/voice";
+import { useVoice, voiceToUse } from "../../store/voice";
 import { COMPOSER_CHIP } from "../studio/styles";
 import { OPTION, POPUP } from "../ui/styles";
 import type { Voice, VoiceChoice, VoiceModel } from "./types";
@@ -16,9 +16,21 @@ import type { Voice, VoiceChoice, VoiceModel } from "./types";
 // design's sentence saying why. With a model that was never loaded, its voices are not known
 // yet: the list says it is getting them and has the backend load the model once
 // (`voice_model_prepare`); the person's voices can be picked meanwhile, and a failure is said
-// in the list with *Try again*. A model with no voice to name offers "The model's own voice".
+// in the list with *Try again*.
+//
+// The models differ in their own voices, as the real engine has them, and the picker with them:
+// - many named voices (Kokoro): each is listed, the model's default one ticked while none is picked;
+// - one voice named "default" (Chatterbox, which clones too): listed as "Default voice", never
+//   as the raw word;
+// - none, with cloning (Qwen3-TTS): only the person's voices are listed, and there is no
+//   default to pick (the model would speak in a voice that changes with every clip); while the
+//   person has no voice either, one line says what the model needs;
+// - one voice with no name, without cloning (Soprano): there is nothing to pick, so the picker
+//   says "One voice" and is not a menu.
+//
 // *Make a voice from your audio* is at the foot of the list only when `onMakeVoice` is given:
-// Task W3, which builds that dialog, passes it; until then the entry is not there at all.
+// Task W3, which builds that dialog, passes it; until then the entry is not there at all, and
+// the one line for a model with no voices points at no button.
 
 const NO_VOICES: string[] = [];
 
@@ -27,23 +39,42 @@ export function chosenModel(s: { models: { installed: VoiceModel[] } | null; mod
   return s.models?.installed.find((m) => m.id === s.modelId) ?? null;
 }
 
-/** The name of the voice chosen: one of the person's, one of the model's, or the voice the
- *  model speaks with when none is named. */
-export function voiceName(voice: VoiceChoice, voices: Voice[], model: VoiceModel | null): string {
-  if (voice.kind === "builtIn") return voice.name;
-  const own = voice.kind === "own" ? voices.find((v) => v.id === voice.voiceId) : undefined;
-  return own?.name ?? model?.defaultVoice ?? VOICE.picker.modelsOwn;
+/** A built-in voice's name as shown: a model's voice called "default" is "Default voice". */
+export function voiceWords(name: string): string {
+  return name.trim().toLowerCase() === "default" ? VOICE.picker.defaultVoice : name;
 }
 
-/** A menu row's value for a voice. The model's own voice is its default voice's row when that
- *  has a name, else the row of its own. */
+/** Whether `model` has one voice and nothing to pick: no voice to name, and no cloning. */
+function oneVoiced(model: VoiceModel | null): boolean {
+  return model !== null && !model.clones && model.voices !== null && model.voices.length === 0;
+}
+
+/** Whether `model` clones and has no voice of its own: only a voice of the person's will do. */
+function needsOwnVoice(model: VoiceModel | null): boolean {
+  return model !== null && model.clones && model.voices !== null && model.voices.length === 0;
+}
+
+/** The name of the voice Create would use, for the chip; `null` while nothing is chosen that
+ *  the model can speak with (a model that clones and has no voice of its own, with none of the
+ *  person's picked). */
+export function voiceName(voice: VoiceChoice, voices: readonly Voice[], model: VoiceModel | null): string | null {
+  if (oneVoiced(model)) return VOICE.picker.oneVoice;
+  const used = voiceToUse(voice, voices, model);
+  if (used.kind === "own") return voices.find((v) => v.id === used.voiceId)?.name ?? null;
+  if (used.kind === "builtIn") return voiceWords(used.name);
+  if (needsOwnVoice(model)) return null;
+  return model?.defaultVoice != null ? voiceWords(model.defaultVoice) : VOICE.picker.defaultVoice;
+}
+
+/** A menu row's value for a voice. The model's default voice is its row when it has a name,
+ *  else the "Default voice" row. */
 const OWN = "own:";
 const BUILT_IN = "builtIn:";
-const MODELS_OWN = "default";
+const DEFAULT = "default";
 function valueOf(voice: VoiceChoice, model: VoiceModel | null): string {
   if (voice.kind === "own") return `${OWN}${voice.voiceId}`;
   if (voice.kind === "builtIn") return `${BUILT_IN}${voice.name}`;
-  return model?.defaultVoice != null ? `${BUILT_IN}${model.defaultVoice}` : MODELS_OWN;
+  return model?.defaultVoice != null ? `${BUILT_IN}${model.defaultVoice}` : DEFAULT;
 }
 function choiceOf(value: string): VoiceChoice {
   if (value.startsWith(OWN)) return { kind: "own", voiceId: value.slice(OWN.length) };
@@ -98,11 +129,30 @@ export function VoicePicker(props: { onMakeVoice?: () => void }) {
   }, [open, modelId, unknown, asks]);
 
   const name = voiceName(voice, voices, model);
+
+  // One voice, and nothing to pick: not a menu.
+  if (oneVoiced(model)) {
+    return (
+      <span
+        data-voice-picker
+        className="inline-flex h-8 min-w-0 shrink-0 items-center gap-1.5 rounded-full border border-border px-2.5 text-sm text-fg-muted"
+      >
+        <AudioLines size={14} aria-hidden className="shrink-0" />
+        <span className="sr-only">{VOICE.picker.chip("")}</span>
+        {VOICE.picker.oneVoice}
+      </span>
+    );
+  }
+
   const value = valueOf(voice, model);
   const pick = (v: string) => setVoice(choiceOf(v));
   const clones = model?.clones ?? false;
   const builtIn = model?.voices ?? NO_VOICES;
   const error = unknown && failed?.modelId === modelId ? failed.error : null;
+  // The model's own group: while its voices are got, and when it has any.
+  const modelsGroup = model !== null && (unknown || builtIn.length > 0);
+  // A model that clones and has no voice of its own, and a person with none either.
+  const nothingToPick = needsOwnVoice(model) && voices.length === 0;
 
   return (
     <DropdownMenu.Root
@@ -113,9 +163,15 @@ export function VoicePicker(props: { onMakeVoice?: () => void }) {
         setOpen(now);
       }}
     >
-      <DropdownMenu.Trigger aria-label={VOICE.picker.chip(name)} data-voice-picker className={COMPOSER_CHIP}>
-        <AudioLines size={14} aria-hidden className="shrink-0 text-accent" />
-        <span className="max-w-[11rem] min-w-0 truncate font-medium">{name}</span>
+      <DropdownMenu.Trigger
+        aria-label={name !== null ? VOICE.picker.chip(name) : VOICE.picker.pick}
+        data-voice-picker
+        className={COMPOSER_CHIP}
+      >
+        <AudioLines size={14} aria-hidden className={name !== null ? "shrink-0 text-accent" : "shrink-0 text-fg-muted"} />
+        <span className={name !== null ? "max-w-[11rem] min-w-0 truncate font-medium" : "min-w-0 truncate text-fg-muted"}>
+          {name ?? VOICE.picker.pick}
+        </span>
         <ChevronDown size={14} aria-hidden className="shrink-0 text-fg-muted" />
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
@@ -137,7 +193,7 @@ export function VoicePicker(props: { onMakeVoice?: () => void }) {
               ))}
             </DropdownMenu.RadioGroup>
           )}
-          {model && (
+          {model && modelsGroup && (
             <DropdownMenu.RadioGroup
               aria-labelledby={modelsId}
               value={value}
@@ -177,12 +233,17 @@ export function VoicePicker(props: { onMakeVoice?: () => void }) {
                   </DropdownMenu.Item>
                 </>
               )}
-              {/* A model with no voice to name, or whose own voice is none of those it names. */}
-              {!unknown && model.defaultVoice === null && <VoiceRow value={MODELS_OWN} name={VOICE.picker.modelsOwn} />}
+              {/* The model's default voice, when it is none of those it names. */}
+              {builtIn.length > 0 && model.defaultVoice === null && <VoiceRow value={DEFAULT} name={VOICE.picker.defaultVoice} />}
               {builtIn.map((v) => (
-                <VoiceRow key={v} value={`${BUILT_IN}${v}`} name={v} />
+                <VoiceRow key={v} value={`${BUILT_IN}${v}`} name={voiceWords(v)} />
               ))}
             </DropdownMenu.RadioGroup>
+          )}
+          {nothingToPick && (
+            <p className="px-2.5 py-2 text-sm text-fg-muted">
+              {props.onMakeVoice ? VOICE.picker.noVoices : VOICE.picker.noVoicesYet}
+            </p>
           )}
           {props.onMakeVoice && (
             <div className="sticky -bottom-1 -mx-1 mt-1 -mb-1 border-t border-border bg-surface p-1">

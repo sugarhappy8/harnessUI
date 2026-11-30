@@ -9,9 +9,10 @@
 // action for every command of the Voice contract (../components/voice/api.ts).
 //
 // Task W2, making clips: the first run's one rule (`isFirstRun`, and the model the store chooses
-// when one is installed and none chosen, whichever read found it); *Make again*; the playback
-// speed, kept for the session; and the one sound that plays at a time (`playbackStarted`,
-// `playbackEnded`, `stopAllPlayback`).
+// when one is installed and none chosen, whichever read found it); which voice a model can
+// speak with (`voiceToUse`, `voiceProblem`); *Make again*; the playback speed, kept for the
+// session; and the one sound that plays at a time (`playbackStarted`, `playbackEnded`,
+// `stopAllPlayback`).
 //
 // Where a failure goes. An action rejects with what went wrong, and whoever called it shows it:
 // `fail` puts it on the section's banner (`error`), and a dialog may show it beside what was
@@ -95,7 +96,9 @@ export interface VoiceState {
   /** *Use it*, and a model picked in the model sheet: installed model `id` is the one Voice
    *  speaks with, and Get models closes. While the preferences have no default model that is
    *  installed, it becomes the default too, so reading aloud in a chat has a model without a
-   *  visit to Settings. A built-in voice the model does not have gives way to its own voice. */
+   *  visit to Settings. A built-in voice the model does not have gives way to its default
+   *  voice. A model whose voices are not known yet is loaded once, so they are (design 6.2:
+   *  choosing such a model starts the engine); a model the store chose itself is not. */
   pickModel(id: string): void;
   setVoice(voice: VoiceChoice): void;
   setText(text: string): void;
@@ -199,6 +202,37 @@ export function isFirstRun(s: Pick<VoiceState, "modelId" | "models">): boolean {
 function voiceFor(voice: VoiceChoice, model: VoiceModel | undefined): VoiceChoice {
   if (voice.kind !== "builtIn") return voice;
   return model?.voices?.includes(voice.name) ? voice : { kind: "default" };
+}
+
+/**
+ * The voice Create sends for `model`, from the voice chosen. The models differ in their own
+ * voices (as the real engine has them): many named ones (Kokoro), one named "default"
+ * (Chatterbox), none at all with cloning (Qwen3-TTS), or one with no name and no cloning
+ * (Soprano). `{ kind: "default" }` is the model's default voice. A model with one voice and no
+ * cloning speaks with that voice whatever was chosen before: there is nothing to pick. A voice
+ * of the person's that is gone is no voice chosen.
+ */
+export function voiceToUse(voice: VoiceChoice, voices: readonly Voice[], model: VoiceModel | null): VoiceChoice {
+  if (model !== null && !model.clones && model.voices !== null && model.voices.length === 0) return { kind: "default" };
+  if (voice.kind === "own" && !voices.some((v) => v.id === voice.voiceId)) return { kind: "default" };
+  return voice;
+}
+
+/**
+ * Why `model` cannot speak with the voice chosen; `null` when it can. "notCloning": a voice of
+ * the person's with a model that does not clone. "pickVoice": a model that clones and has no
+ * voice of its own, with none of the person's chosen: its default is no choice (it would speak
+ * in a voice that changes with every clip). A model never loaded is refused nothing for its
+ * voices: they are not known until it is loaded once.
+ */
+export function voiceProblem(
+  voice: VoiceChoice,
+  voices: readonly Voice[],
+  model: VoiceModel,
+): "notCloning" | "pickVoice" | null {
+  const used = voiceToUse(voice, voices, model);
+  if (used.kind === "own") return model.clones ? null : "notCloning";
+  return model.clones && model.voices !== null && model.voices.length === 0 ? "pickVoice" : null;
 }
 
 /** The voice to start with: the preferences' default voice, unless it is a built-in voice the
@@ -379,6 +413,10 @@ export const useVoice = create<VoiceState>()((set, get) => {
         voice: voiceFor(s.voice, s.models?.installed.find((m) => m.id === id)),
       }));
       saveDefault(id, get().prefs, get().models);
+      // The person chose it: its voices are got now, when they are not known yet.
+      if (get().models?.installed.find((m) => m.id === id)?.voices === null) {
+        get().prepareModel(id).catch(get().fail);
+      }
     },
     setVoice: (voice) => set({ voice }),
     setText: (text) => set({ text }),

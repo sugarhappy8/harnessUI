@@ -2895,10 +2895,12 @@ export const VOICE = {
     /** Beside Create: "1 character", "12,345 characters". The design sets no limit. */
     count: (n: number) => (n === 1 ? "1 character" : `${n.toLocaleString("en-US")} characters`),
     /** Why Create is off: nothing typed; no model; a voice of the person's with a model that
-     *  does not clone (design 6.4's sentence). */
+     *  does not clone (design 6.4's sentence); a model that clones and has no voice of its own,
+     *  with none of the person's chosen (it would speak in a voice that changes with every clip). */
     noText: "Type some text first.",
     noModel: "Pick a voice model first.",
     notCloning: "This model can't use your voices. Pick a model that clones.",
+    pickVoice: "Pick a voice first.",
     /** With two or more voices of the person's and a model that clones, named after two of them. */
     namesHint: (first: string, second: string) =>
       `Start a line with a voice's name, like "${first}:" or "${second}:", and that voice speaks the line.`,
@@ -2918,8 +2920,16 @@ export const VOICE = {
     cantUseYours: "This model can't use your voices. Pick a model that clones.",
     /** While the model is loaded once so its voices are known. */
     getting: "Getting this model's voices…",
-    /** A model with one voice, or the voice it uses when none is named. */
-    modelsOwn: "The model's own voice",
+    /** On the chip while nothing is chosen that the model can speak with. */
+    pick: "Pick a voice",
+    /** The voice a model speaks with when none is named, and its one voice called "default". */
+    defaultVoice: "Default voice",
+    /** In place of the picker for a model that has one voice and does not clone: nothing to pick. */
+    oneVoice: "One voice",
+    /** A model that clones and has no voice of its own, while the person has made none: with
+     *  *Make a voice from your audio* in the list, and while that is not there yet. */
+    noVoices: "This model has no voices of its own. Make a voice from your audio to use it.",
+    noVoicesYet: "This model has no voices of its own. It needs a voice made from your audio.",
     make: "Make a voice from your audio",
     tryAgain: GET_MODELS.retry,
   },
@@ -2949,6 +2959,8 @@ export const VOICE = {
     speaking: (n: number, of: number) => `Speaking ${n} of ${of}…`,
     /** Before the first piece, while the voice engine starts. */
     starting: "Getting the voice ready…",
+    /** Beside it, how long the clip has been spoken for: "0:42 so far". */
+    soFar: STUDIO_CARD.soFar,
     progress: STUDIO_CARD.progress,
     cancel: STUDIO_CARD.cancel,
     /** A clip stopped with Cancel: what was made is kept as a shorter clip. */
@@ -2968,7 +2980,7 @@ export const VOICE = {
     fileName: "Voice clip",
     /** After *Make again*, when the model or the voice could not be put back. */
     modelGone: "The model it was made with is no longer on this computer, so the model chosen was left as it is.",
-    voiceGone: "The voice it was made with was not found, so the model's own voice is chosen.",
+    voiceGone: "The voice it was made with was not found. Pick another voice.",
     /** Joins the voice and the model on a card. */
     joiner: " · ",
   },

@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import type { ErrorInfo } from "../../lib/types";
 import { VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
-import { useVoice } from "../../store/voice";
+import { useVoice, voiceProblem, voiceToUse } from "../../store/voice";
 import { ErrorBanner } from "../ErrorBanner";
 import { ModelChip } from "./ModelChip";
 import { chosenModel, VoicePicker } from "./VoicePicker";
@@ -17,11 +17,16 @@ import { chosenModel, VoicePicker } from "./VoicePicker";
 //
 // It is drawn only once a model is chosen (VoiceView.tsx): the first run has no text box.
 // Create is always there, and off with its reason said when it cannot work: nothing typed (in
-// the count's place beside it, so the card keeps its height as typing starts), no model, or a
-// voice of the person's with a model that does not clone. Ctrl+Enter (Cmd+Enter) creates; Enter
-// alone is a new line, as this is a box for long text. The text stays after Create, as Studio's
-// prompt does, so the same words can be made again with another voice. The design sets no limit
-// on the text, so the count is a count only.
+// the count's place beside it, so the card keeps its height as typing starts), no model, a
+// voice of the person's with a model that does not clone, or a model that clones and has no
+// voice of its own with none of the person's picked (the store's `voiceProblem`; while the
+// person has no voice either, a line says what such a model needs). A model that clones and
+// was never loaded may turn out to have no voice of its own: Create then has its voices got
+// first (which starts the engine, as Create would), and makes the clip only if it can speak
+// with the voice chosen. Ctrl+Enter (Cmd+Enter) creates; Enter alone is a new line, as this
+// is a box for long text. The text stays after Create, as Studio's prompt does, so the same
+// words can be made again with another voice. The design sets no limit on the text, so the
+// count is a count only.
 //
 // The hint (design 6.5, "Character lines"): with two or more voices of the person's and a model
 // that clones, it says how a line is given to a voice. With a model that does not clone, once
@@ -115,23 +120,43 @@ export function Composer(props: { onMakeVoice?: () => void }) {
   // Spaces and empty lines are not text. (It stops at the first character that is.)
   const empty = !/\S/.test(text);
   // What holds Create back for the model or the voice chosen, said above the toolbar.
-  const why = model === null ? VOICE.composer.noModel : !clones && voice.kind === "own" ? VOICE.composer.notCloning : null;
+  const problem = model === null ? null : voiceProblem(voice, voices, model);
+  const why =
+    model === null
+      ? VOICE.composer.noModel
+      : problem === "notCloning"
+        ? VOICE.composer.notCloning
+        : problem === "pickVoice"
+          ? VOICE.composer.pickVoice
+          : null;
   const disabled = empty || why !== null || starting;
   const hint =
     clones && names.length >= 2
       ? VOICE.composer.namesHint(names[0]!, names[1]!)
       : plainLine !== null
         ? VOICE.composer.namesPlain(plainLine)
-        : null;
+        : problem === "pickVoice" && names.length === 0
+          ? // Nothing to pick yet: what the model needs (it names the way to make a voice only
+            // once that is there).
+            props.onMakeVoice
+            ? VOICE.picker.noVoices
+            : VOICE.picker.noVoicesYet
+          : null;
 
   const create = () => {
     if (disabled || model === null || asked.current) return;
     asked.current = true;
     setStarting(true);
     setRefusal(null);
-    useVoice
-      .getState()
-      .startClip(text, model.id, voice)
+    const store = useVoice.getState();
+    // A model that clones and was never loaded may have no voice of its own: its voices are
+    // got first, and nothing is made in a voice nobody chose.
+    const unsure = model.clones && model.voices === null && voiceToUse(voice, voices, model).kind !== "own";
+    (unsure ? store.prepareModel(model.id) : Promise.resolve(model))
+      .then((ready) => {
+        if (voiceProblem(voice, voices, ready) !== null) return undefined;
+        return store.startClip(text, ready.id, voiceToUse(voice, voices, ready));
+      })
       .catch((e: unknown) => setRefusal(toErrorInfo(e)))
       .finally(() => {
         asked.current = false;

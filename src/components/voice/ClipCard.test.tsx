@@ -93,6 +93,28 @@ describe("a clip's card", () => {
     expect(card(STOPPED.firstLine).querySelector("[data-clip-length]")?.textContent).toBe("0:03");
   });
 
+  it("names a model's voice called default as Default voice, not by the raw word", async () => {
+    await withClips({
+      clips: [
+        clip({ id: "a", firstLine: "One.", voiceLabel: "default", modelName: "Chatterbox Turbo", createdAt: "2026-11-30T09:02:00Z" }),
+        clip({ id: "b", firstLine: "Two.", voiceLabel: "Mira, default", modelName: "Chatterbox Turbo", createdAt: "2026-11-30T09:01:00Z" }),
+      ],
+    });
+    within(card("One.")).getByText("Default voice · Chatterbox Turbo");
+    within(card("Two.")).getByText("Mira, Default voice · Chatterbox Turbo");
+  });
+
+  it("names the model once when its one voice has no name of its own", async () => {
+    await withClips({
+      clips: [
+        clip({ id: "a", firstLine: "One.", voiceLabel: "Soprano 1.1 80M", modelName: "Soprano 1.1 80M", createdAt: "2026-11-30T09:02:00Z" }),
+        clip({ id: "b", firstLine: "Two.", voiceLabel: "", modelName: "Soprano 1.1 80M", createdAt: "2026-11-30T09:01:00Z" }),
+      ],
+    });
+    expect(card("One.").querySelector("[data-clip-made-with]")?.textContent).toBe("Soprano 1.1 80M");
+    expect(card("Two.").querySelector("[data-clip-made-with]")?.textContent).toBe("Soprano 1.1 80M");
+  });
+
   it("shows only the first line of a long text, never the whole of it", async () => {
     const text = "Mira: Where were you?\nTom: I missed the last train, so I walked along the river.";
     await withClips({ clips: [clip({ text, firstLine: "Mira: Where were you?" })] });
@@ -121,6 +143,36 @@ describe("a clip being spoken", () => {
     expect(card(WORKING.firstLine).querySelector("[data-clip-length]")?.textContent).toBe("0:19");
   });
 
+  it("does not look stuck between pieces, however slow the model: it counts up how long it has been spoken for, with Cancel throughout", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    try {
+      vi.setSystemTime(new Date("2026-11-30T09:30:42Z"));
+      await withClips({ clips: [WORKING] });
+      const working = within(card(WORKING.firstLine));
+      expect(card(WORKING.firstLine).querySelector("[data-clip-so-far]")?.textContent).toBe("0:42 so far");
+      await act(async () => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(card(WORKING.firstLine).querySelector("[data-clip-so-far]")?.textContent).toBe("0:45 so far");
+      // The same piece all the while: the words stay, and Cancel with them.
+      working.getByText("Speaking 4 of 12…");
+      expect(working.getByRole("button", { name: "Cancel" })).toBeTruthy();
+      expect(card(WORKING.firstLine).querySelector("[data-clip-working]")).not.toBeNull();
+      // Done, it counts no more.
+      await act(async () => heard.clip!({ ...WORKING, seq: WORKING.seq + 1, state: "done", piecesDone: 12 }));
+      expect(card(WORKING.firstLine).querySelector("[data-clip-so-far]")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says nothing of the time when the clip's own time cannot be told from this computer's", async () => {
+    // Made "tomorrow", by a clock that is not this computer's.
+    await withClips({ clips: [{ ...WORKING, createdAt: "2999-01-01T00:00:00Z" }] });
+    expect(card(WORKING.firstLine).querySelector("[data-clip-so-far]")).toBeNull();
+    within(card(WORKING.firstLine)).getByText("Speaking 4 of 12…");
+  });
+
   it("before its first piece, while the voice engine starts, says the voice is getting ready", async () => {
     await withClips({
       clips: [{ ...WORKING, piecesDone: 0, seconds: 0 }],
@@ -129,6 +181,7 @@ describe("a clip being spoken", () => {
     const working = within(card(WORKING.firstLine));
     working.getByText("Getting the voice ready…");
     expect(working.queryByText(/Speaking/)).toBeNull();
+    expect(working.getByRole("button", { name: "Cancel" })).toBeTruthy();
     // Nothing made yet: no length to show.
     expect(card(WORKING.firstLine).querySelector("[data-clip-length]")).toBeNull();
     await act(async () => heard.engine!({ ...ENGINE, state: "ready", modelId: QWEN.id }));
@@ -250,7 +303,7 @@ describe("a finished clip", () => {
     await withClips();
     await click(within(card(FAILED.firstLine)).getByRole("button", { name: "Make again" }));
     expect(box().value).toBe(FAILED.text);
-    within(card(FAILED.firstLine)).getByText("The voice it was made with was not found, so the model's own voice is chosen.");
+    within(card(FAILED.firstLine)).getByText("The voice it was made with was not found. Pick another voice.");
     cleanup();
     useVoice.setState(INITIAL, true);
     await withClips({ clips: [clip({ modelId: null, modelName: "Tiny Voca", voiceLabel: "Tiny Voca" })] });

@@ -2,6 +2,9 @@
 // Voice contract (../types.ts): the four suggested models of design 6.3, Kokoro and Qwen3-TTS as
 // installed models, two voices a person made, the preferences as they start, the engine at rest,
 // and a clip in each state. Made up by hand until the Rust side writes a fixture (Task X1).
+// Task W2 adds a model of each kind of voices, as the real engine has them: many named voices
+// (Kokoro), one voice named "default" and cloning (Chatterbox Turbo), no voice of its own and
+// cloning (Qwen3-TTS, once loaded), one voice and no cloning (Soprano).
 import type { DownloadGroup } from "../../../lib/types";
 import type { Licence } from "../../studio/types";
 import type {
@@ -126,6 +129,40 @@ export const QWEN: VoiceModel = {
   defaultVoice: null,
   languages: ["zh", "en", "de", "it", "pt", "es", "ja", "ko", "fr", "ru"],
   sizeBytes: 1_500_000_000,
+  source: "catalog",
+};
+
+/** Qwen3-TTS loaded once: it clones, and has no voice of its own (without one of the person's
+ *  it would speak in a voice that changes with every clip). */
+export const QWEN_READY: VoiceModel = { ...QWEN, voices: [], defaultVoice: null };
+
+/** Chatterbox Turbo, loaded once: it clones, and has one voice of its own, named "default". */
+export const CHATTERBOX: VoiceModel = {
+  id: "catalog:chatterbox-turbo",
+  name: "Chatterbox Turbo",
+  family: "chatterbox",
+  familyName: "Chatterbox",
+  clones: true,
+  tried: true,
+  voices: ["default"],
+  defaultVoice: "default",
+  languages: ["en"],
+  sizeBytes: 1_000_000_000,
+  source: "catalog",
+};
+
+/** Soprano, loaded once: one voice with no name, and no cloning. There is nothing to pick. */
+export const SOPRANO: VoiceModel = {
+  id: "catalog:soprano-1.1-80m",
+  name: "Soprano 1.1 80M",
+  family: "soprano",
+  familyName: "Soprano",
+  clones: false,
+  tried: true,
+  voices: [],
+  defaultVoice: null,
+  languages: ["en"],
+  sizeBytes: 145_742_432,
   source: "catalog",
 };
 
