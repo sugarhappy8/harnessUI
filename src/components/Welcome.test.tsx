@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { RuntimeStatus } from "../lib/types";
 
 vi.mock("../lib/ipc", () => ({ isTauri: () => false }));
@@ -122,6 +122,17 @@ describe("the welcome screen", () => {
     const box = screen.getByLabelText("Message") as HTMLTextAreaElement;
     expect(box.value).toBe("Run the tests in my project folder and fix whatever fails.");
     expect(onSend).not.toHaveBeenCalled();
+  });
+
+  // [0.3.0 F6] The foot said "Every action needs your approval" under a paragraph that says
+  // Allow all and Full access switch the asking off.
+  it("its foot says when the model asks, as the paragraph above it does", () => {
+    useApp.setState({ runtime: null, modelOptions: [] });
+    render(<Welcome />);
+    const foot = screen.getByRole("list");
+    expect(within(foot).getByText("It asks before it changes anything, unless you choose Allow all or Full access.")).toBeTruthy();
+    expect(within(foot).getByText("Works offline, no account")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("Every action needs your approval");
   });
 
   // The end-to-end tests click buttons by their label, first match in the page. An idea

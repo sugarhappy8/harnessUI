@@ -157,7 +157,8 @@ export function Welcome() {
       <Ideas />
       <ul className="enter-fade flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-xs text-fg-muted">
         <li className="flex items-center gap-1.5">
-          <ShieldCheck size={13} aria-hidden /> Every action needs your approval
+          <ShieldCheck size={13} className="shrink-0" aria-hidden /> It asks before it changes anything, unless you
+          choose Allow all or Full access.
         </li>
         <li className="flex items-center gap-1.5">
           <WifiOff size={13} aria-hidden /> Works offline, no account
