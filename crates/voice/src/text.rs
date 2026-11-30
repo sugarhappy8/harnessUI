@@ -17,9 +17,9 @@
 //! - **Nothing to say.** A piece with no letter and no digit ("***", "...") is left out.
 //! - **Voices.** A line that starts with one of the person's voice names and a colon
 //!   ("Mira: Where were you?") is spoken in that voice, without the name, to the end of
-//!   that line. The case of the name does not matter. A name is found the same way at the
-//!   start of a later sentence of a line ("She turned. Mira: Where were you?"), and
-//!   nowhere else.
+//!   that line. The case of the name does not matter. A name anywhere else, such as after
+//!   a sentence on the same line ("She turned. Mira: Where were you?"), is only words and
+//!   is spoken as written.
 //! - **Unknown names.** A line shaped like `Name: words` whose name is no voice is spoken
 //!   as written, name included. The name is listed in [`Split::unknown_names`], so the
 //!   card can say "No voice called 'Bob'", but only when the text has a voice name too.
@@ -78,13 +78,19 @@ pub fn split(text: &str, names: &[&str]) -> Split {
             }
             continue;
         }
-        if named(line, names).is_none()
-            && let Some(name) = line_name(line)
+        // A name opens a line. What follows it is not searched for another name.
+        let (voice, said) = match named(line, names) {
+            Some((index, said)) => (Some(index), said),
+            None => (None, line),
+        };
+        if voice.is_some() {
+            any_voice = true;
+        } else if let Some(name) = line_name(line)
             && !unknown_names.iter().any(|listed| same_name(listed, name))
         {
             unknown_names.push(name.to_owned());
         }
-        any_voice |= speak_line(line, names, &mut pieces);
+        speak(said, voice, &mut pieces);
     }
     if !any_voice {
         unknown_names.clear();
@@ -95,22 +101,14 @@ pub fn split(text: &str, names: &[&str]) -> Split {
     }
 }
 
-/// Adds the pieces of `line`, which is trimmed and not empty. True when a voice name was
-/// found in it.
-fn speak_line(line: &str, names: &[&str], pieces: &mut Vec<Piece>) -> bool {
-    let mut voice = None;
-    let mut rest = line;
+/// Adds the pieces of `said`, which is a line or what follows a line's name, each in `voice`.
+fn speak(said: &str, voice: Option<usize>, pieces: &mut Vec<Piece>) {
+    let mut rest = said;
     while !rest.is_empty() {
-        // A name opens a sentence. What it says is not searched for another name.
-        if let Some((index, said)) = named(rest, names) {
-            voice = Some(index);
-            rest = said;
-        }
         let (sentence, after) = first_sentence(rest);
         cut(sentence, voice, pieces);
         rest = after.trim_start();
     }
-    voice.is_some()
 }
 
 /// The voice `text` starts with and what it says: the index of the first of `names` that
@@ -297,16 +295,29 @@ mod tests {
 
     #[test]
     fn the_plans_example() {
-        let split = split("Hi. Mira: Where were you?\nBob: Here.", &["Mira"]);
+        // As the plan wrote it, "Mira:" does not start its line, so the line is in the
+        // selected voice. No line starts with a voice name, so no name is unknown.
+        let as_written = split("Hi. Mira: Where were you?\nBob: Here.", &["Mira"]);
         assert_eq!(
-            split.pieces,
+            as_written.pieces,
+            [
+                piece("Hi.", None, false),
+                piece("Mira: Where were you?", None, false),
+                piece("Bob: Here.", None, false),
+            ]
+        );
+        assert_eq!(as_written.unknown_names, [""; 0]);
+        // With each speaker on a line of their own.
+        let by_line = split("Hi.\nMira: Where were you?\nBob: Here.", &["Mira"]);
+        assert_eq!(
+            by_line.pieces,
             [
                 piece("Hi.", None, false),
                 piece("Where were you?", Some(0), false),
                 piece("Bob: Here.", None, false),
             ]
         );
-        assert_eq!(split.unknown_names, ["Bob"]);
+        assert_eq!(by_line.unknown_names, ["Bob"]);
     }
 
     // ---- Sentences and paragraphs -------------------------------------------------------------
@@ -609,8 +620,8 @@ mod tests {
     }
 
     #[test]
-    fn a_name_opens_a_line_or_a_sentence_and_nothing_else() {
-        // After a sentence on the same line, as in the plan's example.
+    fn a_name_opens_a_line_and_nothing_else() {
+        // After a sentence on the same line, the name is spoken as written.
         assert_eq!(
             split(
                 "She turned. Mira: Where were you? I waited.\nGone.",
@@ -619,17 +630,17 @@ mod tests {
             .pieces,
             [
                 piece("She turned.", None, false),
-                piece("Where were you?", Some(0), false),
-                piece("I waited.", Some(0), false),
+                piece("Mira: Where were you?", None, false),
+                piece("I waited.", None, false),
                 piece("Gone.", None, false),
             ]
         );
-        // Two voices on one line.
+        // A second name on a line does not take the line over.
         assert_eq!(
             split("Mira: Hi. Bob: Hello.", &["Mira", "Bob"]).pieces,
             [
                 piece("Hi.", Some(0), false),
-                piece("Hello.", Some(1), false)
+                piece("Bob: Hello.", Some(0), false)
             ]
         );
         // Inside a sentence the name is only a word.
