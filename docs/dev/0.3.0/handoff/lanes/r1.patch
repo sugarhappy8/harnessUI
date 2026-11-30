@@ -1,0 +1,800 @@
+# Lane wt/r1 (worktree /home/user/hu-r1). Base commit: c2ed5fac4ef5ff6eb35258e333460245bb5e7823. Lane head when saved: c2ed5fac4ef5ff6eb35258e333460245bb5e7823. Saved 2026-11-30T02:59:54Z.
+# Holds committed and uncommitted work of the lane. Restore: git checkout -b wt/r1 c2ed5fac4ef5ff6eb35258e333460245bb5e7823 && git apply --index --whitespace=nowarn <this file>
+diff --git a/src-tauri/src/hub.rs b/src-tauri/src/hub.rs
+index 4e5d541..e04a6e7 100644
+--- a/src-tauri/src/hub.rs
++++ b/src-tauri/src/hub.rs
+@@ -387,6 +387,10 @@ pub async fn hub_repo(
+     // A file in an early layout of a kind the engine knows (an early Inkling 2 upload) still
+     // cannot load; no update brings it, and the name alone would have said it can.
+     .with_layout(summary.as_ref().is_some_and(|s| s.older_layout));
++    let (template_tools, template_thinking) = template_flags(
++        summary.as_ref(),
++        (detail.template_tools, detail.template_thinking),
++    );
+     Ok(RepoView {
+         architecture_supported: judged.supported,
+         cant_open_why: judged.why,
+@@ -396,12 +400,8 @@ pub async fn hub_repo(
+             .and_then(|s| s.context_length)
+             .or(detail.gguf.as_ref().and_then(|g| g.context_length)),
+         parameters: detail.gguf.as_ref().and_then(|g| g.parameters),
+-        template_tools: summary
+-            .as_ref()
+-            .map_or(detail.template_tools, |s| s.template_tools),
+-        template_thinking: summary
+-            .as_ref()
+-            .map_or(detail.template_thinking, |s| s.template_thinking),
++        template_tools,
++        template_thinking,
+         id: detail.id,
+         commit: detail.commit,
+         gated: detail.gated,
+@@ -414,6 +414,19 @@ pub async fn hub_repo(
+     })
+ }
+ 
++/// Whether the model's chat template knows tools and thinking (in that order), for the badges
++/// of a repository's page and a Compare column. `summary` is the header read from the first
++/// megabytes of a file, `listing` what Hugging Face's own listing says (it reads the whole
++/// template of the repository's first file). The header decides only when the template was in
++/// what was read: a tokenizer's lists come before it and can push it past those megabytes, and
++/// "no template read" then said "no tools" for a model that has them.
++pub(crate) fn template_flags(summary: Option<&ModelSummary>, listing: (bool, bool)) -> (bool, bool) {
++    match summary.filter(|s| s.has_chat_template) {
++        Some(s) => (s.template_tools, s.template_thinking),
++        None => listing,
++    }
++}
++
+ // ---- Token ------------------------------------------------------------------
+ 
+ #[derive(Debug, Clone, Serialize)]
+@@ -2267,6 +2280,38 @@ mod tests {
+         );
+     }
+ 
++    /// D5: the header is read from the first megabytes of a file, and a tokenizer's lists can
++    /// push the chat template past them. The header then says nothing about tools, and the
++    /// page said "no tools" for a model that has them: Hugging Face's listing reads the whole
++    /// template, so it answers when the header could not.
++    #[test]
++    fn the_listing_says_whether_the_template_has_tools_when_the_header_read_stopped_before_it() {
++        let cut = summary_of(header_of("qwen3").build());
++        assert!(!cut.has_chat_template);
++        assert_eq!(template_flags(Some(&cut), (true, true)), (true, true));
++        assert_eq!(template_flags(Some(&cut), (true, false)), (true, false));
++        assert_eq!(template_flags(Some(&cut), (false, false)), (false, false));
++        // A header that holds the template is the file's own word, whatever the listing says.
++        let plain = summary_of(
++            header_of("qwen3")
++                .str("tokenizer.chat_template", "{{ messages }}")
++                .build(),
++        );
++        assert!(plain.has_chat_template);
++        assert_eq!(template_flags(Some(&plain), (true, true)), (false, false));
++        let both = summary_of(
++            header_of("qwen3")
++                .str(
++                    "tokenizer.chat_template",
++                    "{% if tools %}{% endif %}<think>",
++                )
++                .build(),
++        );
++        assert_eq!(template_flags(Some(&both), (false, false)), (true, true));
++        // No header was read at all: the listing, as before.
++        assert_eq!(template_flags(None, (true, false)), (true, false));
++    }
++
+     /// The engine knows the name `inkling2`; the early uploads of it still fail to load
+     /// (5 repositories, about 65,000 downloads, were offered after the bump as 9 to 17 GB
+     /// downloads that would have failed afterwards). The click refuses them, with the reason
+diff --git a/src-tauri/src/hub/compare.rs b/src-tauri/src/hub/compare.rs
+index 045f020..ede7d59 100644
+--- a/src-tauri/src/hub/compare.rs
++++ b/src-tauri/src/hub/compare.rs
+@@ -1057,10 +1057,13 @@ async fn catalog_item<P: Plans>(
+             .ok_or(HfError::Network("not asked".into())),
+     };
+     let mut parameters = None;
++    // What the listing says about the chat template, when there is a listing.
++    let mut listed_template = None;
+     match &listing {
+         Ok(d) => {
+             f.hub = Some(hub_facts(d, hub.page_url(&e.repo)));
+             parameters = d.gguf.as_ref().and_then(|g| g.parameters);
++            listed_template = Some((d.template_tools, d.template_thinking));
+         }
+         Err(err) => f.problem = Some(problem_of(err)),
+     }
+@@ -1074,12 +1077,11 @@ async fn catalog_item<P: Plans>(
+                 ctx,
+                 &known.target,
+             ));
+-            f.file_facts = Some(file_facts(
+-                &s,
+-                parameters,
+-                e.mmproj.is_some(),
+-                Some(e.quant.clone()),
+-            ));
++            let mut ff = file_facts(&s, parameters, e.mmproj.is_some(), Some(e.quant.clone()));
++            if let Some(listed) = listed_template {
++                (ff.tools, ff.thinking) = super::template_flags(Some(&s), listed);
++            }
++            f.file_facts = Some(ff);
+         }
+         Err(err) => {
+             f.problem.get_or_insert(problem_of(&err));
+@@ -1199,6 +1201,8 @@ async fn repo_item<P: Plans>(
+             }
+             let parameters = d.gguf.as_ref().and_then(|g| g.parameters);
+             let mut ff = file_facts(&s, parameters, projector_bytes > 0, quant);
++            (ff.tools, ff.thinking) =
++                super::template_flags(Some(&s), (d.template_tools, d.template_thinking));
+             if head_file != file {
+                 // Another file's quantisation is not this one's.
+                 ff.quantization = f.quant.clone();
+diff --git a/src-tauri/src/hub/compare/tests.rs b/src-tauri/src/hub/compare/tests.rs
+index 2dd03dd..388feff 100644
+--- a/src-tauri/src/hub/compare/tests.rs
++++ b/src-tauri/src/hub/compare/tests.rs
+@@ -1247,6 +1247,49 @@ async fn a_listing_alone_says_what_it_can() {
+     assert_eq!(f.fit, None);
+ }
+ 
++/// D5: a header read from the first megabytes of a file can stop before the chat template
++/// (the tokenizer's lists come first), and then it says nothing about tools. The column said
++/// "no" for a model whose listing says it has them: the listing answers when the header could
++/// not, for a repository's file and for a catalog entry alike.
++#[tokio::test]
++async fn the_listing_answers_for_tools_when_the_header_read_stopped_before_the_template() {
++    let k = known(Vec::new(), Vec::new());
++    // `moe_bytes` holds no chat template; the fixture's listing has one with tools and thinking.
++    assert!(!summary(&moe_bytes()).has_chat_template);
++    let hub = FakeHub::default()
++        .with_listing(FULL)
++        .with_head("example-quants/Sample-7B-GGUF", summary(&moe_bytes()));
++    let f = facts_for(
++        &hub,
++        &k,
++        repo_item("example-quants/Sample-7B-GGUF", "Sample-7B-Q8_0.gguf"),
++        CTX,
++    )
++    .await;
++    let ff = f.file_facts.expect("the header's facts");
++    assert!(ff.tools && ff.thinking, "{ff:?}");
++    let f = facts_for(&hub, &k, catalog_item("sample-7b-q4km"), CTX).await;
++    let ff = f.file_facts.expect("the header's facts");
++    assert!(ff.tools && ff.thinking, "{ff:?}");
++    // A header that holds a template without them is the file's own word.
++    let plain = models::gguf::testing::Writer::new()
++        .str("general.architecture", "sample")
++        .str("tokenizer.chat_template", "{{ messages }}")
++        .build();
++    let hub = FakeHub::default()
++        .with_listing(FULL)
++        .with_head("example-quants/Sample-7B-GGUF", summary(&plain));
++    let f = facts_for(
++        &hub,
++        &k,
++        repo_item("example-quants/Sample-7B-GGUF", "Sample-7B-Q8_0.gguf"),
++        CTX,
++    )
++    .await;
++    let ff = f.file_facts.expect("the header's facts");
++    assert!(!ff.tools && !ff.thinking, "{ff:?}");
++}
++
+ // ---- "Will it fit on this computer?" for an installed file (compare-fit-words) ----------
+ 
+ /// What Settings for this model shows for `plan` with its context fixed at `ctx`: the
+diff --git a/src/components/models/CantOpen.tsx b/src/components/models/CantOpen.tsx
+index 4fd1181..77dd84e 100644
+--- a/src/components/models/CantOpen.tsx
++++ b/src/components/models/CantOpen.tsx
+@@ -135,7 +135,7 @@ export function CantOpenBox(props: { architecture: string | null; why?: CantOpen
+       ) : (
+         <>
+           <p>
+-            {CANT_OPEN.body.before}
++            {CANT_OPEN.body.before(kind)}
+             <Outside text={kind} cap={60} />
+             {CANT_OPEN.body.after}
+           </p>
+@@ -151,15 +151,24 @@ export function CantOpenBox(props: { architecture: string | null; why?: CantOpen
+ 
+ /**
+  * An installed model's row: the same news in one line, with the update check beside it as a
+- * link. `id` is the line's, for Use's `aria-describedby`: Use is off, and this says why.
++ * link. `id` is the line's, for Use's `aria-describedby`: Use is off, and this says why. A
++ * speech or picture model, or a file in an early layout (`why`), gets its page's own words
++ * (the box's title, then its body) and no update check: none would change it.
+  */
+-export function CantOpenLine(props: { id: string; architecture: string | null | undefined }) {
++export function CantOpenLine(props: {
++  id: string;
++  architecture: string | null | undefined;
++  why?: CantOpenWhy | null;
++}) {
+   const kind = kindName(props.architecture);
++  const words = props.why ? CANT_OPEN[props.why] : null;
+   return (
+     <p className="mt-1 text-xs">
+       <CircleSlash size={12} className="mr-1.5 inline align-text-bottom text-warning" aria-hidden />
+       <span id={props.id}>
+-        {kind === null ? (
++        {words ? (
++          `${words.title}. ${words.body}`
++        ) : kind === null ? (
+           CANT_OPEN.noKind
+         ) : (
+           <>
+@@ -169,7 +178,7 @@ export function CantOpenLine(props: { id: string; architecture: string | null |
+           </>
+         )}
+       </span>
+-      {kind !== null && (
++      {!words && kind !== null && (
+         <>
+           {" "}
+           <UpdateCheck look="link" />
+diff --git a/src/components/models/Compare.test.tsx b/src/components/models/Compare.test.tsx
+index 014846f..e64195b 100644
+--- a/src/components/models/Compare.test.tsx
++++ b/src/components/models/Compare.test.tsx
+@@ -602,6 +602,57 @@ describe("Compare: problems", () => {
+     expect(cell("Who made it?", 1).textContent).toContain("Example Org");
+   });
+ 
++  // 0.3.0 F7: the gated sentence names Settings → Hugging Face, so the page is one click away,
++  // as in Browse, on a repository's page and in a Downloads row.
++  it("gives a gated column Open Settings, which opens Settings on its Hugging Face page", async () => {
++    const problems = { a: "offline", c: "gated" } as const;
++    factsFor = (item, ctx) =>
++      facts(item, ctx, { hub: null, problem: problems[("catalogId" in item ? item.catalogId : "a") as "a" | "c"] });
++    useCompare.setState({ entries: [{ catalogId: "a" }, { catalogId: "c" }] });
++    await show();
++    const opened: unknown[] = [];
++    const onOpen = (e: Event) => opened.push((e as CustomEvent<unknown>).detail);
++    window.addEventListener("app:open-settings", onOpen);
++    try {
++      const gated = screen.getByText(PROBLEM_WORDS.gated).closest("[role=status]") as HTMLElement;
++      fireEvent.click(within(gated).getByRole("button", { name: "Open Settings" }));
++      expect(opened).toEqual(["huggingface"]);
++      // Try again stays beside it, and no other problem has the button.
++      expect(within(gated).getByRole("button", { name: "Try again" })).toBeTruthy();
++      expect(screen.getAllByRole("button", { name: "Open Settings" })).toHaveLength(1);
++    } finally {
++      window.removeEventListener("app:open-settings", onOpen);
++    }
++  });
++
++  it("gives the Change menu Open Settings when the repository's files need a token", async () => {
++    useCompare.setState({ entries: [{ repo: "someone/alpha-GGUF", file: "alpha-Q4_K_M.gguf" }] });
++    await show();
++    ipcMock.hubRepo.mockRejectedValueOnce({
++      code: "hf_needs_token",
++      message: "This model is gated.",
++      nextStep: "Add a Hugging Face token in Settings → Hugging Face.",
++      details: "",
++    });
++    await act(async () => {
++      fireEvent.click(screen.getByRole("button", { name: "Change" }));
++    });
++    await act(async () => {
++      await new Promise((r) => setTimeout(r, 0));
++    });
++    const files = screen.getByRole("group", { name: "Files in this repository" });
++    expect(within(files).getByText(PROBLEM_WORDS.gated)).toBeTruthy();
++    const opened: unknown[] = [];
++    const onOpen = (e: Event) => opened.push((e as CustomEvent<unknown>).detail);
++    window.addEventListener("app:open-settings", onOpen);
++    try {
++      fireEvent.click(within(files).getByRole("button", { name: "Open Settings" }));
++      expect(opened).toEqual(["huggingface"]);
++    } finally {
++      window.removeEventListener("app:open-settings", onOpen);
++    }
++  });
++
+   it("maps a failed request to the same words", async () => {
+     ipcMock.compareFacts.mockRejectedValueOnce({ ...net, code: "hf_rate_limited" });
+     useCompare.setState({ entries: [{ catalogId: "one" }] });
+diff --git a/src/components/models/Compare.tsx b/src/components/models/Compare.tsx
+index 766349c..8cfc421 100644
+--- a/src/components/models/Compare.tsx
++++ b/src/components/models/Compare.tsx
+@@ -36,6 +36,7 @@ import {
+ import { toErrorInfo } from "../../store/app";
+ import { FitBadge } from "../FitBadge";
+ import { SafeLink } from "../Markdown";
++import { OPEN_TOKEN_SETTINGS, tokenAction } from "./gated";
+ 
+ // Models → Compare (0.0.6 item 4): up to four models side by side, each row a plain
+ // question, each answer with where it comes from (D6): the publisher's model card (signed
+@@ -978,6 +979,12 @@ function ColumnHead(props: {
+               <RefreshCw size={11} aria-hidden /> Try again
+             </button>
+           )}
++          {/* A gated model: the page the token goes on, one click away. */}
++          {c.problem === "gated" && (
++            <button type="button" onClick={OPEN_TOKEN_SETTINGS.onClick} className="mt-1 ml-3 underline">
++              {OPEN_TOKEN_SETTINGS.label}
++            </button>
++          )}
+         </div>
+       )}
+     </div>
+@@ -1023,7 +1030,19 @@ function FileChange(props: {
+       </button>
+       {open && (
+         <div role="group" aria-label="Files in this repository" className="mt-1 space-y-0.5">
+-          {error && <p className="text-danger">{PROBLEM_WORDS[problemFromError(error)]}</p>}
++          {error && (
++            <p className="text-danger">
++              {PROBLEM_WORDS[problemFromError(error)]}
++              {tokenAction(error) && (
++                <>
++                  {" "}
++                  <button type="button" onClick={OPEN_TOKEN_SETTINGS.onClick} className="text-accent underline">
++                    {OPEN_TOKEN_SETTINGS.label}
++                  </button>
++                </>
++              )}
++            </p>
++          )}
+           {!error && !view && <p className="text-fg-muted">Loading files…</p>}
+           {view?.variants.map((v) => {
+             const path = v.files[0]?.path;
+diff --git a/src/components/models/ImageFile.test.tsx b/src/components/models/ImageFile.test.tsx
+index 313055f..4e88f5a 100644
+--- a/src/components/models/ImageFile.test.tsx
++++ b/src/components/models/ImageFile.test.tsx
+@@ -138,6 +138,46 @@ describe("Models → Installed: the image file", () => {
+     expect(ipcMock.imageFileOffer).not.toHaveBeenCalled();
+   });
+ 
++  // 0.3.0 F7: a gated repository's refusal said "This model is gated." and nothing to do about it.
++  it("says what to do about a gated repository, with Open Settings", async () => {
++    ipcMock.downloadImageFile.mockRejectedValueOnce({
++      code: "hf_needs_token",
++      message: "This model is gated.",
++      nextStep: "Add a Hugging Face token in Settings → Hugging Face.",
++      details: "",
++    });
++    await show(model({ imageFileOffer: AVAILABLE }));
++    await act(async () => {
++      fireEvent.click(screen.getByRole("button", { name: "Download the image file (850 MB)" }));
++    });
++    const alert = screen.getByRole("alert");
++    expect(alert.textContent).toContain("This model is gated. Add a Hugging Face token in Settings → Hugging Face.");
++    const opened: unknown[] = [];
++    const onOpen = (e: Event) => opened.push((e as CustomEvent<unknown>).detail);
++    window.addEventListener("app:open-settings", onOpen);
++    try {
++      fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
++      expect(opened).toEqual(["huggingface"]);
++    } finally {
++      window.removeEventListener("app:open-settings", onOpen);
++    }
++    cleanup();
++
++    // Any other failure reads as before, with no button.
++    ipcMock.downloadImageFile.mockRejectedValueOnce({
++      code: "network",
++      message: "Hugging Face could not be reached.",
++      nextStep: "Check your connection.",
++      details: "",
++    });
++    await show(model({ imageFileOffer: AVAILABLE }));
++    await act(async () => {
++      fireEvent.click(screen.getByRole("button", { name: "Download the image file (850 MB)" }));
++    });
++    expect(screen.getByRole("alert").textContent).toBe("Hugging Face could not be reached.");
++    expect(screen.queryByRole("button", { name: "Open Settings" })).toBeNull();
++  });
++
+   it("says to reload, and reloads, when the model is the one loaded now", async () => {
+     const m = model({ imageFileOffer: AVAILABLE });
+     useApp.setState({ runtime: readyOn(m.path) });
+diff --git a/src/components/models/ImageFile.tsx b/src/components/models/ImageFile.tsx
+index 2933a76..5af0e23 100644
+--- a/src/components/models/ImageFile.tsx
++++ b/src/components/models/ImageFile.tsx
+@@ -1,12 +1,13 @@
+ import { useEffect, useRef, useState, type ReactNode } from "react";
+ import { Download } from "lucide-react";
+ import * as ipc from "../../lib/ipc";
+-import type { DownloadGroup, ImageFileOffer, InstalledModel } from "../../lib/types";
++import type { DownloadGroup, ErrorInfo, ImageFileOffer, InstalledModel } from "../../lib/types";
+ import { formatBytes } from "../../lib/format";
+ import { IMAGE_FILE_WORDS, imageFileProgress } from "../../lib/words";
+ import { toErrorInfo, useApp } from "../../store/app";
+ import { isLoadedNow, reloadModel } from "../../store/modelChange";
+ import { visiblePath } from "../FolderChip";
++import { tokenAction } from "./gated";
+ 
+ /** Whether the model loads with an image file it can read (the "vision" badge). */
+ export function seesImages(m: InstalledModel): boolean {
+@@ -42,7 +43,8 @@ export function ImageFileLine(props: { model: InstalledModel; onChanged: () => v
+   const [finished, setFinished] = useState(false);
+   const [triedAgain, setTriedAgain] = useState(false);
+   const [starting, setStarting] = useState(false);
+-  const [error, setError] = useState<string | null>(null);
++  // What went wrong, whole: a gated repository's next step and its button need more than the message.
++  const [error, setError] = useState<ErrorInfo | null>(null);
+   const runtime = useApp((s) => s.runtime);
+ 
+   async function look() {
+@@ -51,7 +53,7 @@ export function ImageFileLine(props: { model: InstalledModel; onChanged: () => v
+     try {
+       setLooked(await ipc.imageFileOffer(m.path));
+     } catch (err) {
+-      setError(toErrorInfo(err).message);
++      setError(toErrorInfo(err));
+     } finally {
+       setLooking(false);
+     }
+@@ -94,7 +96,7 @@ export function ImageFileLine(props: { model: InstalledModel; onChanged: () => v
+         onChanged();
+       } else if (g.status === "error" || g.status === "cancelled") {
+         setDownload(null);
+-        setError(g.error?.message ?? "The download stopped. Try again.");
++        setError(g.error ?? { code: "download", message: "The download stopped. Try again.", nextStep: "", details: "" });
+       } else {
+         setDownload({ id: g.id, done: g.bytesDone, total: g.bytesTotal });
+       }
+@@ -119,7 +121,7 @@ export function ImageFileLine(props: { model: InstalledModel; onChanged: () => v
+       const id = await ipc.downloadImageFile(m.path);
+       setDownload({ id, done: 0, total: size });
+     } catch (err) {
+-      setError(toErrorInfo(err).message);
++      setError(toErrorInfo(err));
+     } finally {
+       setStarting(false);
+     }
+@@ -132,12 +134,12 @@ export function ImageFileLine(props: { model: InstalledModel; onChanged: () => v
+       setTriedAgain(true);
+       onChanged();
+     } catch (err) {
+-      setError(toErrorInfo(err).message);
++      setError(toErrorInfo(err));
+     }
+   }
+ 
+   const loadedNow = isLoadedNow(runtime, m.path);
+-  const reload = () => void reloadModel(useApp.getState().runtime, true).catch((err) => setError(toErrorInfo(err).message));
++  const reload = () => void reloadModel(useApp.getState().runtime, true).catch((err) => setError(toErrorInfo(err)));
+   const reloadButton = loadedNow && (
+     <button type="button" onClick={reload} className="underline hover:text-fg">
+       Reload
+@@ -213,11 +215,20 @@ export function ImageFileLine(props: { model: InstalledModel; onChanged: () => v
+     );
+   }
+   if (error) {
++    // A gated repository: what to do about it, and the page the token goes on one click away.
++    const toSettings = tokenAction(error);
+     lines.push(
+       <span key="error" className="text-danger" role="alert">
+-        {error}
++        {toSettings ? `${error.message} ${error.nextStep}` : error.message}
+       </span>,
+     );
++    if (toSettings) {
++      lines.push(
++        <button key="settings" type="button" onClick={toSettings.onClick} className={link}>
++          {toSettings.label}
++        </button>,
++      );
++    }
+   }
+   if (lines.length === 0) return null;
+   return <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">{lines}</div>;
+diff --git a/src/components/models/Installed.test.tsx b/src/components/models/Installed.test.tsx
+index 0ae70c7..735bc8e 100644
+--- a/src/components/models/Installed.test.tsx
++++ b/src/components/models/Installed.test.tsx
+@@ -452,6 +452,26 @@ describe("Models → Installed", () => {
+     expect(screen.getByText("Image file downloaded. It will be used the next time the model loads.")).toBeTruthy();
+   });
+ 
++  // 0.3.0 F7: the banner's gated sentence names Settings → Hugging Face; the page is one click away.
++  it("gives a gated model's error Open Settings, which opens Settings on its Hugging Face page", async () => {
++    ipcMock.listInstalledModels.mockRejectedValueOnce({
++      code: "hf_needs_token",
++      message: "This model is gated.",
++      nextStep: "Add a Hugging Face token in Settings → Hugging Face.",
++      details: "",
++    });
++    await show();
++    const opened: unknown[] = [];
++    const onOpen = (e: Event) => opened.push((e as CustomEvent<unknown>).detail);
++    window.addEventListener("app:open-settings", onOpen);
++    try {
++      fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
++      expect(opened).toEqual(["huggingface"]);
++    } finally {
++      window.removeEventListener("app:open-settings", onOpen);
++    }
++  });
++
+   it("opens the model's settings from its gear", async () => {
+     await show();
+     await click(screen.getByRole("button", { name: "Settings for this model: small.gguf" }));
+@@ -678,6 +698,41 @@ describe("Models → Installed: a model this version can't open yet", () => {
+     expect(row.textContent).toContain("the “fu[U+202E]ture” kind of model");
+   });
+ 
++  // D6: an installed speech or picture file, or one in an early layout (installed before the
++  // app refused them), read as fine on its row and failed when it was loaded. The row now says
++  // what the model's own page says, and promises no update: none would change it.
++  for (const [why, kind, words] of [
++    ["speech", "kokoro", "This is a speech or sound model. It can't chat, and nothing in this app uses it."],
++    ["picture", "flux", "This is a picture or video model. It can't chat. Add it in Studio → Get models."],
++    [
++      "layout",
++      "inkling2",
++      "This file is in an early layout. Its maker uploaded it before the format was final, so this version can't read it, and an update won't change that. Look for a newer upload of the same model.",
++    ],
++  ] as const) {
++    it(`says what its page says for a file that is not for an update to fix (${why})`, async () => {
++      const file: InstalledModel = {
++        ...FUTURE,
++        fileName: `${kind}.gguf`,
++        path: `/models/${kind}.gguf`,
++        summary: { ...FUTURE.summary!, architecture: kind },
++        cantOpenWhy: why,
++      };
++      ipcMock.listInstalledModels.mockResolvedValue([SMALL, file]);
++      const row = await rowOf(file);
++      expect(row.textContent).toContain(words);
++      // No update is promised, and none is offered.
++      expect(row.textContent).not.toMatch(/Can't open yet|A newer version may open it/);
++      expect(Array.from(row.querySelectorAll("button")).some((b) => b.textContent === "Check for updates")).toBe(false);
++      // No verdict, no image file offer, and Use is off with that line as its reason.
++      expect(row.textContent).not.toMatch(/Fits|Too large|image file/i);
++      const use = Array.from(row.querySelectorAll("button")).find((b) => b.textContent === "Use") as HTMLButtonElement;
++      expect(use.disabled).toBe(true);
++      expect(use.getAttribute("title")).toBe(words.slice(0, words.indexOf(".")));
++      expect(row.querySelector(`[id="${use.getAttribute("aria-describedby")}"]`)?.textContent).toBe(words);
++    });
++  }
++
+   it("leaves a row whose kind nobody knows (null) as it was", async () => {
+     const unknown = { ...FUTURE, architectureSupported: null, fileName: "maybe.gguf" };
+     ipcMock.listInstalledModels.mockResolvedValue([unknown]);
+diff --git a/src/components/models/Installed.tsx b/src/components/models/Installed.tsx
+index dcd441d..135891a 100644
+--- a/src/components/models/Installed.tsx
++++ b/src/components/models/Installed.tsx
+@@ -14,6 +14,7 @@ import { visiblePath } from "../FolderChip";
+ import { ModelSettings } from "../ModelSettings";
+ import { Badge } from "./Badge";
+ import { CantOpenLine } from "./CantOpen";
++import { tokenAction } from "./gated";
+ import { ImageFileLine, seesImages } from "./ImageFile";
+ import * as studioApi from "../studio/api";
+ 
+@@ -199,7 +200,7 @@ export function Installed(props: { onClose: () => void }) {
+ 
+   return (
+     <div className="space-y-3">
+-      {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
++      {error && <ErrorBanner error={error} action={tokenAction(error)} onDismiss={() => setError(null)} />}
+       {note && (
+         <p className="text-xs text-fg-muted" role="status">
+           {note}
+@@ -273,8 +274,10 @@ function Row(props: {
+ }) {
+   const { model: m, info } = props;
+   const compare = useAddToComparison({ installedPath: m.path });
+-  // This version's model runner does not know the file's kind (the list is of the pinned build,
+-  // judged from the file's own header): nothing that says it could run is shown with it.
++  // This version's model runner cannot open the file: it does not know its kind (the list is of
++  // the pinned build), or the file is a speech or picture model or in an early layout
++  // (`cantOpenWhy`). Judged from the file's own header; nothing that says it could run is shown
++  // with it.
+   const cantOpen = m.architectureSupported === false;
+   const whyId = useId();
+   const verdict: Verdict | null = info && !cantOpen ? (info.tooLarge ? "red" : info.fit) : null;
+@@ -304,7 +307,7 @@ function Row(props: {
+           )}
+           {m.source === "import" && <Badge>imported</Badge>}
+         </div>
+-        {cantOpen && <CantOpenLine id={whyId} architecture={m.summary?.architecture} />}
++        {cantOpen && <CantOpenLine id={whyId} architecture={m.summary?.architecture} why={m.cantOpenWhy} />}
+         {!cantOpen && <ImageFileLine model={m} onChanged={props.onChanged} />}
+         <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-fg-muted">
+           {info && verdict && (
+@@ -352,7 +355,7 @@ function Row(props: {
+         type="button"
+         onClick={props.onUse}
+         disabled={cantOpen}
+-        title={cantOpen ? CANT_OPEN.title : undefined}
++        title={cantOpen ? (m.cantOpenWhy ? CANT_OPEN[m.cantOpenWhy].title : CANT_OPEN.title) : undefined}
+         aria-describedby={cantOpen ? whyId : undefined}
+         className="rounded-md bg-accent px-3 py-1 text-xs text-accent-fg disabled:opacity-40"
+       >
+diff --git a/src/components/models/RepoDetail.test.tsx b/src/components/models/RepoDetail.test.tsx
+index 32c7551..f497343 100644
+--- a/src/components/models/RepoDetail.test.tsx
++++ b/src/components/models/RepoDetail.test.tsx
+@@ -341,6 +341,12 @@ describe("the page of a model this version can't open yet", () => {
+     expect(box.textContent).toContain("It is a “fu[U+202E]ture” model.");
+   });
+ 
++  it("says \"an\" before a kind that starts with a vowel sound", async () => {
++    await open({ ...CANT_OPEN_VIEW, architecture: "inkling3_loop" });
++    const box = screen.getByRole("status", { name: "This version can't open this model yet" });
++    expect(box.textContent).toContain("It is an “inkling3_loop” model.");
++  });
++
+   it("says plainly when the file names no kind, and offers no update for that", async () => {
+     await open({ ...CANT_OPEN_VIEW, architecture: null });
+     const box = screen.getByRole("status", { name: "This version can't open this model yet" });
+diff --git a/src/components/models/gated.ts b/src/components/models/gated.ts
+index fceea78..963914e 100644
+--- a/src/components/models/gated.ts
++++ b/src/components/models/gated.ts
+@@ -6,10 +6,14 @@ function openHuggingFaceSettings() {
+   window.dispatchEvent(new CustomEvent("app:open-settings", { detail: "huggingface" }));
+ }
+ 
++/** *Open Settings*, on the page the token goes on: the button beside any sentence that names
++ *  Settings → Hugging Face (a Compare column's "This model needs a Hugging Face token" too,
++ *  which has no error of its own to pass to `tokenAction`). */
++export const OPEN_TOKEN_SETTINGS = { label: GET_MODELS.openSettings, onClick: openHuggingFaceSettings };
++
+ /** What to do about `error`, as a button: *Open Settings* for a gated model with no token
+  *  saved (`hf_needs_token`), whose next step names Settings → Hugging Face. No other error
+  *  has one. */
+ export function tokenAction(error: ErrorInfo | null): { label: string; onClick: () => void } | undefined {
+-  if (error?.code !== "hf_needs_token") return undefined;
+-  return { label: GET_MODELS.openSettings, onClick: openHuggingFaceSettings };
++  return error?.code === "hf_needs_token" ? OPEN_TOKEN_SETTINGS : undefined;
+ }
+diff --git a/src/lib/types.ts b/src/lib/types.ts
+index 19fb93d..fb4f18e 100644
+--- a/src/lib/types.ts
++++ b/src/lib/types.ts
+@@ -498,6 +498,9 @@ export interface InstalledModel {
+   projectorPath: string | null;
+   summary: ModelSummaryView | null;
+   architectureSupported: boolean | null;
++  /** [0.3.0 F7] With `architectureSupported` false: why no update would change it (a speech or
++   *  picture model, a file in an early layout), so the row says what the model's page says. */
++  cantOpenWhy?: CantOpenWhy | null;
+   /** [0.0.6 item 8] The path the model loaded now was loaded with, when it is this row's file
+    *  under any spelling (a link, a mapped drive). Sent only then. */
+   loadedAs?: string;
+diff --git a/src/lib/words.cantOpen.test.ts b/src/lib/words.cantOpen.test.ts
+index a1e86b2..2d7575a 100644
+--- a/src/lib/words.cantOpen.test.ts
++++ b/src/lib/words.cantOpen.test.ts
+@@ -1,5 +1,7 @@
++import { readFileSync } from "node:fs";
++import { resolve } from "node:path";
+ import { describe, expect, it } from "vitest";
+-import { CANT_OPEN, cantOpenCardTip, updateLine } from "./words";
++import { article, CANT_OPEN, cantOpenCardTip, updateLine } from "./words";
+ import type { UpdateStatus } from "./types";
+ import { APP_NAME } from "./app";
+ 
+@@ -24,7 +26,7 @@ describe("the words for a model this version can't open yet", () => {
+   it("says what is wrong, and that nothing is wrong with the person's computer", () => {
+     expect(CANT_OPEN.short).toBe("Can't open yet");
+     expect(CANT_OPEN.title).toBe("This version can't open this model yet");
+-    expect(CANT_OPEN.body.before + "sample" + CANT_OPEN.body.after).toBe(
++    expect(CANT_OPEN.body.before("sample") + "sample" + CANT_OPEN.body.after).toBe(
+       `It is a “sample” model. The model runner in this version of ${APP_NAME} does not know that kind yet. Nothing is wrong with your computer.`,
+     );
+     // A file with no kind has a next step of its own: no update changes what it is.
+@@ -97,3 +99,58 @@ describe("the words for a model this version can't open yet", () => {
+     }
+   });
+ });
++
++// D7: the box read "It is a “inkling2” model". A kind's name is whatever its maker called it, so
++// the article follows how the name is said, for every kind the app really knows of.
++
++/** The kinds the model runner of this version knows (`catalog/llama-architectures.txt`). */
++const RUNNER_KINDS = readFileSync(resolve(process.cwd(), "catalog/llama-architectures.txt"), "utf8")
++  .split("\n")
++  .map((line) => line.trim())
++  .filter((line) => line && !line.startsWith("#"));
++
++/** The picture, video and speech kinds the app tells apart (`DIFFUSION` and `SPEECH` in
++ *  `crates/models/src/arch.rs`), as that file lists them. */
++const OTHER_KINDS = [
++  ...["flux", "sd1", "sdxl", "sd3", "wan", "ltxv", "hunyuan-video", "qwen_image", "lumina2", "chroma"],
++  ...["kokoro", "tiny-voca", "zonos3", "moshi", "qwen3tts", "pockettts", "wavtokenizer-dec", "whisper", "parakeet"],
++  ...["canary", "canary_qwen", "audiocpp", "asr", "qwen3_asr", "cohere_asr", "gigaam", "gigaam_zap", "funasr_nano"],
++  ...["granite_speech", "sortformer", "silero_vad", "qwen3-tts", "higgs_tts", "breeze-tts-2", "omnivoice-lm", "magpietts"],
++];
++
++/** Every one of those kinds that is said with "an": a vowel sound first, or spelled out from a
++ *  letter whose name starts with one ("an M-P-T", "an R-W-K-V 7", "an S-D-X-L"). Each other
++ *  kind takes "a" ("a eurobert" and "a xing4_0" too). */
++const SAID_WITH_AN = [
++  ...["mpt", "orion", "internlm2", "xverse", "olmo", "olmo2", "olmoe", "openelm", "arctic"],
++  ...["exaone", "exaone4", "exaone-moe", "rwkv6", "rwkv6qwen2", "rwkv7", "arwkv7", "arcee", "afmoe"],
++  ...["ernie4_5", "ernie4_5-moe", "hy_v3", "hy_v4", "hy_v4_flash", "lfm2", "lfm2moe", "lfm3", "apertus"],
++  ...["hrm_text", "rnd1", "eagle3", "inkling2", "inkling2_loop"],
++  ...["sd1", "sdxl", "sd3", "ltxv", "audiocpp", "asr", "omnivoice-lm"],
++];
++
++describe("the article before a kind's name", () => {
++  const kinds = [...new Set([...RUNNER_KINDS, ...OTHER_KINDS])];
++
++  it("is right for every kind the app knows of", () => {
++    expect(RUNNER_KINDS.length).toBeGreaterThan(150);
++    const wrong = kinds.filter((kind) => article(kind) !== (SAID_WITH_AN.includes(kind) ? "an" : "a"));
++    expect(wrong).toEqual([]);
++    // The list above names real kinds only.
++    expect(SAID_WITH_AN.filter((kind) => !kinds.includes(kind))).toEqual([]);
++  });
++
++  it("reads a name it has never seen the way a person would say it", () => {
++    for (const kind of ["inkling3_loop", "ultravox", "xlm-roberta", "llm", "f5", "h2o-danube", "8bit", "nllb", "Olmo3"]) {
++      expect(article(kind), kind).toBe("an");
++    }
++    for (const kind of ["futurearch", "unet", "unified-io", "one-for-all", "1bit", "t5gemma", "k3", "Llama5", "  qwen9 ", ""]) {
++      expect(article(kind), kind).toBe("a");
++    }
++  });
++
++  it("is what the box says before the kind", () => {
++    expect(CANT_OPEN.body.before("inkling3_loop")).toBe("It is an “");
++    expect(CANT_OPEN.body.before("futurearch")).toBe("It is a “");
++  });
++});
+diff --git a/src/lib/words.ts b/src/lib/words.ts
+index 39434ab..31f840a 100644
+--- a/src/lib/words.ts
++++ b/src/lib/words.ts
+@@ -292,6 +292,36 @@ export const PACK_OLDER = {
+   removeLabel: (title: string) => `Remove the old ${title} download`,
+ } as const;
+ 
++/**
++ * "a" or "an" before `word`, by its first sound. A kind's name is whatever its maker called it
++ * ("inkling2", "lfm2", "sd3"), so the rule reads it the way a person would say it: a name that
++ * starts with a run of letters without a vowel is spelled out, and then the first letter's own
++ * name decides ("an L-F-M 2", "an S-D 3", "a G-P-T 2").
++ */
++export function article(word: string): "a" | "an" {
++  const w = word.trim().toLowerCase();
++  // A number is said as its word: "an 8", "an 11", "an 18"; "a 1" (one starts with a "w" sound).
++  if (/^[0-9]/.test(w)) return /^(8|11|18)/.test(w) ? "an" : "a";
++  const letters = /^[a-z]+/.exec(w)?.[0] ?? "";
++  const first = letters.charAt(0);
++  if (!first) return "a";
++  // No vowel among the letters it starts with ("lfm", "sd", "hy", a letter alone before a
++  // digit): it is spelled out. A "y" is a vowel only inside a longer word ("hybrid").
++  const hasVowel = /[aeiou]/.test(letters) || (letters.length > 2 && letters.slice(1).includes("y"));
++  // A start no word has ("mmproj", "xverse", "rwkvlike"): its first letter is said alone.
++  const wordStart = /^([^aeiou][aeiouy]|fl|fr|ll|rh|sc|sh|sk|sl|sm|sn|sp|sq|st|sv|sw)/.test(letters);
++  if ("aeiou".includes(first)) {
++    // "eu" and a "u" before one consonant and a vowel start with a "y" sound ("a eurobert",
++    // "a unet"); "one" starts with a "w" sound.
++    if (/^(eu|one|once)/.test(letters) || /^u[^aeiou][aeiou]/.test(letters)) return "a";
++    return "an";
++  }
++  if (hasVowel && wordStart) return "a";
++  // Said by its name: these letters' names start with a vowel sound ("ef", "aitch", "el", "em",
++  // "en", "ar", "ess", "ex").
++  return "fhlmnrsx".includes(first) ? "an" : "a";
++}
++
+ /**
+  * A model whose kind this version of the app cannot open yet: the model runner it comes with
+  * (the pinned llama-server) does not know the model's architecture, and only a newer version
+@@ -310,7 +340,7 @@ export const CANT_OPEN = {
+   title: "This version can't open this model yet",
+   /** The box's second line: the kind goes between the halves. */
+   body: {
+-    before: "It is a “",
++    before: (kind: string) => `It is ${article(kind)} “`,
+     after: `” model. The model runner in this version of ${APP_NAME} does not know that kind yet. Nothing is wrong with your computer.`,
+   },
+   /** A file that names no kind at all (an imported file, say): an update cannot help it. */

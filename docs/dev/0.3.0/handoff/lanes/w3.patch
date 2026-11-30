@@ -1,0 +1,3032 @@
+# Lane wt/w3 (worktree /home/user/hu-w3). Base commit: 7ce0308332ebe36bf571a850d74ecfff65baf446. Lane head when saved: 7ce0308332ebe36bf571a850d74ecfff65baf446. Saved 2026-11-30T02:59:54Z.
+# Holds committed and uncommitted work of the lane. Restore: git checkout -b wt/w3 7ce0308332ebe36bf571a850d74ecfff65baf446 && git apply --index --whitespace=nowarn <this file>
+diff --git a/src/components/voice/VoiceView.test.tsx b/src/components/voice/VoiceView.test.tsx
+index 36a5b5e..198f695 100644
+--- a/src/components/voice/VoiceView.test.tsx
++++ b/src/components/voice/VoiceView.test.tsx
+@@ -1,6 +1,7 @@
+ // Voice's view (0.3.0 Task W1, design 6.1): the top bar, the processor note under it, the first
+-// run ("Get a voice model" with the suggested models) while no model is chosen, the layout with
+-// its placeholders once one is, Get models as a full view, and the banner every failure goes to.
++// run ("Get a voice model" with the suggested models) while no model is installed, the clips and
++// the composer once one is (Task W2: Composer.test.tsx and the files beside it test those), Get
++// models as a full view, and the banner every failure goes to.
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+ import type { DownloadGroup, ErrorInfo } from "../../lib/types";
+@@ -156,9 +157,11 @@ describe("with no model chosen", () => {
+     expect(screen.queryByRole("alert")).toBeNull();
+   });
+ 
+-  it("the text box is there, with nothing made yet left unsaid", async () => {
++  it("has no text box and no Create: there is nothing to speak with yet", async () => {
+     await showVoice();
+-    expect(screen.getByRole("textbox", { name: "Text to speak" })).toBeTruthy();
++    expect(screen.queryByRole("textbox", { name: "Text to speak" })).toBeNull();
++    expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
++    expect(screen.queryByRole("region", { name: "Make a clip" })).toBeNull();
+   });
+ });
+ 
+@@ -205,32 +208,60 @@ describe("a suggested model's download", () => {
+     expect(kokoro.getByRole("button", { name: "Download" })).toBeTruthy();
+   });
+ 
+-  it("done, says Ready with Use it, and the first run stays until Use it is pressed", async () => {
++  it("done on the first run, its model is chosen: the composer takes the first run's place, with the cursor in the text box", async () => {
+     await downloading();
+     vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+     await act(async () => events.download!(download({ status: "done", bytesDone: 270_000_000 })));
+     await flush();
+-    await act(async () => heard.modelsChanged!());
+-    await flush();
+-    // Still the first run: nothing was chosen for the person.
++    expect(screen.queryByRole("heading", { name: "Get a voice model" })).toBeNull();
++    expect(useVoice.getState().modelId).toBe(KOKORO.id);
++    // The first model used becomes the default, so reading aloud in a chat has a model too.
++    expect(api.voiceSetPrefs).toHaveBeenCalledWith({ defaultModelId: KOKORO.id });
++    screen.getByText("Nothing made yet.");
++    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
++    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Text to speak" }));
++  });
++
++  it("back at Voice after a model finished installing meanwhile, that model is chosen and the first run is over", async () => {
++    await showVoice();
+     expect(screen.getByRole("heading", { name: "Get a voice model" })).toBeTruthy();
+-    const kokoro = within(card("Kokoro 82M"));
+-    kokoro.getByText("Ready");
+-    expect(kokoro.queryByRole("button", { name: "Download" })).toBeNull();
++    await act(async () => useStudio.getState().showChat());
++    // Its download ended while the chat was shown, and its event was missed.
++    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
++    await act(async () => useStudio.getState().showVoice());
++    await flush();
++    expect(screen.queryByRole("heading", { name: "Get a voice model" })).toBeNull();
++    expect(useVoice.getState().modelId).toBe(KOKORO.id);
++    expect(screen.getByRole("button", { name: "Model: Kokoro 82M" })).toBeTruthy();
++    expect(screen.getByRole("textbox", { name: "Text to speak" })).toBeTruthy();
++  });
++
++  it("done while another model is chosen, says Ready with Use it, which picks it and puts the cursor in the text box", async () => {
++    const group = download({ id: "voice-group-2", label: "Qwen3-TTS 1.7B Base", voiceModelId: QWEN.id });
++    ipc.listDownloads.mockResolvedValue([group]);
++    await showVoice({
++      models: models([KOKORO], { "qwen3-tts-1.7b-base": { downloadGroup: group.id } }),
++      prefs: { ...PREFS, defaultModelId: KOKORO.id },
++    });
++    await click(screen.getByRole("button", { name: "Get models" }));
++    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO, QWEN]));
++    await act(async () => events.download!({ ...group, status: "done", bytesDone: group.bytesTotal }));
++    await flush();
++    // Nothing was chosen for the person: Kokoro still speaks.
++    expect(useVoice.getState().modelId).toBe(KOKORO.id);
++    const qwen = within(card("Qwen3-TTS 1.7B Base"));
++    qwen.getByText("Ready");
+     const focused = vi.fn();
+     window.addEventListener("app:focus-voice-text", focused);
+     try {
+-      await click(kokoro.getByRole("button", { name: "Use it" }));
++      await click(qwen.getByRole("button", { name: "Use it" }));
+       await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+       expect(focused).toHaveBeenCalledTimes(1);
+     } finally {
+       window.removeEventListener("app:focus-voice-text", focused);
+     }
+-    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+-    // The first model used becomes the default, so reading aloud in a chat has a model too.
+-    expect(api.voiceSetPrefs).toHaveBeenCalledWith({ defaultModelId: KOKORO.id });
+-    expect(screen.queryByRole("heading", { name: "Get a voice model" })).toBeNull();
+-    screen.getByText("Nothing made yet.");
++    expect(useVoice.getState()).toMatchObject({ modelId: QWEN.id, getModelsOpen: false });
++    expect(screen.getByRole("button", { name: "Model: Qwen3-TTS 1.7B Base" })).toBeTruthy();
+   });
+ });
+ 
+diff --git a/src/components/voice/testing/voice.tsx b/src/components/voice/testing/voice.tsx
+index 801dc07..5956d02 100644
+--- a/src/components/voice/testing/voice.tsx
++++ b/src/components/voice/testing/voice.tsx
+@@ -2,13 +2,14 @@
+ // Voice makes when it is first shown, the handlers its events are given, a few steps to let
+ // promises settle, and Voice shown. vi.mock works per test file, so each file mocks
+ // "../../lib/ipc", "./api" and "../studio/api" itself before it imports this module.
++// Task W2 adds a menu opened as a pointer opens it, and the sound jsdom lacks (`fakeSound`).
+ import { act, fireEvent, render } from "@testing-library/react";
+ import { vi } from "vitest";
+ import type { DownloadGroup } from "../../../lib/types";
+ import { useStudio } from "../../../store/studio";
+ import { UiProviders } from "../../ui/UiProviders";
+ import * as api from "../api";
+-import type { VoiceClip, VoiceEngineStatus, VoiceModels, VoicePrefs } from "../types";
++import type { Voice, VoiceClip, VoiceEngineStatus, VoiceModels, VoicePrefs } from "../types";
+ import { VoiceView } from "../VoiceView";
+ import { ENGINE, models, PREFS, VOICES } from "./fixtures";
+ 
+@@ -45,6 +46,7 @@ export const heard: {
+ /** What the backend has saved, as the five reads answer; each key left out is the fixture's. */
+ export interface Saved {
+   models: VoiceModels;
++  voices: Voice[];
+   prefs: VoicePrefs;
+   engine: VoiceEngineStatus;
+   clips: VoiceClip[];
+@@ -54,7 +56,7 @@ export interface Saved {
+ /** Sets what the reads answer and what the events are given. */
+ export function answers(saved: Partial<Saved> = {}) {
+   vi.mocked(api.voiceModels).mockResolvedValue(saved.models ?? models());
+-  vi.mocked(api.voiceVoices).mockResolvedValue(VOICES);
++  vi.mocked(api.voiceVoices).mockResolvedValue(saved.voices ?? VOICES);
+   vi.mocked(api.voicePrefs).mockResolvedValue(saved.prefs ?? PREFS);
+   vi.mocked(api.voiceEngineStatus).mockResolvedValue(saved.engine ?? ENGINE);
+   vi.mocked(api.voiceClips).mockResolvedValue({ clips: saved.clips ?? [], next: saved.next ?? null });
+@@ -89,6 +91,86 @@ export async function showVoice(saved: Partial<Saved> = {}, adjust?: () => void)
+   await flush();
+ }
+ 
++/** Opens a Radix menu from its button, as a pointer does (jsdom sends no pointer events on a
++ *  click). */
++export async function openMenu(trigger: HTMLElement) {
++  await act(async () => {
++    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
++  });
++  await flush();
++}
++
++/** Lets a timer of `ms` run out, with what it starts. */
++export async function wait(ms: number) {
++  await act(async () => {
++    await new Promise((resolve) => setTimeout(resolve, ms));
++  });
++}
++
++/** The sound jsdom lacks (Task W2): `blob:` URLs, each "blob:clip-n" in the order made, and an
++ *  `<audio>` that plays: `play` and `pause` flip the element's `paused` and send its event, as
++ *  a browser does. `loaded` gives an element its length, as its metadata would; `at` moves its
++ *  time on, as playing does; `end` plays it out. `restore` puts jsdom back. */
++export function fakeSound() {
++  const sounding = new WeakSet<HTMLMediaElement>();
++  const made: string[] = [];
++  const revoked: string[] = [];
++  const original = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
++  URL.createObjectURL = vi.fn(() => {
++    made.push(`blob:clip-${made.length + 1}`);
++    return made[made.length - 1]!;
++  });
++  URL.revokeObjectURL = vi.fn((url: string) => {
++    revoked.push(url);
++  });
++  const paused = vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(function (this: HTMLMediaElement) {
++    return !sounding.has(this);
++  });
++  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async function (this: HTMLMediaElement) {
++    sounding.add(this);
++    this.dispatchEvent(new Event("play"));
++  });
++  const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(function (this: HTMLMediaElement) {
++    if (!sounding.has(this)) return;
++    sounding.delete(this);
++    this.dispatchEvent(new Event("pause"));
++  });
++  const load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
++  return {
++    made,
++    revoked,
++    play,
++    pause,
++    /** The element has read its sound: it is `seconds` long. */
++    async loaded(audio: HTMLMediaElement, seconds: number) {
++      Object.defineProperty(audio, "duration", { value: seconds, configurable: true });
++      await act(async () => {
++        audio.dispatchEvent(new Event("loadedmetadata"));
++      });
++    },
++    /** Playing has reached `seconds`. */
++    async at(audio: HTMLMediaElement, seconds: number) {
++      audio.currentTime = seconds;
++      await act(async () => {
++        audio.dispatchEvent(new Event("timeupdate"));
++      });
++    },
++    /** The sound played to its end. */
++    async end(audio: HTMLMediaElement) {
++      sounding.delete(audio);
++      await act(async () => {
++        audio.dispatchEvent(new Event("pause"));
++        audio.dispatchEvent(new Event("ended"));
++      });
++    },
++    restore() {
++      URL.createObjectURL = original.create;
++      URL.revokeObjectURL = original.revoke;
++      for (const spy of [paused, play, pause, load]) spy.mockRestore();
++    },
++  };
++}
++
+ /** What `ipc.onDownloadProgress` is mocked with: keeps the handler in `to.download`. */
+ export function downloadListener(to: { download?: (g: DownloadGroup) => void }) {
+   return async (handler: (g: DownloadGroup) => void) => {
+diff --git a/src/lib/words.test.ts b/src/lib/words.test.ts
+index b35e2b8..a24e0d3 100644
+--- a/src/lib/words.test.ts
++++ b/src/lib/words.test.ts
+@@ -1445,8 +1445,9 @@ describe("Voice's words (0.3.0)", () => {
+     expect(VOICE.card.from("ggml-org/Kokoro-82M-GGUF")).toBe("ggml-org/Kokoro-82M-GGUF on Hugging Face");
+     expect(VOICE.card.download).toBe("Download");
+     expect(VOICE.card.installed).toBe("Installed");
+-    expect(VOICE.clips).toEqual({ title: "Clips", none: "Nothing made yet." });
+-    expect(VOICE.composer).toEqual({ text: "Text to speak", placeholder: "Type what the voice should say…" });
++    expect(VOICE.clips).toEqual({ title: "Clips", none: "Nothing made yet.", showOlder: "Show older" });
++    expect(VOICE.composer.text).toBe("Text to speak");
++    expect(VOICE.composer.placeholder).toBe("Type what the voice should say…");
+     expect(VOICE.tryAgain).toBe("Try again");
+     const all = [
+       ...Object.values(VOICE.firstRun),
+@@ -1455,9 +1456,119 @@ describe("Voice's words (0.3.0)", () => {
+       VOICE.card.download,
+       VOICE.card.installed,
+       ...Object.values(VOICE.clips),
+-      ...Object.values(VOICE.composer),
++      VOICE.composer.text,
++      VOICE.composer.placeholder,
+       VOICE.tryAgain,
+     ];
+     for (const text of all) plain(text);
+   });
++
++  // Task W2: the composer, the pickers, the clips and their player.
++  it("keeps the composer's words: Create, the count, why Create is off, and the hints about lines with a name", async () => {
++    const { VOICE } = await import("./words");
++    const c = VOICE.composer;
++    expect(c.region).toBe("Make a clip");
++    expect(c.toolbar).toBe("Voice and model");
++    expect(c.create).toBe("Create");
++    expect(c.count(0)).toBe("0 characters");
++    expect(c.count(1)).toBe("1 character");
++    expect(c.count(12_345)).toBe("12,345 characters");
++    expect(c.noText).toBe("Type some text first.");
++    expect(c.noModel).toBe("Pick a voice model first.");
++    // Design 6.4, word for word.
++    expect(c.notCloning).toBe("This model can't use your voices. Pick a model that clones.");
++    expect(c.namesHint("Mira", "Tom")).toBe(
++      'Start a line with a voice\'s name, like "Mira:" or "Tom:", and that voice speaks the line.',
++    );
++    expect(c.namesPlain("Mira")).toBe(
++      'Lines that start with a voice\'s name, like "Mira:", need a model that clones. This model reads them as plain text.',
++    );
++    expect(c.privacy).toBe("On this computer: your text and voices stay here");
++    const all = [
++      c.region, c.toolbar, c.create, c.count(2), c.noText, c.noModel, c.notCloning,
++      c.namesHint("Mira", "Tom"), c.namesPlain("Mira"), c.privacy,
++    ];
++    for (const text of all) plain(text);
++  });
++
++  it("keeps the voice picker's and the model sheet's words", async () => {
++    const { VOICE } = await import("./words");
++    const p = VOICE.picker;
++    expect(p.chip("Mira")).toBe("Voice: Mira");
++    expect(p.yours).toBe("Your voices");
++    // Design 6.4, word for word.
++    expect(p.cantUseYours).toBe("This model can't use your voices. Pick a model that clones.");
++    expect(p.getting).toBe("Getting this model's voices…");
++    expect(p.modelsOwn).toBe("The model's own voice");
++    expect(p.make).toBe("Make a voice from your audio");
++    expect(p.tryAgain).toBe("Try again");
++    const m = VOICE.models;
++    expect(m.chip("Kokoro 82M")).toBe("Model: Kokoro 82M");
++    expect(m.sheet).toBe("Voice models");
++    expect(m.here).toBe("On this computer");
++    expect(m.tag).toBe("free · private · nothing is sent");
++    // What a model does, in the verdict's words (design 6.3).
++    expect(m.clones).toBe("Clones voices");
++    expect(m.builtIn).toBe("Built-in voices");
++    expect(m.oneVoice).toBe("One voice");
++    expect(m.voices(54)).toBe("54 voices");
++    expect(m.languages(10)).toBe("10 languages");
++    expect(m.delete("Kokoro 82M")).toBe("Delete Kokoro 82M");
++    expect(m.confirmDelete("Kokoro 82M")).toBe(
++      "Delete Kokoro 82M? The files the app downloaded or copied for it are removed. Clips made with it stay.",
++    );
++    expect(m.getMore).toBe("Get more models");
++    const all = [
++      p.chip("Mira"), p.yours, p.cantUseYours, p.getting, p.modelsOwn, p.make, p.tryAgain,
++      m.chip("Kokoro 82M"), m.sheet, m.here, m.tag, m.clones, m.builtIn, m.oneVoice, m.voices(54), m.languages(10),
++      m.delete("Kokoro 82M"), m.confirmDelete("Kokoro 82M"), m.getMore,
++    ];
++    for (const text of all) plain(text);
++  });
++
++  it("keeps a clip card's and the player's words", async () => {
++    const { VOICE } = await import("./words");
++    const c = VOICE.clip;
++    // Design 6.5: "Speaking 3 of 12…".
++    expect(c.speaking(3, 12)).toBe("Speaking 3 of 12…");
++    expect(c.starting).toBe("Getting the voice ready…");
++    expect(c.progress).toBe("Progress");
++    expect(c.cancel).toBe("Cancel");
++    expect(c.stopped(1, 2)).toBe("Stopped at 1 of 2");
++    expect(c.stoppedEarly).toBe("Stopped before anything was made");
++    expect(c.saveAs).toBe("Save as…");
++    expect(c.copyText).toBe("Copy text");
++    expect(c.copied).toBe("Copied");
++    expect(c.noCopy).toBe("The text could not be copied.");
++    expect(c.makeAgain).toBe("Make again");
++    expect(c.delete).toBe("Delete");
++    expect(c.confirmDelete).toBe(
++      "Delete this clip? Its sound is removed from this computer. A copy you saved elsewhere stays.",
++    );
++    expect(c.details).toBe("Details");
++    expect(c.fileType).toBe("WAV audio");
++    expect(c.fileName).toBe("Voice clip");
++    expect(c.modelGone).toBe("The model it was made with is no longer on this computer, so the model chosen was left as it is.");
++    expect(c.voiceGone).toBe("The voice it was made with was not found, so the model's own voice is chosen.");
++    expect(c.joiner).toBe(" · ");
++    const p = VOICE.player;
++    expect(p.name).toBe("Player");
++    expect(p.play).toBe("Play");
++    expect(p.pause).toBe("Pause");
++    expect(p.loading).toBe("Getting the clip…");
++    expect(p.position).toBe("Position");
++    expect(p.at("0:03", "0:42")).toBe("0:03 of 0:42");
++    expect(p.shown("0:03", "0:42")).toBe("0:03 / 0:42");
++    expect(p.speed("1.25×")).toBe("Speed: 1.25×");
++    expect([0.75, 1, 1.25, 1.5].map(p.times)).toEqual(["0.75×", "1×", "1.25×", "1.5×"]);
++    expect(p.cantPlay).toBe("This clip could not be played.");
++    expect(p.tryAgain).toBe("Try again");
++    const all = [
++      c.speaking(3, 12), c.starting, c.progress, c.cancel, c.stopped(1, 2), c.stoppedEarly, c.saveAs, c.copyText,
++      c.copied, c.noCopy, c.makeAgain, c.delete, c.confirmDelete, c.details, c.fileType, c.fileName, c.modelGone,
++      c.voiceGone, p.name, p.play, p.pause, p.loading, p.position, p.at("0:03", "0:42"), p.shown("0:03", "0:42"),
++      p.speed("1×"), p.times(1.5), p.cantPlay, p.tryAgain,
++    ];
++    for (const text of all) plain(text);
++  });
+ });
+diff --git a/src/lib/words.ts b/src/lib/words.ts
+index 39434ab..78f5a32 100644
+--- a/src/lib/words.ts
++++ b/src/lib/words.ts
+@@ -2845,7 +2845,8 @@ export const VOICE_NAV = {
+ /** Every sentence the Voice section shows (design 6; each task of Voice adds its own here).
+  *  Task W1: the section's shell and its first run. A download's own words (how far it got,
+  *  Pause, Resume, Cancel, "Ready", *Use it*) are `STUDIO_DOWNLOADS`', as Voice shows a download
+- *  the way Studio does. */
++ *  the way Studio does. Task W2: the composer, the voice picker, the model chip and its sheet,
++ *  a clip's card and its player. */
+ export const VOICE = {
+   /** Why Voice runs on the processor although this computer has a graphics card (design 6.2):
+    *  one line under Voice's top bar, while the voice engine runs. */
+@@ -2875,15 +2876,118 @@ export const VOICE = {
+     download: LOCAL_MODELS.download,
+     installed: GET_MODELS.installed,
+   },
+-  /** The clips: the list's name, and what it says before any clip is made. */
++  /** The clips: the list's name, what it says before any clip is made, and the button that
++   *  reads the page of older ones. */
+   clips: {
+     title: "Clips",
+     none: "Nothing made yet.",
++    showOlder: "Show older",
+   },
+-  /** The text box. */
++  /** The composer (Task W2, design 6.1 and 6.5): the text box, its toolbar with the voice picker
++   *  and the model chip, the character count, Create and why it is off, the hints about lines
++   *  that start with a voice's name, and the line under it that says where the text goes. */
+   composer: {
++    region: "Make a clip",
+     text: "Text to speak",
+     placeholder: "Type what the voice should say…",
++    toolbar: "Voice and model",
++    create: STUDIO_DOCK.create,
++    /** Beside Create: "1 character", "12,345 characters". The design sets no limit. */
++    count: (n: number) => (n === 1 ? "1 character" : `${n.toLocaleString("en-US")} characters`),
++    /** Why Create is off: nothing typed; no model; a voice of the person's with a model that
++     *  does not clone (design 6.4's sentence). */
++    noText: "Type some text first.",
++    noModel: "Pick a voice model first.",
++    notCloning: "This model can't use your voices. Pick a model that clones.",
++    /** With two or more voices of the person's and a model that clones, named after two of them. */
++    namesHint: (first: string, second: string) =>
++      `Start a line with a voice's name, like "${first}:" or "${second}:", and that voice speaks the line.`,
++    /** With a model that does not clone, once the text has such a line. */
++    namesPlain: (name: string) =>
++      `Lines that start with a voice's name, like "${name}:", need a model that clones. This model reads them as plain text.`,
++    /** Under the composer, as Studio says it for a model on this computer. */
++    privacy: "On this computer: your text and voices stay here",
++  },
++  /** The voice picker (design 6.4, "Built-in voices"): its chip, the person's voices, the
++   *  model's own, and *Make a voice from your audio*. */
++  picker: {
++    /** The chip, named with the voice chosen: "Voice: Mira". */
++    chip: (voice: string) => `Voice: ${voice}`,
++    yours: "Your voices",
++    /** Under "Your voices", greyed, with a model that does not clone (design 6.4's sentence). */
++    cantUseYours: "This model can't use your voices. Pick a model that clones.",
++    /** While the model is loaded once so its voices are known. */
++    getting: "Getting this model's voices…",
++    /** A model with one voice, or the voice it uses when none is named. */
++    modelsOwn: "The model's own voice",
++    make: "Make a voice from your audio",
++    tryAgain: GET_MODELS.retry,
++  },
++  /** The model chip and the sheet it opens: the installed voice models, what each does (in the
++   *  verdict's words, design 6.3), its size and its Delete, and *Get more models*. */
++  models: {
++    /** The chip, named with the model chosen: "Model: Kokoro 82M". */
++    chip: (model: string) => `Model: ${model}`,
++    sheet: "Voice models",
++    here: MODEL_SHEET.local,
++    tag: STUDIO_PICKER.localTag,
++    clones: "Clones voices",
++    builtIn: "Built-in voices",
++    oneVoice: "One voice",
++    voices: (n: number) => `${n} voices`,
++    languages: (n: number) => `${n} languages`,
++    delete: (name: string) => `Delete ${name}`,
++    confirmDelete: (name: string) =>
++      `Delete ${name}? The files the app downloaded or copied for it are removed. Clips made with it stay.`,
++    getMore: MODEL_SHEET.getMore,
++  },
++  /** A clip's card (design 6.5): its progress while it is spoken, what it says once stopped,
++   *  and its actions. Why a clip failed and its notes are the backend's words. */
++  clip: {
++    /** "Speaking 3 of 12…": the piece being spoken, of all the text's pieces. */
++    speaking: (n: number, of: number) => `Speaking ${n} of ${of}…`,
++    /** Before the first piece, while the voice engine starts. */
++    starting: "Getting the voice ready…",
++    progress: STUDIO_CARD.progress,
++    cancel: STUDIO_CARD.cancel,
++    /** A clip stopped with Cancel: what was made is kept as a shorter clip. */
++    stopped: (done: number, total: number) => `Stopped at ${done} of ${total}`,
++    stoppedEarly: "Stopped before anything was made",
++    saveAs: STUDIO_VIEWER.saveAs,
++    copyText: "Copy text",
++    copied: STUDIO_VIEWER.copied,
++    noCopy: "The text could not be copied.",
++    /** Puts the clip's text, voice and model back in the composer; never starts it. */
++    makeAgain: "Make again",
++    delete: "Delete",
++    confirmDelete: "Delete this clip? Its sound is removed from this computer. A copy you saved elsewhere stays.",
++    details: STUDIO_CARD.details,
++    /** The save dialog: the file type's name, and the file's name when the text gives none. */
++    fileType: "WAV audio",
++    fileName: "Voice clip",
++    /** After *Make again*, when the model or the voice could not be put back. */
++    modelGone: "The model it was made with is no longer on this computer, so the model chosen was left as it is.",
++    voiceGone: "The voice it was made with was not found, so the model's own voice is chosen.",
++    /** Joins the voice and the model on a card. */
++    joiner: " · ",
++  },
++  /** A clip's player. */
++  player: {
++    name: "Player",
++    play: "Play",
++    pause: "Pause",
++    /** While the clip's sound is read, after Play is first pressed. */
++    loading: "Getting the clip…",
++    /** The seek bar, and where it stands, read out: "0:03 of 0:42". */
++    position: "Position",
++    at: (now: string, total: string) => `${now} of ${total}`,
++    /** The time beside the seek bar: "0:03 / 0:42". */
++    shown: (now: string, total: string) => `${now} / ${total}`,
++    /** The speed menu's button, named with the speed: "Speed: 1.25×". */
++    speed: (speed: string) => `Speed: ${speed}`,
++    times: (speed: number) => `${speed}×`,
++    cantPlay: "This clip could not be played.",
++    tryAgain: GET_MODELS.retry,
+   },
+   /** On the banner when what Voice has saved could not be read: reads it again. */
+   tryAgain: GET_MODELS.retry,
+diff --git a/src/store/voice.test.ts b/src/store/voice.test.ts
+index f930882..1200d2e 100644
+--- a/src/store/voice.test.ts
++++ b/src/store/voice.test.ts
+@@ -1,6 +1,7 @@
+ // Voice's store (0.3.0 Task W1): what Voice has saved, read when it is first shown; the three
+ // Voice events and the app's downloads, followed; the model Voice speaks with; and where a
+-// failure goes (the section's banner, never nowhere).
++// failure goes (the section's banner, never nowhere). Task W2: the first run's one rule, Make
++// again, the playback speed, and the one sound that plays at a time.
+ import { beforeEach, describe, expect, it, vi } from "vitest";
+ import type { DownloadGroup, ErrorInfo } from "../lib/types";
+ import type { VoiceClip, VoiceEngineStatus, VoiceModels } from "../components/voice/types";
+@@ -17,7 +18,9 @@ const api = await import("../components/voice/api");
+ const { CLIPS, clip, download, ENGINE, KOKORO, models, PREFS, QWEN, VOICES } = await import(
+   "../components/voice/testing/fixtures"
+ );
+-const { followVoice, processorNote, useVoice } = await import("./voice");
++const { followVoice, isFirstRun, playbackEnded, playbackStarted, processorNote, stopAllPlayback, useVoice } = await import(
++  "./voice"
++);
+ const { useDownloads } = await import("./downloads");
+ 
+ const INITIAL = useVoice.getState();
+@@ -40,6 +43,7 @@ function saved(patch: { models?: VoiceModels; clips?: VoiceClip[]; next?: string
+   vi.mocked(api.voicePrefs).mockResolvedValue(PREFS);
+   vi.mocked(api.voiceEngineStatus).mockResolvedValue(patch.engine ?? ENGINE);
+   vi.mocked(api.voiceClips).mockResolvedValue({ clips: patch.clips ?? [], next: patch.next ?? null });
++  vi.mocked(api.voiceSetPrefs).mockImplementation(async (change) => ({ ...PREFS, ...change }));
+ }
+ 
+ /** The handlers the store gave the three Voice events and `download-progress`, once it follows. */
+@@ -78,6 +82,8 @@ beforeEach(() => {
+ describe("what Voice has saved", () => {
+   it("is read in five reads when Voice is first shown: models, voices, preferences, the engine, the newest clips", async () => {
+     saved({ models: models([KOKORO]), clips: CLIPS, next: "older" });
++    const prefs = { ...PREFS, defaultModelId: KOKORO.id };
++    vi.mocked(api.voicePrefs).mockResolvedValue(prefs);
+     expect(useVoice.getState().loaded).toBe(false);
+     await useVoice.getState().load();
+     expect(api.voiceModels).toHaveBeenCalledTimes(1);
+@@ -90,7 +96,7 @@ describe("what Voice has saved", () => {
+     expect(s.loaded).toBe(true);
+     expect(s.models?.installed).toEqual([KOKORO]);
+     expect(s.voices).toEqual(VOICES);
+-    expect(s.prefs).toEqual(PREFS);
++    expect(s.prefs).toEqual(prefs);
+     expect(s.engine).toEqual(ENGINE);
+     expect(s.clips.map((c) => c.id)).toEqual(["clip-4", "clip-3", "clip-2", "clip-1"]);
+     expect(s.next).toBe("older");
+@@ -121,14 +127,15 @@ describe("what Voice has saved", () => {
+   });
+ 
+   it("read again, takes the models, voices, preferences and the engine, and leaves the clips", async () => {
+-    saved({ clips: [clip()] });
++    saved({ models: models([KOKORO]), clips: [clip()] });
++    vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, defaultModelId: KOKORO.id });
+     await useVoice.getState().load();
+     vi.clearAllMocks();
+-    saved({ models: models([KOKORO]) });
+-    vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, readAloud: true });
++    saved({ models: models([KOKORO, QWEN]) });
++    vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, defaultModelId: KOKORO.id, readAloud: true });
+     await useVoice.getState().reread();
+     expect(api.voiceClips).not.toHaveBeenCalled();
+-    expect(useVoice.getState().models?.installed).toEqual([KOKORO]);
++    expect(useVoice.getState().models?.installed).toEqual([KOKORO, QWEN]);
+     expect(useVoice.getState().prefs?.readAloud).toBe(true);
+     expect(useVoice.getState().clips).toHaveLength(1);
+   });
+@@ -172,31 +179,62 @@ describe("the model Voice speaks with", () => {
+     expect(useVoice.getState().voice).toEqual({ kind: "builtIn", name: "af_bella" });
+   });
+ 
+-  it("Use it picks a model, closes Get models, and makes it the default while there is none", async () => {
++  it("a default voice the starting model is known not to have gives way to the model's own; one it has stays", async () => {
++    saved({ models: models([KOKORO]) });
++    const prefs = { ...PREFS, defaultModelId: KOKORO.id };
++    vi.mocked(api.voicePrefs).mockResolvedValue({ ...prefs, defaultVoice: { kind: "builtIn", name: "Vivian" } });
++    await useVoice.getState().load();
++    expect(useVoice.getState().voice).toEqual({ kind: "default" });
++    useVoice.setState(INITIAL, true);
++    vi.mocked(api.voicePrefs).mockResolvedValue({ ...prefs, defaultVoice: { kind: "builtIn", name: "bm_george" } });
++    await useVoice.getState().load();
++    expect(useVoice.getState().voice).toEqual({ kind: "builtIn", name: "bm_george" });
++  });
++
++  it("the model chosen for the person becomes the default while there is none, so reading aloud has a model too", async () => {
+     saved({ models: models([KOKORO, QWEN]) });
+     await useVoice.getState().load();
+-    vi.mocked(api.voiceSetPrefs).mockResolvedValue({ ...PREFS, defaultModelId: QWEN.id });
++    expect(useVoice.getState().modelId).toBe(KOKORO.id);
++    expect(api.voiceSetPrefs).toHaveBeenCalledExactlyOnceWith({ defaultModelId: KOKORO.id });
++    await flush();
++    expect(useVoice.getState().prefs?.defaultModelId).toBe(KOKORO.id);
++  });
++
++  it("Use it picks a model and closes Get models, and leaves a default that is installed alone", async () => {
++    saved({ models: models([KOKORO, QWEN]) });
++    vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, defaultModelId: KOKORO.id });
++    await useVoice.getState().load();
+     useVoice.getState().showGetModels(true);
+     useVoice.getState().pickModel(QWEN.id);
+     expect(useVoice.getState()).toMatchObject({ modelId: QWEN.id, getModelsOpen: false });
+-    expect(api.voiceSetPrefs).toHaveBeenCalledWith({ defaultModelId: QWEN.id });
+-    await flush();
+-    expect(useVoice.getState().prefs?.defaultModelId).toBe(QWEN.id);
+-    // With a default that is installed, picking another model leaves the default alone.
+-    vi.mocked(api.voiceSetPrefs).mockClear();
+-    useVoice.getState().pickModel(KOKORO.id);
+-    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+     expect(api.voiceSetPrefs).not.toHaveBeenCalled();
+   });
+ 
+-  it("a default that could not be saved is said on the banner, and the model is used all the same", async () => {
+-    saved({ models: models([KOKORO]) });
++  it("a default that could not be saved is said on the banner, the model is used all the same, and Use it saves it", async () => {
++    saved({ models: models([KOKORO, QWEN]) });
++    vi.mocked(api.voiceSetPrefs).mockRejectedValueOnce(REFUSED);
+     await useVoice.getState().load();
+-    vi.mocked(api.voiceSetPrefs).mockRejectedValue(REFUSED);
+-    useVoice.getState().pickModel(KOKORO.id);
+     await flush();
+     expect(useVoice.getState().modelId).toBe(KOKORO.id);
+     expect(useVoice.getState().error).toEqual(REFUSED);
++    useVoice.getState().pickModel(QWEN.id);
++    expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ defaultModelId: QWEN.id });
++    await flush();
++    expect(useVoice.getState().prefs?.defaultModelId).toBe(QWEN.id);
++  });
++
++  it("a built-in voice the newly picked model does not have gives way to the model's own voice; one it has stays", async () => {
++    saved({ models: models([KOKORO, { ...QWEN, voices: ["Vivian"], defaultVoice: "Vivian" }]) });
++    await useVoice.getState().load();
++    useVoice.getState().setVoice({ kind: "builtIn", name: "af_bella" });
++    useVoice.getState().pickModel(KOKORO.id);
++    expect(useVoice.getState().voice).toEqual({ kind: "builtIn", name: "af_bella" });
++    useVoice.getState().pickModel(QWEN.id);
++    expect(useVoice.getState().voice).toEqual({ kind: "default" });
++    // A voice of the person's own stays chosen: the composer says when the model cannot use it.
++    useVoice.getState().setVoice({ kind: "own", voiceId: "voice-mira" });
++    useVoice.getState().pickModel(KOKORO.id);
++    expect(useVoice.getState().voice).toEqual({ kind: "own", voiceId: "voice-mira" });
+   });
+ 
+   it("a model that was deleted is no longer the one used: the next installed one is, or none", async () => {
+@@ -214,6 +252,39 @@ describe("the model Voice speaks with", () => {
+   });
+ });
+ 
++describe("the first run", () => {
++  it("is shown while no model is chosen and none is installed", async () => {
++    await useVoice.getState().load();
++    expect(useVoice.getState()).toMatchObject({ loaded: true, modelId: null });
++    expect(isFirstRun(useVoice.getState())).toBe(true);
++  });
++
++  it("is over once a model is installed: back at Voice after one finished installing meanwhile, it is chosen", async () => {
++    await useVoice.getState().load();
++    expect(isFirstRun(useVoice.getState())).toBe(true);
++    // Its download ended while the chat was shown; Voice shown again reads what is there now.
++    saved({ models: models([KOKORO]) });
++    await useVoice.getState().reread();
++    expect(useVoice.getState().modelId).toBe(KOKORO.id);
++    expect(isFirstRun(useVoice.getState())).toBe(false);
++  });
++
++  it("never shows with a model installed, whichever read found it, and is back when the last model is deleted", async () => {
++    saved({ models: models([KOKORO]) });
++    await useVoice.getState().load();
++    expect(isFirstRun(useVoice.getState())).toBe(false);
++    vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
++    vi.mocked(api.voiceModels).mockResolvedValue(models());
++    await useVoice.getState().deleteModel(KOKORO.id);
++    expect(isFirstRun(useVoice.getState())).toBe(true);
++    // Read again by any of its ways (here: after a download), one installed and none chosen is chosen.
++    vi.mocked(api.voiceModels).mockResolvedValue(models([QWEN]));
++    await useVoice.getState().refreshModels();
++    expect(useVoice.getState().modelId).toBe(QWEN.id);
++    expect(isFirstRun(useVoice.getState())).toBe(false);
++  });
++});
++
+ describe("following the backend", () => {
+   it("follows the three Voice events and the app's downloads, and stops each", async () => {
+     const stop = followVoice();
+@@ -299,16 +370,29 @@ describe("following the backend", () => {
+     stop();
+   });
+ 
+-  it("a model that arrives while the first run is shown is not picked by itself: Use it picks it", async () => {
++  it("a model that arrives while none is chosen is chosen, and the first run is over", async () => {
+     await useVoice.getState().load();
++    expect(isFirstRun(useVoice.getState())).toBe(true);
+     const stop = followVoice();
+     await flush();
+     vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+     heard.modelsChanged!();
+     await flush();
+-    expect(useVoice.getState().modelId).toBeNull();
+-    // Shown again later (back from the chat), Voice starts on the model that is there now.
+-    await useVoice.getState().reread();
++    expect(useVoice.getState().modelId).toBe(KOKORO.id);
++    expect(isFirstRun(useVoice.getState())).toBe(false);
++    // As with Use it, it becomes the default while there is none.
++    expect(api.voiceSetPrefs).toHaveBeenCalledExactlyOnceWith({ defaultModelId: KOKORO.id });
++    stop();
++  });
++
++  it("a model that arrives while another is chosen changes nothing: Use it picks it", async () => {
++    saved({ models: models([KOKORO]) });
++    await useVoice.getState().load();
++    const stop = followVoice();
++    await flush();
++    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO, QWEN]));
++    heard.modelsChanged!();
++    await flush();
+     expect(useVoice.getState().modelId).toBe(KOKORO.id);
+     stop();
+   });
+@@ -504,3 +588,114 @@ describe("the processor note", () => {
+     expect(processorNote({ ...ENGINE, state: "ready", note: "somethingNew" as never })).toBeNull();
+   });
+ });
++
++describe("making a clip", () => {
++  it("Create's new clip joins the clips at the top, and is the one the view shows", async () => {
++    saved({ models: models([KOKORO]), clips: [clip({ id: "a" })] });
++    await useVoice.getState().load();
++    expect(useVoice.getState().startedClip).toBeNull();
++    vi.mocked(api.voiceClipStart).mockResolvedValue(clip({ id: "new", seq: 1, state: "working", createdAt: "2026-11-30T11:00:00Z" }));
++    await useVoice.getState().startClip("Hello.", KOKORO.id, { kind: "default" });
++    expect(useVoice.getState().clips.map((c) => c.id)).toEqual(["new", "a"]);
++    expect(useVoice.getState().startedClip).toBe("new");
++  });
++
++  it("a model's voices are asked for once while the answer is on its way", async () => {
++    saved({ models: models([QWEN]) });
++    await useVoice.getState().load();
++    let answer: (m: typeof QWEN) => void = () => undefined;
++    vi.mocked(api.voiceModelPrepare).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
++    const first = useVoice.getState().prepareModel(QWEN.id);
++    const second = useVoice.getState().prepareModel(QWEN.id);
++    expect(api.voiceModelPrepare).toHaveBeenCalledTimes(1);
++    answer({ ...QWEN, voices: [], defaultVoice: null });
++    await Promise.all([first, second]);
++    expect(useVoice.getState().models?.installed[0]?.voices).toEqual([]);
++    // Once answered, a later ask is a new one.
++    void useVoice.getState().prepareModel(QWEN.id);
++    expect(api.voiceModelPrepare).toHaveBeenCalledTimes(2);
++  });
++});
++
++describe("Make again", () => {
++  const QWEN_READY = { ...QWEN, voices: [], defaultVoice: null };
++
++  it("puts the clip's text, model and voice back in the composer, and starts nothing", async () => {
++    saved({ models: models([KOKORO, QWEN_READY]) });
++    await useVoice.getState().load();
++    useVoice.getState().setText("Something else.");
++    const made = clip({ text: "Mira: Where were you?", modelId: QWEN.id, modelName: QWEN.name, voiceLabel: "Mira" });
++    expect(useVoice.getState().makeAgain(made)).toEqual({ model: true, voice: true });
++    expect(useVoice.getState()).toMatchObject({
++      text: "Mira: Where were you?",
++      modelId: QWEN.id,
++      voice: { kind: "own", voiceId: "voice-mira" },
++    });
++    expect(api.voiceClipStart).not.toHaveBeenCalled();
++  });
++
++  it("finds a built-in voice of the clip's model by its name, and the first of several voices of the person's", async () => {
++    saved({ models: models([KOKORO, QWEN_READY]) });
++    await useVoice.getState().load();
++    useVoice.getState().pickModel(QWEN.id);
++    expect(useVoice.getState().makeAgain(clip({ voiceLabel: "bm_george" }))).toEqual({ model: true, voice: true });
++    expect(useVoice.getState()).toMatchObject({ modelId: KOKORO.id, voice: { kind: "builtIn", name: "bm_george" } });
++    const two = clip({ modelId: QWEN.id, modelName: QWEN.name, voiceLabel: "Tom, Mira" });
++    expect(useVoice.getState().makeAgain(two)).toEqual({ model: true, voice: true });
++    expect(useVoice.getState()).toMatchObject({ modelId: QWEN.id, voice: { kind: "own", voiceId: "voice-tom" } });
++  });
++
++  it("says which of the model and the voice could not be put back: a model that is gone leaves the one chosen, a voice that is gone the model's own", async () => {
++    saved({ models: models([KOKORO]) });
++    await useVoice.getState().load();
++    useVoice.getState().setVoice({ kind: "builtIn", name: "af_bella" });
++    const gone = clip({ text: "Old words.", modelId: null, modelName: "A deleted model", voiceLabel: "voice deleted" });
++    expect(useVoice.getState().makeAgain(gone)).toEqual({ model: false, voice: false });
++    expect(useVoice.getState()).toMatchObject({ text: "Old words.", modelId: KOKORO.id, voice: { kind: "default" } });
++    // A clip made with the model's own voice is named by the model, and is put back as that.
++    const own = clip({ voiceLabel: KOKORO.name });
++    expect(useVoice.getState().makeAgain(own)).toEqual({ model: true, voice: true });
++    expect(useVoice.getState().voice).toEqual({ kind: "default" });
++  });
++});
++
++describe("the playback speed", () => {
++  it("starts at 1 and is kept for the session, not in the preferences", async () => {
++    await useVoice.getState().load();
++    expect(useVoice.getState().speed).toBe(1);
++    useVoice.getState().setSpeed(1.25);
++    expect(useVoice.getState().speed).toBe(1.25);
++    expect(api.voiceSetPrefs).not.toHaveBeenCalled();
++  });
++});
++
++describe("one sound at a time", () => {
++  it("a sound that starts pauses the one playing, and stopAllPlayback pauses whatever plays", () => {
++    const first = vi.fn();
++    const second = vi.fn();
++    playbackStarted(first);
++    expect(first).not.toHaveBeenCalled();
++    playbackStarted(second);
++    expect(first).toHaveBeenCalledTimes(1);
++    expect(second).not.toHaveBeenCalled();
++    stopAllPlayback();
++    expect(second).toHaveBeenCalledTimes(1);
++    // With nothing playing, it does nothing.
++    stopAllPlayback();
++    expect(first).toHaveBeenCalledTimes(1);
++    expect(second).toHaveBeenCalledTimes(1);
++  });
++
++  it("a sound that ended by itself is not paused later, and the same sound started again is not paused", () => {
++    const first = vi.fn();
++    playbackStarted(first);
++    playbackEnded(first);
++    stopAllPlayback();
++    expect(first).not.toHaveBeenCalled();
++    playbackStarted(first);
++    playbackStarted(first);
++    expect(first).not.toHaveBeenCalled();
++    stopAllPlayback();
++    expect(first).toHaveBeenCalledTimes(1);
++  });
++});
+diff --git a/src/store/voice.ts b/src/store/voice.ts
+index 1e49507..035448f 100644
+--- a/src/store/voice.ts
++++ b/src/store/voice.ts
+@@ -8,6 +8,11 @@
+ // Voice speaks with, the voice chosen and the text typed; whether Get models is open; and one
+ // action for every command of the Voice contract (../components/voice/api.ts).
+ //
++// Task W2, making clips: the first run's one rule (`isFirstRun`, and the model the store chooses
++// when one is installed and none chosen, whichever read found it); *Make again*; the playback
++// speed, kept for the session; and the one sound that plays at a time (`playbackStarted`,
++// `playbackEnded`, `stopAllPlayback`).
++//
+ // Where a failure goes. An action rejects with what went wrong, and whoever called it shows it:
+ // `fail` puts it on the section's banner (`error`), and a dialog may show it beside what was
+ // pressed instead. What the store starts by itself (the models read again after an event, the
+@@ -58,15 +63,21 @@ export interface VoiceState {
+   error: ErrorInfo | null;
+   /** Whether Get models is open (a full view, in place of the clips and the text box). */
+   getModelsOpen: boolean;
+-  /** The model Voice speaks with; `null` while none is chosen, which shows the first run. It
+-   *  starts at the preferences' default model when that is installed, else at the first
+-   *  installed one. A model that arrives while the first run is shown is not chosen for the
+-   *  person: its card offers *Use it*. */
++  /** The model Voice speaks with; `null` only while none is installed, which shows the first
++   *  run (`isFirstRun`). Whenever the models are read with one installed and none chosen (or
++   *  the chosen one gone), one is chosen: the preferences' default model when it is installed,
++   *  else the first installed one. So a model that finishes installing ends the first run,
++   *  whether Voice was shown then or is shown again later. A model that arrives while another
++   *  is chosen changes nothing: its card offers *Use it*. */
+   modelId: string | null;
+   /** The voice chosen; it starts at the preferences' default voice. */
+   voice: VoiceChoice;
+   /** The text typed in the text box. */
+   text: string;
++  /** How fast clips play: 0.75, 1, 1.25 or 1.5. Kept for the session, not in the preferences. */
++  speed: number;
++  /** The clip Create last started here; the view brings its card into sight. */
++  startedClip: string | null;
+   /** The voice models' downloads that finished while Voice followed them, by download group id,
+    *  newest first: their cards say "Ready" with *Use it* until the model is used. */
+   doneDownloads: string[];
+@@ -81,12 +92,18 @@ export interface VoiceState {
+   fail(e: unknown): void;
+   dismissError(): void;
+   showGetModels(open: boolean): void;
+-  /** *Use it*: installed model `id` is the one Voice speaks with, and Get models closes. While
+-   *  the preferences have no default model that is installed, it becomes the default too, so
+-   *  reading aloud in a chat has a model without a visit to Settings. */
++  /** *Use it*, and a model picked in the model sheet: installed model `id` is the one Voice
++   *  speaks with, and Get models closes. While the preferences have no default model that is
++   *  installed, it becomes the default too, so reading aloud in a chat has a model without a
++   *  visit to Settings. A built-in voice the model does not have gives way to its own voice. */
+   pickModel(id: string): void;
+   setVoice(voice: VoiceChoice): void;
+   setText(text: string): void;
++  setSpeed(speed: number): void;
++  /** *Make again*: puts `clip`'s text, model and voice back in the composer, and starts nothing.
++   *  Says which of the two could be put back: a model that is gone leaves the one chosen, and a
++   *  voice that cannot be found leaves the model's own voice chosen. */
++  makeAgain(clip: VoiceClip): { model: boolean; voice: boolean };
+   /** A clip's state from its event or a command's answer; of two copies of a clip, only the one
+    *  with the higher `seq` is kept. */
+   applyClip(clip: VoiceClip): void;
+@@ -99,7 +116,8 @@ export interface VoiceState {
+   /** Download on a suggested model's card: starts it, reads the downloads and the models again
+    *  so the card shows it, and returns the download group's id. */
+   downloadSuggested(catalogId: string): Promise<string>;
+-  /** Loads a model once so its voices are known; it takes its place among the installed ones. */
++  /** Loads a model once so its voices are known; it takes its place among the installed ones.
++   *  Asked again while the answer is on its way, it is that same ask. */
+   prepareModel(id: string): Promise<VoiceModel>;
+   deleteModel(id: string): Promise<void>;
+   refreshEngine(): Promise<void>;
+@@ -116,7 +134,7 @@ export interface VoiceState {
+   /** Deletes a voice; when it was the one chosen, the model's own voice is. */
+   deleteVoice(id: string): Promise<void>;
+   voiceReference(id: string): Promise<ArrayBuffer>;
+-  /** Create: the new clip joins the clips at the top. */
++  /** Create: the new clip joins the clips at the top, and is `startedClip`. */
+   startClip(text: string, modelId: string, voice: VoiceChoice): Promise<VoiceClip>;
+   cancelClip(id: string): Promise<void>;
+   /** *Show older*: the page of clips after the ones held; nothing when there is none. */
+@@ -167,6 +185,47 @@ function startingModel(models: VoiceModels | null, prefs: VoicePrefs | null): st
+   return models?.installed[0]?.id ?? null;
+ }
+ 
++/** The first run's rule, in one place: "Get a voice model" shows while no model is chosen and
++ *  none is installed. With one installed and none chosen the store chooses one as it reads the
++ *  models (`modelId`), so the two never disagree: the composer is there exactly when a model
++ *  is chosen. */
++export function isFirstRun(s: Pick<VoiceState, "modelId" | "models">): boolean {
++  return s.modelId === null && (s.models?.installed.length ?? 0) === 0;
++}
++
++/** `voice` as it stands once `model` is the one chosen: a built-in voice the model is not known
++ *  to have gives way to the model's own voice. A voice of the person's stays (the composer
++ *  says when the model cannot use it). */
++function voiceFor(voice: VoiceChoice, model: VoiceModel | undefined): VoiceChoice {
++  if (voice.kind !== "builtIn") return voice;
++  return model?.voices?.includes(voice.name) ? voice : { kind: "default" };
++}
++
++/** The voice to start with: the preferences' default voice, unless it is a built-in voice the
++ *  chosen model is known not to have (a model never loaded is taken at the preferences' word). */
++function startingVoice(prefs: VoicePrefs, model: VoiceModel | undefined): VoiceChoice {
++  const voice = prefs.defaultVoice;
++  if (voice.kind !== "builtIn" || !model || model.voices === null) return voice;
++  return model.voices.includes(voice.name) ? voice : { kind: "default" };
++}
++
++/** The voice `clip`'s label names, among the person's voices and `model`'s built-in ones (the
++ *  model the composer then holds): "Mira", "af_heart", or the first of "Mira, Tom" that is
++ *  found. A clip made with its model's own voice is named by that voice or by the model.
++ *  `null` when it cannot be found ("voice deleted", or a voice renamed since). The clip
++ *  records the voice by its label only. */
++function voiceOfClip(clip: VoiceClip, voices: Voice[], model: VoiceModel | undefined): VoiceChoice | null {
++  const label = clip.voiceLabel;
++  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
++  for (const name of [label, ...label.split(",")]) {
++    const own = voices.find((v) => same(v.name, name));
++    if (own) return { kind: "own", voiceId: own.id };
++    const builtIn = model?.voices?.find((v) => same(v, name));
++    if (builtIn !== undefined) return { kind: "builtIn", name: builtIn };
++  }
++  return label.trim() === "" || same(label, clip.modelName) ? { kind: "default" } : null;
++}
++
+ /** Whether `group` downloads a voice model: the backend says which (`voiceModelId`), or a
+  *  suggested model names it as its download. */
+ function isVoiceDownload(group: VoiceDownloadGroup, models: VoiceModels | null): boolean {
+@@ -183,19 +242,60 @@ let modelsAsked = 0;
+  *  runs the view's effect twice), it is that same read, never a second one beside it. */
+ let loading: Promise<void> | null = null;
+ 
++/** Each model being loaded for its voices, by id, while the answer is on its way. */
++const preparing = new Map<string, Promise<VoiceModel>>();
++
++/** What pauses the one sound Voice plays now; `null` while nothing plays. */
++let playing: (() => void) | null = null;
++
++/** A sound starts: whatever played is paused first, so one sound plays at a time. `stop` is
++ *  what pauses this one. A clip's player calls it; reading aloud in a chat can too. */
++export function playbackStarted(stop: () => void): void {
++  const before = playing;
++  playing = stop;
++  if (before !== null && before !== stop) before();
++}
++
++/** That sound paused or ended by itself, or its player went: nothing is left to pause. */
++export function playbackEnded(stop: () => void): void {
++  if (playing === stop) playing = null;
++}
++
++/** Pauses whatever Voice plays now; nothing when nothing plays. For whoever else is about to
++ *  make sound (reading aloud in a chat). */
++export function stopAllPlayback(): void {
++  const stop = playing;
++  playing = null;
++  stop?.();
++}
++
+ export const useVoice = create<VoiceState>()((set, get) => {
+-  /** Reads the models; only the newest read asked is kept. `start` (the first read, and Voice
+-   *  shown again) also chooses a model when none is; otherwise only a chosen model that is gone
+-   *  is replaced. */
+-  async function readModels(start: boolean, prefs?: VoicePrefs): Promise<void> {
++  /** While the preferences have no default model that is installed, model `id` becomes the
++   *  default, so reading aloud in a chat has a model without a visit to Settings. A save that
++   *  fails is said on the banner; the model is used all the same. */
++  function saveDefault(id: string, prefs: VoicePrefs | null, models: VoiceModels | null): void {
++    if (prefs !== null && !isInstalled(models, prefs.defaultModelId)) {
++      get().setPrefs({ defaultModelId: id }).catch(get().fail);
++    }
++  }
++
++  /** Reads the models; only the newest read asked is kept. The first run's rule (`isFirstRun`)
++   *  is kept here, for every read alike (the first, Voice shown again, an event, a download
++   *  that ended, a model deleted): the chosen model stays while it is installed; with none
++   *  chosen, or the chosen one gone, the starting model is chosen, and is the default while
++   *  there is none. */
++  async function readModels(): Promise<void> {
+     const asked = ++modelsAsked;
+     const models = await api.voiceModels();
+     if (asked !== modelsAsked) return;
+-    set((s) => {
+-      const kept = isInstalled(models, s.modelId);
+-      const modelId = kept ? s.modelId : start || s.modelId !== null ? startingModel(models, prefs ?? s.prefs) : null;
+-      return { models, modelId };
+-    });
++    const before = get().modelId;
++    const modelId = isInstalled(models, before) ? before : startingModel(models, get().prefs);
++    set((s) => ({
++      models,
++      modelId,
++      voice: modelId === before ? s.voice : voiceFor(s.voice, models.installed.find((m) => m.id === modelId)),
++    }));
++    if (modelId !== null && modelId !== before) saveDefault(modelId, get().prefs, models);
+   }
+ 
+   /** Reads the engine's status, unless its event said something newer meanwhile. */
+@@ -213,12 +313,12 @@ export const useVoice = create<VoiceState>()((set, get) => {
+       api.voiceClips(null),
+       readEngine(),
+     ]);
+-    await readModels(true, prefs);
++    // The preferences first: the model to start on is theirs.
++    set({ voices, prefs });
++    await readModels();
+     set((s) => ({
+       loaded: true,
+-      voices,
+-      prefs,
+-      voice: prefs.defaultVoice,
++      voice: startingVoice(prefs, s.models?.installed.find((m) => m.id === s.modelId)),
+       // What `voice-clip` said while the page was on its way is newer.
+       clips: withClips(s.clips, page.clips),
+       next: page.next,
+@@ -247,6 +347,8 @@ export const useVoice = create<VoiceState>()((set, get) => {
+     modelId: null,
+     voice: { kind: "default" },
+     text: "",
++    speed: 1,
++    startedClip: null,
+     doneDownloads: [],
+ 
+     load: () => {
+@@ -258,7 +360,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
+     reread: async () => {
+       const [voices, prefs] = await Promise.all([api.voiceVoices(), api.voicePrefs(), readEngine()]);
+       set({ voices, prefs });
+-      await readModels(true, prefs);
++      await readModels();
+     },
+     fail: (e) => set({ error: toErrorInfo(e) }),
+     dismissError: () => set({ error: null }),
+@@ -270,37 +372,57 @@ export const useVoice = create<VoiceState>()((set, get) => {
+           .groups.filter((g: VoiceDownloadGroup) => g.voiceModelId === id)
+           .map((g) => g.id),
+       );
+-      set((s) => ({ modelId: id, getModelsOpen: false, doneDownloads: s.doneDownloads.filter((g) => !its.has(g)) }));
+-      const { prefs, models } = get();
+-      if (prefs !== null && !isInstalled(models, prefs.defaultModelId)) {
+-        get().setPrefs({ defaultModelId: id }).catch(get().fail);
+-      }
++      set((s) => ({
++        modelId: id,
++        getModelsOpen: false,
++        doneDownloads: s.doneDownloads.filter((g) => !its.has(g)),
++        voice: voiceFor(s.voice, s.models?.installed.find((m) => m.id === id)),
++      }));
++      saveDefault(id, get().prefs, get().models);
+     },
+     setVoice: (voice) => set({ voice }),
+     setText: (text) => set({ text }),
++    setSpeed: (speed) => set({ speed }),
++    makeAgain: (clip) => {
++      const s = get();
++      const installed = s.models?.installed ?? [];
++      const theirs = installed.find((m) => m.id === clip.modelId);
++      if (theirs && theirs.id !== s.modelId) s.pickModel(theirs.id);
++      const voice = voiceOfClip(clip, s.voices, theirs ?? installed.find((m) => m.id === get().modelId));
++      set({ text: clip.text, voice: voice ?? { kind: "default" } });
++      return { model: theirs !== undefined, voice: voice !== null };
++    },
+     applyClip: (clip) => set((s) => ({ clips: withClips(s.clips, [clip]) })),
+     applyEngine: (engine) => {
+       engineHeard += 1;
+       set({ engine });
+     },
+ 
+-    refreshModels: () => readModels(false),
++    refreshModels: () => readModels(),
+     downloadSuggested: async (catalogId) => {
+       const group = await api.voiceDownloadSuggested(catalogId);
+       await readDownloads();
+-      await readModels(false).catch((e: unknown) => console.warn("Voice: the models could not be read again", e));
++      await readModels().catch((e: unknown) => console.warn("Voice: the models could not be read again", e));
+       return group;
+     },
+-    prepareModel: async (id) => {
+-      const model = await api.voiceModelPrepare(id);
+-      set((s) => ({
+-        models: s.models && { ...s.models, installed: s.models.installed.map((m) => (m.id === model.id ? model : m)) },
+-      }));
+-      return model;
++    prepareModel: (id) => {
++      const asked = preparing.get(id);
++      if (asked) return asked;
++      const answer = api
++        .voiceModelPrepare(id)
++        .then((model) => {
++          set((s) => ({
++            models: s.models && { ...s.models, installed: s.models.installed.map((m) => (m.id === model.id ? model : m)) },
++          }));
++          return model;
++        })
++        .finally(() => preparing.delete(id));
++      preparing.set(id, answer);
++      return answer;
+     },
+     deleteModel: async (id) => {
+       await api.voiceModelDelete(id);
+-      await readModels(false);
++      await readModels();
+     },
+     refreshEngine: () => readEngine(),
+     stopEngine: () => api.voiceEngineStop(),
+@@ -331,6 +453,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
+     startClip: async (text, modelId, voice) => {
+       const clip = await api.voiceClipStart(text, modelId, voice);
+       get().applyClip(clip);
++      set({ startedClip: clip.id });
+       return clip;
+     },
+     cancelClip: (id) => api.voiceClipCancel(id),
+@@ -358,7 +481,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
+     inspectFiles: (paths) => api.voiceInspectFiles(paths),
+     addFiles: async (backbone, mmproj, mode) => {
+       const model = await api.voiceAddFiles(backbone, mmproj, mode);
+-      await readModels(false).catch((e: unknown) => console.warn("Voice: the models could not be read again", e));
++      await readModels().catch((e: unknown) => console.warn("Voice: the models could not be read again", e));
+       return model;
+     },
+   };
+diff --git a/src/components/voice/ClipCard.test.tsx b/src/components/voice/ClipCard.test.tsx
+new file mode 100644
+index 0000000..d96432f
+--- /dev/null
++++ b/src/components/voice/ClipCard.test.tsx
+@@ -0,0 +1,327 @@
++// A clip's card (0.3.0 Task W2, design 6.5): the text's first line, the voice, the model and the
++// length; and by state: while it is spoken, which piece, a progress bar and Cancel; once done,
++// the player with Save as…, Copy text, Make again and Delete; stopped or failed, what was made
++// (playable), with its label or the error, and Make again. The backend's notes show on the card.
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { act, cleanup, screen, within } from "@testing-library/react";
++import type { DownloadGroup, ErrorInfo } from "../../lib/types";
++
++const ipc = vi.hoisted(() => ({
++  isTauri: () => true,
++  listDownloads: vi.fn<() => Promise<DownloadGroup[]>>(),
++  onDownloadProgress: vi.fn<(handler: (g: DownloadGroup) => void) => Promise<() => void>>(),
++}));
++vi.mock("../../lib/ipc", () => ipc);
++vi.mock("./api");
++vi.mock("../studio/api");
++vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
++vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
++
++const api = await import("./api");
++const dialog = await import("@tauri-apps/plugin-dialog");
++const clipboard = await import("@tauri-apps/plugin-clipboard-manager");
++const { clip, CLIPS, ENGINE, KOKORO, models, PREFS, QWEN } = await import("./testing/fixtures");
++const { click, downloadListener, fakeSound, flush, heard, showVoice } = await import("./testing/voice");
++const { useStudio } = await import("../../store/studio");
++const { useVoice } = await import("../../store/voice");
++const { useDownloads } = await import("../../store/downloads");
++
++const STUDIO = useStudio.getState();
++const INITIAL = useVoice.getState();
++
++const WORKING = CLIPS[0]!;
++const DONE = CLIPS[1]!;
++const STOPPED = CLIPS[2]!;
++const FAILED = CLIPS[3]!;
++
++const REFUSED: ErrorInfo = {
++  code: "voice_engine_failed",
++  message: "The clip could not be saved there.",
++  nextStep: "Pick another folder, then try again.",
++  details: "permission denied",
++};
++
++let confirm: ReturnType<typeof vi.spyOn>;
++let sound: ReturnType<typeof fakeSound>;
++
++beforeEach(() => {
++  vi.clearAllMocks();
++  useStudio.setState(STUDIO, true);
++  useVoice.setState(INITIAL, true);
++  useDownloads.setState({ groups: [] });
++  ipc.listDownloads.mockResolvedValue([]);
++  ipc.onDownloadProgress.mockImplementation(downloadListener({}));
++  confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
++  sound = fakeSound();
++  vi.mocked(api.voiceClipBytes).mockResolvedValue(new ArrayBuffer(8));
++});
++afterEach(() => {
++  cleanup();
++  confirm.mockRestore();
++  sound.restore();
++});
++
++/** Voice with both models and the fixture's clip in each state. */
++async function withClips(saved: Parameters<typeof showVoice>[0] = {}) {
++  await showVoice({ models: models([KOKORO, QWEN]), prefs: { ...PREFS, defaultModelId: KOKORO.id }, clips: CLIPS, ...saved });
++}
++
++/** The card of the clip whose first line is `firstLine`. */
++function card(firstLine: string): HTMLElement {
++  return screen.getByRole("article", { name: firstLine });
++}
++
++/** The names of the buttons on `el`, in order. */
++function buttons(el: HTMLElement): string[] {
++  return within(el)
++    .getAllByRole("button")
++    .map((b) => b.getAttribute("aria-label") ?? b.textContent ?? "");
++}
++
++const box = () => screen.getByRole("textbox", { name: "Text to speak" }) as HTMLTextAreaElement;
++
++describe("a clip's card", () => {
++  it("shows the text's first line, the voice, the model and the length", async () => {
++    await withClips();
++    const done = within(card(DONE.firstLine));
++    expect(done.getByRole("heading", { name: "Chapter one. The house stood at the end of the lane." })).toBeTruthy();
++    done.getByText("bm_george · Kokoro 82M");
++    // 6.8 seconds.
++    expect(card(DONE.firstLine).querySelector("[data-clip-length]")?.textContent).toBe("0:07");
++    const stopped = within(card(STOPPED.firstLine));
++    stopped.getByText("Mira · Qwen3-TTS 1.7B Base");
++    expect(card(STOPPED.firstLine).querySelector("[data-clip-length]")?.textContent).toBe("0:03");
++  });
++
++  it("shows only the first line of a long text, never the whole of it", async () => {
++    const text = "Mira: Where were you?\nTom: I missed the last train, so I walked along the river.";
++    await withClips({ clips: [clip({ text, firstLine: "Mira: Where were you?" })] });
++    expect(screen.queryByText(/I missed the last train/)).toBeNull();
++  });
++
++  it("shows the backend's notes, such as a name that is no voice", async () => {
++    await withClips();
++    within(card(STOPPED.firstLine)).getByText("No voice called 'Bob'");
++    expect(within(card(DONE.firstLine)).queryByText(/No voice called/)).toBeNull();
++  });
++});
++
++describe("a clip being spoken", () => {
++  it("says which piece is spoken, with a progress bar and Cancel, and no player yet", async () => {
++    await withClips();
++    const working = within(card(WORKING.firstLine));
++    // 3 of its 12 pieces are made: the fourth is being spoken.
++    working.getByText("Speaking 4 of 12…");
++    expect(working.getByRole("progressbar", { name: "Progress" }).getAttribute("aria-valuenow")).toBe("25");
++    expect(buttons(card(WORKING.firstLine))).toEqual(["Cancel"]);
++    // It follows the clip's event.
++    await act(async () => heard.clip!({ ...WORKING, seq: WORKING.seq + 1, piecesDone: 6, seconds: 19 }));
++    working.getByText("Speaking 7 of 12…");
++    expect(working.getByRole("progressbar", { name: "Progress" }).getAttribute("aria-valuenow")).toBe("50");
++    expect(card(WORKING.firstLine).querySelector("[data-clip-length]")?.textContent).toBe("0:19");
++  });
++
++  it("before its first piece, while the voice engine starts, says the voice is getting ready", async () => {
++    await withClips({
++      clips: [{ ...WORKING, piecesDone: 0, seconds: 0 }],
++      engine: { ...ENGINE, state: "starting", modelId: QWEN.id },
++    });
++    const working = within(card(WORKING.firstLine));
++    working.getByText("Getting the voice ready…");
++    expect(working.queryByText(/Speaking/)).toBeNull();
++    // Nothing made yet: no length to show.
++    expect(card(WORKING.firstLine).querySelector("[data-clip-length]")).toBeNull();
++    await act(async () => heard.engine!({ ...ENGINE, state: "ready", modelId: QWEN.id }));
++    working.getByText("Speaking 1 of 12…");
++    expect(working.getByRole("progressbar", { name: "Progress" }).getAttribute("aria-valuenow")).toBe("0");
++  });
++
++  it("Cancel sends the clip's id; what was made is then kept as a shorter clip, labelled stopped, with its player", async () => {
++    await withClips();
++    vi.mocked(api.voiceClipCancel).mockResolvedValue(undefined);
++    await click(within(card(WORKING.firstLine)).getByRole("button", { name: "Cancel" }));
++    expect(api.voiceClipCancel).toHaveBeenCalledExactlyOnceWith(WORKING.id);
++    await act(async () => heard.clip!({ ...WORKING, seq: WORKING.seq + 1, state: "stopped" }));
++    const stopped = within(card(WORKING.firstLine));
++    stopped.getByText("Stopped at 3 of 12");
++    expect(stopped.queryByRole("progressbar")).toBeNull();
++    expect(stopped.getByRole("button", { name: "Play" })).toBeTruthy();
++    expect(stopped.queryByRole("button", { name: "Cancel" })).toBeNull();
++  });
++
++  it("a cancel the backend refuses is said on the card", async () => {
++    await withClips();
++    vi.mocked(api.voiceClipCancel).mockRejectedValue(REFUSED);
++    await click(within(card(WORKING.firstLine)).getByRole("button", { name: "Cancel" }));
++    const said = within(card(WORKING.firstLine)).getByRole("alert");
++    within(said).getByText("The clip could not be saved there.");
++    within(said).getByText("Pick another folder, then try again.");
++    // On the card only.
++    expect(screen.getAllByRole("alert")).toHaveLength(1);
++  });
++});
++
++describe("a finished clip", () => {
++  it("has the player, then Save as…, Copy text, Make again and Delete", async () => {
++    await withClips();
++    expect(within(card(DONE.firstLine)).getByRole("group", { name: "Player" })).toBeTruthy();
++    expect(buttons(card(DONE.firstLine))).toEqual(["Play", "Speed: 1×", "Save as…", "Copy text", "Make again", "Delete"]);
++  });
++
++  it("Save as… asks where, with the first line as the file's name, then sends the id and the path, and says where it was saved", async () => {
++    await withClips();
++    vi.mocked(dialog.save).mockResolvedValue("/home/me/Chapter one.wav");
++    vi.mocked(api.voiceClipSaveAs).mockResolvedValue(undefined);
++    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Save as…" }));
++    expect(dialog.save).toHaveBeenCalledExactlyOnceWith({
++      defaultPath: "Chapter one. The house stood at the end of the lane.wav",
++      filters: [{ name: "WAV audio", extensions: ["wav"] }],
++    });
++    expect(api.voiceClipSaveAs).toHaveBeenCalledExactlyOnceWith(DONE.id, "/home/me/Chapter one.wav");
++    expect(within(card(DONE.firstLine)).getByRole("status").textContent).toBe("Saved to /home/me/Chapter one.wav");
++  });
++
++  it("names the file without the marks a file name cannot hold, and never with nothing", async () => {
++    await withClips({
++      clips: [
++        clip({ id: "a", firstLine: 'Mira: "Where/were\\you?" <now>', createdAt: "2026-11-30T09:02:00Z" }),
++        clip({ id: "b", firstLine: "???", createdAt: "2026-11-30T09:01:00Z" }),
++      ],
++    });
++    vi.mocked(dialog.save).mockResolvedValue(null);
++    await click(within(card('Mira: "Where/were\\you?" <now>')).getByRole("button", { name: "Save as…" }));
++    expect(vi.mocked(dialog.save).mock.calls[0]![0]?.defaultPath).toBe("Mira Where were you now.wav");
++    await click(within(card("???")).getByRole("button", { name: "Save as…" }));
++    expect(vi.mocked(dialog.save).mock.calls[1]![0]?.defaultPath).toBe("Voice clip.wav");
++  });
++
++  it("Save as… left without a file chosen saves nothing and says nothing", async () => {
++    await withClips();
++    vi.mocked(dialog.save).mockResolvedValue(null);
++    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Save as…" }));
++    expect(api.voiceClipSaveAs).not.toHaveBeenCalled();
++    expect(within(card(DONE.firstLine)).queryByRole("status")).toBeNull();
++    expect(screen.queryByRole("alert")).toBeNull();
++  });
++
++  it("a save that fails is said on the card with its next step", async () => {
++    await withClips({ clips: [DONE] });
++    vi.mocked(dialog.save).mockResolvedValue("/root/clip.wav");
++    vi.mocked(api.voiceClipSaveAs).mockRejectedValue(REFUSED);
++    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Save as…" }));
++    const said = within(card(DONE.firstLine)).getByRole("alert");
++    within(said).getByText("The clip could not be saved there.");
++    within(said).getByText("Pick another folder, then try again.");
++    expect(screen.getAllByRole("alert")).toHaveLength(1);
++  });
++
++  it("Copy text copies the whole text, not only its first line, and says so", async () => {
++    await withClips();
++    vi.mocked(clipboard.writeText).mockResolvedValue(undefined);
++    const stopped = within(card(STOPPED.firstLine));
++    await click(stopped.getByRole("button", { name: "Copy text" }));
++    expect(clipboard.writeText).toHaveBeenCalledExactlyOnceWith(STOPPED.text);
++    expect(STOPPED.text).toContain("\n");
++    expect(stopped.getByRole("button", { name: "Copied" })).toBeTruthy();
++  });
++
++  it("a copy the clipboard refuses is said on the card", async () => {
++    await withClips();
++    vi.mocked(clipboard.writeText).mockRejectedValue(new Error("no clipboard"));
++    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Copy text" }));
++    within(within(card(DONE.firstLine)).getByRole("alert")).getByText("The text could not be copied.");
++  });
++
++  it("Make again puts the text, the voice and the model back in the composer, with the cursor there, and starts nothing", async () => {
++    await withClips();
++    act(() => useVoice.getState().pickModel(QWEN.id));
++    expect(screen.getByRole("button", { name: /^Model: / }).getAttribute("aria-label")).toBe("Model: Qwen3-TTS 1.7B Base");
++    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Make again" }));
++    expect(box().value).toBe(DONE.text);
++    expect(screen.getByRole("button", { name: /^Model: / }).getAttribute("aria-label")).toBe("Model: Kokoro 82M");
++    expect(screen.getByRole("button", { name: /^Voice: / }).getAttribute("aria-label")).toBe("Voice: bm_george");
++    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
++    expect(document.activeElement).toBe(box());
++    expect(api.voiceClipStart).not.toHaveBeenCalled();
++    expect(within(card(DONE.firstLine)).queryByRole("status")).toBeNull();
++  });
++
++  it("Make again says when the voice or the model could not be put back", async () => {
++    await withClips();
++    await click(within(card(FAILED.firstLine)).getByRole("button", { name: "Make again" }));
++    expect(box().value).toBe(FAILED.text);
++    within(card(FAILED.firstLine)).getByText("The voice it was made with was not found, so the model's own voice is chosen.");
++    cleanup();
++    useVoice.setState(INITIAL, true);
++    await withClips({ clips: [clip({ modelId: null, modelName: "Tiny Voca", voiceLabel: "Tiny Voca" })] });
++    await click(screen.getByRole("button", { name: "Make again" }));
++    screen.getByText("The model it was made with is no longer on this computer, so the model chosen was left as it is.");
++    expect(screen.queryByText(/was not found/)).toBeNull();
++  });
++
++  it("Delete asks first, and deletes only on OK; the card then goes", async () => {
++    await withClips();
++    vi.mocked(api.voiceClipDelete).mockResolvedValue(undefined);
++    confirm.mockReturnValue(false);
++    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Delete" }));
++    expect(confirm).toHaveBeenCalledExactlyOnceWith(
++      "Delete this clip? Its sound is removed from this computer. A copy you saved elsewhere stays.",
++    );
++    expect(api.voiceClipDelete).not.toHaveBeenCalled();
++    confirm.mockReturnValue(true);
++    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Delete" }));
++    expect(api.voiceClipDelete).toHaveBeenCalledExactlyOnceWith(DONE.id);
++    expect(screen.queryByRole("article", { name: DONE.firstLine })).toBeNull();
++    expect(screen.getAllByRole("article")).toHaveLength(3);
++  });
++
++  it("a delete that fails is said on the card, which stays", async () => {
++    await withClips();
++    vi.mocked(api.voiceClipDelete).mockRejectedValue(REFUSED);
++    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Delete" }));
++    await flush();
++    within(within(card(DONE.firstLine)).getByRole("alert")).getByText("The clip could not be saved there.");
++  });
++});
++
++describe("a clip that was stopped or failed", () => {
++  it("stopped: says how far it got, is playable, and has the actions of a clip", async () => {
++    await withClips();
++    const stopped = within(card(STOPPED.firstLine));
++    stopped.getByText("Stopped at 1 of 2");
++    expect(stopped.getByRole("group", { name: "Player" })).toBeTruthy();
++    expect(buttons(card(STOPPED.firstLine))).toEqual(["Play", "Speed: 1×", "Save as…", "Copy text", "Make again", "Delete"]);
++    // Stopped on purpose: not a failure.
++    expect(stopped.queryByRole("alert")).toBeNull();
++  });
++
++  it("stopped before anything was made: says so, with no player and nothing to save", async () => {
++    await withClips({ clips: [{ ...STOPPED, piecesDone: 0, seconds: 0 }] });
++    const stopped = within(card(STOPPED.firstLine));
++    stopped.getByText("Stopped before anything was made");
++    expect(stopped.queryByRole("group", { name: "Player" })).toBeNull();
++    expect(buttons(card(STOPPED.firstLine))).toEqual(["Copy text", "Make again", "Delete"]);
++  });
++
++  it("failed with nothing made: the error with its next step and its details when asked, no player, Make again and Delete", async () => {
++    await withClips();
++    const failed = within(card(FAILED.firstLine));
++    const said = failed.getByRole("alert");
++    within(said).getByText("The voice engine stopped while it was speaking.");
++    within(said).getByText("Make it again. If it keeps happening, try a smaller model.");
++    expect(failed.queryByRole("group", { name: "Player" })).toBeNull();
++    expect(buttons(card(FAILED.firstLine))).toEqual(["Details", "Copy text", "Make again", "Delete"]);
++    expect(failed.queryByText("llama-server exited with status 1")).toBeNull();
++    await click(failed.getByRole("button", { name: "Details" }));
++    failed.getByText("llama-server exited with status 1");
++    expect(failed.getByRole("button", { name: "Details" }).getAttribute("aria-expanded")).toBe("true");
++  });
++
++  it("failed after some pieces: what was made is kept and playable, with the error", async () => {
++    await withClips({ clips: [{ ...FAILED, piecesDone: 2, seconds: 5.1 }] });
++    const failed = within(card(FAILED.firstLine));
++    within(failed.getByRole("alert")).getByText("The voice engine stopped while it was speaking.");
++    expect(failed.getByRole("group", { name: "Player" })).toBeTruthy();
++    expect(buttons(card(FAILED.firstLine))).toEqual(["Play", "Speed: 1×", "Details", "Save as…", "Copy text", "Make again", "Delete"]);
++  });
++});
+diff --git a/src/components/voice/Clips.test.tsx b/src/components/voice/Clips.test.tsx
+new file mode 100644
+index 0000000..0b3e37d
+--- /dev/null
++++ b/src/components/voice/Clips.test.tsx
+@@ -0,0 +1,148 @@
++// Voice's clips (0.3.0 Task W2, design 6.1): each clip a card, newest first; "Nothing made yet."
++// before any is made; *Show older* while an older page exists (the backend pages them 30 at a
++// time); and the card of a clip just started brought into sight.
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
++import type { DownloadGroup, ErrorInfo } from "../../lib/types";
++import type { VoiceClip, VoiceClipsPage } from "./types";
++
++const ipc = vi.hoisted(() => ({
++  isTauri: () => true,
++  listDownloads: vi.fn<() => Promise<DownloadGroup[]>>(),
++  onDownloadProgress: vi.fn<(handler: (g: DownloadGroup) => void) => Promise<() => void>>(),
++}));
++vi.mock("../../lib/ipc", () => ipc);
++vi.mock("./api");
++vi.mock("../studio/api");
++vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
++vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
++
++const api = await import("./api");
++const { clip, CLIPS, KOKORO, models, PREFS, QWEN } = await import("./testing/fixtures");
++const { click, downloadListener, flush, heard, showVoice } = await import("./testing/voice");
++const { useStudio } = await import("../../store/studio");
++const { useVoice } = await import("../../store/voice");
++const { useDownloads } = await import("../../store/downloads");
++
++const STUDIO = useStudio.getState();
++const INITIAL = useVoice.getState();
++
++const NOT_READ: ErrorInfo = {
++  code: "store_failed",
++  message: "The older clips could not be read.",
++  nextStep: "Try again.",
++  details: "database is locked",
++};
++
++/** `count` finished clips, the newest first: "Clip 1" is the newest of the page starting at `from`. */
++function page(count: number, from = 1): VoiceClip[] {
++  return Array.from({ length: count }, (_, i) => {
++    const n = from + i;
++    const made = new Date(Date.UTC(2026, 10, 30, 12, 0, 0) - n * 60_000).toISOString();
++    return clip({ id: `clip-${String(n).padStart(3, "0")}`, firstLine: `Clip ${n}`, text: `Clip ${n}`, createdAt: made });
++  });
++}
++
++beforeEach(() => {
++  vi.clearAllMocks();
++  useStudio.setState(STUDIO, true);
++  useVoice.setState(INITIAL, true);
++  useDownloads.setState({ groups: [] });
++  ipc.listDownloads.mockResolvedValue([]);
++  ipc.onDownloadProgress.mockImplementation(downloadListener({}));
++});
++afterEach(cleanup);
++
++const list = () => screen.getByRole("region", { name: "Clips" });
++const firstLines = () => within(list()).getAllByRole("article").map((a) => within(a).getByRole("heading").textContent);
++
++describe("the clips", () => {
++  it("say nothing was made yet, with a model and no clip", async () => {
++    await showVoice({ models: models([KOKORO]) });
++    within(list()).getByText("Nothing made yet.");
++    expect(within(list()).queryByRole("article")).toBeNull();
++    expect(screen.queryByRole("button", { name: "Show older" })).toBeNull();
++  });
++
++  it("are cards, newest first, and a clip the backend reports joins them at the top", async () => {
++    await showVoice({ models: models([KOKORO, QWEN]), prefs: { ...PREFS, defaultModelId: KOKORO.id }, clips: CLIPS });
++    expect(screen.queryByText("Nothing made yet.")).toBeNull();
++    expect(firstLines()).toEqual([
++      "Mira: Where were you?",
++      "Chapter one. The house stood at the end of the lane.",
++      "Bob: This line has no voice of its own.",
++      "A long story that could not be finished.",
++    ]);
++    await act(async () => heard.clip!({ ...CLIPS[1]!, id: "clip-9", seq: 1, firstLine: "One more.", createdAt: "2026-11-30T10:00:00Z" }));
++    expect(firstLines()[0]).toBe("One more.");
++    expect(firstLines()).toHaveLength(5);
++  });
++});
++
++describe("Show older", () => {
++  it("is there while an older page exists; it reads that page with its cursor and adds its clips below", async () => {
++    await showVoice({ models: models([KOKORO]), clips: page(30), next: "cursor-30" });
++    expect(firstLines()).toHaveLength(30);
++    vi.mocked(api.voiceClips).mockResolvedValue({ clips: page(12, 31), next: null });
++    const older = screen.getByRole("button", { name: "Show older" });
++    // Under the clips shown, where the older ones go.
++    const cards = within(list()).getAllByRole("article");
++    expect(cards[cards.length - 1]!.compareDocumentPosition(older) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
++    await click(older);
++    expect(api.voiceClips).toHaveBeenLastCalledWith("cursor-30");
++    expect(firstLines()).toHaveLength(42);
++    expect(firstLines()[29]).toBe("Clip 30");
++    expect(firstLines()[30]).toBe("Clip 31");
++    expect(firstLines()[41]).toBe("Clip 42");
++    // That was the last page.
++    expect(screen.queryByRole("button", { name: "Show older" })).toBeNull();
++  });
++
++  it("stays while yet another page exists, and reads each page once however fast it is pressed", async () => {
++    await showVoice({ models: models([KOKORO]), clips: page(30), next: "cursor-30" });
++    let answer: (p: VoiceClipsPage) => void = () => undefined;
++    vi.mocked(api.voiceClips).mockClear();
++    vi.mocked(api.voiceClips).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
++    const older = screen.getByRole("button", { name: "Show older" }) as HTMLButtonElement;
++    await act(async () => {
++      fireEvent.click(older);
++      fireEvent.click(older);
++    });
++    expect(older.disabled).toBe(true);
++    expect(api.voiceClips).toHaveBeenCalledTimes(1);
++    await act(async () => answer({ clips: page(30, 31), next: "cursor-60" }));
++    await flush();
++    expect(firstLines()).toHaveLength(60);
++    expect((screen.getByRole("button", { name: "Show older" }) as HTMLButtonElement).disabled).toBe(false);
++  });
++
++  it("an older page that cannot be read is said on the banner, and Show older stays to be pressed again", async () => {
++    await showVoice({ models: models([KOKORO]), clips: page(30), next: "cursor-30" });
++    vi.mocked(api.voiceClips).mockRejectedValue(NOT_READ);
++    await click(screen.getByRole("button", { name: "Show older" }));
++    within(screen.getByRole("alert")).getByText("The older clips could not be read.");
++    expect(firstLines()).toHaveLength(30);
++    expect((screen.getByRole("button", { name: "Show older" }) as HTMLButtonElement).disabled).toBe(false);
++  });
++});
++
++describe("a clip just started", () => {
++  it("has its card brought into sight at the top of the clips", async () => {
++    await showVoice({ models: models([KOKORO]), clips: page(30), next: "cursor-30" });
++    const scroller = screen.getByRole("main");
++    scroller.scrollTop = 900;
++    vi.mocked(api.voiceClipStart).mockResolvedValue(
++      clip({ id: "new", seq: 1, text: "Good morning.", firstLine: "Good morning.", state: "working", piecesDone: 0, piecesTotal: 3, seconds: 0, createdAt: "2026-11-30T13:00:00Z" }),
++    );
++    await act(async () => {
++      fireEvent.change(screen.getByRole("textbox", { name: "Text to speak" }), { target: { value: "Good morning." } });
++    });
++    await click(screen.getByRole("button", { name: "Create" }));
++    expect(firstLines()[0]).toBe("Good morning.");
++    expect(scroller.scrollTop).toBe(0);
++    // A clip that only changes state later does not move the page again.
++    scroller.scrollTop = 400;
++    await act(async () => heard.clip!(clip({ id: "new", seq: 2, firstLine: "Good morning.", state: "done", createdAt: "2026-11-30T13:00:00Z" })));
++    expect(scroller.scrollTop).toBe(400);
++  });
++});
+diff --git a/src/components/voice/Composer.test.tsx b/src/components/voice/Composer.test.tsx
+new file mode 100644
+index 0000000..4614820
+--- /dev/null
++++ b/src/components/voice/Composer.test.tsx
+@@ -0,0 +1,291 @@
++// Voice's composer (0.3.0 Task W2, design 6.1 and 6.5): the text box with its character count,
++// the voice picker and the model chip in its toolbar, and Create, which is off with its reason
++// said when it cannot work; Ctrl+Enter; and the hint about lines that start with a voice's name.
++// It is there only once a model is chosen: the first run has no text box.
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
++import type { DownloadGroup, ErrorInfo } from "../../lib/types";
++import type { VoiceClip } from "./types";
++
++const ipc = vi.hoisted(() => ({
++  isTauri: () => true,
++  listDownloads: vi.fn<() => Promise<DownloadGroup[]>>(),
++  onDownloadProgress: vi.fn<(handler: (g: DownloadGroup) => void) => Promise<() => void>>(),
++}));
++vi.mock("../../lib/ipc", () => ipc);
++vi.mock("./api");
++vi.mock("../studio/api");
++vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
++vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
++
++const api = await import("./api");
++const { clip, KOKORO, models, QWEN, VOICES } = await import("./testing/fixtures");
++const { click, downloadListener, flush, showVoice, wait } = await import("./testing/voice");
++const { useStudio } = await import("../../store/studio");
++const { useVoice } = await import("../../store/voice");
++const { useDownloads } = await import("../../store/downloads");
++
++const STUDIO = useStudio.getState();
++const INITIAL = useVoice.getState();
++
++const ENGINE_FAILED: ErrorInfo = {
++  code: "voice_engine_failed",
++  message: "The voice engine could not start.",
++  nextStep: "Try again, or pick a smaller model.",
++  details: "exit status 1",
++};
++
++const NAMES_HINT = 'Start a line with a voice\'s name, like "Mira:" or "Tom:", and that voice speaks the line.';
++const PLAIN_HINT =
++  'Lines that start with a voice\'s name, like "Mira:", need a model that clones. This model reads them as plain text.';
++
++beforeEach(() => {
++  vi.clearAllMocks();
++  useStudio.setState(STUDIO, true);
++  useVoice.setState(INITIAL, true);
++  useDownloads.setState({ groups: [] });
++  ipc.listDownloads.mockResolvedValue([]);
++  ipc.onDownloadProgress.mockImplementation(downloadListener({}));
++});
++afterEach(cleanup);
++
++const composer = () => screen.getByRole("region", { name: "Make a clip" });
++const box = () => screen.getByRole("textbox", { name: "Text to speak" }) as HTMLTextAreaElement;
++const create = () => screen.getByRole("button", { name: "Create" }) as HTMLButtonElement;
++
++/** Types `text` in the text box, as one change. */
++async function type(text: string) {
++  await act(async () => {
++    fireEvent.change(box(), { target: { value: text } });
++  });
++}
++
++/** What `el` is described by, as a screen reader reads it out. */
++function describedBy(el: HTMLElement): string {
++  return (el.getAttribute("aria-describedby") ?? "")
++    .split(" ")
++    .filter(Boolean)
++    .map((id) => document.getElementById(id)?.textContent ?? "")
++    .join(" ");
++}
++
++/** The clip the backend answers Create with. */
++function started(text: string): VoiceClip {
++  return clip({ id: "new", seq: 1, text, firstLine: text, state: "working", piecesDone: 0, piecesTotal: 3, seconds: 0, createdAt: "2026-11-30T11:00:00Z" });
++}
++
++describe("the composer", () => {
++  it("is not there on the first run: no text box and nothing to press before a model is installed", async () => {
++    await showVoice();
++    expect(screen.queryByRole("region", { name: "Make a clip" })).toBeNull();
++    expect(screen.queryByRole("textbox", { name: "Text to speak" })).toBeNull();
++    expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
++  });
++
++  it("with a model chosen has the text box, the voice picker and the model chip in its toolbar, and Create", async () => {
++    await showVoice({ models: models([KOKORO]) });
++    expect(box().placeholder).toBe("Type what the voice should say…");
++    const bar = within(within(composer()).getByRole("toolbar", { name: "Voice and model" }));
++    expect(bar.getByRole("button", { name: "Voice: af_heart" })).toBeTruthy();
++    expect(bar.getByRole("button", { name: "Model: Kokoro 82M" })).toBeTruthy();
++    expect(bar.getByRole("button", { name: "Create" })).toBeTruthy();
++    // Under it, where the text goes.
++    screen.getByText("On this computer: your text and voices stay here");
++  });
++
++  it("keeps what is typed, and takes the cursor when Voice is opened by its key", async () => {
++    await showVoice({ models: models([KOKORO]) });
++    await type("Good morning.");
++    expect(box().value).toBe("Good morning.");
++    expect(useVoice.getState().text).toBe("Good morning.");
++    expect(document.activeElement).not.toBe(box());
++    act(() => {
++      window.dispatchEvent(new Event("app:focus-voice-text"));
++    });
++    expect(document.activeElement).toBe(box());
++  });
++});
++
++describe("Create", () => {
++  it("is off with its reason said while nothing is typed, and on once there is text", async () => {
++    await showVoice({ models: models([KOKORO]) });
++    expect(create().disabled).toBe(true);
++    within(composer()).getByText("Type some text first.");
++    expect(describedBy(create())).toBe("Type some text first.");
++    await type("Good morning.");
++    expect(create().disabled).toBe(false);
++    expect(within(composer()).queryByText("Type some text first.")).toBeNull();
++    // Spaces and empty lines are not text.
++    await type("  \n ");
++    expect(create().disabled).toBe(true);
++    expect(describedBy(create())).toBe("Type some text first.");
++  });
++
++  it("is beside the character count, which counts as a person does", async () => {
++    await showVoice({ models: models([KOKORO]) });
++    await type("Good morning.");
++    within(composer()).getByText("13 characters");
++    expect(describedBy(create())).toBe("13 characters");
++    await type("a");
++    within(composer()).getByText("1 character");
++    // An emoji is one character, and a long text is counted with its thousands apart.
++    await type("Hi 👋");
++    within(composer()).getByText("4 characters");
++    await type("a".repeat(12_345));
++    within(composer()).getByText("12,345 characters");
++  });
++
++  it("sends the text, the model and the voice chosen, and the new clip's card shows above; the text stays", async () => {
++    await showVoice({ models: models([KOKORO]) });
++    vi.mocked(api.voiceClipStart).mockResolvedValue(started("Good morning."));
++    await type("Good morning.");
++    await click(create());
++    expect(api.voiceClipStart).toHaveBeenCalledExactlyOnceWith("Good morning.", KOKORO.id, { kind: "default" });
++    expect(screen.getByRole("article", { name: "Good morning." })).toBeTruthy();
++    expect(screen.queryByText("Nothing made yet.")).toBeNull();
++    expect(box().value).toBe("Good morning.");
++  });
++
++  it("sends the voice picked: one of the person's with a model that clones", async () => {
++    await showVoice({ models: models([QWEN]) });
++    act(() => useVoice.getState().setVoice({ kind: "own", voiceId: "voice-mira" }));
++    vi.mocked(api.voiceClipStart).mockResolvedValue(started("Hello."));
++    await type("Hello.");
++    await click(create());
++    expect(api.voiceClipStart).toHaveBeenCalledExactlyOnceWith("Hello.", QWEN.id, { kind: "own", voiceId: "voice-mira" });
++  });
++
++  it("Ctrl+Enter creates, once however long it is held; Enter alone only adds a line", async () => {
++    await showVoice({ models: models([KOKORO]) });
++    vi.mocked(api.voiceClipStart).mockResolvedValue(started("Good morning."));
++    await type("Good morning.");
++    // Not taken from the text box: Enter is a new line there.
++    expect(fireEvent.keyDown(box(), { key: "Enter" })).toBe(true);
++    expect(api.voiceClipStart).not.toHaveBeenCalled();
++    await act(async () => {
++      fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true });
++      fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true, repeat: true });
++    });
++    await flush();
++    expect(api.voiceClipStart).toHaveBeenCalledTimes(1);
++    // The Mac's key for it.
++    await act(async () => {
++      fireEvent.keyDown(box(), { key: "Enter", metaKey: true });
++    });
++    await flush();
++    expect(api.voiceClipStart).toHaveBeenCalledTimes(2);
++  });
++
++  it("Ctrl+Enter starts nothing while Create is off", async () => {
++    await showVoice({ models: models([KOKORO]) });
++    await act(async () => {
++      fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true });
++    });
++    expect(api.voiceClipStart).not.toHaveBeenCalled();
++  });
++
++  it("waits while a start is on its way, so two presses make one clip", async () => {
++    await showVoice({ models: models([KOKORO]) });
++    let answer: (c: VoiceClip) => void = () => undefined;
++    vi.mocked(api.voiceClipStart).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
++    await type("Good morning.");
++    await click(create());
++    expect(create().disabled).toBe(true);
++    await act(async () => {
++      fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true });
++    });
++    expect(api.voiceClipStart).toHaveBeenCalledTimes(1);
++    await act(async () => answer(started("Good morning.")));
++    await flush();
++    expect(create().disabled).toBe(false);
++  });
++
++  it("a start the backend refuses is said in the composer with its next step, once, until it is dismissed", async () => {
++    await showVoice({ models: models([KOKORO]) });
++    vi.mocked(api.voiceClipStart).mockRejectedValue(ENGINE_FAILED);
++    await type("Good morning.");
++    await click(create());
++    const said = within(composer()).getByRole("alert");
++    within(said).getByText("The voice engine could not start.");
++    within(said).getByText("Try again, or pick a smaller model.");
++    // Not on the section's banner as well.
++    expect(screen.getAllByRole("alert")).toHaveLength(1);
++    expect(create().disabled).toBe(false);
++    await click(within(said).getByRole("button", { name: "Dismiss" }));
++    expect(screen.queryByRole("alert")).toBeNull();
++  });
++
++  it("is off, and says why, with a voice of the person's and a model that does not clone", async () => {
++    await showVoice({ models: models([KOKORO, QWEN]) });
++    await type("Good morning.");
++    expect(create().disabled).toBe(false);
++    act(() => useVoice.getState().setVoice({ kind: "own", voiceId: "voice-mira" }));
++    expect(create().disabled).toBe(true);
++    within(composer()).getByText("This model can't use your voices. Pick a model that clones.");
++    expect(describedBy(create())).toContain("This model can't use your voices. Pick a model that clones.");
++    await act(async () => {
++      fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true });
++    });
++    expect(api.voiceClipStart).not.toHaveBeenCalled();
++    // A model that clones can use it.
++    act(() => useVoice.getState().pickModel(QWEN.id));
++    expect(create().disabled).toBe(false);
++    expect(within(composer()).queryByText("This model can't use your voices. Pick a model that clones.")).toBeNull();
++  });
++
++  it("is off, and says to pick a model, should none be chosen", async () => {
++    await showVoice({ models: models([KOKORO]) });
++    await type("Good morning.");
++    act(() => useVoice.setState({ modelId: null }));
++    expect(create().disabled).toBe(true);
++    within(composer()).getByText("Pick a voice model first.");
++    expect(describedBy(create())).toContain("Pick a voice model first.");
++  });
++});
++
++describe("the hint about lines that start with a voice's name", () => {
++  it("shows once the person has two voices and the model clones, named after their voices", async () => {
++    await showVoice({ models: models([QWEN]) });
++    within(composer()).getByText(NAMES_HINT);
++  });
++
++  it("is not shown with one voice of the person's, nor with a model that does not clone", async () => {
++    await showVoice({ models: models([QWEN]), voices: [VOICES[0]!] });
++    expect(screen.queryByText(/Start a line with a voice's name/)).toBeNull();
++    cleanup();
++    useVoice.setState(INITIAL, true);
++    await showVoice({ models: models([KOKORO]) });
++    expect(screen.queryByText(/Start a line with a voice's name/)).toBeNull();
++    expect(screen.queryByText(/read them as plain text|reads them as plain text/)).toBeNull();
++  });
++
++  it("with a model that does not clone, says such lines are read as plain text once the text has one", async () => {
++    await showVoice({ models: models([KOKORO]) });
++    await type("Mira: Where were you?\nTom: By the river.");
++    await wait(400);
++    within(composer()).getByText(PLAIN_HINT);
++    // A name that is no voice of the person's is only text.
++    await type("Bob: Where were you?");
++    await wait(400);
++    expect(screen.queryByText(/reads them as plain text/)).toBeNull();
++    // Any case, after spaces, on any line; named after the voice found.
++    await type("The news.\n   tom: By the river.");
++    await wait(400);
++    within(composer()).getByText(
++      'Lines that start with a voice\'s name, like "Tom:", need a model that clones. This model reads them as plain text.',
++    );
++  });
++
++  it("looks at the lines once typing rests, not on every key, however long the text", async () => {
++    await showVoice({ models: models([KOKORO]) });
++    const long = `${"The house stood at the end of the lane. ".repeat(1500)}\nMira: Where were you?`;
++    expect(long.length).toBeGreaterThan(60_000);
++    await type(long);
++    // Typed a moment ago: not read yet.
++    expect(screen.queryByText(/reads them as plain text/)).toBeNull();
++    await type(`${long} `);
++    expect(screen.queryByText(/reads them as plain text/)).toBeNull();
++    await wait(400);
++    within(composer()).getByText(PLAIN_HINT);
++  });
++});
+diff --git a/src/components/voice/ModelSheet.test.tsx b/src/components/voice/ModelSheet.test.tsx
+new file mode 100644
+index 0000000..4bd37aa
+--- /dev/null
++++ b/src/components/voice/ModelSheet.test.tsx
+@@ -0,0 +1,237 @@
++// The model chip and its sheet (0.3.0 Task W2): the chip in the composer's toolbar names the
++// model Voice speaks with and opens the sheet, which lists the installed voice models with what
++// each does and its size, a Delete on each (asked first, through the app's confirm box), and
++// *Get more models*. Picking one goes through the store's `pickModel`.
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
++import type { DownloadGroup, ErrorInfo } from "../../lib/types";
++import type { VoiceModel } from "./types";
++
++const ipc = vi.hoisted(() => ({
++  isTauri: () => true,
++  listDownloads: vi.fn<() => Promise<DownloadGroup[]>>(),
++  onDownloadProgress: vi.fn<(handler: (g: DownloadGroup) => void) => Promise<() => void>>(),
++}));
++vi.mock("../../lib/ipc", () => ipc);
++vi.mock("./api");
++vi.mock("../studio/api");
++vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
++vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
++
++const api = await import("./api");
++const { KOKORO, models, PREFS, QWEN } = await import("./testing/fixtures");
++const { click, downloadListener, flush, showVoice } = await import("./testing/voice");
++const { useStudio } = await import("../../store/studio");
++const { useVoice } = await import("../../store/voice");
++const { useDownloads } = await import("../../store/downloads");
++
++const STUDIO = useStudio.getState();
++const INITIAL = useVoice.getState();
++
++/** Soprano, installed from a search and loaded once: one voice, with no name. */
++const SOPRANO: VoiceModel = {
++  id: "repo:0123456789abcdef",
++  name: "Soprano 1.1 80M",
++  family: "soprano",
++  familyName: "Soprano",
++  clones: false,
++  tried: true,
++  voices: [],
++  defaultVoice: null,
++  languages: ["en"],
++  sizeBytes: 145_742_432,
++  source: "search",
++};
++
++const IN_USE: ErrorInfo = {
++  code: "voice_engine_failed",
++  message: "This model is speaking a clip.",
++  nextStep: "Wait for the clip, or cancel it, then delete the model.",
++  details: "",
++};
++
++let confirm: ReturnType<typeof vi.spyOn>;
++
++beforeEach(() => {
++  vi.clearAllMocks();
++  useStudio.setState(STUDIO, true);
++  useVoice.setState(INITIAL, true);
++  useDownloads.setState({ groups: [] });
++  ipc.listDownloads.mockResolvedValue([]);
++  ipc.onDownloadProgress.mockImplementation(downloadListener({}));
++  confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
++});
++afterEach(() => {
++  cleanup();
++  confirm.mockRestore();
++});
++
++const chip = () => screen.getByRole("button", { name: /^Model: / });
++
++/** The sheet, opened from the chip. */
++async function openSheet() {
++  await click(chip());
++  return within(screen.getByRole("dialog", { name: "Voice models" }));
++}
++
++/** The row of the model called `name`. */
++function row(sheet: ReturnType<typeof within>, name: string): HTMLElement {
++  return sheet.getAllByRole("listitem").find((li) => li.textContent?.startsWith(name))!;
++}
++
++describe("the model chip", () => {
++  it("names the model Voice speaks with, and opens the sheet; pressed again, it closes it", async () => {
++    await showVoice({ models: models([KOKORO, QWEN]) });
++    expect(chip().getAttribute("aria-label")).toBe("Model: Kokoro 82M");
++    expect(chip().getAttribute("aria-expanded")).toBe("false");
++    await click(chip());
++    expect(chip().getAttribute("aria-expanded")).toBe("true");
++    expect(screen.getByRole("dialog", { name: "Voice models" })).toBeTruthy();
++    await click(chip());
++    expect(screen.queryByRole("dialog", { name: "Voice models" })).toBeNull();
++  });
++});
++
++describe("the model sheet", () => {
++  it("lists the installed models with what each does and its size, the one chosen marked", async () => {
++    await showVoice({ models: models([KOKORO, QWEN, SOPRANO]) });
++    const sheet = await openSheet();
++    expect(sheet.getAllByRole("listitem")).toHaveLength(3);
++    const kokoro = within(row(sheet, "Kokoro 82M"));
++    kokoro.getByText("7 voices · English");
++    kokoro.getByText("270 MB");
++    const qwen = within(row(sheet, "Qwen3-TTS 1.7B Base"));
++    qwen.getByText("Clones voices · 10 languages");
++    qwen.getByText("1.5 GB");
++    const soprano = within(row(sheet, "Soprano 1.1 80M"));
++    soprano.getByText("One voice · English");
++    soprano.getByText("146 MB");
++    expect(kokoro.getByRole("button", { name: /^Kokoro 82M/ }).getAttribute("aria-current")).toBe("true");
++    expect(qwen.getByRole("button", { name: /^Qwen3-TTS 1.7B Base/ }).getAttribute("aria-current")).toBeNull();
++    // Where they run, as Studio's sheet says it.
++    sheet.getByText("On this computer");
++    sheet.getByText("free · private · nothing is sent");
++  });
++
++  it("a model never loaded, which does not clone, says it has built-in voices", async () => {
++    await showVoice({ models: models([{ ...KOKORO, voices: null, defaultVoice: null, languages: [] }]) });
++    const sheet = await openSheet();
++    within(row(sheet, "Kokoro 82M")).getByText("Built-in voices");
++  });
++
++  it("picking a model makes it the one Voice speaks with, closes the sheet and gives focus back to the chip", async () => {
++    await showVoice({ models: models([KOKORO, QWEN]), prefs: { ...PREFS, defaultModelId: KOKORO.id } });
++    vi.mocked(api.voiceModelPrepare).mockResolvedValue({ ...QWEN, voices: [], defaultVoice: null });
++    const sheet = await openSheet();
++    await click(within(row(sheet, "Qwen3-TTS 1.7B Base")).getByRole("button", { name: /^Qwen3-TTS 1.7B Base/ }));
++    expect(useVoice.getState().modelId).toBe(QWEN.id);
++    expect(screen.queryByRole("dialog", { name: "Voice models" })).toBeNull();
++    expect(chip().getAttribute("aria-label")).toBe("Model: Qwen3-TTS 1.7B Base");
++    expect(document.activeElement).toBe(chip());
++    // Choosing a model whose voices are not known yet loads it once, so they are (design 6.2).
++    expect(api.voiceModelPrepare).toHaveBeenCalledExactlyOnceWith(QWEN.id);
++    // One whose voices are known is not loaded for being picked.
++    await click(within(row(await openSheet(), "Kokoro 82M")).getByRole("button", { name: /^Kokoro 82M/ }));
++    expect(useVoice.getState().modelId).toBe(KOKORO.id);
++    expect(api.voiceModelPrepare).toHaveBeenCalledTimes(1);
++  });
++
++  it("a model picked that could not be loaded for its voices is said on the banner, and stays picked", async () => {
++    await showVoice({ models: models([KOKORO, QWEN]), prefs: { ...PREFS, defaultModelId: KOKORO.id } });
++    vi.mocked(api.voiceModelPrepare).mockRejectedValue(IN_USE);
++    const sheet = await openSheet();
++    await click(within(row(sheet, "Qwen3-TTS 1.7B Base")).getByRole("button", { name: /^Qwen3-TTS 1.7B Base/ }));
++    within(screen.getByRole("alert")).getByText("This model is speaking a clip.");
++    expect(useVoice.getState().modelId).toBe(QWEN.id);
++  });
++
++  it("Delete asks first, and deletes only on OK; the model then leaves the list", async () => {
++    await showVoice({ models: models([KOKORO, QWEN]) });
++    vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
++    const sheet = await openSheet();
++    confirm.mockReturnValue(false);
++    await click(sheet.getByRole("button", { name: "Delete Qwen3-TTS 1.7B Base" }));
++    expect(confirm).toHaveBeenCalledExactlyOnceWith(
++      "Delete Qwen3-TTS 1.7B Base? The files the app downloaded or copied for it are removed. Clips made with it stay.",
++    );
++    expect(api.voiceModelDelete).not.toHaveBeenCalled();
++    confirm.mockReturnValue(true);
++    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
++    await click(sheet.getByRole("button", { name: "Delete Qwen3-TTS 1.7B Base" }));
++    expect(api.voiceModelDelete).toHaveBeenCalledExactlyOnceWith(QWEN.id);
++    expect(sheet.getAllByRole("listitem")).toHaveLength(1);
++    expect(sheet.queryByRole("button", { name: "Delete Qwen3-TTS 1.7B Base" })).toBeNull();
++  });
++
++  it("waits for the answer of a confirm box that answers later, as the app's does", async () => {
++    await showVoice({ models: models([KOKORO, QWEN]) });
++    vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
++    let answer: (ok: boolean) => void = () => undefined;
++    confirm.mockReturnValue(new Promise<boolean>((resolve) => (answer = resolve)) as unknown as boolean);
++    const sheet = await openSheet();
++    await click(sheet.getByRole("button", { name: "Delete Qwen3-TTS 1.7B Base" }));
++    expect(api.voiceModelDelete).not.toHaveBeenCalled();
++    await act(async () => answer(false));
++    await flush();
++    expect(api.voiceModelDelete).not.toHaveBeenCalled();
++  });
++
++  it("a delete the backend refuses is said in the sheet, and the model stays listed", async () => {
++    await showVoice({ models: models([KOKORO, QWEN]) });
++    vi.mocked(api.voiceModelDelete).mockRejectedValue(IN_USE);
++    const sheet = await openSheet();
++    await click(sheet.getByRole("button", { name: "Delete Qwen3-TTS 1.7B Base" }));
++    const said = sheet.getByRole("alert");
++    within(said).getByText("This model is speaking a clip.");
++    within(said).getByText("Wait for the clip, or cancel it, then delete the model.");
++    expect(sheet.getAllByRole("listitem")).toHaveLength(2);
++  });
++
++  it("deleting the model chosen moves Voice to the next one; deleting the last brings the first run back, with no text box", async () => {
++    await showVoice({ models: models([KOKORO, QWEN]) });
++    vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
++    vi.mocked(api.voiceModels).mockResolvedValue(models([QWEN]));
++    await click((await openSheet()).getByRole("button", { name: "Delete Kokoro 82M" }));
++    expect(chip().getAttribute("aria-label")).toBe("Model: Qwen3-TTS 1.7B Base");
++    vi.mocked(api.voiceModels).mockResolvedValue(models());
++    const sheet = screen.queryByRole("dialog", { name: "Voice models" }) ? within(screen.getByRole("dialog", { name: "Voice models" })) : await openSheet();
++    await click(sheet.getByRole("button", { name: "Delete Qwen3-TTS 1.7B Base" }));
++    expect(screen.getByRole("heading", { name: "Get a voice model" })).toBeTruthy();
++    expect(screen.queryByRole("textbox", { name: "Text to speak" })).toBeNull();
++    expect(screen.queryByRole("dialog", { name: "Voice models" })).toBeNull();
++  });
++
++  it("Get more models closes the sheet and opens Get models", async () => {
++    await showVoice({ models: models([KOKORO]) });
++    const sheet = await openSheet();
++    await click(sheet.getByRole("button", { name: "Get more models" }));
++    expect(screen.queryByRole("dialog", { name: "Voice models" })).toBeNull();
++    expect(screen.getByRole("region", { name: "Get models" })).toBeTruthy();
++  });
++
++  it("opens with focus on the model chosen; the arrow keys move through the models, and Esc closes it with focus back on the chip", async () => {
++    await showVoice({ models: models([KOKORO, QWEN, SOPRANO]) });
++    const sheet = await openSheet();
++    const pick = (name: RegExp) => sheet.getByRole("button", { name });
++    expect(document.activeElement).toBe(pick(/^Kokoro 82M/));
++    await act(async () => {
++      fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
++    });
++    expect(document.activeElement).toBe(pick(/^Qwen3-TTS 1.7B Base/));
++    await act(async () => {
++      fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
++      fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
++    });
++    expect(document.activeElement).toBe(pick(/^Soprano 1.1 80M/));
++    await act(async () => {
++      fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
++    });
++    expect(document.activeElement).toBe(pick(/^Qwen3-TTS 1.7B Base/));
++    await act(async () => {
++      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
++    });
++    await flush();
++    expect(screen.queryByRole("dialog", { name: "Voice models" })).toBeNull();
++    expect(document.activeElement).toBe(chip());
++  });
++});
+diff --git a/src/components/voice/Player.test.tsx b/src/components/voice/Player.test.tsx
+new file mode 100644
+index 0000000..4d134a0
+--- /dev/null
++++ b/src/components/voice/Player.test.tsx
+@@ -0,0 +1,317 @@
++// A clip's player (0.3.0 Task W2): a plain `<audio>` on a `blob:` URL read by the clip's id,
++// drawn by the app (no browser controls): play and pause, a seek bar that is a real slider, the
++// time, and the speed (0.75×, 1×, 1.25×, 1.5×, kept for the session). The sound is read only
++// when Play is first pressed; only one clip plays at a time; a clip whose sound cannot be read
++// says so with *Try again*; and the URL is let go when the card goes.
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
++import type { DownloadGroup, ErrorInfo } from "../../lib/types";
++
++const ipc = vi.hoisted(() => ({
++  isTauri: () => true,
++  listDownloads: vi.fn<() => Promise<DownloadGroup[]>>(),
++  onDownloadProgress: vi.fn<(handler: (g: DownloadGroup) => void) => Promise<() => void>>(),
++}));
++vi.mock("../../lib/ipc", () => ipc);
++vi.mock("./api");
++vi.mock("../studio/api");
++vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
++vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
++
++const api = await import("./api");
++const { clip, KOKORO, models, PREFS } = await import("./testing/fixtures");
++const { click, downloadListener, fakeSound, flush, openMenu, showVoice } = await import("./testing/voice");
++const { useStudio } = await import("../../store/studio");
++const { stopAllPlayback, useVoice } = await import("../../store/voice");
++const { useDownloads } = await import("../../store/downloads");
++
++const STUDIO = useStudio.getState();
++const INITIAL = useVoice.getState();
++
++/** Two finished clips, the news (4.2 s) above the story (42 s). */
++const NEWS = clip({ id: "clip-news", firstLine: "Good morning. Here is the news for today.", seconds: 4.2, createdAt: "2026-11-30T09:30:00Z" });
++const STORY = clip({ id: "clip-story", firstLine: "Chapter one.", text: "Chapter one.", seconds: 42, createdAt: "2026-11-30T09:00:00Z" });
++
++const GONE: ErrorInfo = {
++  code: "voice_engine_failed",
++  message: "This clip's sound file is missing.",
++  nextStep: "Make it again.",
++  details: "no such file",
++};
++
++let sound: ReturnType<typeof fakeSound>;
++
++beforeEach(() => {
++  vi.clearAllMocks();
++  useStudio.setState(STUDIO, true);
++  useVoice.setState(INITIAL, true);
++  useDownloads.setState({ groups: [] });
++  ipc.listDownloads.mockResolvedValue([]);
++  ipc.onDownloadProgress.mockImplementation(downloadListener({}));
++  sound = fakeSound();
++  vi.mocked(api.voiceClipBytes).mockResolvedValue(new ArrayBuffer(8));
++});
++afterEach(() => {
++  cleanup();
++  sound.restore();
++});
++
++async function withClips() {
++  await showVoice({ models: models([KOKORO]), prefs: { ...PREFS, defaultModelId: KOKORO.id }, clips: [NEWS, STORY] });
++}
++
++const card = (firstLine: string) => screen.getByRole("article", { name: firstLine });
++const news = () => within(card(NEWS.firstLine));
++const story = () => within(card(STORY.firstLine));
++const audioOf = (firstLine: string) => card(firstLine).querySelector("audio")!;
++/** The time a card's player shows. */
++const timeOf = (firstLine: string) => card(firstLine).querySelector("[data-player-time]")?.textContent;
++
++/** Presses Play on the news, and lets its sound be read. */
++async function playNews() {
++  await click(news().getByRole("button", { name: "Play" }));
++  await flush();
++}
++
++describe("a clip's player", () => {
++  it("reads no sound until Play is pressed: a page of clips does not read every file", async () => {
++    await withClips();
++    expect(api.voiceClipBytes).not.toHaveBeenCalled();
++    expect(news().getByRole("button", { name: "Play" })).toBeTruthy();
++    expect(story().getByRole("button", { name: "Play" })).toBeTruthy();
++  });
++
++  it("Play reads the clip by its id into a blob URL, as a WAV, and plays it; the button is then Pause, and pauses", async () => {
++    await withClips();
++    await playNews();
++    expect(api.voiceClipBytes).toHaveBeenCalledExactlyOnceWith(NEWS.id);
++    const blob = vi.mocked(URL.createObjectURL).mock.calls[0]![0] as Blob;
++    expect(blob.type).toBe("audio/wav");
++    expect(audioOf(NEWS.firstLine).getAttribute("src")).toBe("blob:clip-1");
++    expect(sound.play).toHaveBeenCalledTimes(1);
++    await click(news().getByRole("button", { name: "Pause" }));
++    expect(sound.pause).toHaveBeenCalledTimes(1);
++    // Played again, the sound is not read again.
++    await click(news().getByRole("button", { name: "Play" }));
++    expect(news().getByRole("button", { name: "Pause" })).toBeTruthy();
++    expect(api.voiceClipBytes).toHaveBeenCalledTimes(1);
++    expect(sound.play).toHaveBeenCalledTimes(2);
++  });
++
++  it("says it is getting the clip while its sound is read, and does not ask twice", async () => {
++    await withClips();
++    let answer: (bytes: ArrayBuffer) => void = () => undefined;
++    vi.mocked(api.voiceClipBytes).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
++    await click(news().getByRole("button", { name: "Play" }));
++    const waiting = news().getByRole("button", { name: "Getting the clip…" });
++    expect(waiting.getAttribute("aria-busy")).toBe("true");
++    await click(waiting);
++    expect(api.voiceClipBytes).toHaveBeenCalledTimes(1);
++    await act(async () => answer(new ArrayBuffer(8)));
++    await flush();
++    expect(news().getByRole("button", { name: "Pause" })).toBeTruthy();
++  });
++
++  it("is drawn by the app: the audio element has no controls of its own", async () => {
++    await withClips();
++    await playNews();
++    expect(audioOf(NEWS.firstLine).controls).toBe(false);
++    expect(audioOf(NEWS.firstLine).hasAttribute("controls")).toBe(false);
++  });
++
++  it("shows the time and the length, and follows the sound as it plays", async () => {
++    await withClips();
++    expect(timeOf(NEWS.firstLine)).toBe("0:00 / 0:04");
++    expect(timeOf(STORY.firstLine)).toBe("0:00 / 0:42");
++    await playNews();
++    const audio = audioOf(NEWS.firstLine);
++    await sound.loaded(audio, 4.2);
++    await sound.at(audio, 2.3);
++    expect(timeOf(NEWS.firstLine)).toBe("0:02 / 0:04");
++    const bar = news().getByRole("slider", { name: "Position" });
++    expect(bar.getAttribute("aria-valuetext")).toBe("0:02 of 0:04");
++    expect(Number(bar.getAttribute("aria-valuenow"))).toBeCloseTo(2.3, 1);
++    expect(Number(bar.getAttribute("aria-valuemax"))).toBeCloseTo(4.2, 1);
++  });
++
++  it("the seek bar is a slider: the arrow keys, Home and End move through the clip", async () => {
++    await withClips();
++    await click(story().getByRole("button", { name: "Play" }));
++    await flush();
++    const audio = audioOf(STORY.firstLine);
++    await sound.loaded(audio, 42);
++    const bar = story().getByRole("slider", { name: "Position" });
++    const press = async (key: string) => {
++      await act(async () => {
++        fireEvent.keyDown(bar, { key });
++      });
++    };
++    await press("ArrowRight");
++    expect(audio.currentTime).toBe(1);
++    expect(timeOf(STORY.firstLine)).toBe("0:01 / 0:42");
++    await press("ArrowRight");
++    await press("ArrowLeft");
++    expect(audio.currentTime).toBe(1);
++    await press("End");
++    expect(audio.currentTime).toBe(42);
++    await press("Home");
++    expect(audio.currentTime).toBe(0);
++  });
++
++  it("moved before the sound was read, the bar reads it and waits there, without playing", async () => {
++    await withClips();
++    const bar = story().getByRole("slider", { name: "Position" });
++    await act(async () => {
++      fireEvent.keyDown(bar, { key: "ArrowRight" });
++      fireEvent.keyDown(bar, { key: "ArrowRight" });
++    });
++    await flush();
++    expect(api.voiceClipBytes).toHaveBeenCalledExactlyOnceWith(STORY.id);
++    expect(sound.play).not.toHaveBeenCalled();
++    await sound.loaded(audioOf(STORY.firstLine), 42);
++    expect(audioOf(STORY.firstLine).currentTime).toBe(2);
++    expect(timeOf(STORY.firstLine)).toBe("0:02 / 0:42");
++    expect(story().getByRole("button", { name: "Play" })).toBeTruthy();
++  });
++
++  it("the play button is a real button, so Space and Enter press it, and nothing on the card takes Space away", async () => {
++    await withClips();
++    const play = news().getByRole("button", { name: "Play" });
++    expect(play.tagName).toBe("BUTTON");
++    expect(play.getAttribute("type")).toBe("button");
++    play.focus();
++    expect(document.activeElement).toBe(play);
++    // `true`: no handler called preventDefault, so the browser presses the button.
++    expect(fireEvent.keyDown(play, { key: " " })).toBe(true);
++    expect(fireEvent.keyUp(play, { key: " " })).toBe(true);
++  });
++
++  it("played to its end, the button is Play again", async () => {
++    await withClips();
++    await playNews();
++    await sound.loaded(audioOf(NEWS.firstLine), 4.2);
++    await sound.end(audioOf(NEWS.firstLine));
++    expect(news().getByRole("button", { name: "Play" })).toBeTruthy();
++  });
++});
++
++describe("only one clip plays at a time", () => {
++  it("starting a second pauses the first", async () => {
++    await withClips();
++    await playNews();
++    expect(news().getByRole("button", { name: "Pause" })).toBeTruthy();
++    await click(story().getByRole("button", { name: "Play" }));
++    await flush();
++    expect(story().getByRole("button", { name: "Pause" })).toBeTruthy();
++    expect(news().getByRole("button", { name: "Play" })).toBeTruthy();
++    expect(audioOf(NEWS.firstLine).paused).toBe(true);
++    expect(audioOf(STORY.firstLine).paused).toBe(false);
++    // And back.
++    await click(news().getByRole("button", { name: "Play" }));
++    expect(audioOf(STORY.firstLine).paused).toBe(true);
++    expect(audioOf(NEWS.firstLine).paused).toBe(false);
++  });
++
++  it("stopAllPlayback pauses whatever Voice plays, for whoever else is about to make sound", async () => {
++    await withClips();
++    await playNews();
++    act(() => stopAllPlayback());
++    expect(audioOf(NEWS.firstLine).paused).toBe(true);
++    expect(news().getByRole("button", { name: "Play" })).toBeTruthy();
++    // With nothing playing it does nothing.
++    act(() => stopAllPlayback());
++    expect(sound.pause).toHaveBeenCalledTimes(1);
++  });
++});
++
++describe("the speed", () => {
++  it("is 0.75×, 1×, 1.25× or 1.5×; it changes how fast the sound plays, and is kept for every clip this session", async () => {
++    await withClips();
++    await playNews();
++    expect(audioOf(NEWS.firstLine).playbackRate).toBe(1);
++    await openMenu(news().getByRole("button", { name: "Speed: 1×" }));
++    const choices = screen.getAllByRole("menuitemradio");
++    expect(choices.map((c) => c.textContent)).toEqual(["0.75×", "1×", "1.25×", "1.5×"]);
++    expect(choices[1]!.getAttribute("aria-checked")).toBe("true");
++    await click(screen.getByRole("menuitemradio", { name: "1.25×" }));
++    expect(useVoice.getState().speed).toBe(1.25);
++    expect(audioOf(NEWS.firstLine).playbackRate).toBe(1.25);
++    expect(news().getByRole("button", { name: "Speed: 1.25×" })).toBeTruthy();
++    // The other clip's player says the same, and plays at it.
++    expect(story().getByRole("button", { name: "Speed: 1.25×" })).toBeTruthy();
++    await click(story().getByRole("button", { name: "Play" }));
++    await flush();
++    await sound.loaded(audioOf(STORY.firstLine), 42);
++    expect(audioOf(STORY.firstLine).playbackRate).toBe(1.25);
++    // Kept for the session: not a preference.
++    expect(api.voiceSetPrefs).not.toHaveBeenCalled();
++  });
++});
++
++describe("a clip that cannot be played", () => {
++  it("whose sound cannot be read says why on its card, with Try again in place of a dead player", async () => {
++    await withClips();
++    vi.mocked(api.voiceClipBytes).mockRejectedValueOnce(GONE);
++    await playNews();
++    const said = news().getByRole("alert");
++    within(said).getByText("This clip's sound file is missing.");
++    within(said).getByText("Make it again.");
++    expect(news().queryByRole("button", { name: "Play" })).toBeNull();
++    expect(news().queryByRole("slider")).toBeNull();
++    // On the card, not on the section's banner too.
++    expect(screen.getAllByRole("alert")).toHaveLength(1);
++    // The other clip's player is as it was.
++    expect(story().getByRole("button", { name: "Play" })).toBeTruthy();
++    await click(within(said).getByRole("button", { name: "Try again" }));
++    await flush();
++    expect(api.voiceClipBytes).toHaveBeenCalledTimes(2);
++    expect(news().queryByRole("alert")).toBeNull();
++    // It was Play that asked: it plays now.
++    expect(news().getByRole("button", { name: "Pause" })).toBeTruthy();
++  });
++
++  it("whose sound the webview cannot play says so, with Try again, which reads it afresh", async () => {
++    await withClips();
++    await playNews();
++    await act(async () => {
++      audioOf(NEWS.firstLine).dispatchEvent(new Event("error"));
++    });
++    const said = news().getByRole("alert");
++    within(said).getByText("This clip could not be played.");
++    await click(within(said).getByRole("button", { name: "Try again" }));
++    await flush();
++    expect(api.voiceClipBytes).toHaveBeenCalledTimes(2);
++    expect(sound.revoked).toContain("blob:clip-1");
++    expect(news().queryByRole("alert")).toBeNull();
++  });
++
++  it("a play the webview refuses leaves the player ready, to be pressed again", async () => {
++    await withClips();
++    sound.play.mockRejectedValueOnce(new DOMException("play() needs a user gesture", "NotAllowedError"));
++    await playNews();
++    expect(news().queryByRole("alert")).toBeNull();
++    await click(news().getByRole("button", { name: "Play" }));
++    expect(news().getByRole("button", { name: "Pause" })).toBeTruthy();
++  });
++});
++
++describe("when the card goes", () => {
++  it("the sound stops and its blob URL is let go", async () => {
++    await withClips();
++    await playNews();
++    expect(sound.revoked).toEqual([]);
++    vi.mocked(api.voiceClipDelete).mockResolvedValue(undefined);
++    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
++    try {
++      await click(news().getByRole("button", { name: "Delete" }));
++    } finally {
++      confirm.mockRestore();
++    }
++    expect(screen.queryByRole("article", { name: NEWS.firstLine })).toBeNull();
++    expect(sound.revoked).toEqual(["blob:clip-1"]);
++    expect(sound.pause).toHaveBeenCalledTimes(1);
++    // What played is gone: there is nothing left for stopAllPlayback to pause.
++    act(() => stopAllPlayback());
++    expect(sound.pause).toHaveBeenCalledTimes(1);
++  });
++});
+diff --git a/src/components/voice/Player.tsx b/src/components/voice/Player.tsx
+new file mode 100644
+index 0000000..307488b
+--- /dev/null
++++ b/src/components/voice/Player.tsx
+@@ -0,0 +1,244 @@
++import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
++import { Slider } from "radix-ui";
++import { ChevronDown, CircleAlert, Loader2, Pause, Play, RotateCcw } from "lucide-react";
++import { VOICE } from "../../lib/words";
++import { playbackEnded, playbackStarted, useVoice } from "../../store/voice";
++import { PANEL_BUTTON } from "../studio/styles";
++import { clock } from "../studio/Working";
++import { MenuButton, MenuRadio } from "../ui/MenuButton";
++import { FOCUS_RING } from "../ui/styles";
++import type { VoiceClip } from "./types";
++import { useClipUrl } from "./useClipUrl";
++
++// A clip's player (0.3.0 Task W2, design 6.1 and 6.5): a plain `<audio>` on a `blob:` URL read
++// by the clip's id (useClipUrl.ts), driven through its element and drawn by the app, so it
++// matches Studio's look in every webview (it never has `controls`): a round play and pause
++// button, a seek bar that is a real slider (the arrow keys, Home and End), the time, and the
++// speed (0.75× to 1.5×, kept for the session in the store, for every clip). The sound is read
++// when Play is first pressed (or the bar first moved), not when the card is drawn. Only one
++// clip plays at a time: a sound that starts pauses the one playing (the store's
++// `playbackStarted`). A clip whose sound cannot be read, or that the webview cannot play, says
++// why in the player's place with *Try again*. When the card goes the sound stops and its URL
++// is let go.
++
++/** The speeds offered (design 6.1). */
++const SPEEDS = [0.75, 1, 1.25, 1.5] as const;
++
++/** A length on a clock, to the nearest second: "0:07", "1:02". */
++export function lengthWords(seconds: number): string {
++  return clock(Math.round(Math.max(0, seconds)) * 1000);
++}
++
++/** How far an arrow key moves through a clip of `total` seconds. */
++function stepOf(total: number): number {
++  return total <= 10 ? 0.5 : total <= 120 ? 1 : 5;
++}
++
++/** The player of `clip`. `describedBy` is what its buttons act on (the card's heading). */
++export function Player(props: { clip: VoiceClip; describedBy?: string }) {
++  const { clip } = props;
++  const speed = useVoice((s) => s.speed);
++  const setSpeed = useVoice((s) => s.setSpeed);
++  const audio = useRef<HTMLAudioElement>(null);
++  // Whether the sound was asked for: on the first Play, or the first move of the bar.
++  const [wanted, setWanted] = useState(false);
++  const { url, error, retry } = useClipUrl(clip.id, wanted);
++  const [playing, setPlaying] = useState(false);
++  const [time, setTime] = useState(0);
++  // The sound's own length, once the webview has read it; the clip's record until then.
++  const [length, setLength] = useState<number | null>(null);
++  // The webview could not play what was read.
++  const [broken, setBroken] = useState(false);
++  // What waits for the sound to be read: Play was pressed; the bar was moved to a time.
++  const playWhenRead = useRef(false);
++  const seekWhenRead = useRef<number | null>(null);
++
++  const total = Math.max(length ?? clip.seconds, 0.1);
++  const loading = wanted && url === null && error === null;
++  const problem = error ?? (broken ? { message: VOICE.player.cantPlay, nextStep: "" } : null);
++
++  /** What pauses this player, for the one sound that plays at a time. */
++  const pause = useCallback(() => audio.current?.pause(), []);
++
++  /** Plays from where it is, at the speed chosen. A play the webview refuses for want of a
++   *  press leaves the player ready, to be pressed again; any other refusal is said. */
++  const play = useCallback(
++    (el: HTMLAudioElement) => {
++      el.playbackRate = speed;
++      el.play().catch((e: unknown) => {
++        const name = e instanceof DOMException ? e.name : "";
++        if (name === "AbortError") return;
++        console.warn("Voice: a clip could not be played", e);
++        if (name !== "NotAllowedError") setBroken(true);
++      });
++    },
++    [speed],
++  );
++
++  // Once the sound is read: Play, pressed before, plays it.
++  useEffect(() => {
++    const el = audio.current;
++    if (url === null || !el || !playWhenRead.current) return;
++    playWhenRead.current = false;
++    play(el);
++  }, [url, play]);
++
++  // The speed chosen, on any card, is this sound's too.
++  useEffect(() => {
++    const el = audio.current;
++    if (!el) return;
++    el.defaultPlaybackRate = speed;
++    el.playbackRate = speed;
++  }, [speed, url]);
++
++  // When the card goes, the sound stops. (A layout effect: the element is still held.)
++  useLayoutEffect(() => {
++    const el = audio.current;
++    return () => {
++      el?.pause();
++      playbackEnded(pause);
++    };
++  }, [pause]);
++
++  const toggle = () => {
++    const el = audio.current;
++    if (!el) return;
++    if (url === null) {
++      // Read it first; it plays once read. Pressed again meanwhile, it is still that one ask.
++      playWhenRead.current = true;
++      setWanted(true);
++    } else if (el.paused) play(el);
++    else el.pause();
++  };
++
++  const seek = (to: number) => {
++    setTime(to);
++    const el = audio.current;
++    if (url === null || length === null || !el) {
++      // Not read yet: it waits at that time once read.
++      seekWhenRead.current = to;
++      setWanted(true);
++    } else el.currentTime = to;
++  };
++
++  /** Try again: reads the sound afresh, and plays it when it was Play that failed. */
++  const again = () => {
++    if (broken) playWhenRead.current = true;
++    setBroken(false);
++    setLength(null);
++    retry();
++  };
++
++  const shownNow = time >= total ? Math.round(total) : Math.floor(time);
++  const now = clock(shownNow * 1000);
++  const whole = lengthWords(total);
++  const label = loading ? VOICE.player.loading : playing ? VOICE.player.pause : VOICE.player.play;
++
++  return (
++    <div role="group" aria-label={VOICE.player.name} data-voice-player className="flex min-w-0 flex-col">
++      {/* The app draws the player: no `controls`. */}
++      <audio
++        ref={audio}
++        src={url ?? undefined}
++        preload="auto"
++        onPlay={() => {
++          playbackStarted(pause);
++          setPlaying(true);
++        }}
++        onPause={() => {
++          playbackEnded(pause);
++          setPlaying(false);
++        }}
++        onEnded={() => {
++          playbackEnded(pause);
++          setPlaying(false);
++        }}
++        onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
++        onLoadedMetadata={(e) => {
++          const el = e.currentTarget;
++          if (Number.isFinite(el.duration) && el.duration > 0) setLength(el.duration);
++          el.playbackRate = speed;
++          if (seekWhenRead.current !== null) {
++            el.currentTime = seekWhenRead.current;
++            seekWhenRead.current = null;
++          }
++        }}
++        onError={() => {
++          if (url !== null) setBroken(true);
++        }}
++      />
++      {problem ? (
++        <div role="alert" className="flex gap-2.5 rounded-xl border border-danger/25 bg-danger/[0.06] p-3">
++          <CircleAlert size={16} aria-hidden className="mt-0.5 shrink-0 text-danger" />
++          <div className="flex min-w-0 flex-1 flex-col gap-1">
++            <p className="text-sm font-medium break-words">{problem.message}</p>
++            {problem.nextStep && <p className="text-sm break-words text-fg-muted">{problem.nextStep}</p>}
++            <div className="mt-1.5 flex">
++              <button type="button" className={PANEL_BUTTON} aria-describedby={props.describedBy} onClick={again}>
++                <RotateCcw size={14} aria-hidden />
++                {VOICE.player.tryAgain}
++              </button>
++            </div>
++          </div>
++        </div>
++      ) : (
++        <div className="flex min-w-0 items-center gap-3">
++          <button
++            type="button"
++            aria-label={label}
++            aria-busy={loading || undefined}
++            aria-describedby={props.describedBy}
++            onClick={toggle}
++            className={`grid size-9 shrink-0 place-items-center rounded-full bg-accent text-accent-fg shadow-soft transition-transform hover:brightness-110 active:scale-95 ${FOCUS_RING}`}
++          >
++            {loading ? (
++              <Loader2 size={16} aria-hidden className="animate-spin" />
++            ) : playing ? (
++              <Pause size={16} aria-hidden fill="currentColor" />
++            ) : (
++              <Play size={16} aria-hidden fill="currentColor" className="ml-0.5" />
++            )}
++          </button>
++          <Slider.Root
++            min={0}
++            max={total}
++            step={stepOf(total)}
++            value={[Math.min(time, total)]}
++            onValueChange={(v) => seek(v[0] ?? 0)}
++            className="relative flex h-5 min-w-16 flex-1 touch-none items-center select-none"
++          >
++            <Slider.Track className="relative h-1.5 grow rounded-full bg-border-strong/60">
++              <Slider.Range className="absolute h-full rounded-full bg-accent" />
++            </Slider.Track>
++            <Slider.Thumb
++              aria-label={VOICE.player.position}
++              aria-valuetext={VOICE.player.at(now, whole)}
++              className={`block size-3.5 rounded-full border-2 border-accent bg-surface shadow-soft ${FOCUS_RING}`}
++            />
++          </Slider.Root>
++          <span data-player-time className="shrink-0 text-sm text-fg-muted tabular-nums">
++            {VOICE.player.shown(now, whole)}
++          </span>
++          <MenuButton
++            label={VOICE.player.speed(VOICE.player.times(speed))}
++            align="end"
++            className={`inline-flex h-7 shrink-0 items-center gap-0.5 rounded-full bg-bg-muted/70 pr-1.5 pl-2.5 text-xs font-medium text-fg tabular-nums hover:bg-bg-muted data-[state=open]:bg-bg-muted ${FOCUS_RING}`}
++            contentClassName="min-w-24"
++            trigger={
++              <>
++                {VOICE.player.times(speed)}
++                <ChevronDown size={12} aria-hidden className="text-fg-muted" />
++              </>
++            }
++          >
++            <MenuRadio
++              value={String(speed)}
++              options={SPEEDS.map((s) => ({ value: String(s), label: VOICE.player.times(s) }))}
++              onChange={(v) => setSpeed(Number(v))}
++            />
++          </MenuButton>
++        </div>
++      )}
++    </div>
++  );
++}
+diff --git a/src/components/voice/VoicePicker.test.tsx b/src/components/voice/VoicePicker.test.tsx
+new file mode 100644
+index 0000000..b5d0dca
+--- /dev/null
++++ b/src/components/voice/VoicePicker.test.tsx
+@@ -0,0 +1,217 @@
++// The voice picker (0.3.0 Task W2, design 6.4 "Built-in voices"): a chip in the composer's
++// toolbar that names the voice chosen and opens the list: the person's voices first, then the
++// model's built-in voices under the model's name. With a model that does not clone the person's
++// voices are greyed, with why; with a model never loaded it says it is getting the voices, and
++// asks the backend to load it once. *Make a voice from your audio* is there only once its dialog
++// is (Task W3 passes `onMakeVoice`).
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
++import type { DownloadGroup, ErrorInfo } from "../../lib/types";
++import type { VoiceModel } from "./types";
++
++const ipc = vi.hoisted(() => ({
++  isTauri: () => true,
++  listDownloads: vi.fn<() => Promise<DownloadGroup[]>>(),
++  onDownloadProgress: vi.fn<(handler: (g: DownloadGroup) => void) => Promise<() => void>>(),
++}));
++vi.mock("../../lib/ipc", () => ipc);
++vi.mock("./api");
++vi.mock("../studio/api");
++vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
++vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
++
++const api = await import("./api");
++const { KOKORO, models, QWEN } = await import("./testing/fixtures");
++const { click, downloadListener, flush, openMenu, showVoice } = await import("./testing/voice");
++const { useStudio } = await import("../../store/studio");
++const { useVoice } = await import("../../store/voice");
++const { useDownloads } = await import("../../store/downloads");
++const { UiProviders } = await import("../ui/UiProviders");
++
++const STUDIO = useStudio.getState();
++const INITIAL = useVoice.getState();
++
++/** Qwen3-TTS loaded once, with two voices of its own. */
++const QWEN_VOICES: VoiceModel = { ...QWEN, voices: ["Vivian", "Ryan"], defaultVoice: "Vivian" };
++
++const ENGINE_FAILED: ErrorInfo = {
++  code: "voice_engine_failed",
++  message: "The voice engine could not start.",
++  nextStep: "Try again, or pick a smaller model.",
++  details: "exit status 1",
++};
++
++beforeEach(() => {
++  vi.clearAllMocks();
++  useStudio.setState(STUDIO, true);
++  useVoice.setState(INITIAL, true);
++  useDownloads.setState({ groups: [] });
++  ipc.listDownloads.mockResolvedValue([]);
++  ipc.onDownloadProgress.mockImplementation(downloadListener({}));
++});
++afterEach(cleanup);
++
++const chip = () => screen.getByRole("button", { name: /^Voice: / });
++
++/** The picker's list, opened from its chip. */
++async function openPicker() {
++  await openMenu(chip());
++  return within(screen.getByRole("menu"));
++}
++
++/** The names of the voices listed, in order. */
++function listed(menu: ReturnType<typeof within>): string[] {
++  return menu.getAllByRole("menuitemradio").map((i) => i.textContent ?? "");
++}
++
++describe("the voice picker", () => {
++  it("lists the person's voices first, then the model's built-in voices under the model's name", async () => {
++    await showVoice({ models: models([QWEN_VOICES]) });
++    const menu = await openPicker();
++    expect(listed(menu)).toEqual(["Mira", "Tom", "Vivian", "Ryan"]);
++    expect(listed(within(menu.getByRole("group", { name: "Your voices" })))).toEqual(["Mira", "Tom"]);
++    expect(listed(within(menu.getByRole("group", { name: "Qwen3-TTS 1.7B Base" })))).toEqual(["Vivian", "Ryan"]);
++  });
++
++  it("names the voice chosen on its chip and ticks it in the list; picking another changes it and closes the list", async () => {
++    await showVoice({ models: models([QWEN_VOICES]) });
++    // Nothing picked yet: the voice the model speaks with by itself.
++    expect(chip().getAttribute("aria-label")).toBe("Voice: Vivian");
++    let menu = await openPicker();
++    expect(menu.getByRole("menuitemradio", { name: "Vivian" }).getAttribute("aria-checked")).toBe("true");
++    expect(menu.getByRole("menuitemradio", { name: "Mira" }).getAttribute("aria-checked")).toBe("false");
++    await click(menu.getByRole("menuitemradio", { name: "Mira" }));
++    expect(useVoice.getState().voice).toEqual({ kind: "own", voiceId: "voice-mira" });
++    expect(screen.queryByRole("menu")).toBeNull();
++    expect(chip().getAttribute("aria-label")).toBe("Voice: Mira");
++    menu = await openPicker();
++    expect(menu.getByRole("menuitemradio", { name: "Mira" }).getAttribute("aria-checked")).toBe("true");
++    await click(menu.getByRole("menuitemradio", { name: "Ryan" }));
++    expect(useVoice.getState().voice).toEqual({ kind: "builtIn", name: "Ryan" });
++    expect(chip().getAttribute("aria-label")).toBe("Voice: Ryan");
++  });
++
++  it("with a model that does not clone, greys the person's voices and says why; the model's own can be picked", async () => {
++    await showVoice({ models: models([KOKORO]) });
++    const menu = await openPicker();
++    const yours = within(menu.getByRole("group", { name: "Your voices" }));
++    yours.getByText("This model can't use your voices. Pick a model that clones.");
++    for (const name of ["Mira", "Tom"]) {
++      expect(yours.getByRole("menuitemradio", { name }).getAttribute("aria-disabled")).toBe("true");
++    }
++    await click(yours.getByRole("menuitemradio", { name: "Mira" }));
++    expect(useVoice.getState().voice).toEqual({ kind: "default" });
++    const kokoro = within(screen.getByRole("group", { name: "Kokoro 82M" }));
++    expect(listed(kokoro)).toEqual(KOKORO.voices);
++    expect(kokoro.getByRole("menuitemradio", { name: "bm_george" }).getAttribute("aria-disabled")).toBeNull();
++    await click(kokoro.getByRole("menuitemradio", { name: "bm_george" }));
++    expect(useVoice.getState().voice).toEqual({ kind: "builtIn", name: "bm_george" });
++  });
++
++  it("with no voice of the person's, lists only the model's", async () => {
++    await showVoice({ models: models([KOKORO]), voices: [] });
++    const menu = await openPicker();
++    expect(menu.queryByRole("group", { name: "Your voices" })).toBeNull();
++    expect(menu.queryByText("This model can't use your voices. Pick a model that clones.")).toBeNull();
++    expect(listed(menu)).toEqual(KOKORO.voices);
++  });
++
++  it("with a model whose voices are not known yet, says it is getting them and has the backend load it, once", async () => {
++    let answer: (m: VoiceModel) => void = () => undefined;
++    vi.mocked(api.voiceModelPrepare).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
++    await showVoice({ models: models([QWEN]) });
++    // Nothing is loaded for opening Voice alone.
++    expect(api.voiceModelPrepare).not.toHaveBeenCalled();
++    const menu = await openPicker();
++    expect(menu.getByRole("status").textContent).toBe("Getting this model's voices…");
++    expect(api.voiceModelPrepare).toHaveBeenCalledExactlyOnceWith(QWEN.id);
++    // The person's voices can be picked meanwhile: the model clones.
++    expect(listed(menu)).toEqual(["Mira", "Tom"]);
++    await act(async () => answer(QWEN_VOICES));
++    await flush();
++    expect(menu.queryByRole("status")).toBeNull();
++    expect(listed(menu)).toEqual(["Mira", "Tom", "Vivian", "Ryan"]);
++    expect(api.voiceModelPrepare).toHaveBeenCalledTimes(1);
++  });
++
++  it("a model with no voice of its own to name offers its own voice, and says so on the chip", async () => {
++    await showVoice({ models: models([{ ...QWEN, voices: [], defaultVoice: null }]) });
++    expect(chip().getAttribute("aria-label")).toBe("Voice: The model's own voice");
++    const menu = await openPicker();
++    const own = menu.getByRole("menuitemradio", { name: "The model's own voice" });
++    expect(own.getAttribute("aria-checked")).toBe("true");
++    await click(menu.getByRole("menuitemradio", { name: "Tom" }));
++    await click((await openPicker()).getByRole("menuitemradio", { name: "The model's own voice" }));
++    expect(useVoice.getState().voice).toEqual({ kind: "default" });
++  });
++
++  it("voices that could not be got are said in the list with Try again, which asks again", async () => {
++    vi.mocked(api.voiceModelPrepare).mockRejectedValueOnce(ENGINE_FAILED);
++    await showVoice({ models: models([QWEN]) });
++    const menu = await openPicker();
++    await flush();
++    const said = menu.getByRole("alert");
++    within(said).getByText("The voice engine could not start.");
++    within(said).getByText("Try again, or pick a smaller model.");
++    expect(menu.queryByRole("status")).toBeNull();
++    vi.mocked(api.voiceModelPrepare).mockResolvedValue(QWEN_VOICES);
++    await click(menu.getByRole("menuitem", { name: "Try again" }));
++    expect(api.voiceModelPrepare).toHaveBeenCalledTimes(2);
++    // Asked from the list, the list stays open, and the voices come into it.
++    expect(listed(within(screen.getByRole("menu")))).toEqual(["Mira", "Tom", "Vivian", "Ryan"]);
++    expect(screen.queryByRole("alert")).toBeNull();
++  });
++
++  it("the arrow keys move through the voices, and Esc closes the list with focus back on the chip", async () => {
++    await showVoice({ models: models([QWEN_VOICES]) });
++    await act(async () => {
++      chip().focus();
++      fireEvent.keyDown(chip(), { key: "ArrowDown" });
++    });
++    await flush();
++    const menu = screen.getByRole("menu");
++    const item = () => document.activeElement?.textContent;
++    await act(async () => {
++      fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
++    });
++    const first = item();
++    await act(async () => {
++      fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
++    });
++    expect(item()).not.toBe(first);
++    expect(menu.contains(document.activeElement)).toBe(true);
++    await act(async () => {
++      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
++    });
++    await flush();
++    expect(screen.queryByRole("menu")).toBeNull();
++    expect(document.activeElement).toBe(chip());
++  });
++});
++
++describe("Make a voice from your audio", () => {
++  it("is not in the list until its dialog exists: nothing there to press that does nothing", async () => {
++    await showVoice({ models: models([QWEN_VOICES]) });
++    const menu = await openPicker();
++    expect(menu.queryByText("Make a voice from your audio")).toBeNull();
++    expect(menu.queryByRole("menuitem")).toBeNull();
++  });
++
++  it("is at the foot of the list once it is given what to open, and opens it", async () => {
++    const { VoicePicker } = await import("./VoicePicker");
++    await showVoice({ models: models([QWEN_VOICES]) });
++    cleanup();
++    const onMakeVoice = vi.fn();
++    await act(async () => {
++      render(
++        <UiProviders>
++          <VoicePicker onMakeVoice={onMakeVoice} />
++        </UiProviders>,
++      );
++    });
++    const menu = await openPicker();
++    await click(menu.getByRole("menuitem", { name: "Make a voice from your audio" }));
++    expect(onMakeVoice).toHaveBeenCalledTimes(1);
++    expect(screen.queryByRole("menu")).toBeNull();
++  });
++});
+diff --git a/src/components/voice/useClipUrl.ts b/src/components/voice/useClipUrl.ts
+new file mode 100644
+index 0000000..0123b40
+--- /dev/null
++++ b/src/components/voice/useClipUrl.ts
+@@ -0,0 +1,43 @@
++import { useCallback, useEffect, useState } from "react";
++import type { ErrorInfo } from "../../lib/types";
++import { toErrorInfo } from "../../store/app";
++import { useVoice } from "../../store/voice";
++
++/**
++ * Clip `clipId`'s sound as a `blob:` URL of a WAV (0.3.0 Task W2, design 6.5: the webview plays
++ * clips from blob URLs read by clip id, as Studio's results are, `useOutputUrl`; it never sends
++ * a path to play). The sound is read only once `wanted`: a clip can be many megabytes, and a
++ * page of thirty cards must not read thirty files, so a player asks when Play is first pressed.
++ * The URL is let go when the component unmounts, the clip changes, or `retry` reads it afresh.
++ * `error` says why the sound could not be read; `retry` asks again.
++ */
++export function useClipUrl(
++  clipId: string,
++  wanted: boolean,
++): { url: string | null; error: ErrorInfo | null; retry(): void } {
++  const [attempt, setAttempt] = useState(0);
++  const key = `${clipId}|${attempt}`;
++  const [read, setRead] = useState<{ key: string; url: string | null; error: ErrorInfo | null } | null>(null);
++  useEffect(() => {
++    if (!wanted) return;
++    let alive = true;
++    let url: string | null = null;
++    Promise.resolve()
++      .then(() => useVoice.getState().clipBytes(clipId))
++      .then((bytes) => {
++        if (!alive) return;
++        url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
++        setRead({ key, url, error: null });
++      })
++      .catch((e: unknown) => {
++        if (alive) setRead({ key, url: null, error: toErrorInfo(e) });
++      });
++    return () => {
++      alive = false;
++      if (url) URL.revokeObjectURL(url);
++    };
++  }, [clipId, key, wanted]);
++  const retry = useCallback(() => setAttempt((n) => n + 1), []);
++  const now = read?.key === key ? read : null;
++  return { url: now?.url ?? null, error: now?.error ?? null, retry };
++}

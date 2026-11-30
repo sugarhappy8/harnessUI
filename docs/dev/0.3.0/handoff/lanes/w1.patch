@@ -1,0 +1,2448 @@
+# Lane wt/w1 (worktree /home/user/hu-w1). Base commit: db68ada72806b7a325f6153cf260c4b67c6fd341. Lane head when saved: cc5706f5488cd95542a633e5945766461bac1e74. Saved 2026-11-30T02:59:54Z.
+# Holds committed and uncommitted work of the lane. Restore: git checkout -b wt/w1 db68ada72806b7a325f6153cf260c4b67c6fd341 && git apply --index --whitespace=nowarn <this file>
+diff --git a/src/components/ChatView.send.test.tsx b/src/components/ChatView.send.test.tsx
+new file mode 100644
+index 0000000..d85b220
+--- /dev/null
++++ b/src/components/ChatView.send.test.tsx
+@@ -0,0 +1,428 @@
++// [0.3.0 F3] The chat with its real message box and its real messages, against the app's
++// answers: a message the app refuses stays in the box (and an edit in its edit box) with the
++// reason in the error line above, and a Stop the app could not do says so.
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
++import type { ChatDetail, ErrorInfo, MessageDto, RuntimeStatus, TurnStreamEvent } from "../lib/types";
++import { RUN } from "./studio/fixtures/models";
++
++type OnEvent = (e: TurnStreamEvent) => void;
++
++const fixtures = vi.hoisted(() => ({ details: new Map<number, unknown>() }));
++
++const ipcMock = vi.hoisted(() => ({
++  isTauri: () => false,
++  listChats: vi.fn(async () => [] as unknown[]),
++  getChat: vi.fn(async (chatId: number) => fixtures.details.get(chatId)),
++  /** The next chat the app makes has id 9. */
++  createChat: vi.fn(async (modelRef: string | null) => {
++    const made = {
++      chat: { id: 9, title: "New chat", modelRef, systemPrompt: null, leafMessageId: null, thinking: true },
++      messages: [],
++      summary: null,
++    };
++    fixtures.details.set(9, made);
++    return made.chat;
++  }),
++  getAttachment: vi.fn(async (id: number) => `data:image/png;base64,${id}`),
++  sendMessage: vi.fn<(opts: { chatId: number; text: string }, onEvent: OnEvent) => Promise<void>>(),
++  stopGeneration: vi.fn<(chatId?: number | null) => Promise<void>>(async () => undefined),
++  searchMentions: vi.fn(async () => ({ hits: [], indexing: false, files: 0, folders: 0 })),
++  resolveMentions: vi.fn(async () => []),
++}));
++vi.mock("../lib/ipc", () => ipcMock);
++vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
++vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
++vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
++vi.mock("./RuntimeIndicator", () => ({ RuntimeIndicator: () => null }));
++vi.mock("./ToolsPanel", () => ({ ToolsPanel: () => null }));
++vi.mock("./AllowAllButton", () => ({ ApprovalModeMenu: () => null, ApprovalHint: () => null }));
++vi.mock("./SystemPromptDialog", () => ({ SystemPromptDialog: () => null }));
++vi.mock("./UsageLine", () => ({ UsageLine: () => null }));
++vi.mock("./context/PinMessageButton", () => ({ PinMessageButton: () => null }));
++// Studio's backend, for its *Send to chat*.
++vi.mock("./studio/api");
++// The chip is left out; the box's placeholder and how a name is shown are the real ones.
++vi.mock("./FolderChip", async (original) => ({
++  ...(await original<typeof import("./FolderChip")>()),
++  FolderChip: () => null,
++}));
++
++// jsdom does not scroll.
++Element.prototype.scrollTo = () => undefined;
++
++const { useApp } = await import("../store/app");
++const { useDrafts } = await import("../store/drafts");
++const { useStudio } = await import("../store/studio");
++const studioApi = await import("./studio/api");
++const { ChatView } = await import("./ChatView");
++const { INPUT_DELAY_MS } = await import("../lib/useInputDelay");
++const INITIAL_STUDIO = useStudio.getState();
++
++function message(id: number, role: "user" | "assistant", text: string): MessageDto {
++  return {
++    id,
++    parentId: id > 1 ? id - 1 : null,
++    role,
++    text,
++    reasoning: null,
++    status: "complete",
++    modelRef: null,
++    promptTokens: null,
++    completionTokens: null,
++    tokensPerSecond: null,
++    error: null,
++    createdAt: 0,
++    siblingIds: [id],
++    imageIds: [],
++    documents: [],
++    toolCalls: [],
++    toolResult: null,
++  };
++}
++
++function chat(id: number, modelRef: string | null, messages: MessageDto[] = []): ChatDetail {
++  return {
++    chat: {
++      id,
++      title: `Chat ${id}`,
++      modelRef,
++      systemPrompt: null,
++      leafMessageId: null,
++      createdAt: 0,
++      updatedAt: 0,
++      thinking: true,
++      workingFolder: null,
++    },
++    messages,
++    summary: null,
++  };
++}
++
++const A = "/models/a.gguf";
++
++/** The runtime with the model at `path` ready. */
++function ready(path: string, over: Partial<RuntimeStatus> = {}): RuntimeStatus {
++  return {
++    state: "ready",
++    backend: null,
++    device: null,
++    modelPath: path,
++    modelName: path.split("/").pop() ?? null,
++    progress: null,
++    stage: null,
++    nCtx: 4_096,
++    supportsTools: true,
++    preserveReasoning: false,
++    thinking: false,
++    speedTps: null,
++    slow: false,
++    vision: true,
++    offloadedLayers: null,
++    totalLayers: null,
++    error: null,
++    loadStage: null,
++    adjustments: [],
++    ctxSource: null,
++    settingsChanged: false,
++    reloadWaiting: false,
++    unloadedPath: null,
++    placement: null,
++    ...over,
++  };
++}
++
++const DIFFERENT_MODEL: ErrorInfo = {
++  code: "model_not_loaded",
++  message: "A different model is loaded right now.",
++  nextStep: "Pick this chat's model again from the list at the top to load it.",
++  details: "",
++};
++
++/** Shows `open` (null: no chat open), with the runtime as given. */
++function show(open: ChatDetail | null, runtime: RuntimeStatus | null = ready(A)) {
++  if (open) fixtures.details.set(open.chat.id, open);
++  useApp.setState({
++    chats: [],
++    activeChatId: open?.chat.id ?? null,
++    detail: open,
++    runtime,
++    generation: null,
++    runningTurn: null,
++    turnNotes: null,
++    stoppedTurns: {},
++    error: null,
++    approvals: [],
++  });
++  return render(<ChatView />);
++}
++
++const box = () => screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
++const type = (value: string) => fireEvent.change(box(), { target: { value } });
++
++/** The app takes the message, writes a reply and ends the turn. */
++function taken(_opts: unknown, onEvent: OnEvent): Promise<void> {
++  onEvent({ type: "started", userMessageId: 9 });
++  onEvent({ type: "finished", status: "complete", message: null });
++  return Promise.resolve();
++}
++
++beforeEach(() => {
++  vi.clearAllMocks();
++  fixtures.details.clear();
++  ipcMock.sendMessage.mockImplementation(taken);
++  ipcMock.stopGeneration.mockImplementation(async () => undefined);
++});
++afterEach(() => {
++  cleanup();
++  // What is written in the box is kept for its chat while the app runs.
++  useDrafts.setState({ byChat: {} });
++  useStudio.setState(INITIAL_STUDIO, true);
++});
++
++describe("a message the app refuses", () => {
++  it("stays in the box, with the reason in the error line", async () => {
++    ipcMock.sendMessage.mockRejectedValue(DIFFERENT_MODEL);
++    show(chat(1, `local:${A}`));
++    type("A long question that took a while to write");
++    await act(async () => {
++      fireEvent.keyDown(box(), { key: "Enter" });
++    });
++    await waitFor(() => expect(ipcMock.sendMessage).toHaveBeenCalledTimes(1));
++    expect(screen.getByRole("alert").textContent).toContain("A different model is loaded right now.");
++    expect(box().value).toBe("A long question that took a while to write");
++    // Once the reason is dealt with, the same message goes.
++    ipcMock.sendMessage.mockImplementation(taken);
++    await act(async () => {
++      fireEvent.keyDown(box(), { key: "Enter" });
++    });
++    await waitFor(() => expect(ipcMock.sendMessage).toHaveBeenCalledTimes(2));
++    expect(ipcMock.sendMessage.mock.calls[1]?.[0]).toMatchObject({
++      chatId: 1,
++      text: "A long question that took a while to write",
++    });
++    expect(box().value).toBe("");
++    expect(screen.queryByRole("alert")).toBeNull();
++  });
++
++  it("keeps an edit in its edit box, with the reason in the error line", async () => {
++    ipcMock.sendMessage.mockRejectedValue(DIFFERENT_MODEL);
++    show(chat(1, `local:${A}`, [message(1, "user", "What is 2 + 2?"), message(2, "assistant", "4")]));
++    await act(async () => {
++      fireEvent.click(screen.getByRole("button", { name: "Edit and resend" }));
++    });
++    const edit = screen.getByRole("textbox", { name: "Edit message" });
++    fireEvent.change(edit, { target: { value: "What is 3 + 3?" } });
++    await act(async () => {
++      // The edit box's own Send (the message box has one too).
++      fireEvent.click(within(edit.closest("form")!).getByRole("button", { name: "Send" }));
++    });
++    await waitFor(() => expect(ipcMock.sendMessage).toHaveBeenCalledTimes(1));
++    expect(ipcMock.sendMessage.mock.calls[0]?.[0]).toMatchObject({ chatId: 1, text: "What is 3 + 3?", parentId: null });
++    expect(screen.getByRole("alert").textContent).toContain("A different model is loaded right now.");
++    expect((screen.getByRole("textbox", { name: "Edit message" }) as HTMLTextAreaElement).value).toBe("What is 3 + 3?");
++  });
++});
++
++describe("a Continue the app refuses", () => {
++  it("leaves the notice and its Continue, with the reason in the error line", async () => {
++    const stepLimit: ErrorInfo = {
++      code: "stepCap",
++      message: "The model reached the step limit for one turn.",
++      nextStep: "Choose Continue to let it carry on.",
++      details: "",
++    };
++    ipcMock.sendMessage.mockRejectedValue(DIFFERENT_MODEL);
++    show(chat(1, `local:${A}`, [message(1, "user", "Install it"), message(2, "assistant", "Working on it")]));
++    act(() => useApp.setState({ stoppedTurns: { 1: stepLimit } }));
++    // Continue ignores clicks for a moment after it appears.
++    await act(async () => {
++      await new Promise((resolve) => setTimeout(resolve, INPUT_DELAY_MS + 50));
++    });
++    await act(async () => {
++      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
++    });
++    await waitFor(() => expect(ipcMock.sendMessage).toHaveBeenCalledTimes(1));
++    expect(screen.getByRole("alert").textContent).toContain("A different model is loaded right now.");
++    expect(screen.getByRole("status").textContent).toContain("The model reached the step limit for one turn.");
++    expect(screen.getByRole("button", { name: "Continue" })).toBeTruthy();
++  });
++});
++
++describe("a Stop the app could not do", () => {
++  it("shows the error", async () => {
++    const failed: ErrorInfo = {
++      code: "unexpected",
++      message: "The reply could not be stopped.",
++      nextStep: "Try again.",
++      details: "",
++    };
++    ipcMock.stopGeneration.mockRejectedValue(failed);
++    // The reply never ends by itself.
++    ipcMock.sendMessage.mockImplementation((_opts, onEvent) => {
++      onEvent({ type: "started", userMessageId: 9 });
++      return new Promise<void>(() => undefined);
++    });
++    show(chat(1, "remote:1:m"));
++    type("hi");
++    await act(async () => {
++      fireEvent.keyDown(box(), { key: "Enter" });
++    });
++    await act(async () => {
++      fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
++    });
++    expect(ipcMock.stopGeneration).toHaveBeenCalledWith(1);
++    expect(screen.getByRole("alert").textContent).toContain("The reply could not be stopped.");
++    // The reply goes on, so Stop is still there.
++    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
++  });
++});
++
++// [0.3.0 F3] A local model loaded without its picture file reads no pictures (the runtime's
++// `vision`). The chat says so under an attached picture and turns Send off, instead of letting
++// the app refuse the message after it was sent.
++describe("a picture attached for a model that can't read pictures", () => {
++  const REASON = "This model can't read pictures";
++  const B = "/models/b.gguf";
++  const picture = { mime: "image/png", fileName: "screenshot.png", data: "iVBORw0KGgoShot" };
++  const attach = () =>
++    act(() => {
++      window.dispatchEvent(new CustomEvent("app:compose-images", { detail: [picture] }));
++    });
++  const sendButton = () => screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
++
++  it("says so under the picture and turns Send off; the app is not asked", async () => {
++    show(chat(1, `local:${A}`), ready(A, { vision: false }));
++    type("What is in this picture?");
++    attach();
++    expect(screen.getByRole("img", { name: "screenshot.png" })).toBeTruthy();
++    expect(screen.getByText(REASON)).toBeTruthy();
++    expect(sendButton().disabled).toBe(true);
++    await act(async () => {
++      fireEvent.keyDown(box(), { key: "Enter" });
++    });
++    expect(ipcMock.sendMessage).not.toHaveBeenCalled();
++    // Without the picture, the message goes.
++    fireEvent.click(screen.getByRole("button", { name: "Remove screenshot.png" }));
++    expect(screen.queryByText(REASON)).toBeNull();
++    await act(async () => {
++      fireEvent.keyDown(box(), { key: "Enter" });
++    });
++    await waitFor(() => expect(ipcMock.sendMessage).toHaveBeenCalledTimes(1));
++  });
++
++  it("says so with no chat open too: the new chat would use the loaded model", () => {
++    show(null, ready(A, { vision: false }));
++    attach();
++    expect(screen.getByText(REASON)).toBeTruthy();
++    expect(sendButton().disabled).toBe(true);
++  });
++
++  it("says nothing for a model that reads pictures, or one on an endpoint", () => {
++    show(chat(1, `local:${A}`), ready(A, { vision: true }));
++    attach();
++    expect(screen.queryByText(REASON)).toBeNull();
++    expect(sendButton().disabled).toBe(false);
++    cleanup();
++    // The loaded local model reads none, but this chat's model is not that one.
++    show(chat(2, "remote:1:m"), ready(A, { vision: false }));
++    attach();
++    expect(screen.queryByText(REASON)).toBeNull();
++    expect(sendButton().disabled).toBe(false);
++  });
++
++  it("gives way to a model that is not loaded or still loading: one reason at a time", () => {
++    // Another model is loaded, without its picture file.
++    show(chat(1, `local:${B}`), ready(A, { vision: false }));
++    attach();
++    expect(screen.queryByText(REASON)).toBeNull();
++    expect(box().placeholder).toBe("b.gguf is not loaded. Choose Load at the top.");
++    expect(sendButton().disabled).toBe(true);
++    cleanup();
++    // The chat's own model is still loading: what it reads is not known yet.
++    show(chat(3, `local:${A}`), { ...ready(A, { vision: false }), state: "starting" });
++    attach();
++    expect(screen.queryByText(REASON)).toBeNull();
++    expect(box().placeholder).toBe("The model is still loading…");
++    expect(sendButton().disabled).toBe(true);
++  });
++});
++
++// [0.3.0 F3] Each chat has its own message box contents. The first screen (no chat open) has
++// its own too, for the chat that is made next: the first Send, New chat, a model picked and
++// Studio's Send to chat each make that chat, and what was written goes with it.
++describe("what is written in the message box", () => {
++  const picture = { mime: "image/png", fileName: "lighthouse-1.png", data: "iVBORw0KGgoStudio" };
++
++  it("stays with its chat: another chat's box is empty, and it is there again on the way back", async () => {
++    fixtures.details.set(2, chat(2, "remote:1:m"));
++    show(chat(1, "remote:1:m"));
++    type("Half a question for chat 1");
++    await act(async () => {
++      await useApp.getState().openChat(2);
++    });
++    expect(box().value).toBe("");
++    type("And one for chat 2");
++    await act(async () => {
++      await useApp.getState().openChat(1);
++    });
++    expect(box().value).toBe("Half a question for chat 1");
++    await act(async () => {
++      await useApp.getState().openChat(2);
++    });
++    expect(box().value).toBe("And one for chat 2");
++  });
++
++  it("on the first screen stays in the new chat's box when the app refuses the first message", async () => {
++    ipcMock.sendMessage.mockRejectedValue(DIFFERENT_MODEL);
++    show(null);
++    type("My very first question");
++    await act(async () => {
++      fireEvent.keyDown(box(), { key: "Enter" });
++    });
++    await waitFor(() => expect(ipcMock.sendMessage).toHaveBeenCalledTimes(1));
++    // The chat was made for the message and is open now.
++    expect(useApp.getState().activeChatId).toBe(9);
++    expect(screen.getByRole("alert").textContent).toContain("A different model is loaded right now.");
++    expect(box().value).toBe("My very first question");
++    // Sent again, the app takes it: the box empties.
++    ipcMock.sendMessage.mockImplementation(taken);
++    await act(async () => {
++      fireEvent.keyDown(box(), { key: "Enter" });
++    });
++    await waitFor(() => expect(ipcMock.sendMessage).toHaveBeenCalledTimes(2));
++    expect(ipcMock.sendMessage.mock.calls[1]?.[0]).toMatchObject({ chatId: 9, text: "My very first question" });
++    expect(box().value).toBe("");
++    // Nothing is left over for the first screen either.
++    await act(async () => {
++      await useApp.getState().openChat(null);
++    });
++    expect(box().value).toBe("");
++  });
++
++  it("on the first screen goes into the chat that New chat makes", async () => {
++    show(null);
++    type("Written before any chat was open");
++    await act(async () => {
++      await useApp.getState().newChat();
++    });
++    expect(useApp.getState().activeChatId).toBe(9);
++    expect(box().value).toBe("Written before any chat was open");
++  });
++
++  it("on the first screen is joined by the picture Studio sends to the chat it makes", async () => {
++    vi.mocked(studioApi.studioOutputForChat).mockResolvedValue(picture);
++    show(null);
++    type("What do you see in this one?");
++    await act(() => useStudio.getState().sendToChat(RUN.outputs[0]!));
++    expect(useApp.getState().activeChatId).toBe(9);
++    expect(box().value).toBe("What do you see in this one?");
++    expect(screen.getByRole("img", { name: "lighthouse-1.png" })).toBeTruthy();
++    // Both are in the new chat's box, not left behind on the first screen.
++    await act(async () => {
++      await useApp.getState().openChat(null);
++    });
++    expect(box().value).toBe("");
++    expect(screen.queryByRole("img", { name: "lighthouse-1.png" })).toBeNull();
++  });
++});
+diff --git a/src/components/ChatView.tsx b/src/components/ChatView.tsx
+index 9bb0dbc..5ec13c6 100644
+--- a/src/components/ChatView.tsx
++++ b/src/components/ChatView.tsx
+@@ -1,7 +1,7 @@
+ import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+ import { ArrowDown, Brain, FileText, PanelRight, Settings2 } from "lucide-react";
+ import * as ipc from "../lib/ipc";
+-import { aboutWords, switchWaitingReason } from "../lib/words";
++import { aboutWords, COMPOSER_WORDS, switchWaitingReason } from "../lib/words";
+ import { useApp, toErrorInfo, turnChatId } from "../store/app";
+ import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
+ import { MessageItem } from "./MessageItem";
+@@ -322,6 +322,11 @@ export function ChatView() {
+   // [0.0.7 P6] The app writes one reply at a time; the line above the box names the chat.
+   if (disabledReason === null && elsewhere !== null)
+     disabledReason = "You can send when the reply in the other chat is done";
++  // [0.3.0 F3] A local model loaded without its picture file reads no pictures, and the app
++  // refuses a message that has one. Known only once the model is ready, and about this chat
++  // only when the loaded model is its own (with no chat open, sending starts one on the loaded
++  // model). The message box says so under an attached picture, and only its Send is off.
++  const readsNoPictures = runtime?.state === "ready" && !runtime.vision && (detail ? loadedHere : true);
+ 
+   // Context usage: the last known prompt + completion tokens against the context size.
+   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+@@ -345,10 +350,11 @@ export function ChatView() {
+   const dividerAfter = summary ? summaryDividerAfter(messages, summary.lastMessageId) : null;
+ 
+   // Stable callbacks, so the memoised messages are not rendered again for every token.
+-  // [0.0.7 P6] The new message keeps the attachments left in the edit box.
++  // [0.0.7 P6] The new message keeps the attachments left in the edit box. [0.3.0 F3] The edit
++  // box hears whether the app took the message, and stays open with the edit when it did not.
+   const editResend = useCallback(
+     (m: MessageDto, text: string, attachmentIds: number[]) =>
+-      void send(
++      send(
+         text,
+         m.parentId,
+         undefined,
+@@ -685,8 +691,9 @@ export function ChatView() {
+       <Composer
+         busy={busyHere}
+         disabledReason={disabledReason}
++        picturesReason={readsNoPictures ? COMPOSER_WORDS.cantReadPictures : null}
+         chatId={detail?.chat.id ?? null}
+-        onSend={(t, images, documents, mentions) => void send(t, undefined, images, documents, mentions)}
++        onSend={(t, images, documents, mentions) => send(t, undefined, images, documents, mentions)}
+         onStop={() => void (detail ? stop(detail.chat.id) : undefined)}
+       />
+       <SystemPromptDialog
+diff --git a/src/components/Composer.test.tsx b/src/components/Composer.test.tsx
+index 5caf078..10abd28 100644
+--- a/src/components/Composer.test.tsx
++++ b/src/components/Composer.test.tsx
+@@ -17,6 +17,7 @@ const { Composer } = await import("./Composer");
+ const studioApi = await import("./studio/api");
+ const { useStudio } = await import("../store/studio");
+ const { useApp } = await import("../store/app");
++const { useDrafts } = await import("../store/drafts");
+ const INITIAL_STUDIO = useStudio.getState();
+ const INITIAL_APP = useApp.getState();
+ const { mentionQueryAt, tokenIndex, removeToken, insertMention, chipsInText } = await import("./MentionPicker");
+@@ -33,8 +34,13 @@ const ok = (label: string): MentionCheck => ({
+   truncated: false,
+ });
+ 
++// What is written in the box is kept for its chat while the app runs: each test starts with
++// nothing written anywhere.
++afterEach(() => useDrafts.setState({ byChat: {} }));
++
++/** `onSend` answers whether the app took the message: yes, unless a test says otherwise. */
+ function setup(chatId: number | null = 3) {
+-  const onSend = vi.fn();
++  const onSend = vi.fn().mockResolvedValue(true);
+   render(<Composer busy={false} disabledReason={null} chatId={chatId} onSend={onSend} onStop={() => undefined} />);
+   const box = screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
+   return { onSend, box };
+@@ -258,6 +264,445 @@ describe("app:compose-images", () => {
+   });
+ });
+ 
++// [0.3.0 F3] The box was emptied the moment Enter was pressed. When the app then refused the
++// message (a different model loaded, a model that reads no pictures, a document too big), the
++// text and everything attached were gone. The box now empties only once the app has taken the
++// message.
++describe("a send the app refuses (0.3.0 F3)", () => {
++  beforeEach(() => {
++    vi.clearAllMocks();
++    ipcMock.searchMentions.mockImplementation(async (_chat, query) => ({
++      hits: [ADD, NOTES].filter((h) => h.label.includes(query)),
++      indexing: false,
++      files: 2,
++      folders: 1,
++    }));
++    ipcMock.resolveMentions.mockImplementation(async (_chat, mentions) => mentions.map((m) => ok(m.path)));
++  });
++  afterEach(cleanup);
++
++  const picture = { mime: "image/png", fileName: "screenshot.png", data: "iVBORw0KGgoShot" };
++  const attachments = () => screen.getByRole("group", { name: "Attachments" });
++
++  /** A message with text, a mention, a picture and a file, ready to send. */
++  async function write(box: HTMLTextAreaElement) {
++    type(box, "explain @ad");
++    fireEvent.click(await screen.findByRole("option"));
++    type(box, `${box.value}and this picture`);
++    act(() => {
++      window.dispatchEvent(new CustomEvent(COMPOSE_IMAGES_EVENT, { detail: [picture] }));
++    });
++    fireEvent.paste(box, {
++      clipboardData: { files: [new File(["some notes"], "notes.md", { type: "text/markdown" })] },
++    });
++    await within(attachments()).findByText("notes.md");
++  }
++
++  it("keeps the text, the picture, the file and the mention", async () => {
++    const { box, onSend } = setup();
++    onSend.mockResolvedValue(false);
++    await write(box);
++    await act(async () => {
++      fireEvent.keyDown(box, { key: "Enter" });
++    });
++    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
++    expect(box.value).toBe("explain @calc.py#add and this picture");
++    expect(within(attachments()).getByRole("img").getAttribute("alt")).toBe("screenshot.png");
++    expect(within(attachments()).getByText("notes.md")).toBeTruthy();
++    expect(screen.getByRole("list", { name: "Mentions" }).textContent).toContain("calc.py#add");
++    // It can be sent again as it is once the reason is dealt with.
++    onSend.mockResolvedValue(true);
++    await act(async () => {
++      fireEvent.click(screen.getByRole("button", { name: "Send" }));
++    });
++    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
++    expect(onSend.mock.calls[1]).toEqual(onSend.mock.calls[0]);
++    expect(box.value).toBe("");
++    expect(screen.queryByRole("group", { name: "Attachments" })).toBeNull();
++    expect(screen.queryByRole("list", { name: "Mentions" })).toBeNull();
++  });
++
++  it("empties the box only once the app has taken the message", async () => {
++    const { box, onSend } = setup();
++    let answer: (taken: boolean) => void = () => undefined;
++    onSend.mockImplementation(() => new Promise<boolean>((resolve) => (answer = resolve)));
++    await write(box);
++    await act(async () => {
++      fireEvent.keyDown(box, { key: "Enter" });
++    });
++    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
++    // The app is still checking the message: nothing has left the box.
++    expect(box.value).toBe("explain @calc.py#add and this picture");
++    expect(within(attachments()).getByRole("img")).toBeTruthy();
++    // Enter again, or Send, sends nothing more meanwhile.
++    fireEvent.keyDown(box, { key: "Enter" });
++    expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
++    await act(async () => {
++      answer(true);
++    });
++    expect(onSend).toHaveBeenCalledTimes(1);
++    expect(box.value).toBe("");
++    expect(screen.queryByRole("group", { name: "Attachments" })).toBeNull();
++    expect(screen.queryByRole("list", { name: "Mentions" })).toBeNull();
++    // Nothing is kept for a chat whose box is empty.
++    expect(useDrafts.getState().byChat).toEqual({});
++  });
++
++  it("leaves in the box what was typed and attached after Enter, before the app answered", async () => {
++    const { box, onSend } = setup();
++    let answer: (taken: boolean) => void = () => undefined;
++    onSend.mockImplementation(() => new Promise<boolean>((resolve) => (answer = resolve)));
++    type(box, "First question");
++    await act(async () => {
++      fireEvent.keyDown(box, { key: "Enter" });
++    });
++    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
++    // The next message is started while the first is still on its way.
++    type(box, "First questionAnd a second one");
++    act(() => {
++      window.dispatchEvent(new CustomEvent(COMPOSE_IMAGES_EVENT, { detail: [picture] }));
++    });
++    await act(async () => {
++      answer(true);
++    });
++    expect(box.value).toBe("And a second one");
++    expect(within(attachments()).getByRole("img").getAttribute("alt")).toBe("screenshot.png");
++  });
++});
++
++// [0.3.0 F3] Files other than pictures: more than 8 in one drop were cut to 8 without a word
++// (pictures had a notice), and one file that could not be read threw away every other file
++// of the same drop or paste.
++describe("files dropped or pasted (0.3.0 F3)", () => {
++  afterEach(cleanup);
++
++  const text = (n: number) => new File([`notes ${n}`], `notes-${n}.txt`, { type: "text/plain" });
++  const png = (name: string) => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], name, { type: "image/png" });
++  const attachments = () => screen.getByRole("group", { name: "Attachments" });
++  const fileNames = () =>
++    within(attachments())
++      .getAllByRole("button", { name: /^Remove notes-/ })
++      .map((b) => b.getAttribute("aria-label")?.replace("Remove ", ""));
++  const FILES_NOTICE = "8 files at most in one message. The rest were not added.";
++
++  it("pasting 9 files attaches 8 and says the rest were not added", async () => {
++    const { box } = setup();
++    fireEvent.paste(box, { clipboardData: { files: [1, 2, 3, 4, 5, 6, 7, 8, 9].map(text) } });
++    await screen.findByText(FILES_NOTICE);
++    expect(fileNames()).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `notes-${n}.txt`));
++    // Pictures have their own limit and their own notice.
++    expect(screen.queryByText(/8 pictures at most/)).toBeNull();
++  });
++
++  it("removing an attached file takes the notice away, and 8 files are not too many", async () => {
++    const { box } = setup();
++    fireEvent.paste(box, { clipboardData: { files: [1, 2, 3, 4, 5, 6, 7, 8].map(text) } });
++    await screen.findByText("notes-8.txt");
++    expect(screen.queryByText(FILES_NOTICE)).toBeNull();
++    fireEvent.paste(box, { clipboardData: { files: [text(9)] } });
++    await screen.findByText(FILES_NOTICE);
++    fireEvent.click(screen.getByRole("button", { name: "Remove notes-3.txt" }));
++    expect(screen.queryByText(FILES_NOTICE)).toBeNull();
++    expect(fileNames()).toEqual([1, 2, 4, 5, 6, 7, 8].map((n) => `notes-${n}.txt`));
++  });
++
++  it("one file that cannot be read does not throw away the others", async () => {
++    const { box } = setup();
++    // A Windows bitmap is a picture the box does not take.
++    const bitmap = new File([new Uint8Array([0x42, 0x4d])], "old-scan.bmp", { type: "image/bmp" });
++    fireEvent.paste(box, { clipboardData: { files: [png("photo.png"), bitmap, text(1)] } });
++    await screen.findByText("old-scan.bmp is not a PNG, JPEG, GIF or WebP image.");
++    expect(within(attachments()).getByRole("img").getAttribute("alt")).toBe("photo.png");
++    expect(fileNames()).toEqual(["notes-1.txt"]);
++  });
++
++  it("says why for each file that cannot be read", async () => {
++    const { box } = setup();
++    const bitmap = new File([new Uint8Array([0x42, 0x4d])], "old-scan.bmp", { type: "image/bmp" });
++    const tiff = new File([new Uint8Array([0x49, 0x49])], "fax.tiff", { type: "image/tiff" });
++    fireEvent.paste(box, { clipboardData: { files: [bitmap, text(1), tiff] } });
++    await screen.findByText(
++      "old-scan.bmp is not a PNG, JPEG, GIF or WebP image. fax.tiff is not a PNG, JPEG, GIF or WebP image.",
++    );
++    expect(fileNames()).toEqual(["notes-1.txt"]);
++  });
++});
++
++// [0.3.0 F3] A local model loaded without its picture file reads no pictures. The box took
++// them all the same, and the app refused the message after Send. The chat now tells the box
++// (`picturesReason`): it says so under the pictures and Send is off while one is attached.
++describe("a model that can't read pictures (0.3.0 F3)", () => {
++  afterEach(cleanup);
++
++  const REASON = "This model can't read pictures";
++  const picture = { mime: "image/png", fileName: "screenshot.png", data: "iVBORw0KGgoShot" };
++  const attach = () =>
++    act(() => {
++      window.dispatchEvent(new CustomEvent(COMPOSE_IMAGES_EVENT, { detail: [picture] }));
++    });
++  const sendButton = () => screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
++
++  function show(disabledReason: string | null = null) {
++    const onSend = vi.fn().mockResolvedValue(true);
++    render(
++      <Composer
++        busy={false}
++        disabledReason={disabledReason}
++        picturesReason={REASON}
++        chatId={3}
++        onSend={onSend}
++        onStop={() => undefined}
++      />,
++    );
++    return { onSend, box: screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement };
++  }
++
++  it("says so under the attached pictures and turns Send off, until they are removed", async () => {
++    const { box, onSend } = show();
++    type(box, "What is in this picture?");
++    // Nothing to say while no picture is attached.
++    expect(screen.queryByText(REASON)).toBeNull();
++    expect(sendButton().disabled).toBe(false);
++    attach();
++    const line = within(screen.getByRole("group", { name: "Attachments" })).getByText(REASON);
++    expect(sendButton().disabled).toBe(true);
++    // Send names the line as the reason it is off.
++    expect(sendButton().getAttribute("aria-describedby")).toBe(line.id);
++    expect(line.id).not.toBe("");
++    await act(async () => {
++      fireEvent.keyDown(box, { key: "Enter" });
++    });
++    expect(onSend).not.toHaveBeenCalled();
++    // The text can still be changed, and the picture taken away.
++    type(box, "Never mind the picture.");
++    expect(box.value).toBe("Never mind the picture.");
++    fireEvent.click(screen.getByRole("button", { name: "Remove screenshot.png" }));
++    expect(screen.queryByText(REASON)).toBeNull();
++    expect(sendButton().disabled).toBe(false);
++    expect(sendButton().getAttribute("aria-describedby")).toBeNull();
++    await act(async () => {
++      fireEvent.keyDown(box, { key: "Enter" });
++    });
++    expect(onSend).toHaveBeenCalledWith("Never mind the picture.", [], [], []);
++  });
++
++  it("leaves files that are not pictures alone", async () => {
++    const { box, onSend } = show();
++    fireEvent.paste(box, { clipboardData: { files: [new File(["notes"], "notes.txt", { type: "text/plain" })] } });
++    await screen.findByText("notes.txt");
++    expect(screen.queryByText(REASON)).toBeNull();
++    expect(sendButton().disabled).toBe(false);
++    await act(async () => {
++      fireEvent.click(sendButton());
++    });
++    expect(onSend).toHaveBeenCalledTimes(1);
++    expect(onSend.mock.calls[0]?.[2]).toHaveLength(1);
++  });
++
++  it("gives way to the reason the whole box is off: one reason shows at a time", () => {
++    const { box } = show("The model is still loading…");
++    attach();
++    expect(screen.queryByText(REASON)).toBeNull();
++    expect(box.placeholder).toBe("The model is still loading…");
++    expect(sendButton().disabled).toBe(true);
++  });
++});
++
++// [0.3.0 F3] The box held one draft for the whole app: half a message, its pictures and its
++// `@` mentions followed into whichever chat was opened next (where a mention of the first
++// chat's folders "cannot be read"). Each chat now has its own, and the first screen has one
++// for the chat that is made next.
++describe("what is written belongs to its chat (0.3.0 F3)", () => {
++  beforeEach(() => {
++    vi.clearAllMocks();
++    ipcMock.searchMentions.mockImplementation(async (_chat, query) => ({
++      hits: [ADD, NOTES].filter((h) => h.label.includes(query)),
++      indexing: false,
++      files: 2,
++      folders: 1,
++    }));
++    ipcMock.resolveMentions.mockImplementation(async (_chat, mentions) => mentions.map((m) => ok(m.path)));
++  });
++  afterEach(cleanup);
++
++  const picture = { mime: "image/png", fileName: "screenshot.png", data: "iVBORw0KGgoShot" };
++  const png = (name: string) => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], name, { type: "image/png" });
++  const attachments = () => screen.queryByRole("group", { name: "Attachments" });
++  const mentions = () => screen.queryByRole("list", { name: "Mentions" });
++
++  /** The chat's view with its message box, which stays as chats are opened. */
++  function open(chatId: number | null) {
++    const onSend = vi.fn().mockResolvedValue(true);
++    const box = (id: number | null) => (
++      <Composer busy={false} disabledReason={null} chatId={id} onSend={onSend} onStop={() => undefined} />
++    );
++    const view = render(box(chatId));
++    return {
++      onSend,
++      box: screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement,
++      go: (id: number | null) => act(() => view.rerender(box(id))),
++    };
++  }
++
++  it("is not shown in another chat, and comes back with its chat", async () => {
++    const { box, go } = open(3);
++    type(box, "explain @ad");
++    fireEvent.click(await screen.findByRole("option"));
++    type(box, `${box.value}and this picture`);
++    act(() => {
++      window.dispatchEvent(new CustomEvent(COMPOSE_IMAGES_EVENT, { detail: [picture] }));
++    });
++    fireEvent.paste(box, { clipboardData: { files: [new File(["notes"], "notes.md", { type: "text/markdown" })] } });
++    await screen.findByText("notes.md");
++
++    // Another chat is opened: its box is empty.
++    go(4);
++    expect(box.value).toBe("");
++    expect(attachments()).toBeNull();
++    expect(mentions()).toBeNull();
++    type(box, "Something else, for chat 4");
++
++    // Back in the first chat, everything is as it was left.
++    go(3);
++    expect(box.value).toBe("explain @calc.py#add and this picture");
++    expect(within(attachments()!).getByRole("img").getAttribute("alt")).toBe("screenshot.png");
++    expect(within(attachments()!).getByText("notes.md")).toBeTruthy();
++    expect(mentions()?.textContent).toContain("calc.py#add");
++
++    go(4);
++    expect(box.value).toBe("Something else, for chat 4");
++    expect(attachments()).toBeNull();
++    // The first screen (no chat open) has its own too.
++    go(null);
++    expect(box.value).toBe("");
++  });
++
++  it("sends each chat's own message, and emptying one box leaves the other", async () => {
++    const { box, go, onSend } = open(3);
++    type(box, "For chat 3");
++    go(4);
++    type(box, "For chat 4");
++    await act(async () => {
++      fireEvent.keyDown(box, { key: "Enter" });
++    });
++    expect(onSend).toHaveBeenCalledTimes(1);
++    expect(onSend.mock.calls[0]?.[0]).toBe("For chat 4");
++    expect(box.value).toBe("");
++    go(3);
++    expect(box.value).toBe("For chat 3");
++  });
++
++  it("a picture still being read when another chat is opened goes to the chat it was dropped on", async () => {
++    const { box, go } = open(3);
++    fireEvent.paste(box, { clipboardData: { files: [png("slow.png")] } });
++    // The other chat is opened before the picture is read.
++    go(4);
++    await act(async () => {
++      await new Promise((r) => setTimeout(r, 80));
++    });
++    expect(attachments()).toBeNull();
++    go(3);
++    expect(within(attachments()!).getByRole("img").getAttribute("alt")).toBe("slow.png");
++  });
++
++  it("a note about a file that was not taken stays with its chat", async () => {
++    const { box, go } = open(3);
++    const bitmap = new File([new Uint8Array([0x42, 0x4d])], "old-scan.bmp", { type: "image/bmp" });
++    fireEvent.paste(box, { clipboardData: { files: [bitmap] } });
++    await screen.findByText("old-scan.bmp is not a PNG, JPEG, GIF or WebP image.");
++    go(4);
++    expect(screen.queryByText(/old-scan\.bmp/)).toBeNull();
++    go(3);
++    expect(screen.getByText("old-scan.bmp is not a PNG, JPEG, GIF or WebP image.")).toBeTruthy();
++  });
++
++  it("the list of files to mention closes when another chat is opened", async () => {
++    const { box, go } = open(3);
++    type(box, "see @");
++    await screen.findByRole("listbox");
++    go(4);
++    expect(screen.queryByRole("listbox")).toBeNull();
++    expect(box.getAttribute("aria-expanded")).toBe("false");
++  });
++
++  it("a message the app takes after another chat was opened leaves that chat's box alone", async () => {
++    const { box, go, onSend } = open(3);
++    let answer: (taken: boolean) => void = () => undefined;
++    onSend.mockImplementation(() => new Promise<boolean>((resolve) => (answer = resolve)));
++    type(box, "Sent from chat 3");
++    await act(async () => {
++      fireEvent.keyDown(box, { key: "Enter" });
++    });
++    go(4);
++    type(box, "Being written in chat 4");
++    await act(async () => {
++      answer(true);
++    });
++    expect(box.value).toBe("Being written in chat 4");
++    go(3);
++    expect(box.value).toBe("");
++  });
++
++  it("a message the app refuses after another chat was opened is still in its own chat's box", async () => {
++    const { box, go, onSend } = open(3);
++    let answer: (taken: boolean) => void = () => undefined;
++    onSend.mockImplementation(() => new Promise<boolean>((resolve) => (answer = resolve)));
++    type(box, "Sent from chat 3");
++    await act(async () => {
++      fireEvent.keyDown(box, { key: "Enter" });
++    });
++    go(4);
++    await act(async () => {
++      answer(false);
++    });
++    expect(box.value).toBe("");
++    go(3);
++    expect(box.value).toBe("Sent from chat 3");
++  });
++
++  it("a message whose mentions are still being checked when another chat is opened is not sent there", async () => {
++    const { box, go, onSend } = open(3);
++    let checked: (checks: MentionCheck[]) => void = () => undefined;
++    ipcMock.resolveMentions.mockImplementation(() => new Promise<MentionCheck[]>((resolve) => (checked = resolve)));
++    type(box, "explain @ad");
++    fireEvent.click(await screen.findByRole("option"));
++    await act(async () => {
++      fireEvent.keyDown(box, { key: "Enter" });
++    });
++    expect(ipcMock.resolveMentions).toHaveBeenCalledTimes(1);
++    // Chat 4 is opened before the app has checked the mention: the message is chat 3's.
++    go(4);
++    await act(async () => {
++      checked([ok("/w/calc.py")]);
++    });
++    expect(onSend).not.toHaveBeenCalled();
++    expect(box.value).toBe("");
++    go(3);
++    expect(box.value).toBe("explain @calc.py#add ");
++    // Sent from its own chat, it goes.
++    ipcMock.resolveMentions.mockImplementation(async (_chat, mentions) => mentions.map((m) => ok(m.path)));
++    await act(async () => {
++      fireEvent.keyDown(box, { key: "Enter" });
++    });
++    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
++    expect(box.value).toBe("");
++  });
++
++  it("a suggestion and a picture from Studio go into the chat that is shown", () => {
++    const { box, go } = open(3);
++    go(4);
++    act(() => {
++      window.dispatchEvent(new CustomEvent("app:compose", { detail: "Summarise the document I attach." }));
++      window.dispatchEvent(new CustomEvent(COMPOSE_IMAGES_EVENT, { detail: [picture] }));
++    });
++    expect(box.value).toBe("Summarise the document I attach.");
++    expect(within(attachments()!).getByRole("img")).toBeTruthy();
++    go(3);
++    expect(box.value).toBe("");
++    expect(attachments()).toBeNull();
++  });
++});
++
+ describe("mention text", () => {
+   it("finds the @query before the caret", () => {
+     expect(mentionQueryAt("see @src/li", 11)).toEqual({ start: 4, query: "src/li" });
+diff --git a/src/components/Composer.tsx b/src/components/Composer.tsx
+index 1a42278..414285c 100644
+--- a/src/components/Composer.tsx
++++ b/src/components/Composer.tsx
+@@ -1,14 +1,23 @@
+-import { useEffect, useId, useRef, useState } from "react";
++import {
++  type Dispatch,
++  type SetStateAction,
++  useCallback,
++  useEffect,
++  useId,
++  useLayoutEffect,
++  useRef,
++  useState,
++} from "react";
+ import { ArrowUp, AtSign, FileText, Paperclip, Square, X } from "lucide-react";
+ import type { DocumentInput, ImageInput, MentionHit, MentionInput } from "../lib/types";
+ import { COMPOSE_IMAGES_EVENT, type ComposeImagesDetail } from "../lib/composeImages";
+ import { resolveMentions, searchMentions } from "../lib/ipc";
+ import { COMPOSER_WORDS } from "../lib/words";
++import { type Draft, editDraft, editDraftById, holdDraft, releaseDraft, useDraft } from "../store/drafts";
+ import { ApprovalHint } from "./AllowAllButton";
+ import { messagePlaceholder, useWorkingFolderName } from "./FolderChip";
+ import { dropNoteText, useDroppedPrograms } from "./useDroppedPrograms";
+ import {
+-  type MentionChip,
+   MentionPicker,
+   chipFor,
+   chipsInText,
+@@ -28,6 +37,8 @@ const INDEXING_RETRY_MS = 400;
+ const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+ const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+ const MAX_IMAGES = 8;
++/** Files that are not pictures in one message at most (the app refuses more). */
++const MAX_DOCUMENTS = 8;
+ const MAX_DOCUMENT_BYTES = 32 * 1024 * 1024;
+ /** Text-like files and PDFs the composer accepts besides images. */
+ const DOCUMENT_EXTENSIONS = [
+@@ -73,17 +84,57 @@ export function readImage(file: File): Promise<ImageInput> {
+   });
+ }
+ 
+-/** The pictures attached to the message, and whether the last ones added went past
+- *  `MAX_IMAGES` (some were left out). */
+-interface Attached {
+-  images: ImageInput[];
+-  cut: boolean;
+-}
++// [0.3.0 F3] What is written in the box and attached to it, not sent yet, is the open chat's
++// `Draft` (src/store/drafts.ts): each chat has its own, and it is there again when the chat is
++// opened again.
+ 
+ /** `old` with `more` after its pictures, up to `MAX_IMAGES`. */
+-function withPictures(old: Attached, more: ImageInput[]): Attached {
++function withPictures(old: Draft, more: ImageInput[]): Draft {
+   const all = [...old.images, ...more];
+-  return { images: all.slice(0, MAX_IMAGES), cut: all.length > MAX_IMAGES };
++  return { ...old, images: all.slice(0, MAX_IMAGES), cut: all.length > MAX_IMAGES };
++}
++
++/** [0.3.0 F3] `old` with `more` after its files, up to `MAX_DOCUMENTS`. */
++function withDocuments(old: Draft, more: DocumentInput[]): Draft {
++  const all = [...old.documents, ...more];
++  return { ...old, documents: all.slice(0, MAX_DOCUMENTS), filesCut: all.length > MAX_DOCUMENTS };
++}
++
++/** The files that were read, and why each of the others was not. */
++function readOnes<T>(results: PromiseSettledResult<T>[]): { read: T[]; failed: string[] } {
++  const read: T[] = [];
++  const failed: string[] = [];
++  for (const r of results) {
++    if (r.status === "fulfilled") read.push(r.value);
++    else failed.push(messageOf(r.reason));
++  }
++  return { read, failed };
++}
++
++/** What a message took from the box when it was sent. */
++interface Sent {
++  text: string;
++  images: ImageInput[];
++  documents: DocumentInput[];
++}
++
++/**
++ * [0.3.0 F3] `draft` once the app has taken the message `sent`: what was sent leaves the box,
++ * and what was typed or attached after Enter, while the app was still checking the message,
++ * stays for the next one.
++ */
++function withoutSent(draft: Draft, sent: Sent): Draft {
++  const text = draft.text.startsWith(sent.text) ? draft.text.slice(sent.text.length) : draft.text;
++  return {
++    ...draft,
++    text,
++    images: draft.images.filter((i) => !sent.images.includes(i)),
++    cut: false,
++    documents: draft.documents.filter((d) => !sent.documents.includes(d)),
++    filesCut: false,
++    chips: chipsInText(draft.chips, text),
++    problem: null,
++  };
+ }
+ 
+ /** Whether `value` is a picture as the box takes one: one of its types, with its bytes. */
+@@ -109,31 +160,62 @@ function messageOf(err: unknown): string {
+ export function Composer(props: {
+   busy: boolean;
+   disabledReason: string | null;
+-  /** The open chat; its approved folders are what `@` can mention. */
++  /** [0.3.0 F3] Why a message with a picture cannot be sent (the chat's model reads none);
++   *  null when it can. Shown under the attached pictures, and only Send is off: the text can
++   *  still be changed and the pictures removed. `disabledReason` comes first: one reason shows
++   *  at a time. */
++  picturesReason?: string | null;
++  /** The open chat; its approved folders are what `@` can mention. [0.3.0 F3] What is written
++   *  here is kept for it (none: for the new chat that the first Send makes). */
+   chatId?: number | null;
+-  onSend: (text: string, images: ImageInput[], documents: DocumentInput[], mentions: MentionInput[]) => void;
++  /** [0.3.0 F3] Sends the message and answers whether the app took it. The box keeps what
++   *  was written until the answer is `true`; on `false` it all stays (the chat shows why). */
++  onSend: (text: string, images: ImageInput[], documents: DocumentInput[], mentions: MentionInput[]) => Promise<boolean>;
+   onStop: () => void;
+ }) {
+   const chatId = props.chatId ?? null;
+   // [0.0.6 item 7] The placeholder names the working folder when there is one.
+   const workingFolderName = useWorkingFolderName(chatId);
+-  const [text, setText] = useState("");
+-  const [attached, setAttached] = useState<Attached>({ images: [], cut: false });
+-  const images = attached.images;
+-  const [documents, setDocuments] = useState<DocumentInput[]>([]);
+-  const [imageError, setImageError] = useState<string | null>(null);
++  // [0.3.0 F3] The open chat's own draft. A change made here and now is this chat's (`setDraft`);
++  // one that comes later (a file read, the app's answer to a send) names the draft it was made
++  // for (`editDraftById`), since another chat may be open by then, or the first screen's draft
++  // may have gone to the chat made for it.
++  const draft = useDraft(chatId);
++  const { text, images, documents, chips } = draft;
++  const picturesOff = images.length > 0 && props.disabledReason === null ? (props.picturesReason ?? null) : null;
++  const setDraft = useCallback((change: (draft: Draft) => Draft) => editDraft(chatId, change), [chatId]);
++  const setText = useCallback<Dispatch<SetStateAction<string>>>(
++    (value) => setDraft((d) => ({ ...d, text: typeof value === "function" ? value(d.text) : value })),
++    [setDraft],
++  );
+   const ref = useRef<HTMLTextAreaElement>(null);
+   // [0.0.6 item 5] A program file dropped on the window puts its path in the box (rea installed).
+   const dropped = useDroppedPrograms(chatId, ref, setText);
+   const fileInput = useRef<HTMLInputElement>(null);
+-  // Mentions: the chips chosen so far, and the picker while an `@` is typed.
+-  const [chips, setChips] = useState<MentionChip[]>([]);
++  // Mentions: the picker while an `@` is typed.
+   const [picking, setPicking] = useState<{ start: number; query: string } | null>(null);
+   const [hits, setHits] = useState<MentionHit[]>([]);
+   const [indexing, setIndexing] = useState(false);
+   const [active, setActive] = useState(0);
+-  const [checking, setChecking] = useState(false);
++  // [0.3.0 F3] A message is on its way: its mentions are being checked, or the app has not
++  // said yet whether it takes it. Nothing more is sent meanwhile.
++  const [sending, setSending] = useState(false);
++  // [0.3.0 F3] The picker belongs to the chat it was opened in: another chat starts without it.
++  const [shownChat, setShownChat] = useState(chatId);
++  if (shownChat !== chatId) {
++    setShownChat(chatId);
++    setPicking(null);
++    setHits([]);
++    setIndexing(false);
++    setActive(0);
++  }
++  // The chat the box shows now, for what is decided after a wait (see `submit`).
++  const shownNow = useRef(chatId);
++  useLayoutEffect(() => {
++    shownNow.current = chatId;
++  }, [chatId]);
+   const listId = useId();
++  const reasonId = useId();
+   const pickerOpen = picking !== null;
+ 
+   // Search as the query changes; ask again while the folders are still being indexed.
+@@ -178,10 +260,9 @@ export function Composer(props: {
+     if (!picking || !box) return;
+     const caret = box.selectionStart;
+     const next = insertMention(text, picking.start, caret, hit.label);
+-    setText(next.text);
+-    setChips((old) => {
+-      const kept = chipsInText(old, next.text).filter((c) => c.label !== hit.label);
+-      return [...kept, chipFor(hit)].slice(0, MAX_MENTIONS);
++    setDraft((d) => {
++      const kept = chipsInText(d.chips, next.text).filter((c) => c.label !== hit.label);
++      return { ...d, text: next.text, chips: [...kept, chipFor(hit)].slice(0, MAX_MENTIONS) };
+     });
+     setPicking(null);
+     setHits([]);
+@@ -193,26 +274,40 @@ export function Composer(props: {
+   }
+ 
+   function removeChip(label: string) {
+-    setChips((old) => old.filter((c) => c.label !== label));
+-    setText((old) => removeToken(old, label));
++    setDraft((d) => ({ ...d, chips: d.chips.filter((c) => c.label !== label), text: removeToken(d.text, label) }));
+   }
+ 
+-  async function addFiles(files: Iterable<File>) {
+-    setImageError(null);
+-    const all = [...files];
+-    const imgs = all.filter((f) => f.type.startsWith("image/"));
+-    const docs = all.filter((f) => !f.type.startsWith("image/"));
++  /** Reads `files` (given now, or once they are known) and attaches them to the draft of the
++   *  chat that is open now, whichever chat is open when they are read. */
++  async function addFiles(files: Iterable<File> | Promise<Iterable<File>>) {
++    // Held until the files are read: an empty box has no draft to keep them otherwise.
++    const id = holdDraft(chatId);
+     try {
+-      const read = await Promise.all(imgs.map(readImage));
+-      if (read.length > 0) setAttached((old) => withPictures(old, read));
+-      const readDocs = await Promise.all(docs.map(readDocument));
+-      setDocuments((old) => [...old, ...readDocs].slice(0, MAX_IMAGES));
+-    } catch (err) {
+-      setImageError(err instanceof Error ? err.message : String(err));
++      editDraftById(id, (d) => (d.problem === null ? d : { ...d, problem: null }));
++      const all = [...(await files)];
++      const imgs = all.filter((f) => f.type.startsWith("image/"));
++      const docs = all.filter((f) => !f.type.startsWith("image/"));
++      // [0.3.0 F3] Each file by itself: one that cannot be read says why, and the others are
++      // attached all the same.
++      const [pictures, others] = await Promise.all([
++        Promise.allSettled(imgs.map(readImage)).then(readOnes),
++        Promise.allSettled(docs.map(readDocument)).then(readOnes),
++      ]);
++      const failed = [...pictures.failed, ...others.failed];
++      editDraftById(id, (d) => {
++        let next = d;
++        if (pictures.read.length > 0) next = withPictures(next, pictures.read);
++        if (others.read.length > 0) next = withDocuments(next, others.read);
++        return failed.length > 0 ? { ...next, problem: failed.join(" ") } : next;
++      });
++    } finally {
++      releaseDraft(id);
+     }
+   }
+ 
+-  useEffect(() => {
++  // In a layout effect: a chat made a moment ago (Studio's *Send to chat* with no chat open)
++  // is the one the pictures go to, as soon as the box shows it.
++  useLayoutEffect(() => {
+     function onFocus() {
+       ref.current?.focus();
+     }
+@@ -234,8 +329,7 @@ export function Composer(props: {
+       const detail: unknown = (event as CustomEvent<unknown>).detail;
+       const pictures: ComposeImagesDetail = Array.isArray(detail) ? detail.filter(isPicture) : [];
+       if (pictures.length === 0) return;
+-      setImageError(null);
+-      setAttached((old) => withPictures(old, pictures));
++      setDraft((d) => withPictures({ ...d, problem: null }, pictures));
+       requestAnimationFrame(() => ref.current?.focus());
+     }
+     window.addEventListener("app:focus-input", onFocus);
+@@ -246,38 +340,45 @@ export function Composer(props: {
+       window.removeEventListener("app:compose", onCompose);
+       window.removeEventListener(COMPOSE_IMAGES_EVENT, onComposeImages);
+     };
+-  }, []);
++  }, [setDraft, setText]);
+ 
+   async function submit() {
+     const t = text.trim();
+-    if ((!t && images.length === 0 && documents.length === 0) || props.busy || props.disabledReason || checking) return;
++    if ((!t && images.length === 0 && documents.length === 0) || props.busy || props.disabledReason || sending) return;
++    if (picturesOff !== null) return;
+     // Only chips whose `@name` is still in the text are sent.
+-    const sent = chipsInText(chips, t);
+-    const mentions = sent.map((c) => c.input);
+-    if (mentions.length > 0 && chatId !== null) {
+-      // Checked before the box is cleared, so a mention that cannot be read keeps the text.
+-      setChecking(true);
+-      try {
+-        const checks = await resolveMentions(chatId, mentions);
+-        const failed = checks.find((c) => c.error);
+-        if (failed?.error) {
+-          setImageError(failed.error);
++    const mentions = chipsInText(chips, t).map((c) => c.input);
++    const sent: Sent = { text, images, documents };
++    // The draft the message is taken from: the app's answer may come after another chat was
++    // opened, or after this chat (the first screen's) got its id.
++    const id = draft.id;
++    setSending(true);
++    setPicking(null);
++    try {
++      if (mentions.length > 0 && chatId !== null) {
++        // Checked first, so a mention that cannot be read says why here.
++        try {
++          const checks = await resolveMentions(chatId, mentions);
++          const failed = checks.find((c) => c.error);
++          if (failed?.error) {
++            editDraftById(id, (d) => ({ ...d, problem: failed.error ?? null }));
++            return;
++          }
++        } catch (err) {
++          editDraftById(id, (d) => ({ ...d, problem: messageOf(err) }));
+           return;
+         }
+-      } catch (err) {
+-        setImageError(messageOf(err));
+-        return;
+-      } finally {
+-        setChecking(false);
++        // Another chat was opened while the mentions were checked: a send goes to the open
++        // chat, and this message is not that chat's. It stays in its own box, not sent.
++        if (shownNow.current !== chatId) return;
+       }
++      // [0.3.0 F3] The box is emptied only once the app has taken the message: one it refuses
++      // (the chat shows why) stays as it was written, with everything attached.
++      if (!(await props.onSend(t, images, documents, mentions))) return;
++      editDraftById(id, (d) => withoutSent(d, sent));
++    } finally {
++      setSending(false);
+     }
+-    props.onSend(t, images, documents, mentions);
+-    setText("");
+-    setAttached({ images: [], cut: false });
+-    setDocuments([]);
+-    setChips([]);
+-    setPicking(null);
+-    setImageError(null);
+   }
+ 
+   return (
+@@ -291,11 +392,11 @@ export function Composer(props: {
+       onDrop={(e) => {
+         if (e.dataTransfer.files.length > 0) {
+           e.preventDefault();
+-          void dropped.withoutPrograms([...e.dataTransfer.files]).then(addFiles);
++          void addFiles(dropped.withoutPrograms([...e.dataTransfer.files]));
+         }
+       }}
+     >
+-      {(images.length > 0 || documents.length > 0 || imageError || attached.cut) && (
++      {(images.length > 0 || documents.length > 0 || draft.problem || draft.cut || draft.filesCut) && (
+         <div
+           role="group"
+           aria-label={COMPOSER_WORDS.attachments}
+@@ -312,7 +413,7 @@ export function Composer(props: {
+                 type="button"
+                 aria-label={`Remove ${img.fileName}`}
+                 // The "8 pictures at most" notice goes too: what is attached now was all kept.
+-                onClick={() => setAttached((old) => ({ images: old.images.filter((_, j) => j !== i), cut: false }))}
++                onClick={() => setDraft((d) => ({ ...d, images: d.images.filter((_, j) => j !== i), cut: false }))}
+                 className="absolute -top-1.5 -right-1.5 rounded-full bg-bg p-0.5 shadow"
+               >
+                 <X size={12} aria-hidden />
+@@ -325,14 +426,25 @@ export function Composer(props: {
+               <button
+                 type="button"
+                 aria-label={`Remove ${d.fileName}`}
+-                onClick={() => setDocuments((old) => old.filter((_, j) => j !== i))}
++                // The "8 files at most" notice goes too, as for pictures.
++                onClick={() =>
++                  setDraft((d) => ({ ...d, documents: d.documents.filter((_, j) => j !== i), filesCut: false }))
++                }
+               >
+                 <X size={11} aria-hidden />
+               </button>
+             </span>
+           ))}
+-          {attached.cut && <span className="text-xs text-warning">{COMPOSER_WORDS.tooManyPictures(MAX_IMAGES)}</span>}
+-          {imageError && <span className="text-xs text-danger">{imageError}</span>}
++          {draft.cut && <span className="text-xs text-warning">{COMPOSER_WORDS.tooManyPictures(MAX_IMAGES)}</span>}
++          {draft.filesCut && (
++            <span className="text-xs text-warning">{COMPOSER_WORDS.tooManyFiles(MAX_DOCUMENTS)}</span>
++          )}
++          {draft.problem && <span className="text-xs text-danger">{draft.problem}</span>}
++          {picturesOff !== null && (
++            <span id={reasonId} className="w-full text-xs text-warning">
++              {picturesOff}
++            </span>
++          )}
+         </div>
+       )}
+       <div className="relative mx-auto max-w-3xl">
+@@ -363,7 +475,7 @@ export function Composer(props: {
+             multiple
+             hidden
+             onChange={(e) => {
+-              if (e.target.files) void addFiles(e.target.files);
++              if (e.target.files) void addFiles([...e.target.files]);
+               e.target.value = "";
+             }}
+           />
+@@ -381,10 +493,10 @@ export function Composer(props: {
+             aria-controls={pickerOpen && hits.length > 0 ? listId : undefined}
+             aria-activedescendant={pickerOpen && hits.length > 0 ? optionId(listId, active) : undefined}
+             onChange={(e) => {
+-              setText(e.target.value);
+-              track(e.target.value, e.target.selectionStart);
++              const value = e.target.value;
+               // A chip whose `@name` was deleted from the text is dropped.
+-              setChips((old) => chipsInText(old, e.target.value));
++              setDraft((d) => ({ ...d, text: value, chips: chipsInText(d.chips, value) }));
++              track(value, e.target.selectionStart);
+             }}
+             onSelect={(e) => track(e.currentTarget.value, e.currentTarget.selectionStart)}
+             onBlur={() => setPicking(null)}
+@@ -444,9 +556,15 @@ export function Composer(props: {
+             <button
+               type="button"
+               onClick={() => void submit()}
+-              disabled={(!text.trim() && images.length === 0 && documents.length === 0) || props.disabledReason !== null || checking}
++              disabled={
++                (!text.trim() && images.length === 0 && documents.length === 0) ||
++                props.disabledReason !== null ||
++                picturesOff !== null ||
++                sending
++              }
+               className="btn-primary rounded-xl p-2.5"
+               aria-label="Send"
++              aria-describedby={picturesOff !== null ? reasonId : undefined}
+               title="Send (Enter)"
+             >
+               <ArrowUp size={15} strokeWidth={2.5} aria-hidden />
+diff --git a/src/components/FolderChip.test.tsx b/src/components/FolderChip.test.tsx
+index 3884752..59b62fb 100644
+--- a/src/components/FolderChip.test.tsx
++++ b/src/components/FolderChip.test.tsx
+@@ -628,7 +628,7 @@ describe("the message box names the working folder", () => {
+   it("puts it in the placeholder, and keeps the old one with no folder", async () => {
+     useApp.setState({ activeChatId: CHAT, detail: detail() });
+     useChatFolders.setState({ byChat: { [CHAT]: [global(1, HARNESS)] } });
+-    render(<Composer busy={false} disabledReason={null} chatId={CHAT} onSend={() => undefined} onStop={() => undefined} />);
++    render(<Composer busy={false} disabledReason={null} chatId={CHAT} onSend={async () => true} onStop={() => undefined} />);
+     const box = screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
+     expect(box.placeholder).toBe("Ask anything. Files: harnessUI");
+     await act(async () => {
+@@ -637,7 +637,7 @@ describe("the message box names the working folder", () => {
+     expect(box.placeholder).toBe("Ask anything, or type @ to mention a file");
+     cleanup();
+     // A reason the box is off still wins.
+-    render(<Composer busy={false} disabledReason="Choose a model above to start chatting" chatId={CHAT} onSend={() => undefined} onStop={() => undefined} />);
++    render(<Composer busy={false} disabledReason="Choose a model above to start chatting" chatId={CHAT} onSend={async () => true} onStop={() => undefined} />);
+     expect((screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement).placeholder).toBe(
+       "Choose a model above to start chatting",
+     );
+diff --git a/src/components/MessageItem.test.tsx b/src/components/MessageItem.test.tsx
+index ed28ed5..139f45a 100644
+--- a/src/components/MessageItem.test.tsx
++++ b/src/components/MessageItem.test.tsx
+@@ -170,6 +170,56 @@ describe("the edit box while a reply is being written", () => {
+   });
+ });
+ 
++// [0.3.0 F3] The edit box closed the moment Send was pressed. When the app refused the new
++// message (a different model loaded, a model that reads no pictures), the edit was gone.
++describe("an edit the app refuses (0.3.0 F3)", () => {
++  afterEach(cleanup);
++
++  const box = () => screen.queryByRole("textbox", { name: "Edit message" }) as HTMLTextAreaElement | null;
++
++  it("keeps the edit box open with the edited text and what is attached", async () => {
++    const onEditResend = await edit(user(), vi.fn().mockResolvedValue(false));
++    fireEvent.change(box()!, { target: { value: "What is wrong in this picture?" } });
++    fireEvent.click(screen.getByRole("button", { name: "Remove notes.txt" }));
++    await act(async () => {
++      fireEvent.click(screen.getByRole("button", { name: "Send" }));
++    });
++    expect(onEditResend).toHaveBeenCalledWith(expect.objectContaining({ id: 12 }), "What is wrong in this picture?", [
++      5, 7,
++    ]);
++    expect(box()?.value).toBe("What is wrong in this picture?");
++    const form = box()!.closest("form") as HTMLElement;
++    expect(form.querySelector("img")).toBeTruthy();
++    expect(form.textContent).not.toContain("notes.txt");
++    expect(form.textContent).toContain("calc.py:add");
++    // It can be sent again as it is.
++    onEditResend.mockResolvedValue(true);
++    await act(async () => {
++      fireEvent.click(screen.getByRole("button", { name: "Send" }));
++    });
++    expect(onEditResend).toHaveBeenCalledTimes(2);
++    expect(onEditResend.mock.calls[1]).toEqual(onEditResend.mock.calls[0]);
++    expect(box()).toBeNull();
++  });
++
++  it("closes the box only once the app has taken the message", async () => {
++    let answer: (taken: boolean) => void = () => undefined;
++    await edit(
++      user(),
++      vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve))),
++    );
++    fireEvent.change(box()!, { target: { value: "Look again" } });
++    await act(async () => {
++      fireEvent.click(screen.getByRole("button", { name: "Send" }));
++    });
++    expect(box()?.value).toBe("Look again");
++    await act(async () => {
++      answer(true);
++    });
++    expect(box()).toBeNull();
++  });
++});
++
+ // [0.1.0 B11] *Open in Studio* on a picture attached in a chat: the picture is kept as an added
+ // picture (`studio_add_ref`, the same checks as a picture dropped on Studio's tray) and goes
+ // into the Pictures tab's tray as a reference, and Studio is shown there.
+@@ -217,7 +267,7 @@ describe("Open in Studio", () => {
+           isLastAssistant={false}
+           busy={false}
+           onRegenerate={() => undefined}
+-          onEditResend={() => undefined}
++          onEditResend={async () => true}
+           onSwitchBranch={() => undefined}
+         />,
+       );
+diff --git a/src/components/MessageItem.tsx b/src/components/MessageItem.tsx
+index a9fea75..be0946b 100644
+--- a/src/components/MessageItem.tsx
++++ b/src/components/MessageItem.tsx
+@@ -70,8 +70,9 @@ interface Props {
+   isLastAssistant: boolean;
+   busy: boolean;
+   onRegenerate: (id: number) => void;
+-  /** [0.0.7 P6] With the attachments (by attachment id) the new message keeps. */
+-  onEditResend: (message: MessageDto, newText: string, attachmentIds: number[]) => void;
++  /** [0.0.7 P6] With the attachments (by attachment id) the new message keeps. [0.3.0 F3]
++   *  Answers whether the app took the new message: the edit box stays open until it has. */
++  onEditResend: (message: MessageDto, newText: string, attachmentIds: number[]) => Promise<boolean>;
+   onSwitchBranch: (messageId: number) => void;
+ }
+ 
+@@ -144,6 +145,12 @@ export const MessageItem = memo(function MessageItem(props: Props) {
+     }
+   }
+ 
++  /** [0.3.0 F3] Sends the edit. The box closes once the app has taken the new message; one it
++   *  refuses (the chat shows why) stays in the open box, with what is left attached. */
++  async function resend(text: string) {
++    if (await props.onEditResend(m, text, kept)) setEditing(false);
++  }
++
+   async function copy() {
+     try {
+       if (isTauri()) await writeText(m.text);
+@@ -168,8 +175,8 @@ export const MessageItem = memo(function MessageItem(props: Props) {
+               if (props.busy) return;
+               const text = draft.trim();
+               // With attachments left, the text may be empty (a message with only an image).
+-              if (text || kept.length > 0) props.onEditResend(m, text, kept);
+-              setEditing(false);
++              if (text || kept.length > 0) void resend(text);
++              else setEditing(false);
+             }}
+           >
+             {kept.length > 0 && (
+diff --git a/src/components/useDroppedPrograms.test.tsx b/src/components/useDroppedPrograms.test.tsx
+index 7af930b..94889b7 100644
+--- a/src/components/useDroppedPrograms.test.tsx
++++ b/src/components/useDroppedPrograms.test.tsx
+@@ -17,6 +17,7 @@ vi.mock("../lib/ipc", () => ipcMock);
+ vi.mock("./AllowAllButton", () => ({ ApprovalHint: () => null }));
+ 
+ const { Composer } = await import("./Composer");
++const { useDrafts } = await import("../store/drafts");
+ const { dropNoteText, insertAtCaret, isProgramFile, isProgramHead, quotePath, MAX_DROPPED } = await import(
+   "./useDroppedPrograms"
+ );
+@@ -33,7 +34,7 @@ const ELF = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]);
+ 
+ async function setup(chatId: number | null = CHAT) {
+   await act(async () => {
+-    render(<Composer busy={false} disabledReason={null} chatId={chatId} onSend={() => undefined} onStop={() => undefined} />);
++    render(<Composer busy={false} disabledReason={null} chatId={chatId} onSend={async () => true} onStop={() => undefined} />);
+   });
+   return screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
+ }
+@@ -73,7 +74,12 @@ describe("dropping a program file on the window (0.0.6 item 5)", () => {
+     }));
+     ipcMock.searchMentions.mockImplementation(async () => ({ hits: [], indexing: false, files: 0, folders: 0 }));
+   });
+-  afterEach(cleanup);
++  afterEach(() => {
++    cleanup();
++    // [0.3.0 F3] What is written in the box is kept for its chat while the app runs: each test
++    // starts with an empty box.
++    useDrafts.setState({ byChat: {} });
++  });
+ 
+   it("inserts the path of a program inside the chat's folders at the caret, in quotes", async () => {
+     answers["/w/hello-linux-x64"] = { kind: "insert", path: "/w/hello-linux-x64", fileName: "hello-linux-x64" };
+@@ -149,6 +155,8 @@ describe("dropping a program file on the window (0.0.6 item 5)", () => {
+     await dropPaths(["/w/photo.png"]);
+     expect(screen.getByText(/add its folder/)).toBeTruthy();
+     cleanup();
++    // A box with nothing written in it (the chat's draft outlives the box).
++    useDrafts.setState({ byChat: {} });
+     installed = false;
+     const again = await setup();
+     await dropPaths(["/elsewhere/tool.exe"]);
+diff --git a/src/components/workbench/TaskTab.test.tsx b/src/components/workbench/TaskTab.test.tsx
+index 0a64112..6d6434f 100644
+--- a/src/components/workbench/TaskTab.test.tsx
++++ b/src/components/workbench/TaskTab.test.tsx
+@@ -76,7 +76,8 @@ async function show(t: Task | null) {
+ }
+ 
+ const stop = vi.fn(async () => undefined);
+-const send = vi.fn(async () => undefined);
++// The store's `send` answers whether the app took the message.
++const send = vi.fn(async () => true);
+ 
+ describe("TaskTab", () => {
+   beforeEach(() => {
+@@ -177,6 +178,30 @@ describe("TaskTab", () => {
+     expect((screen.getByRole("button", { name: "Resume" }) as HTMLButtonElement).disabled).toBe(true);
+   });
+ 
++  // [0.3.0 F3 fix round 1] Resume set the task active, then sent its message. When the app
++  // refused the message (the chat's model is not loaded), the tab said active while nothing
++  // ran and the chat's error line said the opposite.
++  it("goes back to paused when the app refuses Resume's message", async () => {
++    await show(task({ status: "paused" }));
++    apiMock.setTaskStatus.mockImplementation(async (_chat, status) => task({ status }));
++    send.mockResolvedValueOnce(false);
++    await settle();
++    await act(async () => {
++      fireEvent.click(screen.getByRole("button", { name: "Resume" }));
++    });
++    expect(send).toHaveBeenCalledWith(RESUME_MESSAGE);
++    expect(apiMock.setTaskStatus.mock.calls.map((c) => c[1])).toEqual(["active", "paused"]);
++    expect(screen.getByLabelText("Status: paused")).toBeTruthy();
++    // It can be resumed again once the reason is dealt with.
++    await settle();
++    await act(async () => {
++      fireEvent.click(screen.getByRole("button", { name: "Resume" }));
++    });
++    expect(send).toHaveBeenCalledTimes(2);
++    expect(apiMock.setTaskStatus.mock.calls.map((c) => c[1])).toEqual(["active", "paused", "active"]);
++    expect(screen.getByLabelText("Status: active")).toBeTruthy();
++  });
++
+   // [0.0.7] Resume becomes usable as a reply ends, when the app may also bring its window back
+   // after stepping aside for computer use: a stray click must not set the agent going.
+   it("ignores Resume for a moment after it appears, when the reply ends and when the window comes back", async () => {
+diff --git a/src/components/workbench/TaskTab.tsx b/src/components/workbench/TaskTab.tsx
+index 1c05458..25034b2 100644
+--- a/src/components/workbench/TaskTab.tsx
++++ b/src/components/workbench/TaskTab.tsx
+@@ -100,7 +100,9 @@ export function TaskTab(props: { chatId: number }) {
+     if (turnChatId(useApp.getState()) !== null) return;
+     if (!(await setStatus("active"))) return;
+     if (useApp.getState().activeChatId === chatId && turnChatId(useApp.getState()) === null) {
+-      await useApp.getState().send(RESUME_MESSAGE);
++      // [0.3.0 F3] A message the app refuses starts nothing (the chat's error line says why):
++      // the task goes back to paused, as Pause sets it, so the tab does not say it runs.
++      if (!(await useApp.getState().send(RESUME_MESSAGE))) await setStatus("paused");
+     }
+   }
+ 
+diff --git a/src/lib/words.test.ts b/src/lib/words.test.ts
+index ff90156..1724794 100644
+--- a/src/lib/words.test.ts
++++ b/src/lib/words.test.ts
+@@ -1407,3 +1407,18 @@ describe("the error boundaries' words (0.2.1)", () => {
+     }
+   });
+ });
++
++describe("the message box's words (0.3.0 F3)", () => {
++  it("say how many pictures and how many files one message takes, in the same way", async () => {
++    const { COMPOSER_WORDS } = await import("./words");
++    expect(COMPOSER_WORDS.tooManyPictures(8)).toBe("8 pictures at most in one message. The rest were not added.");
++    expect(COMPOSER_WORDS.tooManyFiles(8)).toBe("8 files at most in one message. The rest were not added.");
++    plain(COMPOSER_WORDS.tooManyFiles(8));
++  });
++
++  it("say that the loaded model reads no pictures", async () => {
++    const { COMPOSER_WORDS } = await import("./words");
++    expect(COMPOSER_WORDS.cantReadPictures).toBe("This model can't read pictures");
++    plain(COMPOSER_WORDS.cantReadPictures);
++  });
++});
+diff --git a/src/lib/words.ts b/src/lib/words.ts
+index 665c201..608a97b 100644
+--- a/src/lib/words.ts
++++ b/src/lib/words.ts
+@@ -1809,12 +1809,17 @@ export const STUDIO_CHAT_LINK = {
+   noModel: "There is no picture model yet: open Studio to get one.",
+ } as const;
+ 
+-/** The chat's message box (Task B11): its list of attached files, and the limit it keeps to
+- *  (the backend's `MAX_IMAGES`). */
++/** The chat's message box (Task B11): its list of attached files, and the limits it keeps to
++ *  (the backend's `MAX_IMAGES`, for pictures and for other files). */
+ export const COMPOSER_WORDS = {
+   attachments: "Attachments",
+   /** A drop, a paste or *Send to chat* that went past the limit. */
+   tooManyPictures: (max: number) => `${max} pictures at most in one message. The rest were not added.`,
++  /** [0.3.0 F3] The same for files that are not pictures (PDFs, text files). */
++  tooManyFiles: (max: number) => `${max} files at most in one message. The rest were not added.`,
++  /** [0.3.0 F3] Under the attached pictures, and why Send is off: the chat's local model was
++   *  loaded without its picture file, and the app refuses a message with a picture then. */
++  cantReadPictures: "This model can't read pictures",
+ } as const;
+ 
+ /** A result's name in Studio's gallery: "picture 2 of 4" among a run's results, "video" alone. */
+diff --git a/src/store/app.send.test.ts b/src/store/app.send.test.ts
+new file mode 100644
+index 0000000..91a856a
+--- /dev/null
++++ b/src/store/app.send.test.ts
+@@ -0,0 +1,249 @@
++// [0.3.0 F3] A send says whether the app took the message. The message box was emptied before
++// the app answered, so a refusal (a different model loaded, a model that reads no pictures, a
++// document too big, a reply already running) lost what was typed. `send` now resolves to
++// `true` once the app has stored the message and started the reply, and to `false` when it
++// refuses or a reply is already running; the box clears only on `true`. And a Stop the app
++// refuses shows its error instead of nothing.
++import { beforeEach, describe, expect, it, vi } from "vitest";
++import type { ChatDetail, ErrorInfo, TurnStreamEvent } from "../lib/types";
++
++type OnEvent = (e: TurnStreamEvent) => void;
++
++/** The chats the app has, by id (none: reading one fails). */
++const chats = vi.hoisted(() => new Map<number, unknown>());
++
++const ipcMock = vi.hoisted(() => ({
++  isTauri: () => false,
++  getChat: vi.fn(async (chatId: number): Promise<unknown> => {
++    if (!chats.has(chatId)) throw new Error("not read in these tests");
++    return chats.get(chatId);
++  }),
++  listChats: vi.fn(async () => [] as unknown[]),
++  /** The next chat the app makes has id 9. */
++  createChat: vi.fn(async (modelRef: string | null) => {
++    const made = { chat: { id: 9, title: "New chat", modelRef }, messages: [] };
++    chats.set(9, made);
++    return made.chat;
++  }),
++  deleteChat: vi.fn(async (chatId: number) => void chats.delete(chatId)),
++  sendMessage: vi.fn<(opts: unknown, onEvent: OnEvent) => Promise<void>>(async () => undefined),
++  stopGeneration: vi.fn<(chatId?: number | null) => Promise<void>>(async () => undefined),
++}));
++vi.mock("../lib/ipc", () => ipcMock);
++
++const { useApp } = await import("./app");
++const { draftOf, editDraft, useDrafts } = await import("./drafts");
++
++const detail = (id: number): ChatDetail => ({
++  chat: {
++    id,
++    title: `Chat ${id}`,
++    modelRef: "local:/m.gguf",
++    systemPrompt: null,
++    leafMessageId: null,
++    createdAt: 0,
++    updatedAt: 0,
++    thinking: true,
++    workingFolder: null,
++  },
++  messages: [],
++});
++
++const NO_VISION: ErrorInfo = {
++  code: "no_vision",
++  message: "This model was loaded without an image file, so it can't read images.",
++  nextStep: "Pick a model with the vision badge, or remove the image.",
++  details: "",
++};
++const NOTICE: ErrorInfo = {
++  code: "stepCap",
++  message: "The model reached the step limit for one turn.",
++  nextStep: "Choose Continue to let it carry on.",
++  details: "",
++};
++
++async function flush() {
++  for (let i = 0; i < 6; i++) await Promise.resolve();
++}
++
++/** What `send` has answered so far ("waiting": nothing yet). */
++function answerOf(sent: Promise<unknown>): { now: unknown } {
++  const answer: { now: unknown } = { now: "waiting" };
++  void sent.then((v) => {
++    answer.now = v;
++  });
++  return answer;
++}
++
++beforeEach(() => {
++  vi.clearAllMocks();
++  chats.clear();
++  useDrafts.setState({ byChat: {} });
++  ipcMock.sendMessage.mockImplementation(async () => undefined);
++  ipcMock.stopGeneration.mockImplementation(async () => undefined);
++  useApp.setState({
++    activeChatId: 1,
++    detail: detail(1),
++    generation: null,
++    runningTurn: null,
++    stoppedTurns: {},
++    turnNotes: null,
++    error: null,
++  });
++});
++
++describe("send says whether the app took the message", () => {
++  it("answers true once the app has started the reply, long before the reply is done", async () => {
++    // The call to the app ends only when the whole reply is written.
++    let started: () => void = () => undefined;
++    ipcMock.sendMessage.mockImplementation(
++      (_opts, onEvent) =>
++        new Promise<void>(() => {
++          started = () => onEvent({ type: "started", userMessageId: 5 });
++        }),
++    );
++    const answer = answerOf(useApp.getState().send("hi"));
++    await flush();
++    // Stored nowhere yet: the app is still checking the message.
++    expect(answer.now).toBe("waiting");
++    started();
++    await flush();
++    expect(answer.now).toBe(true);
++    // The reply is still being written.
++    expect(useApp.getState().generation?.chatId).toBe(1);
++    expect(useApp.getState().error).toBeNull();
++  });
++
++  it("answers true when the reply ended without a word about its start", async () => {
++    await expect(useApp.getState().send("hi")).resolves.toBe(true);
++  });
++
++  it("answers false when the app refuses, and shows why", async () => {
++    ipcMock.sendMessage.mockRejectedValue(NO_VISION);
++    await expect(useApp.getState().send("What is in this picture?")).resolves.toBe(false);
++    expect(useApp.getState().error).toEqual(NO_VISION);
++    expect(useApp.getState().generation).toBeNull();
++  });
++
++  it("answers false while a reply is being written, and sends nothing", async () => {
++    // This window's own reply, then one it did not start.
++    useApp.setState({ runningTurn: 2 });
++    await expect(useApp.getState().send("hi")).resolves.toBe(false);
++    expect(ipcMock.sendMessage).not.toHaveBeenCalled();
++    expect(useApp.getState().error).toBeNull();
++  });
++
++  it("a refusal leaves the chat's notice with Continue where it was; a message taken clears it", async () => {
++    useApp.setState({ stoppedTurns: { 1: NOTICE, 2: NOTICE } });
++    ipcMock.sendMessage.mockRejectedValueOnce(NO_VISION);
++    await expect(useApp.getState().send("Continue where you left off.")).resolves.toBe(false);
++    expect(useApp.getState().stoppedTurns).toEqual({ 1: NOTICE, 2: NOTICE });
++    await expect(useApp.getState().send("Continue where you left off.")).resolves.toBe(true);
++    expect(useApp.getState().stoppedTurns).toEqual({ 2: NOTICE });
++  });
++
++  it("still shows an error that comes after the reply started", async () => {
++    const broken: ErrorInfo = { code: "unexpected", message: "Something went wrong.", nextStep: "Try again.", details: "" };
++    ipcMock.sendMessage.mockImplementation(async (_opts, onEvent) => {
++      onEvent({ type: "started", userMessageId: 5 });
++      throw broken;
++    });
++    await expect(useApp.getState().send("hi")).resolves.toBe(true);
++    await flush();
++    expect(useApp.getState().error).toEqual(broken);
++    expect(useApp.getState().generation).toBeNull();
++  });
++});
++
++describe("Stop", () => {
++  it("shows the error when the app could not stop the reply", async () => {
++    const failed: ErrorInfo = {
++      code: "unexpected",
++      message: "The reply could not be stopped.",
++      nextStep: "Try again.",
++      details: "",
++    };
++    ipcMock.stopGeneration.mockRejectedValue(failed);
++    await expect(useApp.getState().stop(1)).resolves.toBeUndefined();
++    expect(ipcMock.stopGeneration).toHaveBeenCalledWith(1);
++    expect(useApp.getState().error).toEqual(failed);
++  });
++
++  it("says nothing when the reply stopped", async () => {
++    await useApp.getState().stop(1);
++    expect(useApp.getState().error).toBeNull();
++  });
++});
++
++// [0.3.0 F3] What is written in the message box belongs to its chat (src/store/drafts.ts). On
++// the first screen no chat is open: what is written there is for the chat that is made next,
++// and goes with it when it is made, so it is in the box of the chat that opens.
++describe("what was written before the chat had an id", () => {
++  const write = (text: string) => editDraft(null, (d) => ({ ...d, text }));
++
++  beforeEach(() => {
++    useApp.setState({ activeChatId: null, detail: null, runtime: null, modelOptions: [] });
++  });
++
++  it("stays with the new chat when the app refuses its first message", async () => {
++    write("My first question");
++    ipcMock.sendMessage.mockRejectedValue(NO_VISION);
++    await expect(useApp.getState().send("My first question")).resolves.toBe(false);
++    // The chat was made and is open; the message is still in its box.
++    expect(useApp.getState().activeChatId).toBe(9);
++    expect(draftOf(9).text).toBe("My first question");
++    expect(draftOf(null).text).toBe("");
++  });
++
++  it("stays on the first screen when the chat for the first message could not be made, with the reason", async () => {
++    const failed: ErrorInfo = { code: "unexpected", message: "The chat could not be made.", nextStep: "Try again.", details: "" };
++    write("My first question");
++    ipcMock.createChat.mockRejectedValueOnce(failed);
++    await expect(useApp.getState().send("My first question")).resolves.toBe(false);
++    expect(ipcMock.sendMessage).not.toHaveBeenCalled();
++    expect(useApp.getState().error).toEqual(failed);
++    expect(useApp.getState().activeChatId).toBeNull();
++    expect(draftOf(null).text).toBe("My first question");
++  });
++
++  it("goes to the chat that New chat makes from the first screen", async () => {
++    write("Half a thought");
++    await useApp.getState().newChat();
++    expect(useApp.getState().activeChatId).toBe(9);
++    expect(draftOf(9).text).toBe("Half a thought");
++    expect(draftOf(null).text).toBe("");
++  });
++
++  it("goes to the chat a picked model makes from the first screen", async () => {
++    write("Half a thought");
++    await useApp.getState().setChatModel("remote:1:m");
++    expect(useApp.getState().activeChatId).toBe(9);
++    expect(draftOf(9).text).toBe("Half a thought");
++    expect(draftOf(null).text).toBe("");
++  });
++
++  it("stays where it is when a new chat is made while another chat is open", async () => {
++    write("For later, from the first screen");
++    chats.set(1, detail(1));
++    useApp.setState({ activeChatId: 1, detail: detail(1) });
++    editDraft(1, (d) => ({ ...d, text: "In chat 1" }));
++    await useApp.getState().newChat();
++    expect(useApp.getState().activeChatId).toBe(9);
++    // The new chat starts empty; each of the others keeps its own.
++    expect(draftOf(9).text).toBe("");
++    expect(draftOf(1).text).toBe("In chat 1");
++    expect(draftOf(null).text).toBe("For later, from the first screen");
++  });
++});
++
++describe("a deleted chat", () => {
++  it("takes what was written in it with it, and no other chat's", async () => {
++    chats.set(1, detail(1));
++    editDraft(1, (d) => ({ ...d, text: "Never sent" }));
++    editDraft(2, (d) => ({ ...d, text: "Kept" }));
++    await useApp.getState().deleteChat(1);
++    expect(draftOf(1).text).toBe("");
++    expect(Object.keys(useDrafts.getState().byChat)).toEqual(["2"]);
++    expect(draftOf(2).text).toBe("Kept");
++  });
++});
+diff --git a/src/store/app.ts b/src/store/app.ts
+index f353241..13b572b 100644
+--- a/src/store/app.ts
++++ b/src/store/app.ts
+@@ -2,6 +2,7 @@ import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
+ import { create } from "zustand";
+ import * as ipc from "../lib/ipc";
+ import { listenInEffect } from "../lib/listen";
++import { adoptNewChatDraft, dropDraft } from "./drafts";
+ import { askBeforeChange, backendWhenIdle, isLoadedNow, runChange, useWaiting } from "./modelChange";
+ import type {
+   ApprovalRequest,
+@@ -95,6 +96,10 @@ interface AppState {
+   newChat: () => Promise<void>;
+   renameChat: (chatId: number, title: string) => Promise<void>;
+   deleteChat: (chatId: number) => Promise<void>;
++  /** [0.3.0 F3] Sends a message in the open chat (a new chat when none is open). Answers
++   *  whether the app took it: `true` once it has stored the message and started the reply
++   *  (long before the reply is done); `false` when it refused (the reason goes to `error`) or
++   *  a reply is already being written. Never rejects. What was typed is cleared only on `true`. */
+   send: (
+     text: string,
+     parentId?: number | null,
+@@ -103,12 +108,13 @@ interface AppState {
+     mentions?: MentionInput[],
+     /** [0.0.7 P6] Edit and resend: the attachments of the edited message the new one keeps. */
+     copyAttachments?: ipc.CopyAttachments,
+-  ) => Promise<void>;
++  ) => Promise<boolean>;
+   regenerate: (assistantMessageId: number) => Promise<void>;
+   /** [0.0.7 P6] Continue after a stop at the step limit: only in that chat, while it is open. */
+   continueTurn: (chatId: number) => Promise<void>;
+   dismissStoppedTurn: (chatId: number) => void;
+-  /** Stops the reply being written. [0.0.7 P6] With a chat, only that chat's reply. */
++  /** Stops the reply being written. [0.0.7 P6] With a chat, only that chat's reply. [0.3.0 F3]
++   *  Never rejects: a Stop the app could not do shows its error (`error`). */
+   stop: (chatId?: number | null) => Promise<void>;
+   /** [0.0.7 P6] What the app says about which chat's reply it is writing. */
+   setRunningTurn: (chatId: number | null) => void;
+@@ -414,6 +420,8 @@ export const useApp = create<AppState>((set, get) => {
+       const chat = await ipc.createChat(modelRef);
+       await get().refreshChats();
+       await get().openChat(chat.id);
++      // [0.3.0 F3] What was written in the message box before the chat had an id is its draft.
++      adoptNewChatDraft(chat.id);
+       return chat.id;
+     }
+     await ipc.setChatModel(chatId, modelRef);
+@@ -459,6 +467,9 @@ export const useApp = create<AppState>((set, get) => {
+     },
+ 
+     newChat: async () => {
++      // [0.3.0 F3] From the first screen (no chat open), the new chat is the one the message
++      // box was written for: it takes that draft. Made from another chat, it starts empty.
++      const fromFirstScreen = get().activeChatId === null;
+       const options = get().modelOptions;
+       // The open chat's model, else the one that is loaded, else the most recent.
+       const rt = get().runtime;
+@@ -474,6 +485,7 @@ export const useApp = create<AppState>((set, get) => {
+       const chat = await ipc.createChat(lastUsed);
+       await get().refreshChats();
+       await get().openChat(chat.id);
++      if (fromFirstScreen) adoptNewChatDraft(chat.id);
+     },
+ 
+     renameChat: async (chatId, title) => {
+@@ -486,6 +498,8 @@ export const useApp = create<AppState>((set, get) => {
+       await ipc.deleteChat(chatId);
+       newestPick.delete(chatId);
+       beforeSwitch.delete(chatId);
++      // [0.3.0 F3] What was written in its message box goes with it.
++      dropDraft(chatId);
+       set({ stoppedTurns: withoutChat(get().stoppedTurns, chatId) });
+       if (get().activeChatId === chatId) set({ activeChatId: null, detail: null });
+       await get().refreshChats();
+@@ -495,15 +509,24 @@ export const useApp = create<AppState>((set, get) => {
+       // [0.0.7 P6a review] The app writes one reply at a time: while one runs (also one this
+       // window did not start), a send would only be refused, and must leave that reply's view,
+       // its chat's notice and the error line as they are.
+-      if (turnChatId(get()) !== null) return;
++      if (turnChatId(get()) !== null) return false;
+       let chatId = get().activeChatId;
+       if (chatId === null) {
+-        await get().newChat();
++        try {
++          await get().newChat();
++        } catch (err) {
++          // [0.3.0 F3] No chat to send in: nothing was sent, and the reason is shown.
++          set({ error: toErrorInfo(err) });
++          return false;
++        }
+         chatId = get().activeChatId;
+       }
+-      if (chatId === null || turnChatId(get()) !== null) return;
++      if (chatId === null || turnChatId(get()) !== null) return false;
+       const parent = parentId === undefined ? lastMessageId(get().detail) : parentId;
+       const generation = newGeneration(chatId);
++      // [0.3.0 F3] The chat's notice about its last turn (with Continue) goes when the next
++      // message is sent; a message the app refuses was not sent, so the notice comes back.
++      const notice = get().stoppedTurns[chatId];
+       set({
+         generation,
+         turnNotes: null,
+@@ -511,16 +534,39 @@ export const useApp = create<AppState>((set, get) => {
+         error: null,
+       });
+       const id = chatId;
+-      try {
+-        await ipc.sendMessage(
+-          { chatId: id, text, parentId: parent, images, documents, mentions, copyAttachments },
+-          (e) => onStreamEvent(id, e),
+-        );
+-      } catch (err) {
+-        // Only this send's own view is cleared, never one that took its place.
+-        const error = toErrorInfo(err);
+-        set(get().generation === generation ? { generation: null, error } : { error });
+-      }
++      // [0.3.0 F3] The call to the app ends when the whole reply is written. The message is
++      // taken long before: when the app has checked and stored it and says the reply started.
++      // Until then it can still be refused, with nothing stored.
++      return new Promise<boolean>((taken) => {
++        let started = false;
++        const run = async () => {
++          try {
++            await ipc.sendMessage(
++              { chatId: id, text, parentId: parent, images, documents, mentions, copyAttachments },
++              (e) => {
++                if (e.type === "started") {
++                  started = true;
++                  taken(true);
++                }
++                onStreamEvent(id, e);
++              },
++            );
++            taken(true);
++          } catch (err) {
++            // Only this send's own view is cleared, never one that took its place.
++            const error = toErrorInfo(err);
++            const mine = get().generation === generation;
++            const back = !started && notice !== undefined && !(id in get().stoppedTurns);
++            set({
++              ...(mine ? { generation: null } : {}),
++              ...(back ? { stoppedTurns: { ...get().stoppedTurns, [id]: notice } } : {}),
++              error,
++            });
++            taken(false);
++          }
++        };
++        void run();
++      });
+     },
+ 
+     regenerate: async (assistantMessageId) => {
+@@ -551,7 +597,12 @@ export const useApp = create<AppState>((set, get) => {
+     dismissStoppedTurn: (chatId) => set({ stoppedTurns: withoutChat(get().stoppedTurns, chatId) }),
+ 
+     stop: async (chatId) => {
+-      await ipc.stopGeneration(chatId ?? null);
++      try {
++        await ipc.stopGeneration(chatId ?? null);
++      } catch (err) {
++        // [0.3.0 F3] The reply goes on: say why instead of nothing.
++        set({ error: toErrorInfo(err) });
++      }
+     },
+ 
+     setRunningTurn: (chatId) => {
+diff --git a/src/store/drafts.test.ts b/src/store/drafts.test.ts
+new file mode 100644
+index 0000000..eb7756c
+--- /dev/null
++++ b/src/store/drafts.test.ts
+@@ -0,0 +1,166 @@
++// [0.3.0 F3] What is written in the message box belongs to its chat: each chat has its own
++// draft, the first screen (no chat open) has one for the chat that is made next, and a change
++// that arrives late (a file still being read, the app's answer to a send) finds the draft it
++// was meant for, wherever it is by then.
++import { beforeEach, describe, expect, it } from "vitest";
++import {
++  adoptNewChatDraft,
++  draftOf,
++  dropDraft,
++  editDraft,
++  editDraftById,
++  holdDraft,
++  NO_DRAFT,
++  releaseDraft,
++  useDrafts,
++} from "./drafts";
++
++const picture = { mime: "image/png", fileName: "shot.png", data: "iVBORw0KGgo" };
++const file = { fileName: "notes.txt", data: "bm90ZXM=" };
++const chip = { label: "calc.py", kind: "file", input: { path: "/w/calc.py" } };
++
++/** The chats (and "new") that have a draft stored. */
++const stored = () => Object.keys(useDrafts.getState().byChat);
++
++beforeEach(() => {
++  useDrafts.setState({ byChat: {} });
++});
++
++describe("drafts", () => {
++  it("keeps what is written in each chat apart", () => {
++    editDraft(1, (d) => ({ ...d, text: "for the first chat", images: [picture] }));
++    editDraft(2, (d) => ({ ...d, text: "for the second" }));
++    editDraft(null, (d) => ({ ...d, text: "for a new chat" }));
++    expect(draftOf(1)).toMatchObject({ text: "for the first chat", images: [picture] });
++    expect(draftOf(2)).toMatchObject({ text: "for the second", images: [] });
++    expect(draftOf(null)).toMatchObject({ text: "for a new chat" });
++    // A change builds on what the chat already had.
++    editDraft(1, (d) => ({ ...d, text: `${d.text}, continued` }));
++    expect(draftOf(1)).toMatchObject({ text: "for the first chat, continued", images: [picture] });
++    expect(draftOf(2).text).toBe("for the second");
++  });
++
++  it("has nothing for a chat nobody wrote in, and reading stores nothing", () => {
++    expect(draftOf(7)).toBe(NO_DRAFT);
++    expect(draftOf(null)).toBe(NO_DRAFT);
++    expect(NO_DRAFT).toMatchObject({ text: "", images: [], documents: [], chips: [], problem: null });
++    expect(useDrafts.getState().byChat).toEqual({});
++  });
++
++  it("gives what was written before a chat had an id to the chat made for it", () => {
++    const id = editDraft(null, (d) => ({ ...d, text: "written on the first screen" }));
++    editDraft(3, (d) => ({ ...d, text: "another chat's" }));
++    adoptNewChatDraft(9);
++    expect(draftOf(9)).toMatchObject({ id, text: "written on the first screen" });
++    expect(draftOf(null)).toBe(NO_DRAFT);
++    expect(draftOf(3).text).toBe("another chat's");
++    // With nothing written, a new chat starts empty and nothing is stored for it.
++    adoptNewChatDraft(10);
++    expect(draftOf(10)).toBe(NO_DRAFT);
++  });
++
++  it("finds a draft by its id after it moved to its chat, and keeps the id through changes", () => {
++    const id = editDraft(null, (d) => ({ ...d, text: "look at this" }));
++    expect(editDraft(null, (d) => ({ ...d, text: "look at this picture" }))).toBe(id);
++    // A picture dropped on the first screen is still being read when the chat is made.
++    adoptNewChatDraft(9);
++    editDraftById(id, (d) => ({ ...d, images: [...d.images, picture] }));
++    expect(draftOf(9)).toMatchObject({ id, text: "look at this picture", images: [picture] });
++    expect(draftOf(null)).toBe(NO_DRAFT);
++    // A change that gives back an object of its own (no id) keeps the draft's id.
++    editDraftById(id, () => ({ ...NO_DRAFT, text: "next" }));
++    expect(draftOf(9)).toMatchObject({ id, text: "next", images: [] });
++    // Another chat's draft is another draft.
++    expect(editDraft(4, (d) => d)).not.toBe(id);
++  });
++
++  it("forgets a deleted chat's draft; a late change for it goes nowhere", () => {
++    const id = editDraft(5, (d) => ({ ...d, text: "half a message", images: [picture] }));
++    editDraft(6, (d) => ({ ...d, text: "kept" }));
++    dropDraft(5);
++    expect(draftOf(5)).toBe(NO_DRAFT);
++    editDraftById(id, (d) => ({ ...d, images: [...d.images, picture] }));
++    expect(draftOf(5)).toBe(NO_DRAFT);
++    expect(Object.keys(useDrafts.getState().byChat)).toEqual(["6"]);
++    expect(draftOf(6).text).toBe("kept");
++  });
++});
++
++// [fix round 1] A long session opens many chats. A chat's entry goes once nothing is written
++// or attached in its box, so the store holds only the drafts that have something in them.
++describe("a draft with nothing in it", () => {
++  it("is forgotten once the text is deleted and everything attached is removed", () => {
++    editDraft(1, (d) => ({ ...d, text: "half a message" }));
++    expect(stored()).toEqual(["1"]);
++    editDraft(1, (d) => ({ ...d, text: "" }));
++    expect(stored()).toEqual([]);
++    expect(draftOf(1)).toBe(NO_DRAFT);
++    // A picture, a file or a mention alone keeps it; without them it goes.
++    for (const part of [{ images: [picture] }, { documents: [file] }, { chips: [chip] }]) {
++      editDraft(2, (d) => ({ ...d, ...part }));
++      expect(stored()).toEqual(["2"]);
++      editDraft(2, (d) => ({ ...d, images: [], documents: [], chips: [] }));
++      expect(stored()).toEqual([]);
++    }
++    // A change that leaves an unwritten chat with nothing stores nothing.
++    editDraft(3, (d) => ({ ...d, problem: null }));
++    expect(stored()).toEqual([]);
++  });
++
++  it("stays while it says why a file was not taken", () => {
++    editDraft(1, (d) => ({ ...d, problem: "old-scan.bmp is not a PNG, JPEG, GIF or WebP image." }));
++    expect(stored()).toEqual(["1"]);
++    expect(draftOf(1).problem).toBe("old-scan.bmp is not a PNG, JPEG, GIF or WebP image.");
++    editDraft(1, (d) => ({ ...d, problem: null }));
++    expect(stored()).toEqual([]);
++  });
++
++  it("stays while a file is still being read for it, and takes the file", () => {
++    // A picture is dropped on an empty box: the draft is held until it is read.
++    const id = holdDraft(3);
++    expect(stored()).toEqual(["3"]);
++    // Text typed and deleted meanwhile does not lose it.
++    editDraft(3, (d) => ({ ...d, text: "a" }));
++    editDraft(3, (d) => ({ ...d, text: "" }));
++    expect(stored()).toEqual(["3"]);
++    editDraftById(id, (d) => ({ ...d, images: [picture] }));
++    releaseDraft(id);
++    expect(draftOf(3)).toMatchObject({ id, images: [picture] });
++    // A read that brought nothing leaves nothing behind.
++    const none = holdDraft(4);
++    expect(stored()).toEqual(["3", "4"]);
++    releaseDraft(none);
++    expect(stored()).toEqual(["3"]);
++  });
++
++  it("stays until every file on its way to it is read", () => {
++    const first = holdDraft(5);
++    const second = holdDraft(5);
++    expect(second).toBe(first);
++    releaseDraft(first);
++    expect(stored()).toEqual(["5"]);
++    editDraftById(second, (d) => ({ ...d, documents: [file] }));
++    editDraftById(second, (d) => ({ ...d, documents: [] }));
++    expect(stored()).toEqual(["5"]);
++    releaseDraft(second);
++    expect(stored()).toEqual([]);
++  });
++
++  it("held on the first screen, goes to the chat made there and still takes its file", () => {
++    const id = holdDraft(null);
++    adoptNewChatDraft(9);
++    expect(stored()).toEqual(["9"]);
++    editDraftById(id, (d) => ({ ...d, images: [picture] }));
++    releaseDraft(id);
++    expect(draftOf(9)).toMatchObject({ id, images: [picture] });
++    expect(draftOf(null)).toBe(NO_DRAFT);
++  });
++
++  it("held for a chat that is then deleted, is gone for good", () => {
++    const id = holdDraft(6);
++    dropDraft(6);
++    editDraftById(id, (d) => ({ ...d, images: [picture] }));
++    releaseDraft(id);
++    expect(stored()).toEqual([]);
++  });
++});
+diff --git a/src/store/drafts.ts b/src/store/drafts.ts
+new file mode 100644
+index 0000000..8a90bb4
+--- /dev/null
++++ b/src/store/drafts.ts
+@@ -0,0 +1,187 @@
++// [0.3.0 F3] What is written in the chat's message box and attached to it, not sent yet: one
++// draft for each chat. The box used to hold one draft for the whole app, so half a message and
++// its `@` mentions followed into whichever chat was opened next.
++//
++// Drafts live only in memory: they are there while the app runs and gone after a restart.
++// A draft's text weighs nothing; what it has attached can. Pictures and files are kept as
++// the box read them, as base64 text (a third more than the file): a screenshot or two is a
++// few megabytes, and a draft at the box's limits (8 pictures of 20 MB, 8 files of 32 MB) is
++// about 550 MB. That stays until the message is sent, the attachments are removed, the chat
++// is deleted or the app is closed. A chat with nothing written and nothing attached has no
++// entry here at all: its entry goes when its box is empty again.
++//
++// The first screen (no chat open) has a draft of its own, for the new chat that has no id
++// yet: the chat made from there (the first Send, a model picked, New chat) takes it
++// (`adoptNewChatDraft`, called by the store that makes the chat, src/store/app.ts).
++//
++// Some changes arrive late: a dropped file is still being read, or the app has not said yet
++// whether it takes a message, while another chat is opened or the new chat gets its id. Those
++// name the draft by its `id` (`editDraftById`), which stays the same wherever the draft is.
++//
++// A file being read is on its way to a draft that may still be empty: the box holds that
++// draft until the file is read (`holdDraft`, `releaseDraft`), so it is not forgotten meanwhile.
++//
++// No object URL is made for a picture or a file, so there is nothing to revoke when a draft
++// goes.
++//
++// A store of its own, so that typing draws the message box again and nothing else.
++import { create } from "zustand";
++import type { MentionChip } from "../components/MentionPicker";
++import type { DocumentInput, ImageInput } from "../lib/types";
++
++export interface Draft {
++  /** Which draft this is: the same through every change, and when it moves to its chat. */
++  id: number;
++  text: string;
++  images: ImageInput[];
++  /** The last pictures added went past the limit (some were left out). */
++  cut: boolean;
++  documents: DocumentInput[];
++  /** The last files added went past the limit (some were left out). */
++  filesCut: boolean;
++  /** The mentions chosen so far. */
++  chips: MentionChip[];
++  /** Why a file or a mention was not taken. */
++  problem: string | null;
++}
++
++/** The draft of a chat nobody wrote in: nothing. Never stored, never changed. */
++export const NO_DRAFT: Draft = Object.freeze({
++  id: 0,
++  text: "",
++  images: [],
++  cut: false,
++  documents: [],
++  filesCut: false,
++  chips: [],
++  problem: null,
++});
++
++/** The key of the first screen's draft: the new chat that has no id yet. */
++const NEW_CHAT = "new";
++const keyOf = (chatId: number | null): string => (chatId === null ? NEW_CHAT : String(chatId));
++
++interface DraftsState {
++  /** The drafts by chat id (`NEW_CHAT` for the chat that has no id yet). */
++  byChat: Record<string, Draft>;
++}
++
++export const useDrafts = create<DraftsState>(() => ({ byChat: {} }));
++
++let lastId = 0;
++
++/** The draft of chat `chatId` (null: the new chat that has no id yet). */
++export function draftOf(chatId: number | null): Draft {
++  return useDrafts.getState().byChat[keyOf(chatId)] ?? NO_DRAFT;
++}
++
++/** The same, for a component: drawn again when that draft changes. */
++export function useDraft(chatId: number | null): Draft {
++  return useDrafts((s) => s.byChat[keyOf(chatId)] ?? NO_DRAFT);
++}
++
++/** Whether nothing is written or attached, and there is nothing to say about a file. */
++function isEmpty(draft: Draft): boolean {
++  return (
++    draft.text === "" &&
++    draft.images.length === 0 &&
++    draft.documents.length === 0 &&
++    draft.chips.length === 0 &&
++    draft.problem === null &&
++    !draft.cut &&
++    !draft.filesCut
++  );
++}
++
++/** How many files are on their way to each draft (by draft `id`): such a draft is kept while
++ *  it is empty. */
++const held = new Map<number, number>();
++
++/** `byChat` without the entry `key`. */
++function without(byChat: Record<string, Draft>, key: string): Record<string, Draft> {
++  const rest = { ...byChat };
++  delete rest[key];
++  return rest;
++}
++
++/** Stores `draft` at `key`, or forgets the entry when the draft is empty and nothing is on its
++ *  way to it: only chats with something in their box have an entry. */
++function keep(key: string, draft: Draft) {
++  const { byChat } = useDrafts.getState();
++  if (!isEmpty(draft) || held.has(draft.id)) useDrafts.setState({ byChat: { ...byChat, [key]: draft } });
++  else if (key in byChat) useDrafts.setState({ byChat: without(byChat, key) });
++}
++
++/** The key the draft `id` is stored at now (undefined: it is gone). */
++function keyOfDraft(id: number): string | undefined {
++  const { byChat } = useDrafts.getState();
++  return Object.keys(byChat).find((k) => byChat[k]?.id === id);
++}
++
++function put(key: string, old: Draft, stored: Draft | undefined, change: (draft: Draft) => Draft) {
++  const next = change(old);
++  if (next !== stored) keep(key, { ...next, id: old.id });
++}
++
++/**
++ * Changes the draft of chat `chatId` (null: the new chat that has no id yet), starting one when
++ * the chat has none. Returns the draft's `id`.
++ */
++export function editDraft(chatId: number | null, change: (draft: Draft) => Draft): number {
++  const key = keyOf(chatId);
++  const stored = useDrafts.getState().byChat[key];
++  const old = stored ?? { ...NO_DRAFT, id: ++lastId };
++  put(key, old, stored, change);
++  return old.id;
++}
++
++/**
++ * Changes the draft `id`, in whichever chat it is now (the new chat's draft may have moved to
++ * its chat since). Does nothing when it is gone: its chat was deleted, or its box was emptied.
++ */
++export function editDraftById(id: number, change: (draft: Draft) => Draft): void {
++  const key = keyOfDraft(id);
++  const stored = key === undefined ? undefined : useDrafts.getState().byChat[key];
++  if (key !== undefined && stored) put(key, stored, stored, change);
++}
++
++/**
++ * Something is on its way to the draft of chat `chatId` (a dropped file is being read): the
++ * draft is started if the chat has none and kept, even empty, until `releaseDraft`. Returns its
++ * `id`, which names it when the file is read (`editDraftById`), whichever chat is open then.
++ */
++export function holdDraft(chatId: number | null): number {
++  const key = keyOf(chatId);
++  const { byChat } = useDrafts.getState();
++  const draft = byChat[key] ?? { ...NO_DRAFT, id: ++lastId };
++  held.set(draft.id, (held.get(draft.id) ?? 0) + 1);
++  if (!byChat[key]) useDrafts.setState({ byChat: { ...byChat, [key]: draft } });
++  return draft.id;
++}
++
++/** What was on its way to the draft `id` has arrived (or will not): once nothing else is, an
++ *  empty draft is forgotten. */
++export function releaseDraft(id: number): void {
++  const left = (held.get(id) ?? 0) - 1;
++  if (left > 0) {
++    held.set(id, left);
++    return;
++  }
++  held.delete(id);
++  const key = keyOfDraft(id);
++  const draft = key === undefined ? undefined : useDrafts.getState().byChat[key];
++  if (key !== undefined && draft) keep(key, draft);
++}
++
++/** Chat `chatId` was just made while no chat was open: what was written for it is its draft. */
++export function adoptNewChatDraft(chatId: number): void {
++  const { byChat } = useDrafts.getState();
++  const written = byChat[NEW_CHAT];
++  if (written) useDrafts.setState({ byChat: { ...without(byChat, NEW_CHAT), [keyOf(chatId)]: written } });
++}
++
++/** Forgets the draft of chat `chatId` (the chat was deleted). */
++export function dropDraft(chatId: number): void {
++  const { byChat } = useDrafts.getState();
++  if (keyOf(chatId) in byChat) useDrafts.setState({ byChat: without(byChat, keyOf(chatId)) });
++}

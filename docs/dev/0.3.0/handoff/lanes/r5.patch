@@ -1,0 +1,2 @@
+# Lane wt/r5 (worktree /home/user/hu-r5). Base commit: 5696e42d9461d18e4c9e7b301311cd21cc19db05. Lane head when saved: 5696e42d9461d18e4c9e7b301311cd21cc19db05. Saved 2026-11-30T02:59:54Z.
+# Holds committed and uncommitted work of the lane. Restore: git checkout -b wt/r5 5696e42d9461d18e4c9e7b301311cd21cc19db05 && git apply --index --whitespace=nowarn <this file>

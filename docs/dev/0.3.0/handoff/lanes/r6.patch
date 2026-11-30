@@ -1,0 +1,2477 @@
+# Lane wt/r6 (worktree /home/user/hu-r6). Base commit: 1c290fc6134871a967fca13f16d5f83ed4908b6e. Lane head when saved: 8774dca0e2baa99861d13d70130d8c2a8b102a34. Saved 2026-11-30T02:59:54Z.
+# Holds committed and uncommitted work of the lane. Restore: git checkout -b wt/r6 1c290fc6134871a967fca13f16d5f83ed4908b6e && git apply --index --whitespace=nowarn <this file>
+diff --git a/e2e/preview/README.md b/e2e/preview/README.md
+index 67a040c..6ae21d1 100644
+--- a/e2e/preview/README.md
++++ b/e2e/preview/README.md
+@@ -29,6 +29,9 @@ Query flags: `?view=studio` (open Studio), `?empty=1` (first use: nothing instal
+ endpoint, no runs), `&fits=0` with it (nothing in the catalog fits this computer either),
+ `&pictures=1` with it (the picture models stay installed; no video model is installed or fits),
+ `?cantopen=1` opens Models (`window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }))`, or `installed`, `compare`) on the owner's Inkling 2 repository with its real file list and a made-up kind this version does not know (`mock/chatModels.ts`): a search card with the hint, the repository's page, an Installed row and a Compare column for a model that cannot open yet, beside one that opens, `?notice=0` (the local-model notice never accepted, so the first download shows it).
++`?names=1` puts a repository whose files share their names first among the picture results
++(`someone/Z-Image-Turbo-two-versions`: two main files and two decoders, each pair with one
++name, in folders of their own), to show in its detail panel what tells them apart.
+ `?real=1` answers Get models with real backend answers captured from Hugging Face
+ (`src/components/studio/fixtures/real/`: the search for "qwen image uncensored" and the
+ repositories saved there), and `&crash=detail` with it takes the parts out of their plans, so a
+diff --git a/e2e/preview/mock/data.ts b/e2e/preview/mock/data.ts
+index 750adca..f9980c5 100644
+--- a/e2e/preview/mock/data.ts
++++ b/e2e/preview/mock/data.ts
+@@ -5,6 +5,7 @@
+ // Face search results, chats, and a loaded chat model.
+ import { LOCAL, LOCAL_RUN, MODELS, RUN } from "../../../src/components/studio/fixtures/models";
+ import type {
++  Apart,
+   Estimate,
+   FileLabel,
+   Gate,
+@@ -495,11 +496,12 @@ function planOf(
+   };
+ }
+ 
+-const view = (path: string, gb: number, quant: string | null, label: FileLabel): RepoFileView => ({
++const view = (path: string, gb: number, quant: string | null, label: FileLabel, apart: Apart | null = null): RepoFileView => ({
+   path,
+   sizeBytes: Math.round(gb * GIB),
+   quant,
+   label,
++  apart,
+ });
+ 
+ const Z_IMAGE_WORKS: FileLabel = {
+@@ -561,7 +563,13 @@ const HITS: Record<SearchFilter, LocalSearchHit[]> = {
+   ],
+ };
+ 
++/** `?names=1`: the picture results start with a repository whose files share their names, to
++ *  show what tells them apart in its detail panel (0.3.0 Task F8). */
++const sameNames = new URLSearchParams(location.search).get("names") === "1";
++const SAME_NAMES = "someone/Z-Image-Turbo-two-versions";
++
+ export function searchFor(filter: SearchFilter): LocalSearchPage {
++  if (sameNames && filter === "pictures") return { items: [hit(SAME_NAMES, 7_412, 38, Z_IMAGE_VERDICT), ...HITS.pictures] };
+   return { items: HITS[filter] };
+ }
+ 
+@@ -603,7 +611,7 @@ function wanRepo(repo: string): LocalRepo {
+       ],
+       [APACHE],
+     );
+-    return { file: high, quant, label: label("high"), plan, best: i === 3 };
++    return { file: high, name: quant, quant, label: label("high"), plan, best: i === 3, apart: null };
+   });
+   return {
+     repo,
+@@ -638,6 +646,39 @@ export function repoFor(repo: string): LocalRepo {
+     byHandRecipes: [],
+   };
+   if (repo.includes("Wan2.2")) return wanRepo(repo);
++  if (repo === SAME_NAMES) {
++    // Two versions of one model, each in a folder of its own with the same file names, and a
++    // GGUF file. Named and told apart as the backend does it (`studio::apart`): a choice by its
++    // quantisation when no other has it, else by its file's name; files of one name by the end
++    // of their folders.
++    const choices: [string, string, number, Apart | null][] = [
++      ["z_image_turbo-Q8_0.gguf", "Q8_0", 6.7, null],
++      ["turbo/z_image.safetensors", "", 12.3, { folder: "turbo" }],
++      ["base/z_image.safetensors", "", 12.3, { folder: "base" }],
++    ];
++    const fileViews = [
++      ...choices.map(([file, quant, gb]) => view(file, gb, quant || null, Z_IMAGE_WORKS)),
++      view("turbo/vae/ae.safetensors", 0.31, null, { extra: { role: "vae" } }, { folder: "turbo/vae" }),
++      view("base/vae/ae.safetensors", 0.31, null, { extra: { role: "vae" } }, { folder: "base/vae" }),
++      view("z_image_turbo_nf4.safetensors", 3.4, null, { cannotRun: { reason: "bnb4", version: "z-image" } }),
++    ];
++    return {
++      ...base,
++      summary: "Z-Image in two versions, Turbo and Base, each in a folder of its own.",
++      verdict: Z_IMAGE_VERDICT,
++      files: choices.map(([file, quant, gb, apart], i) => ({
++        file,
++        name: quant || file.split("/").pop()!,
++        quant,
++        label: Z_IMAGE_WORKS,
++        plan: zImagePlan(file, gb),
++        best: i === 0,
++        apart,
++      })),
++      fileViews,
++      readFiles: fileViews.length,
++    };
++  }
+   if (repo.endsWith("-GGUF")) {
+     const quants: [string, string, number][] = [
+       ["z_image_turbo-Q4_K.gguf", "Q4_K", 3.6],
+@@ -651,10 +692,12 @@ export function repoFor(repo: string): LocalRepo {
+       verdict: Z_IMAGE_VERDICT,
+       files: quants.map(([file, quant, gb], i) => ({
+         file,
++        name: quant,
+         quant,
+         label: Z_IMAGE_WORKS,
+         plan: zImagePlan(file, gb),
+         best: i === 0,
++        apart: null,
+       })),
+       fileViews,
+       readFiles: fileViews.length,
+@@ -674,7 +717,7 @@ export function repoFor(repo: string): LocalRepo {
+       ...base,
+       summary: "SDXL 1.0 base: a general picture model, 1024 px.",
+       verdict: { works: { version: "sdxl", kind: "picture" } },
+-      files: [{ file, quant: "fp16", label, plan, best: true }],
++      files: [{ file, name: "fp16", quant: "fp16", label, plan, best: true, apart: null }],
+       licence: OPENRAIL,
+       licences: [OPENRAIL],
+       fileViews: [view(file, 6.46, "fp16", label)],
+diff --git a/src-tauri/src/dto.rs b/src-tauri/src/dto.rs
+index 7993b24..80cad0f 100644
+--- a/src-tauri/src/dto.rs
++++ b/src-tauri/src/dto.rs
+@@ -1509,6 +1509,10 @@ pub struct RepoFileDto {
+     /// Its quantisation (`Q4_K_M`), when its name says.
+     pub quant: Option<String>,
+     pub label: FileLabel,
++    /// What tells it from another file the page lists under the same name, among the files
++    /// under the main file's choices (`studio::apart`); `None` when no other has its name,
++    /// and for a file not listed there.
++    pub apart: Option<crate::studio::apart::Apart>,
+ }
+ 
+ /// A main file of a searched repository that works in Studio, with its set-up plan.
+@@ -1518,6 +1522,9 @@ pub struct LocalFileChoiceDto {
+     /// Its path in the repository (`studio_setup_plan`'s and `studio_local_download`'s
+     /// `{"search":{…,"file":…}}`); a diffusers folder's UNet file.
+     pub file: String,
++    /// The name its choice shows: its quantisation or precision when no other choice has the
++    /// same (`Q4_K_M`), else its file's name (`studio::apart::choice_names`).
++    pub name: String,
+     /// Its quantisation (`Q4_K_M`), when its name says; `fp16` or `fp32` for a diffusers
+     /// folder.
+     pub quant: String,
+@@ -1526,6 +1533,9 @@ pub struct LocalFileChoiceDto {
+     pub plan: SetupPlanDto,
+     /// "Best for this computer": the largest whose fit word is `fits` or `afterUnload`.
+     pub best: bool,
++    /// What tells it from another choice shown under the same name (`studio::apart`); `None`
++    /// when no other has its name.
++    pub apart: Option<crate::studio::apart::Apart>,
+ }
+ 
+ /// A searched repository at its latest commit, as Studio reads it (`studio_local_repo`).
+@@ -1537,7 +1547,8 @@ pub struct LocalRepoDto {
+     pub commit: String,
+     /// The repository's owner.
+     pub author: String,
+-    /// The model card's first paragraph, made safe; `None` when the card was not read.
++    /// The model card's first paragraph in plain words, made safe (`studio::card`); `None`
++    /// when the card was not read or has nothing to read.
+     pub summary: Option<String>,
+     /// From its files' labels, or its name's hint while files that could change it are not
+     /// read.
+diff --git a/src-tauri/src/studio/card.rs b/src-tauri/src/studio/card.rs
+new file mode 100644
+index 0000000..a282a23
+--- /dev/null
++++ b/src-tauri/src/studio/card.rs
+@@ -0,0 +1,421 @@
++//! A model card's summary, as a searched repository's page shows it under its verdict
++//! (`local_cmd::repo_dto`): the first paragraph of the card a person would read, in plain
++//! words.
++//!
++//! A card is Markdown its uploader wrote, and the page shows text, never markup. So what is
++//! not a sentence is passed over: the front matter (the repository's tags), headings,
++//! pictures and badges, HTML and its comments, code, tables, quotes, lists, link
++//! definitions and rules. And what marks a sentence up is taken off it: a link keeps its
++//! words and loses its address; pictures, emphasis marks, code marks and HTML tags go.
++//! Known item D15: a page read `[![Try the Playground](https://img.shields.io/badge/…` as
++//! its summary.
++
++use std::sync::LazyLock;
++
++use models::hf::uploader_text;
++use regex::Regex;
++
++/// The longest summary, in characters.
++const SUMMARY_CHARS: usize = 400;
++
++/// How much of a paragraph is read for its summary, in characters: room for a row of badges
++/// before the first words, and no more work for a paragraph of many kilobytes.
++const PARAGRAPH_CHARS: usize = 16_000;
++
++/// What a card writes where it has nothing to say (Hugging Face's card template).
++const PLACEHOLDERS: [&str; 2] = ["[More Information Needed]", "More information needed"];
++
++fn regex(pattern: &str) -> Regex {
++    Regex::new(pattern).expect("a valid pattern")
++}
++
++/// An HTML comment, on one line or several; one never closed runs to the end.
++static COMMENT: LazyLock<Regex> = LazyLock::new(|| regex(r"(?s)<!--.*?(?:-->|\z)"));
++/// A picture: `![alt](address)` or `![alt][name]`. An address may hold one pair of brackets.
++static PICTURE: LazyLock<Regex> =
++    LazyLock::new(|| regex(r"!\[[^\[\]]*\](?:\((?:[^()]|\([^()]*\))*\)|\[[^\[\]]*\])"));
++/// A link: `[words](address)` or `[words][name]`.
++static LINK: LazyLock<Regex> =
++    LazyLock::new(|| regex(r"\[([^\[\]]*)\](?:\((?:[^()]|\([^()]*\))*\)|\[[^\[\]]*\])"));
++/// A footnote's mark: `[^1]`.
++static FOOTNOTE: LazyLock<Regex> = LazyLock::new(|| regex(r"\[\^[^\[\]]*\]"));
++/// An address in angle brackets: `<https://example.com>`.
++static BARE_LINK: LazyLock<Regex> = LazyLock::new(|| regex(r"<(https?://[^<>\s]+)>"));
++/// A line break inside a sentence: `<br>`.
++static BREAK: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)<br\s*/?>"));
++/// An HTML tag inside a sentence: `<b>`, `</a>`.
++static TAG: LazyLock<Regex> = LazyLock::new(|| regex(r"</?[A-Za-z][^<>]*>"));
++/// A non-breaking space as HTML writes it (cards often leave the `;` out).
++static NBSP: LazyLock<Regex> = LazyLock::new(|| regex(r"&nbsp;?"));
++/// A link's definition, on a line of its own: `[name]: address`.
++static LINK_DEFINITION: LazyLock<Regex> = LazyLock::new(|| regex(r"^\[[^\[\]]+\]:\s"));
++/// A numbered list's item: `1. ` or `2) `.
++static NUMBERED: LazyLock<Regex> = LazyLock::new(|| regex(r"^[0-9]{1,9}[.)](?:\s|$)"));
++
++/// HTML whose inside is never text to read, by how its line starts and what ends it.
++const RAW_HTML: [(&str, &str); 4] = [
++    ("<style", "</style>"),
++    ("<script", "</script>"),
++    ("<pre", "</pre>"),
++    ("<svg", "</svg>"),
++];
++
++/// What a line of a card is, for finding its first paragraph.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum Line {
++    Blank,
++    /// Part of a paragraph, as far as its start says.
++    Prose,
++    /// A row of `=` or of `-`: the paragraph right above it is a heading.
++    Underline,
++    /// A table's rule (`|---|---|`): the paragraph right above it is the table's first row,
++    /// and its other rows run to the next blank line.
++    TableRule,
++    /// A code block's first line, with the mark that ends it.
++    Fence(&'static str),
++    /// HTML that runs to the next blank line.
++    Html,
++    /// HTML that runs to the line with this closing tag.
++    RawHtml(&'static str),
++    /// A heading, a table's row, a quote, a list's item, a rule, a link's definition, a line
++    /// of code.
++    Other,
++}
++
++/// What `line` (trimmed) is.
++fn kind(line: &str) -> Line {
++    if line.is_empty() {
++        return Line::Blank;
++    }
++    for mark in ["```", "~~~"] {
++        if let Some(rest) = line.strip_prefix(mark) {
++            // Opened and closed on one line: only that line is code.
++            return if rest.contains(mark) {
++                Line::Other
++            } else {
++                Line::Fence(mark)
++            };
++        }
++    }
++    // An address in angle brackets starts a sentence, not HTML.
++    if line.starts_with('<') && !line.starts_with("<http") {
++        let lower = line.to_ascii_lowercase();
++        return match RAW_HTML.iter().find(|(start, _)| lower.starts_with(start)) {
++            Some((_, end)) if !lower.contains(end) => Line::RawHtml(end),
++            Some(_) => Line::Other,
++            None => Line::Html,
++        };
++    }
++    let only = |allowed: &str| line.chars().all(|c| allowed.contains(c));
++    if line.contains('-') && line.contains('|') && only("-|: \t") {
++        return Line::TableRule;
++    }
++    if only("=") || only("-") {
++        return Line::Underline;
++    }
++    let rule = only("-*_ \t");
++    let list = NUMBERED.is_match(line)
++        || line == "+"
++        || ["- ", "* ", "+ ", "-\t", "*\t", "+\t"]
++            .iter()
++            .any(|mark| line.starts_with(mark));
++    if rule
++        || list
++        || line.starts_with('#')
++        || line.starts_with('|')
++        || line.starts_with('>')
++        || LINK_DEFINITION.is_match(line)
++    {
++        return Line::Other;
++    }
++    Line::Prose
++}
++
++/// `card` after its front matter: the block between two `---` lines it starts with (the
++/// repository's tags and licence, never text to read). A block never closed is all of it.
++fn after_front_matter(card: &str) -> &str {
++    let card = card.trim_start_matches('\u{feff}');
++    let mut lines = card.split_inclusive('\n');
++    let mut at = 0;
++    // Blank lines before it are passed over.
++    let first = loop {
++        let Some(line) = lines.next() else {
++            return card;
++        };
++        at += line.len();
++        if !line.trim().is_empty() {
++            break line;
++        }
++    };
++    if first.trim() != "---" {
++        return card;
++    }
++    for line in lines {
++        at += line.len();
++        if matches!(line.trim(), "---" | "...") {
++            return &card[at..];
++        }
++    }
++    ""
++}
++
++/// `text` without its emphasis marks (`**bold**`, `_italic_`, `~~struck~~`): a run of `*`
++/// or `_`, or of two or more `~`, at the start or the end of a word. A mark inside a word
++/// (`snake_case`, `a*b`), one with a space on each side (`2 * 3`) and one after a backslash
++/// stay, the backslash going.
++fn without_emphasis(text: &str) -> String {
++    let chars: Vec<char> = text.chars().collect();
++    let mut out = String::with_capacity(text.len());
++    let mut i = 0;
++    while i < chars.len() {
++        let c = chars[i];
++        if c == '\\' && chars.get(i + 1).is_some_and(char::is_ascii_punctuation) {
++            out.push(chars[i + 1]);
++            i += 2;
++            continue;
++        }
++        if !matches!(c, '*' | '_' | '~') {
++            out.push(c);
++            i += 1;
++            continue;
++        }
++        let end = (i..chars.len())
++            .find(|&j| chars[j] != c)
++            .unwrap_or(chars.len());
++        let before = i.checked_sub(1).map(|j| chars[j]);
++        let after = chars.get(end).copied();
++        let outside = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
++        let inside = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace());
++        let opens = outside(before) && inside(after);
++        let closes = inside(before) && outside(after);
++        let mark = (c != '~' || end - i >= 2) && (opens || closes);
++        if !mark {
++            out.extend(&chars[i..end]);
++        }
++        i = end;
++    }
++    out
++}
++
++/// The paragraph `lines` in plain words, made safe and cut at [`SUMMARY_CHARS`]
++/// (`hf::uploader_text`); `None` when nothing to read is left of it (a row of badges), or it
++/// is the card template's placeholder.
++fn plain(lines: &[&str]) -> Option<String> {
++    let joined: String = lines.join(" ").chars().take(PARAGRAPH_CHARS).collect();
++    let text = PICTURE.replace_all(&joined, "");
++    // Twice: a badge is a picture inside a link, and a link's words may hold another's.
++    let text = LINK.replace_all(&text, "$1");
++    let text = LINK.replace_all(&text, "$1");
++    let text = FOOTNOTE.replace_all(&text, "");
++    let text = BARE_LINK.replace_all(&text, "$1");
++    let text = BREAK.replace_all(&text, " ");
++    let text = TAG.replace_all(&text, "");
++    let text = NBSP.replace_all(&text, " ");
++    let text = text
++        .replace('`', "")
++        .replace("&lt;", "<")
++        .replace("&gt;", ">")
++        .replace("&quot;", "\"")
++        .replace("&#39;", "'")
++        .replace("&apos;", "'")
++        .replace("&amp;", "&");
++    let text = uploader_text(&without_emphasis(&text), SUMMARY_CHARS);
++    let says_something = text.chars().any(char::is_alphanumeric)
++        && !PLACEHOLDERS.iter().any(|p| text.eq_ignore_ascii_case(p));
++    says_something.then_some(text)
++}
++
++/// The summary of the model card `card`: its first paragraph in plain words (see the module
++/// documentation), made safe and cut at 400 characters. `None` when it has none.
++pub(crate) fn summary(card: &str) -> Option<String> {
++    let body = COMMENT.replace_all(after_front_matter(card), "");
++    let mut lines = body.lines().map(str::trim);
++    let mut paragraph: Vec<&str> = Vec::new();
++    while let Some(line) = lines.next() {
++        let kind = kind(line);
++        if kind == Line::Prose {
++            paragraph.push(line);
++            continue;
++        }
++        // The paragraph ends here. One right above a row of = or -, or a table's rule, was a
++        // heading or the table's first row.
++        let ended = std::mem::take(&mut paragraph);
++        if !matches!(kind, Line::Underline | Line::TableRule)
++            && let Some(text) = plain(&ended)
++        {
++            return Some(text);
++        }
++        match kind {
++            Line::Fence(mark) => drop(lines.find(|l| l.starts_with(mark))),
++            Line::Html | Line::TableRule => drop(lines.find(|l| l.is_empty())),
++            Line::RawHtml(end) => drop(lines.find(|l| l.to_ascii_lowercase().contains(end))),
++            Line::Blank | Line::Prose | Line::Underline | Line::Other => {}
++        }
++    }
++    plain(&paragraph)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn says(card: &str) -> Option<String> {
++        summary(card)
++    }
++
++    #[test]
++    fn the_first_paragraph_after_the_front_matter_headings_and_pictures() {
++        let card = "---\nlicense: other\ntags:\n- flux\n---\n\n# FLUX.1 Kontext GGUF\n\n![grid](grid.png)\n\nQuantised FLUX.1 Kontext [dev]\nfor\tstable-diffusion.cpp.\n\nMore below.\n";
++        assert_eq!(
++            says(card).as_deref(),
++            Some("Quantised FLUX.1 Kontext [dev] for stable-diffusion.cpp.")
++        );
++        assert_eq!(says("Plain text."), Some("Plain text.".to_owned()));
++        assert_eq!(says("---\na: b\n---\n# Only a heading\n"), None);
++        assert_eq!(says(""), None);
++        assert_eq!(
++            says(&"word ".repeat(200)).unwrap().chars().count(),
++            SUMMARY_CHARS
++        );
++    }
++
++    /// The owner's page (chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized): its card opens
++    /// with a row of badges, each a picture inside a link, and the page showed them as text.
++    #[test]
++    fn a_row_of_badges_is_never_the_summary() {
++        let card = "---\nlicense: other\n---\n\n[![Try the Playground](https://img.shields.io/badge/Playground-Try_it_live-2563eb?style=for-the-badge)](https://thechatr.ai/playground)\n[![Base model](https://img.shields.io/badge/Hugging_Face-Base_model-ffcc4d?style=for-the-badge)](https://huggingface.co/Qwen/Qwen-Image-2.1)\n[![Chatr AI](https://img.shields.io/static/v1?label=CHATR%20AI&message=SUPPORT%20OUR%20RESEARCH&color=8B5CF6)](https://thechatr.ai)\n\n# Qwen-Image 2.1, quantized\n\nEvery quantization of the model in one place.\n";
++        assert_eq!(
++            says(card).as_deref(),
++            Some("Every quantization of the model in one place.")
++        );
++        // Badges and words in one paragraph: the words.
++        assert_eq!(
++            says("[![a](https://img.shields.io/a.svg)](https://a.example) ![b](b.png)\nA picture model.").as_deref(),
++            Some("A picture model.")
++        );
++        // Only badges: no summary.
++        assert_eq!(
++            says("[![a](https://img.shields.io/a.svg)](https://a.example)\n"),
++            None
++        );
++        assert_eq!(
++            says("![logo][logo-ref]\n\n[logo-ref]: https://a.example/logo.png\n"),
++            None
++        );
++    }
++
++    #[test]
++    fn links_keep_their_words_and_lose_their_addresses() {
++        assert_eq!(
++            says("This model card focuses on the LTX-Video model, codebase available [here](https://github.com/Lightricks/LTX-Video).").as_deref(),
++            Some("This model card focuses on the LTX-Video model, codebase available here.")
++        );
++        assert_eq!(
++            says("A GGUF conversion of [black-forest-labs/FLUX.1-dev](https://huggingface.co/black-forest-labs/FLUX.1-dev \"the model\"), see [the notes][notes] and <https://example.com/a>.[^1]").as_deref(),
++            Some("A GGUF conversion of black-forest-labs/FLUX.1-dev, see the notes and https://example.com/a.")
++        );
++        // An address with brackets of its own.
++        assert_eq!(
++            says("See [Flux](https://en.wikipedia.org/wiki/Flux_(text-to-image_model)) for more.")
++                .as_deref(),
++            Some("See Flux for more.")
++        );
++        // Square brackets that are no link stay.
++        assert_eq!(
++            says("FLUX.1 [dev] (12B) and FLUX.1 [schnell].").as_deref(),
++            Some("FLUX.1 [dev] (12B) and FLUX.1 [schnell].")
++        );
++    }
++
++    #[test]
++    fn emphasis_code_marks_and_tags_are_taken_off() {
++        assert_eq!(
++            says("A pre-merged, quantized build of **Qwen-Image-Edit-2511** with two fine-tunes baked into the weights:").as_deref(),
++            Some("A pre-merged, quantized build of Qwen-Image-Edit-2511 with two fine-tunes baked into the weights:")
++        );
++        assert_eq!(
++            says("Run `sd-cli` with *this* file, __not__ the _other_ one (~~old~~ **new**).<br>Needs ~8&nbsp;GB &amp; a <b>card</b>.").as_deref(),
++            Some("Run sd-cli with this file, not the other one (old new). Needs ~8 GB & a card.")
++        );
++        // Marks that are not emphasis stay.
++        assert_eq!(
++            says("The file qwen_image_vae.safetensors is 2 * 127 MB; a*b and \\*stars\\* too.")
++                .as_deref(),
++            Some("The file qwen_image_vae.safetensors is 2 * 127 MB; a*b and *stars* too.")
++        );
++    }
++
++    #[test]
++    fn what_is_not_a_sentence_is_passed_over() {
++        // A comment over several lines (Hugging Face's own card template).
++        assert_eq!(
++            says("# Model\n\n<!-- This model card has been generated automatically. You\nshould probably proofread and complete it, then remove this comment. -->\n\nA picture model.").as_deref(),
++            Some("A picture model.")
++        );
++        // A sentence may start with an address in angle brackets.
++        assert_eq!(
++            says("<https://example.com/model> has the full model.").as_deref(),
++            Some("https://example.com/model has the full model.")
++        );
++        // HTML runs to the next blank line, its links and all.
++        assert_eq!(
++            says("<p align=\"center\">\n  💜 <a href=\"https://example.com\"><b>Wan</b></a> &nbsp&nbsp ｜ &nbsp&nbsp 🖥️ <a href=\"https://github.com/x\">GitHub</a>\n<p>\n\nWan 2.2 makes video.").as_deref(),
++            Some("Wan 2.2 makes video.")
++        );
++        assert_eq!(
++            says("<style>\n.card { color: red; }\n\n.other { color: blue; }\n</style>\n\nAfter the style.").as_deref(),
++            Some("After the style.")
++        );
++        // Code, in a fence of either kind.
++        assert_eq!(
++            says("```python\nfrom diffusers import Pipeline\n\npipe = Pipeline()\n```\n~~~\nsd-cli -m model.gguf\n~~~\nAfter the code.").as_deref(),
++            Some("After the code.")
++        );
++        // A table (with and without its outer bars), a quote, lists, rules, a link's
++        // definition.
++        assert_eq!(
++            says("| File | Size |\n|---|---|\n| a.gguf | 4 GB |\n\nFile | Size\n--- | ---\na.gguf | 4 GB\n\n> [!NOTE]\n> Read the licence.\n\n- one\n* two\n+ three\n1. four\n2) five\n\n***\n- - -\n\n[notes]: https://example.com/notes\n\nAfter all that.").as_deref(),
++            Some("After all that.")
++        );
++        // A heading written with a row of = or - under it.
++        assert_eq!(
++            says("Model name\n==========\n\nSmaller heading\n---\n\nThe words.").as_deref(),
++            Some("The words.")
++        );
++        // The card template's placeholder, and a paragraph of signs only.
++        assert_eq!(
++            says("## Model description\n\n[More Information Needed]\n\nMore information needed\n\n· · ·\n\nReal words.").as_deref(),
++            Some("Real words.")
++        );
++    }
++
++    #[test]
++    fn the_front_matter_never_shows_however_the_card_starts() {
++        let tags = "license: mit\ntags:\n- text-to-image\n- gguf\nbase_model: a/b\n";
++        for card in [
++            format!("---\n{tags}---\nThe words."),
++            // A byte-order mark, blank lines and Windows line ends before it.
++            format!("\u{feff}---\n{tags}---\nThe words."),
++            format!("\n\n---\n{tags}---\nThe words."),
++            format!("---\r\n{}---\r\nThe words.", tags.replace('\n', "\r\n")),
++            format!("---\n{tags}...\nThe words."),
++        ] {
++            assert_eq!(says(&card).as_deref(), Some("The words."), "{card:?}");
++        }
++        // Never closed: all of it is front matter.
++        assert_eq!(says(&format!("---\n{tags}\nThe words.")), None);
++    }
++
++    #[test]
++    fn what_stays_is_made_safe() {
++        assert_eq!(
++            says("Quantised\u{202E} model").as_deref(),
++            Some("Quantised[U+202E] model")
++        );
++        // A paragraph of many kilobytes costs no more than its start.
++        let long = format!("{} end", "[a](b) ".repeat(60_000));
++        let said = says(&long).unwrap();
++        assert!(said.starts_with("a a a a"), "{said}");
++        assert_eq!(said.chars().count(), SUMMARY_CHARS);
++    }
++}
+diff --git a/src-tauri/src/studio/local_cmd.rs b/src-tauri/src/studio/local_cmd.rs
+index ad36cfa..9dbb582 100644
+--- a/src-tauri/src/studio/local_cmd.rs
++++ b/src-tauri/src/studio/local_cmd.rs
+@@ -35,13 +35,14 @@ use models::gen_catalog::{Commercial, GateMode, GenEntry, GenGate, GenKind, GenL
+ use models::gen_eta::{self, FitWord};
+ use models::gen_fit::{GenFit, GenSize};
+ use models::gen_search::{repo_licence, verdict_hint};
+-use models::hf::{HfClient, RepoSummary, uploader_text};
++use models::hf::{HfClient, RepoSummary};
+ use models::sd::candidates::candidates;
+ use models::sd::detect::SdVersion;
+ use models::sd::matching::{RecipeKind, in_scope_recipes, kind_of, recipes_for};
+ use models::sd::{CannotRunReason, FileLabel, Verdict, verdict_of};
+ use tauri::{AppHandle, Manager, State};
+ 
++use super::apart::{Listed, choice_names, file_name, tell_apart};
+ use super::deps::{AppHardware, LocalHardware, with_device_free};
+ use super::detect::DetectService;
+ use super::engine_cmd::{self, EngineNeed};
+@@ -552,35 +553,66 @@ pub async fn local_repo(deps: &LocalCmdDeps, repo: &str) -> AppResult<LocalRepoD
+     Ok(repo_dto(deps, &read, card.ok().as_deref()).await)
+ }
+ 
+-/// The first paragraph of a model card after its front matter, made safe and cut at 400
+-/// characters (`hf::uploader_text`); headings, pictures and HTML lines are passed over.
+-/// `None` when it has none.
+-fn card_summary(card: &str) -> Option<String> {
+-    let mut lines = card.lines().peekable();
+-    if lines.peek().is_some_and(|l| l.trim() == "---") {
+-        lines.next();
+-        for line in lines.by_ref() {
+-            if line.trim() == "---" {
+-                break;
+-            }
+-        }
++/// Whether a repository's file with `label` is among the files its page lists under the main
++/// file's choices (the webview's `listed`, and its LoRAs): a LoRA, an extra part, a file
++/// Studio can't run, or one not read for the budget or a failed read. A file that works is a
++/// choice, or part of one; one that needs a token or the model's terms is not listed.
++fn listed_under_the_choices(label: &FileLabel) -> bool {
++    match label {
++        FileLabel::Lora { .. } | FileLabel::Extra { .. } | FileLabel::CannotRun { .. } => true,
++        FileLabel::NotRead { reason } => matches!(
++            reason,
++            models::sd::NotRead::Budget | models::sd::NotRead::Failed
++        ),
++        FileLabel::Works { .. } => false,
+     }
+-    let paragraph: Vec<&str> = lines
+-        .map(str::trim)
+-        .skip_while(|l| l.is_empty() || !is_prose(l))
+-        .take_while(|l| !l.is_empty() && is_prose(l))
++}
++
++/// Gives each file of `views` the page lists under the main file's choices what tells it from
++/// another of them with the same file name ([`tell_apart`]).
++fn tell_listed_files_apart(views: &mut [RepoFileDto]) {
++    let rows: Vec<usize> = (0..views.len())
++        .filter(|&i| listed_under_the_choices(&views[i].label))
+         .collect();
+-    let text = uploader_text(&paragraph.join(" "), 400);
+-    (!text.is_empty()).then_some(text)
++    let apart = tell_apart(
++        &rows
++            .iter()
++            .map(|&i| Listed {
++                name: file_name(&views[i].path),
++                format: views[i].quant.as_deref(),
++                path: &views[i].path,
++            })
++            .collect::<Vec<_>>(),
++    );
++    for (i, apart) in rows.into_iter().zip(apart) {
++        views[i].apart = apart;
++    }
+ }
+ 
+-/// A line of a paragraph: not a heading, a picture, an HTML tag or a rule.
+-fn is_prose(line: &str) -> bool {
+-    !(line.starts_with('#')
+-        || line.starts_with("![")
+-        || line.starts_with('<')
+-        || line.starts_with("---")
+-        || line.starts_with("```"))
++/// Names each main file's choice ([`choice_names`]), and gives it what tells it from another
++/// choice of that name ([`tell_apart`]).
++fn name_choices(files: &mut [LocalFileChoiceDto]) {
++    let names = choice_names(
++        &files
++            .iter()
++            .map(|f| (f.file.as_str(), f.quant.as_str()))
++            .collect::<Vec<_>>(),
++    );
++    let apart = tell_apart(
++        &files
++            .iter()
++            .zip(&names)
++            .map(|(f, name)| Listed {
++                name,
++                format: Some(&f.quant),
++                path: &f.file,
++            })
++            .collect::<Vec<_>>(),
++    );
++    for ((file, name), apart) in files.iter_mut().zip(names).zip(apart) {
++        file.name = name;
++        file.apart = apart;
++    }
+ }
+ 
+ /// What a repository offers, from what reading it found (`read`) and its model card: every
+@@ -606,8 +638,10 @@ async fn repo_dto(deps: &LocalCmdDeps, read: &ReadRepo, card: Option<&str>) -> L
+         size_bytes: size_of(path),
+         quant: models::files::quant_label(path),
+         label: label.clone(),
++        apart: None,
+     };
+-    let file_views: Vec<RepoFileDto> = reading.labels.iter().map(view).collect();
++    let mut file_views: Vec<RepoFileDto> = reading.labels.iter().map(view).collect();
++    tell_listed_files_apart(&mut file_views);
+     let loras = file_views
+         .iter()
+         .filter(|f| matches!(f.label, FileLabel::Lora { .. }))
+@@ -653,12 +687,15 @@ async fn repo_dto(deps: &LocalCmdDeps, read: &ReadRepo, card: Option<&str>) -> L
+         };
+         files.push(LocalFileChoiceDto {
+             file: path.clone(),
++            name: String::new(),
+             quant,
+             label: label.clone(),
+             plan,
+             best: false,
++            apart: None,
+         });
+     }
++    name_choices(&mut files);
+     files.sort_by(|a, b| {
+         b.plan
+             .total_bytes
+@@ -702,7 +739,7 @@ async fn repo_dto(deps: &LocalCmdDeps, read: &ReadRepo, card: Option<&str>) -> L
+         repo: detail.id.clone(),
+         commit: detail.commit.clone(),
+         author: owner(&detail.id).to_owned(),
+-        summary: card.and_then(card_summary),
++        summary: card.and_then(super::card::summary),
+         verdict,
+         files,
+         loras,
+@@ -3263,6 +3300,71 @@ pub(crate) mod tests {
+         );
+     }
+ 
++    /// Known item D15: files a repository's page lists under one name say what tells them
++    /// apart (`studio::apart`). Two main files of one name in folders of their own, beside one
++    /// named by a quantisation no other choice has; and among the files under them two
++    /// decoders of one name, beside a file whose name no other has.
++    #[tokio::test]
++    async fn files_listed_under_one_name_say_what_tells_them_apart() {
++        use crate::studio::apart::Apart;
++        let scratch = Scratch::new();
++        let kontext = Some("flux1-kontext");
++        let repo = TestRepo::new("someone/two-versions")
++            .file("turbo/kontext.gguf", 6_931_817_760.0, kontext)
++            .file("base/kontext.gguf", 6_931_817_760.0, kontext)
++            .file("flux1-kontext-dev-Q8_0.gguf", 12_708_163_776.0, kontext)
++            .file("turbo/vae/ae.safetensors", 335_304_388.0, None)
++            .file("base/vae/ae.safetensors", 335_304_388.0, None)
++            .file("old.ckpt", 4_265_380_512.0, None)
++            .plain("README.md");
++        let hub = hub(vec![repo]).await;
++        let r = local_repo(
++            &repo_deps(&hub, gpu(24, 64), &scratch),
++            "someone/two-versions",
++        )
++        .await
++        .unwrap();
++        let folder = |end: &str| Some(Apart::Folder(end.to_owned()));
++        // The choices, largest set-up first: one named by its quantisation, two by the file
++        // name they share, each of those with its folder.
++        assert_eq!(
++            r.files
++                .iter()
++                .map(|f| (f.file.as_str(), f.name.as_str(), f.apart.clone()))
++                .collect::<Vec<_>>(),
++            [
++                ("flux1-kontext-dev-Q8_0.gguf", "Q8_0", None),
++                ("base/kontext.gguf", "kontext.gguf", folder("base")),
++                ("turbo/kontext.gguf", "kontext.gguf", folder("turbo")),
++            ]
++        );
++        // The files under them: the two decoders say their folders, as far up as differs.
++        let apart = |path: &str| {
++            let view = r.file_views.iter().find(|v| v.path == path);
++            view.unwrap_or_else(|| panic!("{path} is not labelled"))
++                .apart
++                .clone()
++        };
++        assert_eq!(apart("turbo/vae/ae.safetensors"), folder("turbo/vae"));
++        assert_eq!(apart("base/vae/ae.safetensors"), folder("base/vae"));
++        assert_eq!(apart("old.ckpt"), None);
++        // A main file is a choice, not one of the files under them.
++        assert_eq!(apart("turbo/kontext.gguf"), None);
++        assert_eq!(apart("base/kontext.gguf"), None);
++        // The webview reads them as `name` and `apart`.
++        let sent = serde_json::to_value(&r).unwrap();
++        assert_eq!(sent["files"][1]["name"], "kontext.gguf");
++        assert_eq!(sent["files"][1]["apart"], json!({"folder": "base"}));
++        assert_eq!(sent["files"][0]["apart"], Value::Null);
++        let decoder = sent["fileViews"]
++            .as_array()
++            .unwrap()
++            .iter()
++            .find(|v| v["path"] == "base/vae/ae.safetensors")
++            .unwrap();
++        assert_eq!(decoder["apart"], json!({"folder": "base/vae"}));
++    }
++
+     #[tokio::test]
+     async fn a_repo_shows_its_cards_first_paragraph() {
+         let scratch = Scratch::new();
+@@ -3271,16 +3373,19 @@ pub(crate) mod tests {
+         let r = local_repo(&repo_deps(&hub, gpu(12, 32), &scratch), KONTEXT)
+             .await
+             .unwrap();
++        // Plain words: the emphasis marks are gone, the square brackets of a name stay
++        // (`studio::card` has the rules).
+         assert_eq!(
+             r.summary.as_deref(),
+-            Some("Quantised **FLUX.1 Kontext [dev]** for stable-diffusion.cpp.[U+202E]")
+-        );
+-        assert_eq!(card_summary("---\na: b\n---\n# Only a heading\n"), None);
+-        assert_eq!(card_summary("Plain text."), Some("Plain text.".to_owned()));
+-        assert_eq!(
+-            card_summary(&"word ".repeat(200)).unwrap().chars().count(),
+-            400
++            Some("Quantised FLUX.1 Kontext [dev] for stable-diffusion.cpp.[U+202E]")
+         );
++        // A card with nothing to read (a row of badges) gives no summary.
++        let badges = "[![Playground](https://img.shields.io/badge/Playground-Try_it-2563eb)](https://example.com/playground)\n";
++        let badges_only = self::hub(vec![flux_kontext_repo(&["Q4_K_M"]).card(badges)]).await;
++        let r = local_repo(&repo_deps(&badges_only, gpu(12, 32), &scratch), KONTEXT)
++            .await
++            .unwrap();
++        assert_eq!(r.summary, None);
+     }
+ 
+     /// A file on this computer is planned from its header, its parts from the companion
+diff --git a/src-tauri/src/studio/manager_tests.rs b/src-tauri/src/studio/manager_tests.rs
+index 13d3365..cc8e66c 100644
+--- a/src-tauri/src/studio/manager_tests.rs
++++ b/src-tauri/src/studio/manager_tests.rs
+@@ -4132,6 +4132,15 @@ impl FakeLocal {
+         self.starts.lock().unwrap().len()
+     }
+ 
++    /// Waits until the engine was given its `n`th job (at most 10 s). A run is recorded and
++    /// told as `running` just before its engine job starts (a run whose start is not recorded
++    /// is never started), and its task works on another thread: a test that counts the
++    /// engine's jobs, or stops a `running` run and expects its engine job stopped, waits for
++    /// the job first.
++    async fn wait_started(&self, n: usize) {
++        eventually("the engine job starts", || self.starts() >= n).await;
++    }
++
+     /// Gives installed model `id` a default guidance of `cfg` (above 1, it then offers a
+     /// negative prompt).
+     fn set_guidance(&self, id: &str, cfg: f32) {
+@@ -4906,6 +4915,7 @@ async fn one_local_job_at_a_time_while_cloud_runs_go_on_beside_it() {
+     let first = h.manager.start(h.local_req("one"), false).await.unwrap();
+     let second = h.manager.start(h.local_req("two"), false).await.unwrap();
+     h.wait_status(&first.id, "running").await;
++    h.local.wait_started(1).await;
+     let waiting = h.run_dto(&second.id).await;
+     assert_eq!(waiting.status, "queued");
+     assert_eq!(waiting.queue_position, Some(1));
+@@ -5336,6 +5346,7 @@ async fn stop_on_a_local_run_kills_it_and_says_nothing_was_charged() {
+     h.local.hold();
+     let run = h.manager.start(h.local_req("x"), false).await.unwrap();
+     h.wait_status(&run.id, "running").await;
++    h.local.wait_started(1).await;
+     let r = h.manager.cancel(&run.id).await.unwrap();
+     assert_eq!(r.status, "cancelled");
+     assert_eq!(h.local.cancels(), 1);
+@@ -5785,6 +5796,7 @@ async fn an_update_stops_the_waiting_runs_first_and_frees_their_model() {
+     h.local.hold();
+     let running = h.manager.start(h.local_req("x"), false).await.unwrap();
+     h.wait_status(&running.id, "running").await;
++    h.local.wait_started(1).await;
+     let waiting = h.manager.start(h.local_req("y"), false).await.unwrap();
+     h.wait_status(&waiting.id, "queued").await;
+     assert!(h.manager.local_uses_model(KLEIN));
+@@ -6100,6 +6112,7 @@ async fn quit_and_stop_stops_every_local_run_and_starts_none() {
+     let first = h.manager.start(h.local_req("one"), false).await.unwrap();
+     let second = h.manager.start(h.local_req("two"), false).await.unwrap();
+     h.wait_status(&first.id, "running").await;
++    h.local.wait_started(1).await;
+     h.manager.stop_local().await;
+     for id in [&first.id, &second.id] {
+         let run = h.run_dto(id).await;
+@@ -6410,6 +6423,7 @@ async fn shutdown_during_a_local_run_stops_the_engine_and_records_nothing() {
+     h.local.hold();
+     let run = h.manager.start(h.local_req("x"), false).await.unwrap();
+     h.wait_status(&run.id, "running").await;
++    h.local.wait_started(1).await;
+     let events = h.events_for(&run.id).len();
+     h.manager.shutdown().await;
+     assert_eq!(h.local.cancels(), 1, "the engine was stopped");
+diff --git a/src-tauri/src/studio/mod.rs b/src-tauri/src/studio/mod.rs
+index 3ee1737..bbb0d0c 100644
+--- a/src-tauri/src/studio/mod.rs
++++ b/src-tauri/src/studio/mod.rs
+@@ -30,6 +30,10 @@
+ //!   models and the recommended list, each with its fit, licences and parts), Hugging Face
+ //!   search and a repository's files, a fit at a size, download, delete and the note about
+ //!   local models.
++//! - [`card`]: a model card's summary, as a repository's page shows it: its first paragraph
++//!   in plain words, never its markup.
++//! - [`apart`]: the name a repository's page lists each file under, and what tells two files
++//!   of one name apart.
+ //! - [`import`]: adding a model file from this computer, copied into the models folder or used
+ //!   where it is, and set up as a download is.
+ //! - [`setup_plan`]: a searched file's, a file on this computer's or an installed model's
+@@ -53,6 +57,8 @@
+ //!   local job works.
+ 
+ pub mod actions;
++pub mod apart;
++mod card;
+ pub mod catalog;
+ pub mod commands;
+ pub mod deps;
+diff --git a/src-tauri/src/studio/prompt_check.rs b/src-tauri/src/studio/prompt_check.rs
+index 7b59714..d137bff 100644
+--- a/src-tauri/src/studio/prompt_check.rs
++++ b/src-tauri/src/studio/prompt_check.rs
+@@ -551,9 +551,25 @@ mod tests {
+     /// build on a slow machine). Square brackets cost about what round ones do: on a
+     /// processor with a slow path for subnormal floats, a plain `*=` made them about ten
+     /// times slower (`times` in `runtime::sd::prompt_view`).
++    ///
++    /// A clock also counts the time the machine gives to other work (the other tests of the
++    /// run, other builds), which is not the check's cost: a read that took over a second is
++    /// made again, up to three times, and the fastest counts.
+     #[test]
+     fn the_worst_bracket_nesting_at_the_longest_local_prompt_is_read_in_time() {
+         use std::time::{Duration, Instant};
++        let fastest_read = |prompt: &String| {
++            let mut fastest = Duration::MAX;
++            for _ in 0..3 {
++                let started = Instant::now();
++                assert!(!refuses(prompt));
++                fastest = fastest.min(started.elapsed());
++                if fastest < Duration::from_secs(1) {
++                    break;
++                }
++            }
++            fastest
++        };
+         let half = LOCAL_PROMPT_MAX_CHARS / 2;
+         let quarter = LOCAL_PROMPT_MAX_CHARS / 4;
+         let worst = [
+@@ -572,9 +588,7 @@ mod tests {
+             .iter()
+             .map(|prompt| {
+                 assert_eq!(prompt.chars().count(), LOCAL_PROMPT_MAX_CHARS);
+-                let started = Instant::now();
+-                assert!(!refuses(prompt));
+-                started.elapsed()
++                fastest_read(prompt)
+             })
+             .collect();
+         for (prompt, took) in worst.iter().zip(&took) {
+diff --git a/src/components/studio/GetModels.test.tsx b/src/components/studio/GetModels.test.tsx
+index af97259..72ac9fe 100644
+--- a/src/components/studio/GetModels.test.tsx
++++ b/src/components/studio/GetModels.test.tsx
+@@ -108,7 +108,7 @@ function supported(patch: Partial<LocalRepo> = {}): LocalRepo {
+     author: "someone",
+     summary: null,
+     verdict: { works: { version: "z-image", kind: "picture", recipe: null } },
+-    files: [{ file: "z-image-turbo-Q5_K_M.gguf", quant: "Q5_K_M", label: works, plan: plan(), best: true }],
++    files: [{ file: "z-image-turbo-Q5_K_M.gguf", name: "Q5_K_M", quant: "Q5_K_M", label: works, plan: plan(), best: true, apart: null }],
+     loras: [],
+     fileViews: [],
+     licence: apache,
+@@ -283,7 +283,7 @@ describe("the pieces", () => {
+ 
+   it("a gated repository whose files could not be read needs a token, or its terms", () => {
+     const unread = (reason: "needsToken" | "needsTerms" | "budget"): LocalRepo =>
+-      supported({ files: [], fileViews: [{ path: "m.gguf", sizeBytes: 1, quant: null, label: { notRead: { reason } } }] });
++      supported({ files: [], fileViews: [{ path: "m.gguf", sizeBytes: 1, quant: null, label: { notRead: { reason } }, apart: null }] });
+     expect(gateProblem(unread("needsToken"))).toBe("hf_needs_token");
+     expect(gateProblem(unread("needsTerms"))).toBe("hf_needs_terms");
+     expect(gateProblem(unread("budget"))).toBeNull();
+@@ -808,7 +808,9 @@ describe("Get models", () => {
+         repo: "black-forest-labs/FLUX.1-Kontext-dev",
+         files: [],
+         gate: { mode: "auto", collects: [] },
+-        fileViews: [{ path: "flux1-kontext-dev.safetensors", sizeBytes: 23_800_000_000, quant: null, label: { notRead: { reason } } }],
++        fileViews: [
++          { path: "flux1-kontext-dev.safetensors", sizeBytes: 23_800_000_000, quant: null, label: { notRead: { reason } }, apart: null },
++        ],
+         verdict: { works: { version: "flux", kind: "pictureEdit", recipe: null } },
+       });
+     await showLocal();
+diff --git a/src/components/studio/ModelDetail.test.tsx b/src/components/studio/ModelDetail.test.tsx
+index d77a28d..2d41918 100644
+--- a/src/components/studio/ModelDetail.test.tsx
++++ b/src/components/studio/ModelDetail.test.tsx
+@@ -14,6 +14,7 @@ import type { DownloadGroup } from "../../lib/types";
+ import { LOCAL } from "./fixtures/models";
+ import qwen21RepoJson from "./fixtures/real/chatrlabs__Qwen-Image-2.1-Uncensored-Omni-Quantized/repo.json";
+ import type {
++  Apart,
+   FileLabel,
+   Licence,
+   LocalEntry,
+@@ -141,8 +142,11 @@ const works: FileLabel = {
+   works: { version: "z-image", recipe: "z-image-turbo", kind: "picture", part: null, parameters: 6_150_000_000, folder: false },
+ };
+ 
+-function choice(file: string, quant: string, size: number, fit: LocalFit, best: boolean): LocalFileChoice {
+-  return { file, quant, label: works, plan: zPlan(file, size, fit), best };
++/** A main file's choice, named as the backend names it: by its quantisation, or with none by
++ *  its file's name. */
++function choice(file: string, quant: string, size: number, fit: LocalFit, best: boolean, apart: Apart | null = null): LocalFileChoice {
++  const name = quant !== "" ? quant : (file.split("/").pop() ?? file);
++  return { file, name, quant, label: works, plan: zPlan(file, size, fit), best, apart };
+ }
+ 
+ /** Its three files, largest set-up first: Q5_K_M is the largest that fits, Q8_0 may not fit. */
+@@ -150,8 +154,14 @@ const Q8 = choice("z-image-turbo-Q8_0.gguf", "Q8_0", 6_700_000_000, tooBig, fals
+ const Q5 = choice("z-image-turbo-Q5_K_M.gguf", "Q5_K_M", 4_300_000_000, fits, true);
+ const Q4 = choice("z-image-turbo-Q4_K.gguf", "Q4_K", 3_600_000_000, fits, false);
+ 
+-function view(path: string, sizeBytes: number, label: FileLabel, quant: string | null = null): RepoFileView {
+-  return { path, sizeBytes, quant, label };
++function view(
++  path: string,
++  sizeBytes: number,
++  label: FileLabel,
++  quant: string | null = null,
++  apart: Apart | null = null,
++): RepoFileView {
++  return { path, sizeBytes, quant, label, apart };
+ }
+ 
+ function supported(patch: Partial<LocalRepo> = {}): LocalRepo {
+@@ -362,7 +372,7 @@ describe("a result's detail panel", () => {
+     const file = "flux1-Q4_K_S.gguf";
+     const own = zPlan(file, 6_800_000_000, fits, { recipe: schnell, recipes: [schnell, dev] });
+     vi.mocked(api.studioSetupPlan).mockResolvedValue({ ...own, recipe: dev, untested: true });
+-    const panel = await openRepo(supported({ files: [{ ...Q4, file, quant: "Q4_K_S", plan: own, best: true }] }));
++    const panel = await openRepo(supported({ files: [{ ...Q4, file, name: "Q4_K_S", quant: "Q4_K_S", plan: own, best: true }] }));
+     const type = within(panel).getByRole("combobox", { name: "Model type" });
+     expect(type.textContent).toContain("FLUX.1 schnell");
+     fireEvent.pointerDown(type, { button: 0, ctrlKey: false, pointerType: "mouse" });
+@@ -693,6 +703,28 @@ describe("a result's detail panel", () => {
+     expect(api.studioLocalDownload).toHaveBeenCalledWith(mystery, choice);
+   });
+ 
++  it("Set it up yourself says which of two files with the same name it sets up", async () => {
++    const unknown: FileLabel = { cannotRun: { reason: "unknownWeights", version: null } };
++    const repo = supported({
++      repo: "someone/two-unplaced",
++      verdict: unknown,
++      files: [],
++      fileViews: [
++        view("v1/model.safetensors", 6_000_000_000, unknown, null, { folder: "v1" }),
++        view("v2/model.safetensors", 6_000_000_000, unknown, null, { folder: "v2" }),
++        view("other.safetensors", 6_000_000_000, unknown),
++      ],
++      byHandRecipes: [{ id: "sdxl-checkpoint", name: "SDXL", kind: "picture" }],
++    });
++    const panel = await openRepo(repo);
++    const files = within(panel).getByRole("region", { name: "Other files in this repository" });
++    const yourself = within(files).getAllByRole("button", { name: "Set it up yourself" });
++    await click(yourself[1]!);
++    within(panel).getByText("Set up model.safetensors (Folder: v2) as:");
++    await click(yourself[2]!);
++    within(panel).getByText("Set up other.safetensors as:");
++  });
++
+   it("a pickle file of a repository that works is never a main file", async () => {
+     const pickle: FileLabel = { cannotRun: { reason: "pickle", version: null } };
+     const repo = supported({ fileViews: [...supported().fileViews, view("z-image-turbo.ckpt", 12_300_000_000, pickle)] });
+@@ -722,7 +754,7 @@ describe("a result's detail panel", () => {
+       toFetchBytes: 6_940_000_000,
+     };
+     const panel = await openRepo(
+-      supported({ repo: sdxl, verdict: { works: { version: "sdxl", kind: "picture", recipe: null } }, files: [{ file, quant: "fp16", label, plan, best: true }], licence: openrail, licences: [openrail], fileViews: [] }),
++      supported({ repo: sdxl, verdict: { works: { version: "sdxl", kind: "picture", recipe: null } }, files: [{ file, name: "fp16", quant: "fp16", label, plan, best: true, apart: null }], licence: openrail, licences: [openrail], fileViews: [] }),
+     );
+     const licences = within(panel).getByRole("region", { name: "Licences" });
+     const row = within(licences).getByText("Commercial use allowed, with use rules").closest<HTMLElement>("[data-licence]")!;
+@@ -849,13 +881,90 @@ describe("a result's detail panel", () => {
+ 
+   it("a searched file's name shows with invisible characters as codes, and goes to the download as it came", async () => {
+     const file = "z-image‮turbo.gguf";
+-    const panel = await openRepo(supported({ files: [{ ...Q5, file, quant: "" }] }));
++    const panel = await openRepo(supported({ files: [{ ...Q5, file, name: file, quant: "" }] }));
+     expect(within(panel).getAllByText("z-image\\u{202E}turbo.gguf").length).toBeGreaterThan(0);
+     await click(downloadButton(panel));
+     expect(api.studioLocalDownload).toHaveBeenCalledWith(source(file), null);
+     expect(new XMLSerializer().serializeToString(document.body)).not.toContain("‮");
+   });
+ 
++  // Known item D15: several choices could share one file name.
++  it("main files with the same name each say what tells them apart; a name of its own says nothing more", async () => {
++    const small = choice("512/model.safetensors", "", 2_100_000_000, fits, false, { folder: "512" });
++    const large = choice("1024/model.safetensors", "", 2_300_000_000, fits, false, { folder: "1024" });
++    const top = choice("model.safetensors", "", 2_500_000_000, fits, false, { folder: "" });
++    const panel = await openRepo(supported({ files: [Q8, top, large, small], fileViews: [] }));
++    const main = within(panel).getByRole("radiogroup", { name: "Main file" });
++    const [q8, atTop, at1024, at512] = within(main).getAllByRole("radio");
++    // The name stays as it is; the folder is beside it.
++    for (const r of [atTop!, at1024!, at512!]) within(r).getByText("model.safetensors");
++    within(at512!).getByText("Folder: 512");
++    within(at1024!).getByText("Folder: 1024");
++    within(atTop!).getByText("Top folder");
++    // No two choices read the same.
++    const said = within(main)
++      .getAllByRole("radio")
++      .map((r) => r.textContent);
++    expect(new Set(said).size).toBe(said.length);
++    // A choice whose name no other has says nothing more.
++    expect(within(q8!).queryByText(/Folder|folder/)).toBeNull();
++    // Choosing one of them still sends its own file.
++    await click(at512!);
++    await click(downloadButton(panel));
++    expect(api.studioLocalDownload).toHaveBeenCalledWith(source("512/model.safetensors"), null);
++  });
++
++  it("a choice is named as the backend names it, and says the precision that tells it from another of its name", async () => {
++    const f16 = { ...choice("F16/model.safetensors", "F16", 4_000_000_000, fits, false, { format: "F16" }), name: "model.safetensors" };
++    const bf16 = { ...choice("BF16/model.safetensors", "BF16", 4_000_000_000, fits, false, { format: "BF16" }), name: "model.safetensors" };
++    const panel = await openRepo(supported({ files: [f16, bf16], fileViews: [] }));
++    const [first, second] = within(panel).getAllByRole("radio");
++    within(first!).getByText("model.safetensors");
++    within(first!).getByText("F16");
++    within(second!).getByText("model.safetensors");
++    within(second!).getByText("BF16");
++    expect(within(panel).queryByText(/Folder/)).toBeNull();
++  });
++
++  it("other files with the same name say their folders beside it; a name of its own says nothing more", async () => {
++    const bnb: FileLabel = { cannotRun: { reason: "bnb8", version: null } };
++    const repo = supported({
++      fileViews: [
++        view("qwen-FP8-torchao/diffusion_pytorch_model.safetensors", 7_100_000_000, { cannotRun: { reason: "torchao", version: null } }, null, {
++          folder: "qwen-FP8-torchao",
++        }),
++        view("qwen-INT8-bnb/diffusion_pytorch_model.safetensors", 7_100_000_000, bnb, null, { folder: "qwen-INT8-bnb" }),
++        view("vae/ae.safetensors", 335_000_000, { extra: { role: "vae" } }),
++        view("loras/style.safetensors", 150_000_000, { lora: { base: "z-image" } }, null, { folder: "loras" }),
++        view("old/style.safetensors", 150_000_000, { lora: { base: "z-image" } }, null, { folder: "old" }),
++      ],
++    });
++    const panel = await openRepo(repo);
++    const files = within(panel).getByRole("region", { name: "Other files in this repository" });
++    const rows = within(files).getAllByRole("listitem");
++    const words = rows.map((r) => r.querySelector("p")!.textContent);
++    expect(words).toEqual([
++      "style.safetensors · Folder: loras",
++      "style.safetensors · Folder: old",
++      "diffusion_pytorch_model.safetensors · Folder: qwen-FP8-torchao",
++      "diffusion_pytorch_model.safetensors · Folder: qwen-INT8-bnb",
++      "ae.safetensors",
++    ]);
++    // Each button is still described by its own row's name, folder and all.
++    const anyway = within(rows[3]!).getByRole("button", { name: "Download file anyway" });
++    expect(document.getElementById(anyway.getAttribute("aria-describedby")!)!.textContent).toBe(
++      "diffusion_pytorch_model.safetensors · Folder: qwen-INT8-bnb",
++    );
++  });
++
++  it("a folder's name from Hugging Face shows with invisible characters as codes", async () => {
++    const hidden = choice("a‮b/model.safetensors", "", 2_100_000_000, fits, false, { folder: "a‮b" });
++    const other = choice("c/model.safetensors", "", 2_300_000_000, fits, false, { folder: "c" });
++    const panel = await openRepo(supported({ files: [hidden, other], fileViews: [] }));
++    within(panel).getByText("Folder: a\\u{202E}b");
++    expect(panel.textContent).not.toContain("‮");
++  });
++
+   it("a download that could not start says why, and Download stays", async () => {
+     const panel = await openRepo();
+     vi.mocked(api.studioLocalDownload).mockRejectedValue({
+diff --git a/src/components/studio/ModelDetail.tsx b/src/components/studio/ModelDetail.tsx
+index 616448f..6536b48 100644
+--- a/src/components/studio/ModelDetail.tsx
++++ b/src/components/studio/ModelDetail.tsx
+@@ -43,6 +43,7 @@ import { fitDotClass, GateLine, gateProblem, useTokenSaved, VerdictBadge, Warnin
+ import { CARD_BUTTON } from "./styles";
+ import { PanelBoundary } from "../CrashNotice";
+ import type {
++  Apart,
+   Gate,
+   Licence,
+   LocalEntry,
+@@ -65,7 +66,8 @@ import type {
+ // 1. what it is (its verdict and who published it) and its summary;
+ // 2. *Main file*: one choice per quantisation or precision, each with its size and fit word,
+ //    *Best for this computer* marked and chosen first (with none, the smallest is). A file that
+-//    may not fit stays choosable: a warning, never a refusal (design 9.2);
++//    may not fit stays choosable: a warning, never a refusal (design 9.2). Two choices never
++//    read the same: one whose name another has says its precision or its folder too (0.3.0);
+ // 3. *Model type*, when the file's version can run with more than one recipe;
+ // 4. *Extra files Studio adds* (PlanParts): each part's role, size, licence and whether it is
+ //    already on this computer; a part with no file offers *Choose a file* (.safetensors, .sft or
+@@ -83,7 +85,7 @@ import type {
+ //    too;
+ // 7. OtherFiles: the LoRAs, each with *Download LoRA*, and the files Studio can't run (or only
+ //    adds to a model), each with what it is and a quiet *Download file anyway* (0.1.2's plain
+-//    download). A file Studio can't place (weights of no known kind, or one not read for the
++//    download); one whose name another of them has says its folder beside it (0.3.0). A file Studio can't place (weights of no known kind, or one not read for the
+ //    budget or a failed read) also offers *Set it up yourself* (design 7.5; never a pickle
+ //    file): ByHandSetup, a Model type, its plan as in 4–6, and Download with that choice, an
+ //    untested set-up.
+@@ -144,12 +146,14 @@ function firstChoice(repo: LocalRepo): LocalFileChoice | null {
+   return repo.files.reduce<LocalFileChoice | null>((small, f) => (small === null || sizeOf(repo, f) < sizeOf(repo, small) ? f : small), null);
+ }
+ 
+-/** Each main file's name on its choice: its quantisation, else (none, or two files with the
+- *  same one) the file's name. */
+-function choiceLabels(files: LocalFileChoice[]): Map<string, string> {
+-  const count = new Map<string, number>();
+-  for (const f of files) count.set(f.quant, (count.get(f.quant) ?? 0) + 1);
+-  return new Map(files.map((f) => [f.file, f.quant !== "" && count.get(f.quant) === 1 ? f.quant : visiblePath(nameOf(f.file))]));
++/** What a file listed under a name another file in its list has says beside that name (the
++ *  backend's `studio::apart` finds it): its quantisation or precision, or its folder
++ *  ("Folder: fp8"; "Top folder" for a file in none); `null` for a name no other has. A folder's
++ *  name is from Hugging Face: shown with invisible characters as codes. */
++export function apartWords(apart: Apart | null | undefined): string | null {
++  if (!apart) return null;
++  if ("format" in apart) return visiblePath(apart.format);
++  return apart.folder === "" ? MODEL_DETAIL.topFolder : MODEL_DETAIL.folder(visiblePath(apart.folder));
+ }
+ 
+ /** A repository's licences, with its set-up plan's when it has one: each licence once (by its
+@@ -364,7 +368,6 @@ function RepoReview(props: { repo: LocalRepo; local: LocalModels }) {
+   const main = plan ? mainSlot(plan.slots) : null;
+   const licences = repoLicences(repo, plan);
+   const licenceOf = new Map(licences.map((l) => [l.id, l]));
+-  const labels = choiceLabels(repo.files);
+   const lorasOnly = repo.files.length === 0 && repo.verdict !== "unknown" && "lora" in repo.verdict;
+ 
+   return (
+@@ -381,7 +384,8 @@ function RepoReview(props: { repo: LocalRepo; local: LocalModels }) {
+           <MainFileList
+             choices={repo.files.map((f) => ({
+               value: f.file,
+-              label: labels.get(f.file) ?? f.file,
++              label: visiblePath(f.name),
++              apart: apartWords(f.apart),
+               sizeBytes: sizeOf(repo, f),
+               fit: f === chosen ? plan.fit : f.plan.fit,
+               fitKnown: fitKnown(f === chosen ? plan : f.plan),
+@@ -497,6 +501,8 @@ function ByHandSetup(props: { repo: LocalRepo; file: string; local: LocalModels;
+   const installed = local.installed.some((m) => m.id === id);
+   const plan = made?.plan ?? null;
+   const name = visiblePath(nameOf(file));
++  // Which file, when another in the list has its name: "model.safetensors (Folder: fp8)".
++  const apart = apartWords(repo.fileViews.find((v) => v.path === file)?.apart);
+ 
+   /** Asks for the plan with `next`; only the last answer is kept. */
+   function replan(next: SetupChoice) {
+@@ -551,7 +557,10 @@ function ByHandSetup(props: { repo: LocalRepo; file: string; local: LocalModels;
+       <Why>{MODEL_DETAIL.missingWhy(missingRoles(plan))}</Why>
+     ) : null;
+   return (
+-    <Section title={SETUP.yourself} note={<p className="text-sm text-fg-muted">{MODEL_DETAIL.byHandFor(name)}</p>}>
++    <Section
++      title={SETUP.yourself}
++      note={<p className="text-sm text-fg-muted">{MODEL_DETAIL.byHandFor(apart ? `${name} (${apart})` : name)}</p>}
++    >
+       <div className="flex flex-wrap items-end gap-x-3 gap-y-1.5">
+         <div className="min-w-56">
+           <SelectField
+@@ -721,17 +730,21 @@ function Summary(props: { badge: ReactNode; by: string; summary: string | null;
+         )}
+         {props.link && <span className="ml-auto">{props.link}</span>}
+       </div>
+-      {props.summary && <p className="text-sm leading-relaxed text-fg">{props.summary}</p>}
++      {/* A word longer than the panel is wide (an address in a model card) wraps too. */}
++      {props.summary && <p className="text-sm leading-relaxed break-words text-fg">{props.summary}</p>}
+       {props.note && <p className="text-xs text-fg-muted">{props.note}</p>}
+     </div>
+   );
+ }
+ 
+-/** One main file to choose: its name on the choice, its own size, its fit here, and whether it
+- *  is the best for this computer. */
++/** One main file to choose: its name on the choice (the backend's: its quantisation, or its
++ *  file's name), what tells it from another choice of that name, its own size, its fit here,
++ *  and whether it is the best for this computer. */
+ interface MainChoice {
+   value: string;
+   label: string;
++  /** Said under its name while another choice has the same name (default: nothing). */
++  apart?: string | null;
+   sizeBytes: number;
+   fit: LocalFit;
+   /** `false` while the file's set-up lacks a part: its fit is not said (default: said). */
+@@ -814,19 +827,26 @@ function RadioMark() {
+   );
+ }
+ 
+-/** A main file choice's words: its name and size, its fit word (with its colour), and the best
+- *  for this computer's mark. */
++/** A main file choice's words: its name and size, what tells it from another choice of that
++ *  name (on a line of its own: a tile is narrow, and a folder's name wraps rather than be cut
++ *  off), its fit word (with its colour), and the best for this computer's mark. */
+ function ChoiceBody(props: { choice: MainChoice; mark: ReactNode }) {
+   const { choice: c } = props;
+   return (
+     <>
+       <span className="flex min-w-0 items-center gap-2">
+         {props.mark}
+-        <span className="min-w-0 flex-1 truncate text-sm font-semibold">
++        {/* A long file name is cut short here: its whole path is its tooltip. */}
++        <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={visiblePath(c.value)}>
+           <bdi dir="ltr">{c.label}</bdi>
+         </span>
+         <span className="shrink-0 text-sm text-fg-muted tabular-nums">{formatBytes(c.sizeBytes)}</span>
+       </span>
++      {c.apart && (
++        <span className="pl-6 text-sm break-words text-fg-muted">
++          <bdi dir="ltr">{c.apart}</bdi>
++        </span>
++      )}
+       {c.fitKnown !== false && (
+         <span className="flex items-start gap-1.5 pl-6 text-sm text-fg-muted">
+           <span className={`mt-1.5 inline-block size-2 shrink-0 rounded-full ${fitDotClass(c.fit)}`} aria-hidden />
+@@ -1019,13 +1039,23 @@ function FilesLink(props: { repo: LocalRepo }) {
+ 
+ /** A file row's name and what it is: "Can't run in Studio: …", "Extra file · Decoder (VAE)",
+  *  "LoRA for SDXL" (a LoRA whose model type is not known says so, and is never said not to fit,
+- *  ruling R6-lora-none), with its size. */
++ *  ruling R6-lora-none), with its size. A name another row has too says its folder beside it
++ *  ("model.safetensors · Folder: fp8"). */
+ function FileWords(props: { file: RepoFileView; nameId: string }) {
+   const { file: f } = props;
++  const apart = apartWords(f.apart);
+   return (
+     <div className="min-w-0 flex-1">
+-      <p id={props.nameId} className="truncate text-sm font-medium" title={visiblePath(f.path)}>
++      {/* Another file in the list has this name: what tells them apart is beside it, and the line
++          wraps rather than cut that off (a folder's name differs at its end). */}
++      <p id={props.nameId} className={`text-sm font-medium ${apart ? "break-words" : "truncate"}`} title={visiblePath(f.path)}>
+         <bdi dir="ltr">{visiblePath(nameOf(f.path))}</bdi>
++        {apart && (
++          <span className="font-normal text-fg-muted">
++            {" · "}
++            <bdi dir="ltr">{apart}</bdi>
++          </span>
++        )}
+       </p>
+       <p className="text-xs text-fg-muted">
+         {fileLabelWords(f.label, f.path)} · {formatBytes(f.sizeBytes)}
+diff --git a/src/components/studio/fixtures/real/AtomicChat__Qwen-Image-2.1-Turbo-Uncensored-GGUF/repo.json b/src/components/studio/fixtures/real/AtomicChat__Qwen-Image-2.1-Turbo-Uncensored-GGUF/repo.json
+index 3bf982f..42e1880 100644
+--- a/src/components/studio/fixtures/real/AtomicChat__Qwen-Image-2.1-Turbo-Uncensored-GGUF/repo.json
++++ b/src/components/studio/fixtures/real/AtomicChat__Qwen-Image-2.1-Turbo-Uncensored-GGUF/repo.json
+@@ -15,7 +15,8 @@
+         "extra": {
+           "role": "llm"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "Qwen-Image-2.1-Turbo-Uncensored-AD-Q3_K.gguf",
+@@ -25,7 +26,8 @@
+         "extra": {
+           "role": "llm"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf",
+@@ -35,7 +37,8 @@
+         "extra": {
+           "role": "llm"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "Qwen-Image-2.1-Turbo-Uncensored-AD-Q5_K.gguf",
+@@ -45,7 +48,8 @@
+         "extra": {
+           "role": "llm"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "Qwen-Image-2.1-Turbo-Uncensored-AD-Q6_K.gguf",
+@@ -55,7 +59,8 @@
+         "extra": {
+           "role": "llm"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "Qwen-Image-2.1-Turbo-Uncensored-BF16.gguf",
+@@ -65,7 +70,8 @@
+         "extra": {
+           "role": "llm"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "Qwen-Image-2.1-Turbo-Uncensored-Q8_0.gguf",
+@@ -75,7 +81,8 @@
+         "extra": {
+           "role": "llm"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "mmproj-Qwen-Image-2.1-Turbo-Uncensored-BF16.gguf",
+@@ -85,7 +92,8 @@
+         "extra": {
+           "role": "llm-vision"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "mmproj-Qwen-Image-2.1-Turbo-Uncensored-F16.gguf",
+@@ -95,7 +103,8 @@
+         "extra": {
+           "role": "llm-vision"
+         }
+-      }
++      },
++      "apart": null
+     }
+   ],
+   "licence": {
+diff --git a/src/components/studio/fixtures/real/ChrisColeTech__qwen-image-edit-uncensored-GGUF/repo.json b/src/components/studio/fixtures/real/ChrisColeTech__qwen-image-edit-uncensored-GGUF/repo.json
+index 8eba013..677e88c 100644
+--- a/src/components/studio/fixtures/real/ChrisColeTech__qwen-image-edit-uncensored-GGUF/repo.json
++++ b/src/components/studio/fixtures/real/ChrisColeTech__qwen-image-edit-uncensored-GGUF/repo.json
+@@ -2,7 +2,7 @@
+   "repo": "ChrisColeTech/qwen-image-edit-uncensored-GGUF",
+   "commit": "e457782c5687631f44e457134d7bbbb7daf6f072",
+   "author": "ChrisColeTech",
+-  "summary": "A pre-merged, quantized build of **Qwen-Image-Edit-2511** with two fine-tunes baked into the weights:",
++  "summary": "A pre-merged, quantized build of Qwen-Image-Edit-2511 with two fine-tunes baked into the weights:",
+   "verdict": {
+     "works": {
+       "version": "qwen-image",
+@@ -139,7 +139,9 @@
+         "needsEngine": false,
+         "untested": false
+       },
+-      "best": false
++      "best": false,
++      "name": "Q8_0",
++      "apart": null
+     },
+     {
+       "file": "split/diffusion_models/qwen-image-edit-2511-uncensored-Q6_K.gguf",
+@@ -269,7 +271,9 @@
+         "needsEngine": false,
+         "untested": false
+       },
+-      "best": false
++      "best": false,
++      "name": "Q6_K",
++      "apart": null
+     },
+     {
+       "file": "split/diffusion_models/qwen-image-edit-2511-uncensored-Q4_K_M.gguf",
+@@ -399,7 +403,9 @@
+         "needsEngine": false,
+         "untested": false
+       },
+-      "best": true
++      "best": true,
++      "name": "Q4_K_M",
++      "apart": null
+     }
+   ],
+   "loras": [],
+@@ -417,7 +423,8 @@
+           "parameters": 20430401088,
+           "folder": false
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "split/diffusion_models/qwen-image-edit-2511-uncensored-Q6_K.gguf",
+@@ -432,7 +439,8 @@
+           "parameters": 20430401088,
+           "folder": false
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "split/diffusion_models/qwen-image-edit-2511-uncensored-Q8_0.gguf",
+@@ -447,7 +455,8 @@
+           "parameters": 20430401088,
+           "folder": false
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "split/text_encoders/Qwen2.5-VL-7B-Instruct-mmproj-f16.gguf",
+@@ -457,7 +466,8 @@
+         "extra": {
+           "role": "llm-vision"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "split/text_encoders/Qwen2.5-VL-7B-Instruct-q4_0.gguf",
+@@ -467,7 +477,8 @@
+         "extra": {
+           "role": "llm"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "split/vae/qwen_image_vae.safetensors",
+@@ -477,7 +488,8 @@
+         "extra": {
+           "role": "vae"
+         }
+-      }
++      },
++      "apart": null
+     }
+   ],
+   "licence": {
+diff --git a/src/components/studio/fixtures/real/Lightricks__LTX-Video/repo.json b/src/components/studio/fixtures/real/Lightricks__LTX-Video/repo.json
+index 505bd5c..7ec6ae6 100644
+--- a/src/components/studio/fixtures/real/Lightricks__LTX-Video/repo.json
++++ b/src/components/studio/fixtures/real/Lightricks__LTX-Video/repo.json
+@@ -2,7 +2,7 @@
+   "repo": "Lightricks/LTX-Video",
+   "commit": "8984fa25007f376c1a299016d0957a37a2f797bb",
+   "author": "Lightricks",
+-  "summary": "This model card focuses on the model associated with the LTX-Video model, codebase available [here](https://github.com/Lightricks/LTX-Video).",
++  "summary": "This model card focuses on the model associated with the LTX-Video model, codebase available here.",
+   "verdict": {
+     "lora": {
+       "base": "ltxav"
+@@ -18,7 +18,8 @@
+         "lora": {
+           "base": "ltxav"
+         }
+-      }
++      },
++      "apart": null
+     }
+   ],
+   "fileViews": [
+@@ -31,7 +32,8 @@
+           "reason": "ltxVideo09",
+           "version": "ltxav"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "ltx-video-2b-v0.9.5.safetensors",
+@@ -42,7 +44,8 @@
+           "reason": "ltxVideo09",
+           "version": "ltxav"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "ltx-video-2b-v0.9.safetensors",
+@@ -53,7 +56,8 @@
+           "reason": "ltxVideo09",
+           "version": "ltxav"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "ltxv-13b-0.9.7-dev-fp8.safetensors",
+@@ -64,7 +68,8 @@
+           "reason": "ltxVideo09",
+           "version": "ltxav"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "ltxv-13b-0.9.7-dev.safetensors",
+@@ -75,7 +80,8 @@
+           "reason": "ltxVideo09",
+           "version": "ltxav"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "ltxv-13b-0.9.7-distilled-fp8.safetensors",
+@@ -86,7 +92,8 @@
+           "reason": "ltxVideo09",
+           "version": "ltxav"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "ltxv-13b-0.9.7-distilled-lora128.safetensors",
+@@ -96,7 +103,8 @@
+         "lora": {
+           "base": "ltxav"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "ltxv-13b-0.9.7-distilled.safetensors",
+@@ -107,7 +115,8 @@
+           "reason": "ltxVideo09",
+           "version": "ltxav"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "ltxv-13b-0.9.8-dev-fp8.safetensors",
+@@ -118,7 +127,8 @@
+           "reason": "ltxVideo09",
+           "version": "ltxav"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "ltxv-13b-0.9.8-dev.safetensors",
+@@ -129,7 +139,8 @@
+           "reason": "ltxVideo09",
+           "version": "ltxav"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "ltxv-13b-0.9.8-distilled-fp8.safetensors",
+@@ -140,7 +151,8 @@
+           "reason": "ltxVideo09",
+           "version": "ltxav"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "ltxv-13b-0.9.8-distilled.safetensors",
+@@ -151,7 +163,8 @@
+           "reason": "ltxVideo09",
+           "version": "ltxav"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "ltxv-2b-0.9.6-dev-04-25.safetensors",
+@@ -162,7 +175,8 @@
+           "reason": "ltxVideo09",
+           "version": "ltxav"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "ltxv-2b-0.9.6-distilled-04-25.safetensors",
+@@ -173,7 +187,8 @@
+           "reason": "ltxVideo09",
+           "version": "ltxav"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "ltxv-2b-0.9.8-distilled-fp8.safetensors",
+@@ -184,7 +199,8 @@
+           "reason": "ltxVideo09",
+           "version": "ltxav"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "ltxv-2b-0.9.8-distilled.safetensors",
+@@ -195,7 +211,8 @@
+           "reason": "ltxVideo09",
+           "version": "ltxav"
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "ltxv-spatial-upscaler-0.9.7.safetensors",
+@@ -206,7 +223,8 @@
+           "reason": "unknownWeights",
+           "version": null
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "ltxv-spatial-upscaler-0.9.8.safetensors",
+@@ -217,7 +235,8 @@
+           "reason": "unknownWeights",
+           "version": null
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "ltxv-temporal-upscaler-0.9.7.safetensors",
+@@ -228,7 +247,8 @@
+           "reason": "unknownWeights",
+           "version": null
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "ltxv-temporal-upscaler-0.9.8.safetensors",
+@@ -239,7 +259,8 @@
+           "reason": "unknownWeights",
+           "version": null
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "text_encoder/model-00001-of-00004.safetensors",
+@@ -250,7 +271,8 @@
+           "reason": "folderModel",
+           "version": null
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "text_encoder/model-00002-of-00004.safetensors",
+@@ -261,7 +283,8 @@
+           "reason": "folderModel",
+           "version": null
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "text_encoder/model-00003-of-00004.safetensors",
+@@ -272,7 +295,8 @@
+           "reason": "folderModel",
+           "version": null
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "text_encoder/model-00004-of-00004.safetensors",
+@@ -283,7 +307,8 @@
+           "reason": "folderModel",
+           "version": null
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "text_encoder/model.safetensors.index.json",
+@@ -294,7 +319,8 @@
+           "reason": "folderModel",
+           "version": null
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+@@ -305,7 +331,8 @@
+           "reason": "folderModel",
+           "version": null
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+@@ -316,7 +343,8 @@
+           "reason": "folderModel",
+           "version": null
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "transformer/diffusion_pytorch_model.safetensors.index.json",
+@@ -327,7 +355,8 @@
+           "reason": "folderModel",
+           "version": null
+         }
+-      }
++      },
++      "apart": null
+     },
+     {
+       "path": "vae/diffusion_pytorch_model.safetensors",
+@@ -338,7 +367,8 @@
+           "reason": "folderModel",
+           "version": null
+         }
+-      }
++      },
++      "apart": null
+     }
+   ],
+   "licence": {
+diff --git a/src/components/studio/fixtures/real/README.md b/src/components/studio/fixtures/real/README.md
+index 539c4b7..ace34ae 100644
+--- a/src/components/studio/fixtures/real/README.md
++++ b/src/components/studio/fixtures/real/README.md
+@@ -10,6 +10,13 @@ left the whole window blank). Each folder is one repository, named `owner__name`
+ 
+ `search.json` is the answer to `studio_local_search` for "qwen image uncensored".
+ 
++0.3.0 changed what the backend answers for a repository, and these captures were brought up to
++it by hand, by its rules (`src-tauri/src/studio/apart.rs`, `card.rs`), not captured again: each
++file choice has its `name`, each choice and listed file what tells it from another of its name
++(`apart`), and each `summary` is the card's first paragraph in plain words. The summary of
++`chatrlabs__Qwen-Image-2.1-Uncensored-Omni-Quantized` is `null`: the capture held only the
++card's first lines, a row of badges, which the backend now passes over.
++
+ They hold public repository data only: no account, token, path or computer of anyone's. The
+ tests (`GetModelsBlank.test.tsx`) and the preview harness's `?real=1` flag
+ (`e2e/preview/README.md`) read them. Keep each file small (under 200 KB).
+diff --git a/src/components/studio/fixtures/real/chatrlabs__Qwen-Image-2.1-Uncensored-Omni-Quantized/repo.json b/src/components/studio/fixtures/real/chatrlabs__Qwen-Image-2.1-Uncensored-Omni-Quantized/repo.json
+index 6e6ff2e..056317f 100644
+--- a/src/components/studio/fixtures/real/chatrlabs__Qwen-Image-2.1-Uncensored-Omni-Quantized/repo.json
++++ b/src/components/studio/fixtures/real/chatrlabs__Qwen-Image-2.1-Uncensored-Omni-Quantized/repo.json
+@@ -16,7 +16,8 @@
+       },
+       "path": "qwen-image-2.1-step90000-BF16.gguf",
+       "quant": "BF16",
+-      "sizeBytes": 14230297376
++      "sizeBytes": 14230297376,
++      "apart": null
+     },
+     {
+       "label": {
+@@ -31,7 +32,8 @@
+       },
+       "path": "qwen-image-2.1-step90000-BF16/diffusion_pytorch_model.safetensors",
+       "quant": "BF16",
+-      "sizeBytes": 14230284680
++      "sizeBytes": 14230284680,
++      "apart": null
+     },
+     {
+       "label": {
+@@ -46,7 +48,8 @@
+       },
+       "path": "qwen-image-2.1-step90000-FP8-comfy.safetensors",
+       "quant": null,
+-      "sizeBytes": 7116789419
++      "sizeBytes": 7116789419,
++      "apart": null
+     },
+     {
+       "label": {
+@@ -57,7 +60,10 @@
+       },
+       "path": "qwen-image-2.1-step90000-FP8-torchao/diffusion_pytorch_model.safetensors",
+       "quant": null,
+-      "sizeBytes": 7121232808
++      "sizeBytes": 7121232808,
++      "apart": {
++        "folder": "qwen-image-2.1-step90000-FP8-torchao"
++      }
+     },
+     {
+       "label": {
+@@ -72,7 +78,8 @@
+       },
+       "path": "qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors",
+       "quant": null,
+-      "sizeBytes": 7256791144
++      "sizeBytes": 7256791144,
++      "apart": null
+     },
+     {
+       "label": {
+@@ -83,7 +90,10 @@
+       },
+       "path": "qwen-image-2.1-step90000-INT8-bnb/diffusion_pytorch_model.safetensors",
+       "quant": null,
+-      "sizeBytes": 7121153192
++      "sizeBytes": 7121153192,
++      "apart": {
++        "folder": "qwen-image-2.1-step90000-INT8-bnb"
++      }
+     },
+     {
+       "label": {
+@@ -94,7 +104,10 @@
+       },
+       "path": "qwen-image-2.1-step90000-NF4-bnb/diffusion_pytorch_model.safetensors",
+       "quant": null,
+-      "sizeBytes": 3670960573
++      "sizeBytes": 3670960573,
++      "apart": {
++        "folder": "qwen-image-2.1-step90000-NF4-bnb"
++      }
+     },
+     {
+       "label": {
+@@ -105,7 +118,8 @@
+       },
+       "path": "qwen-image-2.1-step90000-NVFP4-comfy.safetensors",
+       "quant": "NVFP4",
+-      "sizeBytes": 4197574792
++      "sizeBytes": 4197574792,
++      "apart": null
+     },
+     {
+       "label": {
+@@ -120,7 +134,8 @@
+       },
+       "path": "qwen-image-2.1-step90000-Q4_0.gguf",
+       "quant": "Q4_0",
+-      "sizeBytes": 4197522208
++      "sizeBytes": 4197522208,
++      "apart": null
+     },
+     {
+       "label": {
+@@ -135,7 +150,8 @@
+       },
+       "path": "qwen-image-2.1-step90000-Q4_K_M.gguf",
+       "quant": "Q4_K_M",
+-      "sizeBytes": 4474346272
++      "sizeBytes": 4474346272,
++      "apart": null
+     },
+     {
+       "label": {
+@@ -150,7 +166,8 @@
+       },
+       "path": "qwen-image-2.1-step90000-Q5_K_M.gguf",
+       "quant": "Q5_K_M",
+-      "sizeBytes": 5212543776
++      "sizeBytes": 5212543776,
++      "apart": null
+     },
+     {
+       "label": {
+@@ -165,7 +182,8 @@
+       },
+       "path": "qwen-image-2.1-step90000-Q6_K.gguf",
+       "quant": "Q6_K",
+-      "sizeBytes": 5996878624
++      "sizeBytes": 5996878624,
++      "apart": null
+     },
+     {
+       "label": {
+@@ -180,7 +198,8 @@
+       },
+       "path": "qwen-image-2.1-step90000-Q8_0.gguf",
+       "quant": "Q8_0",
+-      "sizeBytes": 7687183136
++      "sizeBytes": 7687183136,
++      "apart": null
+     }
+   ],
+   "files": [
+@@ -333,7 +352,9 @@
+         "totalBytes": 24774356344,
+         "untested": false
+       },
+-      "quant": "BF16"
++      "quant": "BF16",
++      "name": "qwen-image-2.1-step90000-BF16.gguf",
++      "apart": null
+     },
+     {
+       "best": false,
+@@ -484,7 +505,9 @@
+         "totalBytes": 24774343648,
+         "untested": false
+       },
+-      "quant": "BF16"
++      "quant": "BF16",
++      "name": "diffusion_pytorch_model.safetensors",
++      "apart": null
+     },
+     {
+       "best": true,
+@@ -635,7 +658,9 @@
+         "totalBytes": 18231242104,
+         "untested": false
+       },
+-      "quant": "Q8_0"
++      "quant": "Q8_0",
++      "name": "Q8_0",
++      "apart": null
+     },
+     {
+       "best": false,
+@@ -786,7 +811,9 @@
+         "totalBytes": 17800850112,
+         "untested": false
+       },
+-      "quant": ""
++      "quant": "",
++      "name": "qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors",
++      "apart": null
+     },
+     {
+       "best": false,
+@@ -937,7 +964,9 @@
+         "totalBytes": 17660848387,
+         "untested": false
+       },
+-      "quant": ""
++      "quant": "",
++      "name": "qwen-image-2.1-step90000-FP8-comfy.safetensors",
++      "apart": null
+     },
+     {
+       "best": false,
+@@ -1088,7 +1117,9 @@
+         "totalBytes": 16540937592,
+         "untested": false
+       },
+-      "quant": "Q6_K"
++      "quant": "Q6_K",
++      "name": "Q6_K",
++      "apart": null
+     },
+     {
+       "best": false,
+@@ -1239,7 +1270,9 @@
+         "totalBytes": 15756602744,
+         "untested": false
+       },
+-      "quant": "Q5_K_M"
++      "quant": "Q5_K_M",
++      "name": "Q5_K_M",
++      "apart": null
+     },
+     {
+       "best": false,
+@@ -1390,7 +1423,9 @@
+         "totalBytes": 15018405240,
+         "untested": false
+       },
+-      "quant": "Q4_K_M"
++      "quant": "Q4_K_M",
++      "name": "Q4_K_M",
++      "apart": null
+     },
+     {
+       "best": false,
+@@ -1541,7 +1576,9 @@
+         "totalBytes": 14741581176,
+         "untested": false
+       },
+-      "quant": "Q4_0"
++      "quant": "Q4_0",
++      "name": "Q4_0",
++      "apart": null
+     }
+   ],
+   "gate": {
+@@ -1603,7 +1640,7 @@
+   "loras": [],
+   "readFiles": 7,
+   "repo": "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized",
+-  "summary": "[![Try the Playground](https://img.shields.io/badge/Playground-Try_it_live-2563eb?style=for-the-badge)](https://thechatr.ai/playground) [![Base model](https://img.shields.io/badge/Hugging_Face-Base_model-ffcc4d?style=for-the-badge)](https://huggingface.co/Qwen/Qwen-Image-2.1) [![Chatr AI](https://img.shields.io/static/v1?label=CHATR%20AI&message=SUPPORT%20OUR%20RESEARCH&color=8B5CF6&labelColor=55…",
++  "summary": null,
+   "unreadFiles": 0,
+   "verdict": {
+     "works": {
+diff --git a/src/components/studio/types.ts b/src/components/studio/types.ts
+index f630fac..d9979e7 100644
+--- a/src/components/studio/types.ts
++++ b/src/components/studio/types.ts
+@@ -860,23 +860,37 @@ export interface LocalSearchPage {
+   items: LocalSearchHit[];
+ }
+ 
++/** What a file listed under a name another file in its list has says beside that name (the
++ *  backend's `studio::apart`): its quantisation or precision ("BF16") when each of them has its
++ *  own, else the end of its folder in the repository ("fp8", "v2/unet"; "" for a file at the
++ *  top). */
++export type Apart = { format: string } | { folder: string };
++
+ /** A file of a repository with what Studio found it is. */
+ export interface RepoFileView {
+   path: string;
+   sizeBytes: number;
+   quant: string | null;
+   label: FileLabel;
++  /** What tells it from another of the repository's other files with its name; `null` when
++   *  none has. */
++  apart: Apart | null;
+ }
+ 
+ /** A main file of a searched repository that works in Studio, with its set-up plan. */
+ export interface LocalFileChoice {
+   file: string;
++  /** The name its choice shows: its quantisation or precision when no other choice has the
++   *  same ("Q4_K_M"), else its file's name. */
++  name: string;
+   /** "Q4_K_M", or "fp16"/"fp32" for a diffusers folder; "" when its name says none. */
+   quant: string;
+   label: FileLabel;
+   plan: SetupPlan;
+   /** "Best for this computer". */
+   best: boolean;
++  /** What tells it from another choice with its name; `null` when none has. */
++  apart: Apart | null;
+ }
+ 
+ /** A searched repository at its latest commit, as Studio reads it. */
+diff --git a/src/lib/words.ts b/src/lib/words.ts
+index 665c201..2dcf082 100644
+--- a/src/lib/words.ts
++++ b/src/lib/words.ts
+@@ -2721,6 +2721,10 @@ export const MODEL_DETAIL = {
+   duty: (obligation: string) => `The licence asks you to ${SETTING_WORDS.midSentence(obligation)}`,
+   /** While a new plan is asked for, after a change of model type or a file chosen. */
+   planning: "Updating the files…",
++  /** Beside a file's name when another file in the list has the same name: the folder that
++   *  tells them apart ("Folder: fp8"), or that it is in none. */
++  folder: (folder: string) => `Folder: ${folder}`,
++  topFolder: "Top folder",
+ } as const;
+ 
+ /** Studio's downloads (Task U7, design 10.3): a model's or a LoRA's download on its card, in the
+diff --git a/src-tauri/src/studio/apart.rs b/src-tauri/src/studio/apart.rs
+new file mode 100644
+index 0000000..6b4fdaf
+--- /dev/null
++++ b/src-tauri/src/studio/apart.rs
+@@ -0,0 +1,276 @@
++//! What tells two files of a repository apart when its page lists them under one name
++//! (`local_cmd::repo_dto`). Known item D15: a page listed three files as
++//! `diffusion_pytorch_model.safetensors`, each in a folder of its own.
++//!
++//! A main file's choice is named by its quantisation or precision when no other choice has
++//! the same (`Q4_K_M`), else by its file's name ([`choice_names`]); a file in the list under
++//! the choices by its file's name. A file listed under a name another file in its list has
++//! says beside it what tells them apart ([`tell_apart`]), the smallest thing that does: its
++//! quantisation or precision when each of them has its own, else the end of its folder. Its
++//! size is beside its name on every row already. A name no other file in the list has says
++//! nothing more.
++
++use std::collections::{BTreeMap, BTreeSet};
++
++use serde::Serialize;
++
++/// What a file listed under a name another file in its list has says beside that name.
++#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
++#[serde(rename_all = "camelCase")]
++pub enum Apart {
++    /// Its quantisation or precision (`BF16`): each file of that name has its own.
++    Format(String),
++    /// The end of its folder in the repository, as short as tells the files of that name
++    /// apart (`fp8`, `v2/unet`); empty for a file at the top of the repository.
++    Folder(String),
++}
++
++/// One file as a list names it.
++#[derive(Debug, Clone, Copy)]
++pub(crate) struct Listed<'a> {
++    /// The name the list shows for it.
++    pub name: &'a str,
++    /// Its quantisation or precision, when its path says one.
++    pub format: Option<&'a str>,
++    /// Its path in the repository.
++    pub path: &'a str,
++}
++
++/// A file's name from its path in a repository.
++pub(crate) fn file_name(path: &str) -> &str {
++    path.rsplit('/').next().unwrap_or(path)
++}
++
++/// The name each main file's choice shows, in order, from its path and its quantisation or
++/// precision (empty for none): the quantisation or precision when no other choice has the
++/// same, else its file's name.
++pub(crate) fn choice_names(choices: &[(&str, &str)]) -> Vec<String> {
++    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
++    for (_, format) in choices {
++        *count.entry(*format).or_default() += 1;
++    }
++    choices
++        .iter()
++        .map(|(path, format)| {
++            if !format.is_empty() && count[format] == 1 {
++                (*format).to_owned()
++            } else {
++                file_name(path).to_owned()
++            }
++        })
++        .collect()
++}
++
++/// For each of `files`, in order: what it says beside its name, `None` when no other file of
++/// the list has that name. The files of one name all say the same kind of thing: their
++/// quantisation or precision when each has one and no two the same, else their folders.
++pub(crate) fn tell_apart(files: &[Listed<'_>]) -> Vec<Option<Apart>> {
++    let mut by_name: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
++    for (i, file) in files.iter().enumerate() {
++        by_name.entry(file.name).or_default().push(i);
++    }
++    let mut out = vec![None; files.len()];
++    for group in by_name.values().filter(|group| group.len() > 1) {
++        let formats: Vec<&str> = group
++            .iter()
++            .filter_map(|&i| files[i].format.filter(|format| !format.is_empty()))
++            .collect();
++        let each_its_own = formats.len() == group.len() && all_differ(formats.iter().copied());
++        if each_its_own {
++            for (&i, format) in group.iter().zip(formats) {
++                out[i] = Some(Apart::Format(format.to_owned()));
++            }
++            continue;
++        }
++        let paths: Vec<&str> = group.iter().map(|&i| files[i].path).collect();
++        for (&i, folder) in group.iter().zip(folder_ends(&paths)) {
++            out[i] = Some(Apart::Folder(folder));
++        }
++    }
++    out
++}
++
++fn all_differ<'a>(items: impl Iterator<Item = &'a str>) -> bool {
++    let mut seen = BTreeSet::new();
++    items.into_iter().all(|item| seen.insert(item))
++}
++
++/// The end of each path's folder: its last folder, or more of them until no two are the
++/// same, at most the whole folder. A file at the top of the repository has none (empty).
++fn folder_ends(paths: &[&str]) -> Vec<String> {
++    let folders: Vec<Vec<&str>> = paths
++        .iter()
++        .map(|path| {
++            let mut parts: Vec<&str> = path.split('/').collect();
++            parts.pop();
++            parts
++        })
++        .collect();
++    let deepest = folders.iter().map(Vec::len).max().unwrap_or(0);
++    let ends = |n: usize| -> Vec<String> {
++        folders
++            .iter()
++            .map(|folder| folder[folder.len().saturating_sub(n)..].join("/"))
++            .collect()
++    };
++    (1..=deepest)
++        .map(&ends)
++        .find(|ends| all_differ(ends.iter().map(String::as_str)))
++        .unwrap_or_else(|| ends(deepest))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn listed<'a>(name: &'a str, format: Option<&'a str>, path: &'a str) -> Listed<'a> {
++        Listed { name, format, path }
++    }
++
++    fn folder(end: &str) -> Option<Apart> {
++        Some(Apart::Folder(end.to_owned()))
++    }
++
++    #[test]
++    fn a_choice_is_named_by_its_quantisation_when_no_other_has_it() {
++        assert_eq!(
++            choice_names(&[
++                ("a/model-Q8_0.gguf", "Q8_0"),
++                ("model-Q4_K_M.gguf", "Q4_K_M"),
++                // Two of one precision, and two with none: their files' names.
++                ("model-BF16.gguf", "BF16"),
++                ("model-BF16/diffusion_pytorch_model.safetensors", "BF16"),
++                ("model-FP8-comfy.safetensors", ""),
++                ("512/model.safetensors", ""),
++            ]),
++            [
++                "Q8_0",
++                "Q4_K_M",
++                "model-BF16.gguf",
++                "diffusion_pytorch_model.safetensors",
++                "model-FP8-comfy.safetensors",
++                "model.safetensors",
++            ]
++        );
++        assert!(choice_names(&[]).is_empty());
++    }
++
++    #[test]
++    fn a_name_no_other_file_has_says_nothing_more() {
++        let files = [
++            listed("Q8_0", Some("Q8_0"), "model-Q8_0.gguf"),
++            listed("model.safetensors", None, "model.safetensors"),
++            listed("ae.safetensors", None, "vae/ae.safetensors"),
++        ];
++        assert_eq!(tell_apart(&files), [None, None, None]);
++        assert!(tell_apart(&[]).is_empty());
++    }
++
++    /// The owner's page: three files of one name, in three folders (two of them the same
++    /// size).
++    #[test]
++    fn files_of_one_name_say_their_folders() {
++        let name = "diffusion_pytorch_model.safetensors";
++        let files = [
++            listed(
++                name,
++                None,
++                "qwen-FP8-torchao/diffusion_pytorch_model.safetensors",
++            ),
++            listed(
++                "qwen-NVFP4-comfy.safetensors",
++                None,
++                "qwen-NVFP4-comfy.safetensors",
++            ),
++            listed(
++                name,
++                None,
++                "qwen-INT8-bnb/diffusion_pytorch_model.safetensors",
++            ),
++            listed(
++                name,
++                None,
++                "qwen-NF4-bnb/diffusion_pytorch_model.safetensors",
++            ),
++        ];
++        assert_eq!(
++            tell_apart(&files),
++            [
++                folder("qwen-FP8-torchao"),
++                None,
++                folder("qwen-INT8-bnb"),
++                folder("qwen-NF4-bnb")
++            ]
++        );
++    }
++
++    #[test]
++    fn a_folder_is_as_short_as_tells_them_apart() {
++        // The last folder is enough.
++        let files = [
++            listed("model.safetensors", None, "split/512/model.safetensors"),
++            listed("model.safetensors", None, "split/1024/model.safetensors"),
++        ];
++        assert_eq!(tell_apart(&files), [folder("512"), folder("1024")]);
++        // The same last folder: one more.
++        let files = [
++            listed("model.safetensors", None, "v1/unet/model.safetensors"),
++            listed("model.safetensors", None, "v2/unet/model.safetensors"),
++            listed("model.safetensors", None, "v2/other/model.safetensors"),
++        ];
++        assert_eq!(
++            tell_apart(&files),
++            [folder("v1/unet"), folder("v2/unet"), folder("v2/other")]
++        );
++        // One of them at the top of the repository: no folder to say.
++        let files = [
++            listed("model.safetensors", None, "model.safetensors"),
++            listed("model.safetensors", None, "fp8/model.safetensors"),
++        ];
++        assert_eq!(tell_apart(&files), [folder(""), folder("fp8")]);
++    }
++
++    #[test]
++    fn a_quantisation_of_its_own_is_said_before_a_folder() {
++        // Each has its own: the quantisation or precision.
++        let files = [
++            listed("model.safetensors", Some("F16"), "F16/model.safetensors"),
++            listed("model.safetensors", Some("BF16"), "BF16/model.safetensors"),
++        ];
++        assert_eq!(
++            tell_apart(&files),
++            [
++                Some(Apart::Format("F16".into())),
++                Some(Apart::Format("BF16".into()))
++            ]
++        );
++        // Two the same, or one with none: the folders, for each of them.
++        let files = [
++            listed("model.gguf", Some("Q4_K_M"), "a/model.gguf"),
++            listed("model.gguf", Some("Q4_K_M"), "b/model.gguf"),
++            listed("model.gguf", Some("Q8_0"), "c/model.gguf"),
++        ];
++        assert_eq!(tell_apart(&files), [folder("a"), folder("b"), folder("c")]);
++        let files = [
++            listed("model.safetensors", Some("F16"), "F16/model.safetensors"),
++            listed("model.safetensors", Some(""), "fp8/model.safetensors"),
++            listed("model.safetensors", None, "int8/model.safetensors"),
++        ];
++        assert_eq!(
++            tell_apart(&files),
++            [folder("F16"), folder("fp8"), folder("int8")]
++        );
++    }
++
++    #[test]
++    fn what_tells_apart_goes_to_the_webview_by_its_kind() {
++        assert_eq!(
++            serde_json::to_value(Apart::Format("BF16".into())).unwrap(),
++            serde_json::json!({"format": "BF16"})
++        );
++        assert_eq!(
++            serde_json::to_value(Apart::Folder("v2/unet".into())).unwrap(),
++            serde_json::json!({"folder": "v2/unet"})
++        );
++    }
++}

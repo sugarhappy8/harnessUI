@@ -1,0 +1,908 @@
+# Lane wt/w2 (worktree /home/user/hu-w2). Base commit: 1c290fc6134871a967fca13f16d5f83ed4908b6e. Lane head when saved: 1c290fc6134871a967fca13f16d5f83ed4908b6e. Saved 2026-11-30T02:59:54Z.
+# Holds committed and uncommitted work of the lane. Restore: git checkout -b wt/w2 1c290fc6134871a967fca13f16d5f83ed4908b6e && git apply --index --whitespace=nowarn <this file>
+diff --git a/e2e/preview/mock/data.ts b/e2e/preview/mock/data.ts
+index 750adca..10b693b 100644
+--- a/e2e/preview/mock/data.ts
++++ b/e2e/preview/mock/data.ts
+@@ -853,6 +853,13 @@ export const CHATS: ChatSummary[] = [
+ ];
+ 
+ const MODEL_PATH = "/home/me/models/Qwen3-8B-Q4_K_M.gguf";
++/** A second model on this computer, never the loaded one: a chat on it says "Not loaded · Load"
++ *  with the Model menu of the model that is loaded (chat 6). */
++const OTHER_MODEL_PATH = "/home/me/models/gemma-4-12b-it-Q4_K_M.gguf";
++/** A model with a long file name, for the header's model chip at its narrowest (chat 5). */
++const LONG_MODEL_PATH = "/home/me/models/Qwen3-Coder-Next-32B-Instruct-abliterated-uncensored-Q5_K_M.gguf";
++/** The model each chat is on; any other chat is on the loaded one. */
++const CHAT_MODEL: Record<number, string> = { 6: OTHER_MODEL_PATH, 5: LONG_MODEL_PATH };
+ 
+ export const RUNTIME: RuntimeStatus = {
+   state: "ready",
+@@ -884,18 +891,22 @@ export const RUNTIME: RuntimeStatus = {
+ 
+ export const MODEL_OPTIONS: ModelOption[] = [
+   { ref: `local:${MODEL_PATH}`, label: "Qwen3-8B-Q4_K_M.gguf", source: "local", contextLength: 40960, recent: true },
+-  { ref: "local:/home/me/models/gemma-4-12b-it-Q4_K_M.gguf", label: "gemma-4-12b-it-Q4_K_M.gguf", source: "local", contextLength: 131072, recent: true },
++  { ref: `local:${OTHER_MODEL_PATH}`, label: "gemma-4-12b-it-Q4_K_M.gguf", source: "local", contextLength: 131072, recent: true },
++  { ref: `local:${LONG_MODEL_PATH}`, label: "Qwen3-Coder-Next-32B-Instruct-abliterated-uncensored-Q5_K_M.gguf", source: "local", contextLength: 262144 },
+   { ref: "provider:2:anthropic/claude-sonnet-4.5", label: "anthropic/claude-sonnet-4.5", source: "provider", contextLength: 200000 },
+   { ref: "provider:2:openai/gpt-5.1", label: "openai/gpt-5.1", source: "provider", contextLength: 400000 },
+ ];
+ 
+-export function chatDetail(id: number): ChatDetail {
++/** A chat as `get_chat` answers it. `thinking`: what the header's Thinking button last set for
++ *  this chat (`set_chat_thinking`), so the button can be shown pressed. */
++export function chatDetail(id: number, thinking = false): ChatDetail {
+   const summary = CHATS.find((c) => c.id === id) ?? CHATS[0]!;
+   const t = summary.updatedAt;
++  const modelRef = `local:${CHAT_MODEL[summary.id] ?? MODEL_PATH}`;
+   const base = {
+     reasoning: null,
+     status: "complete" as const,
+-    modelRef: `local:${MODEL_PATH}`,
++    modelRef,
+     promptTokens: null,
+     completionTokens: null,
+     tokensPerSecond: null,
+@@ -909,12 +920,12 @@ export function chatDetail(id: number): ChatDetail {
+     chat: {
+       id: summary.id,
+       title: summary.title,
+-      modelRef: `local:${MODEL_PATH}`,
++      modelRef,
+       systemPrompt: null,
+       leafMessageId: 102,
+       createdAt: t - minutes(10),
+       updatedAt: t,
+-      thinking: false,
++      thinking,
+       workingFolder: null,
+     },
+     messages: [
+@@ -939,6 +950,8 @@ export function chatDetail(id: number): ChatDetail {
+           "3. The UI listens to one event stream, so it never polls.\n\n" +
+           "```rust\nlet (tx, rx) = mpsc::channel(32);\nfor _ in 0..workers { spawn(worker(rx.clone(), tx.clone())); }\n```\n\n" +
+           "That keeps cancellation simple: the scheduler drops a job, and its worker stops at the next chunk.",
++        // What the request used, so the header shows its meter of how much the model remembers.
++        promptTokens: 1250,
+         completionTokens: 182,
+         tokensPerSecond: 40.6,
+         createdAt: t - minutes(8),
+diff --git a/e2e/preview/mock/ipc.ts b/e2e/preview/mock/ipc.ts
+index d87b952..f08057d 100644
+--- a/e2e/preview/mock/ipc.ts
++++ b/e2e/preview/mock/ipc.ts
+@@ -63,6 +63,9 @@ const nothingFits = new URLSearchParams(location.search).get("fits") === "0";
+  *  installed or fits, so the Video tab says "No video models on this computer yet" (U9 fix
+  *  round 1). */
+ const picturesOnly = new URLSearchParams(location.search).get("pictures") === "1";
++/** `?approval=fullAccess` (or `allowAll`): every chat starts in that approval mode, so the chat
++ *  header shows "Whole computer" and "Full access" in words, its widest buttons. */
++const approval = new URLSearchParams(location.search).get("approval") ?? "ask";
+ const uninstalled = LOCAL_MODELS.recommended.map((e) => ({ ...e, installed: false }));
+ 
+ const state = {
+@@ -89,6 +92,10 @@ const state = {
+   runs: empty ? [] : RUNS.map((r) => ({ ...r })),
+   live: empty ? [] : [liveRun()],
+   downloads: [] as ReturnType<typeof zimageDownload>[],
++  /** Thinking as the chat header's button last set it, by chat. */
++  thinking: {} as Record<number, boolean>,
++  /** The approval mode the chat header's menu last set, by chat. */
++  approval: {} as Record<number, string>,
+ };
+ 
+ const unhandled = new Set<string>();
+@@ -273,8 +280,13 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
+       return { done: true, hardware: { target: "gpu", gpuName: "Radeon RX 7600", gpuFreeBytes: 7e9, ramTotalBytes: 34359738368, ramAvailableBytes: 2e10, usableBytes: 7e9, backend: "vulkan", intelMac: false }, pick: null, suggestions: [], catalogSequence: 1, refreshDisabledReason: null };
+     case "list_chats":
+       return a.query ? CHATS.filter((c) => c.title.toLowerCase().includes(String(a.query).toLowerCase())) : CHATS;
+-    case "get_chat":
+-      return chatDetail(Number(a.chatId ?? a.id));
++    case "get_chat": {
++      const id = Number(a.chatId ?? a.id);
++      return chatDetail(id, state.thinking[id] ?? false);
++    }
++    case "set_chat_thinking":
++      state.thinking[Number(a.chatId)] = Boolean(a.on);
++      return null;
+     case "runtime_status":
+       return RUNTIME;
+     case "list_model_options":
+@@ -328,8 +340,12 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
+     case "list_audit":
+       return [];
+     case "get_chat_approval_mode":
++      return state.approval[Number(a.chatId)] ?? approval;
++    case "set_chat_approval_mode":
++      state.approval[Number(a.chatId)] = String(a.mode);
++      return a.mode;
+     case "get_default_approval_mode":
+-      return "ask";
++      return approval;
+     case "update_status":
+       return { checking: false, checked: true, downloading: null, available: null, ready: null, error: null, configured: true, autoCheck: true, currentVersion: "0.1.2" };
+     case "stop_hotkey_status":
+@@ -346,6 +362,26 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
+       return { state: "proven" };
+     case "list_sources":
+       return [];
++    // The panel beside the chat, one answer per tab: no artifacts and no task yet, no pinned
++    // instructions, and what the next request would hold.
++    case "list_artifacts":
++      return [];
++    case "get_task":
++      return null;
++    case "list_pins":
++      return { pins: [], max: 20, maxChars: 1000 };
++    case "inspect_context":
++      return {
++        model: "Qwen3-8B-Q4_K_M.gguf",
++        totals: { tokens: 1432, exact: true, nCtx: 16384, budget: 14336, trigger: 12288, tools: null, pinned: { used: 0, allowed: 1638 } },
++        sections: [
++          { id: "system", title: "System prompt", detail: "The app's own instructions", tokens: 212, text: "You are a helpful assistant." },
++          { id: "messages", title: "Messages", detail: "2 messages", tokens: 1220, text: "user: The download queue in our app is one big loop…" },
++        ],
++        nextDrop: "Nothing is left out yet.",
++        refusal: null,
++        notes: [],
++      };
+     // Read by the chat screen; nothing on the screens taken depends on them.
+     case "share_status":
+     case "git_info":
+diff --git a/src/components/ChatView.test.tsx b/src/components/ChatView.test.tsx
+index 0120545..27364d3 100644
+--- a/src/components/ChatView.test.tsx
++++ b/src/components/ChatView.test.tsx
+@@ -241,6 +241,40 @@ describe("the header (header-layout)", () => {
+     expect(prompt.className).toBe("hidden @5xl:inline");
+   });
+ 
++  // [0.3.0 C4] The header's own buttons are Studio's top-bar buttons: a bordered box on the
++  // surface, 32 pixels high, with the one focus ring; pressed, a toggle takes the accent. The
++  // look only: every name, tooltip and pressed state is as it was.
++  it("draws Thinking, System prompt and Panel as Studio's top-bar buttons, pressed in the accent", () => {
++    useApp.setState({ runtime: READY, workbench: { open: true, tab: "artifacts" } });
++    const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
++    show(detail("local:/models/a.gguf", null, [message(1, "user", "hi"), answered]));
++    const thinking = screen.getByRole("button", { name: "Thinking on" });
++    const prompt = screen.getByRole("button", { name: "System prompt" });
++    const panel = screen.getByRole("button", { name: "Panel" });
++    const box = ["h-8", "rounded-lg", "border", "border-border", "bg-surface", "text-sm", "font-medium", "shadow-soft"];
++    const hover = ["hover:border-border-strong", "hover:bg-bg-muted"];
++    const pressed = ["aria-pressed:border-accent/40", "aria-pressed:bg-accent/10", "aria-pressed:text-accent", "aria-pressed:shadow-none"];
++    const ring = ["outline-none", "focus-visible:outline-hidden", "focus-visible:ring-2", "focus-visible:ring-accent/40"];
++    for (const b of [thinking, prompt, panel]) {
++      for (const c of [...box, ...hover, ...pressed, ...ring]) expect(b.className.split(" "), `${b.title}: ${c}`).toContain(c);
++      // Never a colour of its own for "on": the pressed state alone gives the accent.
++      expect(b.className).not.toMatch(/(^| )text-accent( |$)/);
++    }
++    expect(thinking.getAttribute("aria-pressed")).toBe("true");
++    expect(panel.getAttribute("aria-pressed")).toBe("true");
++    // System prompt opens a dialog: it is not a toggle.
++    expect(prompt.hasAttribute("aria-pressed")).toBe(false);
++    expect(thinking.title).toBe("Thinking is on: slower, often better answers");
++    expect(prompt.title).toBe("System prompt");
++    expect(panel.title).toBe("Artifacts, task, sources and context beside the chat");
++    // The buttons' group starts level with the model's name, not half-way down its two rows.
++    const controls = document.querySelector("[data-header-controls]") as HTMLElement;
++    expect(controls.className.split(" ")).toContain("self-start");
++    expect([...controls.querySelectorAll("button")].slice(-2)).toEqual([prompt, panel]);
++    act(() => useApp.setState({ workbench: { open: false, tab: "artifacts" } }));
++    expect(panel.getAttribute("aria-pressed")).toBe("false");
++  });
++
+   it("says whether Thinking is on in words at every width, never by its colour alone (header-layout r2)", () => {
+     const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
+     for (const on of [true, false]) {
+diff --git a/src/components/ChatView.tsx b/src/components/ChatView.tsx
+index 9bb0dbc..574dd92 100644
+--- a/src/components/ChatView.tsx
++++ b/src/components/ChatView.tsx
+@@ -20,6 +20,7 @@ import { FolderChip, visiblePath } from "./FolderChip";
+ import { ApprovalCard } from "./ApprovalCard";
+ import { Markdown } from "./Markdown";
+ import { EmptyChat, Welcome } from "./Welcome";
++import { FOCUS_RING } from "./ui/styles";
+ import { formatCount } from "../lib/format";
+ import { INPUT_DELAY_MS } from "../lib/useInputDelay";
+ import { usePageVisible, usePoll } from "../lib/usePoll";
+@@ -37,6 +38,26 @@ function LiveReply(props: { text: string }) {
+   );
+ }
+ 
++/** [0.3.0 C4] A button of the chat's header, as Studio's top bar draws its own (*Get models*,
++ *  studio/TopBar.tsx): a bordered box on the surface, 32 pixels high like the model chip beside
++ *  it, with the one focus ring. Pressed (`aria-pressed`), a toggle takes the accent on its
++ *  border, ground and words, which hover's grey ground does not look like.
++ *  No button is wider than the plain one it replaces, so the header's parts fit on their rows at
++ *  every width as they did (the e2e scenario header-layout measures them): the padding is
++ *  0.375rem, not Studio's 0.625rem (with the border, the 0.5rem the plain button had), and a
++ *  button that shows its icon alone is 1.75rem wide. */
++const HEADER_BUTTON_BOX =
++  "flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-surface text-sm font-medium whitespace-nowrap text-fg-muted shadow-soft " +
++  "hover:border-border-strong hover:bg-bg-muted hover:text-fg " +
++  "aria-pressed:border-accent/40 aria-pressed:bg-accent/10 aria-pressed:text-accent aria-pressed:shadow-none " +
++  FOCUS_RING;
++/** One with words beside its icon. */
++const HEADER_BUTTON = `${HEADER_BUTTON_BOX} px-1.5`;
++/** One with its icon alone. */
++const HEADER_ICON_BUTTON = `${HEADER_BUTTON_BOX} w-7 justify-center`;
++/** One that says its name from @5xl and shows its icon alone below. */
++const HEADER_NAMED_BUTTON = `${HEADER_BUTTON_BOX} justify-center @max-5xl:w-7 @5xl:px-1.5`;
++
+ /** [0.0.5 memory] The meter's title: how much of what the model can remember the last
+  *  request used, in tokens and in words. */
+ export function contextMeterTitle(used: number, nCtx: number | null): string {
+@@ -436,7 +457,7 @@ export function ChatView() {
+                         .catch((e) => showError(toErrorInfo(e)))
+                     }
+                     // Lower on the usage line's row (under @2xl) than on the name's row.
+-                    className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm whitespace-nowrap hover:bg-bg-muted @max-2xl:py-0 ${detail.chat.thinking ? "text-accent" : "text-fg-muted"}`}
++                    className={`${HEADER_BUTTON} @max-2xl:h-6`}
+                   >
+                     <Brain size={15} aria-hidden />
+                     {/* "On" or "Off" at every width; "Thinking on" from @5xl while the chat has no
+@@ -454,7 +475,9 @@ export function ChatView() {
+           </div>
+         </div>
+         {detail && (
+-          <div data-header-controls className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1 @md:gap-1.5">
++          // [0.3.0 C4] Level with the model's name (`self-start`): both are 32 pixels high, and
++          // the usage line under the name no longer pushes the buttons half a row down.
++          <div data-header-controls className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1 self-start @md:gap-1.5">
+             {/* [0.0.7 P6a review] A panel of its own for each chat: nothing it held for the
+                 previous chat (its tools, its folders, a lookup on its way) can be saved here. */}
+             <ToolsPanel
+@@ -469,7 +492,7 @@ export function ChatView() {
+             <button
+               type="button"
+               onClick={() => setPromptOpen(true)}
+-              className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm whitespace-nowrap text-fg-muted hover:bg-bg-muted hover:text-fg"
++              className={HEADER_NAMED_BUTTON}
+               title="System prompt"
+               aria-label="System prompt"
+             >
+@@ -482,7 +505,7 @@ export function ChatView() {
+               aria-pressed={workbench.open}
+               aria-label="Panel"
+               title="Artifacts, task, sources and context beside the chat"
+-              className={`flex shrink-0 items-center rounded-lg p-1.5 hover:bg-bg-muted ${workbench.open ? "text-accent" : "text-fg-muted hover:text-fg"}`}
++              className={HEADER_ICON_BUTTON}
+             >
+               <PanelRight size={16} aria-hidden />
+             </button>
+diff --git a/src/components/ModelPicker.test.tsx b/src/components/ModelPicker.test.tsx
+index 50efb36..950c502 100644
+--- a/src/components/ModelPicker.test.tsx
++++ b/src/components/ModelPicker.test.tsx
+@@ -1,5 +1,6 @@
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
++import type { RuntimeStatus } from "../lib/types";
+ 
+ globalThis.ResizeObserver ??= class {
+   observe() {}
+@@ -98,6 +99,90 @@ describe("ModelPicker: a gear on each local model", () => {
+   });
+ });
+ 
++// [0.3.0 C4] The trigger is Studio's model chip: a soft pill, 32 pixels high, with a dot that
++// says whether the chat's model is loaded. The dot is always there for a chosen model and one
++// size, so the chip does not change width as the model loads.
++describe("ModelPicker: the trigger looks like Studio's model chip (0.3.0)", () => {
++  const A = "/models/a.gguf";
++  function show(modelRef: string | null, runtime: Partial<RuntimeStatus> | null) {
++    useApp.setState({
++      runtime: runtime as RuntimeStatus | null,
++      pickModel: async () => undefined,
++      refreshModelOptions: async () => undefined,
++      modelOptions: [
++        { ref: `local:${A}`, label: "a.gguf", source: "local", contextLength: null },
++        { ref: "provider:1:x", label: "x", source: "provider", contextLength: null },
++      ],
++      detail:
++        modelRef === null
++          ? null
++          : {
++              chat: {
++                id: 1,
++                title: "t",
++                modelRef,
++                systemPrompt: null,
++                leafMessageId: null,
++                createdAt: 0,
++                updatedAt: 0,
++                thinking: false,
++                workingFolder: null,
++              },
++              messages: [],
++              summary: null,
++            },
++    });
++    render(<ModelPicker />);
++    const button = screen.getByRole("button", { name: "Model for this chat" });
++    return { button, dot: button.querySelector("[data-model-dot]") as HTMLElement | null };
++  }
++  afterEach(() => {
++    cleanup();
++    useApp.setState({ runtime: null, detail: null });
++  });
++
++  it("is a soft pill as high as the header's buttons, with the one focus ring", () => {
++    const { button } = show(`local:${A}`, { state: "ready", modelPath: A });
++    for (const c of ["h-8", "rounded-full", "bg-bg-muted/70", "hover:bg-bg-muted", "min-w-[9.75rem]", "focus-visible:ring-2"]) {
++      expect(button.className.split(" "), c).toContain(c);
++    }
++    // No box of its own any more: the pill is the chip.
++    expect(button.className).not.toMatch(/(^| )(border|rounded-lg|shadow-soft)( |$)/);
++    // The dot says nothing to a screen reader and adds nothing to the button's text.
++    expect(button.textContent).toBe("a.gguf");
++  });
++
++  it("has a green dot while the chat's model is loaded and ready, a grey one while it is not", () => {
++    const sized = (dot: HTMLElement | null) => {
++      expect(dot?.getAttribute("aria-hidden")).toBe("true");
++      for (const c of ["size-2", "shrink-0", "rounded-full"]) expect(dot?.className.split(" "), c).toContain(c);
++      return dot?.className.split(" ").filter((c) => c.startsWith("bg-"));
++    };
++    expect(sized(show(`local:${A}`, { state: "ready", modelPath: A }).dot)).toEqual(["bg-success"]);
++    cleanup();
++    // Loading is not loaded yet; another chat's model, a failed load and no model are not either.
++    for (const runtime of [
++      { state: "starting", modelPath: A },
++      { state: "failed", modelPath: A },
++      { state: "ready", modelPath: "/models/b.gguf" },
++      { state: "stopped", modelPath: null },
++      null,
++    ] as const) {
++      expect(sized(show(`local:${A}`, runtime).dot), JSON.stringify(runtime)).toEqual(["bg-fg-muted/40"]);
++      cleanup();
++    }
++  });
++
++  it("has the accent's dot for an endpoint's model, which nothing here loads, and none before a model is chosen", () => {
++    const remote = show("provider:1:x", { state: "ready", modelPath: A });
++    expect(remote.dot?.className.split(" ").filter((c) => c.startsWith("bg-"))).toEqual(["bg-accent"]);
++    cleanup();
++    const none = show(null, { state: "ready", modelPath: A });
++    expect(none.dot).toBeNull();
++    expect(none.button.textContent).toBe("Choose a model");
++  });
++});
++
+ describe("ModelPicker: a model this version can't open yet", () => {
+   const pickModel = vi.fn(async () => undefined);
+   beforeEach(() => {
+diff --git a/src/components/ModelPicker.tsx b/src/components/ModelPicker.tsx
+index 34f44cc..5061071 100644
+--- a/src/components/ModelPicker.tsx
++++ b/src/components/ModelPicker.tsx
+@@ -2,10 +2,12 @@ import { useEffect, useRef } from "react";
+ import { DropdownMenu } from "radix-ui";
+ import { Boxes, ChevronDown, FolderOpen, HardDrive, Globe, Settings2 } from "lucide-react";
+ import { refreshModelsAfterDownloads, useApp } from "../store/app";
++import { holdsModel } from "../store/modelChange";
+ import type { ModelOption } from "../lib/types";
+ import { CANT_OPEN } from "../lib/words";
+ import { visiblePath } from "./FolderChip";
+ import { openModelSettings } from "./ModelSettings";
++import { FOCUS_RING } from "./ui/styles";
+ 
+ function labelFor(ref: string | null, options: { ref: string; label: string }[]): string {
+   if (!ref) return "Choose a model";
+@@ -22,7 +24,7 @@ function entryWords(o: ModelOption): string {
+ }
+ 
+ export function ModelPicker() {
+-  const { detail, modelOptions, refreshModelOptions, pickModel, openModelFile } = useApp();
++  const { detail, modelOptions, refreshModelOptions, pickModel, openModelFile, runtime } = useApp();
+   const current = detail?.chat.modelRef ?? null;
+   const openFile = openModelFile;
+   const choose = pickModel;
+@@ -56,6 +58,18 @@ export function ModelPicker() {
+   const local = modelOptions.filter((o) => o.source === "local");
+   const remote = modelOptions.filter((o) => o.source === "provider");
+   const shownName = visiblePath(labelFor(current, modelOptions));
++  // [0.3.0 C4] The chip's dot, as on Studio's model chip: green while this chat's model is
++  // loaded and ready on this computer, grey while it is not (also while it loads: the line
++  // beside the chip says so), and the accent for an endpoint's model, which nothing here loads.
++  const localPath = current?.startsWith("local:") ? current.slice(6) : null;
++  const dot =
++    current === null
++      ? null
++      : localPath === null
++        ? "bg-accent"
++        : holdsModel(runtime, localPath) && runtime?.state === "ready"
++          ? "bg-success"
++          : "bg-fg-muted/40";
+ 
+   return (
+     <DropdownMenu.Root onOpenChange={(o) => o && void refreshModelOptions()}>
+@@ -64,20 +78,26 @@ export function ModelPicker() {
+           type="button"
+           className={
+             // [0.0.6 header-layout] Gives way to the ready line beside it only down to 12
+-            // characters of the name and the ellipsis (9.75rem with the padding, the gap and the
+-            // arrow: about 7rem for the name); the header moves its buttons to a second row before
+-            // that. The name ends in an ellipsis on its one line; it breaks anywhere, so the
+-            // header can count the name at that width and no more.
+-            "flex max-w-xs min-w-[9.75rem] items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm font-medium hover:bg-bg-muted " +
+-            (current ? "border-transparent" : "border-border bg-surface shadow-soft")
++            // characters of the name and the ellipsis (9.75rem with the padding, the dot, the gaps
++            // and the arrow: about 7rem for the name); the header moves its buttons to a second
++            // row before that. The name ends in an ellipsis on its one line; it breaks anywhere, so
++            // the header can count the name at that width and no more.
++            // [0.3.0 C4] Studio's model chip: a soft pill as high as the header's buttons. The dot
++            // took its room from the padding and the arrow (2.75rem around the name, as before),
++            // so the name keeps its 7rem.
++            "flex h-8 max-w-xs min-w-[9.75rem] items-center gap-1.5 rounded-full bg-bg-muted/70 pr-1 text-sm font-medium " +
++            "hover:bg-bg-muted aria-expanded:bg-bg-muted data-[state=open]:bg-bg-muted " +
++            (dot ? "pl-2 " : "pl-3 ") +
++            FOCUS_RING
+           }
+           aria-label="Model for this chat"
+           title={shownName}
+         >
++          {dot && <span data-model-dot aria-hidden className={`size-2 shrink-0 rounded-full ${dot}`} />}
+           <span data-model-name className="line-clamp-1 break-all">
+             {shownName}
+           </span>
+-          <ChevronDown size={14} className="shrink-0 text-fg-muted" aria-hidden />
++          <ChevronDown size={12} className="shrink-0 text-fg-muted" aria-hidden />
+         </button>
+       </DropdownMenu.Trigger>
+       <DropdownMenu.Portal>
+diff --git a/src/components/RuntimeIndicator.test.tsx b/src/components/RuntimeIndicator.test.tsx
+index 2b486be..351616a 100644
+--- a/src/components/RuntimeIndicator.test.tsx
++++ b/src/components/RuntimeIndicator.test.tsx
+@@ -904,11 +904,22 @@ describe("RuntimeIndicator: freeing the loaded model's memory from a chat on ano
+     expect(words.className).toContain("@max-xl:hidden");
+     // (No class that hides the button at some width; `overflow-hidden` clips, it does not hide.)
+     expect(menu.className.split(" ").filter((c) => c === "hidden" || c.endsWith(":hidden"))).toEqual([]);
+-    // Alone there, the mark gets a box a pointer can hit (jsdom has no layout: 16 by 16 pixels
+-    // in the browser, measured in the preview harness), and says it can be pressed.
+-    for (const c of ["@max-xl:size-4", "@max-xl:justify-center", "@max-xl:hover:bg-bg-muted"]) {
+-      expect(menu.className.split(" ")).toContain(c);
++    // [0.3.0 C4] A menu button at every width: the app's "more" mark (three dots, as Studio's
++    // menu) before the words, in a box a pointer can hit (jsdom has no layout: 24 pixels high
++    // and at least as wide in the browser, measured in the preview harness; 24 by 24 alone in
++    // the narrowest header), which says it can be pressed, and takes the one focus ring.
++    for (const c of ["h-6", "min-w-6", "hover:bg-bg-muted", "focus-visible:ring-2", "@max-xl:size-6", "@max-xl:justify-center"]) {
++      expect(menu.className.split(" "), c).toContain(c);
+     }
++    const mark = menu.firstElementChild as Element;
++    expect(mark.tagName.toLowerCase()).toBe("svg");
++    expect(mark.classList.contains("lucide-ellipsis")).toBe(true);
++    expect(mark.getAttribute("aria-hidden")).toBe("true");
++    expect([...mark.classList].filter((c) => c === "hidden" || c.endsWith(":hidden"))).toEqual([]);
++    expect(mark.nextElementSibling).toBe(words);
++    // The grey dot it replaces is gone: the model's own dot is on its name now.
++    expect(menu.querySelector(".rounded-full")).toBeNull();
++    expect(menu.getAttribute("aria-label")).toBe("Model menu");
+     expect(load.className).not.toContain("hidden");
+     expect((load.previousElementSibling as HTMLElement).className).toContain("@max-xl:hidden");
+   });
+diff --git a/src/components/RuntimeIndicator.tsx b/src/components/RuntimeIndicator.tsx
+index 57032b0..9995628 100644
+--- a/src/components/RuntimeIndicator.tsx
++++ b/src/components/RuntimeIndicator.tsx
+@@ -1,6 +1,6 @@
+ import { useEffect, useRef } from "react";
+ import { DropdownMenu } from "radix-ui";
+-import { RotateCcw, Settings2, PowerOff } from "lucide-react";
++import { Ellipsis, RotateCcw, Settings2, PowerOff } from "lucide-react";
+ import * as ipc from "../lib/ipc";
+ import type { LoadStage, ModelBusy, RuntimeStatus, ShareStatus } from "../lib/types";
+ import {
+@@ -29,6 +29,7 @@ import {
+ import { useStudio } from "../store/studio";
+ import { visiblePath } from "./FolderChip";
+ import { ModelSettingsHost, openModelSettings, QuestionHost } from "./ModelSettings";
++import { FOCUS_RING } from "./ui/styles";
+ 
+ /** What a note's one button does ([0.0.7 P2] "installed": Models → Installed, for the image file). */
+ export type NoteAction = "reload" | "apply" | "settings" | "installed";
+@@ -139,6 +140,14 @@ const MENU_ITEM =
+ /** The Model menu's button (the state's own words) and its list, wherever the menu is. */
+ const MENU_BUTTON =
+   "flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded hover:text-fg hover:underline focus-visible:underline";
++/** [0.3.0 C4] The Model menu's button in a chat whose own model is not loaded: a menu button at
++ *  every width. The app's "more" mark (three dots, as Studio's menu) before the state's words, in
++ *  a box 24 pixels high and at least as wide for the pointer, with a ground under the pointer
++ *  and the one focus ring. In the narrowest header the words go and the mark stays, 24 by 24. */
++const MORE_BUTTON =
++  "flex h-6 max-w-full min-w-6 items-center gap-1 overflow-hidden rounded-md px-1 hover:bg-bg-muted hover:text-fg " +
++  "@max-xl:size-6 @max-xl:justify-center @max-xl:px-0 " +
++  FOCUS_RING;
+ const MENU_LIST = "z-50 max-w-sm min-w-64 rounded-xl border border-border bg-surface p-1.5 shadow-pop";
+ 
+ /**
+@@ -497,21 +506,19 @@ function Status() {
+   const stateWords = unloaded ? "Unloaded to free memory" : "Not loaded";
+   const words = <span className="truncate @max-xl:hidden">{stateWords}</span>;
+   const notLoaded = (
+-    <span className="flex min-w-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-muted" title={stateWords}>
++    // [0.3.0 C4] Never squeezed (`shrink-0`): the model's name beside it gives way first, so
++    // the menu's button keeps its box and Load stays inside the header.
++    <span className="flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-muted" title={stateWords}>
+       {runtime.state === "ready" ? (
+         // Another chat's model is loaded and ready: its memory can be freed from here, as from
+-        // its own chat. The state's words are the Model menu's button, as on the ready line.
+-        // In the narrowest header the words go and its mark stays, in a box a pointer can hit,
+-        // so the menu can be reached at every width. Reload and Model settings… are that
+-        // model's, and stay in a chat on it.
++        // its own chat. The state's words are the Model menu's button, as on the ready line,
++        // after the "more" mark that says it opens a menu. In the narrowest header the words go
++        // and the mark stays, in a box a pointer can hit, so the menu can be reached at every
++        // width. Reload and Model settings… are that model's, and stay in a chat on it.
+         <DropdownMenu.Root>
+           <DropdownMenu.Trigger asChild>
+-            <button
+-              type="button"
+-              aria-label="Model menu"
+-              className={MENU_BUTTON + " @max-xl:size-4 @max-xl:justify-center @max-xl:hover:bg-bg-muted"}
+-            >
+-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-border-strong" aria-hidden />
++            <button type="button" aria-label="Model menu" className={MORE_BUTTON}>
++              <Ellipsis size={14} className="shrink-0" aria-hidden />
+               {words}
+             </button>
+           </DropdownMenu.Trigger>
+diff --git a/src/components/Sidebar.test.tsx b/src/components/Sidebar.test.tsx
+index f6f6cf0..4ecd287 100644
+--- a/src/components/Sidebar.test.tsx
++++ b/src/components/Sidebar.test.tsx
+@@ -7,7 +7,8 @@ import { RUN } from "./studio/fixtures/models";
+ vi.mock("../lib/ipc", () => ({ isTauri: () => false }));
+ vi.mock("./studio/api");
+ 
+-const { Sidebar } = await import("./Sidebar");
++const { Sidebar, SECTION_BUTTON } = await import("./Sidebar");
++const { ICON_BUTTON, SECONDARY_BUTTON } = await import("./studio/styles");
+ const { useApp } = await import("../store/app");
+ const { useStudio } = await import("../store/studio");
+ 
+@@ -528,3 +529,87 @@ describe("where the focus goes after a rename or a delete", () => {
+     expect(document.activeElement).toBe(asked);
+   });
+ });
++
++// [0.3.0 C4] The sidebar in Studio's look: the open chat is a card on the list, the top row's
++// buttons are Studio's small icon buttons with one shared look, and the delete question's
++// buttons are Studio's. The look only: names, order and what each button does are as they were.
++describe("the sidebar's look, as Studio's (0.3.0)", () => {
++  afterEach(cleanup);
++
++  const chats = [
++    { id: 1, title: "Install the toolchain", updatedAt: 0, snippet: null },
++    { id: 2, title: "Holiday plans", updatedAt: 0, snippet: null },
++  ];
++
++  function show(view: "chat" | "studio" = "chat") {
++    useStudio.setState({ view, live: {} });
++    useApp.setState({
++      runtime: null,
++      chats: chats as never,
++      activeChatId: 2,
++      search: "",
++      approvals: [],
++      generation: null,
++      runningTurn: null,
++      error: null,
++    });
++    render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
++  }
++  const classes = (e: Element | null) => (e as HTMLElement).className.split(" ");
++
++  it("draws Models, Studio and Settings with one shared look, the section shown in the accent", () => {
++    show("studio");
++    // Studio's small icon button, and the accent while `aria-current="page"` (as a pressed
++    // toggle of Studio's top bar), which hover's grey does not look like.
++    for (const c of [...ICON_BUTTON.split(" "), "relative", "aria-[current=page]:bg-accent/10", "aria-[current=page]:text-accent"]) {
++      expect(SECTION_BUTTON.split(" "), c).toContain(c);
++    }
++    for (const name of ["Models", "Studio", "Settings"]) {
++      expect(screen.getByRole("button", { name }).className, name).toBe(SECTION_BUTTON);
++    }
++    expect(screen.getByRole("button", { name: "Studio" }).getAttribute("aria-current")).toBe("page");
++    expect(screen.getByRole("button", { name: "Settings" }).hasAttribute("aria-current")).toBe(false);
++  });
++
++  it("draws the open chat as a card on the list, with its accent bar, and no other chat", () => {
++    show();
++    const open = screen.getByRole("button", { name: "Holiday plans" }).parentElement;
++    const other = screen.getByRole("button", { name: "Install the toolchain" }).parentElement;
++    for (const c of ["bg-surface", "shadow-soft", "before:bg-accent"]) {
++      expect(classes(open), c).toContain(c);
++      expect(classes(other), c).not.toContain(c);
++    }
++    expect(classes(open)).not.toContain("bg-bg-muted");
++  });
++
++  it("writes the day headings as meta text, not as small capitals", () => {
++    show();
++    const heading = document.querySelector("nav li[aria-hidden]");
++    expect(heading?.textContent).toBeTruthy();
++    expect(classes(heading)).toContain("text-meta");
++    expect((heading as HTMLElement).className).not.toMatch(/uppercase|text-\[11px\]/);
++  });
++
++  it("draws a chat's Rename and Delete as icon buttons that fit the room their row leaves", () => {
++    show();
++    const rename = screen.getByRole("button", { name: "Rename Holiday plans" });
++    const remove = screen.getByRole("button", { name: "Delete Holiday plans" });
++    for (const b of [rename, remove]) for (const c of ICON_BUTTON.split(" ")) expect(classes(b), c).toContain(c);
++    // Two buttons of 1.75rem: the 3.5rem the chat's own button leaves while they show.
++    expect(classes(rename)).toContain("size-7");
++    expect(classes(screen.getByRole("button", { name: "Holiday plans" }))).toContain("group-hover:pr-14");
++  });
++
++  it("asks before a delete with Studio's buttons", () => {
++    show();
++    fireEvent.click(screen.getByRole("button", { name: "Delete Holiday plans" }));
++    const question = screen.getByRole("alertdialog", { name: "Delete this chat?" });
++    expect(within(question).getByRole("button", { name: "Cancel" }).className).toBe(SECONDARY_BUTTON);
++    const remove = within(question).getByRole("button", { name: "Delete" });
++    for (const c of ["rounded-lg", "bg-danger", "text-white", "font-medium", "focus-visible:ring-2"]) {
++      expect(classes(remove), c).toContain(c);
++    }
++    // Cancel first, then Delete, as before.
++    expect(within(question).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cancel", "Delete"]);
++  });
++});
+diff --git a/src/components/Sidebar.tsx b/src/components/Sidebar.tsx
+index fe0353f..213c875 100644
+--- a/src/components/Sidebar.tsx
++++ b/src/components/Sidebar.tsx
+@@ -9,6 +9,15 @@ import { STUDIO_NAV, backendWords, studioButtonLabel } from "../lib/words";
+ import { BrandMark } from "./Brand";
+ import { visiblePath } from "./FolderChip";
+ import { UPDATE_BOX_SPACE } from "./UpdateBox";
++import { ICON_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
++import { FOCUS_RING } from "./ui/styles";
++
++/** [0.3.0 C4] A button of the sidebar's top row (Models, Studio, Settings, and any section added
++ *  beside them): Studio's small icon button. The section that is shown (`aria-current="page"`)
++ *  takes the accent on its ground and icon, as a pressed toggle of Studio's top bar does, so it
++ *  never looks like a button the pointer is merely over. One string for all of them: a new
++ *  section's button takes it as it is and sets `aria-current`. */
++export const SECTION_BUTTON = `relative ${ICON_BUTTON} aria-[current=page]:bg-accent/10 aria-[current=page]:text-accent`;
+ 
+ /** A chat row's Rename and Delete, over the end of the row. See-through until wanted, never
+  *  `display: none`, which takes a button out of the tab order: they show while the pointer is
+@@ -161,7 +170,7 @@ export function Sidebar(props: {
+         <div className="flex gap-0.5">
+           <button
+             type="button"
+-            className="rounded-md p-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg"
++            className={SECTION_BUTTON}
+             aria-label="Models"
+             title="Models (Ctrl+M)"
+             onClick={props.onOpenModels}
+@@ -170,10 +179,7 @@ export function Sidebar(props: {
+           </button>
+           <button
+             type="button"
+-            className={
+-              "relative rounded-md p-1.5 hover:bg-bg-muted hover:text-fg " +
+-              (studioShown ? "bg-bg-muted text-fg" : "text-fg-muted")
+-            }
++            className={SECTION_BUTTON}
+             aria-label={studioButtonLabel(working)}
+             aria-current={studioShown ? "page" : undefined}
+             title={STUDIO_NAV.title}
+@@ -191,7 +197,7 @@ export function Sidebar(props: {
+           </button>
+           <button
+             type="button"
+-            className="rounded-md p-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg"
++            className={SECTION_BUTTON}
+             aria-label="Settings"
+             title="Settings (Ctrl+,)"
+             onClick={props.onOpenSettings}
+@@ -257,7 +263,7 @@ export function Sidebar(props: {
+                 {heading && (
+                   <li
+                     aria-hidden
+-                    className="px-2 pt-3 pb-1 text-[11px] font-medium tracking-wide text-fg-muted uppercase first:pt-1"
++                    className="px-2.5 pt-3 pb-1 text-meta font-medium first:pt-1"
+                   >
+                     {group}
+                   </li>
+@@ -292,8 +298,11 @@ export function Sidebar(props: {
+                     <div
+                       className={
+                         "relative flex items-center rounded-lg transition-colors duration-150 " +
++                        // [0.3.0 C4] The open chat is a card on the list (the surface, a soft
++                        // shadow and a hairline, which is what shows of it in the dark theme),
++                        // with its accent bar.
+                         (current
+-                          ? "bg-bg-muted before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[3px] before:rounded-full before:bg-accent"
++                          ? "bg-surface shadow-soft ring-1 ring-border before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[3px] before:rounded-full before:bg-accent"
+                           : "hover:bg-bg-muted/70")
+                       }
+                     >
+@@ -347,7 +356,7 @@ export function Sidebar(props: {
+                         <button
+                           type="button"
+                           aria-label={`Rename ${c.title}`}
+-                          className="p-1 text-fg-muted hover:text-fg"
++                          className={ICON_BUTTON}
+                           onClick={() => {
+                             renameFromButton.current = true;
+                             setEditing(c.id);
+@@ -359,7 +368,7 @@ export function Sidebar(props: {
+                         <button
+                           type="button"
+                           aria-label={`Delete ${c.title}`}
+-                          className="p-1 pr-2 text-fg-muted hover:text-danger"
++                          className={`${ICON_BUTTON} hover:text-danger`}
+                           onClick={(e) => {
+                             deleteAsked.current = e.currentTarget;
+                             afterDelete.current = undefined;
+@@ -387,7 +396,7 @@ export function Sidebar(props: {
+         <AlertDialog.Portal>
+           <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
+           <AlertDialog.Content
+-            className="fixed top-1/2 left-1/2 w-96 -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-surface p-5 shadow-pop"
++            className="fixed top-1/2 left-1/2 w-96 max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 text-sm shadow-pop"
+             // The question has no trigger of its own to give the focus back to. After Cancel
+             // it goes back to the Delete button that asked; after Delete, to the chat that
+             // followed the deleted one (else the one before it, else New chat).
+@@ -400,19 +409,19 @@ export function Sidebar(props: {
+               (to ?? newChatRef.current)?.focus();
+             }}
+           >
+-            <AlertDialog.Title className="mb-2 font-semibold">
++            <AlertDialog.Title className="mb-2 text-base font-semibold">
+               Delete this chat?
+             </AlertDialog.Title>
+-            <AlertDialog.Description className="mb-4 text-sm text-fg-muted">
++            <AlertDialog.Description className="mb-4 text-fg-muted">
+               Its messages are removed from this computer. This cannot be
+               undone.
+             </AlertDialog.Description>
+             <div className="flex justify-end gap-2">
+-              <AlertDialog.Cancel className="rounded-md border border-border px-3 py-1.5 text-sm">
++              <AlertDialog.Cancel className={SECONDARY_BUTTON}>
+                 Cancel
+               </AlertDialog.Cancel>
+               <AlertDialog.Action
+-                className="rounded-md bg-danger px-3 py-1.5 text-sm text-white"
++                className={`rounded-lg bg-danger px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 ${FOCUS_RING}`}
+                 onClick={() => {
+                   if (confirmDelete === null) return;
+                   const at = chats.findIndex((c) => c.id === confirmDelete);
+diff --git a/src/components/Workbench.tsx b/src/components/Workbench.tsx
+index f62dbdb..28f34a1 100644
+--- a/src/components/Workbench.tsx
++++ b/src/components/Workbench.tsx
+@@ -6,15 +6,32 @@ import { TaskTab } from "./workbench/TaskTab";
+ import { SourcesTab } from "./workbench/SourcesTab";
+ import { ContextTab } from "./workbench/ContextTab";
+ import { PanelBoundary } from "./CrashNotice";
++import { ICON_BUTTON } from "./studio/styles";
++import { FOCUS_RING } from "./ui/styles";
+ 
+ /** The tabs, in order. Each tab is one file in `workbench/`, owned by its feature. */
+-const TABS: { id: WorkbenchTab; label: string; icon: ComponentType<{ size?: number }>; view: ComponentType<{ chatId: number }> }[] = [
++const TABS: {
++  id: WorkbenchTab;
++  label: string;
++  icon: ComponentType<{ size?: number; className?: string }>;
++  view: ComponentType<{ chatId: number }>;
++}[] = [
+   { id: "artifacts", label: "Artifacts", icon: PanelsTopLeft, view: ArtifactsTab },
+   { id: "task", label: "Task", icon: ListChecks, view: TaskTab },
+   { id: "sources", label: "Sources", icon: BookOpen, view: SourcesTab },
+   { id: "context", label: "Context", icon: Layers, view: ContextTab },
+ ];
+ 
++/** [0.3.0 C4] A tab of the panel's segmented control, as Studio's [Pictures | Video]
++ *  (studio/KindTabs.tsx): the one shown (`aria-selected`) is raised on the surface. In a panel
++ *  under 28rem (the window at its smallest) the tabs lose their icons and some padding, so the
++ *  four names and Close still fit on the row. */
++const TAB =
++  "flex items-center gap-1.5 rounded-md px-3 py-1 text-sm whitespace-nowrap hover:text-fg " +
++  "aria-selected:bg-surface aria-selected:font-medium aria-selected:text-fg aria-selected:shadow-soft " +
++  "@max-md:px-2 " +
++  FOCUS_RING;
++
+ /** The panel beside the chat: what the model made, what it is working on, what it read
+  *  and what it will be sent. Shown only while a chat is open. */
+ export function Workbench() {
+@@ -26,34 +43,36 @@ export function Workbench() {
+   const current = TABS.find((t) => t.id === workbench.tab) ?? TABS[0]!;
+   const View = current.view;
+   return (
++    // [0.3.0 C4] On the surface, like Studio's side panel, so it reads as a panel beside the
++    // page whether the page is the chat's or Studio's grey. Above the chat's header (`z-10`, and
++    // later in the page): in the smallest window the header's model chip is wider than the
++    // chat's column, and must go under the panel, not over its tabs.
+     <aside
+-      className="enter-fade flex w-[min(46vw,44rem)] min-w-80 shrink-0 flex-col border-l border-border bg-bg-subtle"
++      className="@container enter-fade relative z-10 flex w-[min(46vw,44rem)] min-w-80 shrink-0 flex-col border-l border-border bg-surface"
+       aria-label="Workbench"
+     >
+-      <div className="flex items-center gap-1 border-b border-border px-2 py-1.5" role="tablist" aria-label="Workbench tabs">
+-        {TABS.map((t) => (
+-          <button
+-            key={t.id}
+-            type="button"
+-            role="tab"
+-            aria-selected={t.id === current.id}
+-            onClick={() => openWorkbench(t.id)}
+-            className={
+-              "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm whitespace-nowrap " +
+-              (t.id === current.id ? "bg-bg-muted font-medium text-fg" : "text-fg-muted hover:bg-bg-muted/70 hover:text-fg")
+-            }
+-          >
+-            <t.icon size={14} aria-hidden />
+-            {t.label}
+-          </button>
+-        ))}
+-        <div className="flex-1" />
++      <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2 @max-md:px-2">
++        <div className="flex gap-0.5 rounded-lg bg-bg-muted p-0.5 text-fg-muted" role="tablist" aria-label="Workbench tabs">
++          {TABS.map((t) => (
++            <button
++              key={t.id}
++              type="button"
++              role="tab"
++              aria-selected={t.id === current.id}
++              onClick={() => openWorkbench(t.id)}
++              className={TAB}
++            >
++              <t.icon size={14} aria-hidden className="shrink-0 @max-md:hidden" />
++              {t.label}
++            </button>
++          ))}
++        </div>
+         <button
+           type="button"
+           onClick={closeWorkbench}
+           aria-label="Close the panel"
+           title="Close the panel"
+-          className="rounded-lg p-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg"
++          className={ICON_BUTTON}
+         >
+           <X size={15} aria-hidden />
+         </button>
+diff --git a/src/components/WorkbenchBoundary.test.tsx b/src/components/WorkbenchBoundary.test.tsx
+index 93ce19b..b13caf2 100644
+--- a/src/components/WorkbenchBoundary.test.tsx
++++ b/src/components/WorkbenchBoundary.test.tsx
+@@ -61,3 +61,31 @@ it("another chat draws the tab again, and opening the panel elsewhere is not swa
+   expect(screen.queryByRole("alert")).toBeNull();
+   expect(screen.getByText("context")).toBeTruthy();
+ });
++
++// [0.3.0 C4] The panel in Studio's look: on the surface, like Studio's side panel, with its tabs
++// as Studio's segmented control. The roles and names are as they were.
++it("draws the panel on the surface and its tabs as a segmented control, with Close beside it", () => {
++  broken.sources = false;
++  render(<Workbench />);
++  const aside = screen.getByRole("complementary", { name: "Workbench" });
++  const classes = (e: Element) => (e as HTMLElement).className.split(" ");
++  for (const c of ["border-l", "border-border", "bg-surface"]) expect(classes(aside), c).toContain(c);
++  expect(classes(aside)).not.toContain("bg-bg-subtle");
++  const list = within(aside).getByRole("tablist", { name: "Workbench tabs" });
++  for (const c of ["flex", "gap-0.5", "rounded-lg", "bg-bg-muted", "p-0.5", "text-fg-muted"]) expect(classes(list), c).toContain(c);
++  // The list holds the four tabs and nothing else; Close comes after it.
++  const tabs = within(list).getAllByRole("tab");
++  expect([...list.children]).toEqual(tabs);
++  expect(tabs.map((t) => t.textContent)).toEqual(["Artifacts", "Task", "Sources", "Context"]);
++  const close = within(aside).getByRole("button", { name: "Close the panel" });
++  expect(list.contains(close)).toBe(false);
++  expect(within(aside).getAllByRole("button").at(-1)).toBe(close);
++  expect(within(aside).getAllByRole("tab").concat(close)).toEqual([...aside.querySelectorAll("button")].slice(0, 5));
++  // The tab shown is the raised one, by `aria-selected`; every tab takes the one focus ring.
++  expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "false", "true", "false"]);
++  for (const t of tabs) {
++    for (const c of ["rounded-md", "aria-selected:bg-surface", "aria-selected:font-medium", "aria-selected:shadow-soft", "focus-visible:ring-2"]) {
++      expect(classes(t), c).toContain(c);
++    }
++  }
++});
