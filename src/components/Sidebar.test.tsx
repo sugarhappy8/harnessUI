@@ -372,4 +372,31 @@ describe("a chat's Rename and Delete", () => {
       useApp.setState({ deleteChat: original.deleteChat, error: null });
     }
   });
+
+  // [0.3.0 F6 fix round 1] The same for a click on a chat and for New chat.
+  it("a chat that cannot be opened, and a new chat that cannot be started, show the error", async () => {
+    const notStarted = { ...failure, message: "The chat could not be started." };
+    const openChat = vi.fn(async () => {
+      throw failure;
+    });
+    const newChat = vi.fn(async () => {
+      throw notStarted;
+    });
+    const original = useApp.getState();
+    try {
+      show({ openChat, newChat });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Install the toolchain" }));
+      });
+      expect(openChat).toHaveBeenCalledWith(1);
+      expect(useApp.getState().error).toEqual(failure);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+      });
+      expect(newChat).toHaveBeenCalledTimes(1);
+      expect(useApp.getState().error).toEqual(notStarted);
+    } finally {
+      useApp.setState({ openChat: original.openChat, newChat: original.newChat, error: null });
+    }
+  });
 });

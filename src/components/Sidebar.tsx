@@ -108,8 +108,8 @@ export function Sidebar(props: {
   const [draft, setDraft] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  // A rename or a delete that failed is said in the app's error notice, never dropped. The
-  // list is as it was: the chat keeps its title, or stays.
+  // What failed from this list (a chat opened, started, renamed or deleted) is said in the app's
+  // error notice, never dropped. The list is as it was: the chat keeps its title, or stays.
   const fail = (e: unknown) => showError(toErrorInfo(e));
 
   useEffect(() => {
@@ -177,7 +177,7 @@ export function Sidebar(props: {
           type="button"
           onClick={() => {
             showChat();
-            void newChat();
+            newChat().catch(fail);
           }}
           // In Studio the gradient is Create's alone (design 10.4, critique §2.5): New chat is a
           // quiet button there.
@@ -268,7 +268,7 @@ export function Sidebar(props: {
                         type="button"
                         onClick={() => {
                           showChat();
-                          void openChat(c.id);
+                          openChat(c.id).catch(fail);
                         }}
                         onDoubleClick={() => {
                           setEditing(c.id);
