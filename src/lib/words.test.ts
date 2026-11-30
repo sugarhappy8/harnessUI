@@ -1445,8 +1445,9 @@ describe("Voice's words (0.3.0)", () => {
     expect(VOICE.card.from("ggml-org/Kokoro-82M-GGUF")).toBe("ggml-org/Kokoro-82M-GGUF on Hugging Face");
     expect(VOICE.card.download).toBe("Download");
     expect(VOICE.card.installed).toBe("Installed");
-    expect(VOICE.clips).toEqual({ title: "Clips", none: "Nothing made yet." });
-    expect(VOICE.composer).toEqual({ text: "Text to speak", placeholder: "Type what the voice should say…" });
+    expect(VOICE.clips).toEqual({ title: "Clips", none: "Nothing made yet.", showOlder: "Show older" });
+    expect(VOICE.composer.text).toBe("Text to speak");
+    expect(VOICE.composer.placeholder).toBe("Type what the voice should say…");
     expect(VOICE.tryAgain).toBe("Try again");
     const all = [
       ...Object.values(VOICE.firstRun),
@@ -1455,8 +1456,119 @@ describe("Voice's words (0.3.0)", () => {
       VOICE.card.download,
       VOICE.card.installed,
       ...Object.values(VOICE.clips),
-      ...Object.values(VOICE.composer),
+      VOICE.composer.text,
+      VOICE.composer.placeholder,
       VOICE.tryAgain,
+    ];
+    for (const text of all) plain(text);
+  });
+
+  // Task W2: the composer, the pickers, the clips and their player.
+  it("keeps the composer's words: Create, the count, why Create is off, and the hints about lines with a name", async () => {
+    const { VOICE } = await import("./words");
+    const c = VOICE.composer;
+    expect(c.region).toBe("Make a clip");
+    expect(c.toolbar).toBe("Voice and model");
+    expect(c.create).toBe("Create");
+    expect(c.count(0)).toBe("0 characters");
+    expect(c.count(1)).toBe("1 character");
+    expect(c.count(12_345)).toBe("12,345 characters");
+    expect(c.noText).toBe("Type some text first.");
+    expect(c.noModel).toBe("Pick a voice model first.");
+    // Design 6.4, word for word.
+    expect(c.notCloning).toBe("This model can't use your voices. Pick a model that clones.");
+    expect(c.namesHint("Mira", "Tom")).toBe(
+      'Start a line with a voice\'s name, like "Mira:" or "Tom:", and that voice speaks the line.',
+    );
+    expect(c.namesPlain("Mira")).toBe(
+      'Lines that start with a voice\'s name, like "Mira:", need a model that clones. This model reads them as plain text.',
+    );
+    expect(c.privacy).toBe("On this computer: your text and voices stay here");
+    const all = [
+      c.region, c.toolbar, c.create, c.count(2), c.noText, c.noModel, c.notCloning,
+      c.namesHint("Mira", "Tom"), c.namesPlain("Mira"), c.privacy,
+    ];
+    for (const text of all) plain(text);
+  });
+
+  it("keeps the voice picker's and the model sheet's words", async () => {
+    const { VOICE } = await import("./words");
+    const p = VOICE.picker;
+    expect(p.chip("Mira")).toBe("Voice: Mira");
+    expect(p.yours).toBe("Your voices");
+    // Design 6.4, word for word.
+    expect(p.cantUseYours).toBe("This model can't use your voices. Pick a model that clones.");
+    expect(p.getting).toBe("Getting this model's voices…");
+    expect(p.modelsOwn).toBe("The model's own voice");
+    expect(p.make).toBe("Make a voice from your audio");
+    expect(p.tryAgain).toBe("Try again");
+    const m = VOICE.models;
+    expect(m.chip("Kokoro 82M")).toBe("Model: Kokoro 82M");
+    expect(m.choose).toBe("Choose a model");
+    expect(m.sheet).toBe("Voice models");
+    expect(m.here).toBe("On this computer");
+    expect(m.tag).toBe("free · private · nothing is sent");
+    // What a model does, in the verdict's words (design 6.3).
+    expect(m.clones).toBe("Clones voices");
+    expect(m.builtIn).toBe("Built-in voices");
+    expect(m.oneVoice).toBe("One voice");
+    expect(m.voices(54)).toBe("54 voices");
+    expect(m.languages(10)).toBe("10 languages");
+    expect(m.delete("Kokoro 82M")).toBe("Delete Kokoro 82M");
+    expect(m.confirmDelete("Kokoro 82M")).toBe(
+      "Delete Kokoro 82M? The files the app downloaded or copied for it are removed. Clips made with it stay.",
+    );
+    expect(m.getMore).toBe("Get more models");
+    const all = [
+      p.chip("Mira"), p.yours, p.cantUseYours, p.getting, p.modelsOwn, p.make, p.tryAgain,
+      m.chip("Kokoro 82M"), m.choose, m.sheet, m.here, m.tag, m.clones, m.builtIn, m.oneVoice, m.voices(54), m.languages(10),
+      m.delete("Kokoro 82M"), m.confirmDelete("Kokoro 82M"), m.getMore,
+    ];
+    for (const text of all) plain(text);
+  });
+
+  it("keeps a clip card's and the player's words", async () => {
+    const { VOICE } = await import("./words");
+    const c = VOICE.clip;
+    // Design 6.5: "Speaking 3 of 12…".
+    expect(c.speaking(3, 12)).toBe("Speaking 3 of 12…");
+    expect(c.starting).toBe("Getting the voice ready…");
+    expect(c.progress).toBe("Progress");
+    expect(c.cancel).toBe("Cancel");
+    expect(c.stopped(1, 2)).toBe("Stopped at 1 of 2");
+    expect(c.stoppedEarly).toBe("Stopped before anything was made");
+    expect(c.saveAs).toBe("Save as…");
+    expect(c.copyText).toBe("Copy text");
+    expect(c.copied).toBe("Copied");
+    expect(c.noCopy).toBe("The text could not be copied.");
+    expect(c.makeAgain).toBe("Make again");
+    expect(c.delete).toBe("Delete");
+    expect(c.confirmDelete).toBe(
+      "Delete this clip? Its sound is removed from this computer. A copy you saved elsewhere stays.",
+    );
+    expect(c.details).toBe("Details");
+    expect(c.fileType).toBe("WAV audio");
+    expect(c.fileName).toBe("Voice clip");
+    expect(c.modelGone).toBe("The model it was made with is no longer on this computer, so the model chosen was left as it is.");
+    expect(c.voiceGone).toBe("The voice it was made with was not found, so the model's own voice is chosen.");
+    expect(c.joiner).toBe(" · ");
+    const p = VOICE.player;
+    expect(p.name).toBe("Player");
+    expect(p.play).toBe("Play");
+    expect(p.pause).toBe("Pause");
+    expect(p.loading).toBe("Getting the clip…");
+    expect(p.position).toBe("Position");
+    expect(p.at("0:03", "0:42")).toBe("0:03 of 0:42");
+    expect(p.shown("0:03", "0:42")).toBe("0:03 / 0:42");
+    expect(p.speed("1.25×")).toBe("Speed: 1.25×");
+    expect([0.75, 1, 1.25, 1.5].map(p.times)).toEqual(["0.75×", "1×", "1.25×", "1.5×"]);
+    expect(p.cantPlay).toBe("This clip could not be played.");
+    expect(p.tryAgain).toBe("Try again");
+    const all = [
+      c.speaking(3, 12), c.starting, c.progress, c.cancel, c.stopped(1, 2), c.stoppedEarly, c.saveAs, c.copyText,
+      c.copied, c.noCopy, c.makeAgain, c.delete, c.confirmDelete, c.details, c.fileType, c.fileName, c.modelGone,
+      c.voiceGone, p.name, p.play, p.pause, p.loading, p.position, p.at("0:03", "0:42"), p.shown("0:03", "0:42"),
+      p.speed("1×"), p.times(1.5), p.cantPlay, p.tryAgain,
     ];
     for (const text of all) plain(text);
   });
