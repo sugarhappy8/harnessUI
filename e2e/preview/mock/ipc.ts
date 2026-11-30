@@ -41,12 +41,15 @@ import type {
 } from "../../../src/components/voice/types";
 import {
   APACHE,
+  CHATTERBOX,
   CLIPS as VOICE_CLIPS,
   download as voiceDownload,
   ENGINE as VOICE_ENGINE,
   KOKORO,
   PREFS as VOICE_PREFS,
   QWEN,
+  QWEN_READY,
+  SOPRANO,
   SUGGESTED,
   VOICES,
 } from "../../../src/components/voice/testing/fixtures";
@@ -120,8 +123,12 @@ const state = {
 
 /** Which state Voice is in. `?voice=none`: as a new user finds it, with no voice model installed.
  *  `?voice=model`: one model with built-in voices (Kokoro), no voice of the person's own, nothing
- *  made yet. Without the flag: two models (Kokoro, and Qwen3-TTS, which clones), two voices the
- *  person made, and a clip in every state (working, done, stopped, failed).
+ *  made yet. Without the flag: a model of each kind of voices, as the real engine has them
+ *  (Kokoro: many named voices; Chatterbox Turbo: one, named "default", and cloning; Qwen3-TTS:
+ *  none of its own, and cloning, never loaded yet; Soprano: one voice and no cloning), two voices
+ *  the person made (`&voices=0`: none), and a clip in every state (working, done, stopped,
+ *  failed). `&model=qwen3-tts-1.7b-base`: that suggested model is the preferences' default, so
+ *  Voice opens on it without it ever having been loaded (else Kokoro is).
  *
  *  Task W2, making clips. `&clips=12`: that many finished clips in place of the four (with
  *  `&page=5` they come five a page, so *Show older* shows; the backend's page is 30, the
@@ -132,7 +139,10 @@ const state = {
  *  `__preview.failVoiceBytes(id)` makes a clip's sound unreadable until `failVoiceBytes(null)`. */
 const voiceQuery = new URLSearchParams(location.search);
 const voiceFlag = voiceQuery.get("voice");
-const voiceInstalled: VoiceModel[] = voiceFlag === "none" ? [] : voiceFlag === "model" ? [KOKORO] : [KOKORO, QWEN];
+const voiceInstalled: VoiceModel[] =
+  voiceFlag === "none" ? [] : voiceFlag === "model" ? [KOKORO] : [KOKORO, CHATTERBOX, QWEN, SOPRANO];
+/** Each model as it is once loaded: its own voices are known then. */
+const VOICE_LOADED: VoiceModel[] = [KOKORO, CHATTERBOX, QWEN_READY, SOPRANO];
 /** How many clips `voice_clips` answers at a time: 30, as the backend's. */
 const voicePage = Math.max(1, Number(voiceQuery.get("page")) || 30);
 
@@ -172,9 +182,12 @@ function manyClips(count: number): VoiceClip[] {
 const voiceClipCount = Number(voiceQuery.get("clips")) || 0;
 const voice = {
   installed: voiceInstalled,
-  voices: (voiceFlag ? [] : VOICES.map((v) => ({ ...v }))) as Voice[],
+  voices: (voiceFlag || voiceQuery.get("voices") === "0" ? [] : VOICES.map((v) => ({ ...v }))) as Voice[],
   clips: (voiceFlag ? [] : voiceClipCount > 0 ? manyClips(voiceClipCount) : VOICE_CLIPS.map((c) => ({ ...c }))) as VoiceClip[],
-  prefs: { ...VOICE_PREFS, defaultModelId: voiceInstalled[0]?.id ?? null } as VoicePrefs,
+  prefs: {
+    ...VOICE_PREFS,
+    defaultModelId: voiceInstalled.find((m) => m.id === `catalog:${voiceQuery.get("model")}`)?.id ?? voiceInstalled[0]?.id ?? null,
+  } as VoicePrefs,
   engine: { ...VOICE_ENGINE } as VoiceEngineStatus,
   /** The download group of each suggested model that downloads, by catalog id. */
   downloading: {} as Record<string, string>,
@@ -193,24 +206,25 @@ const VOICE_ENGINE_STOPPED = {
   details: "llama-server exited with status 1",
 };
 
-/** A suggested model as it is once installed. */
+/** A suggested model as it is once installed: never loaded, so its voices are not known yet. */
 function voiceModelOf(entry: SuggestedVoiceModel): VoiceModel {
   const id = `catalog:${entry.catalogId}`;
-  return (
-    [KOKORO, QWEN].find((m) => m.id === id) ?? {
+  const loaded = VOICE_LOADED.find((m) => m.id === id);
+  return {
+    ...(loaded ?? {
       id,
       name: entry.name,
       family: entry.familyName.toLowerCase(),
       familyName: entry.familyName,
       clones: entry.clones,
       tried: true,
-      voices: null,
-      defaultVoice: null,
       languages: ["en"],
       sizeBytes: entry.sizeBytes,
       source: "catalog",
-    }
-  );
+    }),
+    voices: null,
+    defaultVoice: null,
+  };
 }
 
 /** What `voice_models` answers: the installed models, and each suggested one with whether it
@@ -576,7 +590,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       else await new Promise((r) => setTimeout(r, 900));
       // Loaded once, its voices are known: a model without built-in voices has none.
       const loaded = voice.installed.find((m) => m.id === a.id)!;
-      const known: VoiceModel = { ...loaded, voices: loaded.voices ?? [] };
+      const as = VOICE_LOADED.find((m) => m.id === a.id);
+      const known: VoiceModel = { ...loaded, voices: as?.voices ?? loaded.voices ?? [], defaultVoice: as?.defaultVoice ?? loaded.defaultVoice };
       voice.installed = voice.installed.map((m) => (m.id === known.id ? known : m));
       return known;
     }
