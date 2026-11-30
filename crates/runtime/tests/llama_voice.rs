@@ -179,8 +179,14 @@ async fn a_voice_model_starts_through_the_apps_start_and_speaks() {
         "it speaks, with one fixed voice and no list of voices"
     );
 
+    // A fixed seed, so that each machine gets the same sound every time: with the server's
+    // own random one, a rare clip that runs on or stops at once would fail this now and then.
+    let sentence = TtsRequest {
+        seed: Some(1),
+        ..say("Hello, this is a test.")
+    };
     let asked = Instant::now();
-    let wav = speak(&url, &key, &say("Hello, this is a test."), SPEAK_TIMEOUT)
+    let wav = speak(&url, &key, &sentence, SPEAK_TIMEOUT)
         .await
         .expect("speech");
     let took = asked.elapsed();
@@ -203,14 +209,13 @@ async fn a_voice_model_starts_through_the_apps_start_and_speaks() {
         "the sound is not silence"
     );
 
-    // `seed` and `n_predict` are read: five frames of sound are much shorter than a sentence.
+    // `n_predict` is read: five frames of sound are much shorter than the sentence.
     let cut = speak(
         &url,
         &key,
         &TtsRequest {
-            seed: Some(1),
             n_predict: Some(5),
-            ..say("Hello, this is a test.")
+            ..sentence.clone()
         },
         SPEAK_TIMEOUT,
     )
