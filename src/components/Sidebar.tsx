@@ -10,6 +10,16 @@ import { BrandMark } from "./Brand";
 import { visiblePath } from "./FolderChip";
 import { UPDATE_BOX_SPACE } from "./UpdateBox";
 
+/** A chat row's Rename and Delete, over the end of the row. See-through until wanted, never
+ *  `display: none`, which takes a button out of the tab order: they show while the pointer is
+ *  over the row or focus is in it (on the chat or on either of them), so the keyboard reaches
+ *  them. Where nothing can hover (a touch screen) they are always shown. */
+const ROW_ACTIONS =
+  "absolute inset-y-0 right-0 flex items-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100";
+/** The room the chat's own button leaves for them, only while they show: at rest a title has
+ *  the whole row. */
+const ROW_ACTIONS_ROOM = "group-hover:pr-14 group-focus-within:pr-14 [@media(hover:none)]:pr-14";
+
 /** What is loaded right now, at the bottom of the list. Opens the model manager. */
 function RuntimeChip(props: { onOpenModels: () => void }) {
   const runtime = useApp((s) => s.runtime);
@@ -260,7 +270,7 @@ export function Sidebar(props: {
                           setEditing(c.id);
                           setDraft(c.title);
                         }}
-                        className="min-w-0 flex-1 px-2.5 py-1.5 text-left"
+                        className={`min-w-0 flex-1 px-2.5 py-1.5 text-left ${ROW_ACTIONS_ROOM}`}
                         aria-current={current ? "page" : undefined}
                       >
                         <span className="flex items-center gap-1.5">
@@ -294,25 +304,27 @@ export function Sidebar(props: {
                           </span>
                         )}
                       </button>
-                      <button
-                        type="button"
-                        aria-label={`Rename ${c.title}`}
-                        className="hidden p-1 text-fg-muted group-hover:block hover:text-fg focus:block"
-                        onClick={() => {
-                          setEditing(c.id);
-                          setDraft(c.title);
-                        }}
-                      >
-                        <Pencil size={13} aria-hidden />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Delete ${c.title}`}
-                        className="hidden p-1 pr-2 text-fg-muted group-hover:block hover:text-danger focus:block"
-                        onClick={() => setConfirmDelete(c.id)}
-                      >
-                        <Trash2 size={13} aria-hidden />
-                      </button>
+                      <div className={ROW_ACTIONS}>
+                        <button
+                          type="button"
+                          aria-label={`Rename ${c.title}`}
+                          className="p-1 text-fg-muted hover:text-fg"
+                          onClick={() => {
+                            setEditing(c.id);
+                            setDraft(c.title);
+                          }}
+                        >
+                          <Pencil size={13} aria-hidden />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${c.title}`}
+                          className="p-1 pr-2 text-fg-muted hover:text-danger"
+                          onClick={() => setConfirmDelete(c.id)}
+                        >
+                          <Trash2 size={13} aria-hidden />
+                        </button>
+                      </div>
                     </div>
                   )}
                 </li>

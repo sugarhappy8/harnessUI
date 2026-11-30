@@ -260,3 +260,68 @@ describe("the Studio button", () => {
     }
   });
 });
+
+// [0.3.0 F6] Rename and Delete were `display: none` until the pointer was over their row, and a
+// button that is not drawn takes no focus: no key and no touch reached them.
+describe("a chat's Rename and Delete", () => {
+  afterEach(cleanup);
+
+  const chats = [
+    { id: 1, title: "Install the toolchain", updatedAt: 0, snippet: null },
+    { id: 2, title: "Holiday plans", updatedAt: 0, snippet: null },
+  ];
+
+  function show(patch: Partial<ReturnType<typeof useApp.getState>> = {}) {
+    useStudio.setState({ view: "chat", live: {} });
+    useApp.setState({
+      runtime: null,
+      chats: chats as never,
+      activeChatId: 2,
+      search: "",
+      approvals: [],
+      generation: null,
+      runningTurn: null,
+      error: null,
+      ...patch,
+    });
+    render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
+  }
+
+  it("stay in the tab order, after their chat, and show while focus is in its row", () => {
+    show();
+    const open = screen.getByRole("button", { name: "Install the toolchain" });
+    const rename = screen.getByRole("button", { name: "Rename Install the toolchain" });
+    const remove = screen.getByRole("button", { name: "Delete Install the toolchain" });
+    // Never `display: none`: a button that is not drawn takes no focus.
+    for (const b of [rename, remove]) {
+      expect(b.tagName).toBe("BUTTON");
+      expect(b.getAttribute("tabindex")).not.toBe("-1");
+      expect(b.classList.contains("hidden"), "display: none").toBe(false);
+    }
+    // Both sit in one box at the end of the chat's row, see-through until they are wanted.
+    const actions = rename.parentElement as HTMLElement;
+    expect(remove.parentElement).toBe(actions);
+    expect(actions.parentElement).toBe(open.parentElement);
+    expect(actions.classList.contains("hidden"), "display: none").toBe(false);
+    expect(actions.classList.contains("opacity-0")).toBe(true);
+    // Shown on hover and while focus is in the row (on the chat or on either of them).
+    expect(actions.closest(".group")).toBe(open.closest("li"));
+    expect(actions.className).toContain("group-hover:opacity-100");
+    expect(actions.className).toContain("group-focus-within:opacity-100");
+    // Where nothing can hover (a touch screen) they are always shown.
+    expect(actions.className).toContain("[@media(hover:none)]:opacity-100");
+    // The chat's button leaves them room whenever they show, so they never cover its title.
+    for (const when of ["group-hover", "group-focus-within", "[@media(hover:none)]"]) {
+      expect(open.className.split(" ").some((c) => c.startsWith(`${when}:pr-`)), when).toBe(true);
+    }
+    // Tab goes from the chat to its Rename, to its Delete, then to the next chat.
+    const order = screen.getAllByRole("button");
+    const at = order.indexOf(open);
+    expect(order.slice(at, at + 4)).toEqual([
+      open,
+      rename,
+      remove,
+      screen.getByRole("button", { name: "Holiday plans" }),
+    ]);
+  });
+});
