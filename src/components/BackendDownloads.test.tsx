@@ -44,6 +44,35 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+// In the app the box is tauri-plugin-dialog's: window.confirm returns a Promise of the answer,
+// not the answer. Remove waits for it.
+describe("removing an installed backend", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("keeps it when the app's confirm box is answered Cancel", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockResolvedValue(false);
+    await show([pack({ state: "installed" })]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Remove NVIDIA CUDA 13" }));
+    });
+    expect(confirm).toHaveBeenCalledWith("Remove the NVIDIA CUDA 13 backend? You can download it again later.");
+    expect(ipcMock.removePack).not.toHaveBeenCalled();
+  });
+
+  it("removes it once when the app's confirm box is answered OK", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockResolvedValue(true);
+    await show([pack({ state: "installed" })]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Remove NVIDIA CUDA 13" }));
+    });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(ipcMock.removePack).toHaveBeenCalledTimes(1);
+    expect(ipcMock.removePack).toHaveBeenCalledWith("cuda");
+  });
+});
+
 describe("a download from an older build of the app", () => {
   it("says nothing when there is none", async () => {
     await show([pack()]);

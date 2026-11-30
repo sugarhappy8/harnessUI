@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronRight, Plus, RotateCw, Trash2 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { confirmBox } from "../lib/confirm";
 import * as ipc from "../lib/ipc";
 import { listenInEffect } from "../lib/listen";
 import type { McpImportPreview, McpServerDto, ToolDto } from "../lib/types";
@@ -137,7 +138,7 @@ function ServerRow(props: { server: McpServerDto; onChange: () => void; onError:
               title="Remove"
               aria-label="Remove"
               onClick={act(async () => {
-                if (window.confirm(`Remove ${s.name}? Its saved secrets are deleted from the keychain.`))
+                if (await confirmBox(`Remove ${s.name}? Its saved secrets are deleted from the keychain.`))
                   await ipc.removeMcpServer(s.name);
               })}
             >
