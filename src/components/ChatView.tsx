@@ -2,7 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, use
 import { ArrowDown, Brain, FileText, PanelRight, Settings2 } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { aboutWords, COMPOSER_WORDS, switchWaitingReason } from "../lib/words";
-import { useApp, toErrorInfo, turnChatId } from "../store/app";
+import { NO_REPLY, useApp, toErrorInfo, turnChatId } from "../store/app";
 import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
 import { MessageItem } from "./MessageItem";
 import { Composer } from "./Composer";
@@ -639,8 +639,10 @@ export function ChatView() {
         // [0.0.7 P6] Why this chat's last turn stopped: kept with the chat, so it never shows
         // in another one, and Continue goes on here.
         <div className="mx-auto w-full max-w-3xl px-4 pb-2">
-          {stopped.code === "stepCap" ? (
+          {stopped.code === "stepCap" || stopped.code === NO_REPLY ? (
             // Not a failure: the turn stopped at the step limit, and the model can go on.
+            // [0.3.0 F3] Or the app kept the person's message without starting the reply (the
+            // error line below says why): Continue asks for that reply again.
             // [0.0.7] Continue appears as the turn ends, when the app may also bring its window
             // back after stepping aside for computer use: it ignores clicks for a moment.
             <ErrorBanner

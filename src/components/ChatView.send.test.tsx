@@ -26,6 +26,7 @@ const ipcMock = vi.hoisted(() => ({
   }),
   getAttachment: vi.fn(async (id: number) => `data:image/png;base64,${id}`),
   sendMessage: vi.fn<(opts: { chatId: number; text: string }, onEvent: OnEvent) => Promise<void>>(),
+  regenerate: vi.fn<(chatId: number, messageId: number, onEvent: OnEvent) => Promise<void>>(async () => undefined),
   stopGeneration: vi.fn<(chatId?: number | null) => Promise<void>>(async () => undefined),
   searchMentions: vi.fn(async () => ({ hits: [], indexing: false, files: 0, folders: 0 })),
   resolveMentions: vi.fn(async () => []),
@@ -171,6 +172,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   fixtures.details.clear();
   ipcMock.sendMessage.mockImplementation(taken);
+  ipcMock.regenerate.mockImplementation(async () => undefined);
+  ipcMock.getChat.mockImplementation(async (chatId: number) => fixtures.details.get(chatId));
   ipcMock.stopGeneration.mockImplementation(async () => undefined);
 });
 afterEach(() => {
@@ -221,6 +224,147 @@ describe("a message the app refuses", () => {
     expect(ipcMock.sendMessage.mock.calls[0]?.[0]).toMatchObject({ chatId: 1, text: "What is 3 + 3?", parentId: null });
     expect(screen.getByRole("alert").textContent).toContain("A different model is loaded right now.");
     expect((screen.getByRole("textbox", { name: "Edit message" }) as HTMLTextAreaElement).value).toBe("What is 3 + 3?");
+  });
+});
+
+// [0.3.0 F3 fix round 1] The app checks a message, stores it, and only then gets the turn
+// ready. A failure there (pinned text that does not fit) comes back before the reply starts,
+// like a refusal, with the message already in the chat. The box kept the text, the stored
+// message was not on screen, and the next Send stored it a second time.
+describe("a message the app kept although the reply could not start", () => {
+  const PINNED: ErrorInfo = {
+    code: "pinned_do_not_fit",
+    message: "The pinned text does not fit in what the model can remember.",
+    nextStep: "Unpin something, or give the model more memory in Model settings.",
+    details: "",
+  };
+  const SAVED = "Your message was saved, but the reply did not start.";
+  const ASKED = [message(1, "user", "What is 2 + 2?"), message(2, "assistant", "4")];
+
+  /** The app stores the message as `stored` in chat `chatId`, then fails before the reply starts. */
+  function storeThenFail(chatId: number, modelRef: string | null, stored: MessageDto[]) {
+    ipcMock.sendMessage.mockImplementationOnce(async () => {
+      fixtures.details.set(chatId, chat(chatId, modelRef, stored));
+      throw PINNED;
+    });
+  }
+
+  /** Lets Continue's input delay pass. */
+  async function settle() {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, INPUT_DELAY_MS + 50));
+    });
+  }
+
+  it("empties the box, shows the message once with the error, and Continue asks for the reply without sending again", async () => {
+    show(chat(1, "remote:1:m", ASKED));
+    storeThenFail(1, "remote:1:m", [...ASKED, message(3, "user", "And what is 3 + 3?")]);
+    type("And what is 3 + 3?");
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+    });
+    await waitFor(() => expect(screen.getAllByText("And what is 3 + 3?")).toHaveLength(1));
+    expect(box().value).toBe("");
+    expect(screen.getByRole("alert").textContent).toContain("The pinned text does not fit");
+    // The chat says what happened to the message, and offers the way on.
+    expect(screen.getByRole("status").textContent).toContain(SAVED);
+    expect(screen.getByRole("status").textContent).toContain("Choose Continue to ask for the reply again.");
+    // Nothing is left to send a second time.
+    expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+    });
+    expect(ipcMock.sendMessage).toHaveBeenCalledTimes(1);
+
+    // Continue asks for the reply to the stored message; the app refuses again (the reason is
+    // still there): no third message, and Continue is still offered.
+    ipcMock.regenerate.mockRejectedValueOnce(PINNED);
+    await settle();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    });
+    expect(ipcMock.regenerate).toHaveBeenCalledTimes(1);
+    expect(ipcMock.regenerate.mock.calls[0]?.slice(0, 2)).toEqual([1, 3]);
+    expect(ipcMock.sendMessage).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByText("And what is 3 + 3?")).toHaveLength(1);
+    expect(screen.getByRole("status").textContent).toContain(SAVED);
+
+    // The reason is dealt with: the reply is written, and the notice goes.
+    ipcMock.regenerate.mockImplementationOnce(async (_chat, _message, onEvent) => {
+      onEvent({ type: "started", userMessageId: null });
+      fixtures.details.set(
+        1,
+        chat(1, "remote:1:m", [...ASKED, message(3, "user", "And what is 3 + 3?"), message(4, "assistant", "6")]),
+      );
+      onEvent({ type: "finished", status: "complete", message: null });
+    });
+    await settle();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    });
+    await waitFor(() => expect(screen.getByText("6")).toBeTruthy());
+    expect(ipcMock.regenerate.mock.calls[1]?.slice(0, 2)).toEqual([1, 3]);
+    expect(ipcMock.sendMessage).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(SAVED)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("on the first message of a new chat: the chat is open with its message, and no box keeps the text", async () => {
+    show(null);
+    ipcMock.sendMessage.mockImplementationOnce(async (opts) => {
+      fixtures.details.set(opts.chatId, chat(opts.chatId, `local:${A}`, [message(1, "user", "My very first question")]));
+      throw PINNED;
+    });
+    type("My very first question");
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+    });
+    await waitFor(() => expect(screen.getAllByText("My very first question")).toHaveLength(1));
+    expect(useApp.getState().activeChatId).toBe(9);
+    expect(box().value).toBe("");
+    expect(screen.getByRole("alert").textContent).toContain("The pinned text does not fit");
+    expect(screen.getByRole("status").textContent).toContain(SAVED);
+    expect(screen.getByRole("button", { name: "Continue" })).toBeTruthy();
+    // Nothing was left behind for the first screen.
+    await act(async () => {
+      await useApp.getState().openChat(null);
+    });
+    expect(box().value).toBe("");
+  });
+
+  it("closes the edit box and shows the stored edit when it was an edit", async () => {
+    show(chat(1, "remote:1:m", ASKED));
+    // The edit is stored as a second version of the first message; the chat shows it now.
+    storeThenFail(1, "remote:1:m", [{ ...message(3, "user", "What is 3 + 3?"), parentId: null, siblingIds: [1, 3] }]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Edit and resend" }));
+    });
+    const edit = screen.getByRole("textbox", { name: "Edit message" });
+    fireEvent.change(edit, { target: { value: "What is 3 + 3?" } });
+    await act(async () => {
+      fireEvent.click(within(edit.closest("form")!).getByRole("button", { name: "Send" }));
+    });
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull());
+    expect(screen.getAllByText("What is 3 + 3?")).toHaveLength(1);
+    expect(screen.queryByText("What is 2 + 2?")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("The pinned text does not fit");
+    expect(screen.getByRole("status").textContent).toContain(SAVED);
+    expect(ipcMock.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the message in the box when the chat cannot be read again", async () => {
+    show(chat(1, "remote:1:m", ASKED));
+    ipcMock.sendMessage.mockImplementationOnce(async () => {
+      ipcMock.getChat.mockRejectedValueOnce(new Error("the chat could not be read"));
+      throw PINNED;
+    });
+    type("And what is 3 + 3?");
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+    });
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("The pinned text does not fit"));
+    expect(box().value).toBe("And what is 3 + 3?");
+    expect(screen.queryByText(SAVED)).toBeNull();
   });
 });
 
