@@ -9,6 +9,11 @@
 //!   after `。`, `！` and `？`, so those end a sentence wherever they are; another mark or a
 //!   closing quote right after one stays with its sentence. Short sentences are not merged:
 //!   each is its own piece.
+//! - **Abbreviations.** The full stop of a title or a short form does not end a sentence:
+//!   "Dr. Smith is here." is one piece, and so is "a tool, e.g. a saw". The list is
+//!   `ABBREVIATIONS`. "No." is one only before a number ("No. 5"), and "etc." only before a
+//!   small letter. An initial is one too ("J. K. Rowling"): a single capital letter, but "I"
+//!   and "A" only beside another initial ("A. A. Milne"), as "So did I." is a whole sentence.
 //! - **Paragraphs.** An empty line ends a paragraph: the piece before it has
 //!   [`Piece::ends_paragraph`] set.
 //! - **Long sentences.** A piece holds at most [`MAX_PIECE_CHARS`] characters. A longer
@@ -23,12 +28,17 @@
 //! - **Unknown names.** A line shaped like `Name: words` whose name is no voice is spoken
 //!   as written, name included. The name is listed in [`Split::unknown_names`], so the
 //!   card can say "No voice called 'Bob'", but only when the text has a voice name too.
-//!
-//! An abbreviation ends a sentence like any other full stop before a space: "Dr. Smith" is
-//! two pieces.
 
 /// The most characters (`char`s) one piece holds.
 pub const MAX_PIECE_CHARS: usize = 300;
+
+/// Words whose full stop does not end a sentence, in small letters and without that full
+/// stop: titles and short forms that another word always follows. Two more are
+/// abbreviations only some of the time and are in [`abbreviates`]: "no." before a number and
+/// "etc." before a small letter.
+const ABBREVIATIONS: [&str; 12] = [
+    "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "mt", "e.g", "i.e",
+];
 
 /// The most characters a voice name holds (design 6.4).
 const MAX_NAME_CHARS: usize = 40;
@@ -173,13 +183,76 @@ fn first_sentence(text: &str) -> (&str, &str) {
         let ends = if is_wide_stop(c) {
             next.is_none_or(|next| !(is_stop(next) || is_wide_stop(next) || closes(next)))
         } else {
-            is_stop(c) && next.is_none_or(char::is_whitespace)
+            is_stop(c)
+                && next.is_none_or(char::is_whitespace)
+                && !(c == '.' && abbreviates(&text[..at], &text[at + 1..]))
         };
         if ends {
             return text.split_at(at + c.len_utf8());
         }
     }
     (text, "")
+}
+
+/// Whether the full stop between `before` and `after` belongs to an abbreviation or an
+/// initial, and so does not end a sentence. The word it ends is what follows the last
+/// whitespace, opening bracket or opening quote of `before`; its case does not matter.
+fn abbreviates(before: &str, after: &str) -> bool {
+    let word = before
+        .rsplit(|c: char| c.is_whitespace() || opens(c))
+        .next()
+        .unwrap_or_default();
+    let earlier = &before[..before.len() - word.len()];
+    let next_word = after.split_whitespace().next().unwrap_or_default();
+    if word.eq_ignore_ascii_case("no") {
+        // "No. 5" is a number. "No." before anything else is an answer.
+        next_word.starts_with(char::is_numeric)
+    } else if word.eq_ignore_ascii_case("etc") {
+        // "pens, etc. and paper" goes on. "pens, etc. Then we left" does not.
+        next_word.starts_with(char::is_lowercase)
+    } else {
+        ABBREVIATIONS
+            .iter()
+            .any(|known| word.eq_ignore_ascii_case(known))
+            || is_initial(word, earlier, next_word)
+    }
+}
+
+/// Whether `word`, which a full stop follows, is an initial as in "J. K. Rowling": one
+/// capital letter. "I" and "A" are words of their own ("So did I."), so they are initials
+/// only beside another initial ("A. A. Milne"): when the word before (the last of
+/// `earlier`) or the word after (`next_word`) is one capital letter and a full stop.
+fn is_initial(word: &str, earlier: &str, next_word: &str) -> bool {
+    let mut letters = word.chars();
+    let (Some(letter), None) = (letters.next(), letters.next()) else {
+        return false;
+    };
+    if !letter.is_uppercase() {
+        return false;
+    }
+    if !matches!(letter, 'I' | 'A') {
+        return true;
+    }
+    let previous_word = earlier.split_whitespace().next_back().unwrap_or_default();
+    capital_and_stop(next_word) || capital_and_stop(previous_word.trim_start_matches(opens))
+}
+
+/// Whether `word` is one capital letter and a full stop, such as "K.".
+fn capital_and_stop(word: &str) -> bool {
+    let mut chars = word.chars();
+    matches!(
+        (chars.next(), chars.next(), chars.next()),
+        (Some(letter), Some('.'), None) if letter.is_uppercase()
+    )
+}
+
+/// An opening bracket or quote, which a word may come right after: `(`, `[`, `"`, `'`, the
+/// curly `“` and `‘`, and the German `„` and French `«`.
+fn opens(c: char) -> bool {
+    matches!(
+        c,
+        '(' | '[' | '"' | '\'' | '\u{201c}' | '\u{2018}' | '\u{201e}' | '\u{ab}'
+    )
 }
 
 /// A mark that ends a sentence when whitespace or the end of the line follows it. The last
@@ -347,6 +420,86 @@ mod tests {
     #[test]
     fn short_neighbouring_sentences_are_not_merged() {
         assert_eq!(texts("Hi. Yes. No."), ["Hi.", "Yes.", "No."]);
+    }
+
+    // ---- Abbreviations ------------------------------------------------------------------------
+
+    #[test]
+    fn an_abbreviation_does_not_end_a_sentence() {
+        assert_eq!(
+            texts("Dr. Smith is here. He waits."),
+            ["Dr. Smith is here.", "He waits."]
+        );
+        for whole in [
+            "Mr. and Mrs. Hale left.",
+            "It was Prof. Lee vs. the board.",
+            "Use a tool, e.g. a saw, i.e. something sharp.",
+            "Ms. Day, Sr. Paz and Tom Hale Jr. went up Mt. Fuji from St. Ives.",
+            // Whatever its case, and right after an opening bracket or quote.
+            "DR. SMITH met (Dr. Jones), \"mr. Hale\" and 'Prof. Lee' there.",
+        ] {
+            assert_eq!(texts(whole), [whole], "{whole}");
+        }
+        // A word that only ends like one is not one.
+        assert_eq!(
+            texts("It was the worst. Most agree."),
+            ["It was the worst.", "Most agree."]
+        );
+    }
+
+    #[test]
+    fn etc_ends_a_sentence_unless_a_small_letter_follows() {
+        assert_eq!(
+            texts("We sold pens, paper, etc. and left."),
+            ["We sold pens, paper, etc. and left."]
+        );
+        assert_eq!(
+            texts("We sold pens, etc. Then we left."),
+            ["We sold pens, etc.", "Then we left."]
+        );
+    }
+
+    #[test]
+    fn no_is_an_abbreviation_only_before_a_number() {
+        assert_eq!(
+            texts("See No. 5 for more. No. That is wrong."),
+            ["See No. 5 for more.", "No.", "That is wrong."]
+        );
+    }
+
+    #[test]
+    fn an_initial_does_not_end_a_sentence() {
+        assert_eq!(
+            texts("J. K. Rowling wrote it. I read it."),
+            ["J. K. Rowling wrote it.", "I read it."]
+        );
+        // The letters of other alphabets are initials too.
+        assert_eq!(
+            texts("\u{410}. \u{421}. Пушкин писал. Я читал."),
+            ["\u{410}. \u{421}. Пушкин писал.", "Я читал."]
+        );
+        // A small letter is not an initial.
+        assert_eq!(texts("Pick a or b. Then go."), ["Pick a or b.", "Then go."]);
+    }
+
+    #[test]
+    fn i_and_a_are_initials_only_beside_another_initial() {
+        assert_eq!(
+            texts("So did I. Then we left."),
+            ["So did I.", "Then we left."]
+        );
+        assert_eq!(
+            texts("It was plan A. Then we left."),
+            ["It was plan A.", "Then we left."]
+        );
+        assert_eq!(
+            texts("A. A. Milne wrote it. I read it."),
+            ["A. A. Milne wrote it.", "I read it."]
+        );
+        assert_eq!(
+            texts("Ask I. A. Richards or (J. A. Baker). I did."),
+            ["Ask I. A. Richards or (J. A. Baker).", "I did."]
+        );
     }
 
     #[test]
@@ -771,6 +924,19 @@ mod tests {
         assert_eq!(
             split(&text, &["Mira"]).unknown_names,
             [forty.as_str(), "Old Bob", "鲍勃"]
+        );
+    }
+
+    #[test]
+    fn an_unknown_name_may_hold_an_abbreviation() {
+        let split = split("Mira: Hi.\nDr. Who: Run, you J. Doe!", &["Mira"]);
+        assert_eq!(split.unknown_names, ["Dr. Who"]);
+        assert_eq!(
+            split.pieces,
+            [
+                piece("Hi.", Some(0), false),
+                piece("Dr. Who: Run, you J. Doe!", None, false),
+            ]
         );
     }
 }
