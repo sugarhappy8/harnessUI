@@ -3,6 +3,7 @@ import { ArrowDown, Brain, FileText, PanelRight, Settings2 } from "lucide-react"
 import * as ipc from "../lib/ipc";
 import { aboutWords } from "../lib/words";
 import { useApp, toErrorInfo, turnChatId } from "../store/app";
+import { isLoadedNow } from "../store/modelChange";
 import { MessageItem } from "./MessageItem";
 import { Composer } from "./Composer";
 import { ModelPicker } from "./ModelPicker";
@@ -15,7 +16,7 @@ import { ErrorBanner } from "./ErrorBanner";
 import { ToolCallCard, type ToolCallView } from "./ToolCallCard";
 import { ToolsPanel } from "./ToolsPanel";
 import { ApprovalModeMenu } from "./AllowAllButton";
-import { FolderChip } from "./FolderChip";
+import { FolderChip, visiblePath } from "./FolderChip";
 import { ApprovalCard } from "./ApprovalCard";
 import { Markdown } from "./Markdown";
 import { EmptyChat, Welcome } from "./Welcome";
@@ -267,11 +268,33 @@ export function ChatView() {
   }, [scrollKey]);
 
   const modelRef = detail?.chat.modelRef ?? null;
+  const localPath = modelRef?.startsWith("local:") ? modelRef.slice(6) : null;
+  // [0.3.0 F2] One local model is loaded at a time, and each chat remembers its own. What the
+  // runtime reports (ready, how much it remembers, tools, thinking) is this chat's only while
+  // the loaded model is this chat's: the app refuses a message sent to any other.
+  const loadedHere = localPath !== null && isLoadedNow(runtime, localPath);
+  // Another model is loaded, is loading or failed to load: here the header says
+  // "Not loaded · Load" (RuntimeIndicator), which loads this chat's own.
+  const otherModel =
+    localPath !== null &&
+    !!runtime &&
+    runtime.modelPath !== localPath &&
+    (runtime.state === "ready" || runtime.state === "starting" || runtime.state === "failed");
   let disabledReason: string | null = null;
   // With no chat open, sending starts one with the loaded model.
-  if (!detail) disabledReason = runtime?.state === "ready" ? null : "Choose a model to start chatting";
+  if (!detail)
+    disabledReason =
+      runtime?.state === "ready"
+        ? null
+        : runtime?.state === "starting"
+          ? "The model is still loading…"
+          : "Choose a model to start chatting";
   else if (!modelRef) disabledReason = "Choose a model above to start chatting";
-  else if (modelRef.startsWith("local:") && runtime?.state === "starting")
+  else if (otherModel) {
+    // The model by its file name, as the list above names it.
+    const name = visiblePath(localPath.split(/[\\/]/).pop() ?? localPath);
+    disabledReason = `${name} is not loaded. Choose Load at the top.`;
+  } else if (modelRef.startsWith("local:") && runtime?.state === "starting")
     disabledReason = "The model is still loading…";
   else if (modelRef.startsWith("local:") && runtime?.state === "stopped" && runtime.unloadedPath)
     disabledReason = "The model was unloaded to free memory. Choose Load at the top to load it again.";
@@ -291,10 +314,9 @@ export function ChatView() {
         : lastAssistant?.promptTokens !== null && lastAssistant?.promptTokens !== undefined
           ? lastAssistant.promptTokens + (lastAssistant.completionTokens ?? 0)
           : null;
-  const nCtx = live?.nCtx ?? (modelRef?.startsWith("local:") ? (runtime?.nCtx ?? null) : null);
+  const nCtx = live?.nCtx ?? (loadedHere ? (runtime?.nCtx ?? null) : null);
   // Thinking on and off: a local model that can think, or [0.0.7 P5] Claude on its endpoint.
-  const thinkingSwitch =
-    !!detail && ((!!modelRef?.startsWith("local:") && !!runtime?.thinking) || !!detail.chat.endpointThinking);
+  const thinkingSwitch = !!detail && ((loadedHere && !!runtime?.thinking) || !!detail.chat.endpointThinking);
   // [0.0.7 P5] A model whose thinking cannot stop (Claude Opus 5.5): "off" is "low".
   const offWord = detail?.chat.endpointThinkingLow ? "low" : "off";
 
@@ -302,7 +324,6 @@ export function ChatView() {
   // message its line goes under.
   const summary = detail?.summary ?? null;
   const dividerAfter = summary ? summaryDividerAfter(messages, summary.lastMessageId) : null;
-  const localPath = modelRef?.startsWith("local:") ? modelRef.slice(6) : null;
 
   // Stable callbacks, so the memoised messages are not rendered again for every token.
   // [0.0.7 P6] The new message keeps the attachments left in the edit box.
@@ -422,7 +443,7 @@ export function ChatView() {
               chatId={detail.chat.id}
               nCtx={nCtx}
               workingFolder={detail.chat.workingFolder ?? null}
-              unsupported={!!modelRef?.startsWith("local:") && runtime?.state === "ready" && !runtime.supportsTools}
+              unsupported={loadedHere && runtime?.state === "ready" && !runtime.supportsTools}
             />
             <FolderChip chatId={detail.chat.id} workingFolder={detail.chat.workingFolder ?? null} />
             <ApprovalModeMenu chatId={detail.chat.id} />

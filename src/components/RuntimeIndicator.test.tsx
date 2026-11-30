@@ -439,7 +439,8 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
   });
 
   it("shows the model file name and path with hidden and right-to-left characters as codes", async () => {
-    await show(status({ modelName: "X-\u202Efuug.Q4_K_M.gguf\u200B", modelPath: "/models/X-\u202Efuug.Q4_K_M.gguf\u200B" }));
+    const path = "/models/X-\u202Efuug.Q4_K_M.gguf\u200B";
+    await show(status({ modelName: "X-\u202Efuug.Q4_K_M.gguf\u200B", modelPath: path }), chat(`local:${path}`));
     const button = screen.getByRole("button", { name: "Model menu" });
     expect(button.title).toBe("Remembers about 24,000 words (Automatic)\n/models/X-\\u{202E}fuug.Q4_K_M.gguf\\u{200B}");
     await openMenu();
@@ -672,5 +673,88 @@ describe("RuntimeIndicator: a chat load waits while Studio uses the graphics car
     useStudio.setState({ live: { "local-run": { ...LOCAL_RUN, status: "running" } } });
     await show(status());
     expect(screen.queryByText(WAITING)).toBeNull();
+  });
+});
+
+// [0.3.0 F2] One local model is loaded at a time, and each chat remembers its own. The header of
+// a chat on model B showed model A's state under B's name: its ready line, how much it
+// remembers and its menu, or its load. The state is the chat's only when the model is.
+describe("RuntimeIndicator: a chat whose model is not the one loaded (0.3.0)", () => {
+  const B = "local:/models/b.gguf";
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.modelBusy.mockResolvedValue(IDLE);
+    ipcMock.shareStatus.mockResolvedValue(SHARE_OFF);
+    useWaiting.setState({ change: null, kind: null });
+    useRestartNote.setState({ shown: false });
+    useStudio.setState({ live: {} });
+  });
+  afterEach(cleanup);
+
+  it("says Not loaded while another model is ready, and Load loads the chat's own", async () => {
+    await show(status({ settingsChanged: true }), chat(B));
+    // Nothing of model A: its ready line, its memory, its menu, its notes.
+    expect(document.querySelector("[data-ready-line]")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Model menu" })).toBeNull();
+    expect(text()).not.toMatch(/Remembers|24,000|Change|Settings changed/);
+    expect(ipcMock.shareStatus).not.toHaveBeenCalled();
+    const load = screen.getByRole("button", { name: "Load" });
+    expect((load.parentElement as HTMLElement).title).toBe("Not loaded");
+    expect(text()).toContain("Not loaded");
+    await click(load);
+    await vi.waitFor(() => expect(ipcMock.loadLocalModel).toHaveBeenCalledWith("/models/b.gguf", null, true));
+  });
+
+  it("does not show another model's load, or why it failed", async () => {
+    await show(status({ state: "starting", progress: 0.45, loadStage: { kind: "readingModel" } }), chat(B));
+    expect(document.querySelector("[data-loading-line]")).toBeNull();
+    expect(text()).not.toContain("Loading model");
+    expect(screen.getByRole("button", { name: "Load" })).toBeTruthy();
+    cleanup();
+    await show(
+      status({
+        state: "failed",
+        error: { code: "load_failed", message: "This model doesn't fit.", nextStep: "", details: "" },
+      }),
+      chat(B),
+    );
+    expect(text()).not.toMatch(/Didn't load|This model doesn't fit\./);
+    // Try again and Model settings… there are model A's.
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Model settings…" })).toBeNull();
+    expect(text()).toContain("Not loaded");
+    await click(screen.getByRole("button", { name: "Load" }));
+    await vi.waitFor(() => expect(ipcMock.loadLocalModel).toHaveBeenCalledWith("/models/b.gguf", null, true));
+  });
+
+  it("keeps the waiting line and its Cancel while a change waits for the loaded model", async () => {
+    // The chat picked model B while a reply was written with model A: B loads when it ends.
+    useWaiting.setState({ change: "switch", kind: "switch" });
+    await show(status({ reloadWaiting: true }), chat(B));
+    expect(document.querySelector("[data-ready-line]")).toBeNull();
+    expect(text()).toContain("Not loaded");
+    expect(screen.getByRole("button", { name: "Load" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("Changes the model when the reply ends");
+    expect(ipcMock.modelBusy).toHaveBeenCalled();
+    await click(screen.getByRole("button", { name: "Cancel" }));
+    expect(ipcMock.cancelPendingReload).toHaveBeenCalled();
+  });
+
+  it("says a load waits for Studio without the other model's ready line", async () => {
+    await show(status({ waitingForStudio: true }), chat(B));
+    expect(document.querySelector("[data-ready-line]")).toBeNull();
+    expect(text()).not.toMatch(/Remembers|24,000/);
+    screen.getByText("Studio is using the graphics card. The chat model loads when it finishes.");
+  });
+
+  it("still shows its own model's states", async () => {
+    await show(status({ modelPath: "/models/b.gguf", modelName: "b.gguf" }), chat(B));
+    expect(text()).toContain("Remembers about 24,000 words (Automatic)");
+    cleanup();
+    await show(status({ modelPath: "/models/b.gguf", modelName: "b.gguf", state: "starting", progress: null }), chat(B));
+    expect(text()).toContain("Loading model…");
+    cleanup();
+    await show(status({ modelPath: "/models/b.gguf", modelName: "b.gguf", state: "failed" }), chat(B));
+    expect(text()).toContain("Didn't load");
   });
 });

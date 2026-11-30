@@ -133,6 +133,9 @@ const MENU_ITEM =
  * the ready line with a menu (Reload, Model settings…, Unload to free memory), the slow
  * states and step-downs as visible text with one action, and the D3 waiting line. It also
  * hosts the model settings panel and the D3 question for the whole chat window.
+ * [0.3.0 F2] One local model is loaded at a time, and each chat remembers its own: loading,
+ * ready and failed are shown only in a chat on that model. Any other local chat says
+ * "Not loaded · Load", and Load loads its own.
  */
 export function RuntimeIndicator() {
   return (
@@ -173,6 +176,23 @@ function StudioWait(props: { onError: (err: unknown) => void }) {
   );
 }
 
+/** The D3 waiting line: a change waits for the loaded model to be free, and Cancel drops it. */
+function WaitingLine(props: { words: string; onError: (err: unknown) => void }) {
+  return (
+    <div className="flex max-w-[34rem] min-w-0 items-center gap-1.5 text-[11px] text-warning" role="status">
+      <span className="truncate">{props.words}</span>
+      <span aria-hidden>·</span>
+      <button
+        type="button"
+        onClick={() => void ipc.cancelPendingReload().catch(props.onError)}
+        className="shrink-0 underline hover:text-fg"
+      >
+        Cancel
+      </button>
+    </div>
+  );
+}
+
 function Status() {
   const runtime = useApp((s) => s.runtime);
   const detail = useApp((s) => s.detail);
@@ -184,8 +204,12 @@ function Status() {
   const visible = usePageVisible();
   const modelRef = detail?.chat.modelRef ?? null;
   const isLocal = modelRef?.startsWith("local:") ?? false;
-  const ready = isLocal && runtime?.state === "ready";
-  const waitingLine = ready && (runtime.reloadWaiting || waiting !== null);
+  const chatPath = isLocal && modelRef ? modelRef.slice(6) : null;
+  // [0.3.0 F2] The state is the loaded model's: it is this chat's only when the model is.
+  const mine = chatPath !== null && runtime?.modelPath === chatPath;
+  const ready = mine && runtime?.state === "ready";
+  // A change waits for the loaded model to be free: said in every local chat, with its Cancel.
+  const waitingLine = isLocal && runtime?.state === "ready" && (runtime.reloadWaiting || waiting !== null);
 
   // The first reply after a restart is slower; the note goes once a reply has ended.
   const wasGenerating = useRef(generating);
@@ -202,11 +226,11 @@ function Status() {
   const fail = (err: unknown) => showError(toErrorInfo(err));
   const reload = (force: boolean) => void reloadModel(useApp.getState().runtime, force).catch(fail);
   const settings = () => runtime.modelPath && openModelSettings(runtime.modelPath);
-  const chatPath = modelRef ? modelRef.slice(6) : null;
   // A load waits for a local Studio job: the line says so in place of the state of the model
-  // loaded now, except a ready model's line (it still writes replies), which it goes under.
+  // loaded now, except this chat's own ready model's line (it still writes replies), which it
+  // goes under.
   const studioWait = runtime.waitingForStudio === true;
-  if (studioWait && runtime.state !== "ready") {
+  if (studioWait && !ready) {
     return (
       <div data-header-state="waiting-for-studio" className="flex min-w-[12rem] flex-1 flex-col justify-center text-xs">
         <StudioWait onError={fail} />
@@ -214,7 +238,7 @@ function Status() {
     );
   }
 
-  if (runtime.state === "starting") {
+  if (mine && runtime.state === "starting") {
     const pct = runtime.progress !== null ? Math.round(runtime.progress * 100) : null;
     const stage = runtime.loadStage ? ` · ${loadStageWords(runtime.loadStage)}` : "";
     const end = pct !== null ? ` ${pct}%` : "…";
@@ -258,7 +282,7 @@ function Status() {
     );
   }
 
-  if (runtime.state === "ready") {
+  if (mine && runtime.state === "ready") {
     const notes = runtimeNotes(runtime, { restarted, hasMessages: (detail?.messages.length ?? 0) > 0 });
     const top = notes[0] ?? null;
     const run = (action: NoteAction) =>
@@ -378,17 +402,7 @@ function Status() {
         {studioWait ? (
           <StudioWait onError={fail} />
         ) : waitingLine ? (
-          <div className="flex max-w-[34rem] min-w-0 items-center gap-1.5 text-[11px] text-warning" role="status">
-            <span className="truncate">{waitingWords(waiting ?? running ?? "reload", busy)}</span>
-            <span aria-hidden>·</span>
-            <button
-              type="button"
-              onClick={() => void ipc.cancelPendingReload().catch(fail)}
-              className="shrink-0 underline hover:text-fg"
-            >
-              Cancel
-            </button>
-          </div>
+          <WaitingLine words={waitingWords(waiting ?? running ?? "reload", busy)} onError={fail} />
         ) : (
           top && (
             <div className="flex max-w-[34rem] min-w-0 items-start gap-1.5 text-[11px] text-warning" role="status">
@@ -407,7 +421,7 @@ function Status() {
     );
   }
 
-  if (runtime.state === "failed") {
+  if (mine && runtime.state === "failed") {
     // Why, as visible text: the error, else what the load had to change before it gave up.
     const why =
       runtime.error?.message ||
@@ -457,12 +471,14 @@ function Status() {
     return <span className="text-xs whitespace-nowrap text-fg-muted">Unloading…</span>;
   }
 
-  // Stopped: unloaded by the user, or never loaded since the app started. In the narrowest
-  // header, where the usage line's icons keep their room (0.0.6 item 6), only "Load" shows,
-  // whole; the state is its tooltip (and the message box's placeholder says it too).
+  // Stopped: unloaded by the user, or never loaded since the app started. [0.3.0 F2] Or the
+  // model that is loaded, is loading or failed to load is another chat's: this chat's own is
+  // not loaded, and Load loads it. In the narrowest header, where the usage line's icons keep
+  // their room (0.0.6 item 6), only "Load" shows, whole; the state is its tooltip (and the
+  // message box's placeholder says it too).
   const unloaded = runtime.unloadedPath !== null;
   const stateWords = unloaded ? "Unloaded to free memory" : "Not loaded";
-  return (
+  const notLoaded = (
     <span className="flex min-w-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-muted" title={stateWords}>
       <span className="truncate @max-xl:hidden">{stateWords}</span>
       <span aria-hidden className="@max-xl:hidden">
@@ -476,5 +492,14 @@ function Status() {
         Load
       </button>
     </span>
+  );
+  if (!waitingLine) return notLoaded;
+  // A change still waits for the model that is loaded (this chat picked its own while a reply
+  // was being written): the waiting line and its Cancel stay in sight under the state.
+  return (
+    <div className="flex min-w-[12rem] flex-1 flex-col justify-center gap-0.5 text-xs leading-tight">
+      {notLoaded}
+      <WaitingLine words={waitingWords(waiting ?? running ?? "reload", busy)} onError={fail} />
+    </div>
   );
 }
