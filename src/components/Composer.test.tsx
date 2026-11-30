@@ -605,6 +605,21 @@ describe("what is written belongs to its chat (0.3.0 F3)", () => {
     expect(within(attachments()!).getByRole("img").getAttribute("alt")).toBe("slow.png");
   });
 
+  it("a picture still being read when the message is sent stays in the box for the next one", async () => {
+    const { box, onSend } = open(3);
+    type(box, "First question");
+    fireEvent.paste(box, { clipboardData: { files: [png("late.png")] } });
+    // Enter before the picture is read: the message goes without it, and the box empties.
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    expect(onSend).toHaveBeenCalledWith("First question", [], [], []);
+    expect(box.value).toBe("");
+    // The picture arrives in the emptied box, for the next message.
+    expect((await screen.findByRole("img")).getAttribute("alt")).toBe("late.png");
+    expect(box.value).toBe("");
+  });
+
   it("a note about a file that was not taken stays with its chat", async () => {
     const { box, go } = open(3);
     const bitmap = new File([new Uint8Array([0x42, 0x4d])], "old-scan.bmp", { type: "image/bmp" });

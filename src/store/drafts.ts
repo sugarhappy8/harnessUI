@@ -169,8 +169,9 @@ export function releaseDraft(id: number): void {
   }
   held.delete(id);
   const key = keyOfDraft(id);
-  const draft = key === undefined ? undefined : useDrafts.getState().byChat[key];
-  if (key !== undefined && draft) keep(key, draft);
+  const { byChat } = useDrafts.getState();
+  const draft = key === undefined ? undefined : byChat[key];
+  if (key !== undefined && draft && isEmpty(draft)) useDrafts.setState({ byChat: without(byChat, key) });
 }
 
 /** Chat `chatId` was just made while no chat was open: what was written for it is its draft. */
