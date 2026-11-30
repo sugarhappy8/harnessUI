@@ -400,3 +400,131 @@ describe("a chat's Rename and Delete", () => {
     }
   });
 });
+
+// [0.3.0 F6 fix round 1] Now that the keyboard reaches Rename and Delete, the focus must not fall
+// to the page when the edit box or the deleted chat's row goes away: the next Tab would start
+// again from the top of the window.
+describe("where the focus goes after a rename or a delete", () => {
+  const original = useApp.getState();
+  afterEach(() => {
+    cleanup();
+    useApp.setState({ renameChat: original.renameChat, deleteChat: original.deleteChat });
+  });
+
+  const three = [
+    { id: 1, title: "Install the toolchain", updatedAt: 0, snippet: null },
+    { id: 2, title: "Holiday plans", updatedAt: 0, snippet: null },
+    { id: 3, title: "Sourdough schedule", updatedAt: 0, snippet: null },
+  ];
+
+  /** The list with `chats`; a delete takes its chat out of the list, as the app's does. */
+  function show(chats = three) {
+    useStudio.setState({ view: "chat", live: {} });
+    useApp.setState({
+      runtime: null,
+      chats: chats as never,
+      activeChatId: null,
+      search: "",
+      approvals: [],
+      generation: null,
+      runningTurn: null,
+      error: null,
+      renameChat: vi.fn(async () => undefined),
+      deleteChat: vi.fn(async (id: number) => {
+        useApp.setState({ chats: useApp.getState().chats.filter((c) => c.id !== id) });
+      }),
+    });
+    render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
+  }
+
+  const row = (title: string) => screen.getByRole("button", { name: title });
+
+  /** A rename started from the chat's Rename button, as Enter on it does: the title's box. */
+  function startRename(title: string): HTMLElement {
+    fireEvent.click(screen.getByRole("button", { name: `Rename ${title}` }));
+    return screen.getByRole("textbox", { name: "Chat title" });
+  }
+
+  /** The question's box hands the focus on a moment after it closes. */
+  const closed = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+
+  /** Delete on the chat's row, then Delete in the question. */
+  async function deleteChat(title: string) {
+    fireEvent.click(screen.getByRole("button", { name: `Delete ${title}` }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    });
+    await closed();
+    expect(screen.queryByRole("button", { name: title })).toBeNull();
+  }
+
+  it("after a rename is saved, it is back on that chat", async () => {
+    show();
+    const box = startRename("Holiday plans");
+    expect(document.activeElement).toBe(box);
+    fireEvent.change(box, { target: { value: "Summer plans" } });
+    await act(async () => {
+      fireEvent.submit(box.closest("form") as HTMLFormElement);
+    });
+    expect(useApp.getState().renameChat).toHaveBeenCalledWith(2, "Summer plans");
+    expect(document.activeElement).toBe(row("Holiday plans"));
+  });
+
+  it("after a rename is cancelled with Escape, it is back on that chat", () => {
+    show();
+    const box = startRename("Holiday plans");
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Chat title" })).toBeNull();
+    expect(useApp.getState().renameChat).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(row("Holiday plans"));
+  });
+
+  it("stays where a click elsewhere put it, which also ends the rename", () => {
+    show();
+    startRename("Holiday plans");
+    const search = screen.getByRole("textbox", { name: "Search chats" });
+    // A click on another field moves the focus there, and the title's box loses it.
+    act(() => search.focus());
+    expect(screen.queryByRole("textbox", { name: "Chat title" })).toBeNull();
+    expect(document.activeElement).toBe(search);
+  });
+
+  it("is not moved after a rename started with a double click on the title", () => {
+    show();
+    fireEvent.doubleClick(row("Holiday plans"));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Chat title" }), { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Chat title" })).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("after a delete, it is on the chat that followed", async () => {
+    show();
+    await deleteChat("Holiday plans");
+    expect(useApp.getState().deleteChat).toHaveBeenCalledWith(2);
+    expect(document.activeElement).toBe(row("Sourdough schedule"));
+  });
+
+  it("after the last chat of the list is deleted, it is on the one before it", async () => {
+    show();
+    await deleteChat("Sourdough schedule");
+    expect(document.activeElement).toBe(row("Holiday plans"));
+  });
+
+  it("after the only chat is deleted, it is on New chat", async () => {
+    show([three[0]!]);
+    await deleteChat("Install the toolchain");
+    expect(screen.getByText("No chats yet.")).toBeTruthy();
+    expect(document.activeElement).toBe(row("New chat"));
+  });
+
+  it("after Cancel in the question, it is back on the Delete button that asked", async () => {
+    show();
+    const asked = screen.getByRole("button", { name: "Delete Holiday plans" });
+    fireEvent.click(asked);
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
+    await closed();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(useApp.getState().deleteChat).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(asked);
+  });
+});
