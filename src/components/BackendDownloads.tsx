@@ -134,7 +134,7 @@ export function BackendDownloads(props: { onChanged: () => void }) {
                 ) : running ? (
                   <button
                     type="button"
-                    onClick={() => void ipc.cancelPackDownload(p.id)}
+                    onClick={() => void ipc.cancelPackDownload(p.id).catch((err) => setError(toErrorInfo(err)))}
                     className="flex items-center gap-1 text-xs text-fg-muted hover:text-danger"
                   >
                     <X size={13} aria-hidden /> Cancel

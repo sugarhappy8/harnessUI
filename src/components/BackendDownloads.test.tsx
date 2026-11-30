@@ -73,6 +73,24 @@ describe("removing an installed backend", () => {
   });
 });
 
+describe("cancelling a download", () => {
+  it("says so when the download could not be cancelled", async () => {
+    ipcMock.cancelPackDownload.mockRejectedValueOnce({
+      code: "pack_cancel_failed",
+      message: "The download could not be cancelled.",
+      nextStep: "Try again.",
+      details: "",
+    });
+    await show([pack({ state: "downloading" })]);
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    });
+    expect(ipcMock.cancelPackDownload).toHaveBeenCalledWith("cuda");
+    expect(screen.getByRole("alert").textContent).toContain("The download could not be cancelled.");
+  });
+});
+
 describe("a download from an older build of the app", () => {
   it("says nothing when there is none", async () => {
     await show([pack()]);
