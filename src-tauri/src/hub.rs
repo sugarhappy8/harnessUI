@@ -1198,7 +1198,7 @@ pub(crate) fn download_refusal(s: &ModelSummary, dev_engine: bool) -> Option<App
 }
 
 /// A file in an early layout (an early Inkling 2 upload): an update does not change it.
-fn early_layout_refusal() -> AppError {
+pub(crate) fn early_layout_refusal() -> AppError {
     AppError::new(
         "cant_open",
         "This file is in an early layout this version can't read.",

@@ -163,8 +163,10 @@ pub async fn load_local_model(
         state.runtime.cancel_waiting();
         return result;
     }
-    // A kind this version's runner does not know is refused before anything is stopped: the
-    // model that works stays loaded, and the words say what is true (not "download it again").
+    // What this version's runner cannot open (a kind it does not know, a speech or picture
+    // model, an early layout: what the model list dims) is refused before anything is stopped:
+    // the model that works stays loaded, and the words say what is true (not "download it
+    // again"). The file's first bytes are read here, when it is opened, and remembered.
     if let Some(refusal) = unknown_kind_refusal(
         &model,
         plan.resolved.backend.as_deref(),
@@ -189,37 +191,36 @@ pub async fn load_local_model(
     run_load(&state, model, &plan).await
 }
 
-/// Why a model file must not be loaded because of the kind its own header names, or `None`.
-/// What loads the same on every backend of this build: a kind the list of the pinned build does
-/// not have ends in "unknown model architecture" after the loaded model was stopped, so it is
-/// refused first, in the words of that failure ([`runtime::LoadFailure::UnknownArchitecture`]);
-/// a speech or picture kind the runner does not know gets the page's words for it (no update
-/// brings those). Left to the load itself: a header that cannot be read, a file that names no
-/// kind, a development engine (`dev_engine`: it may know more) and the ROCm download (its
-/// build is newer than the list's, so it may know kinds the list lacks).
+/// Why a model file must not be loaded because of what its own first bytes say it is, or
+/// `None`: the same judge as the chat's model list, the Installed row and the click on
+/// Download (`hub::file_check`), so what they dim is what this refuses, before anything is
+/// stopped. A kind the list of the pinned build does not have ends in "unknown model
+/// architecture" after the loaded model was stopped, so it is refused first, in the words of
+/// that failure ([`runtime::LoadFailure::UnknownArchitecture`]); a speech or picture model
+/// (the runner opens some speech kinds, and the chat then fails on its first message) and a
+/// file in an early layout get the page's words for them, whatever the engine. Left to the
+/// load itself: a file whose first bytes cannot be read or name no kind, and for a kind the
+/// list lacks, a development engine (`dev_engine`: it may know more) and the ROCm download
+/// (its build is newer than the list's, so it may know kinds the list lacks).
 fn unknown_kind_refusal(
     model: &std::path::Path,
     backend: Option<&str>,
     dev_engine: bool,
 ) -> Option<AppError> {
-    if dev_engine || backend == Some("rocm") {
-        return None;
-    }
-    let header = models::read_file(model).ok()?;
-    let kind = header.architecture()?.trim();
-    if kind.is_empty() || models::arch::is_supported(kind) {
-        return None;
-    }
-    Some(match models::arch::not_for_chat(Some(kind), None) {
-        Some(models::arch::Why::Speech) => crate::studio::errors::speech_model(),
-        Some(models::arch::Why::Picture) => crate::studio::errors::picture_model(),
-        _ => {
+    use crate::hub::file_check::FileCheck;
+    let kind = crate::hub::file_check::local_kind(model)?;
+    Some(match kind.check(dev_engine || backend == Some("rocm"))? {
+        FileCheck::Opens => return None,
+        FileCheck::Speech => crate::studio::errors::speech_model(),
+        FileCheck::Picture => crate::studio::errors::picture_model(),
+        FileCheck::Layout => crate::hub::early_layout_refusal(),
+        FileCheck::UnknownKind => {
             let failure = runtime::LoadFailure::UnknownArchitecture;
             AppError::new(
                 "load_failed",
                 failure.user_message(),
                 failure.next_step(),
-                format!("unknown model architecture: {kind}"),
+                format!("unknown model architecture: {}", kind.name),
             )
         }
     })
@@ -529,7 +530,13 @@ pub async fn list_model_options(
     .then_some(status.model_path)
     .flatten();
     let chat = chat_model.as_deref().and_then(|r| r.strip_prefix("local:"));
-    let local = crate::model_options::local_options(&state.store, loaded.as_deref(), chat).await?;
+    let local = local_model_options(
+        &state.store,
+        loaded.as_deref(),
+        chat,
+        crate::hub::dev_engine(),
+    )
+    .await?;
     let mut endpoints = Vec::new();
     for p in state.store.list_providers().await? {
         let cached: Vec<ModelOptionDto> = state
@@ -544,6 +551,52 @@ pub async fn list_model_options(
         );
     }
     Ok(crate::model_options::arrange(local, endpoints))
+}
+
+/// "On this computer" for the chat's model list (`model_options::local_options`), with each
+/// file judged by its own first bytes as well (0.3.0 F7): a file opened from disk with *Open a
+/// GGUF file…* is in no installed row, and a row saved before the app kept kinds has none, so
+/// neither was dimmed and a pick was refused only after the click. The files are read once in
+/// a session, off this thread, and the list never waits for a slow disk
+/// (`hub::file_check::local_kinds`).
+async fn local_model_options(
+    store: &store::Store,
+    loaded: Option<&str>,
+    chat: Option<&str>,
+    dev_engine: bool,
+) -> Result<Vec<crate::model_options::ModelOptionEntry>, store::StoreError> {
+    let mut local = crate::model_options::local_options(store, loaded, chat).await?;
+    let paths = local
+        .iter()
+        .filter_map(|e| e.option.reference.strip_prefix("local:"))
+        .map(str::to_owned)
+        .collect();
+    let kinds = crate::hub::file_check::local_kinds(paths, crate::hub::file_check::LIST_WAIT).await;
+    mark_from_files(&mut local, &kinds, dev_engine);
+    Ok(local)
+}
+
+/// Dims the entries whose file's own first bytes say the runner cannot open it (`kinds`, by
+/// the path the entry names), with why when no update would change it. The file decides where
+/// it could be judged; an entry whose file was not read keeps what its saved kind said.
+fn mark_from_files(
+    entries: &mut [crate::model_options::ModelOptionEntry],
+    kinds: &std::collections::HashMap<String, crate::hub::file_check::Kind>,
+    dev_engine: bool,
+) {
+    for entry in entries {
+        let Some(check) = entry
+            .option
+            .reference
+            .strip_prefix("local:")
+            .and_then(|path| kinds.get(path))
+            .and_then(|kind| kind.check(dev_engine))
+        else {
+            continue;
+        };
+        entry.cant_open = !check.opens();
+        entry.cant_open_why = check.why();
+    }
 }
 
 #[tauri::command]
@@ -990,6 +1043,135 @@ mod tests {
         std::fs::write(&junk, b"not a model").unwrap();
         assert!(super::unknown_kind_refusal(&junk, None, false).is_none());
         let _ = std::fs::remove_file(junk);
+    }
+
+    /// 0.3.0 (F7): the load judges a file as the model list judges it, before anything stops:
+    /// a speech model the runner opens (it knows "kokoro", and the chat then failed on its
+    /// first message) and a file in an early layout (the runner knows the name and the load
+    /// failed after the working model was stopped) are refused like the rest, whatever the
+    /// engine or the backend.
+    #[test]
+    fn what_the_model_list_dims_is_refused_before_anything_stops() {
+        let refusal = |w: models::gguf::testing::Writer, backend: Option<&str>, dev: bool| {
+            let path = std::env::temp_dir().join(format!("kind-{}.gguf", uuid::Uuid::new_v4()));
+            std::fs::write(&path, w.build()).unwrap();
+            let r = super::unknown_kind_refusal(&path, backend, dev);
+            let _ = std::fs::remove_file(path);
+            r
+        };
+        let header = |kind: &str| {
+            models::gguf::testing::Writer::new()
+                .str("general.architecture", kind)
+                .u32(&format!("{kind}.block_count"), 8)
+        };
+        for (backend, dev) in [(None, false), (Some("rocm"), false), (None, true)] {
+            let e = refusal(header("kokoro"), backend, dev).unwrap();
+            assert_eq!(e.code, "speech_model", "{backend:?} {dev}");
+            let e = refusal(
+                header("inkling2").u32("inkling2.num_loops", 2),
+                backend,
+                dev,
+            )
+            .unwrap();
+            assert_eq!(e.code, "cant_open", "{backend:?} {dev}");
+            assert_eq!(
+                e.message,
+                "This file is in an early layout this version can't read."
+            );
+            assert!(e.next_step.contains("newer upload"), "{}", e.next_step);
+            assert!(refusal(header("inkling2"), backend, dev).is_none());
+        }
+    }
+
+    /// D1: a file opened from disk is in no installed row, and a row saved before the app
+    /// kept kinds has none, so neither was dimmed in the chat's model list: a pick was refused
+    /// only after the click. Each listed file is judged by its own first bytes.
+    #[tokio::test]
+    async fn a_file_the_runner_cannot_open_is_dimmed_wherever_it_came_from() {
+        use models::arch::Why;
+        let dir = std::env::temp_dir().join(format!("options-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let header = |kind: &str| {
+            models::gguf::testing::Writer::new()
+                .str("general.architecture", kind)
+                .u32(&format!("{kind}.block_count"), 8)
+        };
+        let file = |name: &str, bytes: Vec<u8>| {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        // Opened from disk: on the recent list only.
+        let chat = file("a-chat.gguf", header("qwen3").build());
+        let speech = file("b-speech.gguf", header("kokoro").build());
+        let early = file(
+            "c-early.gguf",
+            header("inkling2").u32("inkling2.num_loops", 2).build(),
+        );
+        let next = file("d-next.gguf", header("futurearch").build());
+        let nameless = file(
+            "e-nameless.gguf",
+            models::gguf::testing::Writer::new()
+                .u32("general.file_type", 15)
+                .build(),
+        );
+        // Installed, its row saved without a kind.
+        let row = file("f-row.gguf", header("whisper").build());
+        let store = store::Store::open_in_memory().unwrap();
+        store
+            .upsert_model(store::ModelInput {
+                path: row.clone(),
+                repo: None,
+                file_name: "f-row.gguf".into(),
+                size_bytes: 4,
+                sha256: None,
+                gguf_summary: serde_json::json!({}),
+                source: store::ModelSource::Import,
+            })
+            .await
+            .unwrap();
+        store
+            .set_setting(
+                crate::settings::RECENT_LOCAL_MODELS,
+                &serde_json::json!([chat, speech, early, next, nameless]),
+            )
+            .await
+            .unwrap();
+
+        let listed =
+            |out: &[crate::model_options::ModelOptionEntry]| -> Vec<(String, bool, Option<Why>)> {
+                out.iter()
+                    .map(|e| (e.option.label.clone(), e.cant_open, e.cant_open_why))
+                    .collect()
+            };
+        let out = super::local_model_options(&store, None, None, false)
+            .await
+            .unwrap();
+        assert_eq!(
+            listed(&out),
+            vec![
+                ("a-chat.gguf".to_owned(), false, None),
+                ("b-speech.gguf".to_owned(), true, Some(Why::Speech)),
+                ("c-early.gguf".to_owned(), true, Some(Why::Layout)),
+                ("d-next.gguf".to_owned(), true, None),
+                // Not known from its first bytes: left as it was (the click says why).
+                ("e-nameless.gguf".to_owned(), false, None),
+                ("f-row.gguf".to_owned(), true, Some(Why::Speech)),
+            ]
+        );
+        // A development engine may know a kind the list lacks; it chats with no speech model.
+        let out = super::local_model_options(&store, None, None, true)
+            .await
+            .unwrap();
+        assert_eq!(
+            listed(&out).iter().map(|e| e.1).collect::<Vec<_>>(),
+            [false, true, true, false, false, true]
+        );
+        // The wire, as the picker and the chat header read it.
+        let json = serde_json::to_value(&out[2]).unwrap();
+        assert_eq!(json["cantOpen"], true);
+        assert_eq!(json["cantOpenWhy"], "layout");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// 0.0.7 (P6b review m6): a load or reload whose backend cannot run here stops nothing.
