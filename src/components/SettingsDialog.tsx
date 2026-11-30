@@ -297,6 +297,10 @@ function ModelCatalog() {
  */
 export function Updates() {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
+  // The status could not be read, and none was read before it: the section says so. Try again
+  // reads it again (`attempt` counts the tries).
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
@@ -313,14 +317,18 @@ export function Updates() {
         .then((s) => {
           if (!alive) return;
           loaded = true;
+          setFailed(false);
           setStatus(s);
           if (missed) {
             missed = false;
             void read();
           }
         })
-        .catch(() => {
-          if (alive && !loaded) setStatus(null);
+        .catch((e: unknown) => {
+          if (!alive) return;
+          // Said in the section, never dropped. A status read before this one stays on screen.
+          setError(toErrorInfo(e));
+          if (!loaded) setFailed(true);
         });
     // Checking, downloading, ready or failed, also when the automatic check does it.
     const stop = listenInEffect(() =>
@@ -335,8 +343,30 @@ export function Updates() {
       alive = false;
       stop();
     };
-  }, []);
-  if (!status) return null;
+  }, [attempt]);
+  if (!status) {
+    // Still reading: nothing to show yet.
+    if (!failed) return null;
+    return (
+      <section aria-label="Updates">
+        <h3 className="mb-1 text-sm font-medium">Updates</h3>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-fg-muted">Couldn&apos;t check for updates.</span>
+          <button
+            type="button"
+            onClick={() => {
+              setError(null);
+              setAttempt((n) => n + 1);
+            }}
+            className="rounded-md border border-border px-3 py-1"
+          >
+            Try again
+          </button>
+        </div>
+        {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
+      </section>
+    );
+  }
   async function run(f: () => Promise<unknown>) {
     setBusy(true);
     setError(null);
