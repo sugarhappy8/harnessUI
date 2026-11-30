@@ -27,6 +27,29 @@ import {
 } from "./data";
 import { pictureBytes } from "./pictures";
 import { compareFacts, INSTALLED_CANT_OPEN, repoViewFor, searchPage } from "./chatModels";
+import type {
+  SuggestedVoiceModel,
+  Voice,
+  VoiceChoice,
+  VoiceClip,
+  VoiceEngineStatus,
+  VoiceModel,
+  VoiceModels,
+  VoicePrefs,
+  VoiceRepoDetail,
+  VoiceSearchResult,
+} from "../../../src/components/voice/types";
+import {
+  APACHE,
+  CLIPS as VOICE_CLIPS,
+  download as voiceDownload,
+  ENGINE as VOICE_ENGINE,
+  KOKORO,
+  PREFS as VOICE_PREFS,
+  QWEN,
+  SUGGESTED,
+  VOICES,
+} from "../../../src/components/voice/testing/fixtures";
 
 type RealRepo = { repo: string; files: { file: string; plan: { slots: unknown } | null }[] };
 /** `?real=1`: Get models answers with real backend answers captured from Hugging Face
@@ -90,6 +113,174 @@ const state = {
   live: empty ? [] : [liveRun()],
   downloads: [] as ReturnType<typeof zimageDownload>[],
 };
+
+// ---- Voice (0.3.0) -----------------------------------------------------------------------------
+// Voice is opened from the sidebar's Voice button, or Ctrl+J. Its records are the fixtures of
+// src/components/voice/testing/fixtures.ts, in the shapes of the Voice contract.
+
+/** Which state Voice is in. `?voice=none`: as a new user finds it, with no voice model installed.
+ *  `?voice=model`: one model with built-in voices (Kokoro), no voice of the person's own, nothing
+ *  made yet. Without the flag: two models (Kokoro, and Qwen3-TTS, which clones), two voices the
+ *  person made, and a clip in every state (working, done, stopped, failed). */
+const voiceFlag = new URLSearchParams(location.search).get("voice");
+const voiceInstalled: VoiceModel[] = voiceFlag === "none" ? [] : voiceFlag === "model" ? [KOKORO] : [KOKORO, QWEN];
+const voice = {
+  installed: voiceInstalled,
+  voices: (voiceFlag ? [] : VOICES.map((v) => ({ ...v }))) as Voice[],
+  clips: (voiceFlag ? [] : VOICE_CLIPS.map((c) => ({ ...c }))) as VoiceClip[],
+  prefs: { ...VOICE_PREFS, defaultModelId: voiceInstalled[0]?.id ?? null } as VoicePrefs,
+  engine: { ...VOICE_ENGINE } as VoiceEngineStatus,
+  /** The download group of each suggested model that downloads, by catalog id. */
+  downloading: {} as Record<string, string>,
+  made: 0,
+};
+
+/** A suggested model as it is once installed. */
+function voiceModelOf(entry: SuggestedVoiceModel): VoiceModel {
+  const id = `catalog:${entry.catalogId}`;
+  return (
+    [KOKORO, QWEN].find((m) => m.id === id) ?? {
+      id,
+      name: entry.name,
+      family: entry.familyName.toLowerCase(),
+      familyName: entry.familyName,
+      clones: entry.clones,
+      tried: true,
+      voices: null,
+      defaultVoice: null,
+      languages: ["en"],
+      sizeBytes: entry.sizeBytes,
+      source: "catalog",
+    }
+  );
+}
+
+/** What `voice_models` answers: the installed models, and each suggested one with whether it
+ *  is installed or downloading. */
+function voiceModels(): VoiceModels {
+  return {
+    installed: voice.installed,
+    suggested: SUGGESTED.map((entry) => ({
+      ...entry,
+      installedId: voice.installed.find((m) => m.id === `catalog:${entry.catalogId}`)?.id ?? null,
+      downloadGroup: voice.downloading[entry.catalogId] ?? null,
+    })),
+  };
+}
+
+/** A suggested model's download finished, as the download manager and Voice would say it: the
+ *  group is done, the model is installed, and `voice-models-changed` follows. Called from the
+ *  page (`window.__preview.finishVoiceDownload("kokoro-82m")`) to show a card's "Ready". */
+function finishVoiceDownload(catalogId: string) {
+  const entry = SUGGESTED.find((s) => s.catalogId === catalogId);
+  const groupId = voice.downloading[catalogId];
+  if (!entry || !groupId) return;
+  delete voice.downloading[catalogId];
+  const model = voiceModelOf(entry);
+  voice.installed = [...voice.installed.filter((m) => m.id !== model.id), model];
+  state.downloads = state.downloads.map((g) => (g.id === groupId ? { ...g, status: "done", bytesDone: g.bytesTotal, bytesPerSecond: null } : g));
+  const done = state.downloads.find((g) => g.id === groupId);
+  if (done) void emit("download-progress", done);
+  void emit("voice-models-changed", null);
+}
+
+/** A short WAV (16-bit mono, 24 kHz): a soft tone that rises and falls, `seconds` long (at most
+ *  30), standing in for speech. */
+function wavBytes(seconds: number): ArrayBuffer {
+  const rate = 24_000;
+  const samples = Math.round(Math.max(0.2, Math.min(seconds, 30)) * rate);
+  const bytes = new ArrayBuffer(44 + samples * 2);
+  const view = new DataView(bytes);
+  const tag = (at: number, text: string) => [...text].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  tag(0, "RIFF");
+  view.setUint32(4, 36 + samples * 2, true);
+  tag(8, "WAVE");
+  tag(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  tag(36, "data");
+  view.setUint32(40, samples * 2, true);
+  for (let i = 0; i < samples; i++) {
+    const t = i / rate;
+    const loud = 0.2 * (0.55 + 0.45 * Math.sin(2 * Math.PI * 2.5 * t));
+    const pitch = 170 + 35 * Math.sin(2 * Math.PI * 0.6 * t);
+    view.setInt16(44 + i * 2, Math.round(32767 * loud * Math.sin(2 * Math.PI * pitch * t)), true);
+  }
+  return bytes;
+}
+
+/** A waveform's peaks for an added audio file: speech in bursts, with pauses. */
+function voicePeaks(seed: number): number[] {
+  return Array.from({ length: 400 }, (_, i) => {
+    const burst = Math.max(0, Math.sin((i + seed * 37) / 23));
+    const grain = 0.5 + 0.5 * Math.sin(i * 1.7 + seed) * Math.sin(i * 0.31);
+    return Math.round(Math.min(1, burst * (0.35 + 0.65 * grain)) * 100) / 100;
+  });
+}
+
+/** How a clip names the voice it was asked for. */
+function voiceLabelOf(choice: VoiceChoice, model: VoiceModel | undefined): string {
+  if (choice.kind === "own") return voice.voices.find((v) => v.id === choice.voiceId)?.name ?? "voice deleted";
+  if (choice.kind === "builtIn") return choice.name;
+  return model?.defaultVoice ?? model?.name ?? "voice deleted";
+}
+
+/** A new clip spoken piece by piece, one `voice-clip` event each, until it is done or stopped. */
+function speakClip(id: string) {
+  const step = () => {
+    const clip = voice.clips.find((c) => c.id === id);
+    if (!clip || clip.state !== "working") return;
+    const piecesDone = clip.piecesDone + 1;
+    const next: VoiceClip = {
+      ...clip,
+      seq: clip.seq + 1,
+      piecesDone,
+      seconds: Math.round((clip.seconds + 2.4) * 10) / 10,
+      state: piecesDone >= clip.piecesTotal ? "done" : "working",
+    };
+    voice.clips = voice.clips.map((c) => (c.id === id ? next : c));
+    void emit("voice-clip", next);
+    if (next.state === "working") setTimeout(step, 700);
+  };
+  setTimeout(step, 700);
+}
+
+/** Hugging Face results for voice models: one that clones, one with built-in voices, one not
+ *  tried yet, one that makes songs, and one not read yet. */
+const VOICE_SEARCH: VoiceSearchResult[] = [
+  { repo: "ggml-org/chatterbox-GGUF", downloads: 18_400, likes: 212, updated: "2026-11-12T09:00:00Z", licence: "mit", gated: false, verdict: { kind: "works", family: "chatterbox", familyName: "Chatterbox", clones: true, tried: true } },
+  { repo: "ggml-org/tiny-voca-GGUF", downloads: 9_100, likes: 64, updated: "2026-10-30T09:00:00Z", licence: "apache-2.0", gated: false, verdict: { kind: "works", family: "tiny_voca", familyName: "Tiny Voca", clones: false, tried: true } },
+  { repo: "ggml-org/ZONOS3-Mini-GGUF", downloads: 6_300, likes: 51, updated: "2026-11-20T09:00:00Z", licence: "apache-2.0", gated: false, verdict: { kind: "works", family: "zonos3_gen", familyName: "ZONOS3", clones: true, tried: false } },
+  { repo: "ggml-org/YuE2-GGUF", downloads: 4_800, likes: 93, updated: "2026-11-02T09:00:00Z", licence: "apache-2.0", gated: false, verdict: { kind: "cantRun", reason: "songs", projector: "yue2_gen" } },
+  { repo: "someone/voice-experiments-GGUF", downloads: 120, likes: 2, updated: null, licence: null, gated: true, verdict: null },
+];
+
+/** A repository's page: two pairs of files, the smaller chosen. */
+function voiceRepoFor(repo: string): VoiceRepoDetail {
+  const hit = VOICE_SEARCH.find((r) => r.repo === repo);
+  const name = repo.split("/").pop()?.replace(/-GGUF$/, "") ?? repo;
+  return {
+    repo,
+    revision: "0123456789abcdef0123456789abcdef01234567",
+    verdict: hit?.verdict ?? { kind: "cantRun", reason: "notRead", projector: null },
+    pairs:
+      hit?.verdict?.kind === "works"
+        ? [
+            { backbone: `${name}-Q4_K_M.gguf`, mmproj: `mmproj-${name}-Q8_0.gguf`, sizeBytes: 1_180_000_000, label: "Q4_K_M", fit: "comfortable" },
+            { backbone: `${name}-Q8_0.gguf`, mmproj: `mmproj-${name}-F16.gguf`, sizeBytes: 2_240_000_000, label: "Q8_0", fit: "tight" },
+          ]
+        : [],
+    chosen: hit?.verdict?.kind === "works" ? 0 : null,
+    licence: hit?.licence ? APACHE : null,
+    gated: hit?.gated ?? false,
+    installedId: null,
+  };
+}
 
 const unhandled = new Set<string>();
 
@@ -266,6 +457,189 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "studio_show_in_folder":
       return null;
 
+    // ---- Voice (0.3.0): every command of the Voice contract ----------------------------------
+    case "voice_models":
+      return voiceModels();
+    case "voice_download_suggested": {
+      const entry = SUGGESTED.find((e) => e.catalogId === a.catalogId)!;
+      const group = voiceDownload({
+        id: `voice-group-${entry.catalogId}`,
+        repo: entry.repo,
+        label: entry.name,
+        bytesDone: Math.round(entry.sizeBytes * 0.3),
+        bytesTotal: entry.sizeBytes,
+        voiceModelId: `catalog:${entry.catalogId}`,
+      });
+      voice.downloading[entry.catalogId] = group.id;
+      state.downloads = [group, ...state.downloads.filter((g) => g.id !== group.id)];
+      void emit("download-progress", group);
+      return group.id;
+    }
+    case "voice_model_prepare": {
+      // Loaded once, its voices are known: a model without built-in voices has none.
+      const loaded = voice.installed.find((m) => m.id === a.id)!;
+      const known: VoiceModel = { ...loaded, voices: loaded.voices ?? [] };
+      voice.installed = voice.installed.map((m) => (m.id === known.id ? known : m));
+      return known;
+    }
+    case "voice_model_delete":
+      voice.installed = voice.installed.filter((m) => m.id !== a.id);
+      void emit("voice-models-changed", null);
+      return null;
+    case "voice_engine_status":
+      return voice.engine;
+    case "voice_engine_stop":
+      voice.engine = { ...VOICE_ENGINE };
+      void emit("voice-engine", voice.engine);
+      return null;
+    case "voice_prefs":
+      return voice.prefs;
+    case "voice_set_prefs":
+      voice.prefs = { ...voice.prefs, ...(a.patch ?? {}) };
+      return voice.prefs;
+    case "voice_consent":
+      return {
+        version: 1,
+        text: "This is my voice, or I have the speaker's permission to clone it. I won't use it to pretend to be someone or to deceive people.",
+        warning: "Cloning a public figure, or anyone without their consent, is not allowed.",
+      };
+    case "voice_voices":
+      return voice.voices;
+    case "voice_reference_analyze": {
+      await new Promise((r) => setTimeout(r, 300));
+      const paths = (a.paths ?? []) as string[];
+      return {
+        files: paths.map((path, index) => ({ index, name: path.split(/[\\/]/).pop() ?? path, seconds: 42 + index * 17, peaks: voicePeaks(index), error: null })),
+        picked: paths.length > 0 ? [{ file: 0, start: 3.2, end: 12.6 }, { file: 0, start: 21, end: 28.4 }] : [],
+        speechSeconds: paths.length > 0 ? 31.5 : 0,
+        problem: null,
+      };
+    }
+    case "voice_reference_preview":
+      return wavBytes(((a.parts ?? []) as { start: number; end: number }[]).reduce((n, p) => n + (p.end - p.start), 0));
+    case "voice_create_voice": {
+      const made: Voice = {
+        id: `voice-new-${++voice.made}`,
+        name: String(a.voice?.name ?? "New voice"),
+        language: a.voice?.language ?? null,
+        transcript: a.voice?.transcript ?? null,
+        seconds: ((a.voice?.parts ?? []) as { start: number; end: number }[]).reduce((n, p) => n + (p.end - p.start), 0),
+        createdAt: new Date().toISOString(),
+      };
+      voice.voices = [...voice.voices, made];
+      return made;
+    }
+    case "voice_rename_voice": {
+      voice.voices = voice.voices.map((v) => (v.id === a.id ? { ...v, name: String(a.name) } : v));
+      return voice.voices.find((v) => v.id === a.id) ?? null;
+    }
+    case "voice_delete_voice":
+      voice.voices = voice.voices.filter((v) => v.id !== a.id);
+      return null;
+    case "voice_voice_reference":
+      return wavBytes(voice.voices.find((v) => v.id === a.id)?.seconds ?? 10);
+    case "voice_clip_start": {
+      const text = String(a.text ?? "");
+      const model = voice.installed.find((m) => m.id === a.modelId);
+      const clip: VoiceClip = {
+        id: `clip-new-${++voice.made}`,
+        seq: 1,
+        text,
+        firstLine: (text.split("\n")[0] ?? "").slice(0, 120),
+        modelId: model?.id ?? null,
+        modelName: model?.name ?? "",
+        voiceLabel: voiceLabelOf((a.voice ?? { kind: "default" }) as VoiceChoice, model),
+        state: "working",
+        piecesDone: 0,
+        piecesTotal: Math.max(1, text.split(/(?<=[.!?…])\s+|\n+/).filter((p) => p.trim() !== "").length),
+        seconds: 0,
+        error: null,
+        notes: [],
+        createdAt: new Date().toISOString(),
+      };
+      voice.clips = [clip, ...voice.clips];
+      voice.engine = { state: "ready", modelId: clip.modelId, onProcessor: false, note: null, error: null };
+      void emit("voice-engine", voice.engine);
+      speakClip(clip.id);
+      return clip;
+    }
+    case "voice_clip_cancel": {
+      // What was made so far is kept as a shorter clip.
+      voice.clips = voice.clips.map((c) => (c.id === a.id && c.state === "working" ? { ...c, seq: c.seq + 1, state: "stopped" } : c));
+      const stopped = voice.clips.find((c) => c.id === a.id);
+      if (stopped) void emit("voice-clip", stopped);
+      return null;
+    }
+    case "voice_clips": {
+      // 30 a page, newest first; the cursor is the last clip of the page before.
+      const from = a.before ? voice.clips.findIndex((c) => c.id === a.before) + 1 : 0;
+      const clips = voice.clips.slice(from, from + 30);
+      return { clips, next: from + 30 < voice.clips.length ? (clips[clips.length - 1]?.id ?? null) : null };
+    }
+    case "voice_clip_delete":
+      voice.clips = voice.clips.filter((c) => c.id !== a.id);
+      return null;
+    case "voice_clip_bytes":
+      return wavBytes(voice.clips.find((c) => c.id === a.id)?.seconds ?? 3);
+    case "voice_clip_save_as":
+      return null;
+    case "voice_speak":
+      await new Promise((r) => setTimeout(r, 400));
+      return wavBytes(Math.max(1, String(a.text ?? "").length / 15));
+    case "voice_speak_cancel":
+      return null;
+    case "voice_search":
+      await new Promise((r) => setTimeout(r, 150));
+      return VOICE_SEARCH;
+    case "voice_repo":
+      await new Promise((r) => setTimeout(r, 150));
+      return voiceRepoFor(String(a.repo));
+    case "voice_download_repo": {
+      const pair = voiceRepoFor(String(a.repo)).pairs.find((p) => p.backbone === a.backbone);
+      const group = voiceDownload({
+        id: `voice-group-${String(a.repo)}`,
+        repo: String(a.repo),
+        label: String(a.repo).split("/").pop() ?? String(a.repo),
+        bytesDone: 0,
+        bytesTotal: pair?.sizeBytes ?? 1_180_000_000,
+        status: "queued",
+        bytesPerSecond: null,
+        voiceModelId: "repo:0123456789abcdef",
+      });
+      state.downloads = [group, ...state.downloads.filter((g) => g.id !== group.id)];
+      void emit("download-progress", group);
+      return group.id;
+    }
+    case "voice_inspect_files": {
+      const paths = (a.paths ?? []) as string[];
+      const mmproj = paths.find((p) => /mmproj/i.test(p)) ?? null;
+      const backbone = paths.find((p) => p !== mmproj) ?? null;
+      return {
+        backbone,
+        mmproj,
+        verdict:
+          backbone && mmproj
+            ? { kind: "works", family: "kokoro", familyName: "Kokoro", clones: false, tried: true }
+            : { kind: "cantRun", reason: mmproj ? "noBackbone" : "noSpeechPart", projector: null },
+        name: (backbone ?? mmproj ?? "").split(/[\\/]/).pop()?.replace(/\.gguf$/, "") ?? "",
+        sizeBytes: 270_000_000,
+        insideModels: false,
+      };
+    }
+    case "voice_add_files": {
+      const added: VoiceModel = {
+        ...KOKORO,
+        id: "local:fedcba9876543210",
+        name: String(a.backbone).split(/[\\/]/).pop()?.replace(/\.gguf$/, "") ?? "My voice model",
+        voices: null,
+        defaultVoice: null,
+        source: "import",
+      };
+      voice.installed = [...voice.installed.filter((m) => m.id !== added.id), added];
+      void emit("voice-models-changed", null);
+      return added;
+    }
+
     // ---- the app shell and chat ------------------------------------------------------------
     case "app_info":
       return { name: "harnessUI", version: "0.1.2", identifier: "app.harnessui", os: "linux", arch: "x86_64", commit: "967f38f" };
@@ -294,6 +668,10 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       state.downloads = state.downloads.map((g) => (g.id === a.groupId ? { ...g, status } : g));
       const changed = state.downloads.find((g) => g.id === a.groupId);
       if (changed) void emit("download-progress", changed);
+      // A voice model's download that was cancelled is no longer its card's.
+      if (cmd === "download_cancel") {
+        for (const [catalogId, group] of Object.entries(voice.downloading)) if (group === a.groupId) delete voice.downloading[catalogId];
+      }
       return null;
     }
     case "list_installed_models":
@@ -370,6 +748,9 @@ export function installMocks() {
   (window as unknown as { __preview: unknown }).__preview = {
     unhandled,
     state,
+    /** Voice's records (the mock's own; `?voice=none` and `?voice=model` choose the state). */
+    voice,
+    finishVoiceDownload,
     /** Sends an app event, as the backend would (`studio-progress`, `download-progress`…). */
     emit: (event: string, payload: unknown) => emit(event, payload),
   };
