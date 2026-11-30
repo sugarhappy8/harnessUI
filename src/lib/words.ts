@@ -1822,6 +1822,16 @@ export const COMPOSER_WORDS = {
   cantReadPictures: "This model can't read pictures",
 } as const;
 
+/**
+ * [0.3.0 F3] The chat's notice, with Continue, when the app kept the person's message but
+ * could not start the reply to it (the error line under it says why): the message shows in
+ * the chat, and Continue asks for the reply to it again without sending anything more.
+ */
+export const NO_REPLY_WORDS = {
+  message: "Your message was saved, but the reply did not start.",
+  nextStep: "Choose Continue to ask for the reply again.",
+} as const;
+
 /** A result's name in Studio's gallery: "picture 2 of 4" among a run's results, "video" alone. */
 function resultName(kind: MediaKind, n: number, of: number): string {
   const noun = kind === "video" ? "video" : "picture";

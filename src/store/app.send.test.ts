@@ -5,7 +5,7 @@
 // refuses or a reply is already running; the box clears only on `true`. And a Stop the app
 // refuses shows its error instead of nothing.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChatDetail, ErrorInfo, TurnStreamEvent } from "../lib/types";
+import type { ChatDetail, ErrorInfo, MessageDto, TurnStreamEvent } from "../lib/types";
 
 type OnEvent = (e: TurnStreamEvent) => void;
 
@@ -27,11 +27,12 @@ const ipcMock = vi.hoisted(() => ({
   }),
   deleteChat: vi.fn(async (chatId: number) => void chats.delete(chatId)),
   sendMessage: vi.fn<(opts: unknown, onEvent: OnEvent) => Promise<void>>(async () => undefined),
+  regenerate: vi.fn<(chatId: number, messageId: number, onEvent: OnEvent) => Promise<void>>(async () => undefined),
   stopGeneration: vi.fn<(chatId?: number | null) => Promise<void>>(async () => undefined),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
 
-const { useApp } = await import("./app");
+const { useApp, NO_REPLY } = await import("./app");
 const { draftOf, editDraft, useDrafts } = await import("./drafts");
 
 const detail = (id: number): ChatDetail => ({
@@ -80,6 +81,7 @@ beforeEach(() => {
   chats.clear();
   useDrafts.setState({ byChat: {} });
   ipcMock.sendMessage.mockImplementation(async () => undefined);
+  ipcMock.regenerate.mockImplementation(async () => undefined);
   ipcMock.stopGeneration.mockImplementation(async () => undefined);
   useApp.setState({
     activeChatId: 1,
@@ -245,5 +247,196 @@ describe("a deleted chat", () => {
     expect(draftOf(1).text).toBe("");
     expect(Object.keys(useDrafts.getState().byChat)).toEqual(["2"]);
     expect(draftOf(2).text).toBe("Kept");
+  });
+});
+
+// [0.3.0 F3 fix round 1] The app checks a message, stores it, and only then gets the turn
+// ready. A failure there (pinned text that does not fit what the model remembers) comes back
+// before the reply starts, like a refusal, but the message is already in the chat. Told
+// "refused", the box kept the text, the stored message was not on screen, and the next Send
+// stored it a second time. The store reads the chat again to tell the two apart, by message
+// id: a message of the person's newer than the newest one before the call was stored.
+describe("a message the app kept although the reply could not start", () => {
+  const PINNED: ErrorInfo = {
+    code: "pinned_do_not_fit",
+    message: "The pinned text does not fit in what the model can remember.",
+    nextStep: "Unpin something, or give the model more memory in Model settings.",
+    details: "",
+  };
+
+  function message(id: number, role: "user" | "assistant", text: string, parentId: number | null): MessageDto {
+    return {
+      id,
+      parentId,
+      role,
+      text,
+      reasoning: null,
+      status: "complete",
+      modelRef: null,
+      promptTokens: null,
+      completionTokens: null,
+      tokensPerSecond: null,
+      error: null,
+      createdAt: 0,
+      siblingIds: [id],
+      imageIds: [],
+      documents: [],
+      toolCalls: [],
+      toolResult: null,
+    };
+  }
+
+  const withMessages = (id: number, messages: MessageDto[]): ChatDetail => ({ ...detail(id), messages });
+  const ASKED = [message(1, "user", "What is 2 + 2?", null), message(2, "assistant", "4", 1)];
+
+  /** Chat 1 with a question and its answer, open. */
+  function open(): ChatDetail {
+    const shown = withMessages(1, ASKED);
+    chats.set(1, shown);
+    useApp.setState({ activeChatId: 1, detail: shown });
+    return shown;
+  }
+
+  /** The app stores the message in chat `chatId` as `stored`, then fails before the reply starts. */
+  function storeThenFail(chatId: number, stored: MessageDto[]) {
+    ipcMock.sendMessage.mockImplementationOnce(async () => {
+      chats.set(chatId, withMessages(chatId, stored));
+      throw PINNED;
+    });
+  }
+
+  it("counts as taken: the chat shows the message once, with the error and a way to ask for the reply", async () => {
+    open();
+    storeThenFail(1, [...ASKED, message(3, "user", "And 3 + 3?", 2)]);
+    await expect(useApp.getState().send("And 3 + 3?")).resolves.toBe(true);
+    const s = useApp.getState();
+    expect(ipcMock.getChat).toHaveBeenCalledWith(1);
+    expect(s.detail?.messages.map((m) => [m.id, m.text])).toEqual([
+      [1, "What is 2 + 2?"],
+      [2, "4"],
+      [3, "And 3 + 3?"],
+    ]);
+    expect(s.error).toEqual(PINNED);
+    expect(s.generation).toBeNull();
+    // The chat's notice with Continue: its message is saved, the reply did not start.
+    expect(s.stoppedTurns[1]).toEqual({
+      code: NO_REPLY,
+      message: "Your message was saved, but the reply did not start.",
+      nextStep: "Choose Continue to ask for the reply again.",
+      details: "",
+    });
+  });
+
+  it("Continue then asks for the reply to that message, and stores nothing more", async () => {
+    open();
+    storeThenFail(1, [...ASKED, message(3, "user", "And 3 + 3?", 2)]);
+    await useApp.getState().send("And 3 + 3?");
+    // The reason is still there: the app refuses again, and the notice stays to try again.
+    ipcMock.regenerate.mockRejectedValueOnce(PINNED);
+    await useApp.getState().continueTurn(1);
+    expect(ipcMock.regenerate).toHaveBeenCalledTimes(1);
+    expect(ipcMock.regenerate.mock.calls[0]?.slice(0, 2)).toEqual([1, 3]);
+    expect(ipcMock.sendMessage).toHaveBeenCalledTimes(1);
+    expect(useApp.getState().error).toEqual(PINNED);
+    expect(useApp.getState().stoppedTurns[1]?.code).toBe(NO_REPLY);
+    // Dealt with: the reply starts, and the notice goes.
+    ipcMock.regenerate.mockImplementationOnce(async (_chat, _message, onEvent) => {
+      onEvent({ type: "started", userMessageId: null });
+    });
+    await useApp.getState().continueTurn(1);
+    expect(ipcMock.regenerate).toHaveBeenCalledTimes(2);
+    expect(ipcMock.regenerate.mock.calls[1]?.slice(0, 2)).toEqual([1, 3]);
+    expect(ipcMock.sendMessage).toHaveBeenCalledTimes(1);
+    expect(useApp.getState().stoppedTurns[1]).toBeUndefined();
+    expect(useApp.getState().error).toBeNull();
+  });
+
+  it("a true refusal stays a refusal, and nothing is read into view", async () => {
+    const shown = open();
+    // The chat as the app has it: the same messages, read again.
+    chats.set(1, withMessages(1, ASKED));
+    ipcMock.sendMessage.mockRejectedValueOnce(NO_VISION);
+    await expect(useApp.getState().send("And 3 + 3?")).resolves.toBe(false);
+    expect(ipcMock.getChat).toHaveBeenCalledWith(1);
+    expect(useApp.getState().detail).toBe(shown);
+    expect(useApp.getState().error).toEqual(NO_VISION);
+    expect(useApp.getState().stoppedTurns).toEqual({});
+  });
+
+  it("goes by the message's id, never its text", async () => {
+    open();
+    // The same words as a message already in the chat, refused: not stored.
+    ipcMock.sendMessage.mockRejectedValueOnce(NO_VISION);
+    await expect(useApp.getState().send("What is 2 + 2?")).resolves.toBe(false);
+    // The same words, stored again on purpose, then the turn fails: stored.
+    storeThenFail(1, [...ASKED, message(3, "user", "What is 2 + 2?", 2)]);
+    await expect(useApp.getState().send("What is 2 + 2?")).resolves.toBe(true);
+    expect(useApp.getState().detail?.messages.map((m) => m.id)).toEqual([1, 2, 3]);
+  });
+
+  it("counts an edit that was stored as taken, and shows the stored edit", async () => {
+    open();
+    // The edit is a second version of message 1: the chat shows its branch now.
+    storeThenFail(1, [{ ...message(3, "user", "What is 3 + 3?", null), siblingIds: [1, 3] }]);
+    await expect(useApp.getState().send("What is 3 + 3?", null)).resolves.toBe(true);
+    expect(useApp.getState().detail?.messages.map((m) => [m.id, m.text])).toEqual([[3, "What is 3 + 3?"]]);
+    expect(useApp.getState().error).toEqual(PINNED);
+    await useApp.getState().continueTurn(1);
+    expect(ipcMock.regenerate.mock.calls[0]?.slice(0, 2)).toEqual([1, 3]);
+  });
+
+  it("on the first message of a new chat: the chat is there with its message, and nothing is left for the first screen", async () => {
+    useApp.setState({ activeChatId: null, detail: null, runtime: null, modelOptions: [] });
+    editDraft(null, (d) => ({ ...d, text: "My first question" }));
+    ipcMock.sendMessage.mockImplementationOnce(async () => {
+      chats.set(9, withMessages(9, [message(1, "user", "My first question", null)]));
+      throw PINNED;
+    });
+    await expect(useApp.getState().send("My first question")).resolves.toBe(true);
+    const s = useApp.getState();
+    expect(s.activeChatId).toBe(9);
+    expect(s.detail?.chat.id).toBe(9);
+    expect(s.detail?.messages.map((m) => m.text)).toEqual(["My first question"]);
+    expect(s.error).toEqual(PINNED);
+    expect(s.stoppedTurns[9]?.code).toBe(NO_REPLY);
+    // The draft went to the new chat when it was made (the box empties it on `true`).
+    expect(draftOf(null).text).toBe("");
+    expect(draftOf(9).text).toBe("My first question");
+  });
+
+  it("answers false when the chat cannot be read again, and leaves everything as it is", async () => {
+    const shown = open();
+    ipcMock.sendMessage.mockImplementationOnce(async () => {
+      chats.delete(1);
+      throw PINNED;
+    });
+    await expect(useApp.getState().send("And 3 + 3?")).resolves.toBe(false);
+    expect(useApp.getState().detail).toBe(shown);
+    expect(useApp.getState().error).toEqual(PINNED);
+    expect(useApp.getState().generation).toBeNull();
+    expect(useApp.getState().stoppedTurns).toEqual({});
+  });
+
+  it("when another chat was opened meanwhile, leaves that chat's view alone and keeps the notice for its own chat", async () => {
+    open();
+    const other = detail(2);
+    ipcMock.sendMessage.mockImplementationOnce(async () => {
+      useApp.setState({ activeChatId: 2, detail: other });
+      chats.set(1, withMessages(1, [...ASKED, message(3, "user", "And 3 + 3?", 2)]));
+      throw PINNED;
+    });
+    await expect(useApp.getState().send("And 3 + 3?")).resolves.toBe(true);
+    expect(useApp.getState().detail).toBe(other);
+    expect(useApp.getState().stoppedTurns[1]?.code).toBe(NO_REPLY);
+    expect(useApp.getState().stoppedTurns[2]).toBeUndefined();
+  });
+
+  it("a Regenerate the app refuses puts the chat's notice back, as a refused send does", async () => {
+    open();
+    useApp.setState({ stoppedTurns: { 1: NOTICE } });
+    ipcMock.regenerate.mockRejectedValueOnce(NO_VISION);
+    await useApp.getState().regenerate(2);
+    expect(useApp.getState().stoppedTurns).toEqual({ 1: NOTICE });
+    expect(useApp.getState().error).toEqual(NO_VISION);
   });
 });
