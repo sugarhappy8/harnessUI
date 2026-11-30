@@ -157,6 +157,34 @@ describe("the message box after Unload to free memory", () => {
   });
 });
 
+// [0.3.0 F7] A chat on a file this version cannot open: the header offers another model, never
+// Load or Try again, and the message box says the same instead of sending the person to them.
+describe("the message box of a chat whose model can't be used", () => {
+  const dim = (ref: string) =>
+    useApp.setState({ modelOptions: [{ ref, label: "x.gguf", source: "local", contextLength: null, cantOpen: true }] });
+  afterEach(() => {
+    cleanup();
+    useApp.setState({ modelOptions: [] });
+  });
+
+  it("says to choose another model, whatever is loaded", () => {
+    const words = "This version can't use this model. Choose another model at the top.";
+    dim(`local:${A}`);
+    // Nothing is loaded, its own load failed, or another chat's model is loaded.
+    expect(show(stopped(null))).toBe(words);
+    cleanup();
+    expect(show(holding("failed", A))).toBe(words);
+    cleanup();
+    dim(`local:${B}`);
+    expect(show(holding("ready", A), `local:${B}`)).toBe(words);
+  });
+
+  it("leaves every other chat's words as they were", () => {
+    dim(`local:${B}`);
+    expect(show(stopped(null))).toBe("The model is not loaded. Pick it again from the list above.");
+  });
+});
+
 // [0.3.0 F2] One local model is loaded at a time, and each chat remembers its own. A chat on
 // model B looked ready while model A was loaded, and its message was then refused.
 describe("the message box in a chat whose model is not the one loaded", () => {

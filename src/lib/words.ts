@@ -402,6 +402,8 @@ export const CANT_OPEN = {
   /** The chat header, after a load that no second try can pass: the way out, in place of Try
    *  again or Load. It opens the model list. */
   chooseAnother: "Choose another model",
+  /** The message box of that chat: where to go, in place of "Choose Load at the top". */
+  messageBox: "This version can't use this model. Choose another model at the top.",
   /** Where the memory sentence would be: no verdict is given for a model that cannot open. */
   memory: "Memory use is worked out once this version can open the model.",
   /** Compare's "Will it fit on this computer?". */
