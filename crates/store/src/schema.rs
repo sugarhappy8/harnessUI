@@ -543,7 +543,8 @@ CREATE TABLE gen_loras (
 /// voices a person made from their own audio, and the clips of speech made in Voice.
 ///
 /// It only adds tables and indexes, so a 0.2.x database upgrades by this one step and
-/// keeps every row it has; an older one takes version 4 first.
+/// keeps every row it has; an older one takes version 4 first. Not shipped until 0.3.0 is
+/// released.
 ///
 /// Times here are text, not Unix milliseconds: RFC 3339 in UTC with milliseconds
 /// (`2026-11-30T09:15:02.123Z`), the form the audit export writes. Every time has the same
@@ -1789,7 +1790,7 @@ mod tests {
 
     /// A voice model row as version 5 holds it, with `id` and the given `source`,
     /// `voices_json` and `licence_json`.
-    fn insert_voice_model(
+    fn raw_voice_model(
         conn: &rusqlite::Connection,
         id: &str,
         source: &str,
@@ -1808,7 +1809,7 @@ mod tests {
     }
 
     /// A voice row as version 5 holds it.
-    fn insert_voice(
+    fn raw_voice(
         conn: &rusqlite::Connection,
         id: &str,
         name_key: &str,
@@ -1826,7 +1827,7 @@ mod tests {
 
     /// A clip row as version 5 holds it: `id`, made with `model_id`, in `state`, with the
     /// given text, error and notes.
-    fn insert_voice_clip(
+    fn raw_voice_clip(
         conn: &rusqlite::Connection,
         id: &str,
         model_id: Option<&str>,
@@ -1856,13 +1857,13 @@ mod tests {
         migrate_to_latest(&mut conn);
 
         for source in ["catalog", "search", "import"] {
-            insert_voice_model(&conn, source, source, None, None).expect("a source");
+            raw_voice_model(&conn, source, source, None, None).expect("a source");
         }
-        assert!(insert_voice_model(&conn, "x", "download", None, None).is_err());
-        insert_voice_model(&conn, "v", "catalog", Some("[\"af_heart\"]"), Some("{}"))
+        assert!(raw_voice_model(&conn, "x", "download", None, None).is_err());
+        raw_voice_model(&conn, "v", "catalog", Some("[\"af_heart\"]"), Some("{}"))
             .expect("voices and a licence");
-        assert!(insert_voice_model(&conn, "x", "catalog", Some("af_heart"), None).is_err());
-        assert!(insert_voice_model(&conn, "x", "catalog", None, Some("{")).is_err());
+        assert!(raw_voice_model(&conn, "x", "catalog", Some("af_heart"), None).is_err());
+        assert!(raw_voice_model(&conn, "x", "catalog", None, Some("{")).is_err());
         assert!(
             conn.execute("UPDATE voice_models SET languages_json = 'en'", [])
                 .is_err(),
@@ -1874,21 +1875,21 @@ mod tests {
             "clones is yes or no"
         );
         assert!(
-            insert_voice_model(&conn, "v", "catalog", None, None).is_err(),
+            raw_voice_model(&conn, "v", "catalog", None, None).is_err(),
             "an id is one model"
         );
 
-        insert_voice(&conn, "a", "mira", "reference", "[]").expect("a voice");
+        raw_voice(&conn, "a", "mira", "reference", "[]").expect("a voice");
         assert!(
-            insert_voice(&conn, "b", "mira", "reference", "[]").is_err(),
+            raw_voice(&conn, "b", "mira", "reference", "[]").is_err(),
             "the name is taken"
         );
         assert!(
-            insert_voice(&conn, "b", "tom", "designed", "[]").is_err(),
+            raw_voice(&conn, "b", "tom", "designed", "[]").is_err(),
             "not a kind"
         );
-        assert!(insert_voice(&conn, "b", "tom", "reference", "not json").is_err());
-        insert_voice(
+        assert!(raw_voice(&conn, "b", "tom", "reference", "not json").is_err());
+        raw_voice(
             &conn,
             "b",
             "tom",
@@ -1903,27 +1904,24 @@ mod tests {
         );
 
         for state in ["working", "done", "stopped", "failed"] {
-            insert_voice_clip(&conn, state, Some("v"), state, "Hi.", None, "[]").expect("a state");
+            raw_voice_clip(&conn, state, Some("v"), state, "Hi.", None, "[]").expect("a state");
         }
-        assert!(insert_voice_clip(&conn, "x", Some("v"), "queued", "Hi.", None, "[]").is_err());
-        assert!(
-            insert_voice_clip(&conn, "x", Some("v"), "done", "Hi.", Some("oops"), "[]").is_err()
-        );
-        assert!(insert_voice_clip(&conn, "x", Some("v"), "done", "Hi.", None, "note").is_err());
+        assert!(raw_voice_clip(&conn, "x", Some("v"), "queued", "Hi.", None, "[]").is_err());
+        assert!(raw_voice_clip(&conn, "x", Some("v"), "done", "Hi.", Some("oops"), "[]").is_err());
+        assert!(raw_voice_clip(&conn, "x", Some("v"), "done", "Hi.", None, "note").is_err());
         assert!(
             conn.execute("UPDATE voice_clips SET voice_ids_json = 'a'", [])
                 .is_err(),
             "the voice ids are JSON"
         );
         assert!(
-            insert_voice_clip(&conn, "x", Some("not installed"), "done", "Hi.", None, "[]")
-                .is_err(),
+            raw_voice_clip(&conn, "x", Some("not installed"), "done", "Hi.", None, "[]").is_err(),
             "a clip's model is an installed one or none"
         );
-        insert_voice_clip(&conn, "no model", None, "done", "Hi.", None, "[]")
+        raw_voice_clip(&conn, "no model", None, "done", "Hi.", None, "[]")
             .expect("a clip whose model is gone");
         let long = "Ünï ".repeat(20_000);
-        insert_voice_clip(
+        raw_voice_clip(
             &conn,
             "long",
             Some("v"),
@@ -1951,11 +1949,11 @@ mod tests {
         conn.pragma_update(None, "foreign_keys", "ON")
             .expect("pragma");
         migrate_to_latest(&mut conn);
-        insert_voice_model(&conn, "kept", "catalog", None, None).expect("a model");
-        insert_voice_model(&conn, "gone", "search", None, None).expect("another");
-        insert_voice(&conn, "voice", "mira", "reference", "[]").expect("a voice");
-        insert_voice_clip(&conn, "c1", Some("gone"), "done", "One.", None, "[]").expect("c1");
-        insert_voice_clip(&conn, "c2", Some("kept"), "done", "Two.", None, "[]").expect("c2");
+        raw_voice_model(&conn, "kept", "catalog", None, None).expect("a model");
+        raw_voice_model(&conn, "gone", "search", None, None).expect("another");
+        raw_voice(&conn, "voice", "mira", "reference", "[]").expect("a voice");
+        raw_voice_clip(&conn, "c1", Some("gone"), "done", "One.", None, "[]").expect("c1");
+        raw_voice_clip(&conn, "c2", Some("kept"), "done", "Two.", None, "[]").expect("c2");
         conn.execute(
             "UPDATE voice_clips SET voice_label = 'Mira', voice_ids_json = '[\"voice\"]'",
             [],
