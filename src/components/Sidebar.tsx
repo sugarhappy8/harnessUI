@@ -1,11 +1,11 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import { Boxes, Hand, Plus, Search, Settings, Sparkles, Trash2, Pencil } from "lucide-react";
+import { AudioLines, Boxes, Hand, Plus, Search, Settings, Sparkles, Trash2, Pencil } from "lucide-react";
 import { AlertDialog } from "radix-ui";
 import { toErrorInfo, turnChatId, useApp } from "../store/app";
 import { runningCount, useStudio } from "../store/studio";
 import { APP_NAME } from "../lib/app";
 import { dayGroup } from "../lib/format";
-import { STUDIO_NAV, backendWords, studioButtonLabel } from "../lib/words";
+import { STUDIO_NAV, VOICE_NAV, backendWords, studioButtonLabel } from "../lib/words";
 import { BrandMark } from "./Brand";
 import { visiblePath } from "./FolderChip";
 import { UPDATE_BOX_SPACE } from "./UpdateBox";
@@ -108,6 +108,9 @@ export function Sidebar(props: {
   const showChat = useStudio((s) => s.showChat);
   const showStudio = useStudio((s) => s.showStudio);
   const studioShown = useStudio((s) => s.view === "studio");
+  // 0.3.0 Voice: the third section; a chat (or a new one) leaves it too.
+  const showVoice = useStudio((s) => s.showVoice);
+  const voiceShown = useStudio((s) => s.view === "voice");
   const working = useStudio(runningCount);
   const [editing, setEditing] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
@@ -191,6 +194,19 @@ export function Sidebar(props: {
           </button>
           <button
             type="button"
+            className={
+              "rounded-md p-1.5 hover:bg-bg-muted hover:text-fg " +
+              (voiceShown ? "bg-bg-muted text-fg" : "text-fg-muted")
+            }
+            aria-label={VOICE_NAV.name}
+            aria-current={voiceShown ? "page" : undefined}
+            title={VOICE_NAV.title}
+            onClick={() => showVoice()}
+          >
+            <AudioLines size={16} aria-hidden />
+          </button>
+          <button
+            type="button"
             className="rounded-md p-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg"
             aria-label="Settings"
             title="Settings (Ctrl+,)"
@@ -211,7 +227,7 @@ export function Sidebar(props: {
           // In Studio the gradient is Create's alone (design 10.4, critique §2.5): New chat is a
           // quiet button there.
           className={`flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium ${
-            studioShown ? "border border-border bg-surface text-fg shadow-soft hover:border-border-strong hover:bg-bg-muted" : "btn-primary"
+            studioShown || voiceShown ? "border border-border bg-surface text-fg shadow-soft hover:border-border-strong hover:bg-bg-muted" : "btn-primary"
           }`}
           title="New chat (Ctrl+N)"
         >
@@ -246,7 +262,7 @@ export function Sidebar(props: {
           {chats.map((c, index) => {
             // The open chat is the current page only while the chat is shown: while Studio is,
             // the Studio button is.
-            const current = c.id === activeChatId && !studioShown;
+            const current = c.id === activeChatId && !studioShown && !voiceShown;
             // Headings by day, except in search results, which are ordered by match.
             const group = search ? null : dayGroup(c.updatedAt);
             const heading =

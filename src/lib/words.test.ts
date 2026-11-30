@@ -1407,3 +1407,57 @@ describe("the error boundaries' words (0.2.1)", () => {
     }
   });
 });
+
+// 0.3.0 Voice (Task W1): the section's shell and first run. The design gives the title of the
+// first run, the three processor notes and the buttons' names; they are pinned word for word.
+describe("Voice's words (0.3.0)", () => {
+  it("names Voice in the sidebar and the shortcut sheet, and in its crash notice", async () => {
+    const { VOICE_NAV, CRASH } = await import("./words");
+    expect(VOICE_NAV).toEqual({ name: "Voice", title: "Voice (Ctrl+J)" });
+    expect(CRASH.where.voice).toBe("Voice");
+    expect(CRASH.panel(CRASH.where.voice)).toBe("Voice couldn't be shown.");
+    expect(CRASH.backToVoice).toBe("Back to Voice");
+    plain(CRASH.backToVoice);
+  });
+
+  it("says why Voice runs on the processor in the design's words (6.2)", async () => {
+    const { VOICE } = await import("./words");
+    expect(VOICE.processorNote).toEqual({
+      chatFillsCard: "Voice runs on the processor because the chat model fills the graphics memory, so it is slower.",
+      studioWorking: "Voice runs on the processor while Studio is working.",
+      cardFailed: "Voice could not start on the graphics card, so it runs on the processor.",
+    });
+    for (const text of Object.values(VOICE.processorNote)) plain(text);
+  });
+
+  it("keeps the first run's, Get models', the card's and the placeholders' words", async () => {
+    const { VOICE } = await import("./words");
+    expect(VOICE.firstRun).toEqual({
+      title: "Get a voice model",
+      intro: "A voice model speaks your text on this computer: free, and nothing is sent.",
+    });
+    expect(VOICE.getModels).toEqual({
+      title: "Get models",
+      subtitle: "Voice models that run on this computer: free, and private.",
+      back: "Back",
+      suggested: "Suggested",
+    });
+    expect(VOICE.card.from("ggml-org/Kokoro-82M-GGUF")).toBe("ggml-org/Kokoro-82M-GGUF on Hugging Face");
+    expect(VOICE.card.download).toBe("Download");
+    expect(VOICE.card.installed).toBe("Installed");
+    expect(VOICE.clips).toEqual({ title: "Clips", none: "Nothing made yet." });
+    expect(VOICE.composer).toEqual({ text: "Text to speak", placeholder: "Type what the voice should say…" });
+    expect(VOICE.tryAgain).toBe("Try again");
+    const all = [
+      ...Object.values(VOICE.firstRun),
+      ...Object.values(VOICE.getModels),
+      VOICE.card.from("ggml-org/Kokoro-82M-GGUF"),
+      VOICE.card.download,
+      VOICE.card.installed,
+      ...Object.values(VOICE.clips),
+      ...Object.values(VOICE.composer),
+      VOICE.tryAgain,
+    ];
+    for (const text of all) plain(text);
+  });
+});

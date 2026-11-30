@@ -9,6 +9,17 @@ const { ShortcutsDialog } = await import("./ShortcutsDialog");
 afterEach(cleanup);
 
 describe("ShortcutsDialog", () => {
+  // 0.3.0 Voice: its shortcut is listed after Studio's.
+  it("lists Voice's shortcut after Studio's", async () => {
+    await act(async () => {
+      render(<ShortcutsDialog open onOpenChange={() => undefined} />);
+    });
+    const rows = screen.getAllByRole("row").map((row) => row.textContent);
+    const studio = rows.indexOf("Ctrl GStudio");
+    expect(studio).toBeGreaterThan(-1);
+    expect(rows[studio + 1]).toBe("Ctrl JVoice");
+  });
+
   it("lists the keys of Studio's viewer", async () => {
     await act(async () => {
       render(<ShortcutsDialog open onOpenChange={() => undefined} />);

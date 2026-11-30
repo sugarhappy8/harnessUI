@@ -1,0 +1,372 @@
+// Voice's view (0.3.0 Task W1, design 6.1): the top bar, the processor note under it, the first
+// run ("Get a voice model" with the suggested models) while no model is chosen, the layout with
+// its placeholders once one is, Get models as a full view, and the banner every failure goes to.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import type { DownloadGroup, ErrorInfo } from "../../lib/types";
+
+const ipc = vi.hoisted(() => ({
+  isTauri: () => true,
+  listDownloads: vi.fn<() => Promise<DownloadGroup[]>>(),
+  onDownloadProgress: vi.fn<(handler: (g: DownloadGroup) => void) => Promise<() => void>>(),
+  pauseDownload: vi.fn<(groupId: string) => Promise<void>>(),
+  resumeDownload: vi.fn<(groupId: string) => Promise<void>>(),
+  cancelDownload: vi.fn<(groupId: string) => Promise<void>>(),
+}));
+vi.mock("../../lib/ipc", () => ipc);
+vi.mock("./api");
+vi.mock("../studio/api");
+
+const api = await import("./api");
+const { CLIPS, download, ENGINE, KOKORO, models, PREFS, QWEN } = await import("./testing/fixtures");
+const { click, downloadListener, flush, heard, showVoice } = await import("./testing/voice");
+const { useStudio } = await import("../../store/studio");
+const { useVoice } = await import("../../store/voice");
+const { useDownloads } = await import("../../store/downloads");
+
+const STUDIO = useStudio.getState();
+const INITIAL = useVoice.getState();
+const events: { download?: (g: DownloadGroup) => void } = {};
+
+const NO_SPACE: ErrorInfo = {
+  code: "download_no_space",
+  message: "There is not enough free space for this model.",
+  nextStep: "Free some space, then try again.",
+  details: "needs 270 MB, 120 MB free",
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  useStudio.setState(STUDIO, true);
+  useVoice.setState(INITIAL, true);
+  useDownloads.setState({ groups: [] });
+  ipc.listDownloads.mockResolvedValue([]);
+  ipc.onDownloadProgress.mockImplementation(downloadListener(events));
+  ipc.pauseDownload.mockResolvedValue(undefined);
+  ipc.resumeDownload.mockResolvedValue(undefined);
+  ipc.cancelDownload.mockResolvedValue(undefined);
+});
+afterEach(cleanup);
+
+/** The card of the suggested model called `name`. */
+function card(name: string): HTMLElement {
+  return screen.getByRole("article", { name });
+}
+
+describe("when Voice is first shown", () => {
+  it("reads what is saved once, and follows the Voice events and the downloads", async () => {
+    await showVoice();
+    expect(api.voiceModels).toHaveBeenCalledTimes(1);
+    expect(api.voiceVoices).toHaveBeenCalledTimes(1);
+    expect(api.voicePrefs).toHaveBeenCalledTimes(1);
+    expect(api.voiceEngineStatus).toHaveBeenCalledTimes(1);
+    expect(api.voiceClips).toHaveBeenCalledWith(null);
+    expect(api.onVoiceEngine).toHaveBeenCalledTimes(1);
+    expect(api.onVoiceClip).toHaveBeenCalledTimes(1);
+    expect(api.onVoiceModelsChanged).toHaveBeenCalledTimes(1);
+    expect(ipc.onDownloadProgress).toHaveBeenCalledTimes(1);
+  });
+
+  it("shown again after the chat, reads the models, voices, preferences and engine again, not the clips", async () => {
+    await showVoice();
+    await act(async () => useStudio.getState().showChat());
+    vi.mocked(api.voiceModels).mockClear();
+    vi.mocked(api.voiceClips).mockClear();
+    await act(async () => useStudio.getState().showVoice());
+    await flush();
+    expect(api.voiceModels).toHaveBeenCalledTimes(1);
+    expect(api.voiceClips).not.toHaveBeenCalled();
+  });
+});
+
+describe("the top bar", () => {
+  it("names the section, shows or hides the chat list, and has Get models", async () => {
+    await showVoice();
+    expect(screen.getByRole("heading", { level: 1, name: "Voice" })).toBeTruthy();
+    const toggled = vi.fn();
+    window.addEventListener("app:toggle-sidebar", toggled);
+    try {
+      await click(screen.getByRole("button", { name: "Show or hide the chat list" }));
+      expect(toggled).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("app:toggle-sidebar", toggled);
+    }
+    expect(screen.getByRole("button", { name: "Get models" }).getAttribute("aria-pressed")).toBe("false");
+  });
+});
+
+describe("with no model chosen", () => {
+  it('says "Get a voice model" and shows the four suggested models as cards', async () => {
+    await showVoice();
+    expect(screen.getByRole("heading", { name: "Get a voice model" })).toBeTruthy();
+    screen.getByText("A voice model speaks your text on this computer: free, and nothing is sent.");
+    expect(screen.getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual([
+      "Kokoro 82M",
+      "Soprano 1.1 80M",
+      "Qwen3-TTS 1.7B Base",
+      "Chatterbox Turbo",
+    ]);
+    expect(screen.queryByText("Nothing made yet.")).toBeNull();
+  });
+
+  it("a card says the model's name, what it is for, its voices, languages, size and licence, with one Download", async () => {
+    await showVoice();
+    const kokoro = within(card("Kokoro 82M"));
+    expect(kokoro.getByRole("heading", { name: "Kokoro 82M" })).toBeTruthy();
+    kokoro.getByText("ggml-org/Kokoro-82M-GGUF on Hugging Face");
+    kokoro.getByText("Reading aloud: 54 voices, fast on any computer");
+    kokoro.getByText("54 voices");
+    kokoro.getByText("English");
+    kokoro.getByText("270 MB");
+    expect(card("Kokoro 82M").querySelector("[data-licence='green']")?.textContent).toBe("Free for any use, including commercial");
+    expect(kokoro.getAllByRole("button", { name: "Download" })).toHaveLength(1);
+    // Another model's card says its own.
+    const qwen = within(card("Qwen3-TTS 1.7B Base"));
+    qwen.getByText("Cloning your own voices, 10 languages");
+    qwen.getByText("Clones your own voices");
+    qwen.getByText("10 languages");
+    qwen.getByText("1.5 GB");
+  });
+
+  it("Download sends the model's catalog id, and its card then shows how far the download got", async () => {
+    await showVoice();
+    vi.mocked(api.voiceDownloadSuggested).mockResolvedValue("voice-group-1");
+    ipc.listDownloads.mockResolvedValue([download()]);
+    vi.mocked(api.voiceModels).mockResolvedValue(models([], { "kokoro-82m": { downloadGroup: "voice-group-1" } }));
+    await click(within(card("Kokoro 82M")).getByRole("button", { name: "Download" }));
+    expect(api.voiceDownloadSuggested).toHaveBeenCalledTimes(1);
+    expect(api.voiceDownloadSuggested).toHaveBeenCalledWith("kokoro-82m");
+    const kokoro = within(card("Kokoro 82M"));
+    kokoro.getByText("81 MB of 270 MB · 21 s left");
+    expect(kokoro.getByRole("progressbar", { name: "Downloading Kokoro 82M" }).getAttribute("aria-valuenow")).toBe("30");
+    expect(kokoro.queryByRole("button", { name: "Download" })).toBeNull();
+    // The other cards still offer theirs.
+    expect(within(card("Soprano 1.1 80M")).getByRole("button", { name: "Download" })).toBeTruthy();
+  });
+
+  it("a download that could not start is said on the banner, and the card still offers Download", async () => {
+    await showVoice();
+    vi.mocked(api.voiceDownloadSuggested).mockRejectedValue(NO_SPACE);
+    await click(within(card("Kokoro 82M")).getByRole("button", { name: "Download" }));
+    const banner = screen.getByRole("alert");
+    within(banner).getByText("There is not enough free space for this model.");
+    within(banner).getByText("Free some space, then try again.");
+    expect(within(card("Kokoro 82M")).getByRole("button", { name: "Download" })).toBeTruthy();
+    await click(within(banner).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("the text box is there, with nothing made yet left unsaid", async () => {
+    await showVoice();
+    expect(screen.getByRole("textbox", { name: "Text to speak" })).toBeTruthy();
+  });
+});
+
+describe("a suggested model's download", () => {
+  /** Voice on its first run, with Kokoro's download running as `group`. */
+  async function downloading(group = download()) {
+    ipc.listDownloads.mockResolvedValue([group]);
+    await showVoice({ models: models([], { "kokoro-82m": { downloadGroup: group.id } }) });
+  }
+
+  it("found running when Voice opens shows on its card, with Pause and Cancel named for the model", async () => {
+    await downloading();
+    const kokoro = within(card("Kokoro 82M"));
+    kokoro.getByText("81 MB of 270 MB · 21 s left");
+    await click(kokoro.getByRole("button", { name: "Pause downloading Kokoro 82M" }));
+    expect(ipc.pauseDownload).toHaveBeenCalledWith("voice-group-1");
+    await click(kokoro.getByRole("button", { name: "Cancel downloading Kokoro 82M" }));
+    expect(ipc.cancelDownload).toHaveBeenCalledWith("voice-group-1");
+  });
+
+  it("follows download-progress: further on, paused with Resume, stopped with why", async () => {
+    await downloading();
+    const kokoro = within(card("Kokoro 82M"));
+    await act(async () => events.download!(download({ bytesDone: 135_000_000 })));
+    kokoro.getByText("135 MB of 270 MB · 15 s left");
+    await act(async () => events.download!(download({ status: "paused", bytesPerSecond: null })));
+    kokoro.getByText("81 MB of 270 MB · Paused");
+    expect(kokoro.queryByRole("button", { name: "Pause downloading Kokoro 82M" })).toBeNull();
+    await click(kokoro.getByRole("button", { name: "Resume downloading Kokoro 82M" }));
+    expect(ipc.resumeDownload).toHaveBeenCalledWith("voice-group-1");
+    await act(async () => events.download!(download({ status: "error", bytesPerSecond: null, error: NO_SPACE })));
+    kokoro.getByText("81 MB of 270 MB · Stopped");
+    kokoro.getByText("There is not enough free space for this model. Free some space, then try again.");
+    expect(kokoro.getByRole("button", { name: "Resume downloading Kokoro 82M" })).toBeTruthy();
+  });
+
+  it("cancelled, its card offers Download again", async () => {
+    await downloading();
+    vi.mocked(api.voiceModels).mockResolvedValue(models());
+    await act(async () => events.download!(download({ status: "cancelled" })));
+    await flush();
+    const kokoro = within(card("Kokoro 82M"));
+    expect(kokoro.queryByRole("progressbar")).toBeNull();
+    expect(kokoro.getByRole("button", { name: "Download" })).toBeTruthy();
+  });
+
+  it("done, says Ready with Use it, and the first run stays until Use it is pressed", async () => {
+    await downloading();
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    await act(async () => events.download!(download({ status: "done", bytesDone: 270_000_000 })));
+    await flush();
+    await act(async () => heard.modelsChanged!());
+    await flush();
+    // Still the first run: nothing was chosen for the person.
+    expect(screen.getByRole("heading", { name: "Get a voice model" })).toBeTruthy();
+    const kokoro = within(card("Kokoro 82M"));
+    kokoro.getByText("Ready");
+    expect(kokoro.queryByRole("button", { name: "Download" })).toBeNull();
+    const focused = vi.fn();
+    window.addEventListener("app:focus-voice-text", focused);
+    try {
+      await click(kokoro.getByRole("button", { name: "Use it" }));
+      await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      expect(focused).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("app:focus-voice-text", focused);
+    }
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    // The first model used becomes the default, so reading aloud in a chat has a model too.
+    expect(api.voiceSetPrefs).toHaveBeenCalledWith({ defaultModelId: KOKORO.id });
+    expect(screen.queryByRole("heading", { name: "Get a voice model" })).toBeNull();
+    screen.getByText("Nothing made yet.");
+  });
+});
+
+describe("with a model chosen", () => {
+  it("shows the layout of the section: nothing made yet, and the text box", async () => {
+    await showVoice({ models: models([KOKORO]) });
+    expect(screen.queryByRole("heading", { name: "Get a voice model" })).toBeNull();
+    expect(screen.queryByRole("article")).toBeNull();
+    within(screen.getByRole("region", { name: "Clips" })).getByText("Nothing made yet.");
+    const box = screen.getByRole("textbox", { name: "Text to speak" }) as HTMLTextAreaElement;
+    expect(box.placeholder).toBe("Type what the voice should say…");
+    fireEvent.change(box, { target: { value: "Good morning." } });
+    expect(box.value).toBe("Good morning.");
+    expect(useVoice.getState().text).toBe("Good morning.");
+  });
+
+  it("app:focus-voice-text puts the cursor in the text box", async () => {
+    await showVoice({ models: models([KOKORO]) });
+    const box = screen.getByRole("textbox", { name: "Text to speak" });
+    expect(document.activeElement).not.toBe(box);
+    act(() => {
+      window.dispatchEvent(new Event("app:focus-voice-text"));
+    });
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("clips already made are listed by their first line, newest first, and nothing says none were made", async () => {
+    await showVoice({ models: models([KOKORO, QWEN]), clips: CLIPS });
+    expect(screen.queryByText("Nothing made yet.")).toBeNull();
+    const clips = within(screen.getByRole("region", { name: "Clips" }));
+    expect(clips.getAllByRole("heading").map((h) => h.textContent)).toEqual([
+      "Mira: Where were you?",
+      "Chapter one. The house stood at the end of the lane.",
+      "Bob: This line has no voice of its own.",
+      "A long story that could not be finished.",
+    ]);
+    // A clip the backend reports while Voice is open joins them at the top.
+    await act(async () =>
+      heard.clip!({ ...CLIPS[1]!, id: "clip-9", seq: 1, firstLine: "One more.", createdAt: "2026-11-30T10:00:00Z" }),
+    );
+    expect(clips.getAllByRole("heading")[0]?.textContent).toBe("One more.");
+  });
+});
+
+describe("the processor note", () => {
+  it("is one line under the top bar, in the design's words, while the engine runs on the processor", async () => {
+    await showVoice({
+      models: models([KOKORO]),
+      engine: { state: "ready", modelId: KOKORO.id, onProcessor: true, note: "chatFillsCard", error: null },
+    });
+    const note = screen.getByRole("status");
+    expect(note.textContent).toBe(
+      "Voice runs on the processor because the chat model fills the graphics memory, so it is slower.",
+    );
+    // After the top bar, before the page.
+    const bar = screen.getByRole("banner");
+    expect(bar.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(note.compareDocumentPosition(screen.getByRole("main")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await act(async () => heard.engine!({ state: "ready", modelId: KOKORO.id, onProcessor: true, note: "studioWorking", error: null }));
+    expect(screen.getByRole("status").textContent).toBe("Voice runs on the processor while Studio is working.");
+    await act(async () => heard.engine!({ state: "ready", modelId: KOKORO.id, onProcessor: true, note: "cardFailed", error: null }));
+    expect(screen.getByRole("status").textContent).toBe(
+      "Voice could not start on the graphics card, so it runs on the processor.",
+    );
+  });
+
+  it("is not shown on the graphics card, nor once the engine has stopped", async () => {
+    await showVoice({ models: models([KOKORO]), engine: { ...ENGINE, state: "ready", modelId: KOKORO.id } });
+    expect(screen.queryByRole("status")).toBeNull();
+    await act(async () => heard.engine!({ state: "ready", modelId: KOKORO.id, onProcessor: true, note: "studioWorking", error: null }));
+    expect(screen.getByRole("status")).toBeTruthy();
+    await act(async () => heard.engine!(ENGINE));
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+});
+
+describe("failures", () => {
+  it("a first read that fails is said on a banner with Try again, which reads again and shows Voice", async () => {
+    await showVoice({}, () => vi.mocked(api.voiceModels).mockRejectedValueOnce(NO_SPACE));
+    const banner = screen.getByRole("alert");
+    within(banner).getByText("There is not enough free space for this model.");
+    expect(screen.queryByRole("heading", { name: "Get a voice model" })).toBeNull();
+    await click(within(banner).getByRole("button", { name: "Try again" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Get a voice model" })).toBeTruthy();
+  });
+
+  it("an engine that failed says why on a banner, which goes when the engine runs again", async () => {
+    await showVoice({ models: models([KOKORO]) });
+    const failed: ErrorInfo = {
+      code: "voice_engine_failed",
+      message: "The voice engine could not start.",
+      nextStep: "Try again, or pick a smaller model.",
+      details: "exit status 1",
+    };
+    await act(async () => heard.engine!({ state: "failed", modelId: KOKORO.id, onProcessor: false, note: null, error: failed }));
+    const banner = screen.getByRole("alert");
+    within(banner).getByText("The voice engine could not start.");
+    within(banner).getByText("Try again, or pick a smaller model.");
+    await act(async () => heard.engine!({ state: "ready", modelId: KOKORO.id, onProcessor: false, note: null, error: null }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("Get models", () => {
+  it("is a full view with the suggested models: no clips, no text box; pressed again or Back, it goes", async () => {
+    await showVoice({ models: models([KOKORO]) });
+    const button = screen.getByRole("button", { name: "Get models" });
+    await click(button);
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    const view = within(screen.getByRole("region", { name: "Get models" }));
+    view.getByText("Voice models that run on this computer: free, and private.");
+    expect(view.getByRole("heading", { name: "Suggested" })).toBeTruthy();
+    expect(view.getAllByRole("article")).toHaveLength(4);
+    expect(screen.queryByRole("textbox", { name: "Text to speak" })).toBeNull();
+    expect(screen.queryByText("Nothing made yet.")).toBeNull();
+    await click(view.getByRole("button", { name: "Back" }));
+    expect(screen.queryByRole("region", { name: "Get models" })).toBeNull();
+    screen.getByText("Nothing made yet.");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Get models" }));
+    // Pressed twice, it opens and closes.
+    await click(screen.getByRole("button", { name: "Get models" }));
+    await click(screen.getByRole("button", { name: "Get models" }));
+    expect(screen.queryByRole("region", { name: "Get models" })).toBeNull();
+  });
+
+  it("an installed model's card says Installed, with Use it in place of Download", async () => {
+    await showVoice({ models: models([KOKORO, QWEN]), prefs: { ...PREFS, defaultModelId: KOKORO.id } });
+    await click(screen.getByRole("button", { name: "Get models" }));
+    const qwen = within(card("Qwen3-TTS 1.7B Base"));
+    qwen.getByText("Installed");
+    expect(qwen.queryByRole("button", { name: "Download" })).toBeNull();
+    await click(qwen.getByRole("button", { name: "Use it" }));
+    expect(useVoice.getState()).toMatchObject({ modelId: QWEN.id, getModelsOpen: false });
+    // A default model is set already: it stays.
+    expect(api.voiceSetPrefs).not.toHaveBeenCalled();
+    screen.getByText("Nothing made yet.");
+  });
+});

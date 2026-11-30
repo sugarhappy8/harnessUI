@@ -18,6 +18,8 @@ vi.mock("./components/MessageItem", () => ({ MessageItem: () => null }));
 vi.mock("./components/Workbench", () => ({ Workbench: () => null }));
 vi.mock("./components/studio/StudioView", () => ({ StudioView: () => <div data-testid="studio-view" /> }));
 vi.mock("./components/studio/api");
+// Voice draws its own notice for its own failures; here only the app's notice is counted.
+vi.mock("./components/voice/VoiceView", () => ({ VoiceView: () => <div data-testid="voice-view" /> }));
 vi.mock("./components/SettingsDialog", () => ({ SettingsDialog: () => null }));
 vi.mock("./components/ModelsDialog", () => ({ ModelsDialog: () => null }));
 vi.mock("./components/FirstRun", () => ({ FirstRun: () => null }));
@@ -123,7 +125,7 @@ it("any section shown in place of the chat has the notice above it", () => {
   render(<App />);
   // The chat view's first screen, while the chat is the section shown.
   expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/work on\?$/);
-  act(() => useStudio.setState({ view: "voice" as never }));
+  act(() => useStudio.setState({ view: "voice" }));
   expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
   act(() => useApp.getState().showError(failure));
   expect(seen()).toHaveLength(1);

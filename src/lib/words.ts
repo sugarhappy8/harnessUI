@@ -19,6 +19,7 @@ import type {
   SearchFilter,
   Verdict as StudioVerdict,
 } from "../components/studio/types";
+import type { ProcessorNote } from "../components/voice/types";
 import { APP_NAME } from "./app";
 import { formatBytes, formatCount, formatEta } from "./format";
 import type {
@@ -2833,6 +2834,61 @@ export function abilitiesWords(media: { image: boolean; video: boolean } | undef
   return parts.join(" · ");
 }
 
+// ---- Voice (0.3.0) ------------------------------------------------------------------------
+
+/** Voice's place in the app: the sidebar button and the shortcut sheet. */
+export const VOICE_NAV = {
+  name: "Voice",
+  title: "Voice (Ctrl+J)",
+} as const;
+
+/** Every sentence the Voice section shows (design 6; each task of Voice adds its own here).
+ *  Task W1: the section's shell and its first run. A download's own words (how far it got,
+ *  Pause, Resume, Cancel, "Ready", *Use it*) are `STUDIO_DOWNLOADS`', as Voice shows a download
+ *  the way Studio does. */
+export const VOICE = {
+  /** Why Voice runs on the processor although this computer has a graphics card (design 6.2):
+   *  one line under Voice's top bar, while the voice engine runs. */
+  processorNote: {
+    chatFillsCard: "Voice runs on the processor because the chat model fills the graphics memory, so it is slower.",
+    studioWorking: "Voice runs on the processor while Studio is working.",
+    cardFailed: "Voice could not start on the graphics card, so it runs on the processor.",
+  } satisfies Record<ProcessorNote, string>,
+  /** While no model is chosen (design 6.1): the title over the suggested models, and one line. */
+  firstRun: {
+    title: "Get a voice model",
+    intro: "A voice model speaks your text on this computer: free, and nothing is sent.",
+  },
+  /** Get models: the top bar's button, and the view it opens. */
+  getModels: {
+    title: STUDIO_TOPBAR.getModels,
+    subtitle: "Voice models that run on this computer: free, and private.",
+    back: GET_MODELS.back,
+    /** The heading over the catalog's suggested models. */
+    suggested: "Suggested",
+  },
+  /** A suggested model's card: where its files come from, its one button, and the mark once it
+   *  is on this computer. What it is for, its voices and its languages are the catalog's words. */
+  card: {
+    /** "ggml-org/Kokoro-82M-GGUF on Hugging Face". */
+    from: (repo: string) => `${repo} on Hugging Face`,
+    download: LOCAL_MODELS.download,
+    installed: GET_MODELS.installed,
+  },
+  /** The clips: the list's name, and what it says before any clip is made. */
+  clips: {
+    title: "Clips",
+    none: "Nothing made yet.",
+  },
+  /** The text box. */
+  composer: {
+    text: "Text to speak",
+    placeholder: "Type what the voice should say…",
+  },
+  /** On the banner when what Voice has saved could not be read: reads it again. */
+  tryAgain: GET_MODELS.retry,
+} as const;
+
 /** The shared controls in `src/components/ui`. */
 export const UI = {
   close: "Close",
@@ -2857,6 +2913,8 @@ export const CRASH = {
   panelAgain: "It went wrong again. The rest of the app still works.",
   /** Studio's own way out: leaves Get models and a model's page, back at the results. */
   backToStudio: "Back to Studio",
+  /** Voice's own way out: leaves Get models, back at the clips. */
+  backToVoice: "Back to Voice",
   /** What each panel with its own notice is called in it. */
   where: {
     studio: "Studio",
@@ -2865,5 +2923,6 @@ export const CRASH = {
     detail: "This model's page",
     sheet: "The model list",
     settings: "This page of Settings",
+    voice: VOICE_NAV.name,
   },
 } as const;

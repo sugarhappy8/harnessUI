@@ -63,6 +63,19 @@ describe("the view", () => {
     useStudio.getState().showChat();
     expect(useStudio.getState()).toMatchObject({ view: "chat", viewer: null });
   });
+
+  // 0.3.0 Voice: the third section, shown in place of the chat or Studio.
+  it("shows Voice, closing Studio's viewer, and goes back to Studio as it was left or to the chat", () => {
+    useStudio.getState().showStudio("video");
+    useStudio.getState().openViewer("o1");
+    useStudio.getState().showVoice();
+    expect(useStudio.getState()).toMatchObject({ view: "voice", viewer: null, tab: "video" });
+    useStudio.getState().showStudio();
+    expect(useStudio.getState()).toMatchObject({ view: "studio", tab: "video" });
+    useStudio.getState().showVoice();
+    useStudio.getState().showChat();
+    expect(useStudio.getState().view).toBe("chat");
+  });
 });
 
 describe("progress", () => {
@@ -100,6 +113,12 @@ describe("progress", () => {
     useStudio.getState().showStudio();
     useStudio.getState().applyProgress(run({ id: "w", kind: "video", status: "done" }));
     expect(useStudio.getState().readyNotice).toBeNull();
+  });
+
+  it("a video that finishes while Voice is shown raises the notice too, for the chat to show", () => {
+    useStudio.getState().showVoice();
+    useStudio.getState().applyProgress(run({ id: "v", kind: "video", status: "done" }));
+    expect(useStudio.getState().readyNotice).toBe("v");
   });
 
   it("raises the notice once, not again for the same finished video", () => {
