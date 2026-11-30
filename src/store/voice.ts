@@ -10,9 +10,10 @@
 //
 // Task W2, making clips: the first run's one rule (`isFirstRun`, and the model the store chooses
 // when one is installed and none chosen, whichever read found it); which voice a model can
-// speak with (`voiceToUse`, `voiceProblem`); *Make again*; the playback speed, kept for the
-// session; and the one sound that plays at a time (`playbackStarted`, `playbackEnded`,
-// `stopAllPlayback`).
+// speak with (`voiceToUse`, `voiceProblem`, and `voicesUnsure` while a cloning model's voices
+// are not known, with `gettingVoices` while they are got); *Make again*; the playback speed,
+// kept for the session; and the one sound that plays at a time (`playbackStarted`,
+// `playbackEnded`, `stopAllPlayback`).
 //
 // Where a failure goes. An action rejects with what went wrong, and whoever called it shows it:
 // `fail` puts it on the section's banner (`error`), and a dialog may show it beside what was
@@ -101,14 +102,16 @@ export interface VoiceState {
    *  installed, it becomes the default too, so reading aloud in a chat has a model without a
    *  visit to Settings. A built-in voice the model does not have gives way to its default
    *  voice. A model whose voices are not known yet is loaded once, so they are (design 6.2:
-   *  choosing such a model starts the engine); a model the store chose itself is not. */
+   *  choosing such a model starts the engine). A model the store chose itself is not loaded by
+   *  the store: the view has a cloning one's voices got once Voice is shown. */
   pickModel(id: string): void;
   setVoice(voice: VoiceChoice): void;
   setText(text: string): void;
   setSpeed(speed: number): void;
   /** *Make again*: puts `clip`'s text, model and voice back in the composer, and starts nothing.
    *  Says which of the two could be put back: a model that is gone leaves the one chosen, and a
-   *  voice that cannot be found leaves the model's own voice chosen. */
+   *  voice that cannot be found leaves the model's default voice chosen (none at all for a
+   *  model that has none: Create then says to pick one). */
   makeAgain(clip: VoiceClip): { model: boolean; voice: boolean };
   /** A clip's state from its event or a command's answer; of two copies of a clip, only the one
    *  with the higher `seq` is kept. */
@@ -200,7 +203,7 @@ export function isFirstRun(s: Pick<VoiceState, "modelId" | "models">): boolean {
 }
 
 /** `voice` as it stands once `model` is the one chosen: a built-in voice the model is not known
- *  to have gives way to the model's own voice. A voice of the person's stays (the composer
+ *  to have gives way to the model's default voice. A voice of the person's stays (the composer
  *  says when the model cannot use it). */
 function voiceFor(voice: VoiceChoice, model: VoiceModel | undefined): VoiceChoice {
   if (voice.kind !== "builtIn") return voice;

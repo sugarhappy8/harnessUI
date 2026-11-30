@@ -95,7 +95,7 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
   useLayoutEffect(() => {
     const el = audio.current;
     return () => {
-      el?.pause();
+      if (el && !el.paused) el.pause();
       playbackEnded(pause);
     };
   }, [pause]);

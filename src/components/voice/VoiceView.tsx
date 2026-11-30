@@ -39,7 +39,7 @@ import type { VoiceEngineStatus } from "./types";
 // done again the next time, or on the banner's *Try again*. From the moment Voice first opens it
 // follows its events and the app's downloads (`followVoice`) for as long as the app runs (App
 // keeps this view mounted), so a model that finishes while the chat is shown is listed at once.
-//
+
 export function VoiceView() {
   const shown = useStudio((s) => s.view === "voice");
   const loaded = useVoice((s) => s.loaded);

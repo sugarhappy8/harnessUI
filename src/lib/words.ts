@@ -2979,6 +2979,9 @@ export const VOICE = {
     delete: "Delete",
     confirmDelete: "Delete this clip? Its sound is removed from this computer. A copy you saved elsewhere stays.",
     details: STUDIO_CARD.details,
+    /** On a failed clip the backend gave no reason for: it still says so, and what to do. */
+    failed: "This clip could not be made.",
+    failedNext: "Try making it again.",
     /** The save dialog: the file type's name, and the file's name when the text gives none. */
     fileType: "WAV audio",
     fileName: "Voice clip",

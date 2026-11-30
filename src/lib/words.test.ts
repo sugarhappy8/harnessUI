@@ -1564,6 +1564,9 @@ describe("Voice's words (0.3.0)", () => {
       "Delete this clip? Its sound is removed from this computer. A copy you saved elsewhere stays.",
     );
     expect(c.details).toBe("Details");
+    // A failed clip the backend gave no reason for: it still says so.
+    expect(c.failed).toBe("This clip could not be made.");
+    expect(c.failedNext).toBe("Try making it again.");
     expect(c.fileType).toBe("WAV audio");
     expect(c.fileName).toBe("Voice clip");
     expect(c.modelGone).toBe("The model it was made with is no longer on this computer, so the model chosen was left as it is.");
@@ -1583,7 +1586,7 @@ describe("Voice's words (0.3.0)", () => {
     expect(p.tryAgain).toBe("Try again");
     const all = [
       c.speaking(3, 12), c.starting, c.soFar("0:42"), c.progress, c.cancel, c.stopped(1, 2), c.stoppedEarly, c.saveAs, c.copyText,
-      c.copied, c.noCopy, c.makeAgain, c.delete, c.confirmDelete, c.details, c.fileType, c.fileName, c.modelGone,
+      c.copied, c.noCopy, c.makeAgain, c.delete, c.confirmDelete, c.details, c.failed, c.failedNext, c.fileType, c.fileName, c.modelGone,
       c.voiceGone, p.name, p.play, p.pause, p.loading, p.position, p.at("0:03", "0:42"), p.shown("0:03", "0:42"),
       p.speed("1×"), p.times(1.5), p.cantPlay, p.tryAgain,
     ];

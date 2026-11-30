@@ -19,19 +19,22 @@ import { voiceWords } from "./VoicePicker";
 // A clip's card (0.3.0 Task W2, design 6.1 and 6.5), drawn as a run's card in Studio is
 // (studio/RunCard.tsx): the text's first line as its heading with the clip's length at its
 // right, and the voice and the model as one quiet line under it; the backend's notes ("No voice
-// called 'Bob'"); then, by state: while it is spoken, a thin progress bar over one status line
-// ("Speaking 3 of 12…") with Cancel, which keeps what was made as a shorter clip. A cloning model
-// on an ordinary processor can be several times slower than real time, so a piece can take a
-// minute: the line names the piece being spoken and moves on with each one, a small spinner
-// turns, the time so far counts up each second, and Cancel is there throughout, so the card
-// never looks stuck. Once done, the
-// player (Player.tsx); stopped, a label that says how far it got, and the player for what was
-// made; failed, the player for what was made and the error in an inline alert with its next
-// step and its details when asked for. At its foot, a clip's actions, always in one order: *Save
-// as…* (the app's save dialog, then the backend copies the file), *Copy text* (the whole text),
-// *Make again* (puts the text, the voice and the model back in the composer, with the cursor
-// there; it starts nothing) and *Delete* (asked first, through the app's confirm box). An
-// action that fails is said on the card with its next step, never only on the section's banner.
+// called 'Bob'"); then, by state:
+// - while it is spoken, a thin progress bar over one status line ("Speaking 3 of 12…": the piece
+//   being spoken, of all the text's pieces) with Cancel, which keeps what was made as a shorter
+//   clip. A cloning model on an ordinary processor can be several times slower than real time,
+//   so one piece can take a minute: a small spinner turns, the time so far counts up each
+//   second, and Cancel is there throughout, so the card never looks stuck between pieces;
+// - once done, the player (Player.tsx);
+// - stopped, a label that says how far it got, and the player for what was made;
+// - failed, the player for what was made, and the error in an inline alert with its next step
+//   and its details when asked for (a failure the backend gave no reason for still says so).
+// At its foot, a clip's actions, always in one order: *Save as…* (the app's save dialog, then
+// the backend copies the file), *Copy text* (the whole text), *Make again* (puts the text, the
+// voice and the model back in the composer, with the cursor there; it starts nothing) and
+// *Delete* (asked first, through the app's confirm box). Each button says which clip it acts
+// on (the card's heading, read out with its name). An action that fails is said on the card
+// with its next step, never only on the section's banner.
 
 /** A finished card's action: quiet, its icon and words (as a run card's). */
 const CARD_ACTION = `${GHOST_BUTTON} first:-ml-2`;
@@ -160,7 +163,11 @@ export function ClipCard(props: { clip: VoiceClip }) {
     clip.piecesTotal === 0 || (clip.piecesDone === 0 && engineStarting)
       ? VOICE.clip.starting
       : VOICE.clip.speaking(Math.min(clip.piecesDone + 1, clip.piecesTotal), clip.piecesTotal);
-  const error = clip.state === "failed" ? clip.error : null;
+  // Why it failed, in the backend's words; with none given, that it did.
+  const error =
+    clip.state === "failed"
+      ? (clip.error ?? { code: "voice_clip_failed", message: VOICE.clip.failed, nextStep: VOICE.clip.failedNext, details: "" })
+      : null;
 
   return (
     <article data-voice-clip={clip.id} data-state={clip.state} aria-labelledby={headingId} className={RUN_CARD}>
@@ -222,7 +229,7 @@ export function ClipCard(props: { clip: VoiceClip }) {
                 </span>
               )}
             </p>
-            <button type="button" className={CARD_BUTTON} disabled={busy} onClick={cancel}>
+            <button type="button" className={CARD_BUTTON} aria-describedby={headingId} disabled={busy} onClick={cancel}>
               {VOICE.clip.cancel}
             </button>
           </div>
@@ -264,20 +271,20 @@ export function ClipCard(props: { clip: VoiceClip }) {
         // Close together, so the four fit one row on a card of the window's smallest width.
         <div className="flex flex-wrap items-center gap-1">
           {hasSound && (
-            <button type="button" className={CARD_ACTION} disabled={busy} onClick={saveAs}>
+            <button type="button" className={CARD_ACTION} aria-describedby={headingId} disabled={busy} onClick={saveAs}>
               <ArrowDownToLine size={14} aria-hidden />
               {VOICE.clip.saveAs}
             </button>
           )}
-          <button type="button" className={CARD_ACTION} onClick={copy}>
+          <button type="button" className={CARD_ACTION} aria-describedby={headingId} onClick={copy}>
             {copied ? <Check size={14} aria-hidden className="text-success" /> : <Copy size={14} aria-hidden />}
             {copied ? VOICE.clip.copied : VOICE.clip.copyText}
           </button>
-          <button type="button" className={CARD_ACTION} onClick={makeAgain}>
+          <button type="button" className={CARD_ACTION} aria-describedby={headingId} onClick={makeAgain}>
             <RotateCcw size={14} aria-hidden />
             {VOICE.clip.makeAgain}
           </button>
-          <button type="button" className={CARD_ACTION} disabled={busy} onClick={remove}>
+          <button type="button" className={CARD_ACTION} aria-describedby={headingId} disabled={busy} onClick={remove}>
             <Trash2 size={14} aria-hidden />
             {VOICE.clip.delete}
           </button>

@@ -337,6 +337,18 @@ describe("a finished clip", () => {
   });
 });
 
+describe("a card's buttons", () => {
+  it("each say which clip they act on, read out with their name", async () => {
+    await withClips();
+    for (const name of ["Play", "Save as…", "Copy text", "Make again", "Delete"]) {
+      const button = within(card(DONE.firstLine)).getByRole("button", { name });
+      expect(document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent, name).toBe(DONE.firstLine);
+    }
+    const cancel = within(card(WORKING.firstLine)).getByRole("button", { name: "Cancel" });
+    expect(document.getElementById(cancel.getAttribute("aria-describedby") ?? "")?.textContent).toBe(WORKING.firstLine);
+  });
+});
+
 describe("a clip that was stopped or failed", () => {
   it("stopped: says how far it got, is playable, and has the actions of a clip", async () => {
     await withClips();
@@ -368,6 +380,14 @@ describe("a clip that was stopped or failed", () => {
     await click(failed.getByRole("button", { name: "Details" }));
     failed.getByText("llama-server exited with status 1");
     expect(failed.getByRole("button", { name: "Details" }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("failed with no reason given by the backend: it still says that it failed, and what to do", async () => {
+    await withClips({ clips: [{ ...FAILED, error: null }] });
+    const said = within(card(FAILED.firstLine)).getByRole("alert");
+    within(said).getByText("This clip could not be made.");
+    within(said).getByText("Try making it again.");
+    expect(buttons(card(FAILED.firstLine))).toEqual(["Copy text", "Make again", "Delete"]);
   });
 
   it("failed after some pieces: what was made is kept and playable, with the error", async () => {
