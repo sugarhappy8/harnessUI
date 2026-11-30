@@ -35,7 +35,7 @@ use models::gen_catalog::{Commercial, GateMode, GenEntry, GenGate, GenKind, GenL
 use models::gen_eta::{self, FitWord};
 use models::gen_fit::{GenFit, GenSize};
 use models::gen_search::{repo_licence, verdict_hint};
-use models::hf::{HfClient, RepoSummary, uploader_text};
+use models::hf::{HfClient, RepoSummary};
 use models::sd::candidates::candidates;
 use models::sd::detect::SdVersion;
 use models::sd::matching::{RecipeKind, in_scope_recipes, kind_of, recipes_for};
@@ -552,37 +552,6 @@ pub async fn local_repo(deps: &LocalCmdDeps, repo: &str) -> AppResult<LocalRepoD
     Ok(repo_dto(deps, &read, card.ok().as_deref()).await)
 }
 
-/// The first paragraph of a model card after its front matter, made safe and cut at 400
-/// characters (`hf::uploader_text`); headings, pictures and HTML lines are passed over.
-/// `None` when it has none.
-fn card_summary(card: &str) -> Option<String> {
-    let mut lines = card.lines().peekable();
-    if lines.peek().is_some_and(|l| l.trim() == "---") {
-        lines.next();
-        for line in lines.by_ref() {
-            if line.trim() == "---" {
-                break;
-            }
-        }
-    }
-    let paragraph: Vec<&str> = lines
-        .map(str::trim)
-        .skip_while(|l| l.is_empty() || !is_prose(l))
-        .take_while(|l| !l.is_empty() && is_prose(l))
-        .collect();
-    let text = uploader_text(&paragraph.join(" "), 400);
-    (!text.is_empty()).then_some(text)
-}
-
-/// A line of a paragraph: not a heading, a picture, an HTML tag or a rule.
-fn is_prose(line: &str) -> bool {
-    !(line.starts_with('#')
-        || line.starts_with("![")
-        || line.starts_with('<')
-        || line.starts_with("---")
-        || line.starts_with("```"))
-}
-
 /// What a repository offers, from what reading it found (`read`) and its model card: every
 /// file's label; for each main file that works (an A14B pair's low-noise half in its
 /// high-noise half's plan, a diffusers folder once) the set-up plan with nothing chosen,
@@ -702,7 +671,7 @@ async fn repo_dto(deps: &LocalCmdDeps, read: &ReadRepo, card: Option<&str>) -> L
         repo: detail.id.clone(),
         commit: detail.commit.clone(),
         author: owner(&detail.id).to_owned(),
-        summary: card.and_then(card_summary),
+        summary: card.and_then(super::card::summary),
         verdict,
         files,
         loras,
@@ -3271,16 +3240,19 @@ pub(crate) mod tests {
         let r = local_repo(&repo_deps(&hub, gpu(12, 32), &scratch), KONTEXT)
             .await
             .unwrap();
+        // Plain words: the emphasis marks are gone, the square brackets of a name stay
+        // (`studio::card` has the rules).
         assert_eq!(
             r.summary.as_deref(),
-            Some("Quantised **FLUX.1 Kontext [dev]** for stable-diffusion.cpp.[U+202E]")
+            Some("Quantised FLUX.1 Kontext [dev] for stable-diffusion.cpp.[U+202E]")
         );
-        assert_eq!(card_summary("---\na: b\n---\n# Only a heading\n"), None);
-        assert_eq!(card_summary("Plain text."), Some("Plain text.".to_owned()));
-        assert_eq!(
-            card_summary(&"word ".repeat(200)).unwrap().chars().count(),
-            400
-        );
+        // A card with nothing to read (a row of badges) gives no summary.
+        let badges = "[![Playground](https://img.shields.io/badge/Playground-Try_it-2563eb)](https://example.com/playground)\n";
+        let badges_only = self::hub(vec![flux_kontext_repo(&["Q4_K_M"]).card(badges)]).await;
+        let r = local_repo(&repo_deps(&badges_only, gpu(12, 32), &scratch), KONTEXT)
+            .await
+            .unwrap();
+        assert_eq!(r.summary, None);
     }
 
     /// A file on this computer is planned from its header, its parts from the companion
