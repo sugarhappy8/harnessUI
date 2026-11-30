@@ -55,6 +55,11 @@ struct Process {
 pub(crate) struct Fake {
     now_ms: AtomicI64,
     card: StdMutex<CardNow>,
+    /// How often the card was read.
+    card_reads: AtomicUsize,
+    /// Set by a test: the next read of the card answers only when the test says so, with the
+    /// card as it was when the read began.
+    card_read_held: StdMutex<Option<Arc<Notify>>>,
     statuses: StdMutex<Vec<VoiceEngineStatus>>,
     /// Each start asked for: the model and whether it was on the card.
     starts: StdMutex<Vec<(String, bool)>>,
@@ -80,6 +85,8 @@ impl Fake {
                 chat_on_card: false,
                 studio_working: false,
             }),
+            card_reads: AtomicUsize::new(0),
+            card_read_held: StdMutex::new(None),
             statuses: StdMutex::new(Vec::new()),
             starts: StdMutex::new(Vec::new()),
             start_plan: StdMutex::new(VecDeque::new()),
@@ -106,6 +113,11 @@ impl Fake {
 
     fn set_card(&self, card: CardNow) {
         *self.card.lock().unwrap() = card;
+    }
+
+    /// The next read of the card answers only once `go` is told.
+    fn hold_next_card_read(&self, go: &Arc<Notify>) {
+        *self.card_read_held.lock().unwrap() = Some(go.clone());
     }
 
     fn set_info(&self, info: Result<SpeechInfo, TtsError>) {
@@ -270,7 +282,13 @@ impl Drop for FakeServer {
 #[async_trait]
 impl Card for Fake {
     async fn now(&self) -> CardNow {
-        *self.card.lock().unwrap()
+        self.card_reads.fetch_add(1, Ordering::SeqCst);
+        let seen = *self.card.lock().unwrap();
+        let held = self.card_read_held.lock().unwrap().take();
+        if let Some(go) = held {
+            go.notified().await;
+        }
+        seen
     }
 }
 
@@ -920,6 +938,78 @@ async fn giving_way_ends_a_start_on_the_card_without_waiting_for_it() {
     let err = starting.await.unwrap().unwrap_err();
     assert_eq!(err.code, "voice_cancelled");
     assert_eq!(err.details, errors::why::GAVE_WAY);
+}
+
+/// The engine reads the card before anything of its start is in its state, so a chat load
+/// that comes during the read finds nothing to stop. The reading is then of a card the chat
+/// model is about to take: it is made again, never used.
+#[tokio::test(start_paused = true)]
+async fn a_chat_load_that_comes_while_the_card_is_read_makes_the_engine_read_it_again() {
+    let fake = Fake::new();
+    let engine = fake.engine();
+    let go = Arc::new(Notify::new());
+    fake.hold_next_card_read(&go);
+    let starting = {
+        let engine = engine.clone();
+        tokio::spawn(async move { engine.ensure(&kokoro()).await })
+    };
+    settle().await;
+    assert_eq!(fake.card_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(engine.status(), VoiceEngineStatus::default());
+
+    // A chat model's load passes: the engine has nothing on the card yet.
+    engine.stop_if_on_card().await;
+    fake.set_card(full_card());
+    // The read that began before answers now, with the empty card it saw.
+    go.notify_one();
+
+    let running = starting.await.unwrap().unwrap();
+    assert!(running.on_processor, "placed by the second reading");
+    assert_eq!(fake.card_reads.load(Ordering::SeqCst), 2);
+    assert_eq!(fake.starts(), [(KOKORO.to_owned(), false)]);
+    let note = Some(ProcessorNote::ChatFillsCard);
+    assert_eq!(
+        fake.sent(),
+        [
+            (EngineState::Starting, true, note),
+            (EngineState::Ready, true, note)
+        ]
+    );
+}
+
+/// The same for a Studio job that takes the card while it is read.
+#[tokio::test(start_paused = true)]
+async fn a_studio_job_that_comes_while_the_card_is_read_makes_the_engine_read_it_again() {
+    let fake = Fake::new();
+    let engine = fake.engine();
+    let go = Arc::new(Notify::new());
+    fake.hold_next_card_read(&go);
+    let starting = {
+        let engine = engine.clone();
+        tokio::spawn(async move { engine.ensure(&kokoro()).await })
+    };
+    settle().await;
+
+    engine.stop_if_on_card().await;
+    fake.set_card(CardNow {
+        free_bytes: Some(24 * GIB),
+        chat_on_card: false,
+        studio_working: true,
+    });
+    go.notify_one();
+
+    assert!(starting.await.unwrap().unwrap().on_processor);
+    assert_eq!(fake.starts(), [(KOKORO.to_owned(), false)]);
+    assert_eq!(
+        fake.sent().last(),
+        Some(&(EngineState::Ready, true, Some(ProcessorNote::StudioWorking)))
+    );
+
+    // A reading nobody disturbed is used as it is: one read for one start.
+    let reads = fake.card_reads.load(Ordering::SeqCst);
+    engine.stop().await;
+    engine.ensure(&kokoro()).await.unwrap();
+    assert_eq!(fake.card_reads.load(Ordering::SeqCst), reads + 1);
 }
 
 // ---- stop -------------------------------------------------------------------------------------

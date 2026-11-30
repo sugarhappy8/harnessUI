@@ -17,7 +17,8 @@
 //! - **Giving way** ([`VoiceEngine::stop_if_on_card`]). A chat model's load and a Studio job
 //!   on this computer stop an engine that is on the card, before they read it. The engine
 //!   starts again at its next use, placed afresh. A start in progress is given up, not waited
-//!   for, so nothing waits for Voice longer than a stop takes.
+//!   for, so nothing waits for Voice longer than a stop takes. A start that was still reading
+//!   the card when they came reads it again, so it never goes by a card that was free before.
 //! - **One request at a time** ([`VoiceEngine::speak`]), in the order they came. A request
 //!   that runs when the engine is stopped, or gives way, ends as `voice_cancelled`; so do the
 //!   requests that waited when the engine was stopped. Those that waited when it gave way are
@@ -399,6 +400,9 @@ struct State {
     /// How often [`VoiceEngine::stop`] was called: a request that came before a stop ends
     /// as cancelled when its turn comes.
     stops: u64,
+    /// How often the engine was asked to leave the card ([`VoiceEngine::stop_if_on_card`]),
+    /// on it or not: a reading of the card that began before the last time is made again.
+    asked_to_give_way: u64,
 }
 
 /// What a use finds when its turn comes.
@@ -484,6 +488,7 @@ impl VoiceEngine {
                 run_on: RunOn::Auto,
                 next_seq: 0,
                 stops: 0,
+                asked_to_give_way: 0,
             }),
         })
     }
@@ -566,6 +571,8 @@ impl VoiceEngine {
     pub async fn stop_if_on_card(&self) {
         {
             let mut state = self.state();
+            // Counted even with nothing to stop: a start that reads the card now reads it again.
+            state.asked_to_give_way = state.asked_to_give_way.wrapping_add(1);
             if state.slot.as_ref().is_some_and(|slot| !slot.on_processor) {
                 tracing::info!("the voice engine leaves the graphics card");
                 self.retire(&mut state, errors::why::GAVE_WAY);
@@ -664,34 +671,47 @@ impl VoiceEngine {
     /// Starts the server for `model`: placed, started (once more on the processor after a
     /// failed start on the card), asked whether it speaks, and watched from then on.
     async fn start(&self, model: &VoiceModelRow, stops_seen: u64) -> AppResult<Live> {
-        let card = self.deps.card.now().await;
         let files_bytes = model.backbone.size.saturating_add(model.mmproj.size);
         let (ended_tx, ended_rx) = watch::channel(false);
         let stop = StopSignal::new();
-        let (seq, placement) = {
-            let mut state = self.state();
-            if state.stops != stops_seen {
-                return Err(errors::cancelled(errors::why::ENGINE_STOPPED));
+        let (seq, placement) = loop {
+            // The card is read with nothing of this start in the state yet, so a chat load or
+            // a Studio job that comes meanwhile finds nothing to stop. The reading may then be
+            // of a card that is theirs now: it is made again (and waits for them).
+            let asked_before = self.state().asked_to_give_way;
+            let card = self.deps.card.now().await;
+            let claimed = {
+                let mut state = self.state();
+                if state.stops != stops_seen {
+                    return Err(errors::cancelled(errors::why::ENGINE_STOPPED));
+                }
+                if state.asked_to_give_way == asked_before {
+                    let placement = place(&card, files_bytes, state.run_on);
+                    let seq = state.next_seq;
+                    state.next_seq += 1;
+                    state.slot = Some(Slot {
+                        seq,
+                        model_id: model.id.clone(),
+                        on_processor: placement != Placement::Card,
+                        by_choice: state.run_on == RunOn::Processor && card.free_bytes.is_some(),
+                        stop: stop.clone(),
+                        died: CancellationToken::new(),
+                        last_words: Arc::new(StdMutex::new(String::new())),
+                        ended: ended_rx.clone(),
+                        running: None,
+                    });
+                    self.show(
+                        &mut state,
+                        status_of(EngineState::Starting, &model.id, placement),
+                    );
+                    Some((seq, placement))
+                } else {
+                    None
+                }
+            };
+            if let Some(claimed) = claimed {
+                break claimed;
             }
-            let placement = place(&card, files_bytes, state.run_on);
-            let seq = state.next_seq;
-            state.next_seq += 1;
-            state.slot = Some(Slot {
-                seq,
-                model_id: model.id.clone(),
-                on_processor: placement != Placement::Card,
-                by_choice: state.run_on == RunOn::Processor && card.free_bytes.is_some(),
-                stop: stop.clone(),
-                died: CancellationToken::new(),
-                last_words: Arc::new(StdMutex::new(String::new())),
-                ended: ended_rx,
-                running: None,
-            });
-            self.show(
-                &mut state,
-                status_of(EngineState::Starting, &model.id, placement),
-            );
-            (seq, placement)
         };
         let starting = Starting {
             engine: self,
