@@ -69,6 +69,10 @@ pub struct VoiceFile {
 }
 
 /// A row of `voice_models`: an installed voice model.
+///
+/// `added_at` is text: RFC 3339 in UTC with milliseconds (`2026-11-30T09:15:02.123Z`), which
+/// is `format!("{:.3}", jiff::Timestamp::now())`. [`Store::insert_voice_model`] refuses any
+/// other form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VoiceModelRow {
     /// `catalog:<id>`, `repo:<sha16>` or `local:<sha16>`.
@@ -103,11 +107,18 @@ pub struct VoiceModelRow {
     pub mmproj: VoiceFile,
     /// Its licence, as JSON text; `None` when it has none on record.
     pub licence_json: Option<String>,
-    /// When it was added: a UTC time with milliseconds (`2026-11-30T09:15:02.123Z`).
+    /// When it was added, in the one form of a time (see the type).
     pub added_at: String,
 }
 
 /// A row of `voices`: a voice a person made from their own audio.
+///
+/// `consent_at` and `created_at` are text: RFC 3339 in UTC with milliseconds
+/// (`2026-11-30T09:15:02.123Z`), which is `format!("{:.3}", jiff::Timestamp::now())`.
+/// [`Store::insert_voice`] refuses any other form.
+///
+/// The row holds no path: the reference recording is found from the id, in the Voice
+/// folder's `voices/<id>/`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VoiceRow {
     /// Its id, which also names its folder under the Voice folder's `voices`.
@@ -132,13 +143,20 @@ pub struct VoiceRow {
     pub consent_version: u32,
     /// The statement's words, as they were shown.
     pub consent_text: String,
-    /// When the consent was given: a UTC time with milliseconds.
+    /// When the consent was given, in the one form of a time (see the type).
     pub consent_at: String,
-    /// When the voice was made: a UTC time with milliseconds.
+    /// When the voice was made, in the one form of a time (see the type).
     pub created_at: String,
 }
 
 /// A row of `voice_clips`: one clip of speech made in Voice.
+///
+/// `created_at` is text: RFC 3339 in UTC with milliseconds (`2026-11-30T09:15:02.123Z`),
+/// which is `format!("{:.3}", jiff::Timestamp::now())`. [`Store::insert_voice_clip`] refuses
+/// any other form, because [`Store::voice_clips`] pages by that text.
+///
+/// A clip is recorded while it is still `working`, before any sound exists. What changes
+/// after is what [`Store::update_voice_clip`] takes; the rest stays as recorded.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VoiceClipRow {
     /// Its id.
@@ -156,8 +174,8 @@ pub struct VoiceClipRow {
     pub voice_ids_json: String,
     /// The seed every piece was spoken with.
     pub seed: i64,
-    /// Samples a second; 0 when the caller does not know it yet. Set when the clip is
-    /// recorded, and not changed after.
+    /// Samples a second. 0 means "not known yet": a clip is recorded with 0, and the rate
+    /// comes with the first piece the engine returns.
     pub rate: u32,
     /// The clip's length so far.
     pub seconds: f64,
@@ -165,8 +183,8 @@ pub struct VoiceClipRow {
     pub state: ClipState,
     /// Pieces spoken so far.
     pub pieces_done: u32,
-    /// Pieces the text was split into. Set when the clip is recorded, and not changed
-    /// after.
+    /// Pieces the text was split into. The text is split before the clip is recorded, and
+    /// this is not changed after.
     pub pieces_total: u32,
     /// Why it failed, as JSON text; `None` when it did not.
     pub error_json: Option<String>,
@@ -174,7 +192,7 @@ pub struct VoiceClipRow {
     pub notes_json: String,
     /// Its WAV, relative to the Voice folder; `None` while no file is kept.
     pub file: Option<String>,
-    /// When it was started: a UTC time with milliseconds.
+    /// When it was started, in the one form of a time (see the type).
     pub created_at: String,
 }
 
@@ -561,6 +579,7 @@ fn voice_clip_from_row(r: &Row<'_>) -> rusqlite::Result<VoiceClipRow> {
 struct ClipProgress {
     state: ClipState,
     pieces_done: u32,
+    rate: u32,
     seconds: f64,
     file: Option<String>,
     error_json: Option<String>,
@@ -638,12 +657,13 @@ fn update_voice_clip(
 ) -> Result<Option<VoiceClipRow>, StoreError> {
     check_clip_progress(p.seconds, p.error_json.as_deref(), &p.notes_json)?;
     conn.execute(
-        "UPDATE voice_clips SET state = ?2, pieces_done = ?3, seconds = ?4, file = ?5, \
-         error_json = ?6, notes_json = ?7 WHERE id = ?1",
+        "UPDATE voice_clips SET state = ?2, pieces_done = ?3, rate = ?4, seconds = ?5, \
+         file = ?6, error_json = ?7, notes_json = ?8 WHERE id = ?1",
         params![
             id,
             p.state,
             p.pieces_done,
+            p.rate,
             p.seconds,
             p.file,
             p.error_json,
@@ -821,10 +841,13 @@ impl Store {
         self.call(move |c| insert_voice_clip(c, row)).await
     }
 
-    /// Records how far clip `id` has come: its state, the pieces spoken, its length, its
-    /// file, its error and its notes, each replaced by the value given (`None` clears the
-    /// file or the error). Everything else about the clip stays as it was recorded.
-    /// Returns the clip as it now is; `None` when there is no such clip.
+    /// Records how far clip `id` has come: its state, the pieces spoken, its sample rate,
+    /// its length, its file, its error and its notes, each replaced by the value given
+    /// (`None` clears the file or the error). Everything else about the clip stays as it
+    /// was recorded. Returns the clip as it now is; `None` when there is no such clip.
+    ///
+    /// `rate` is the samples a second of the pieces spoken so far: 0 while none has been,
+    /// then what the engine's first piece says (24000, 32000 or 44100, by the model).
     ///
     /// A length that is not a number of seconds, or notes or an error that are not JSON, is
     /// [`StoreError::InvalidInput`] and changes nothing.
@@ -834,6 +857,7 @@ impl Store {
         id: &str,
         state: ClipState,
         pieces_done: u32,
+        rate: u32,
         seconds: f64,
         file: Option<String>,
         error_json: Option<String>,
@@ -843,6 +867,7 @@ impl Store {
         let progress = ClipProgress {
             state,
             pieces_done,
+            rate,
             seconds,
             file,
             error_json,
@@ -1498,6 +1523,7 @@ mod tests {
                 "c1",
                 ClipState::Working,
                 1,
+                24_000,
                 2.5,
                 None,
                 None,
@@ -1518,6 +1544,7 @@ mod tests {
                 "c1",
                 ClipState::Failed,
                 2,
+                24_000,
                 4.75,
                 Some("clips/2026-11/c1.wav".into()),
                 Some(r#"{"code":"voice_engine_failed"}"#.into()),
@@ -1548,6 +1575,7 @@ mod tests {
                     "c1",
                     ClipState::Done,
                     3,
+                    24_000,
                     seconds,
                     None,
                     error.map(str::to_owned),
@@ -1563,7 +1591,16 @@ mod tests {
 
         // `None` clears the file and the error.
         let stopped = s
-            .update_voice_clip("c1", ClipState::Stopped, 2, 4.75, None, None, "[]".into())
+            .update_voice_clip(
+                "c1",
+                ClipState::Stopped,
+                2,
+                24_000,
+                4.75,
+                None,
+                None,
+                "[]".into(),
+            )
             .await
             .expect("update")
             .expect("the clip");
@@ -1571,7 +1608,16 @@ mod tests {
         assert_eq!(stopped.state, ClipState::Stopped);
 
         let none = s
-            .update_voice_clip("c9", ClipState::Done, 3, 1.0, None, None, "[]".into())
+            .update_voice_clip(
+                "c9",
+                ClipState::Done,
+                3,
+                24_000,
+                1.0,
+                None,
+                None,
+                "[]".into(),
+            )
             .await
             .expect("update");
         assert_eq!(none, None);
@@ -1579,6 +1625,88 @@ mod tests {
             s.voice_clip("c2").await.expect("get"),
             Some(clip("c2", None, 2)),
             "the other clip is as it was"
+        );
+    }
+
+    /// A clip is recorded before any sound exists, so its rate is 0, "not known yet". The
+    /// rate comes with the first piece the engine returns and is kept; nothing else about
+    /// the clip changes but how far it has come.
+    #[tokio::test]
+    async fn a_clips_rate_is_recorded_with_its_first_piece() {
+        let s = Store::open_in_memory().expect("open");
+        s.insert_voice_model(model("catalog:a", 1))
+            .await
+            .expect("a");
+        let recorded = VoiceClipRow {
+            rate: 0,
+            voice_label: "Mira".into(),
+            voice_ids_json: r#"["v1"]"#.into(),
+            seed: -7,
+            ..clip("c1", Some("catalog:a"), 1)
+        };
+        let other = VoiceClipRow {
+            rate: 0,
+            ..clip("c2", None, 2)
+        };
+        s.insert_voice_clip(recorded.clone()).await.expect("c1");
+        s.insert_voice_clip(other.clone()).await.expect("c2");
+        assert_eq!(
+            s.voice_clip("c1").await.expect("get"),
+            Some(recorded.clone()),
+            "the rate is not known yet"
+        );
+
+        let first = s
+            .update_voice_clip(
+                "c1",
+                ClipState::Working,
+                1,
+                32_000,
+                2.5,
+                None,
+                None,
+                "[]".into(),
+            )
+            .await
+            .expect("update");
+        let after_one = VoiceClipRow {
+            rate: 32_000,
+            pieces_done: 1,
+            seconds: 2.5,
+            ..recorded.clone()
+        };
+        assert_eq!(
+            first,
+            Some(after_one.clone()),
+            "the other columns are untouched"
+        );
+        assert_eq!(s.voice_clip("c1").await.expect("get"), Some(after_one));
+
+        let done = s
+            .update_voice_clip(
+                "c1",
+                ClipState::Done,
+                3,
+                32_000,
+                7.25,
+                Some("clips/2026-11/c1.wav".into()),
+                None,
+                "[]".into(),
+            )
+            .await
+            .expect("update");
+        let finished = VoiceClipRow {
+            rate: 32_000,
+            state: ClipState::Done,
+            pieces_done: 3,
+            seconds: 7.25,
+            file: Some("clips/2026-11/c1.wav".into()),
+            ..recorded
+        };
+        assert_eq!(done, Some(finished.clone()));
+        assert_eq!(
+            s.voice_clips(None, 0).await.expect("list"),
+            [other, finished]
         );
     }
 
@@ -1702,7 +1830,7 @@ mod tests {
 
         // Marked as ended, as the app does at start-up, none is left.
         for id in ["c2", "c3", "c4", "c5"] {
-            s.update_voice_clip(id, ClipState::Stopped, 0, 0.0, None, None, "[]".into())
+            s.update_voice_clip(id, ClipState::Stopped, 0, 0, 0.0, None, None, "[]".into())
                 .await
                 .expect("update");
         }

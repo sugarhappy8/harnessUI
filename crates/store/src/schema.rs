@@ -621,7 +621,7 @@ CREATE TABLE voice_clips (
     voice_label     TEXT    NOT NULL,
     voice_ids_json  TEXT    NOT NULL DEFAULT '[]' CHECK (json_valid(voice_ids_json)),
     seed            INTEGER NOT NULL,
-    -- samples a second
+    -- samples a second; 0 until the first piece has been spoken
     rate            INTEGER NOT NULL CHECK (rate >= 0),
     seconds         REAL    NOT NULL CHECK (seconds >= 0),
     state           TEXT    NOT NULL CHECK (state IN ('working', 'done', 'stopped', 'failed')),
