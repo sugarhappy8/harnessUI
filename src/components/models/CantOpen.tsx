@@ -135,7 +135,7 @@ export function CantOpenBox(props: { architecture: string | null; why?: CantOpen
       ) : (
         <>
           <p>
-            {CANT_OPEN.body.before}
+            {CANT_OPEN.body.before(kind)}
             <Outside text={kind} cap={60} />
             {CANT_OPEN.body.after}
           </p>

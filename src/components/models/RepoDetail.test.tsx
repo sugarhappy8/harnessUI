@@ -341,6 +341,12 @@ describe("the page of a model this version can't open yet", () => {
     expect(box.textContent).toContain("It is a “fu[U+202E]ture” model.");
   });
 
+  it("says \"an\" before a kind that starts with a vowel sound", async () => {
+    await open({ ...CANT_OPEN_VIEW, architecture: "inkling3_loop" });
+    const box = screen.getByRole("status", { name: "This version can't open this model yet" });
+    expect(box.textContent).toContain("It is an “inkling3_loop” model.");
+  });
+
   it("says plainly when the file names no kind, and offers no update for that", async () => {
     await open({ ...CANT_OPEN_VIEW, architecture: null });
     const box = screen.getByRole("status", { name: "This version can't open this model yet" });

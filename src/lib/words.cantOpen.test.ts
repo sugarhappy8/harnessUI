@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { CANT_OPEN, cantOpenCardTip, updateLine } from "./words";
+import { article, CANT_OPEN, cantOpenCardTip, updateLine } from "./words";
 import type { UpdateStatus } from "./types";
 import { APP_NAME } from "./app";
 
@@ -24,7 +26,7 @@ describe("the words for a model this version can't open yet", () => {
   it("says what is wrong, and that nothing is wrong with the person's computer", () => {
     expect(CANT_OPEN.short).toBe("Can't open yet");
     expect(CANT_OPEN.title).toBe("This version can't open this model yet");
-    expect(CANT_OPEN.body.before + "sample" + CANT_OPEN.body.after).toBe(
+    expect(CANT_OPEN.body.before("sample") + "sample" + CANT_OPEN.body.after).toBe(
       `It is a “sample” model. The model runner in this version of ${APP_NAME} does not know that kind yet. Nothing is wrong with your computer.`,
     );
     // A file with no kind has a next step of its own: no update changes what it is.
@@ -95,5 +97,60 @@ describe("the words for a model this version can't open yet", () => {
       expect(text.trim().length, text).toBeGreaterThan(0);
       expect(text, text).not.toMatch(/llama|architecture|gguf|engine|\bbuild\b|backend|_|!/i);
     }
+  });
+});
+
+// D7: the box read "It is a “inkling2” model". A kind's name is whatever its maker called it, so
+// the article follows how the name is said, for every kind the app really knows of.
+
+/** The kinds the model runner of this version knows (`catalog/llama-architectures.txt`). */
+const RUNNER_KINDS = readFileSync(resolve(process.cwd(), "catalog/llama-architectures.txt"), "utf8")
+  .split("\n")
+  .map((line) => line.trim())
+  .filter((line) => line && !line.startsWith("#"));
+
+/** The picture, video and speech kinds the app tells apart (`DIFFUSION` and `SPEECH` in
+ *  `crates/models/src/arch.rs`), as that file lists them. */
+const OTHER_KINDS = [
+  ...["flux", "sd1", "sdxl", "sd3", "wan", "ltxv", "hunyuan-video", "qwen_image", "lumina2", "chroma"],
+  ...["kokoro", "tiny-voca", "zonos3", "moshi", "qwen3tts", "pockettts", "wavtokenizer-dec", "whisper", "parakeet"],
+  ...["canary", "canary_qwen", "audiocpp", "asr", "qwen3_asr", "cohere_asr", "gigaam", "gigaam_zap", "funasr_nano"],
+  ...["granite_speech", "sortformer", "silero_vad", "qwen3-tts", "higgs_tts", "breeze-tts-2", "omnivoice-lm", "magpietts"],
+];
+
+/** Every one of those kinds that is said with "an": a vowel sound first, or spelled out from a
+ *  letter whose name starts with one ("an M-P-T", "an R-W-K-V 7", "an S-D-X-L"). Each other
+ *  kind takes "a" ("a eurobert" and "a xing4_0" too). */
+const SAID_WITH_AN = [
+  ...["mpt", "orion", "internlm2", "xverse", "olmo", "olmo2", "olmoe", "openelm", "arctic"],
+  ...["exaone", "exaone4", "exaone-moe", "rwkv6", "rwkv6qwen2", "rwkv7", "arwkv7", "arcee", "afmoe"],
+  ...["ernie4_5", "ernie4_5-moe", "hy_v3", "hy_v4", "hy_v4_flash", "lfm2", "lfm2moe", "lfm3", "apertus"],
+  ...["hrm_text", "rnd1", "eagle3", "inkling2", "inkling2_loop"],
+  ...["sd1", "sdxl", "sd3", "ltxv", "audiocpp", "asr", "omnivoice-lm"],
+];
+
+describe("the article before a kind's name", () => {
+  const kinds = [...new Set([...RUNNER_KINDS, ...OTHER_KINDS])];
+
+  it("is right for every kind the app knows of", () => {
+    expect(RUNNER_KINDS.length).toBeGreaterThan(150);
+    const wrong = kinds.filter((kind) => article(kind) !== (SAID_WITH_AN.includes(kind) ? "an" : "a"));
+    expect(wrong).toEqual([]);
+    // The list above names real kinds only.
+    expect(SAID_WITH_AN.filter((kind) => !kinds.includes(kind))).toEqual([]);
+  });
+
+  it("reads a name it has never seen the way a person would say it", () => {
+    for (const kind of ["inkling3_loop", "ultravox", "xlm-roberta", "llm", "f5", "h2o-danube", "8bit", "nllb", "Olmo3"]) {
+      expect(article(kind), kind).toBe("an");
+    }
+    for (const kind of ["futurearch", "unet", "unified-io", "one-for-all", "1bit", "t5gemma", "k3", "Llama5", "  qwen9 ", ""]) {
+      expect(article(kind), kind).toBe("a");
+    }
+  });
+
+  it("is what the box says before the kind", () => {
+    expect(CANT_OPEN.body.before("inkling3_loop")).toBe("It is an “");
+    expect(CANT_OPEN.body.before("futurearch")).toBe("It is a “");
   });
 });

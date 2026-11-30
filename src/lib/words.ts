@@ -293,6 +293,36 @@ export const PACK_OLDER = {
 } as const;
 
 /**
+ * "a" or "an" before `word`, by its first sound. A kind's name is whatever its maker called it
+ * ("inkling2", "lfm2", "sd3"), so the rule reads it the way a person would say it: a name that
+ * starts with a run of letters without a vowel is spelled out, and then the first letter's own
+ * name decides ("an L-F-M 2", "an S-D 3", "a G-P-T 2").
+ */
+export function article(word: string): "a" | "an" {
+  const w = word.trim().toLowerCase();
+  // A number is said as its word: "an 8", "an 11", "an 18"; "a 1" (one starts with a "w" sound).
+  if (/^[0-9]/.test(w)) return /^(8|11|18)/.test(w) ? "an" : "a";
+  const letters = /^[a-z]+/.exec(w)?.[0] ?? "";
+  const first = letters.charAt(0);
+  if (!first) return "a";
+  // No vowel among the letters it starts with ("lfm", "sd", "hy", a letter alone before a
+  // digit): it is spelled out. A "y" is a vowel only inside a longer word ("hybrid").
+  const hasVowel = /[aeiou]/.test(letters) || (letters.length > 2 && letters.slice(1).includes("y"));
+  // A start no word has ("mmproj", "xverse", "rwkvlike"): its first letter is said alone.
+  const wordStart = /^([^aeiou][aeiouy]|fl|fr|ll|rh|sc|sh|sk|sl|sm|sn|sp|sq|st|sv|sw)/.test(letters);
+  if ("aeiou".includes(first)) {
+    // "eu" and a "u" before one consonant and a vowel start with a "y" sound ("a eurobert",
+    // "a unet"); "one" starts with a "w" sound.
+    if (/^(eu|one|once)/.test(letters) || /^u[^aeiou][aeiou]/.test(letters)) return "a";
+    return "an";
+  }
+  if (hasVowel && wordStart) return "a";
+  // Said by its name: these letters' names start with a vowel sound ("ef", "aitch", "el", "em",
+  // "en", "ar", "ess", "ex").
+  return "fhlmnrsx".includes(first) ? "an" : "a";
+}
+
+/**
  * A model whose kind this version of the app cannot open yet: the model runner it comes with
  * (the pinned llama-server) does not know the model's architecture, and only a newer version
  * brings a newer runner. The search card, the repository page, Installed and Compare say it in
@@ -310,7 +340,7 @@ export const CANT_OPEN = {
   title: "This version can't open this model yet",
   /** The box's second line: the kind goes between the halves. */
   body: {
-    before: "It is a “",
+    before: (kind: string) => `It is ${article(kind)} “`,
     after: `” model. The model runner in this version of ${APP_NAME} does not know that kind yet. Nothing is wrong with your computer.`,
   },
   /** A file that names no kind at all (an imported file, say): an update cannot help it. */
