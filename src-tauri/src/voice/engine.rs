@@ -2,7 +2,8 @@
 //! model's (`docs/dev/0.3.0/voice-design.md` 6.2). It is started through
 //! `runtime::llama::server::start` like the chat model's, so the spawn helper, the loopback
 //! port, the per-launch key, the health wait and the process group or Job Object apply
-//! unchanged; it is never part of the chat's one model slot.
+//! unchanged; it is never part of the chat's one model slot, and its process has its own slot
+//! in the crash registry (`children::track_voice`).
 //!
 //! - **One server, one model.** [`VoiceEngine::ensure`] starts the server for a model, or
 //!   reuses the one that runs. Another model stops it and starts the other. After a start the
@@ -1156,6 +1157,11 @@ impl Servers for AppServers {
             let lines = last_lines(error.stderr_tail(), &files);
             errors::engine_not_started(format!("{:?}\n\n{lines}", error.failure()))
         })?;
+        // Recorded in the voice engine's own slot, so the chat model's server stays recorded.
+        let pid = server.pid();
+        if let Some(pid) = pid {
+            crate::children::track_voice(&self.0, pid, &candidate.backend.server);
+        }
         tracing::info!(
             model = %launch.model_id,
             backend = %candidate.backend.kind,
@@ -1163,7 +1169,9 @@ impl Servers for AppServers {
             "the voice engine's server started"
         );
         Ok(Box::new(AppServer {
+            app: self.0.clone(),
             server: Some(server),
+            pid,
             files,
         }))
     }
@@ -1183,10 +1191,14 @@ impl Servers for AppServers {
     }
 }
 
-/// The voice engine's `llama-server`. Dropping it ends the process.
+/// The voice engine's `llama-server`. Dropping it ends the process and forgets it in the
+/// crash registry.
 struct AppServer {
+    app: AppHandle,
     /// `None` once it was stopped.
     server: Option<RunningServer>,
+    /// The process, as the crash registry recorded it.
+    pid: Option<u32>,
     /// The model's two files, for [`last_lines`].
     files: [PathBuf; 2],
 }
@@ -1223,6 +1235,17 @@ impl Server for AppServer {
     async fn stop(mut self: Box<Self>) {
         if let Some(server) = self.server.take() {
             server.stop().await;
+        }
+    }
+}
+
+impl Drop for AppServer {
+    /// Stopped, ended by itself or given up: the process is ended first (dropping the server
+    /// ends it), then the crash registry forgets it. A newer server's record stays.
+    fn drop(&mut self) {
+        drop(self.server.take());
+        if let Some(pid) = self.pid {
+            crate::children::untrack_voice(&self.app, pid);
         }
     }
 }
