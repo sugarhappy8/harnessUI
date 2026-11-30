@@ -89,7 +89,8 @@ const _: () = assert!(
     MIN_PART_SECONDS <= MIN_REFERENCE_SECONDS && MIN_REFERENCE_SECONDS <= MAX_REFERENCE_SECONDS
 );
 
-/// The most points [`peaks`] gives: more than any screen is wide.
+/// The most values [`peaks`] gives, however many points it is asked for: more than any
+/// screen is wide.
 pub const MAX_PEAK_POINTS: usize = 8_192;
 
 /// The version of the statement a person agrees to before a voice is made from audio. It
@@ -172,9 +173,11 @@ pub struct Part {
 /// The shape of a sound, for drawing: `samples` cut into `points` slices of the same size,
 /// one after another, and for each the size of its largest sample, from 0.0 to 1.0.
 ///
-/// No samples, or no points, give an empty list. With fewer samples than points, each
-/// sample is shown at more than one point. At most [`MAX_PEAK_POINTS`] points are given. A
-/// sample that is not a number counts as silence.
+/// The answer has `points` values, but never more than [`MAX_PEAK_POINTS`], which is 8,192:
+/// a caller that asks for more points gets 8,192 values, each for a larger slice of the
+/// sound. No samples, or no points, give an empty list. With fewer samples than points,
+/// each sample is shown at more than one point. A sample that is not a number counts as
+/// silence.
 pub fn peaks(samples: &[f32], points: usize) -> Vec<f32> {
     let points = points.min(MAX_PEAK_POINTS);
     if samples.is_empty() {
@@ -827,6 +830,8 @@ mod tests {
 
     #[test]
     fn peaks_gives_no_more_points_than_the_most_it_may() {
+        // The number the doc comment of `peaks` gives.
+        assert_eq!(MAX_PEAK_POINTS, 8_192);
         assert_eq!(peaks(&[0.5; 10], usize::MAX), vec![0.5; MAX_PEAK_POINTS]);
         let long = vec![0.25; 3 * MAX_PEAK_POINTS];
         assert_eq!(peaks(&long, MAX_PEAK_POINTS + 1).len(), MAX_PEAK_POINTS);
