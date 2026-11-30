@@ -56,6 +56,7 @@ const { useDrafts } = await import("../store/drafts");
 const { useStudio } = await import("../store/studio");
 const studioApi = await import("./studio/api");
 const { ChatView } = await import("./ChatView");
+const { INPUT_DELAY_MS } = await import("../lib/useInputDelay");
 const INITIAL_STUDIO = useStudio.getState();
 
 function message(id: number, role: "user" | "assistant", text: string): MessageDto {
@@ -220,6 +221,31 @@ describe("a message the app refuses", () => {
     expect(ipcMock.sendMessage.mock.calls[0]?.[0]).toMatchObject({ chatId: 1, text: "What is 3 + 3?", parentId: null });
     expect(screen.getByRole("alert").textContent).toContain("A different model is loaded right now.");
     expect((screen.getByRole("textbox", { name: "Edit message" }) as HTMLTextAreaElement).value).toBe("What is 3 + 3?");
+  });
+});
+
+describe("a Continue the app refuses", () => {
+  it("leaves the notice and its Continue, with the reason in the error line", async () => {
+    const stepLimit: ErrorInfo = {
+      code: "stepCap",
+      message: "The model reached the step limit for one turn.",
+      nextStep: "Choose Continue to let it carry on.",
+      details: "",
+    };
+    ipcMock.sendMessage.mockRejectedValue(DIFFERENT_MODEL);
+    show(chat(1, `local:${A}`, [message(1, "user", "Install it"), message(2, "assistant", "Working on it")]));
+    act(() => useApp.setState({ stoppedTurns: { 1: stepLimit } }));
+    // Continue ignores clicks for a moment after it appears.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, INPUT_DELAY_MS + 50));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    });
+    await waitFor(() => expect(ipcMock.sendMessage).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("alert").textContent).toContain("A different model is loaded right now.");
+    expect(screen.getByRole("status").textContent).toContain("The model reached the step limit for one turn.");
+    expect(screen.getByRole("button", { name: "Continue" })).toBeTruthy();
   });
 });
 

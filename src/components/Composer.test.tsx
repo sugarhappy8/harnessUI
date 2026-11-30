@@ -462,8 +462,11 @@ describe("a model that can't read pictures (0.3.0 F3)", () => {
     expect(screen.queryByText(REASON)).toBeNull();
     expect(sendButton().disabled).toBe(false);
     attach();
-    expect(within(screen.getByRole("group", { name: "Attachments" })).getByText(REASON)).toBeTruthy();
+    const line = within(screen.getByRole("group", { name: "Attachments" })).getByText(REASON);
     expect(sendButton().disabled).toBe(true);
+    // Send names the line as the reason it is off.
+    expect(sendButton().getAttribute("aria-describedby")).toBe(line.id);
+    expect(line.id).not.toBe("");
     await act(async () => {
       fireEvent.keyDown(box, { key: "Enter" });
     });
@@ -474,6 +477,7 @@ describe("a model that can't read pictures (0.3.0 F3)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove screenshot.png" }));
     expect(screen.queryByText(REASON)).toBeNull();
     expect(sendButton().disabled).toBe(false);
+    expect(sendButton().getAttribute("aria-describedby")).toBeNull();
     await act(async () => {
       fireEvent.keyDown(box, { key: "Enter" });
     });
@@ -652,6 +656,34 @@ describe("what is written belongs to its chat (0.3.0 F3)", () => {
     expect(box.value).toBe("");
     go(3);
     expect(box.value).toBe("Sent from chat 3");
+  });
+
+  it("a message whose mentions are still being checked when another chat is opened is not sent there", async () => {
+    const { box, go, onSend } = open(3);
+    let checked: (checks: MentionCheck[]) => void = () => undefined;
+    ipcMock.resolveMentions.mockImplementation(() => new Promise<MentionCheck[]>((resolve) => (checked = resolve)));
+    type(box, "explain @ad");
+    fireEvent.click(await screen.findByRole("option"));
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    expect(ipcMock.resolveMentions).toHaveBeenCalledTimes(1);
+    // Chat 4 is opened before the app has checked the mention: the message is chat 3's.
+    go(4);
+    await act(async () => {
+      checked([ok("/w/calc.py")]);
+    });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(box.value).toBe("");
+    go(3);
+    expect(box.value).toBe("explain @calc.py#add ");
+    // Sent from its own chat, it goes.
+    ipcMock.resolveMentions.mockImplementation(async (_chat, mentions) => mentions.map((m) => ok(m.path)));
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(box.value).toBe("");
   });
 
   it("a suggestion and a picture from Studio go into the chat that is shown", () => {

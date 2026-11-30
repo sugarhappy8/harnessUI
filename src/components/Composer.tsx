@@ -209,7 +209,13 @@ export function Composer(props: {
     setIndexing(false);
     setActive(0);
   }
+  // The chat the box shows now, for what is decided after a wait (see `submit`).
+  const shownNow = useRef(chatId);
+  useLayoutEffect(() => {
+    shownNow.current = chatId;
+  }, [chatId]);
   const listId = useId();
+  const reasonId = useId();
   const pickerOpen = picking !== null;
 
   // Search as the query changes; ask again while the folders are still being indexed.
@@ -359,6 +365,9 @@ export function Composer(props: {
           editDraftById(id, (d) => ({ ...d, problem: messageOf(err) }));
           return;
         }
+        // Another chat was opened while the mentions were checked: a send goes to the open
+        // chat, and this message is not that chat's. It stays in its own box, not sent.
+        if (shownNow.current !== chatId) return;
       }
       // [0.3.0 F3] The box is emptied only once the app has taken the message: one it refuses
       // (the chat shows why) stays as it was written, with everything attached.
@@ -429,7 +438,11 @@ export function Composer(props: {
             <span className="text-xs text-warning">{COMPOSER_WORDS.tooManyFiles(MAX_DOCUMENTS)}</span>
           )}
           {draft.problem && <span className="text-xs text-danger">{draft.problem}</span>}
-          {picturesOff !== null && <span className="w-full text-xs text-warning">{picturesOff}</span>}
+          {picturesOff !== null && (
+            <span id={reasonId} className="w-full text-xs text-warning">
+              {picturesOff}
+            </span>
+          )}
         </div>
       )}
       <div className="relative mx-auto max-w-3xl">
@@ -549,6 +562,7 @@ export function Composer(props: {
               }
               className="btn-primary rounded-xl p-2.5"
               aria-label="Send"
+              aria-describedby={picturesOff !== null ? reasonId : undefined}
               title="Send (Enter)"
             >
               <ArrowUp size={15} strokeWidth={2.5} aria-hidden />
