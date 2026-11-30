@@ -283,10 +283,9 @@ describe("dropping a program file on the window (0.0.6 item 5)", () => {
       await act(async () => {
         fireEvent.drop(box, { dataTransfer: { files: files(), types: ["Files"] } });
       });
-      // Reading the files takes a few turns of the event loop.
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 20));
-      });
+      // Reading the files takes a few turns of the event loop, and longer on a busy machine:
+      // wait for notes.txt, which every drop here attaches in the same step as the rest.
+      await screen.findByText("notes.txt");
     }
 
     it("leaves a program file to the window's drop event while rea is installed", async () => {
