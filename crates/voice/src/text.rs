@@ -10,10 +10,14 @@
 //!   closing quote right after one stays with its sentence. Short sentences are not merged:
 //!   each is its own piece.
 //! - **Abbreviations.** The full stop of a title or a short form does not end a sentence:
-//!   "Dr. Smith is here." is one piece, and so is "a tool, e.g. a saw". The list is
-//!   `ABBREVIATIONS`. "No." is one only before a number ("No. 5"), and "etc." only before a
-//!   small letter. An initial is one too ("J. K. Rowling"): a single capital letter, but "I"
-//!   and "A" only beside another initial ("A. A. Milne"), as "So did I." is a whole sentence.
+//!   "Dr. Smith is here." is one piece. The list is `ABBREVIATIONS`. "No." is one only
+//!   before a number ("No. 5"), and "etc." only before a small letter. An initial is one too
+//!   ("J. K. Rowling"): a single capital letter, but "I" and "A" only beside another initial
+//!   ("A. A. Milne"), as "So did I." is a whole sentence. So is any word of single letters
+//!   joined by full stops ("the U.S. Army", "e.g. a saw", "10 a.m. sharp"), whatever follows
+//!   it. "We met at 10 a.m. Then we left." is therefore one piece, on purpose: a piece that
+//!   is too long costs a listener nothing, while a cut inside "the U.S. Army" puts a gap in
+//!   the middle of a phrase.
 //! - **Paragraphs.** An empty line ends a paragraph: the piece before it has
 //!   [`Piece::ends_paragraph`] set.
 //! - **Long sentences.** A piece holds at most [`MAX_PIECE_CHARS`] characters. A longer
@@ -41,9 +45,10 @@ pub const MAX_UNKNOWN_NAMES: usize = 50;
 /// Words whose full stop does not end a sentence, in small letters and without that full
 /// stop: titles and short forms that another word always follows. Two more are
 /// abbreviations only some of the time and are in [`abbreviates`]: "no." before a number and
-/// "etc." before a small letter.
-const ABBREVIATIONS: [&str; 12] = [
-    "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "mt", "e.g", "i.e",
+/// "etc." before a small letter. Words of single letters joined by full stops ("e.g", "i.e",
+/// "U.S", "a.m") need no place here: [`dotted_letters`] finds them all.
+const ABBREVIATIONS: [&str; 10] = [
+    "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "mt",
 ];
 
 /// The most characters a voice name holds (design 6.4).
@@ -217,8 +222,19 @@ fn abbreviates(before: &str, after: &str) -> bool {
         ABBREVIATIONS
             .iter()
             .any(|known| word.eq_ignore_ascii_case(known))
+            || dotted_letters(word)
             || is_initial(word, earlier, next_word)
     }
+}
+
+/// Whether `word` is single letters joined by full stops, such as "U.S", "a.m", "e.g" or
+/// "J.K". "Ph.D" is not: one of its parts is two letters.
+fn dotted_letters(word: &str) -> bool {
+    let one_letter = |part: &str| {
+        let mut chars = part.chars();
+        matches!((chars.next(), chars.next()), (Some(letter), None) if letter.is_alphabetic())
+    };
+    word.contains('.') && word.split('.').all(one_letter)
 }
 
 /// Whether `word`, which a full stop follows, is an initial as in "J. K. Rowling": one
@@ -447,6 +463,40 @@ mod tests {
         assert_eq!(
             texts("It was the worst. Most agree."),
             ["It was the worst.", "Most agree."]
+        );
+    }
+
+    #[test]
+    fn single_letters_joined_by_full_stops_do_not_end_a_sentence() {
+        assert_eq!(
+            texts("The U.S. Army is big. It grows."),
+            ["The U.S. Army is big.", "It grows."]
+        );
+        for whole in [
+            "J.K. Rowling wrote it.",
+            "Come at 10 a.m. sharp.",
+            // On purpose, though a sentence does end at "a.m." here. A piece that is too long
+            // costs a listener nothing (300 characters is the most either way), while a cut
+            // inside "the U.S. Army" puts a quarter-second gap in the middle of a phrase. So
+            // the full stop of such a word never ends a sentence, whatever follows it.
+            "We met at 10 a.m. Then we left.",
+            // "e.g." and "i.e." are such words, in any case and after a bracket.
+            "Use a tool, e.g. a saw, i.e. something sharp.",
+            "Use a tool (E.G. a saw) or a knife, I.E. something sharp.",
+            // So are the short forms of other alphabets ("and so on" in Russian).
+            "Книги, газеты и т.д. лежали там.",
+        ] {
+            assert_eq!(texts(whole), [whole], "{whole}");
+        }
+        // Parts of more than one letter are not such a word: "Ph.D" is as it was.
+        assert_eq!(
+            texts("She has a Ph.D. Then she left."),
+            ["She has a Ph.D.", "Then she left."]
+        );
+        // Nor are numbers, or full stops in a row.
+        assert_eq!(
+            texts("It was version 1.2. Then came 1.3. Wait... Go."),
+            ["It was version 1.2.", "Then came 1.3.", "Wait...", "Go."]
         );
     }
 
