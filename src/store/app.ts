@@ -95,6 +95,10 @@ interface AppState {
   newChat: () => Promise<void>;
   renameChat: (chatId: number, title: string) => Promise<void>;
   deleteChat: (chatId: number) => Promise<void>;
+  /** [0.3.0 F3] Sends a message in the open chat (a new chat when none is open). Answers
+   *  whether the app took it: `true` once it has stored the message and started the reply
+   *  (long before the reply is done); `false` when it refused (the reason goes to `error`) or
+   *  a reply is already being written. Never rejects. What was typed is cleared only on `true`. */
   send: (
     text: string,
     parentId?: number | null,
@@ -103,12 +107,13 @@ interface AppState {
     mentions?: MentionInput[],
     /** [0.0.7 P6] Edit and resend: the attachments of the edited message the new one keeps. */
     copyAttachments?: ipc.CopyAttachments,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   regenerate: (assistantMessageId: number) => Promise<void>;
   /** [0.0.7 P6] Continue after a stop at the step limit: only in that chat, while it is open. */
   continueTurn: (chatId: number) => Promise<void>;
   dismissStoppedTurn: (chatId: number) => void;
-  /** Stops the reply being written. [0.0.7 P6] With a chat, only that chat's reply. */
+  /** Stops the reply being written. [0.0.7 P6] With a chat, only that chat's reply. [0.3.0 F3]
+   *  Never rejects: a Stop the app could not do shows its error (`error`). */
   stop: (chatId?: number | null) => Promise<void>;
   /** [0.0.7 P6] What the app says about which chat's reply it is writing. */
   setRunningTurn: (chatId: number | null) => void;
@@ -495,15 +500,18 @@ export const useApp = create<AppState>((set, get) => {
       // [0.0.7 P6a review] The app writes one reply at a time: while one runs (also one this
       // window did not start), a send would only be refused, and must leave that reply's view,
       // its chat's notice and the error line as they are.
-      if (turnChatId(get()) !== null) return;
+      if (turnChatId(get()) !== null) return false;
       let chatId = get().activeChatId;
       if (chatId === null) {
         await get().newChat();
         chatId = get().activeChatId;
       }
-      if (chatId === null || turnChatId(get()) !== null) return;
+      if (chatId === null || turnChatId(get()) !== null) return false;
       const parent = parentId === undefined ? lastMessageId(get().detail) : parentId;
       const generation = newGeneration(chatId);
+      // [0.3.0 F3] The chat's notice about its last turn (with Continue) goes when the next
+      // message is sent; a message the app refuses was not sent, so the notice comes back.
+      const notice = get().stoppedTurns[chatId];
       set({
         generation,
         turnNotes: null,
@@ -511,16 +519,39 @@ export const useApp = create<AppState>((set, get) => {
         error: null,
       });
       const id = chatId;
-      try {
-        await ipc.sendMessage(
-          { chatId: id, text, parentId: parent, images, documents, mentions, copyAttachments },
-          (e) => onStreamEvent(id, e),
-        );
-      } catch (err) {
-        // Only this send's own view is cleared, never one that took its place.
-        const error = toErrorInfo(err);
-        set(get().generation === generation ? { generation: null, error } : { error });
-      }
+      // [0.3.0 F3] The call to the app ends when the whole reply is written. The message is
+      // taken long before: when the app has checked and stored it and says the reply started.
+      // Until then it can still be refused, with nothing stored.
+      return new Promise<boolean>((taken) => {
+        let started = false;
+        const run = async () => {
+          try {
+            await ipc.sendMessage(
+              { chatId: id, text, parentId: parent, images, documents, mentions, copyAttachments },
+              (e) => {
+                if (e.type === "started") {
+                  started = true;
+                  taken(true);
+                }
+                onStreamEvent(id, e);
+              },
+            );
+            taken(true);
+          } catch (err) {
+            // Only this send's own view is cleared, never one that took its place.
+            const error = toErrorInfo(err);
+            const mine = get().generation === generation;
+            const back = !started && notice !== undefined && !(id in get().stoppedTurns);
+            set({
+              ...(mine ? { generation: null } : {}),
+              ...(back ? { stoppedTurns: { ...get().stoppedTurns, [id]: notice } } : {}),
+              error,
+            });
+            taken(false);
+          }
+        };
+        void run();
+      });
     },
 
     regenerate: async (assistantMessageId) => {
@@ -551,7 +582,12 @@ export const useApp = create<AppState>((set, get) => {
     dismissStoppedTurn: (chatId) => set({ stoppedTurns: withoutChat(get().stoppedTurns, chatId) }),
 
     stop: async (chatId) => {
-      await ipc.stopGeneration(chatId ?? null);
+      try {
+        await ipc.stopGeneration(chatId ?? null);
+      } catch (err) {
+        // [0.3.0 F3] The reply goes on: say why instead of nothing.
+        set({ error: toErrorInfo(err) });
+      }
     },
 
     setRunningTurn: (chatId) => {

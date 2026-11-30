@@ -76,7 +76,8 @@ async function show(t: Task | null) {
 }
 
 const stop = vi.fn(async () => undefined);
-const send = vi.fn(async () => undefined);
+// The store's `send` answers whether the app took the message.
+const send = vi.fn(async () => true);
 
 describe("TaskTab", () => {
   beforeEach(() => {
