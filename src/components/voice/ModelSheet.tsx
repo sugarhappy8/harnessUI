@@ -93,7 +93,7 @@ export function ModelSheet(props: {
             e.preventDefault();
             if (!leftFocus.current) chipButton()?.focus();
           }}
-          className="z-50 flex max-h-[min(30rem,var(--radix-popover-content-available-height))] w-[30rem] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-2xl border border-border bg-surface text-fg shadow-pop"
+          className="z-50 flex max-h-[min(30rem,var(--radix-popover-content-available-height))] w-[26rem] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-2xl border border-border bg-surface text-fg shadow-pop"
         >
           <SheetBody
             onClose={() => onOpenChange(false)}

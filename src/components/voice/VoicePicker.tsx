@@ -138,7 +138,13 @@ export function VoicePicker(props: { onMakeVoice?: () => void }) {
             </DropdownMenu.RadioGroup>
           )}
           {model && (
-            <DropdownMenu.RadioGroup aria-labelledby={modelsId} value={value} onValueChange={pick}>
+            <DropdownMenu.RadioGroup
+              aria-labelledby={modelsId}
+              value={value}
+              onValueChange={pick}
+              // Under the person's voices, a hairline apart.
+              className={voices.length > 0 ? "mt-1 border-t border-border pt-1" : undefined}
+            >
               <DropdownMenu.Label id={modelsId} className={`${HEADING} truncate`}>
                 {model.name}
               </DropdownMenu.Label>

@@ -80,7 +80,11 @@ export function ClipCard(props: { clip: VoiceClip }) {
       });
       if (typeof path !== "string") return;
       await store().saveClipAs(clip.id, path);
-      setSaid(<SavedTo path={path} />);
+      setSaid(
+        <span className="break-words">
+          <SavedTo path={path} />
+        </span>,
+      );
     });
   const copy = () => {
     setFailure(null);
@@ -184,11 +188,7 @@ export function ClipCard(props: { clip: VoiceClip }) {
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <p className="text-sm font-medium break-words">{error.message}</p>
             {error.nextStep && <p className="text-sm break-words text-fg-muted">{error.nextStep}</p>}
-            {detailsOpen && error.details && (
-              <pre className="mt-1 max-h-40 overflow-y-auto rounded-md border border-border bg-surface p-2 text-xs break-words whitespace-pre-wrap text-fg-muted">
-                {error.details}
-              </pre>
-            )}
+            {/* The engine's own last lines, under their button, which stays where it is. */}
             {error.details && (
               <div className="flex">
                 <button
@@ -202,12 +202,18 @@ export function ClipCard(props: { clip: VoiceClip }) {
                 </button>
               </div>
             )}
+            {detailsOpen && error.details && (
+              <pre className="max-h-40 overflow-y-auto rounded-md border border-border bg-surface p-2 text-xs break-words whitespace-pre-wrap text-fg-muted">
+                {error.details}
+              </pre>
+            )}
           </div>
         </div>
       )}
 
       {!working && (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        // Close together, so the four fit one row on a card of the window's smallest width.
+        <div className="flex flex-wrap items-center gap-1">
           {hasSound && (
             <button type="button" className={CARD_ACTION} disabled={busy} onClick={saveAs}>
               <ArrowDownToLine size={14} aria-hidden />
