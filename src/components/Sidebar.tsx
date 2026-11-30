@@ -19,6 +19,16 @@ import { FOCUS_RING } from "./ui/styles";
  *  section's button takes it as it is and sets `aria-current`. */
 export const SECTION_BUTTON = `relative ${ICON_BUTTON} aria-[current=page]:bg-accent/10 aria-[current=page]:text-accent`;
 
+/** [0.3.0 C4] The open chat's row: a card on the list. In a dark theme the surface is almost
+ *  the list's own ground, and a chat under the pointer would be brighter than the open one, so
+ *  there the row keeps the muted ground it had. Dark is the theme chosen in Settings, or the
+ *  system's unless light is chosen: the two rules of styles.css, written out whole because the
+ *  stylesheet is built from the class names it finds in this file. */
+const CURRENT_ROW =
+  "bg-surface shadow-soft ring-1 ring-border " +
+  "[:root[data-theme=dark]_&]:bg-bg-muted " +
+  "[@media(prefers-color-scheme:dark)]:[:root:not([data-theme=light])_&]:bg-bg-muted";
+
 /** A chat row's Rename and Delete, over the end of the row. See-through until wanted, never
  *  `display: none`, which takes a button out of the tab order: they show while the pointer is
  *  over the row or focus is in it (on the chat or on either of them), so the keyboard reaches
@@ -299,10 +309,9 @@ export function Sidebar(props: {
                       className={
                         "relative flex items-center rounded-lg transition-colors duration-150 " +
                         // [0.3.0 C4] The open chat is a card on the list (the surface, a soft
-                        // shadow and a hairline, which is what shows of it in the dark theme),
-                        // with its accent bar.
+                        // shadow and a hairline), with its accent bar.
                         (current
-                          ? "bg-surface shadow-soft ring-1 ring-border before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[3px] before:rounded-full before:bg-accent"
+                          ? `${CURRENT_ROW} before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[3px] before:rounded-full before:bg-accent`
                           : "hover:bg-bg-muted/70")
                       }
                     >

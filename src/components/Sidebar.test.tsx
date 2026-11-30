@@ -580,6 +580,17 @@ describe("the sidebar's look, as Studio's (0.3.0)", () => {
       expect(classes(other), c).not.toContain(c);
     }
     expect(classes(open)).not.toContain("bg-bg-muted");
+    // In a dark theme the surface is almost the list's own ground, and a chat under the pointer
+    // would be brighter than the open one: there the open chat keeps the muted ground it had.
+    // Dark is the theme chosen in Settings, or the system's unless light is chosen (the two
+    // rules of styles.css; jsdom has no stylesheet, the preview harness measures the colours).
+    for (const c of [
+      "[:root[data-theme=dark]_&]:bg-bg-muted",
+      "[@media(prefers-color-scheme:dark)]:[:root:not([data-theme=light])_&]:bg-bg-muted",
+    ]) {
+      expect(classes(open), c).toContain(c);
+      expect(classes(other), c).not.toContain(c);
+    }
   });
 
   it("writes the day headings as meta text, not as small capitals", () => {
