@@ -17,6 +17,7 @@ vi.mock("../lib/ipc", () => ipcMock);
 vi.mock("./AllowAllButton", () => ({ ApprovalHint: () => null }));
 
 const { Composer } = await import("./Composer");
+const { useDrafts } = await import("../store/drafts");
 const { dropNoteText, insertAtCaret, isProgramFile, isProgramHead, quotePath, MAX_DROPPED } = await import(
   "./useDroppedPrograms"
 );
@@ -73,7 +74,12 @@ describe("dropping a program file on the window (0.0.6 item 5)", () => {
     }));
     ipcMock.searchMentions.mockImplementation(async () => ({ hits: [], indexing: false, files: 0, folders: 0 }));
   });
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    // [0.3.0 F3] What is written in the box is kept for its chat while the app runs: each test
+    // starts with an empty box.
+    useDrafts.setState({ byChat: {} });
+  });
 
   it("inserts the path of a program inside the chat's folders at the caret, in quotes", async () => {
     answers["/w/hello-linux-x64"] = { kind: "insert", path: "/w/hello-linux-x64", fileName: "hello-linux-x64" };
@@ -149,6 +155,8 @@ describe("dropping a program file on the window (0.0.6 item 5)", () => {
     await dropPaths(["/w/photo.png"]);
     expect(screen.getByText(/add its folder/)).toBeTruthy();
     cleanup();
+    // A box with nothing written in it (the chat's draft outlives the box).
+    useDrafts.setState({ byChat: {} });
     installed = false;
     const again = await setup();
     await dropPaths(["/elsewhere/tool.exe"]);

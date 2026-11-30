@@ -17,6 +17,7 @@ const { Composer } = await import("./Composer");
 const studioApi = await import("./studio/api");
 const { useStudio } = await import("../store/studio");
 const { useApp } = await import("../store/app");
+const { useDrafts } = await import("../store/drafts");
 const INITIAL_STUDIO = useStudio.getState();
 const INITIAL_APP = useApp.getState();
 const { mentionQueryAt, tokenIndex, removeToken, insertMention, chipsInText } = await import("./MentionPicker");
@@ -32,6 +33,10 @@ const ok = (label: string): MentionCheck => ({
   totalLines: 2,
   truncated: false,
 });
+
+// What is written in the box is kept for its chat while the app runs: each test starts with
+// nothing written anywhere.
+afterEach(() => useDrafts.setState({ byChat: {} }));
 
 /** `onSend` answers whether the app took the message: yes, unless a test says otherwise. */
 function setup(chatId: number | null = 3) {
@@ -494,6 +499,173 @@ describe("a model that can't read pictures (0.3.0 F3)", () => {
     expect(screen.queryByText(REASON)).toBeNull();
     expect(box.placeholder).toBe("The model is still loading…");
     expect(sendButton().disabled).toBe(true);
+  });
+});
+
+// [0.3.0 F3] The box held one draft for the whole app: half a message, its pictures and its
+// `@` mentions followed into whichever chat was opened next (where a mention of the first
+// chat's folders "cannot be read"). Each chat now has its own, and the first screen has one
+// for the chat that is made next.
+describe("what is written belongs to its chat (0.3.0 F3)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.searchMentions.mockImplementation(async (_chat, query) => ({
+      hits: [ADD, NOTES].filter((h) => h.label.includes(query)),
+      indexing: false,
+      files: 2,
+      folders: 1,
+    }));
+    ipcMock.resolveMentions.mockImplementation(async (_chat, mentions) => mentions.map((m) => ok(m.path)));
+  });
+  afterEach(cleanup);
+
+  const picture = { mime: "image/png", fileName: "screenshot.png", data: "iVBORw0KGgoShot" };
+  const png = (name: string) => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], name, { type: "image/png" });
+  const attachments = () => screen.queryByRole("group", { name: "Attachments" });
+  const mentions = () => screen.queryByRole("list", { name: "Mentions" });
+
+  /** The chat's view with its message box, which stays as chats are opened. */
+  function open(chatId: number | null) {
+    const onSend = vi.fn().mockResolvedValue(true);
+    const box = (id: number | null) => (
+      <Composer busy={false} disabledReason={null} chatId={id} onSend={onSend} onStop={() => undefined} />
+    );
+    const view = render(box(chatId));
+    return {
+      onSend,
+      box: screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement,
+      go: (id: number | null) => act(() => view.rerender(box(id))),
+    };
+  }
+
+  it("is not shown in another chat, and comes back with its chat", async () => {
+    const { box, go } = open(3);
+    type(box, "explain @ad");
+    fireEvent.click(await screen.findByRole("option"));
+    type(box, `${box.value}and this picture`);
+    act(() => {
+      window.dispatchEvent(new CustomEvent(COMPOSE_IMAGES_EVENT, { detail: [picture] }));
+    });
+    fireEvent.paste(box, { clipboardData: { files: [new File(["notes"], "notes.md", { type: "text/markdown" })] } });
+    await screen.findByText("notes.md");
+
+    // Another chat is opened: its box is empty.
+    go(4);
+    expect(box.value).toBe("");
+    expect(attachments()).toBeNull();
+    expect(mentions()).toBeNull();
+    type(box, "Something else, for chat 4");
+
+    // Back in the first chat, everything is as it was left.
+    go(3);
+    expect(box.value).toBe("explain @calc.py#add and this picture");
+    expect(within(attachments()!).getByRole("img").getAttribute("alt")).toBe("screenshot.png");
+    expect(within(attachments()!).getByText("notes.md")).toBeTruthy();
+    expect(mentions()?.textContent).toContain("calc.py#add");
+
+    go(4);
+    expect(box.value).toBe("Something else, for chat 4");
+    expect(attachments()).toBeNull();
+    // The first screen (no chat open) has its own too.
+    go(null);
+    expect(box.value).toBe("");
+  });
+
+  it("sends each chat's own message, and emptying one box leaves the other", async () => {
+    const { box, go, onSend } = open(3);
+    type(box, "For chat 3");
+    go(4);
+    type(box, "For chat 4");
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend.mock.calls[0]?.[0]).toBe("For chat 4");
+    expect(box.value).toBe("");
+    go(3);
+    expect(box.value).toBe("For chat 3");
+  });
+
+  it("a picture still being read when another chat is opened goes to the chat it was dropped on", async () => {
+    const { box, go } = open(3);
+    fireEvent.paste(box, { clipboardData: { files: [png("slow.png")] } });
+    // The other chat is opened before the picture is read.
+    go(4);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 80));
+    });
+    expect(attachments()).toBeNull();
+    go(3);
+    expect(within(attachments()!).getByRole("img").getAttribute("alt")).toBe("slow.png");
+  });
+
+  it("a note about a file that was not taken stays with its chat", async () => {
+    const { box, go } = open(3);
+    const bitmap = new File([new Uint8Array([0x42, 0x4d])], "old-scan.bmp", { type: "image/bmp" });
+    fireEvent.paste(box, { clipboardData: { files: [bitmap] } });
+    await screen.findByText("old-scan.bmp is not a PNG, JPEG, GIF or WebP image.");
+    go(4);
+    expect(screen.queryByText(/old-scan\.bmp/)).toBeNull();
+    go(3);
+    expect(screen.getByText("old-scan.bmp is not a PNG, JPEG, GIF or WebP image.")).toBeTruthy();
+  });
+
+  it("the list of files to mention closes when another chat is opened", async () => {
+    const { box, go } = open(3);
+    type(box, "see @");
+    await screen.findByRole("listbox");
+    go(4);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(box.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("a message the app takes after another chat was opened leaves that chat's box alone", async () => {
+    const { box, go, onSend } = open(3);
+    let answer: (taken: boolean) => void = () => undefined;
+    onSend.mockImplementation(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    type(box, "Sent from chat 3");
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    go(4);
+    type(box, "Being written in chat 4");
+    await act(async () => {
+      answer(true);
+    });
+    expect(box.value).toBe("Being written in chat 4");
+    go(3);
+    expect(box.value).toBe("");
+  });
+
+  it("a message the app refuses after another chat was opened is still in its own chat's box", async () => {
+    const { box, go, onSend } = open(3);
+    let answer: (taken: boolean) => void = () => undefined;
+    onSend.mockImplementation(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    type(box, "Sent from chat 3");
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    go(4);
+    await act(async () => {
+      answer(false);
+    });
+    expect(box.value).toBe("");
+    go(3);
+    expect(box.value).toBe("Sent from chat 3");
+  });
+
+  it("a suggestion and a picture from Studio go into the chat that is shown", () => {
+    const { box, go } = open(3);
+    go(4);
+    act(() => {
+      window.dispatchEvent(new CustomEvent("app:compose", { detail: "Summarise the document I attach." }));
+      window.dispatchEvent(new CustomEvent(COMPOSE_IMAGES_EVENT, { detail: [picture] }));
+    });
+    expect(box.value).toBe("Summarise the document I attach.");
+    expect(within(attachments()!).getByRole("img")).toBeTruthy();
+    go(3);
+    expect(box.value).toBe("");
+    expect(attachments()).toBeNull();
   });
 });
 

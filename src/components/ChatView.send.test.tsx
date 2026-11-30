@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ChatDetail, ErrorInfo, MessageDto, RuntimeStatus, TurnStreamEvent } from "../lib/types";
+import { RUN } from "./studio/fixtures/models";
 
 type OnEvent = (e: TurnStreamEvent) => void;
 
@@ -13,6 +14,16 @@ const ipcMock = vi.hoisted(() => ({
   isTauri: () => false,
   listChats: vi.fn(async () => [] as unknown[]),
   getChat: vi.fn(async (chatId: number) => fixtures.details.get(chatId)),
+  /** The next chat the app makes has id 9. */
+  createChat: vi.fn(async (modelRef: string | null) => {
+    const made = {
+      chat: { id: 9, title: "New chat", modelRef, systemPrompt: null, leafMessageId: null, thinking: true },
+      messages: [],
+      summary: null,
+    };
+    fixtures.details.set(9, made);
+    return made.chat;
+  }),
   getAttachment: vi.fn(async (id: number) => `data:image/png;base64,${id}`),
   sendMessage: vi.fn<(opts: { chatId: number; text: string }, onEvent: OnEvent) => Promise<void>>(),
   stopGeneration: vi.fn<(chatId?: number | null) => Promise<void>>(async () => undefined),
@@ -29,6 +40,8 @@ vi.mock("./AllowAllButton", () => ({ ApprovalModeMenu: () => null, ApprovalHint:
 vi.mock("./SystemPromptDialog", () => ({ SystemPromptDialog: () => null }));
 vi.mock("./UsageLine", () => ({ UsageLine: () => null }));
 vi.mock("./context/PinMessageButton", () => ({ PinMessageButton: () => null }));
+// Studio's backend, for its *Send to chat*.
+vi.mock("./studio/api");
 // The chip is left out; the box's placeholder and how a name is shown are the real ones.
 vi.mock("./FolderChip", async (original) => ({
   ...(await original<typeof import("./FolderChip")>()),
@@ -39,7 +52,11 @@ vi.mock("./FolderChip", async (original) => ({
 Element.prototype.scrollTo = () => undefined;
 
 const { useApp } = await import("../store/app");
+const { useDrafts } = await import("../store/drafts");
+const { useStudio } = await import("../store/studio");
+const studioApi = await import("./studio/api");
 const { ChatView } = await import("./ChatView");
+const INITIAL_STUDIO = useStudio.getState();
 
 function message(id: number, role: "user" | "assistant", text: string): MessageDto {
   return {
@@ -155,7 +172,12 @@ beforeEach(() => {
   ipcMock.sendMessage.mockImplementation(taken);
   ipcMock.stopGeneration.mockImplementation(async () => undefined);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  // What is written in the box is kept for its chat while the app runs.
+  useDrafts.setState({ byChat: {} });
+  useStudio.setState(INITIAL_STUDIO, true);
+});
 
 describe("a message the app refuses", () => {
   it("stays in the box, with the reason in the error line", async () => {
@@ -297,5 +319,84 @@ describe("a picture attached for a model that can't read pictures", () => {
     expect(screen.queryByText(REASON)).toBeNull();
     expect(box().placeholder).toBe("The model is still loading…");
     expect(sendButton().disabled).toBe(true);
+  });
+});
+
+// [0.3.0 F3] Each chat has its own message box contents. The first screen (no chat open) has
+// its own too, for the chat that is made next: the first Send, New chat, a model picked and
+// Studio's Send to chat each make that chat, and what was written goes with it.
+describe("what is written in the message box", () => {
+  const picture = { mime: "image/png", fileName: "lighthouse-1.png", data: "iVBORw0KGgoStudio" };
+
+  it("stays with its chat: another chat's box is empty, and it is there again on the way back", async () => {
+    fixtures.details.set(2, chat(2, "remote:1:m"));
+    show(chat(1, "remote:1:m"));
+    type("Half a question for chat 1");
+    await act(async () => {
+      await useApp.getState().openChat(2);
+    });
+    expect(box().value).toBe("");
+    type("And one for chat 2");
+    await act(async () => {
+      await useApp.getState().openChat(1);
+    });
+    expect(box().value).toBe("Half a question for chat 1");
+    await act(async () => {
+      await useApp.getState().openChat(2);
+    });
+    expect(box().value).toBe("And one for chat 2");
+  });
+
+  it("on the first screen stays in the new chat's box when the app refuses the first message", async () => {
+    ipcMock.sendMessage.mockRejectedValue(DIFFERENT_MODEL);
+    show(null);
+    type("My very first question");
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+    });
+    await waitFor(() => expect(ipcMock.sendMessage).toHaveBeenCalledTimes(1));
+    // The chat was made for the message and is open now.
+    expect(useApp.getState().activeChatId).toBe(9);
+    expect(screen.getByRole("alert").textContent).toContain("A different model is loaded right now.");
+    expect(box().value).toBe("My very first question");
+    // Sent again, the app takes it: the box empties.
+    ipcMock.sendMessage.mockImplementation(taken);
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+    });
+    await waitFor(() => expect(ipcMock.sendMessage).toHaveBeenCalledTimes(2));
+    expect(ipcMock.sendMessage.mock.calls[1]?.[0]).toMatchObject({ chatId: 9, text: "My very first question" });
+    expect(box().value).toBe("");
+    // Nothing is left over for the first screen either.
+    await act(async () => {
+      await useApp.getState().openChat(null);
+    });
+    expect(box().value).toBe("");
+  });
+
+  it("on the first screen goes into the chat that New chat makes", async () => {
+    show(null);
+    type("Written before any chat was open");
+    await act(async () => {
+      await useApp.getState().newChat();
+    });
+    expect(useApp.getState().activeChatId).toBe(9);
+    expect(box().value).toBe("Written before any chat was open");
+  });
+
+  it("on the first screen is joined by the picture Studio sends to the chat it makes", async () => {
+    vi.mocked(studioApi.studioOutputForChat).mockResolvedValue(picture);
+    show(null);
+    type("What do you see in this one?");
+    await act(() => useStudio.getState().sendToChat(RUN.outputs[0]!));
+    expect(useApp.getState().activeChatId).toBe(9);
+    expect(box().value).toBe("What do you see in this one?");
+    expect(screen.getByRole("img", { name: "lighthouse-1.png" })).toBeTruthy();
+    // Both are in the new chat's box, not left behind on the first screen.
+    await act(async () => {
+      await useApp.getState().openChat(null);
+    });
+    expect(box().value).toBe("");
+    expect(screen.queryByRole("img", { name: "lighthouse-1.png" })).toBeNull();
   });
 });
