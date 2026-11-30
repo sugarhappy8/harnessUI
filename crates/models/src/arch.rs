@@ -134,16 +134,21 @@ pub fn is_diffusion(architecture: &str) -> bool {
 }
 
 /// `general.architecture` values of speech and sound models: the four llama.cpp learned at
-/// v1.1.0 and the vocoder it had (`catalog/llama-architectures.txt` lists them, so the engine
-/// opens the file and the chat then fails on its first message), and the kinds of other
-/// engines (whisper.cpp, parakeet, audio.cpp and their kin) that no update of this app brings.
-/// From the repositories of the 2026-11-27 sweep; a kind that is not here is still caught by
-/// the author's task where the engine does not know it ([`page_architecture`]).
-const SPEECH: [&str; 24] = [
+/// v1.1.0, the two speech kinds and the vocoder it had (`catalog/llama-architectures.txt`
+/// lists them, so the engine opens the file and the chat then fails on its first message),
+/// and the kinds of other engines (whisper.cpp, parakeet, audio.cpp and their kin) that no
+/// update of this app brings. From the repositories of the 2026-11-27 sweep; a kind that is
+/// not here is still caught by the author's task where the engine does not know it
+/// ([`page_architecture`]).
+const SPEECH: [&str; 26] = [
     "kokoro",
     "tiny-voca",
     "zonos3",
     "moshi",
+    // The pinned list's own spellings of Qwen3-TTS and Pocket TTS (`qwen3-tts`, below, is
+    // another engine's).
+    "qwen3tts",
+    "pockettts",
     "wavtokenizer-dec",
     "whisper",
     "parakeet",
@@ -381,6 +386,10 @@ mod tests {
             "audiocpp",
             "qwen3_asr",
             " Kokoro ",
+            // 0.3.0 Voice: the two speech kinds the engine had before v1.1.0, as its list
+            // spells them (`qwen3-tts`, with a dash, is another engine's).
+            "qwen3tts",
+            "pockettts",
         ] {
             assert_eq!(
                 judged(Some(kind), None, None),

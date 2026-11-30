@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "sequence": 4,
+  "generated": "2026-11-30",
+  "note": "Test fixture for the Voice entries. Every name, repository, hash and number is made up, except each licence's sha256, which is that of its text in third_party/licenses/models/ (apache-2.0.txt and mit.txt).",
+  "tiers": {
+    "8": {
+      "recommendedCtx": 16384,
+      "models": [
+        "sample-chat-q4km"
+      ]
+    }
+  },
+  "models": {
+    "sample-chat-q4km": {
+      "name": "Sample Chat 4B",
+      "repo": "example-quants/Sample-Chat-4B-GGUF",
+      "revision": "1111111111111111111111111111111111111111",
+      "files": [
+        {
+          "path": "Sample-Chat-4B-Q4_K_M.gguf",
+          "size": 2740937888,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "mmproj": null,
+      "quant": "Q4_K_M",
+      "capabilities": [
+        "tools",
+        "thinking"
+      ],
+      "license": {
+        "spdx": "apache-2.0"
+      },
+      "gated": false,
+      "sampling": {},
+      "minLlamaBuild": null,
+      "tested": null,
+      "memoryAtRecommendedCtx": null
+    }
+  },
+  "voices": {
+    "sample-reader": {
+      "order": 1,
+      "name": "Sample Reader 80M",
+      "family": "kokoro",
+      "clones": false,
+      "voicesNote": "12 built-in voices",
+      "languagesNote": "English",
+      "languages": [
+        "en"
+      ],
+      "why": "Reading aloud, fast on any computer",
+      "repo": "example-quants/Sample-Reader-80M-GGUF",
+      "revision": "2222222222222222222222222222222222222222",
+      "backbone": {
+        "path": "Sample-Reader-80M-F32.gguf",
+        "size": 61000000,
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "mmproj": {
+        "path": "mmproj-Sample-Reader-80M-F16.gguf",
+        "size": 208000000,
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "licence": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://huggingface.co/example-labs/Sample-Reader-80M/blob/3333333333333333333333333333333333333333/README.md",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "commercialOutputs": "yes",
+        "revenueLimitUsd": null,
+        "excludedRegions": [],
+        "obligations": [
+          "Keep the licence and copyright notices with the files."
+        ],
+        "plainWords": "Free for any use, including commercial."
+      }
+    },
+    "sample-cloner": {
+      "order": 2,
+      "name": "Sample Cloner 1B",
+      "family": "chatterbox",
+      "clones": true,
+      "voicesNote": "One built-in voice, and voices you make",
+      "languagesNote": "English and French",
+      "languages": [
+        "en",
+        "fr"
+      ],
+      "why": "Cloning your own voices",
+      "repo": "example-quants/Sample-Cloner-1B-GGUF",
+      "revision": "4444444444444444444444444444444444444444",
+      "backbone": {
+        "path": "Sample-Cloner-1B-Q8_0.gguf",
+        "size": 481000000,
+        "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      "mmproj": {
+        "path": "mmproj-Sample-Cloner-1B-F16.gguf",
+        "size": 555000000,
+        "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      "licence": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://huggingface.co/example-labs/Sample-Cloner-1B/blob/5555555555555555555555555555555555555555/README.md",
+        "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+        "commercialOutputs": "yes",
+        "revenueLimitUsd": null,
+        "excludedRegions": [],
+        "obligations": [
+          "Keep the licence and copyright notices with the files."
+        ],
+        "plainWords": "Free for any use, including commercial."
+      }
+    }
+  }
+}

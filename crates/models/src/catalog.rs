@@ -63,6 +63,16 @@ pub struct Catalog {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub companions: BTreeMap<String, serde_json::Value>,
+
+    // ---- 0.3.0 Voice: read by `voice::voice_catalog`, raw for the same reasons. Builds
+    // before 0.3.0 ignore the key, so adding it did not raise `sequence`.
+    /// Suggested voice models by id.
+    #[serde(
+        default,
+        deserialize_with = "voices_or_empty",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub voices: BTreeMap<String, serde_json::Value>,
 }
 
 fn generators_or_empty<'de, D: serde::Deserializer<'de>>(
@@ -81,6 +91,12 @@ fn companions_or_empty<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<BTreeMap<String, serde_json::Value>, D::Error> {
     object_or_empty(d, "companions")
+}
+
+fn voices_or_empty<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, serde_json::Value>, D::Error> {
+    object_or_empty(d, "voices")
 }
 
 /// Reads the catalog's `key` as a map of raw values. Anything but an object (a malformed
@@ -833,6 +849,7 @@ mod tests {
             "generatorTiers",
             "generatorFamilies",
             "companions",
+            "voices",
         ] {
             assert!(others.get(key).is_none(), "{key}");
         }
@@ -840,6 +857,9 @@ mod tests {
         let bundled = serde_json::to_value(Catalog::bundled()).unwrap();
         let raw: serde_json::Value = serde_json::from_str(BUNDLED).unwrap();
         assert_eq!(bundled["companions"], raw["companions"]);
+        // And its suggested voice models (0.3.0).
+        assert!(raw["voices"].is_object());
+        assert_eq!(bundled["voices"], raw["voices"]);
         assert_eq!(
             Catalog::parse(&bundled.to_string()).unwrap(),
             Catalog::bundled()
@@ -857,12 +877,20 @@ mod tests {
         v["generatorTiers"] = serde_json::json!("nope");
         v["generatorFamilies"] = serde_json::json!(5);
         v["companions"] = serde_json::json!(true);
+        v["voices"] = serde_json::json!("kokoro");
         let (c, log) = warnings(|| Catalog::parse(&v.to_string()).unwrap());
         assert_eq!(c.models.len(), 1);
         assert!(c.generators.is_empty() && c.generator_families.is_empty());
         assert!(c.companions.is_empty());
         assert_eq!(c.generator_tiers, "nope");
-        assert_eq!(log.lines().count(), 3, "{log}");
+        // 0.3.0 Voice: `voices` of the wrong shape gives no voice model and hides none.
+        assert!(c.voices.is_empty());
+        assert_eq!(
+            crate::voice::voice_catalog(&c),
+            crate::voice::VoiceCatalog::default()
+        );
+        assert_eq!(log.lines().count(), 4, "{log}");
+        assert!(log.contains(r#"key="voices" found="a string""#), "{log}");
         assert!(
             log.contains(r#"key="companions" found="a boolean""#),
             "{log}"
@@ -873,9 +901,74 @@ mod tests {
             "{log}"
         );
         assert!(log.contains("generatorFamilies is not an object"), "{log}");
+        // Each other shape `voices` may wrongly have, the chat models still read.
+        for (odd, found) in [
+            (serde_json::json!([{ "name": "Kokoro" }]), "a list"),
+            (serde_json::json!(7), "a number"),
+            (serde_json::json!(false), "a boolean"),
+            (serde_json::Value::Null, "null"),
+        ] {
+            let mut v: serde_json::Value = serde_json::from_str(VOICE_CATALOG).unwrap();
+            v["voices"] = odd;
+            let (c, log) = warnings(|| Catalog::parse(&v.to_string()).unwrap());
+            assert_eq!(c.models.len(), 1, "{found}");
+            assert!(c.voices.is_empty(), "{found}");
+            assert!(
+                crate::voice::voice_catalog(&c).entries.is_empty(),
+                "{found}"
+            );
+            assert_eq!(log.lines().count(), 1, "{log}");
+            assert!(
+                log.contains(&format!(r#"key="voices" found="{found}""#)),
+                "{log}"
+            );
+            assert!(log.contains("voices is not an object"), "{log}");
+        }
         // Objects, or the keys left out, log nothing.
         assert_eq!(warnings(|| Catalog::parse(GEN_CATALOG).unwrap()).1, "");
         assert_eq!(warnings(|| Catalog::parse(TEST_CATALOG).unwrap()).1, "");
+        assert_eq!(warnings(|| Catalog::parse(VOICE_CATALOG).unwrap()).1, "");
+        assert_eq!(warnings(Catalog::bundled).1, "");
+    }
+
+    // ---- 0.3.0 Voice: suggested voice models ---------------------------------------------
+
+    /// One chat model beside two made-up voice entries.
+    const VOICE_CATALOG: &str = include_str!("../tests/fixtures/catalog/voices.json");
+
+    #[test]
+    fn an_older_parser_reads_a_catalog_with_voices() {
+        let old: v005::Catalog = serde_json::from_str(VOICE_CATALOG).unwrap();
+        assert_eq!(old.models.len(), 1);
+        assert_eq!(old.tiers["8"].models, ["sample-chat-q4km"]);
+    }
+
+    /// `voices` is kept as it comes, entry by entry (`voice::voice_catalog` reads them), and
+    /// written back the same; a catalog from before it has none.
+    #[test]
+    fn voices_are_kept_raw_and_written_back() {
+        let c = Catalog::parse(VOICE_CATALOG).unwrap();
+        let raw: serde_json::Value = serde_json::from_str(VOICE_CATALOG).unwrap();
+        assert_eq!(
+            c.voices.keys().collect::<Vec<_>>(),
+            ["sample-cloner", "sample-reader"]
+        );
+        assert_eq!(c.voices["sample-reader"], raw["voices"]["sample-reader"]);
+        let written = serde_json::to_value(&c).unwrap();
+        assert_eq!(written["voices"], raw["voices"]);
+        assert_eq!(Catalog::parse(&written.to_string()).unwrap(), c);
+        for before in [TEST_CATALOG, GEN_CATALOG, COMPARE_CATALOG] {
+            assert!(Catalog::parse(before).unwrap().voices.is_empty());
+        }
+    }
+
+    /// Adding `voices` did not raise the bundled catalog's `sequence`: 0.3.0 reads the key
+    /// from its own bundled catalog, and no older build is pushed a catalog for it.
+    #[test]
+    fn the_bundled_catalog_has_voices_at_sequence_5() {
+        let c = Catalog::bundled();
+        assert_eq!(c.sequence, 5);
+        assert_eq!(c.voices.len(), 4);
     }
 
     /// What `f` returns, and every warning logged on this thread while it runs, one
