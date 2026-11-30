@@ -345,7 +345,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
               </ul>
             )}
             {m.text && (
-              <div className="chat-text max-w-full rounded-2xl rounded-br-md border border-accent/25 bg-accent/10 px-4 py-2.5 whitespace-pre-wrap shadow-soft">
+              <div className="chat-text max-w-full rounded-2xl rounded-br-md border border-accent/25 bg-accent/10 px-4 py-2.5 shadow-soft whitespace-pre-wrap">
                 {m.text}
               </div>
             )}
