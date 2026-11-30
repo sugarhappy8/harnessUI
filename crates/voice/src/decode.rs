@@ -44,7 +44,7 @@ use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 
 /// Samples a second of every sound this module gives back, and of the reference recording a
-/// voice is made from. It is the rate the cloning models take.
+/// voice is made from. It is the rate the suggested cloning models work at (design 5).
 pub const REFERENCE_RATE: u32 = 24_000;
 
 /// The largest file that is read: 500 MB.
@@ -74,7 +74,7 @@ const MAX_BAD_PACKETS: u32 = 64;
 const MAX_PACKETS: u64 = 20_000_000;
 
 /// About how many samples the rate change takes at a time. More makes its filter sharper;
-/// this many leaves a tone at 440 Hz as it was and takes out what 24 kHz cannot hold.
+/// this many leaves a tone at 440 Hz as it was and takes out what the new rate cannot hold.
 const RESAMPLE_BLOCK: usize = 2_048;
 
 /// How much room is added when the answer outgrows what was set aside for it: one minute of
@@ -527,6 +527,14 @@ mod tests {
 
     // ---- Made-up sound ------------------------------------------------------------------------
 
+    /// The rate of every sound that comes back.
+    const RATE: u32 = REFERENCE_RATE;
+
+    /// How many samples this many seconds are when they come back.
+    fn at_rate(seconds: f64) -> usize {
+        (seconds * f64::from(RATE)).round() as usize
+    }
+
     /// A tone in `channels` channels, the same in each, as one list: the first sample of
     /// every channel, then the second of every channel.
     fn tone(rate: u32, channels: u16, seconds: f64, hz: f64, amplitude: f32) -> Vec<f32> {
@@ -696,7 +704,7 @@ mod tests {
         // Within two thousandths of a second.
         let wanted = seconds * f64::from(REFERENCE_RATE);
         assert!(
-            (samples.len() as f64 - wanted).abs() <= 48.0,
+            (samples.len() as f64 - wanted).abs() <= at_rate(0.002) as f64,
             "{what}: {} samples, not {wanted}",
             samples.len()
         );
@@ -711,10 +719,10 @@ mod tests {
 
     #[test]
     fn a_wav_file_at_the_reference_rate_comes_back_sample_for_sample() {
-        let original = tone(24_000, 1, 1.5, 440.0, 0.5);
-        let (_folder, path) = on_disk("mine.wav", &wav(Depth::I16, 1, 24_000, &original));
+        let original = tone(RATE, 1, 1.5, 440.0, 0.5);
+        let (_folder, path) = on_disk("mine.wav", &wav(Depth::I16, 1, RATE, &original));
         let sound = decode_file(&path).unwrap();
-        assert_eq!(sound.samples.len(), 36_000);
+        assert_eq!(sound.samples.len(), at_rate(1.5));
         assert_eq!(sound.seconds, 1.5);
         for (got, wanted) in sound.samples.iter().zip(&original) {
             // One step of a 16-bit sample, and the two ways of scaling it.
@@ -726,44 +734,61 @@ mod tests {
     fn stereo_at_44_1_khz_becomes_one_channel_at_24_khz_with_the_same_tone() {
         let (_folder, path) = on_disk("mine.wav", &tone_wav(44_100, 2, 2.0));
         let sound = decode_file(&path).unwrap();
-        // 88,200 samples at 44.1 kHz are 48,000 at 24 kHz: within a thousandth of a second.
+        // Two seconds are 88,200 samples at 44.1 kHz and 48,000 at 24 kHz: within a
+        // thousandth of a second.
         assert!(
-            sound.samples.len().abs_diff(48_000) <= 24,
+            sound.samples.len().abs_diff(at_rate(2.0)) <= at_rate(0.001),
             "{}",
             sound.samples.len()
         );
-        assert_eq!(sound.seconds, sound.samples.len() as f64 / 24_000.0);
+        assert_eq!(sound.seconds, sound.samples.len() as f64 / f64::from(RATE));
         assert_eq!(strongest(&sound.samples, 400, 480), 440.0);
         assert!(share_at(&sound.samples, 440.0) > 0.999);
-        // The tone is where it was, sample for sample, so nothing was moved in time. The
-        // two ends, where the sound starts and stops at once, are left out.
-        for n in 1_200..46_800 {
-            let wanted = 0.5 * (std::f64::consts::TAU * 440.0 * n as f64 / 24_000.0).sin();
-            let got = f64::from(sound.samples[n]);
-            assert!((got - wanted).abs() < 0.005, "sample {n}: {got} {wanted}");
+        // The tone is where it was: no sample is further from it than moving the sound by
+        // half a sample would put it. The two ends, where the sound starts and stops at
+        // once, are left out.
+        let turn = std::f64::consts::TAU * 440.0 / f64::from(RATE);
+        // The most a sample of this tone changes when the sound moves by one sample.
+        let a_sample = 0.5 * turn;
+        let middle = at_rate(0.05)..at_rate(1.95);
+        for (n, got) in sound.samples.iter().enumerate() {
+            let wanted = 0.5 * (turn * n as f64).sin();
+            let off = (f64::from(*got) - wanted).abs();
+            assert!(
+                !middle.contains(&n) || off < a_sample / 2.0,
+                "sample {n}: {got} {wanted}"
+            );
         }
     }
 
     #[test]
-    fn sound_above_what_24_khz_can_hold_is_taken_out_not_folded_down() {
-        // 15 kHz would come back as 9 kHz if it were only thinned out.
+    fn sound_too_high_for_the_new_rate_is_taken_out_not_folded_down() {
+        // A file at twice the rate, with a tone the new rate cannot hold (15 kHz, where
+        // 12 kHz is the most). Only thinned out, it would come back as a lower tone (9 kHz).
+        let high = tone(2 * RATE, 1, 1.5, 0.625 * f64::from(RATE), 0.5);
+        let sound = from_bytes(&wav(Depth::I16, 1, 2 * RATE, &high)).unwrap();
+        assert_eq!(sound.samples.len(), at_rate(1.5));
+        assert!(rms(&sound.samples) < 0.005, "{}", rms(&sound.samples));
+        // And from the usual rate of a music file.
         let high = tone(44_100, 1, 1.5, 15_000.0, 0.5);
         let sound = from_bytes(&wav(Depth::I16, 1, 44_100, &high)).unwrap();
-        assert!(rms(&sound.samples) < 0.005, "{}", rms(&sound.samples));
+        if RATE <= 24_000 {
+            assert!(rms(&sound.samples) < 0.005, "{}", rms(&sound.samples));
+        }
     }
 
     #[test]
     fn the_channels_are_averaged_into_one() {
         // A tone on the left and silence on the right: half the height.
-        let mut samples = tone(24_000, 2, 1.5, 440.0, 0.5);
+        let mut samples = tone(RATE, 2, 1.5, 440.0, 0.5);
         samples.iter_mut().skip(1).step_by(2).for_each(|s| *s = 0.0);
-        let sound = from_bytes(&wav(Depth::I16, 2, 24_000, &samples)).unwrap();
+        let sound = from_bytes(&wav(Depth::I16, 2, RATE, &samples)).unwrap();
         assert_is_the_tone(&sound, 1.5, 0.25, "left only");
 
         // The same tone upside down on the right: nothing is left.
-        let mut samples = tone(24_000, 2, 1.5, 440.0, 0.5);
+        let mut samples = tone(RATE, 2, 1.5, 440.0, 0.5);
         samples.iter_mut().skip(1).step_by(2).for_each(|s| *s = -*s);
-        let sound = from_bytes(&wav(Depth::I16, 2, 24_000, &samples)).unwrap();
+        let sound = from_bytes(&wav(Depth::I16, 2, RATE, &samples)).unwrap();
         assert!(rms(&sound.samples) < 1e-4);
 
         // Six channels, as a film's sound has.
@@ -829,7 +854,7 @@ mod tests {
             "{name}: {} seconds",
             sound.seconds
         );
-        assert_eq!(sound.seconds, sound.samples.len() as f64 / 24_000.0);
+        assert_eq!(sound.seconds, sound.samples.len() as f64 / f64::from(RATE));
         assert_eq!(strongest(&sound.samples, 400, 480), FIXTURE_HZ, "{name}");
         assert!(
             share_at(&sound.samples, FIXTURE_HZ) > 0.9,
@@ -909,7 +934,7 @@ mod tests {
     fn a_file_over_500_mb_is_too_big_and_is_not_read() {
         // A real WAV header and nothing behind it but the size: the file has holes, so it
         // takes next to no room on disk.
-        let (_folder, path) = on_disk("mine.wav", &tone_wav(24_000, 1, 2.0));
+        let (_folder, path) = on_disk("mine.wav", &tone_wav(RATE, 1, 2.0));
         let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
         file.set_len(MAX_FILE_BYTES + 1).unwrap();
         drop(file);
@@ -919,13 +944,13 @@ mod tests {
     #[test]
     fn a_file_of_exactly_the_size_limit_is_read() {
         let limits = Limits {
-            max_bytes: tone_wav(24_000, 1, 2.0).len() as u64,
+            max_bytes: tone_wav(RATE, 1, 2.0).len() as u64,
             max_seconds: MAX_SECONDS,
         };
-        let (_folder, path) = on_disk("mine.wav", &tone_wav(24_000, 1, 2.0));
+        let (_folder, path) = on_disk("mine.wav", &tone_wav(RATE, 1, 2.0));
         assert_eq!(
             decode_file_within(&path, &limits).unwrap().samples.len(),
-            48_000
+            at_rate(2.0)
         );
         let smaller = Limits {
             max_bytes: limits.max_bytes - 1,
@@ -940,7 +965,7 @@ mod tests {
     #[test]
     fn less_than_one_second_is_too_short() {
         assert_eq!(
-            from_bytes(&tone_wav(24_000, 1, 0.99)),
+            from_bytes(&tone_wav(RATE, 1, 0.99)),
             Err(DecodeError::TooShort)
         );
         assert_eq!(
@@ -949,10 +974,10 @@ mod tests {
         );
         // A WAV file with no sound in it at all.
         assert_eq!(
-            from_bytes(&tone_wav(24_000, 1, 0.0)),
+            from_bytes(&tone_wav(RATE, 1, 0.0)),
             Err(DecodeError::TooShort)
         );
-        assert_eq!(from_bytes(&tone_wav(24_000, 1, 1.0)).unwrap().seconds, 1.0);
+        assert_eq!(from_bytes(&tone_wav(RATE, 1, 1.0)).unwrap().seconds, 1.0);
     }
 
     #[test]
@@ -1093,7 +1118,7 @@ mod tests {
             ("empty.wav", Vec::new()),
             ("words.mp3", b"These are words, not sound.\n".repeat(400)),
             ("zeros.flac", vec![0; 300_000]),
-            ("header.wav", tone_wav(24_000, 1, 2.0)[..40].to_vec()),
+            ("header.wav", tone_wav(RATE, 1, 2.0)[..40].to_vec()),
             ("riff.wav", b"RIFF\x04\0\0\0WAVE".to_vec()),
         ] {
             let (_folder, path) = on_disk(name, &bytes);
@@ -1103,13 +1128,13 @@ mod tests {
 
     #[test]
     fn a_wav_file_with_a_header_that_makes_no_sense_is_unreadable() {
-        let data = encode(&tone(24_000, 1, 2.0, 440.0, 0.5), Depth::I16);
+        let data = encode(&tone(RATE, 1, 2.0, 440.0, 0.5), Depth::I16);
         let claimed = data.len() as u32;
         for (what, channels, rate) in [
             ("a rate of zero", 1, 0),
-            ("no channels", 0, 24_000),
-            ("nine channels", 9, 24_000),
-            ("65,535 channels", u16::MAX, 24_000),
+            ("no channels", 0, RATE),
+            ("nine channels", 9, RATE),
+            ("65,535 channels", u16::MAX, RATE),
             ("a rate of one sample a second", 1, 1),
             ("a rate of four thousand million", 1, u32::MAX),
         ] {
@@ -1117,19 +1142,19 @@ mod tests {
             assert_eq!(from_bytes(&file), Err(DecodeError::Unreadable), "{what}");
         }
         // Eight channels is the most.
-        let sound = from_bytes(&tone_wav(24_000, 8, 1.5)).unwrap();
+        let sound = from_bytes(&tone_wav(RATE, 8, 1.5)).unwrap();
         assert_is_the_tone(&sound, 1.5, 0.5, "eight channels");
     }
 
     #[test]
     fn samples_that_are_not_numbers_become_silence_and_loud_ones_are_cut_to_full_scale() {
-        let mut samples = tone(24_000, 1, 1.5, 440.0, 0.5);
+        let mut samples = tone(RATE, 1, 1.5, 440.0, 0.5);
         samples[100] = f32::NAN;
         samples[200] = f32::INFINITY;
         samples[300] = f32::NEG_INFINITY;
         samples[400] = 7.5;
         samples[500] = -1e30;
-        let sound = from_bytes(&wav(Depth::F32, 1, 24_000, &samples)).unwrap();
+        let sound = from_bytes(&wav(Depth::F32, 1, RATE, &samples)).unwrap();
         assert_eq!(sound.samples.len(), samples.len());
         assert_eq!(
             &sound.samples[98..103],
@@ -1147,7 +1172,7 @@ mod tests {
             samples[n] = [f32::NAN, f32::INFINITY, -1e38, 1e38][n % 4];
         }
         let sound = from_bytes(&wav(Depth::F32, 2, 48_000, &samples)).unwrap();
-        assert_eq!(sound.samples.len(), 36_000);
+        assert_eq!(sound.samples.len(), at_rate(1.5));
         assert!(
             sound
                 .samples
@@ -1160,8 +1185,8 @@ mod tests {
     #[test]
     fn a_file_cut_short_keeps_the_sound_it_has() {
         // The header says three seconds; half of them are there.
-        let whole = tone_wav(24_000, 1, 3.0);
-        let cut = &whole[..whole.len() - 72_000];
+        let whole = tone_wav(RATE, 1, 3.0);
+        let cut = &whole[..whole.len() - 2 * at_rate(1.5)];
         assert_is_the_tone(&from_bytes(cut).unwrap(), 1.5, 0.5, "WAV cut short");
 
         // Compressed files with their last quarter missing: a little over a second is left.
@@ -1267,7 +1292,7 @@ mod tests {
                         assert!(sound.seconds <= MAX_SECONDS, "{name} {round}");
                         assert_eq!(
                             sound.seconds,
-                            sound.samples.len() as f64 / 24_000.0,
+                            sound.samples.len() as f64 / f64::from(RATE),
                             "{name} {round}"
                         );
                         assert!(
@@ -1291,7 +1316,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("my-private-recording.wav");
         let missing = decode_file(&path).unwrap_err();
-        std::fs::write(&path, tone_wav(24_000, 1, 0.5)).unwrap();
+        std::fs::write(&path, tone_wav(RATE, 1, 0.5)).unwrap();
         let short = decode_file(&path).unwrap_err();
         assert_eq!(
             (missing, short),
