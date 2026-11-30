@@ -18,6 +18,12 @@
 //!   request it cannot use (an empty `input`, `voice` together with a reference clip, a
 //!   reference clip for a model that cannot copy a voice), 401 for a wrong key, 501 when the
 //!   loaded model has no speech part.
+//! - **Threads on a busy processor.** With llama.cpp's own thread count (no `-t`) speech
+//!   gets very slow when other programs want the processor too. Measured with that test's
+//!   model (Soprano 1.1) on 4 cores that had 14 to 23 programs wanting them: one short
+//!   sentence took 92 to 415 seconds, against 4.5 seconds with `-t 2` and 0.5 to 2.2 with
+//!   `-t 1`. Whoever starts a voice model on a processor it may share should choose the
+//!   thread count ([`FineLaunch::threads`](super::launch::FineLaunch::threads)).
 
 use std::time::Duration;
 

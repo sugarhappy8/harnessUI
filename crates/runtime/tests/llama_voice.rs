@@ -18,7 +18,7 @@
 //! control's field), for the time the test takes where the processor is shared. Measured on
 //! 4 cores that had 14 to 23 programs wanting them: the test's sentence took 92 to 415
 //! seconds in four runs with llama.cpp's own thread count (no `-t`), 4.5 seconds with two
-//! threads and 1.7 seconds with one. The time limits are long all the same.
+//! threads and 0.5 to 2.2 seconds with one. The time limits are long all the same.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
