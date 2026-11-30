@@ -3,9 +3,9 @@
 //! - [`Store`]: the SQLite database (chats and the message tree, history search, tool calls,
 //!   compaction summaries, attachments, the append-only audit log, models, downloads,
 //!   configuration, Studio's runs, their files, the installed picture and video models,
-//!   their LoRAs and the accepted model licences, and Voice's installed voice models). One
-//!   dedicated OS thread owns the connection; every method is async and talks to that
-//!   thread over a channel, so no async task blocks on disk.
+//!   their LoRAs and the accepted model licences, and Voice's installed voice models and
+//!   the voices a person made). One dedicated OS thread owns the connection; every method
+//!   is async and talks to that thread over a channel, so no async task blocks on disk.
 //! - [`secrets`]: OS keychain storage for API keys and tokens. SQLite holds only
 //!   [`SecretRef`]s.
 //!
@@ -88,4 +88,4 @@ pub use tools::{
     Attachment, NewAttachment, NewSummary, NewToolCall, Summary, ToolCall, ToolCallFinish,
     ToolCallStatus,
 };
-pub use voice::{VoiceFile, VoiceModelRow, VoiceSource};
+pub use voice::{VoiceFile, VoiceModelRow, VoiceRow, VoiceSource};

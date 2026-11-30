@@ -1,10 +1,16 @@
-//! Voice (app 0.3.0): the voice models installed for the voice engine.
+//! Voice (app 0.3.0): the voice models installed for the voice engine, and the voices a
+//! person made from their own audio.
 //!
 //! - A **voice model** is one row of `voice_models`: a backbone and the mmproj it speaks
 //!   through, each a file checked by its size and SHA-256. It is never in `models`, which
 //!   feeds the chat picker, or in `gen_models`. [`Store::voice_model_files`] lists both
 //!   files of every model, so a delete in the models folder never removes one a voice model
 //!   uses.
+//! - A **voice** is one row of `voices`: the record of a reference recording the person
+//!   made, with the consent they gave. Its files are under the Voice folder's
+//!   `voices/<id>/`; the row holds no path, and nothing of where the audio came from but
+//!   each file's SHA-256 and length. No two voices have the same name, however it is typed
+//!   (`Mira`, `mira` and `MIRA` are one name), because a "Name:" line must mean one voice.
 //! - **Times** are text: RFC 3339 in UTC with milliseconds (`2026-11-30T09:15:02.123Z`,
 //!   what `format!("{:.3}", jiff::Timestamp::now())` writes), from the caller's clock. A
 //!   time written another way is refused, because the lists are ordered by that text.
@@ -81,6 +87,37 @@ pub struct VoiceModelRow {
     pub licence_json: Option<String>,
     /// When it was added: a UTC time with milliseconds (`2026-11-30T09:15:02.123Z`).
     pub added_at: String,
+}
+
+/// A row of `voices`: a voice a person made from their own audio.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VoiceRow {
+    /// Its id, which also names its folder under the Voice folder's `voices`.
+    pub id: String,
+    /// The name as shown, and as typed before the colon of a "Name:" line. No two voices
+    /// have the same name, however it is typed.
+    pub name: String,
+    /// The language it speaks, for models that take one.
+    pub language: Option<String>,
+    /// What the reference says, when the person wrote it down.
+    pub transcript: Option<String>,
+    /// What it was made from: always `reference`, a recording.
+    pub kind: String,
+    /// Hex SHA-256 of the reference WAV.
+    pub reference_sha256: String,
+    /// The reference's length.
+    pub seconds: f64,
+    /// The audio files it was made from, as JSON text: the SHA-256 and length of each,
+    /// never a path or a file name.
+    pub sources_json: String,
+    /// The version of the consent statement the person ticked.
+    pub consent_version: u32,
+    /// The statement's words, as they were shown.
+    pub consent_text: String,
+    /// When the consent was given: a UTC time with milliseconds.
+    pub consent_at: String,
+    /// When the voice was made: a UTC time with milliseconds.
+    pub created_at: String,
 }
 
 /// A JSON array of strings read from SQLite: the text is parsed on the way out.
@@ -282,6 +319,161 @@ fn voice_model_files(conn: &Connection) -> Result<Vec<VoiceFile>, StoreError> {
     Ok(files)
 }
 
+const VOICE_COLUMNS: &str = "id, name, language, transcript, kind, reference_sha256, seconds, \
+     sources_json, consent_version, consent_text, consent_at, created_at";
+
+/// The one kind of voice there is: made from a reference recording.
+const KIND_REFERENCE: &str = "reference";
+
+/// What a taken name is refused with. It does not repeat the name.
+const NAME_TAKEN: &str = "another voice already has that name";
+
+fn voice_from_row(r: &Row<'_>) -> rusqlite::Result<VoiceRow> {
+    Ok(VoiceRow {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        language: r.get(2)?,
+        transcript: r.get(3)?,
+        kind: r.get(4)?,
+        reference_sha256: r.get(5)?,
+        seconds: r.get(6)?,
+        sources_json: r.get(7)?,
+        consent_version: r.get(8)?,
+        consent_text: r.get(9)?,
+        consent_at: r.get(10)?,
+        created_at: r.get(11)?,
+    })
+}
+
+/// What a voice's name is unique by (`voices.name_key`): the name in lower case, in any
+/// alphabet. SQLite's own `lower()` changes A to Z only, so the key is made here.
+fn name_key(name: &str) -> String {
+    name.to_lowercase()
+}
+
+fn check_voice_name(name: &str) -> Result<(), StoreError> {
+    if name.trim().is_empty() {
+        return Err(StoreError::InvalidInput("a voice needs a name".into()));
+    }
+    Ok(())
+}
+
+/// Refuses a length that is not a number of seconds, zero or more.
+fn check_seconds(what: &str, seconds: f64) -> Result<(), StoreError> {
+    if seconds.is_finite() && seconds >= 0.0 {
+        Ok(())
+    } else {
+        Err(StoreError::InvalidInput(format!(
+            "{what} must be a number of seconds, zero or more"
+        )))
+    }
+}
+
+fn check_voice(v: &VoiceRow) -> Result<(), StoreError> {
+    if v.id.is_empty() {
+        return Err(StoreError::InvalidInput("a voice needs an id".into()));
+    }
+    check_voice_name(&v.name)?;
+    if v.kind != KIND_REFERENCE {
+        return Err(StoreError::InvalidInput(format!(
+            "a voice's kind is {KIND_REFERENCE}"
+        )));
+    }
+    check_seconds("a voice's length", v.seconds)?;
+    check_json("a voice's sources", &v.sources_json)?;
+    if v.consent_version == 0 || v.consent_text.is_empty() {
+        return Err(StoreError::InvalidInput(
+            "a voice needs the consent that was given: its version and its words".into(),
+        ));
+    }
+    check_time("a voice's consent time", &v.consent_at)?;
+    check_time("a voice's created time", &v.created_at)
+}
+
+fn insert_voice(conn: &Connection, v: VoiceRow) -> Result<(), StoreError> {
+    check_voice(&v)?;
+    let sql = format!(
+        "INSERT INTO voices ({VOICE_COLUMNS}, name_key) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
+    );
+    let inserted = conn.execute(
+        &sql,
+        params![
+            v.id,
+            v.name,
+            v.language,
+            v.transcript,
+            v.kind,
+            v.reference_sha256,
+            v.seconds,
+            v.sources_json,
+            v.consent_version,
+            v.consent_text,
+            v.consent_at,
+            v.created_at,
+            name_key(&v.name)
+        ],
+    );
+    match inserted {
+        Ok(_) => Ok(()),
+        Err(e) if StoreError::is_unique_violation(&e) => {
+            // The id or the name: say which.
+            let id_taken = get_voice(conn, &v.id)?.is_some();
+            Err(StoreError::Conflict(if id_taken {
+                format!("a voice with the id {} already exists", v.id)
+            } else {
+                NAME_TAKEN.into()
+            }))
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn get_voice(conn: &Connection, id: &str) -> Result<Option<VoiceRow>, StoreError> {
+    let sql = format!("SELECT {VOICE_COLUMNS} FROM voices WHERE id = ?1");
+    Ok(conn.query_row(&sql, [id], voice_from_row).optional()?)
+}
+
+fn get_voice_by_name(conn: &Connection, name: &str) -> Result<Option<VoiceRow>, StoreError> {
+    let sql = format!("SELECT {VOICE_COLUMNS} FROM voices WHERE name_key = ?1");
+    Ok(conn
+        .query_row(&sql, [name_key(name)], voice_from_row)
+        .optional()?)
+}
+
+fn list_voices(conn: &Connection) -> Result<Vec<VoiceRow>, StoreError> {
+    // The rowid breaks a tie between voices made in the same millisecond.
+    let sql = format!("SELECT {VOICE_COLUMNS} FROM voices ORDER BY created_at DESC, rowid DESC");
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let rows = stmt.query_map([], voice_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn rename_voice(conn: &Connection, id: &str, name: &str) -> Result<Option<VoiceRow>, StoreError> {
+    check_voice_name(name)?;
+    let renamed = conn.execute(
+        "UPDATE voices SET name = ?2, name_key = ?3 WHERE id = ?1",
+        params![id, name, name_key(name)],
+    );
+    match renamed {
+        Ok(_) => get_voice(conn, id),
+        Err(e) if StoreError::is_unique_violation(&e) => {
+            Err(StoreError::Conflict(NAME_TAKEN.into()))
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn delete_voice(conn: &mut Connection, id: &str) -> Result<Option<VoiceRow>, StoreError> {
+    let tx = conn.transaction()?;
+    let voice = get_voice(&tx, id)?;
+    if voice.is_some() {
+        tx.execute("DELETE FROM voices WHERE id = ?1", [id])?;
+    }
+    tx.commit()?;
+    Ok(voice)
+}
+
 impl Store {
     /// Records an installed voice model. A model added again (the same id) replaces its
     /// row, and the clips made with it keep their link to it.
@@ -330,6 +522,51 @@ impl Store {
     /// listed once for each.
     pub async fn voice_model_files(&self) -> Result<Vec<VoiceFile>, StoreError> {
         self.call(|c| voice_model_files(c)).await
+    }
+
+    /// Records a voice the person made.
+    ///
+    /// A name another voice has, however it is typed, or an id that is taken, is
+    /// [`StoreError::Conflict`] and changes nothing. An empty id or name, a kind other than
+    /// `reference`, a length that is not a number of seconds, sources that are not JSON, a
+    /// missing consent (version 0 or no words), or a time not written as this module's
+    /// times are, is [`StoreError::InvalidInput`].
+    pub async fn insert_voice(&self, row: VoiceRow) -> Result<(), StoreError> {
+        self.call(move |c| insert_voice(c, row)).await
+    }
+
+    /// Every voice the person made, newest first.
+    pub async fn voices(&self) -> Result<Vec<VoiceRow>, StoreError> {
+        self.call(|c| list_voices(c)).await
+    }
+
+    /// Voice `id`; `None` when there is none.
+    pub async fn voice(&self, id: &str) -> Result<Option<VoiceRow>, StoreError> {
+        let id = id.to_owned();
+        self.call(move |c| get_voice(c, &id)).await
+    }
+
+    /// The voice called `name`, however it is typed (`Mira`, `mira` and `MIRA` are one
+    /// name); `None` when no voice has that name.
+    pub async fn voice_by_name(&self, name: &str) -> Result<Option<VoiceRow>, StoreError> {
+        let name = name.to_owned();
+        self.call(move |c| get_voice_by_name(c, &name)).await
+    }
+
+    /// Gives voice `id` the name `name` and returns the voice as it now is; `None` when
+    /// there is no such voice. A name another voice has, however it is typed, is
+    /// [`StoreError::Conflict`]; an empty name is [`StoreError::InvalidInput`]; both change
+    /// nothing. A voice can take its own name typed another way.
+    pub async fn rename_voice(&self, id: &str, name: &str) -> Result<Option<VoiceRow>, StoreError> {
+        let (id, name) = (id.to_owned(), name.to_owned());
+        self.call(move |c| rename_voice(c, &id, &name)).await
+    }
+
+    /// Forgets voice `id` and returns it as it was, so the caller can remove its folder;
+    /// `None` when there was none. The clips spoken in it stay as they are.
+    pub async fn delete_voice(&self, id: &str) -> Result<Option<VoiceRow>, StoreError> {
+        let id = id.to_owned();
+        self.call(move |c| delete_voice(c, &id)).await
     }
 }
 
@@ -613,5 +850,242 @@ mod tests {
             s.voice_model_files().await.expect("files"),
             [model("catalog:a", 1).backbone, model("catalog:a", 1).mmproj]
         );
+    }
+
+    /// A voice made from a recording as `id`, called `name`, made at `created_ms`.
+    fn voice(id: &str, name: &str, created_ms: i64) -> VoiceRow {
+        VoiceRow {
+            id: id.into(),
+            name: name.into(),
+            language: Some("en".into()),
+            transcript: Some("The quick brown fox jumps over the lazy dog.".into()),
+            kind: "reference".into(),
+            reference_sha256: "ab".repeat(32),
+            seconds: 18.25,
+            sources_json: format!(r#"[{{"sha256":"{}","seconds":61.5}}]"#, "cd".repeat(32)),
+            consent_version: 1,
+            consent_text: "This is my voice, or I have the speaker's permission to clone it."
+                .into(),
+            consent_at: at(created_ms - 1),
+            created_at: at(created_ms),
+        }
+    }
+
+    fn voice_ids(voices: &[VoiceRow]) -> Vec<&str> {
+        voices.iter().map(|v| v.id.as_str()).collect()
+    }
+
+    /// Every field of a voice reads back as written, the consent with its version, words
+    /// and time; the list is newest first.
+    #[tokio::test]
+    async fn a_voice_reads_back_as_written() {
+        let s = Store::open_in_memory().expect("open");
+        let mira = voice("v1", "Mira", 10);
+        let bare = VoiceRow {
+            language: None,
+            transcript: None,
+            seconds: 10.0,
+            sources_json: "[]".into(),
+            consent_version: 2,
+            ..voice("v2", "Zoë 声", 20)
+        };
+        s.insert_voice(mira.clone()).await.expect("mira");
+        s.insert_voice(bare.clone()).await.expect("bare");
+
+        assert_eq!(s.voice("v1").await.expect("get"), Some(mira.clone()));
+        assert_eq!(s.voice("v2").await.expect("get"), Some(bare.clone()));
+        assert_eq!(s.voice("v3").await.expect("get"), None);
+        assert_eq!(
+            s.voices().await.expect("list"),
+            [bare, mira],
+            "newest first"
+        );
+    }
+
+    /// No two voices have the same name, however it is typed, in any alphabet; a voice is
+    /// found by its name typed any way. The refusal does not repeat the name.
+    #[tokio::test]
+    async fn a_voice_name_is_unique_without_regard_to_case() {
+        let s = Store::open_in_memory().expect("open");
+        s.insert_voice(voice("v1", "Mira", 1)).await.expect("Mira");
+        s.insert_voice(voice("v2", "Zoë Šťastná", 2))
+            .await
+            .expect("Zoë");
+        for (id, taken) in [
+            ("v3", "Mira"),
+            ("v3", "mira"),
+            ("v3", "MIRA"),
+            ("v3", "ZOË ŠŤASTNÁ"),
+            ("v3", "zoë šťastná"),
+        ] {
+            let err = s
+                .insert_voice(voice(id, taken, 3))
+                .await
+                .expect_err("the name is taken");
+            assert!(matches!(err, StoreError::Conflict(_)), "{taken}: {err:?}");
+            assert!(
+                !err.to_string()
+                    .to_lowercase()
+                    .contains(&taken.to_lowercase()),
+                "the error repeats the name: {err}"
+            );
+        }
+        assert!(
+            matches!(
+                s.insert_voice(voice("v1", "Tom", 3)).await,
+                Err(StoreError::Conflict(_))
+            ),
+            "an id is one voice"
+        );
+        assert_eq!(voice_ids(&s.voices().await.expect("list")), ["v2", "v1"]);
+        assert_eq!(
+            s.voice("v1").await.expect("get"),
+            Some(voice("v1", "Mira", 1))
+        );
+
+        for typed in ["Mira", "mira", "MIRA", "mIrA"] {
+            let found = s.voice_by_name(typed).await.expect("by name");
+            assert_eq!(found, Some(voice("v1", "Mira", 1)), "{typed}");
+        }
+        let found = s.voice_by_name("ZOË šťastná").await.expect("by name");
+        assert_eq!(found.map(|v| v.id), Some("v2".to_owned()));
+        for other in ["Tom", "Mir", " Mira", "Mira:", ""] {
+            assert_eq!(
+                s.voice_by_name(other).await.expect("by name"),
+                None,
+                "{other:?}"
+            );
+        }
+    }
+
+    /// A rename keeps the rule of the name: free names and the voice's own name typed
+    /// another way are taken, another voice's name is refused and changes nothing.
+    #[tokio::test]
+    async fn renaming_a_voice_keeps_its_name_unique() {
+        let s = Store::open_in_memory().expect("open");
+        s.insert_voice(voice("v1", "Mira", 1)).await.expect("Mira");
+        s.insert_voice(voice("v2", "Tom", 2)).await.expect("Tom");
+
+        let renamed = s.rename_voice("v1", "Miriam").await.expect("rename");
+        assert_eq!(
+            renamed,
+            Some(voice("v1", "Miriam", 1)),
+            "only the name changed"
+        );
+        assert_eq!(s.voice_by_name("mira").await.expect("by name"), None);
+        assert_eq!(
+            s.voice_by_name("MIRIAM").await.expect("by name"),
+            Some(voice("v1", "Miriam", 1))
+        );
+        let recased = s.rename_voice("v1", "MIRIAM").await.expect("its own name");
+        assert_eq!(recased, Some(voice("v1", "MIRIAM", 1)));
+
+        for taken in ["Tom", "tom", "TOM"] {
+            let err = s
+                .rename_voice("v1", taken)
+                .await
+                .expect_err("the name is taken");
+            assert!(matches!(err, StoreError::Conflict(_)), "{taken}: {err:?}");
+            assert!(!err.to_string().to_lowercase().contains("tom"), "{err}");
+        }
+        for empty in ["", "   "] {
+            assert!(matches!(
+                s.rename_voice("v1", empty).await,
+                Err(StoreError::InvalidInput(_))
+            ));
+        }
+        assert_eq!(s.rename_voice("v9", "Ada").await.expect("rename"), None);
+        assert_eq!(
+            s.voices().await.expect("list"),
+            [voice("v2", "Tom", 2), voice("v1", "MIRIAM", 1)],
+            "the refused renames changed nothing"
+        );
+        // A name a rename left behind is free again.
+        s.insert_voice(voice("v3", "mira", 3)).await.expect("free");
+    }
+
+    /// Deleting returns the voice as it was, and its name is free again.
+    #[tokio::test]
+    async fn deleting_a_voice_returns_it_and_frees_its_name() {
+        let s = Store::open_in_memory().expect("open");
+        s.insert_voice(voice("v1", "Mira", 1)).await.expect("Mira");
+        s.insert_voice(voice("v2", "Tom", 2)).await.expect("Tom");
+
+        assert_eq!(
+            s.delete_voice("v1").await.expect("delete"),
+            Some(voice("v1", "Mira", 1))
+        );
+        assert_eq!(s.delete_voice("v1").await.expect("delete"), None);
+        assert_eq!(voice_ids(&s.voices().await.expect("list")), ["v2"]);
+        assert_eq!(s.voice_by_name("Mira").await.expect("by name"), None);
+        s.insert_voice(voice("v3", "MIRA", 3)).await.expect("free");
+    }
+
+    /// A voice needs an id, a name, a length, sources that are JSON, the consent that was
+    /// given and times in the one form; its kind is a recording.
+    #[tokio::test]
+    async fn a_voice_needs_an_id_a_name_its_consent_and_times_in_the_one_form() {
+        let s = Store::open_in_memory().expect("open");
+        let good = || voice("v1", "Mira", 1);
+        let bad = [
+            VoiceRow {
+                id: String::new(),
+                ..good()
+            },
+            VoiceRow {
+                name: String::new(),
+                ..good()
+            },
+            VoiceRow {
+                name: " \t".into(),
+                ..good()
+            },
+            VoiceRow {
+                kind: "designed".into(),
+                ..good()
+            },
+            VoiceRow {
+                seconds: f64::NAN,
+                ..good()
+            },
+            VoiceRow {
+                seconds: f64::INFINITY,
+                ..good()
+            },
+            VoiceRow {
+                seconds: -0.5,
+                ..good()
+            },
+            VoiceRow {
+                sources_json: "a.mp3".into(),
+                ..good()
+            },
+            VoiceRow {
+                consent_version: 0,
+                ..good()
+            },
+            VoiceRow {
+                consent_text: String::new(),
+                ..good()
+            },
+            VoiceRow {
+                consent_at: "2026-11-30".into(),
+                ..good()
+            },
+            VoiceRow {
+                created_at: "2026-11-30T09:15:02Z".into(),
+                ..good()
+            },
+        ];
+        for row in bad {
+            assert!(
+                matches!(
+                    s.insert_voice(row.clone()).await,
+                    Err(StoreError::InvalidInput(_))
+                ),
+                "{row:?}"
+            );
+        }
+        assert!(s.voices().await.expect("list").is_empty());
     }
 }
