@@ -195,6 +195,17 @@ describe("what was written before the chat had an id", () => {
     expect(draftOf(null).text).toBe("");
   });
 
+  it("stays on the first screen when the chat for the first message could not be made, with the reason", async () => {
+    const failed: ErrorInfo = { code: "unexpected", message: "The chat could not be made.", nextStep: "Try again.", details: "" };
+    write("My first question");
+    ipcMock.createChat.mockRejectedValueOnce(failed);
+    await expect(useApp.getState().send("My first question")).resolves.toBe(false);
+    expect(ipcMock.sendMessage).not.toHaveBeenCalled();
+    expect(useApp.getState().error).toEqual(failed);
+    expect(useApp.getState().activeChatId).toBeNull();
+    expect(draftOf(null).text).toBe("My first question");
+  });
+
   it("goes to the chat that New chat makes from the first screen", async () => {
     write("Half a thought");
     await useApp.getState().newChat();

@@ -512,7 +512,13 @@ export const useApp = create<AppState>((set, get) => {
       if (turnChatId(get()) !== null) return false;
       let chatId = get().activeChatId;
       if (chatId === null) {
-        await get().newChat();
+        try {
+          await get().newChat();
+        } catch (err) {
+          // [0.3.0 F3] No chat to send in: nothing was sent, and the reason is shown.
+          set({ error: toErrorInfo(err) });
+          return false;
+        }
         chatId = get().activeChatId;
       }
       if (chatId === null || turnChatId(get()) !== null) return false;
