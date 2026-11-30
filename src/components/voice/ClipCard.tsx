@@ -14,7 +14,7 @@ import { CARD_BUTTON, GHOST_BUTTON, RUN_CARD } from "../studio/styles";
 import { clock } from "../studio/Working";
 import { lengthWords, Player } from "./Player";
 import type { VoiceClip } from "./types";
-import { voiceWords } from "./VoicePicker";
+import { chosenModel, voiceName, voiceWords } from "./VoicePicker";
 
 // A clip's card (0.3.0 Task W2, design 6.1 and 6.5), drawn as a run's card in Studio is
 // (studio/RunCard.tsx): the text's first line as its heading with the clip's length at its
@@ -141,7 +141,12 @@ export function ClipCard(props: { clip: VoiceClip }) {
     setFailure(null);
     const missing: string[] = [];
     if (!back.model) missing.push(VOICE.clip.modelGone);
-    if (!back.voice) missing.push(VOICE.clip.voiceGone);
+    if (!back.voice) {
+      // What stands in the voice's place: the model's default voice, or none to fall back on.
+      const now = store();
+      const fallsBack = voiceName(now.voice, now.voices, chosenModel(now)) !== null;
+      missing.push(fallsBack ? VOICE.clip.voiceGone : VOICE.clip.voiceGonePick);
+    }
     setSaid(missing.length > 0 ? missing.map((line) => <span key={line}>{line}</span>) : null);
     requestAnimationFrame(() => window.dispatchEvent(new Event("app:focus-voice-text")));
   };

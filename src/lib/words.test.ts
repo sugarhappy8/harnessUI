@@ -1570,7 +1570,10 @@ describe("Voice's words (0.3.0)", () => {
     expect(c.fileType).toBe("WAV audio");
     expect(c.fileName).toBe("Voice clip");
     expect(c.modelGone).toBe("The model it was made with is no longer on this computer, so the model chosen was left as it is.");
-    expect(c.voiceGone).toBe("The voice it was made with was not found. Pick another voice.");
+    // The voice could not be put back: what is chosen in its place, or that one must be picked
+    // (a model with no voice of its own).
+    expect(c.voiceGone).toBe("The voice it was made with was not found, so the model's default voice is chosen.");
+    expect(c.voiceGonePick).toBe("The voice it was made with was not found. Pick another voice.");
     expect(c.joiner).toBe(" · ");
     const p = VOICE.player;
     expect(p.name).toBe("Player");
@@ -1587,7 +1590,7 @@ describe("Voice's words (0.3.0)", () => {
     const all = [
       c.speaking(3, 12), c.starting, c.soFar("0:42"), c.progress, c.cancel, c.stopped(1, 2), c.stoppedEarly, c.saveAs, c.copyText,
       c.copied, c.noCopy, c.makeAgain, c.delete, c.confirmDelete, c.details, c.failed, c.failedNext, c.fileType, c.fileName, c.modelGone,
-      c.voiceGone, p.name, p.play, p.pause, p.loading, p.position, p.at("0:03", "0:42"), p.shown("0:03", "0:42"),
+      c.voiceGone, c.voiceGonePick, p.name, p.play, p.pause, p.loading, p.position, p.at("0:03", "0:42"), p.shown("0:03", "0:42"),
       p.speed("1×"), p.times(1.5), p.cantPlay, p.tryAgain,
     ];
     for (const text of all) plain(text);

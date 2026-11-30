@@ -20,7 +20,7 @@ vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 const api = await import("./api");
 const dialog = await import("@tauri-apps/plugin-dialog");
 const clipboard = await import("@tauri-apps/plugin-clipboard-manager");
-const { clip, CLIPS, ENGINE, KOKORO, models, PREFS, QWEN } = await import("./testing/fixtures");
+const { clip, CLIPS, ENGINE, KOKORO, models, PREFS, QWEN, QWEN_READY } = await import("./testing/fixtures");
 const { click, downloadListener, fakeSound, flush, heard, showVoice } = await import("./testing/voice");
 const { useStudio } = await import("../../store/studio");
 const { useVoice } = await import("../../store/voice");
@@ -303,7 +303,19 @@ describe("a finished clip", () => {
     await withClips();
     await click(within(card(FAILED.firstLine)).getByRole("button", { name: "Make again" }));
     expect(box().value).toBe(FAILED.text);
-    within(card(FAILED.firstLine)).getByText("The voice it was made with was not found. Pick another voice.");
+    // Its model has voices of its own: the default one is chosen, and the card says so.
+    within(card(FAILED.firstLine)).getByText("The voice it was made with was not found, so the model's default voice is chosen.");
+    expect(screen.getByRole("button", { name: /^Voice: / }).getAttribute("aria-label")).toBe("Voice: af_heart");
+    cleanup();
+    useVoice.setState(INITIAL, true);
+    // A model that clones and has no voice of its own: there is none to fall back on.
+    await withClips({
+      models: models([KOKORO, QWEN_READY]),
+      clips: [clip({ modelId: QWEN.id, modelName: QWEN.name, voiceLabel: "voice deleted" })],
+    });
+    await click(screen.getByRole("button", { name: "Make again" }));
+    screen.getByText("The voice it was made with was not found. Pick another voice.");
+    expect(screen.getByRole("button", { name: "Pick a voice" })).toBeTruthy();
     cleanup();
     useVoice.setState(INITIAL, true);
     await withClips({ clips: [clip({ modelId: null, modelName: "Tiny Voca", voiceLabel: "Tiny Voca" })] });

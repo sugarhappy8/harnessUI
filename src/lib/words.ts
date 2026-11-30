@@ -2985,9 +2985,11 @@ export const VOICE = {
     /** The save dialog: the file type's name, and the file's name when the text gives none. */
     fileType: "WAV audio",
     fileName: "Voice clip",
-    /** After *Make again*, when the model or the voice could not be put back. */
+    /** After *Make again*, when the model or the voice could not be put back: for the voice,
+     *  what is chosen in its place, or that one must be picked (a model with none of its own). */
     modelGone: "The model it was made with is no longer on this computer, so the model chosen was left as it is.",
-    voiceGone: "The voice it was made with was not found. Pick another voice.",
+    voiceGone: "The voice it was made with was not found, so the model's default voice is chosen.",
+    voiceGonePick: "The voice it was made with was not found. Pick another voice.",
     /** Joins the voice and the model on a card. */
     joiner: " · ",
   },
