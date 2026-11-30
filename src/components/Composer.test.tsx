@@ -17,6 +17,7 @@ const { Composer } = await import("./Composer");
 const studioApi = await import("./studio/api");
 const { useStudio } = await import("../store/studio");
 const { useApp } = await import("../store/app");
+const { useDrafts } = await import("../store/drafts");
 const INITIAL_STUDIO = useStudio.getState();
 const INITIAL_APP = useApp.getState();
 const { mentionQueryAt, tokenIndex, removeToken, insertMention, chipsInText } = await import("./MentionPicker");
@@ -33,8 +34,13 @@ const ok = (label: string): MentionCheck => ({
   truncated: false,
 });
 
+// What is written in the box is kept for its chat while the app runs: each test starts with
+// nothing written anywhere.
+afterEach(() => useDrafts.setState({ byChat: {} }));
+
+/** `onSend` answers whether the app took the message: yes, unless a test says otherwise. */
 function setup(chatId: number | null = 3) {
-  const onSend = vi.fn();
+  const onSend = vi.fn().mockResolvedValue(true);
   render(<Composer busy={false} disabledReason={null} chatId={chatId} onSend={onSend} onStop={() => undefined} />);
   const box = screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
   return { onSend, box };
@@ -255,6 +261,460 @@ describe("app:compose-images", () => {
     expect(shown.map((img) => img.getAttribute("alt"))).toEqual(["lighthouse-1.png"]);
     expect(shown[0]?.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgoStudio");
     expect(useStudio.getState().view).toBe("chat");
+  });
+});
+
+// [0.3.0 F3] The box was emptied the moment Enter was pressed. When the app then refused the
+// message (a different model loaded, a model that reads no pictures, a document too big), the
+// text and everything attached were gone. The box now empties only once the app has taken the
+// message.
+describe("a send the app refuses (0.3.0 F3)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.searchMentions.mockImplementation(async (_chat, query) => ({
+      hits: [ADD, NOTES].filter((h) => h.label.includes(query)),
+      indexing: false,
+      files: 2,
+      folders: 1,
+    }));
+    ipcMock.resolveMentions.mockImplementation(async (_chat, mentions) => mentions.map((m) => ok(m.path)));
+  });
+  afterEach(cleanup);
+
+  const picture = { mime: "image/png", fileName: "screenshot.png", data: "iVBORw0KGgoShot" };
+  const attachments = () => screen.getByRole("group", { name: "Attachments" });
+
+  /** A message with text, a mention, a picture and a file, ready to send. */
+  async function write(box: HTMLTextAreaElement) {
+    type(box, "explain @ad");
+    fireEvent.click(await screen.findByRole("option"));
+    type(box, `${box.value}and this picture`);
+    act(() => {
+      window.dispatchEvent(new CustomEvent(COMPOSE_IMAGES_EVENT, { detail: [picture] }));
+    });
+    fireEvent.paste(box, {
+      clipboardData: { files: [new File(["some notes"], "notes.md", { type: "text/markdown" })] },
+    });
+    await within(attachments()).findByText("notes.md");
+  }
+
+  it("keeps the text, the picture, the file and the mention", async () => {
+    const { box, onSend } = setup();
+    onSend.mockResolvedValue(false);
+    await write(box);
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(box.value).toBe("explain @calc.py#add and this picture");
+    expect(within(attachments()).getByRole("img").getAttribute("alt")).toBe("screenshot.png");
+    expect(within(attachments()).getByText("notes.md")).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Mentions" }).textContent).toContain("calc.py#add");
+    // It can be sent again as it is once the reason is dealt with.
+    onSend.mockResolvedValue(true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    expect(onSend.mock.calls[1]).toEqual(onSend.mock.calls[0]);
+    expect(box.value).toBe("");
+    expect(screen.queryByRole("group", { name: "Attachments" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Mentions" })).toBeNull();
+  });
+
+  it("empties the box only once the app has taken the message", async () => {
+    const { box, onSend } = setup();
+    let answer: (taken: boolean) => void = () => undefined;
+    onSend.mockImplementation(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    await write(box);
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    // The app is still checking the message: nothing has left the box.
+    expect(box.value).toBe("explain @calc.py#add and this picture");
+    expect(within(attachments()).getByRole("img")).toBeTruthy();
+    // Enter again, or Send, sends nothing more meanwhile.
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      answer(true);
+    });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(box.value).toBe("");
+    expect(screen.queryByRole("group", { name: "Attachments" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Mentions" })).toBeNull();
+    // Nothing is kept for a chat whose box is empty.
+    expect(useDrafts.getState().byChat).toEqual({});
+  });
+
+  it("leaves in the box what was typed and attached after Enter, before the app answered", async () => {
+    const { box, onSend } = setup();
+    let answer: (taken: boolean) => void = () => undefined;
+    onSend.mockImplementation(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    type(box, "First question");
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    // The next message is started while the first is still on its way.
+    type(box, "First questionAnd a second one");
+    act(() => {
+      window.dispatchEvent(new CustomEvent(COMPOSE_IMAGES_EVENT, { detail: [picture] }));
+    });
+    await act(async () => {
+      answer(true);
+    });
+    expect(box.value).toBe("And a second one");
+    expect(within(attachments()).getByRole("img").getAttribute("alt")).toBe("screenshot.png");
+  });
+});
+
+// [0.3.0 F3] Files other than pictures: more than 8 in one drop were cut to 8 without a word
+// (pictures had a notice), and one file that could not be read threw away every other file
+// of the same drop or paste.
+describe("files dropped or pasted (0.3.0 F3)", () => {
+  afterEach(cleanup);
+
+  const text = (n: number) => new File([`notes ${n}`], `notes-${n}.txt`, { type: "text/plain" });
+  const png = (name: string) => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], name, { type: "image/png" });
+  const attachments = () => screen.getByRole("group", { name: "Attachments" });
+  const fileNames = () =>
+    within(attachments())
+      .getAllByRole("button", { name: /^Remove notes-/ })
+      .map((b) => b.getAttribute("aria-label")?.replace("Remove ", ""));
+  const FILES_NOTICE = "8 files at most in one message. The rest were not added.";
+
+  it("pasting 9 files attaches 8 and says the rest were not added", async () => {
+    const { box } = setup();
+    fireEvent.paste(box, { clipboardData: { files: [1, 2, 3, 4, 5, 6, 7, 8, 9].map(text) } });
+    await screen.findByText(FILES_NOTICE);
+    expect(fileNames()).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `notes-${n}.txt`));
+    // Pictures have their own limit and their own notice.
+    expect(screen.queryByText(/8 pictures at most/)).toBeNull();
+  });
+
+  it("removing an attached file takes the notice away, and 8 files are not too many", async () => {
+    const { box } = setup();
+    fireEvent.paste(box, { clipboardData: { files: [1, 2, 3, 4, 5, 6, 7, 8].map(text) } });
+    await screen.findByText("notes-8.txt");
+    expect(screen.queryByText(FILES_NOTICE)).toBeNull();
+    fireEvent.paste(box, { clipboardData: { files: [text(9)] } });
+    await screen.findByText(FILES_NOTICE);
+    fireEvent.click(screen.getByRole("button", { name: "Remove notes-3.txt" }));
+    expect(screen.queryByText(FILES_NOTICE)).toBeNull();
+    expect(fileNames()).toEqual([1, 2, 4, 5, 6, 7, 8].map((n) => `notes-${n}.txt`));
+  });
+
+  it("one file that cannot be read does not throw away the others", async () => {
+    const { box } = setup();
+    // A Windows bitmap is a picture the box does not take.
+    const bitmap = new File([new Uint8Array([0x42, 0x4d])], "old-scan.bmp", { type: "image/bmp" });
+    fireEvent.paste(box, { clipboardData: { files: [png("photo.png"), bitmap, text(1)] } });
+    await screen.findByText("old-scan.bmp is not a PNG, JPEG, GIF or WebP image.");
+    expect(within(attachments()).getByRole("img").getAttribute("alt")).toBe("photo.png");
+    expect(fileNames()).toEqual(["notes-1.txt"]);
+  });
+
+  it("says why for each file that cannot be read", async () => {
+    const { box } = setup();
+    const bitmap = new File([new Uint8Array([0x42, 0x4d])], "old-scan.bmp", { type: "image/bmp" });
+    const tiff = new File([new Uint8Array([0x49, 0x49])], "fax.tiff", { type: "image/tiff" });
+    fireEvent.paste(box, { clipboardData: { files: [bitmap, text(1), tiff] } });
+    await screen.findByText(
+      "old-scan.bmp is not a PNG, JPEG, GIF or WebP image. fax.tiff is not a PNG, JPEG, GIF or WebP image.",
+    );
+    expect(fileNames()).toEqual(["notes-1.txt"]);
+  });
+});
+
+// [0.3.0 F3] A local model loaded without its picture file reads no pictures. The box took
+// them all the same, and the app refused the message after Send. The chat now tells the box
+// (`picturesReason`): it says so under the pictures and Send is off while one is attached.
+describe("a model that can't read pictures (0.3.0 F3)", () => {
+  afterEach(cleanup);
+
+  const REASON = "This model can't read pictures";
+  const picture = { mime: "image/png", fileName: "screenshot.png", data: "iVBORw0KGgoShot" };
+  const attach = () =>
+    act(() => {
+      window.dispatchEvent(new CustomEvent(COMPOSE_IMAGES_EVENT, { detail: [picture] }));
+    });
+  const sendButton = () => screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
+
+  function show(disabledReason: string | null = null) {
+    const onSend = vi.fn().mockResolvedValue(true);
+    render(
+      <Composer
+        busy={false}
+        disabledReason={disabledReason}
+        picturesReason={REASON}
+        chatId={3}
+        onSend={onSend}
+        onStop={() => undefined}
+      />,
+    );
+    return { onSend, box: screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement };
+  }
+
+  it("says so under the attached pictures and turns Send off, until they are removed", async () => {
+    const { box, onSend } = show();
+    type(box, "What is in this picture?");
+    // Nothing to say while no picture is attached.
+    expect(screen.queryByText(REASON)).toBeNull();
+    expect(sendButton().disabled).toBe(false);
+    attach();
+    const line = within(screen.getByRole("group", { name: "Attachments" })).getByText(REASON);
+    expect(sendButton().disabled).toBe(true);
+    // Send names the line as the reason it is off.
+    expect(sendButton().getAttribute("aria-describedby")).toBe(line.id);
+    expect(line.id).not.toBe("");
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    expect(onSend).not.toHaveBeenCalled();
+    // The text can still be changed, and the picture taken away.
+    type(box, "Never mind the picture.");
+    expect(box.value).toBe("Never mind the picture.");
+    fireEvent.click(screen.getByRole("button", { name: "Remove screenshot.png" }));
+    expect(screen.queryByText(REASON)).toBeNull();
+    expect(sendButton().disabled).toBe(false);
+    expect(sendButton().getAttribute("aria-describedby")).toBeNull();
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    expect(onSend).toHaveBeenCalledWith("Never mind the picture.", [], [], []);
+  });
+
+  it("leaves files that are not pictures alone", async () => {
+    const { box, onSend } = show();
+    fireEvent.paste(box, { clipboardData: { files: [new File(["notes"], "notes.txt", { type: "text/plain" })] } });
+    await screen.findByText("notes.txt");
+    expect(screen.queryByText(REASON)).toBeNull();
+    expect(sendButton().disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(sendButton());
+    });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend.mock.calls[0]?.[2]).toHaveLength(1);
+  });
+
+  it("gives way to the reason the whole box is off: one reason shows at a time", () => {
+    const { box } = show("The model is still loading…");
+    attach();
+    expect(screen.queryByText(REASON)).toBeNull();
+    expect(box.placeholder).toBe("The model is still loading…");
+    expect(sendButton().disabled).toBe(true);
+  });
+});
+
+// [0.3.0 F3] The box held one draft for the whole app: half a message, its pictures and its
+// `@` mentions followed into whichever chat was opened next (where a mention of the first
+// chat's folders "cannot be read"). Each chat now has its own, and the first screen has one
+// for the chat that is made next.
+describe("what is written belongs to its chat (0.3.0 F3)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.searchMentions.mockImplementation(async (_chat, query) => ({
+      hits: [ADD, NOTES].filter((h) => h.label.includes(query)),
+      indexing: false,
+      files: 2,
+      folders: 1,
+    }));
+    ipcMock.resolveMentions.mockImplementation(async (_chat, mentions) => mentions.map((m) => ok(m.path)));
+  });
+  afterEach(cleanup);
+
+  const picture = { mime: "image/png", fileName: "screenshot.png", data: "iVBORw0KGgoShot" };
+  const png = (name: string) => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], name, { type: "image/png" });
+  const attachments = () => screen.queryByRole("group", { name: "Attachments" });
+  const mentions = () => screen.queryByRole("list", { name: "Mentions" });
+
+  /** The chat's view with its message box, which stays as chats are opened. */
+  function open(chatId: number | null) {
+    const onSend = vi.fn().mockResolvedValue(true);
+    const box = (id: number | null) => (
+      <Composer busy={false} disabledReason={null} chatId={id} onSend={onSend} onStop={() => undefined} />
+    );
+    const view = render(box(chatId));
+    return {
+      onSend,
+      box: screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement,
+      go: (id: number | null) => act(() => view.rerender(box(id))),
+    };
+  }
+
+  it("is not shown in another chat, and comes back with its chat", async () => {
+    const { box, go } = open(3);
+    type(box, "explain @ad");
+    fireEvent.click(await screen.findByRole("option"));
+    type(box, `${box.value}and this picture`);
+    act(() => {
+      window.dispatchEvent(new CustomEvent(COMPOSE_IMAGES_EVENT, { detail: [picture] }));
+    });
+    fireEvent.paste(box, { clipboardData: { files: [new File(["notes"], "notes.md", { type: "text/markdown" })] } });
+    await screen.findByText("notes.md");
+
+    // Another chat is opened: its box is empty.
+    go(4);
+    expect(box.value).toBe("");
+    expect(attachments()).toBeNull();
+    expect(mentions()).toBeNull();
+    type(box, "Something else, for chat 4");
+
+    // Back in the first chat, everything is as it was left.
+    go(3);
+    expect(box.value).toBe("explain @calc.py#add and this picture");
+    expect(within(attachments()!).getByRole("img").getAttribute("alt")).toBe("screenshot.png");
+    expect(within(attachments()!).getByText("notes.md")).toBeTruthy();
+    expect(mentions()?.textContent).toContain("calc.py#add");
+
+    go(4);
+    expect(box.value).toBe("Something else, for chat 4");
+    expect(attachments()).toBeNull();
+    // The first screen (no chat open) has its own too.
+    go(null);
+    expect(box.value).toBe("");
+  });
+
+  it("sends each chat's own message, and emptying one box leaves the other", async () => {
+    const { box, go, onSend } = open(3);
+    type(box, "For chat 3");
+    go(4);
+    type(box, "For chat 4");
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend.mock.calls[0]?.[0]).toBe("For chat 4");
+    expect(box.value).toBe("");
+    go(3);
+    expect(box.value).toBe("For chat 3");
+  });
+
+  it("a picture still being read when another chat is opened goes to the chat it was dropped on", async () => {
+    const { box, go } = open(3);
+    fireEvent.paste(box, { clipboardData: { files: [png("slow.png")] } });
+    // The other chat is opened before the picture is read.
+    go(4);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 80));
+    });
+    expect(attachments()).toBeNull();
+    go(3);
+    expect(within(attachments()!).getByRole("img").getAttribute("alt")).toBe("slow.png");
+  });
+
+  it("a picture still being read when the message is sent stays in the box for the next one", async () => {
+    const { box, onSend } = open(3);
+    type(box, "First question");
+    fireEvent.paste(box, { clipboardData: { files: [png("late.png")] } });
+    // Enter before the picture is read: the message goes without it, and the box empties.
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    expect(onSend).toHaveBeenCalledWith("First question", [], [], []);
+    expect(box.value).toBe("");
+    // The picture arrives in the emptied box, for the next message.
+    expect((await screen.findByRole("img")).getAttribute("alt")).toBe("late.png");
+    expect(box.value).toBe("");
+  });
+
+  it("a note about a file that was not taken stays with its chat", async () => {
+    const { box, go } = open(3);
+    const bitmap = new File([new Uint8Array([0x42, 0x4d])], "old-scan.bmp", { type: "image/bmp" });
+    fireEvent.paste(box, { clipboardData: { files: [bitmap] } });
+    await screen.findByText("old-scan.bmp is not a PNG, JPEG, GIF or WebP image.");
+    go(4);
+    expect(screen.queryByText(/old-scan\.bmp/)).toBeNull();
+    go(3);
+    expect(screen.getByText("old-scan.bmp is not a PNG, JPEG, GIF or WebP image.")).toBeTruthy();
+  });
+
+  it("the list of files to mention closes when another chat is opened", async () => {
+    const { box, go } = open(3);
+    type(box, "see @");
+    await screen.findByRole("listbox");
+    go(4);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(box.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("a message the app takes after another chat was opened leaves that chat's box alone", async () => {
+    const { box, go, onSend } = open(3);
+    let answer: (taken: boolean) => void = () => undefined;
+    onSend.mockImplementation(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    type(box, "Sent from chat 3");
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    go(4);
+    type(box, "Being written in chat 4");
+    await act(async () => {
+      answer(true);
+    });
+    expect(box.value).toBe("Being written in chat 4");
+    go(3);
+    expect(box.value).toBe("");
+  });
+
+  it("a message the app refuses after another chat was opened is still in its own chat's box", async () => {
+    const { box, go, onSend } = open(3);
+    let answer: (taken: boolean) => void = () => undefined;
+    onSend.mockImplementation(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    type(box, "Sent from chat 3");
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    go(4);
+    await act(async () => {
+      answer(false);
+    });
+    expect(box.value).toBe("");
+    go(3);
+    expect(box.value).toBe("Sent from chat 3");
+  });
+
+  it("a message whose mentions are still being checked when another chat is opened is not sent there", async () => {
+    const { box, go, onSend } = open(3);
+    let checked: (checks: MentionCheck[]) => void = () => undefined;
+    ipcMock.resolveMentions.mockImplementation(() => new Promise<MentionCheck[]>((resolve) => (checked = resolve)));
+    type(box, "explain @ad");
+    fireEvent.click(await screen.findByRole("option"));
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    expect(ipcMock.resolveMentions).toHaveBeenCalledTimes(1);
+    // Chat 4 is opened before the app has checked the mention: the message is chat 3's.
+    go(4);
+    await act(async () => {
+      checked([ok("/w/calc.py")]);
+    });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(box.value).toBe("");
+    go(3);
+    expect(box.value).toBe("explain @calc.py#add ");
+    // Sent from its own chat, it goes.
+    ipcMock.resolveMentions.mockImplementation(async (_chat, mentions) => mentions.map((m) => ok(m.path)));
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(box.value).toBe("");
+  });
+
+  it("a suggestion and a picture from Studio go into the chat that is shown", () => {
+    const { box, go } = open(3);
+    go(4);
+    act(() => {
+      window.dispatchEvent(new CustomEvent("app:compose", { detail: "Summarise the document I attach." }));
+      window.dispatchEvent(new CustomEvent(COMPOSE_IMAGES_EVENT, { detail: [picture] }));
+    });
+    expect(box.value).toBe("Summarise the document I attach.");
+    expect(within(attachments()!).getByRole("img")).toBeTruthy();
+    go(3);
+    expect(box.value).toBe("");
+    expect(attachments()).toBeNull();
   });
 });
 

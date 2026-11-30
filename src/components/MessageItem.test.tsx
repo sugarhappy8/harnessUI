@@ -170,6 +170,56 @@ describe("the edit box while a reply is being written", () => {
   });
 });
 
+// [0.3.0 F3] The edit box closed the moment Send was pressed. When the app refused the new
+// message (a different model loaded, a model that reads no pictures), the edit was gone.
+describe("an edit the app refuses (0.3.0 F3)", () => {
+  afterEach(cleanup);
+
+  const box = () => screen.queryByRole("textbox", { name: "Edit message" }) as HTMLTextAreaElement | null;
+
+  it("keeps the edit box open with the edited text and what is attached", async () => {
+    const onEditResend = await edit(user(), vi.fn().mockResolvedValue(false));
+    fireEvent.change(box()!, { target: { value: "What is wrong in this picture?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Remove notes.txt" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    });
+    expect(onEditResend).toHaveBeenCalledWith(expect.objectContaining({ id: 12 }), "What is wrong in this picture?", [
+      5, 7,
+    ]);
+    expect(box()?.value).toBe("What is wrong in this picture?");
+    const form = box()!.closest("form") as HTMLElement;
+    expect(form.querySelector("img")).toBeTruthy();
+    expect(form.textContent).not.toContain("notes.txt");
+    expect(form.textContent).toContain("calc.py:add");
+    // It can be sent again as it is.
+    onEditResend.mockResolvedValue(true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    });
+    expect(onEditResend).toHaveBeenCalledTimes(2);
+    expect(onEditResend.mock.calls[1]).toEqual(onEditResend.mock.calls[0]);
+    expect(box()).toBeNull();
+  });
+
+  it("closes the box only once the app has taken the message", async () => {
+    let answer: (taken: boolean) => void = () => undefined;
+    await edit(
+      user(),
+      vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve))),
+    );
+    fireEvent.change(box()!, { target: { value: "Look again" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    });
+    expect(box()?.value).toBe("Look again");
+    await act(async () => {
+      answer(true);
+    });
+    expect(box()).toBeNull();
+  });
+});
+
 // [0.1.0 B11] *Open in Studio* on a picture attached in a chat: the picture is kept as an added
 // picture (`studio_add_ref`, the same checks as a picture dropped on Studio's tray) and goes
 // into the Pictures tab's tray as a reference, and Studio is shown there.
@@ -217,7 +267,7 @@ describe("Open in Studio", () => {
           isLastAssistant={false}
           busy={false}
           onRegenerate={() => undefined}
-          onEditResend={() => undefined}
+          onEditResend={async () => true}
           onSwitchBranch={() => undefined}
         />,
       );

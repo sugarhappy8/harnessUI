@@ -1461,3 +1461,26 @@ describe("Voice's words (0.3.0)", () => {
     for (const text of all) plain(text);
   });
 });
+
+describe("the message box's words (0.3.0 F3)", () => {
+  it("say how many pictures and how many files one message takes, in the same way", async () => {
+    const { COMPOSER_WORDS } = await import("./words");
+    expect(COMPOSER_WORDS.tooManyPictures(8)).toBe("8 pictures at most in one message. The rest were not added.");
+    expect(COMPOSER_WORDS.tooManyFiles(8)).toBe("8 files at most in one message. The rest were not added.");
+    plain(COMPOSER_WORDS.tooManyFiles(8));
+  });
+
+  it("say what happened to a message the app kept without starting its reply", async () => {
+    const { NO_REPLY_WORDS } = await import("./words");
+    expect(NO_REPLY_WORDS.message).toBe("Your message was saved, but the reply did not start.");
+    expect(NO_REPLY_WORDS.nextStep).toBe("Choose Continue to ask for the reply again.");
+    plain(NO_REPLY_WORDS.message);
+    plain(NO_REPLY_WORDS.nextStep);
+  });
+
+  it("say that the loaded model reads no pictures", async () => {
+    const { COMPOSER_WORDS } = await import("./words");
+    expect(COMPOSER_WORDS.cantReadPictures).toBe("This model can't read pictures");
+    plain(COMPOSER_WORDS.cantReadPictures);
+  });
+});

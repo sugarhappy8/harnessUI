@@ -1,8 +1,8 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Brain, FileText, PanelRight, Settings2 } from "lucide-react";
 import * as ipc from "../lib/ipc";
-import { aboutWords, switchWaitingReason } from "../lib/words";
-import { useApp, toErrorInfo, turnChatId } from "../store/app";
+import { aboutWords, COMPOSER_WORDS, switchWaitingReason } from "../lib/words";
+import { NO_REPLY, useApp, toErrorInfo, turnChatId } from "../store/app";
 import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
 import { MessageItem } from "./MessageItem";
 import { Composer } from "./Composer";
@@ -322,6 +322,11 @@ export function ChatView() {
   // [0.0.7 P6] The app writes one reply at a time; the line above the box names the chat.
   if (disabledReason === null && elsewhere !== null)
     disabledReason = "You can send when the reply in the other chat is done";
+  // [0.3.0 F3] A local model loaded without its picture file reads no pictures, and the app
+  // refuses a message that has one. Known only once the model is ready, and about this chat
+  // only when the loaded model is its own (with no chat open, sending starts one on the loaded
+  // model). The message box says so under an attached picture, and only its Send is off.
+  const readsNoPictures = runtime?.state === "ready" && !runtime.vision && (detail ? loadedHere : true);
 
   // Context usage: the last known prompt + completion tokens against the context size.
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
@@ -345,10 +350,11 @@ export function ChatView() {
   const dividerAfter = summary ? summaryDividerAfter(messages, summary.lastMessageId) : null;
 
   // Stable callbacks, so the memoised messages are not rendered again for every token.
-  // [0.0.7 P6] The new message keeps the attachments left in the edit box.
+  // [0.0.7 P6] The new message keeps the attachments left in the edit box. [0.3.0 F3] The edit
+  // box hears whether the app took the message, and stays open with the edit when it did not.
   const editResend = useCallback(
     (m: MessageDto, text: string, attachmentIds: number[]) =>
-      void send(
+      send(
         text,
         m.parentId,
         undefined,
@@ -633,8 +639,10 @@ export function ChatView() {
         // [0.0.7 P6] Why this chat's last turn stopped: kept with the chat, so it never shows
         // in another one, and Continue goes on here.
         <div className="mx-auto w-full max-w-3xl px-4 pb-2">
-          {stopped.code === "stepCap" ? (
+          {stopped.code === "stepCap" || stopped.code === NO_REPLY ? (
             // Not a failure: the turn stopped at the step limit, and the model can go on.
+            // [0.3.0 F3] Or the app kept the person's message without starting the reply (the
+            // error line below says why): Continue asks for that reply again.
             // [0.0.7] Continue appears as the turn ends, when the app may also bring its window
             // back after stepping aside for computer use: it ignores clicks for a moment.
             <ErrorBanner
@@ -685,8 +693,9 @@ export function ChatView() {
       <Composer
         busy={busyHere}
         disabledReason={disabledReason}
+        picturesReason={readsNoPictures ? COMPOSER_WORDS.cantReadPictures : null}
         chatId={detail?.chat.id ?? null}
-        onSend={(t, images, documents, mentions) => void send(t, undefined, images, documents, mentions)}
+        onSend={(t, images, documents, mentions) => send(t, undefined, images, documents, mentions)}
         onStop={() => void (detail ? stop(detail.chat.id) : undefined)}
       />
       <SystemPromptDialog

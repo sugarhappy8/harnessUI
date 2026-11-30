@@ -1,14 +1,23 @@
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  type Dispatch,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { ArrowUp, AtSign, FileText, Paperclip, Square, X } from "lucide-react";
 import type { DocumentInput, ImageInput, MentionHit, MentionInput } from "../lib/types";
 import { COMPOSE_IMAGES_EVENT, type ComposeImagesDetail } from "../lib/composeImages";
 import { resolveMentions, searchMentions } from "../lib/ipc";
 import { COMPOSER_WORDS } from "../lib/words";
+import { type Draft, editDraft, editDraftById, holdDraft, releaseDraft, useDraft } from "../store/drafts";
 import { ApprovalHint } from "./AllowAllButton";
 import { messagePlaceholder, useWorkingFolderName } from "./FolderChip";
 import { dropNoteText, useDroppedPrograms } from "./useDroppedPrograms";
 import {
-  type MentionChip,
   MentionPicker,
   chipFor,
   chipsInText,
@@ -28,6 +37,8 @@ const INDEXING_RETRY_MS = 400;
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 const MAX_IMAGES = 8;
+/** Files that are not pictures in one message at most (the app refuses more). */
+const MAX_DOCUMENTS = 8;
 const MAX_DOCUMENT_BYTES = 32 * 1024 * 1024;
 /** Text-like files and PDFs the composer accepts besides images. */
 const DOCUMENT_EXTENSIONS = [
@@ -73,17 +84,57 @@ export function readImage(file: File): Promise<ImageInput> {
   });
 }
 
-/** The pictures attached to the message, and whether the last ones added went past
- *  `MAX_IMAGES` (some were left out). */
-interface Attached {
-  images: ImageInput[];
-  cut: boolean;
-}
+// [0.3.0 F3] What is written in the box and attached to it, not sent yet, is the open chat's
+// `Draft` (src/store/drafts.ts): each chat has its own, and it is there again when the chat is
+// opened again.
 
 /** `old` with `more` after its pictures, up to `MAX_IMAGES`. */
-function withPictures(old: Attached, more: ImageInput[]): Attached {
+function withPictures(old: Draft, more: ImageInput[]): Draft {
   const all = [...old.images, ...more];
-  return { images: all.slice(0, MAX_IMAGES), cut: all.length > MAX_IMAGES };
+  return { ...old, images: all.slice(0, MAX_IMAGES), cut: all.length > MAX_IMAGES };
+}
+
+/** [0.3.0 F3] `old` with `more` after its files, up to `MAX_DOCUMENTS`. */
+function withDocuments(old: Draft, more: DocumentInput[]): Draft {
+  const all = [...old.documents, ...more];
+  return { ...old, documents: all.slice(0, MAX_DOCUMENTS), filesCut: all.length > MAX_DOCUMENTS };
+}
+
+/** The files that were read, and why each of the others was not. */
+function readOnes<T>(results: PromiseSettledResult<T>[]): { read: T[]; failed: string[] } {
+  const read: T[] = [];
+  const failed: string[] = [];
+  for (const r of results) {
+    if (r.status === "fulfilled") read.push(r.value);
+    else failed.push(messageOf(r.reason));
+  }
+  return { read, failed };
+}
+
+/** What a message took from the box when it was sent. */
+interface Sent {
+  text: string;
+  images: ImageInput[];
+  documents: DocumentInput[];
+}
+
+/**
+ * [0.3.0 F3] `draft` once the app has taken the message `sent`: what was sent leaves the box,
+ * and what was typed or attached after Enter, while the app was still checking the message,
+ * stays for the next one.
+ */
+function withoutSent(draft: Draft, sent: Sent): Draft {
+  const text = draft.text.startsWith(sent.text) ? draft.text.slice(sent.text.length) : draft.text;
+  return {
+    ...draft,
+    text,
+    images: draft.images.filter((i) => !sent.images.includes(i)),
+    cut: false,
+    documents: draft.documents.filter((d) => !sent.documents.includes(d)),
+    filesCut: false,
+    chips: chipsInText(draft.chips, text),
+    problem: null,
+  };
 }
 
 /** Whether `value` is a picture as the box takes one: one of its types, with its bytes. */
@@ -109,31 +160,62 @@ function messageOf(err: unknown): string {
 export function Composer(props: {
   busy: boolean;
   disabledReason: string | null;
-  /** The open chat; its approved folders are what `@` can mention. */
+  /** [0.3.0 F3] Why a message with a picture cannot be sent (the chat's model reads none);
+   *  null when it can. Shown under the attached pictures, and only Send is off: the text can
+   *  still be changed and the pictures removed. `disabledReason` comes first: one reason shows
+   *  at a time. */
+  picturesReason?: string | null;
+  /** The open chat; its approved folders are what `@` can mention. [0.3.0 F3] What is written
+   *  here is kept for it (none: for the new chat that the first Send makes). */
   chatId?: number | null;
-  onSend: (text: string, images: ImageInput[], documents: DocumentInput[], mentions: MentionInput[]) => void;
+  /** [0.3.0 F3] Sends the message and answers whether the app took it. The box keeps what
+   *  was written until the answer is `true`; on `false` it all stays (the chat shows why). */
+  onSend: (text: string, images: ImageInput[], documents: DocumentInput[], mentions: MentionInput[]) => Promise<boolean>;
   onStop: () => void;
 }) {
   const chatId = props.chatId ?? null;
   // [0.0.6 item 7] The placeholder names the working folder when there is one.
   const workingFolderName = useWorkingFolderName(chatId);
-  const [text, setText] = useState("");
-  const [attached, setAttached] = useState<Attached>({ images: [], cut: false });
-  const images = attached.images;
-  const [documents, setDocuments] = useState<DocumentInput[]>([]);
-  const [imageError, setImageError] = useState<string | null>(null);
+  // [0.3.0 F3] The open chat's own draft. A change made here and now is this chat's (`setDraft`);
+  // one that comes later (a file read, the app's answer to a send) names the draft it was made
+  // for (`editDraftById`), since another chat may be open by then, or the first screen's draft
+  // may have gone to the chat made for it.
+  const draft = useDraft(chatId);
+  const { text, images, documents, chips } = draft;
+  const picturesOff = images.length > 0 && props.disabledReason === null ? (props.picturesReason ?? null) : null;
+  const setDraft = useCallback((change: (draft: Draft) => Draft) => editDraft(chatId, change), [chatId]);
+  const setText = useCallback<Dispatch<SetStateAction<string>>>(
+    (value) => setDraft((d) => ({ ...d, text: typeof value === "function" ? value(d.text) : value })),
+    [setDraft],
+  );
   const ref = useRef<HTMLTextAreaElement>(null);
   // [0.0.6 item 5] A program file dropped on the window puts its path in the box (rea installed).
   const dropped = useDroppedPrograms(chatId, ref, setText);
   const fileInput = useRef<HTMLInputElement>(null);
-  // Mentions: the chips chosen so far, and the picker while an `@` is typed.
-  const [chips, setChips] = useState<MentionChip[]>([]);
+  // Mentions: the picker while an `@` is typed.
   const [picking, setPicking] = useState<{ start: number; query: string } | null>(null);
   const [hits, setHits] = useState<MentionHit[]>([]);
   const [indexing, setIndexing] = useState(false);
   const [active, setActive] = useState(0);
-  const [checking, setChecking] = useState(false);
+  // [0.3.0 F3] A message is on its way: its mentions are being checked, or the app has not
+  // said yet whether it takes it. Nothing more is sent meanwhile.
+  const [sending, setSending] = useState(false);
+  // [0.3.0 F3] The picker belongs to the chat it was opened in: another chat starts without it.
+  const [shownChat, setShownChat] = useState(chatId);
+  if (shownChat !== chatId) {
+    setShownChat(chatId);
+    setPicking(null);
+    setHits([]);
+    setIndexing(false);
+    setActive(0);
+  }
+  // The chat the box shows now, for what is decided after a wait (see `submit`).
+  const shownNow = useRef(chatId);
+  useLayoutEffect(() => {
+    shownNow.current = chatId;
+  }, [chatId]);
   const listId = useId();
+  const reasonId = useId();
   const pickerOpen = picking !== null;
 
   // Search as the query changes; ask again while the folders are still being indexed.
@@ -178,10 +260,9 @@ export function Composer(props: {
     if (!picking || !box) return;
     const caret = box.selectionStart;
     const next = insertMention(text, picking.start, caret, hit.label);
-    setText(next.text);
-    setChips((old) => {
-      const kept = chipsInText(old, next.text).filter((c) => c.label !== hit.label);
-      return [...kept, chipFor(hit)].slice(0, MAX_MENTIONS);
+    setDraft((d) => {
+      const kept = chipsInText(d.chips, next.text).filter((c) => c.label !== hit.label);
+      return { ...d, text: next.text, chips: [...kept, chipFor(hit)].slice(0, MAX_MENTIONS) };
     });
     setPicking(null);
     setHits([]);
@@ -193,26 +274,40 @@ export function Composer(props: {
   }
 
   function removeChip(label: string) {
-    setChips((old) => old.filter((c) => c.label !== label));
-    setText((old) => removeToken(old, label));
+    setDraft((d) => ({ ...d, chips: d.chips.filter((c) => c.label !== label), text: removeToken(d.text, label) }));
   }
 
-  async function addFiles(files: Iterable<File>) {
-    setImageError(null);
-    const all = [...files];
-    const imgs = all.filter((f) => f.type.startsWith("image/"));
-    const docs = all.filter((f) => !f.type.startsWith("image/"));
+  /** Reads `files` (given now, or once they are known) and attaches them to the draft of the
+   *  chat that is open now, whichever chat is open when they are read. */
+  async function addFiles(files: Iterable<File> | Promise<Iterable<File>>) {
+    // Held until the files are read: an empty box has no draft to keep them otherwise.
+    const id = holdDraft(chatId);
     try {
-      const read = await Promise.all(imgs.map(readImage));
-      if (read.length > 0) setAttached((old) => withPictures(old, read));
-      const readDocs = await Promise.all(docs.map(readDocument));
-      setDocuments((old) => [...old, ...readDocs].slice(0, MAX_IMAGES));
-    } catch (err) {
-      setImageError(err instanceof Error ? err.message : String(err));
+      editDraftById(id, (d) => (d.problem === null ? d : { ...d, problem: null }));
+      const all = [...(await files)];
+      const imgs = all.filter((f) => f.type.startsWith("image/"));
+      const docs = all.filter((f) => !f.type.startsWith("image/"));
+      // [0.3.0 F3] Each file by itself: one that cannot be read says why, and the others are
+      // attached all the same.
+      const [pictures, others] = await Promise.all([
+        Promise.allSettled(imgs.map(readImage)).then(readOnes),
+        Promise.allSettled(docs.map(readDocument)).then(readOnes),
+      ]);
+      const failed = [...pictures.failed, ...others.failed];
+      editDraftById(id, (d) => {
+        let next = d;
+        if (pictures.read.length > 0) next = withPictures(next, pictures.read);
+        if (others.read.length > 0) next = withDocuments(next, others.read);
+        return failed.length > 0 ? { ...next, problem: failed.join(" ") } : next;
+      });
+    } finally {
+      releaseDraft(id);
     }
   }
 
-  useEffect(() => {
+  // In a layout effect: a chat made a moment ago (Studio's *Send to chat* with no chat open)
+  // is the one the pictures go to, as soon as the box shows it.
+  useLayoutEffect(() => {
     function onFocus() {
       ref.current?.focus();
     }
@@ -234,8 +329,7 @@ export function Composer(props: {
       const detail: unknown = (event as CustomEvent<unknown>).detail;
       const pictures: ComposeImagesDetail = Array.isArray(detail) ? detail.filter(isPicture) : [];
       if (pictures.length === 0) return;
-      setImageError(null);
-      setAttached((old) => withPictures(old, pictures));
+      setDraft((d) => withPictures({ ...d, problem: null }, pictures));
       requestAnimationFrame(() => ref.current?.focus());
     }
     window.addEventListener("app:focus-input", onFocus);
@@ -246,38 +340,45 @@ export function Composer(props: {
       window.removeEventListener("app:compose", onCompose);
       window.removeEventListener(COMPOSE_IMAGES_EVENT, onComposeImages);
     };
-  }, []);
+  }, [setDraft, setText]);
 
   async function submit() {
     const t = text.trim();
-    if ((!t && images.length === 0 && documents.length === 0) || props.busy || props.disabledReason || checking) return;
+    if ((!t && images.length === 0 && documents.length === 0) || props.busy || props.disabledReason || sending) return;
+    if (picturesOff !== null) return;
     // Only chips whose `@name` is still in the text are sent.
-    const sent = chipsInText(chips, t);
-    const mentions = sent.map((c) => c.input);
-    if (mentions.length > 0 && chatId !== null) {
-      // Checked before the box is cleared, so a mention that cannot be read keeps the text.
-      setChecking(true);
-      try {
-        const checks = await resolveMentions(chatId, mentions);
-        const failed = checks.find((c) => c.error);
-        if (failed?.error) {
-          setImageError(failed.error);
+    const mentions = chipsInText(chips, t).map((c) => c.input);
+    const sent: Sent = { text, images, documents };
+    // The draft the message is taken from: the app's answer may come after another chat was
+    // opened, or after this chat (the first screen's) got its id.
+    const id = draft.id;
+    setSending(true);
+    setPicking(null);
+    try {
+      if (mentions.length > 0 && chatId !== null) {
+        // Checked first, so a mention that cannot be read says why here.
+        try {
+          const checks = await resolveMentions(chatId, mentions);
+          const failed = checks.find((c) => c.error);
+          if (failed?.error) {
+            editDraftById(id, (d) => ({ ...d, problem: failed.error ?? null }));
+            return;
+          }
+        } catch (err) {
+          editDraftById(id, (d) => ({ ...d, problem: messageOf(err) }));
           return;
         }
-      } catch (err) {
-        setImageError(messageOf(err));
-        return;
-      } finally {
-        setChecking(false);
+        // Another chat was opened while the mentions were checked: a send goes to the open
+        // chat, and this message is not that chat's. It stays in its own box, not sent.
+        if (shownNow.current !== chatId) return;
       }
+      // [0.3.0 F3] The box is emptied only once the app has taken the message: one it refuses
+      // (the chat shows why) stays as it was written, with everything attached.
+      if (!(await props.onSend(t, images, documents, mentions))) return;
+      editDraftById(id, (d) => withoutSent(d, sent));
+    } finally {
+      setSending(false);
     }
-    props.onSend(t, images, documents, mentions);
-    setText("");
-    setAttached({ images: [], cut: false });
-    setDocuments([]);
-    setChips([]);
-    setPicking(null);
-    setImageError(null);
   }
 
   return (
@@ -291,11 +392,11 @@ export function Composer(props: {
       onDrop={(e) => {
         if (e.dataTransfer.files.length > 0) {
           e.preventDefault();
-          void dropped.withoutPrograms([...e.dataTransfer.files]).then(addFiles);
+          void addFiles(dropped.withoutPrograms([...e.dataTransfer.files]));
         }
       }}
     >
-      {(images.length > 0 || documents.length > 0 || imageError || attached.cut) && (
+      {(images.length > 0 || documents.length > 0 || draft.problem || draft.cut || draft.filesCut) && (
         <div
           role="group"
           aria-label={COMPOSER_WORDS.attachments}
@@ -312,7 +413,7 @@ export function Composer(props: {
                 type="button"
                 aria-label={`Remove ${img.fileName}`}
                 // The "8 pictures at most" notice goes too: what is attached now was all kept.
-                onClick={() => setAttached((old) => ({ images: old.images.filter((_, j) => j !== i), cut: false }))}
+                onClick={() => setDraft((d) => ({ ...d, images: d.images.filter((_, j) => j !== i), cut: false }))}
                 className="absolute -top-1.5 -right-1.5 rounded-full bg-bg p-0.5 shadow"
               >
                 <X size={12} aria-hidden />
@@ -325,14 +426,25 @@ export function Composer(props: {
               <button
                 type="button"
                 aria-label={`Remove ${d.fileName}`}
-                onClick={() => setDocuments((old) => old.filter((_, j) => j !== i))}
+                // The "8 files at most" notice goes too, as for pictures.
+                onClick={() =>
+                  setDraft((d) => ({ ...d, documents: d.documents.filter((_, j) => j !== i), filesCut: false }))
+                }
               >
                 <X size={11} aria-hidden />
               </button>
             </span>
           ))}
-          {attached.cut && <span className="text-xs text-warning">{COMPOSER_WORDS.tooManyPictures(MAX_IMAGES)}</span>}
-          {imageError && <span className="text-xs text-danger">{imageError}</span>}
+          {draft.cut && <span className="text-xs text-warning">{COMPOSER_WORDS.tooManyPictures(MAX_IMAGES)}</span>}
+          {draft.filesCut && (
+            <span className="text-xs text-warning">{COMPOSER_WORDS.tooManyFiles(MAX_DOCUMENTS)}</span>
+          )}
+          {draft.problem && <span className="text-xs text-danger">{draft.problem}</span>}
+          {picturesOff !== null && (
+            <span id={reasonId} className="w-full text-xs text-warning">
+              {picturesOff}
+            </span>
+          )}
         </div>
       )}
       <div className="relative mx-auto max-w-3xl">
@@ -363,7 +475,7 @@ export function Composer(props: {
             multiple
             hidden
             onChange={(e) => {
-              if (e.target.files) void addFiles(e.target.files);
+              if (e.target.files) void addFiles([...e.target.files]);
               e.target.value = "";
             }}
           />
@@ -381,10 +493,10 @@ export function Composer(props: {
             aria-controls={pickerOpen && hits.length > 0 ? listId : undefined}
             aria-activedescendant={pickerOpen && hits.length > 0 ? optionId(listId, active) : undefined}
             onChange={(e) => {
-              setText(e.target.value);
-              track(e.target.value, e.target.selectionStart);
+              const value = e.target.value;
               // A chip whose `@name` was deleted from the text is dropped.
-              setChips((old) => chipsInText(old, e.target.value));
+              setDraft((d) => ({ ...d, text: value, chips: chipsInText(d.chips, value) }));
+              track(value, e.target.selectionStart);
             }}
             onSelect={(e) => track(e.currentTarget.value, e.currentTarget.selectionStart)}
             onBlur={() => setPicking(null)}
@@ -444,9 +556,15 @@ export function Composer(props: {
             <button
               type="button"
               onClick={() => void submit()}
-              disabled={(!text.trim() && images.length === 0 && documents.length === 0) || props.disabledReason !== null || checking}
+              disabled={
+                (!text.trim() && images.length === 0 && documents.length === 0) ||
+                props.disabledReason !== null ||
+                picturesOff !== null ||
+                sending
+              }
               className="btn-primary rounded-xl p-2.5"
               aria-label="Send"
+              aria-describedby={picturesOff !== null ? reasonId : undefined}
               title="Send (Enter)"
             >
               <ArrowUp size={15} strokeWidth={2.5} aria-hidden />

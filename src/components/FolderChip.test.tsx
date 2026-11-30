@@ -628,7 +628,7 @@ describe("the message box names the working folder", () => {
   it("puts it in the placeholder, and keeps the old one with no folder", async () => {
     useApp.setState({ activeChatId: CHAT, detail: detail() });
     useChatFolders.setState({ byChat: { [CHAT]: [global(1, HARNESS)] } });
-    render(<Composer busy={false} disabledReason={null} chatId={CHAT} onSend={() => undefined} onStop={() => undefined} />);
+    render(<Composer busy={false} disabledReason={null} chatId={CHAT} onSend={async () => true} onStop={() => undefined} />);
     const box = screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
     expect(box.placeholder).toBe("Ask anything. Files: harnessUI");
     await act(async () => {
@@ -637,7 +637,7 @@ describe("the message box names the working folder", () => {
     expect(box.placeholder).toBe("Ask anything, or type @ to mention a file");
     cleanup();
     // A reason the box is off still wins.
-    render(<Composer busy={false} disabledReason="Choose a model above to start chatting" chatId={CHAT} onSend={() => undefined} onStop={() => undefined} />);
+    render(<Composer busy={false} disabledReason="Choose a model above to start chatting" chatId={CHAT} onSend={async () => true} onStop={() => undefined} />);
     expect((screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement).placeholder).toBe(
       "Choose a model above to start chatting",
     );

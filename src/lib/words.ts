@@ -1810,12 +1810,27 @@ export const STUDIO_CHAT_LINK = {
   noModel: "There is no picture model yet: open Studio to get one.",
 } as const;
 
-/** The chat's message box (Task B11): its list of attached files, and the limit it keeps to
- *  (the backend's `MAX_IMAGES`). */
+/** The chat's message box (Task B11): its list of attached files, and the limits it keeps to
+ *  (the backend's `MAX_IMAGES`, for pictures and for other files). */
 export const COMPOSER_WORDS = {
   attachments: "Attachments",
   /** A drop, a paste or *Send to chat* that went past the limit. */
   tooManyPictures: (max: number) => `${max} pictures at most in one message. The rest were not added.`,
+  /** [0.3.0 F3] The same for files that are not pictures (PDFs, text files). */
+  tooManyFiles: (max: number) => `${max} files at most in one message. The rest were not added.`,
+  /** [0.3.0 F3] Under the attached pictures, and why Send is off: the chat's local model was
+   *  loaded without its picture file, and the app refuses a message with a picture then. */
+  cantReadPictures: "This model can't read pictures",
+} as const;
+
+/**
+ * [0.3.0 F3] The chat's notice, with Continue, when the app kept the person's message but
+ * could not start the reply to it (the error line under it says why): the message shows in
+ * the chat, and Continue asks for the reply to it again without sending anything more.
+ */
+export const NO_REPLY_WORDS = {
+  message: "Your message was saved, but the reply did not start.",
+  nextStep: "Choose Continue to ask for the reply again.",
 } as const;
 
 /** A result's name in Studio's gallery: "picture 2 of 4" among a run's results, "video" alone. */
