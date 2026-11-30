@@ -1,5 +1,5 @@
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, Brain, FileText, PanelRight, Settings2 } from "lucide-react";
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, Brain, ChevronRight, FileText, PanelRight, Settings2 } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { aboutWords, COMPOSER_WORDS, switchWaitingReason } from "../lib/words";
 import { NO_REPLY, useApp, toErrorInfo, turnChatId } from "../store/app";
@@ -20,10 +20,60 @@ import { FolderChip, visiblePath } from "./FolderChip";
 import { ApprovalCard } from "./ApprovalCard";
 import { Markdown } from "./Markdown";
 import { EmptyChat, Welcome } from "./Welcome";
+import { BrandMark } from "./Brand";
+import { CARD_BUTTON, PANEL_BUTTON } from "./studio/styles";
+import { FOCUS_RING } from "./ui/styles";
 import { formatCount } from "../lib/format";
 import { INPUT_DELAY_MS } from "../lib/useInputDelay";
 import { usePageVisible, usePoll } from "../lib/usePoll";
-import type { MessageDto, ModelBusy, ToolResultDto } from "../lib/types";
+import type { MessageDto, ModelBusy, ModelOption, ToolResultDto } from "../lib/types";
+
+// The chat's page since 0.3.0 Task C2: the section's grey page (`studio-page` on the root, as
+// Studio's and Voice's), with the faint glow of the accent behind the messages. The messages,
+// the notices above the message box and the box itself share one column (`max-w-4xl`, Studio's
+// width); the messages of different turns are `space-y-5` apart, and the steps of one reply
+// follow each other closely.
+
+/** [0.3.0 C2] The name of the model that wrote a reply: as the chat's list names it, else (a
+ *  model the list no longer holds) its file's name, or its id on an endpoint. Null when the reply
+ *  does not say which model wrote it. */
+export function replyModelName(modelRef: string | null, options: ModelOption[]): string | null {
+  if (!modelRef) return null;
+  const listed = options.find((o) => o.ref === modelRef);
+  if (listed) return listed.label;
+  if (modelRef.startsWith("local:")) return modelRef.slice(6).split(/[\\/]/).pop() || modelRef;
+  // "remote:<endpoint>:<the model's id there>".
+  return /^remote:\d+:(.+)$/.exec(modelRef)?.[1] ?? modelRef;
+}
+
+/** [0.3.0 C2] The small line above a reply: the app's mark and, when the stored reply says which
+ *  model wrote it, that model's name. A reply still being written, and one stored before replies
+ *  kept their model, has the mark alone: never the chat's model of now, which may not be the one
+ *  that wrote it (a chat can change models, also while a reply is written). Memoised: it is not
+ *  drawn again for each piece of a reply being written. */
+const ReplyAuthor = memo(function ReplyAuthor(props: { modelRef: string | null }) {
+  const options = useApp((s) => s.modelOptions);
+  const name = replyModelName(props.modelRef, options);
+  return (
+    <div data-reply-author className="enter flex min-w-0 items-center gap-2">
+      <BrandMark size={18} />
+      {name !== null && (
+        <bdi dir="ltr" className="truncate text-meta" title={visiblePath(name)}>
+          {visiblePath(name)}
+        </bdi>
+      )}
+    </div>
+  );
+});
+
+/** [0.3.0 C2] Whether the shown message `i` is a step of the reply the message above it began:
+ *  a reply that calls tools is stored as one message for each of its steps. */
+function continuesReply(shown: MessageDto[], i: number): boolean {
+  return shown[i]?.role === "assistant" && shown[i - 1]?.role === "assistant";
+}
+
+/** [0.3.0 C2] How such a step follows the one above it: closely, the turns' own gap taken back. */
+const CONTINUES = " -mt-4.5";
 
 /** The reply being written. Text arrives many times a second; when rendering it cannot
  *  keep up (a long answer with code), React shows the latest it has finished instead of
@@ -101,7 +151,7 @@ export function SummaryDivider(props: { text: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="space-y-2 pt-2" data-summary-divider>
-      <div className="flex items-center gap-2 text-xs text-fg-muted">
+      <div className="flex items-center gap-2 text-meta">
         <span className="h-px flex-1 bg-border" aria-hidden />
         <span>
           Above this line, the model sees a summary instead of the messages.{" "}
@@ -118,7 +168,7 @@ export function SummaryDivider(props: { text: string }) {
       </div>
       {open && (
         <div
-          className="rounded-lg border border-border bg-bg-subtle px-3 py-2 text-sm whitespace-pre-wrap break-words text-fg-muted"
+          className="rounded-xl border border-border bg-surface px-3 py-2 text-sm whitespace-pre-wrap break-words text-fg-muted"
           aria-label="Summary of earlier messages"
           data-summary-text
         >
@@ -141,7 +191,7 @@ export function ModelSettingsAction(props: { path: string }) {
       <button
         type="button"
         onClick={() => openModelSettings(props.path)}
-        className="flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-sm hover:bg-bg-muted"
+        className={PANEL_BUTTON}
       >
         <Settings2 size={14} aria-hidden />
         Model settings
@@ -217,6 +267,9 @@ export function ChatView() {
   const hidden = Math.max(0, messages.length - RECENT_MESSAGES - extra);
   const shown = messages.slice(hidden);
   const live = generation && detail && generation.chatId === detail.chat.id ? generation : null;
+  // [0.3.0 C2] The reply being written goes on from its steps already stored (the chat's last
+  // message is the model's): it follows them under the reply's one line.
+  const liveContinues = messages[messages.length - 1]?.role === "assistant";
   const chatApprovals = approvals.filter((a) => detail && a.chatId === detail.chat.id);
   // [0.0.7 P6] The running turn's messages come after its chat's last user message (ids grow
   // along a branch): a call stored before it without a result (the app closed while it ran)
@@ -368,7 +421,7 @@ export function ChatView() {
   const onSwitchBranch = useCallback((id: number) => void switchBranch(id), [switchBranch]);
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col">
+    <main className="studio-page flex min-w-0 flex-1 flex-col">
       {/* [0.0.6 header-layout] Two groups that share one row while they fit and wrap onto two
           when they do not: the model with what is known about it (its state or ready line, the
           meter, the reply's speed, Thinking, and this computer's usage under its name, item 6),
@@ -506,20 +559,23 @@ export function ChatView() {
       >
         {!detail && <Welcome />}
         {detail && messages.length === 0 && !live && <EmptyChat />}
-        <div className={"mx-auto max-w-3xl space-y-6 px-4 py-6" + (detail ? "" : " hidden")}>
+        <div className={"mx-auto max-w-4xl space-y-5 px-4 py-6" + (detail ? "" : " hidden")}>
           {hidden > 0 && (
             <div className="text-center">
               <button
                 type="button"
                 onClick={() => setEarlier({ chatId: chatKey, count: extra + RECENT_MESSAGES })}
-                className="rounded-md border border-border px-3 py-1 text-sm text-fg-muted hover:bg-bg-muted"
+                className={`${CARD_BUTTON} text-fg-muted`}
               >
                 Show {Math.min(hidden, RECENT_MESSAGES)} earlier messages ({hidden} hidden)
               </button>
             </div>
           )}
-          {shown.map((m) => (
-            <div key={m.id} className="message-row space-y-2">
+          {shown.map((m, i) => (
+            // [0.3.0 C2] Who wrote a reply is said once, above its first step (also when that one
+            // is only a tool call); the steps after it follow closely.
+            <div key={m.id} className={"message-row space-y-2" + (continuesReply(shown, i) ? CONTINUES : "")}>
+              {m.role === "assistant" && !continuesReply(shown, i) && <ReplyAuthor modelRef={m.modelRef} />}
               {(m.text ||
                 m.reasoning ||
                 m.role === "user" ||
@@ -558,7 +614,10 @@ export function ChatView() {
             </div>
           ))}
           {live && (
-            <div className="enter-fade space-y-2" aria-live="polite">
+            // As tall as a stored message's row (its 3 px above and below), so nothing moves
+            // when the reply is stored.
+            <div className={"enter-fade space-y-2 py-[3px]" + (liveContinues ? CONTINUES : "")} aria-live="polite">
+              {!liveContinues && <ReplyAuthor modelRef={null} />}
               {live.tools
                 .filter((t) => !messages.some((m) => m.toolCalls.some((c) => c.id === t.callId)))
                 .map((t) => (
@@ -572,9 +631,15 @@ export function ChatView() {
                   />
                 ))}
               {live.reasoning && (
-                <details className="rounded-lg border border-border bg-bg-subtle px-3 py-2 text-sm" open>
-                  <summary className="cursor-pointer text-fg-muted select-none">Thinking…</summary>
-                  <div className="mt-1 whitespace-pre-wrap text-fg-muted">{live.reasoning}</div>
+                // The same look as a stored reply's thinking (MessageItem.tsx), open while written.
+                <details className="group/thinking rounded-xl border border-border bg-surface text-sm" open>
+                  <summary
+                    className={`flex cursor-pointer list-none items-center gap-1.5 rounded-xl px-3 py-1.5 text-fg-muted select-none hover:text-fg [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}
+                  >
+                    <ChevronRight size={14} className="shrink-0 transition-transform group-open/thinking:rotate-90" aria-hidden />
+                    Thinking…
+                  </summary>
+                  <div className="border-t border-border px-3 py-2 wrap-anywhere whitespace-pre-wrap text-fg-muted">{live.reasoning}</div>
                 </details>
               )}
               {live.text ? (
@@ -590,7 +655,7 @@ export function ChatView() {
                 )
               )}
               {live.notes.map((n, i) => (
-                <p key={i} className="text-xs text-fg-muted">
+                <p key={i} className="text-meta">
                   {n}
                 </p>
               ))}
@@ -599,7 +664,7 @@ export function ChatView() {
           {busyHere && !live && (
             // [0.0.7 P6] A reply this window did not start (it went on while the window
             // reloaded) sends no text here: its messages are read when it ends.
-            <div className="flex items-center gap-3 text-xs text-fg-muted" data-turn-detached>
+            <div className="flex items-center gap-3 text-meta" data-turn-detached>
               <div className="typing-dots" aria-hidden>
                 <span />
                 <span />
@@ -611,7 +676,7 @@ export function ChatView() {
           {!live && detail && turnNotes?.chatId === detail.chat.id && (
             <div className="mb-6 space-y-1" aria-label="Notes from the last reply">
               {turnNotes.notes.map((n, i) => (
-                <p key={i} className="text-xs text-fg-muted">
+                <p key={i} className="text-meta">
                   {n}
                 </p>
               ))}
@@ -628,7 +693,7 @@ export function ChatView() {
             onClick={() => toBottom(true)}
             aria-label="Jump to the latest message"
             title="Jump to the latest message"
-            className="enter absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-surface p-2 text-fg-muted shadow-float hover:text-fg"
+            className={`enter absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-surface p-2 text-fg-muted shadow-float hover:text-fg ${FOCUS_RING}`}
           >
             <ArrowDown size={16} aria-hidden />
           </button>
@@ -638,7 +703,7 @@ export function ChatView() {
       {detail && stopped && (
         // [0.0.7 P6] Why this chat's last turn stopped: kept with the chat, so it never shows
         // in another one, and Continue goes on here.
-        <div className="mx-auto w-full max-w-3xl px-4 pb-2">
+        <div className="mx-auto w-full max-w-4xl px-4 pb-2">
           {stopped.code === "stepCap" || stopped.code === NO_REPLY ? (
             // Not a failure: the turn stopped at the step limit, and the model can go on.
             // [0.3.0 F3] Or the app kept the person's message without starting the reply (the
@@ -665,13 +730,13 @@ export function ChatView() {
         </div>
       )}
       {error && (
-        <div className="mx-auto w-full max-w-3xl px-4 pb-2">
+        <div className="mx-auto w-full max-w-4xl px-4 pb-2">
           <ErrorBanner error={error} onDismiss={() => showError(null)} />
         </div>
       )}
       {elsewhere !== null && (
         // [0.0.7 P6] Not a Stop here: it would stop the other chat's reply.
-        <div className="mx-auto w-full max-w-3xl px-4 pb-1">
+        <div className="mx-auto w-full max-w-4xl px-4 pb-1">
           <p data-turn-elsewhere className="text-sm text-fg-muted">
             {elsewhereTitle === null
               ? elsewhereWaits
