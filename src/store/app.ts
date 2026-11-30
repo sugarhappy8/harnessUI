@@ -2,6 +2,7 @@ import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { create } from "zustand";
 import * as ipc from "../lib/ipc";
 import { listenInEffect } from "../lib/listen";
+import { adoptNewChatDraft, dropDraft } from "./drafts";
 import { askBeforeChange, backendWhenIdle, isLoadedNow, runChange, useWaiting } from "./modelChange";
 import type {
   ApprovalRequest,
@@ -419,6 +420,8 @@ export const useApp = create<AppState>((set, get) => {
       const chat = await ipc.createChat(modelRef);
       await get().refreshChats();
       await get().openChat(chat.id);
+      // [0.3.0 F3] What was written in the message box before the chat had an id is its draft.
+      adoptNewChatDraft(chat.id);
       return chat.id;
     }
     await ipc.setChatModel(chatId, modelRef);
@@ -464,6 +467,9 @@ export const useApp = create<AppState>((set, get) => {
     },
 
     newChat: async () => {
+      // [0.3.0 F3] From the first screen (no chat open), the new chat is the one the message
+      // box was written for: it takes that draft. Made from another chat, it starts empty.
+      const fromFirstScreen = get().activeChatId === null;
       const options = get().modelOptions;
       // The open chat's model, else the one that is loaded, else the most recent.
       const rt = get().runtime;
@@ -479,6 +485,7 @@ export const useApp = create<AppState>((set, get) => {
       const chat = await ipc.createChat(lastUsed);
       await get().refreshChats();
       await get().openChat(chat.id);
+      if (fromFirstScreen) adoptNewChatDraft(chat.id);
     },
 
     renameChat: async (chatId, title) => {
@@ -491,6 +498,8 @@ export const useApp = create<AppState>((set, get) => {
       await ipc.deleteChat(chatId);
       newestPick.delete(chatId);
       beforeSwitch.delete(chatId);
+      // [0.3.0 F3] What was written in its message box goes with it.
+      dropDraft(chatId);
       set({ stoppedTurns: withoutChat(get().stoppedTurns, chatId) });
       if (get().activeChatId === chatId) set({ activeChatId: null, detail: null });
       await get().refreshChats();

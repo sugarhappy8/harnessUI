@@ -9,18 +9,30 @@ import type { ChatDetail, ErrorInfo, TurnStreamEvent } from "../lib/types";
 
 type OnEvent = (e: TurnStreamEvent) => void;
 
+/** The chats the app has, by id (none: reading one fails). */
+const chats = vi.hoisted(() => new Map<number, unknown>());
+
 const ipcMock = vi.hoisted(() => ({
   isTauri: () => false,
-  getChat: vi.fn(async (): Promise<unknown> => {
-    throw new Error("not read in these tests");
+  getChat: vi.fn(async (chatId: number): Promise<unknown> => {
+    if (!chats.has(chatId)) throw new Error("not read in these tests");
+    return chats.get(chatId);
   }),
   listChats: vi.fn(async () => [] as unknown[]),
+  /** The next chat the app makes has id 9. */
+  createChat: vi.fn(async (modelRef: string | null) => {
+    const made = { chat: { id: 9, title: "New chat", modelRef }, messages: [] };
+    chats.set(9, made);
+    return made.chat;
+  }),
+  deleteChat: vi.fn(async (chatId: number) => void chats.delete(chatId)),
   sendMessage: vi.fn<(opts: unknown, onEvent: OnEvent) => Promise<void>>(async () => undefined),
   stopGeneration: vi.fn<(chatId?: number | null) => Promise<void>>(async () => undefined),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
 
 const { useApp } = await import("./app");
+const { draftOf, editDraft, useDrafts } = await import("./drafts");
 
 const detail = (id: number): ChatDetail => ({
   chat: {
@@ -65,6 +77,8 @@ function answerOf(sent: Promise<unknown>): { now: unknown } {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  chats.clear();
+  useDrafts.setState({ byChat: {} });
   ipcMock.sendMessage.mockImplementation(async () => undefined);
   ipcMock.stopGeneration.mockImplementation(async () => undefined);
   useApp.setState({
@@ -158,5 +172,67 @@ describe("Stop", () => {
   it("says nothing when the reply stopped", async () => {
     await useApp.getState().stop(1);
     expect(useApp.getState().error).toBeNull();
+  });
+});
+
+// [0.3.0 F3] What is written in the message box belongs to its chat (src/store/drafts.ts). On
+// the first screen no chat is open: what is written there is for the chat that is made next,
+// and goes with it when it is made, so it is in the box of the chat that opens.
+describe("what was written before the chat had an id", () => {
+  const write = (text: string) => editDraft(null, (d) => ({ ...d, text }));
+
+  beforeEach(() => {
+    useApp.setState({ activeChatId: null, detail: null, runtime: null, modelOptions: [] });
+  });
+
+  it("stays with the new chat when the app refuses its first message", async () => {
+    write("My first question");
+    ipcMock.sendMessage.mockRejectedValue(NO_VISION);
+    await expect(useApp.getState().send("My first question")).resolves.toBe(false);
+    // The chat was made and is open; the message is still in its box.
+    expect(useApp.getState().activeChatId).toBe(9);
+    expect(draftOf(9).text).toBe("My first question");
+    expect(draftOf(null).text).toBe("");
+  });
+
+  it("goes to the chat that New chat makes from the first screen", async () => {
+    write("Half a thought");
+    await useApp.getState().newChat();
+    expect(useApp.getState().activeChatId).toBe(9);
+    expect(draftOf(9).text).toBe("Half a thought");
+    expect(draftOf(null).text).toBe("");
+  });
+
+  it("goes to the chat a picked model makes from the first screen", async () => {
+    write("Half a thought");
+    await useApp.getState().setChatModel("remote:1:m");
+    expect(useApp.getState().activeChatId).toBe(9);
+    expect(draftOf(9).text).toBe("Half a thought");
+    expect(draftOf(null).text).toBe("");
+  });
+
+  it("stays where it is when a new chat is made while another chat is open", async () => {
+    write("For later, from the first screen");
+    chats.set(1, detail(1));
+    useApp.setState({ activeChatId: 1, detail: detail(1) });
+    editDraft(1, (d) => ({ ...d, text: "In chat 1" }));
+    await useApp.getState().newChat();
+    expect(useApp.getState().activeChatId).toBe(9);
+    // The new chat starts empty; each of the others keeps its own.
+    expect(draftOf(9).text).toBe("");
+    expect(draftOf(1).text).toBe("In chat 1");
+    expect(draftOf(null).text).toBe("For later, from the first screen");
+  });
+});
+
+describe("a deleted chat", () => {
+  it("takes what was written in it with it, and no other chat's", async () => {
+    chats.set(1, detail(1));
+    editDraft(1, (d) => ({ ...d, text: "Never sent" }));
+    editDraft(2, (d) => ({ ...d, text: "Kept" }));
+    await useApp.getState().deleteChat(1);
+    expect(draftOf(1).text).toBe("");
+    expect(Object.keys(useDrafts.getState().byChat)).toEqual(["2"]);
+    expect(draftOf(2).text).toBe("Kept");
   });
 });
