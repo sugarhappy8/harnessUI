@@ -424,7 +424,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
           <div className={props.isLastAssistant ? ACTIONS_SHOWN : ACTIONS}>
             {m.text && (
               <button type="button" aria-label="Copy message" onClick={() => void copy()} className={ACTION}>
-                {copied ? <Check size={14} className="text-success" aria-hidden /> : <Copy size={14} aria-hidden />}
+                {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
               </button>
             )}
             {canRegenerate && (
