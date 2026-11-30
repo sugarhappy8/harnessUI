@@ -48,6 +48,8 @@ struct FakeHub {
     listings: HashMap<String, Result<RepoDetail, Fail>>,
     heads: HashMap<String, Result<ModelSummary, Fail>>,
     cached_heads: HashMap<String, ModelSummary>,
+    /// What a file's own first bytes say, by the file's path; a file not here cannot be read.
+    kinds: HashMap<String, Kind>,
     listing_calls: AtomicUsize,
     head_calls: AtomicUsize,
     /// Every listing asked for: the repository and the revision.
@@ -70,6 +72,11 @@ impl FakeHub {
     }
     fn failing_head(mut self, repo: &str, f: Fail) -> Self {
         self.heads.insert(repo.into(), Err(f));
+        self
+    }
+    fn with_kind(mut self, file: &str, bytes: &[u8]) -> Self {
+        let kind = Kind::of_first_bytes(bytes).expect("the bytes name a kind");
+        self.kinds.insert(file.into(), kind);
         self
     }
     fn requests(&self) -> usize {
@@ -104,6 +111,12 @@ impl Hub for FakeHub {
         match self.heads.get(repo) {
             Some(Ok(s)) => Ok(Arc::new(s.clone())),
             Some(Err(f)) => Err(error(*f)),
+            None => Err(error(Fail::Offline)),
+        }
+    }
+    async fn kind(&self, _repo: &str, _commit: &str, file: &str) -> Result<Option<Kind>, HfError> {
+        match self.kinds.get(file) {
+            Some(kind) => Ok(Some(kind.clone())),
             None => Err(error(Fail::Offline)),
         }
     }
@@ -1354,6 +1367,67 @@ async fn a_repository_is_judged_as_its_page_judges_it() {
         // The estimate is the page's, from the same header, whatever the verdict on the kind.
         assert!(f.fit.is_some());
     }
+}
+
+/// "An early layout hidden in a file that is not the smallest": the repository is judged by
+/// its smallest file, and a column is one file. Where that file's own first bytes say the chat
+/// cannot open it, the column says so (as its row on the repository's page does), instead of
+/// a memory verdict for a file the click then refuses.
+#[tokio::test]
+async fn a_column_says_what_its_own_file_is() {
+    const REPO: &str = "example-quants/Sample-7B-GGUF";
+    let k = known(Vec::new(), Vec::new());
+    let early = models::gguf::testing::Writer::new()
+        .str("general.architecture", "inkling2")
+        .u32("inkling2.block_count", 48)
+        .u32("inkling2.num_loops", 2)
+        .build();
+    let listing = listing_naming(Some("inkling2"), None);
+    let column = |hub: FakeHub| async move {
+        let k = known(Vec::new(), Vec::new());
+        let f = facts_for(&hub, &k, repo_item(REPO, "Sample-7B-Q8_0.gguf"), CTX).await;
+        let ff = f.file_facts.expect("the header's facts");
+        (ff.architecture, ff.engine_knows, ff.cant_open_why)
+    };
+    let _ = &k;
+    // The smallest file is a plain Inkling 2 that opens; the column's file is an early upload.
+    let hub = FakeHub::default()
+        .with_listing(&listing)
+        .with_head(REPO, summary(&bytes_of("inkling2")))
+        .with_kind("Sample-7B-Q8_0.gguf", &early);
+    assert_eq!(
+        column(hub).await,
+        (
+            Some("inkling2".to_owned()),
+            Some(false),
+            Some(models::arch::Why::Layout)
+        )
+    );
+    // Its own bytes say it opens, or they could not be read: as the page judged the repository.
+    let hub = FakeHub::default()
+        .with_listing(&listing)
+        .with_head(REPO, summary(&bytes_of("inkling2")))
+        .with_kind("Sample-7B-Q8_0.gguf", &bytes_of("inkling2"));
+    assert_eq!(
+        column(hub).await,
+        (Some("inkling2".to_owned()), Some(true), None)
+    );
+    let hub = FakeHub::default()
+        .with_listing(&listing)
+        .with_head(REPO, summary(&bytes_of("inkling2")));
+    assert_eq!(
+        column(hub).await,
+        (Some("inkling2".to_owned()), Some(true), None)
+    );
+    // A helper of another kind among files that open (a draft model beside the model).
+    let hub = FakeHub::default()
+        .with_listing(&listing_naming(Some("qwen3"), None))
+        .with_head(REPO, summary(&bytes_of("qwen3")))
+        .with_kind("Sample-7B-Q8_0.gguf", &bytes_of("futurearch"));
+    assert_eq!(
+        column(hub).await,
+        (Some("futurearch".to_owned()), Some(false), None)
+    );
 }
 
 /// D5: a header read from the first megabytes of a file can stop before the chat template

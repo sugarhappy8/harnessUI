@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, Check, CircleSlash, Download, ExternalLink, Lock } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type { ErrorInfo, RepoView, VariantView } from "../../lib/types";
 import { licenseWords } from "../../lib/abilities";
 import { formatBytes, formatParams } from "../../lib/format";
-import { CANT_OPEN, tokensWithWords } from "../../lib/words";
+import { CANT_OPEN, refusedFileWords, tokensWithWords } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { COMPARE_FULL, COMPARE_LIMIT, useAddToComparison, useCompare } from "../../store/compare";
 import { ErrorBanner } from "../ErrorBanner";
@@ -38,6 +38,49 @@ function CompareVariant(props: { view: RepoView; variant: VariantView }) {
       onRemove={compare.remove}
       name={shown(props.variant.label, 80)}
     />
+  );
+}
+
+/**
+ * Where Download is on a file's row, for a file whose own first bytes say what the click would
+ * find (`check`, 0.3.0 F7): Download when the chat can open it; the reason in words when it
+ * cannot (an early layout, a speech or picture model, a kind the runner has not learned);
+ * and "Not checked yet" beside a plain Download when they could not be read. That click reads
+ * the file first, as every click does, and then starts or says why not.
+ */
+function DownloadSlot(props: { variant: VariantView; starting: boolean; onDownload: () => void }) {
+  const labelId = useId();
+  const check = props.variant.check ?? null;
+  const refused = refusedFileWords(check);
+  if (refused) {
+    return (
+      <span title={refused.title} className="text-xs text-fg-muted">
+        {refused.short}
+      </span>
+    );
+  }
+  const read = check === "opens";
+  return (
+    <>
+      {!read && (
+        <span id={labelId} title={CANT_OPEN.notChecked.title} className="text-xs text-fg-muted">
+          {CANT_OPEN.notChecked.short}
+        </span>
+      )}
+      <button
+        type="button"
+        onClick={props.onDownload}
+        disabled={props.starting}
+        aria-describedby={read ? undefined : labelId}
+        className={
+          "flex items-center gap-1 rounded-md px-3 py-1 text-xs disabled:opacity-40 " +
+          // Filled only once the file was read and opens: no promise before the check.
+          (read ? "bg-accent text-accent-fg" : "border border-border hover:bg-bg-muted")
+        }
+      >
+        <Download size={12} aria-hidden /> Download
+      </button>
+    </>
   );
 }
 
@@ -188,7 +231,9 @@ export function RepoDetail(props: {
                       {v.files.length > 1 ? ` · ${v.files.length} parts` : ""}
                     </span>
                   </p>
-                  {v.fit && !cantOpen && <FitBadge fit={v.fit} />}
+                  {/* A verdict only for a file that was read and opens (or is on this computer):
+                      "Fits" beside "Not checked yet" or "Can't be read" would promise too much. */}
+                  {v.fit && !cantOpen && (v.installed || v.check === "opens") && <FitBadge fit={v.fit} />}
                   {!v.hasChecksum && (
                     <p className="text-xs text-fg-muted">No checksum is published for this file.</p>
                   )}
@@ -203,14 +248,7 @@ export function RepoDetail(props: {
                     {noUpdate ? noUpdate.short : CANT_OPEN.short}
                   </span>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => void download(v)}
-                    disabled={starting}
-                    className="flex items-center gap-1 rounded-md bg-accent px-3 py-1 text-xs text-accent-fg disabled:opacity-40"
-                  >
-                    <Download size={12} aria-hidden /> Download
-                  </button>
+                  <DownloadSlot variant={v} starting={starting} onDownload={() => void download(v)} />
                 )}
               </li>
             ))}

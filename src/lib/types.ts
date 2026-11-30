@@ -417,11 +417,20 @@ export interface VariantView {
   fit: FitResult | null;
   installed: boolean;
   hasChecksum: boolean;
+  /** [0.3.0 F7] What this file's own first bytes say, read when the page was made: what the
+   *  click on Download would find. Null or left out: they could not be read (the row says
+   *  "Not checked yet", and the click reads them first). */
+  check?: FileCheck | null;
 }
 
 /** Why a model cannot be opened and no update would change it: a picture or video model, a
  *  speech or sound model (neither is for chat), or a file in an early layout of its kind. */
 export type CantOpenWhy = "picture" | "speech" | "layout";
+
+/** [0.3.0 F7] What the chat's model runner makes of one file, from the file's own header
+ *  (src-tauri/src/hub/file_check.rs): it opens, its kind is one the runner has not learned
+ *  yet, or it cannot be opened and no update would change that. */
+export type FileCheck = "opens" | "unknownKind" | CantOpenWhy;
 
 export interface RepoView {
   id: string;

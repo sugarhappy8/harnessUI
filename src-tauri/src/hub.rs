@@ -260,6 +260,10 @@ pub struct VariantView {
     pub fit: Option<models::FitResult>,
     pub installed: bool,
     pub has_checksum: bool,
+    /// 0.3.0 (F7): what this file's own first bytes say, read when the page is made: what the
+    /// click on Download would find ([`file_checks`]). `None`: they could not be read in time,
+    /// or do not say; the row then says "Not checked yet" and the click reads them first.
+    pub check: Option<file_check::FileCheck>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -307,15 +311,53 @@ pub async fn hub_repo(
 
     // Read the header of the smallest variant to get the model's real parameters (once
     // per commit in a session: headers at a commit never change).
-    let summary = match classified.variants.iter().min_by_key(|v| v.total_size) {
-        Some(v) => live
-            .head(&detail.id, &detail.commit, &v.first_file().path)
-            .await
-            .ok()
-            .map(|s| (*s).clone()),
-        None => None,
+    let smallest = classified
+        .variants
+        .iter()
+        .min_by_key(|v| v.total_size)
+        .map(|v| v.first_file().path.clone());
+    let head = async {
+        match &smallest {
+            Some(file) => live
+                .head(&detail.id, &detail.commit, file)
+                .await
+                .ok()
+                .map(|s| (*s).clone()),
+            None => None,
+        }
     };
-    let card = client.model_card(&detail.id, &detail.commit).await.ok();
+    // 0.3.0 (F7): and, at the same time, the first bytes of every other file, so each row
+    // says what the click on it would find (`file_checks`).
+    let others: Vec<&str> = classified
+        .variants
+        .iter()
+        .map(|v| v.first_file().path.as_str())
+        .filter(|file| Some(*file) != smallest.as_deref())
+        .collect();
+    let dev = dev_engine();
+    let (summary, card, checked) = tokio::join!(
+        head,
+        client.model_card(&detail.id, &detail.commit),
+        file_checks(
+            &live,
+            &detail.id,
+            &detail.commit,
+            &others,
+            dev,
+            FILE_CHECK_WAIT
+        ),
+    );
+    let card = card.ok();
+    let mut checks: std::collections::HashMap<&str, Option<file_check::FileCheck>> =
+        others.iter().copied().zip(checked).collect();
+    if let Some(file) = &smallest {
+        // The smallest file's header was read at length: judged from it, no second read.
+        let check = summary
+            .as_ref()
+            .and_then(file_check::Kind::of_summary)
+            .and_then(|kind| kind.check(dev));
+        checks.insert(file.as_str(), check);
+    }
     let (target, _) = detect(&state).await;
     let dir = models_dir(&app).await;
     let projector = classified.projectors.first().cloned();
@@ -376,6 +418,7 @@ pub async fn hub_repo(
             fit,
             installed,
             has_checksum: v.files.iter().all(|f| f.sha256.is_some()),
+            check: checks.get(v.first_file().path.as_str()).copied().flatten(),
         });
     }
     let judged = page_kind(summary.as_ref(), &detail);
@@ -404,6 +447,64 @@ pub async fn hub_repo(
         card,
         fit_context,
     })
+}
+
+/// How long a repository's page waits for its files' first bytes before it shows without
+/// them. A file not read by then says "Not checked yet" on its row.
+const FILE_CHECK_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
+/// How many files of a page are read at a time.
+const FILE_CHECKS_AT_ONCE: usize = 6;
+/// The most files of one page that are read (two requests each): a repository with more
+/// says "Not checked yet" for the rest, so one page never spends Hugging Face's rate limit.
+const FILE_CHECKS_MOST: usize = 40;
+
+/// What the click on Download would find for each of `files` of a repository at `commit`, in
+/// their order: every file's own first bytes are read when the page is made (`Hub::kind`:
+/// 64 KiB of each, a few at a time, remembered by commit for the session), so a row says
+/// before the click what the click then does. `None` for a file that could not be read
+/// within `wait` (offline, a busy server, a gated repository), whose first bytes do not say
+/// what it is, or that comes after the first [`FILE_CHECKS_MOST`].
+async fn file_checks(
+    hub: &impl compare::Hub,
+    repo: &str,
+    commit: &str,
+    files: &[&str],
+    dev_engine: bool,
+    wait: std::time::Duration,
+) -> Vec<Option<file_check::FileCheck>> {
+    use futures_util::StreamExt as _;
+    // One wait for the page, not one for each file: a file whose turn comes after it is over
+    // still answers when it was read earlier in this session.
+    let deadline = tokio::time::Instant::now() + wait;
+    let asked = files.len().min(FILE_CHECKS_MOST);
+    // Each read starts when its turn comes (a future does nothing until it is polled).
+    let reads: Vec<_> = files[..asked]
+        .iter()
+        .map(|file| file_check_by(hub, repo, commit, file, dev_engine, deadline))
+        .collect();
+    let mut checks: Vec<Option<file_check::FileCheck>> = futures_util::stream::iter(reads)
+        .buffered(FILE_CHECKS_AT_ONCE)
+        .collect()
+        .await;
+    // The files past a page's share are not asked for.
+    checks.resize(files.len(), None);
+    checks
+}
+
+/// What one file's own first bytes say, when they are read by `deadline` ([`file_checks`]).
+async fn file_check_by(
+    hub: &impl compare::Hub,
+    repo: &str,
+    commit: &str,
+    file: &str,
+    dev_engine: bool,
+    deadline: tokio::time::Instant,
+) -> Option<file_check::FileCheck> {
+    match tokio::time::timeout_at(deadline, hub.kind(repo, commit, file)).await {
+        Ok(Ok(Some(kind))) => kind.check(dev_engine),
+        // Not read in time, not readable, or no kind in its first bytes: not known.
+        _ => None,
+    }
 }
 
 /// What a repository's page says about the kind of its model, and so does its Compare column
@@ -2338,6 +2439,288 @@ mod tests {
         assert_eq!(
             refusal(header_of("flux"), true).unwrap().code,
             "picture_model"
+        );
+    }
+
+    // ---- 0.3.0 F7: what each file's row of a repository's page says before the click ----
+
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// A Hub on this computer serving `files` by path (`models::sd::testing::hub_server`).
+    async fn hub_serving(files: Vec<(&str, Vec<u8>)>) -> models::sd::testing::HubServer {
+        models::sd::testing::hub_server(
+            files
+                .into_iter()
+                .map(|(path, bytes)| (path.to_owned(), models::sd::testing::Served::Bytes(bytes)))
+                .collect(),
+        )
+        .await
+    }
+
+    /// D3 and "an early layout hidden in a file that is not the smallest": the page judged a
+    /// repository by its smallest file and the listing, and every row promised Download
+    /// whatever its own file was; the click then refused. Each file is judged by its own
+    /// first bytes when the page is made, as the click judges it.
+    #[tokio::test]
+    async fn each_file_of_a_page_is_judged_by_its_own_first_bytes() {
+        use file_check::FileCheck;
+        let long = "x".repeat(2 * file_check::FIRST_BYTES as usize);
+        let server = hub_serving(vec![
+            ("chat.gguf", header_of("qwen3").build()),
+            (
+                "early.gguf",
+                header_of("inkling2").u32("inkling2.num_loops", 2).build(),
+            ),
+            ("speech.gguf", header_of("kokoro").build()),
+            ("next.gguf", header_of("futurearch").build()),
+            (
+                "nameless.gguf",
+                models::gguf::testing::Writer::new()
+                    .u32("general.file_type", 15)
+                    .build(),
+            ),
+            // Its kind lies past the first bytes (a long text comes first): not known.
+            (
+                "far.gguf",
+                models::gguf::testing::Writer::new()
+                    .str("general.description", &long)
+                    .str("general.architecture", "qwen3")
+                    .build(),
+            ),
+            // Megabytes of tokenizer after the model's own keys: the first bytes are enough.
+            (
+                "large.gguf",
+                header_of("qwen3")
+                    .str("tokenizer.ggml.model", "gpt2")
+                    .str("tokenizer.huge", &long.repeat(8))
+                    .build(),
+            ),
+        ])
+        .await;
+        let live = LiveHub::new(Some(server.client()));
+        let files = [
+            "chat.gguf",
+            "early.gguf",
+            "speech.gguf",
+            "next.gguf",
+            "nameless.gguf",
+            "far.gguf",
+            "large.gguf",
+            "gone.gguf",
+        ];
+        let wait = std::time::Duration::from_secs(20);
+        let expected = vec![
+            Some(FileCheck::Opens),
+            Some(FileCheck::Layout),
+            Some(FileCheck::Speech),
+            Some(FileCheck::UnknownKind),
+            // Not known: the row says "Not checked yet", and the click reads the file.
+            None,
+            None,
+            Some(FileCheck::Opens),
+            // Not in the repository any more: not read, so not known either.
+            None,
+        ];
+        let checks = file_checks(&live, "someone/model-GGUF", COMMIT, &files, false, wait).await;
+        assert_eq!(checks, expected);
+        // One read of the first bytes for each file that is there.
+        assert_eq!(server.header_requests(), 7);
+        // A development engine may know a kind the list lacks; an early layout stays one.
+        let dev = file_checks(&live, "someone/model-GGUF", COMMIT, &files, true, wait).await;
+        assert_eq!(dev[3], Some(FileCheck::Opens));
+        assert_eq!(dev[1], Some(FileCheck::Layout));
+        // Read once in a session: a commit's files never change.
+        assert_eq!(server.header_requests(), 7);
+    }
+
+    /// A header the page already read at length (the smallest file's, for the memory
+    /// estimate) answers for that file without a second read.
+    #[tokio::test]
+    async fn a_header_read_before_answers_without_a_second_read() {
+        use compare::Hub as _;
+        let server = hub_serving(vec![(
+            "early.gguf",
+            header_of("inkling2").u32("inkling2.num_loops", 2).build(),
+        )])
+        .await;
+        let live = LiveHub::new(Some(server.client()));
+        live.head("someone/model-GGUF", COMMIT, "early.gguf")
+            .await
+            .unwrap();
+        assert_eq!(server.header_requests(), 1);
+        let checks = file_checks(
+            &live,
+            "someone/model-GGUF",
+            COMMIT,
+            &["early.gguf"],
+            false,
+            std::time::Duration::from_secs(20),
+        )
+        .await;
+        assert_eq!(checks, vec![Some(file_check::FileCheck::Layout)]);
+        assert_eq!(server.header_requests(), 1);
+    }
+
+    /// A Hub whose files answer after a wait of their own, and that counts how many are
+    /// being read at once.
+    #[derive(Default)]
+    struct SlowHub {
+        /// How long each file takes, by path; a file not here fails at once.
+        delays: std::collections::HashMap<String, std::time::Duration>,
+        reading: std::sync::atomic::AtomicUsize,
+        most_at_once: std::sync::atomic::AtomicUsize,
+        /// How many files were asked for.
+        asked: std::sync::atomic::AtomicUsize,
+    }
+
+    impl compare::Hub for SlowHub {
+        async fn listing(
+            &self,
+            _repo: &str,
+            _revision: Option<&str>,
+        ) -> Result<Arc<models::hf::RepoDetail>, HfError> {
+            Err(HfError::Network("not asked".into()))
+        }
+        async fn head(
+            &self,
+            _repo: &str,
+            _commit: &str,
+            _file: &str,
+        ) -> Result<Arc<ModelSummary>, HfError> {
+            Err(HfError::Network("not asked".into()))
+        }
+        async fn kind(
+            &self,
+            _repo: &str,
+            _commit: &str,
+            file: &str,
+        ) -> Result<Option<file_check::Kind>, HfError> {
+            use std::sync::atomic::Ordering::SeqCst;
+            self.asked.fetch_add(1, SeqCst);
+            let Some(delay) = self.delays.get(file) else {
+                return Err(HfError::RateLimited(30));
+            };
+            let now = self.reading.fetch_add(1, SeqCst) + 1;
+            self.most_at_once.fetch_max(now, SeqCst);
+            tokio::time::sleep(*delay).await;
+            self.reading.fetch_sub(1, SeqCst);
+            Ok(file_check::Kind::of_first_bytes(
+                &header_of("qwen3").build(),
+            ))
+        }
+        fn cached_head(
+            &self,
+            _repo: &str,
+            _commit: &str,
+            _file: &str,
+        ) -> Option<Arc<ModelSummary>> {
+            None
+        }
+        fn cached_listing(
+            &self,
+            _repo: &str,
+            _revision: Option<&str>,
+        ) -> Option<Arc<models::hf::RepoDetail>> {
+            None
+        }
+        fn page_url(&self, _repo: &str) -> String {
+            String::new()
+        }
+    }
+
+    /// The page never waits for its files longer than it says: a file that is slow, or that a
+    /// busy server refuses, is "not checked yet", and the files read in time keep their word.
+    #[tokio::test(start_paused = true)]
+    async fn a_page_shows_with_the_files_read_in_time() {
+        use file_check::FileCheck;
+        use std::time::Duration;
+        let hub = SlowHub {
+            delays: [
+                ("quick.gguf", Duration::from_millis(200)),
+                ("slow.gguf", Duration::from_secs(60)),
+                ("late.gguf", Duration::from_millis(3900)),
+            ]
+            .into_iter()
+            .map(|(file, delay)| (file.to_owned(), delay))
+            .collect(),
+            ..SlowHub::default()
+        };
+        let started = tokio::time::Instant::now();
+        let checks = file_checks(
+            &hub,
+            "someone/model-GGUF",
+            COMMIT,
+            &["quick.gguf", "slow.gguf", "busy.gguf", "late.gguf"],
+            false,
+            Duration::from_secs(4),
+        )
+        .await;
+        assert_eq!(
+            checks,
+            vec![Some(FileCheck::Opens), None, None, Some(FileCheck::Opens)]
+        );
+        assert_eq!(started.elapsed(), Duration::from_secs(4));
+    }
+
+    /// A repository with many files is read a few files at a time, and all of them within
+    /// the one wait.
+    #[tokio::test(start_paused = true)]
+    async fn the_files_of_a_page_are_read_a_few_at_a_time() {
+        use std::time::Duration;
+        let names: Vec<String> = (0..20).map(|n| format!("file-{n}.gguf")).collect();
+        let hub = SlowHub {
+            delays: names
+                .iter()
+                .map(|name| (name.clone(), Duration::from_millis(100)))
+                .collect(),
+            ..SlowHub::default()
+        };
+        let files: Vec<&str> = names.iter().map(String::as_str).collect();
+        let checks = file_checks(
+            &hub,
+            "someone/model-GGUF",
+            COMMIT,
+            &files,
+            false,
+            Duration::from_secs(4),
+        )
+        .await;
+        assert!(checks.iter().all(Option::is_some), "{checks:?}");
+        let most = hub.most_at_once.load(std::sync::atomic::Ordering::SeqCst);
+        assert!((2..=FILE_CHECKS_AT_ONCE).contains(&most), "{most}");
+    }
+
+    /// One page never asks for more than its share of files: past it a file is not read, and
+    /// its row says "Not checked yet".
+    #[tokio::test(start_paused = true)]
+    async fn a_page_reads_no_more_than_its_share_of_files() {
+        use std::time::Duration;
+        let names: Vec<String> = (0..FILE_CHECKS_MOST + 5)
+            .map(|n| format!("file-{n}.gguf"))
+            .collect();
+        let hub = SlowHub {
+            delays: names
+                .iter()
+                .map(|name| (name.clone(), Duration::from_millis(10)))
+                .collect(),
+            ..SlowHub::default()
+        };
+        let files: Vec<&str> = names.iter().map(String::as_str).collect();
+        let checks = file_checks(
+            &hub,
+            "someone/model-GGUF",
+            COMMIT,
+            &files,
+            false,
+            Duration::from_secs(4),
+        )
+        .await;
+        assert_eq!(checks.len(), files.len());
+        assert!(checks[..FILE_CHECKS_MOST].iter().all(Option::is_some));
+        assert!(checks[FILE_CHECKS_MOST..].iter().all(Option::is_none));
+        assert_eq!(
+            hub.asked.load(std::sync::atomic::Ordering::SeqCst),
+            FILE_CHECKS_MOST
         );
     }
 

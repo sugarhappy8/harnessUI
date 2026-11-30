@@ -29,6 +29,7 @@ import type {
   DeviceOption,
   DownloadGroup,
   DownloadStatus,
+  FileCheck,
   FitDevice,
   FitResult,
   GpuUse,
@@ -391,6 +392,13 @@ export const CANT_OPEN = {
     short: "can't be used",
     title: "This version can't use this model. Its settings say why.",
   },
+  /** A file's row on a repository's page whose own first bytes could not be read (offline, a
+   *  busy server, a file that names no kind where they are): no Download is promised, and
+   *  the click reads the file before it starts anything. */
+  notChecked: {
+    short: "Not checked yet",
+    title: "The app could not read this file yet. Download reads it first, and starts only if this version can open it.",
+  },
   /** The chat header, after a load that no second try can pass: the way out, in place of Try
    *  again or Load. It opens the model list. */
   chooseAnother: "Choose another model",
@@ -415,6 +423,16 @@ export const CANT_OPEN = {
  */
 export function cantOpenReason(why: CantOpenWhy | null | undefined): string {
   return why ? CANT_OPEN[why].title : CANT_OPEN.title;
+}
+
+/**
+ * What a file's row says where Download would be, when the file's own header says the chat
+ * cannot open it: the short words, and the sentence behind them (the title of the box its page
+ * would show). Null for a file that opens, and for one that was not read.
+ */
+export function refusedFileWords(check: FileCheck | null | undefined): { short: string; title: string } | null {
+  if (!check || check === "opens") return null;
+  return check === "unknownKind" ? { short: CANT_OPEN.short, title: CANT_OPEN.title } : CANT_OPEN[check];
 }
 
 /**

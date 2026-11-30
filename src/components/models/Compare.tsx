@@ -7,6 +7,7 @@ import type {
   CompareProblem,
   ErrorInfo,
   RepoView,
+  VariantView,
 } from "../../lib/types";
 import { formatBytes } from "../../lib/format";
 import {
@@ -21,7 +22,7 @@ import {
   sizeAnswer,
   tagWords,
 } from "../../lib/abilities";
-import { backendWords, CANT_OPEN, FIT_WORDS, tokensWithWords } from "../../lib/words";
+import { backendWords, CANT_OPEN, FIT_WORDS, refusedFileWords, tokensWithWords } from "../../lib/words";
 import {
   COMPARE_FULL,
   COMPARE_LIMIT,
@@ -991,6 +992,13 @@ function ColumnHead(props: {
   );
 }
 
+/** [0.3.0 F7] Whether a file's memory verdict may be said: its own first bytes were read and
+ *  the chat can open it, or it is on this computer (judged from the file itself). The same rule
+ *  as its row on the repository's page: nothing positive before the check. */
+function verdictHolds(v: VariantView): boolean {
+  return v.installed || v.check === "opens";
+}
+
 /** "Change": the repository's files with their fit at the comparison size. */
 function FileChange(props: {
   repo: string;
@@ -1018,7 +1026,9 @@ function FileChange(props: {
 
   return (
     <div className="text-xs">
-      {props.auto && picked && !cantOpen && (
+      {/* A file picked because the estimate said it fits, before its own bytes were read: said
+          of no file until it is. */}
+      {props.auto && picked && !cantOpen && (picked.fit?.verdict !== "green" || verdictHolds(picked)) && (
         <p className="text-fg-muted">
           {picked.fit?.verdict === "green"
             ? "Picked for you: the largest file that fits."
@@ -1048,6 +1058,8 @@ function FileChange(props: {
             const path = v.files[0]?.path;
             if (!path) return null;
             const current = path === props.file;
+            // What the file's own header says, where it says the chat cannot open it.
+            const refused = cantOpen ? null : refusedFileWords(v.check);
             return (
               <button
                 key={path}
@@ -1062,7 +1074,7 @@ function FileChange(props: {
                 {current && <Check size={11} className="mr-1 inline" aria-hidden />}
                 {/* A label without a quantisation is the uploader's file name. */}
                 <Outside text={fileWords(v.label) ?? v.label} cap={80} /> · {formatBytes(v.totalSize)}
-                {v.fit && !cantOpen ? ` · ${FIT_WORDS[v.fit.verdict]}` : ""}
+                {refused ? ` · ${refused.short}` : v.fit && !cantOpen && verdictHolds(v) ? ` · ${FIT_WORDS[v.fit.verdict]}` : ""}
               </button>
             );
           })}

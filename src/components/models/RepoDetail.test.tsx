@@ -56,6 +56,8 @@ const VIEW: RepoView = {
     fit,
     installed: false,
     hasChecksum: true,
+    // Each file's own first bytes were read, and the chat can open it.
+    check: "opens" as const,
   })),
   incomplete: [],
   card: null,
@@ -271,6 +273,110 @@ async function open(view: RepoView) {
     await new Promise((r) => setTimeout(r, 5));
   });
 }
+
+// D3 and "an early layout hidden in a file that is not the smallest": the page judged the
+// repository by one file and the listing, and each row promised Download whatever its own file
+// was. A row now says what its own file's first bytes say (`check`), read when the page opens.
+describe("what a file's row promises before the click", () => {
+  const variant = (label: string, check: RepoView["variants"][number]["check"]) => ({
+    label,
+    files: [{ path: `alpha-${label}.gguf`, size: 1e9, sha256: "0".repeat(64) }],
+    totalSize: 1e9,
+    bits: null,
+    fit,
+    installed: false,
+    hasChecksum: true,
+    check,
+  });
+  /** The page could read no kind for the repository: its smallest file names none, and so does the listing. */
+  const NOTHING_READ: RepoView = {
+    ...VIEW,
+    architecture: null,
+    architectureSupported: null,
+    projector: null,
+    variants: [variant("Q8_0", "opens"), variant("Q4_K_M", null)],
+  };
+  const rowOf = (label: string) => screen.getByText(label).closest("li") as HTMLElement;
+
+  it("says Not checked yet for a file it could not read, and makes no promise for it", async () => {
+    await open(NOTHING_READ);
+    const row = rowOf("Q4_K_M");
+    const label = within(row).getByText("Not checked yet");
+    // No verdict and no filled button: nothing positive before the file is read.
+    expect(row.textContent).not.toContain("Fits");
+    const button = within(row).getByRole("button", { name: "Download" });
+    expect(button.className).not.toContain("bg-accent");
+    expect(button.getAttribute("aria-describedby")).toBe(label.id);
+    expect(label.getAttribute("title")).toBe(
+      "The app could not read this file yet. Download reads it first, and starts only if this version can open it.",
+    );
+    // No box: nothing says the model cannot open.
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("keeps Download and the verdict for a file it read and can open", async () => {
+    await open(NOTHING_READ);
+    const row = rowOf("Q8_0");
+    expect(within(row).queryByText("Not checked yet")).toBeNull();
+    expect(row.textContent).toContain("Fits");
+    expect(within(row).getByRole("button", { name: "Download" }).className).toContain("bg-accent");
+  });
+
+  it("reads the file first when Download is clicked, and says why when the app then refuses it", async () => {
+    ipcMock.startDownload.mockRejectedValueOnce({
+      code: "cant_open",
+      message: "This file does not say what kind of model it is, so this version can't open it.",
+      nextStep: "Pick another file. Nothing was downloaded.",
+      details: "",
+    });
+    await open(NOTHING_READ);
+    await act(async () => fireEvent.click(within(rowOf("Q4_K_M")).getByRole("button", { name: "Download" })));
+    expect(ipcMock.startDownload).toHaveBeenCalledWith("someone/alpha-GGUF", "a".repeat(40), "Q4_K_M", false);
+    const alert = screen.getByRole("alert");
+    within(alert).getByText("This file does not say what kind of model it is, so this version can't open it.");
+    within(alert).getByText("Pick another file. Nothing was downloaded.");
+  });
+
+  it("says a file is in an early layout on its own row, while the files that open keep Download", async () => {
+    await open({ ...VIEW, projector: null, variants: [variant("Q8_0", "opens"), variant("Q4_K_M", "layout")] });
+    const early = rowOf("Q4_K_M");
+    const words = within(early).getByText("Can't be read");
+    expect(words.getAttribute("title")).toBe("This file is in an early layout");
+    expect(within(early).queryByRole("button", { name: "Download" })).toBeNull();
+    expect(early.textContent).not.toContain("Fits");
+    // It can still be compared.
+    expect(within(early).getByRole("button", { name: /Add to comparison/ })).toBeTruthy();
+    expect(within(rowOf("Q8_0")).getByRole("button", { name: "Download" })).toBeTruthy();
+    // The repository as a whole opens: no box above the list.
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("says the same for a file that is not for chat, or of a kind the runner has not learned", async () => {
+    await open({
+      ...VIEW,
+      projector: null,
+      variants: [variant("Q8_0", "opens"), variant("speech", "speech"), variant("picture", "picture"), variant("next", "unknownKind")],
+    });
+    for (const [label, short, title] of [
+      ["speech", "Not for chat", "This is a speech or sound model"],
+      ["picture", "Not for chat", "This is a picture or video model"],
+      ["next", "Can't open yet", "This version can't open this model yet"],
+    ] as const) {
+      const row = rowOf(label);
+      expect(within(row).getByText(short).getAttribute("title")).toBe(title);
+      expect(within(row).queryByRole("button", { name: "Download" })).toBeNull();
+      expect(row.textContent).not.toContain("Fits");
+    }
+  });
+
+  it("an installed file says Installed, whatever was read", async () => {
+    await open({ ...NOTHING_READ, variants: [{ ...variant("Q4_K_M", null), installed: true }] });
+    const row = rowOf("Q4_K_M");
+    expect(row.textContent).toContain("Installed");
+    expect(within(row).queryByText("Not checked yet")).toBeNull();
+    expect(row.textContent).toContain("Fits");
+  });
+});
 
 describe("the page of a model this version can't open yet", () => {
   it("says it once, in plain words, and whose fault it is not", async () => {

@@ -62,7 +62,7 @@ impl FileCheck {
 
 /// What a file's own header says about what it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Kind {
+pub struct Kind {
     /// Its `general.architecture`, trimmed. Never empty and never "unknown".
     pub name: String,
     /// It is in an early layout the runner cannot read (`models::summary::early_layout`).

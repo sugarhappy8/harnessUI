@@ -161,6 +161,8 @@ function variant(label: string, size: number, verdict: Verdict): VariantView {
     fit: fit(verdict),
     installed: false,
     hasChecksum: true,
+    // Its own first bytes were read, and the chat can open it.
+    check: "opens",
   };
 }
 
@@ -458,6 +460,46 @@ describe("Compare: a repository's file", () => {
     });
     expect(useCompare.getState().entries).toEqual([{ repo: "someone/alpha-GGUF", file: "alpha-Q8_0.gguf" }]);
     expect(ipcMock.compareFacts).toHaveBeenLastCalledWith([{ repo: "someone/alpha-GGUF", file: "alpha-Q8_0.gguf" }], null);
+    expect(screen.queryByText(/Picked for you/)).toBeNull();
+  });
+
+  // 0.3.0 F7: the Change menu lists the page's files, and says of each what its page row says.
+  it("gives no verdict in Change for a file that was not read, and the reason for one that cannot open", async () => {
+    ipcMock.hubRepo.mockImplementation(async (repo, ctx) =>
+      repoView(repo, ctx ?? 8192, [
+        variant("Q2_K", 2e9, "green"),
+        { ...variant("Q4_K_M", 4e9, "green"), check: null },
+        { ...variant("Q5_K_M", 5e9, "green"), check: "layout" },
+        { ...variant("Q6_K", 6e9, "green"), check: "unknownKind" },
+        { ...variant("Q8_0", 8e9, "green"), check: null, installed: true },
+      ]),
+    );
+    useCompare.setState({ entries: [{ repo: "someone/alpha-GGUF", file: "alpha-Q4_K_M.gguf" }] });
+    await show();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const files = screen.getByRole("group", { name: "Files in this repository" });
+    expect(within(files).getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "Q2_K: very small file, noticeably lower quality · 2.0 GB · Fits",
+      "Q4_K_M: smaller file, good quality · 4.0 GB",
+      "Q5_K_M: medium file, very good quality · 5.0 GB · Can't be read",
+      "Q6_K: large file, very close to the original quality · 6.0 GB · Can't open yet",
+      // On this computer: judged from the file itself.
+      "Q8_0: large file, almost the original quality · 8.0 GB · Fits",
+    ]);
+  });
+
+  it("does not say a file fits that was picked before it could be read", async () => {
+    ipcMock.hubRepo.mockImplementation(async (repo, ctx) =>
+      repoView(repo, ctx ?? 8192, [{ ...variant("Q4_K_M", 4e9, "green"), check: null }]),
+    );
+    useCompare.setState({ entries: [{ repo: "someone/alpha-GGUF", file: null }] });
+    await show();
+    expect(useCompare.getState().entries).toEqual([{ repo: "someone/alpha-GGUF", file: "alpha-Q4_K_M.gguf" }]);
     expect(screen.queryByText(/Picked for you/)).toBeNull();
   });
 

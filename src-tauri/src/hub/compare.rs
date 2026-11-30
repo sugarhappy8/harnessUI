@@ -44,6 +44,7 @@ use models::placement::{Fits, MemoryKind};
 use models::summary::ModelSummary;
 
 use super::StoredSummary;
+use super::file_check::{FIRST_BYTES, Kind};
 use crate::dto::{
     BaseModelFacts, CatalogFacts, CatalogListEntry, CompareFacts, CompareItem, CompareProblem,
     FileFacts, HubFacts, LicenseFacts, YourResult, YourResultKind,
@@ -407,6 +408,15 @@ pub trait Hub {
         commit: &str,
         file: &str,
     ) -> Result<Arc<ModelSummary>, HfError>;
+    /// What the first bytes of one file at `commit` say about its kind and its layout
+    /// (`file_check::Kind`): what a row of the repository's page and a Compare column say of
+    /// that file before a click. `Ok(None)`: they name no kind. A header read earlier in this
+    /// session answers without the network.
+    async fn kind(&self, repo: &str, commit: &str, file: &str) -> Result<Option<Kind>, HfError> {
+        self.head(repo, commit, file)
+            .await
+            .map(|s| Kind::of_summary(&s))
+    }
     /// A header read earlier in this session, without asking the network.
     fn cached_head(&self, repo: &str, commit: &str, file: &str) -> Option<Arc<ModelSummary>>;
     /// A listing read earlier in this session, without asking the network.
@@ -419,6 +429,9 @@ pub trait Hub {
 const LISTING_TTL: Duration = Duration::from_secs(600);
 /// Listings and headers remembered at most; the oldest goes first.
 const CACHE_MAX: usize = 64;
+/// Files whose kind is remembered at most (a few bytes each, and a page asks for every file
+/// of its repository); the oldest goes first.
+const KINDS_MAX: usize = 1024;
 
 /// What was fetched in this session, so changing "Compare at" or opening a repository
 /// page again does not ask Hugging Face again. In memory only.
@@ -429,12 +442,20 @@ struct Cache {
     heads: HashMap<String, (Instant, Arc<ModelSummary>)>,
     /// Headers of installed files, by path, size and modification time.
     local: HashMap<String, (Instant, Arc<ModelSummary>)>,
+    /// What the first bytes of a file at a commit say about its kind (`None`: they name
+    /// none), which never changes either.
+    kinds: HashMap<String, (Instant, Option<Kind>)>,
 }
 
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Default::default);
 
 fn remember<T>(map: &mut HashMap<String, (Instant, T)>, key: String, value: T) {
-    if map.len() >= CACHE_MAX
+    remember_up_to(map, key, value, CACHE_MAX);
+}
+
+/// Keeps `value` under `key`, and at most `max` entries: the oldest goes first.
+fn remember_up_to<T>(map: &mut HashMap<String, (Instant, T)>, key: String, value: T, max: usize) {
+    if map.len() >= max
         && !map.contains_key(&key)
         && let Some(oldest) = map
             .iter()
@@ -527,6 +548,34 @@ impl Hub for LiveHub {
             remember(&mut c.heads, key, summary.clone());
         }
         Ok(summary)
+    }
+
+    /// The first [`FIRST_BYTES`] of the file only (a page asks for every file of its
+    /// repository): a header read at length before answers instead, and so does an answer
+    /// given earlier in this session.
+    async fn kind(&self, repo: &str, commit: &str, file: &str) -> Result<Option<Kind>, HfError> {
+        if let Some(s) = self.cached_head(repo, commit, file) {
+            return Ok(Kind::of_summary(&s));
+        }
+        let key = self.key(repo, &[commit, file]);
+        if let Some(key) = &key
+            && let Ok(c) = CACHE.lock()
+            && let Some((_, kind)) = c.kinds.get(key)
+        {
+            return Ok(kind.clone());
+        }
+        let bytes = self
+            .client()?
+            .fetch_head(repo, commit, file, FIRST_BYTES)
+            .await?;
+        let kind = Kind::of_first_bytes(&bytes);
+        if is_commit(commit)
+            && let Some(key) = key
+            && let Ok(mut c) = CACHE.lock()
+        {
+            remember_up_to(&mut c.kinds, key, kind.clone(), KINDS_MAX);
+        }
+        Ok(kind)
     }
 
     fn cached_head(&self, repo: &str, commit: &str, file: &str) -> Option<Arc<ModelSummary>> {
@@ -1211,6 +1260,19 @@ async fn repo_item<P: Plans>(
             ff.architecture = judged.name.as_deref().and_then(architecture_text);
             ff.engine_knows = judged.supported;
             ff.cant_open_why = judged.why;
+            // The column is one file of the repository. Where that file's own first bytes
+            // say the chat cannot open it (an early layout among files that open, a helper
+            // of another kind), the column says so, as its row on the page does and as the
+            // click on it would.
+            if judged.supported != Some(false)
+                && let Ok(Some(kind)) = hub.kind(repo, &d.commit, &file).await
+                && let Some(check) = kind.check(super::dev_engine())
+                && !check.opens()
+            {
+                ff.architecture = architecture_text(&kind.name);
+                ff.engine_knows = Some(false);
+                ff.cant_open_why = check.why();
+            }
             if head_file != file {
                 // Another file's quantisation is not this one's.
                 ff.quantization = f.quant.clone();

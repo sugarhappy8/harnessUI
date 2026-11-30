@@ -81,6 +81,8 @@ export function cantOpenView(): RepoView {
       fit: fitOf(verdictFor(f.size), f.size * 1.08),
       installed: false,
       hasChecksum: true,
+      // 0.3.0 F7: what each file's own first bytes say.
+      check: "unknownKind" as const,
     })),
     incomplete: [],
     card: "# Inkling 2 Mini 26B\n\nA made-up model card for the preview.",
@@ -117,6 +119,8 @@ export function opensView(): RepoView {
       fit: fitOf("green", size * 1.1),
       installed: false,
       hasChecksum: true,
+      // 0.3.0 F7: each file's own first bytes were read, and the chat can open it.
+      check: "opens" as const,
     })),
     incomplete: [],
     card: null,
