@@ -617,16 +617,27 @@ export function busyQuestion(busy: ModelBusy): string | null {
 /** A change of what is loaded that waits for the model to be free. */
 export type WaitingChange = "reload" | "switch" | "unload";
 
+/** What a change that waits is waiting for, by who uses the model. */
+function waitsFor(busy: ModelBusy | null): string {
+  return busy && busy.chatTurns === 0 && busy.otherApps > 0
+    ? "the other app's request"
+    : busy && busy.chatTurns === 0 && busy.otherApps === 0 && busy.modelChecks > 0
+      ? "the model check"
+      : "the reply";
+}
+
 /** The waiting line ("Restarts when the reply ends · Cancel", D3), by change and user. */
 export function waitingWords(change: WaitingChange, busy: ModelBusy | null): string {
   const verb = change === "unload" ? "Unloads" : change === "switch" ? "Changes the model" : "Restarts";
-  const what =
-    busy && busy.chatTurns === 0 && busy.otherApps > 0
-      ? "the other app's request"
-      : busy && busy.chatTurns === 0 && busy.otherApps === 0 && busy.modelChecks > 0
-        ? "the model check"
-        : "the reply";
-  return `${verb} when ${what} ends`;
+  return `${verb} when ${waitsFor(busy)} ends`;
+}
+
+/**
+ * [0.3.0 F2] Why the message box is off in the chat whose model a waiting switch loads. The
+ * header's waiting line above it says the same ("Changes the model when the reply ends").
+ */
+export function switchWaitingReason(busy: ModelBusy | null): string {
+  return `The model changes when ${waitsFor(busy)} ends.`;
 }
 
 // ---- 0.0.6 item 6: Fine control, the picture ("Where the model goes") and the usage line.

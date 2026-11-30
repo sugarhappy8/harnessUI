@@ -28,6 +28,7 @@ import {
   TOO_LARGE_LINE,
   tokensWithWords,
   upgradeNoteWords,
+  switchWaitingReason,
   waitingWords,
   wordsPerSecond,
   amountGb,
@@ -354,6 +355,19 @@ describe("plain words", () => {
     expect(waitingWords("reload", busy({ otherApps: 1 }))).toBe("Restarts when the other app's request ends");
     expect(waitingWords("unload", busy({ modelChecks: 1 }))).toBe("Unloads when the model check ends");
     expect(waitingWords("switch", busy({ chatTurns: 1 }))).toBe("Changes the model when the reply ends");
+  });
+
+  it("[0.3.0 F2] the message box of the chat a waiting switch loads says what the header's line says", () => {
+    const busy = (b: Partial<ModelBusy>): ModelBusy => ({ chatTurns: 0, modelChecks: 0, otherApps: 0, ...b });
+    expect(switchWaitingReason(busy({ chatTurns: 1 }))).toBe("The model changes when the reply ends.");
+    expect(switchWaitingReason(null)).toBe("The model changes when the reply ends.");
+    expect(switchWaitingReason(busy({ otherApps: 1 }))).toBe("The model changes when the other app's request ends.");
+    expect(switchWaitingReason(busy({ modelChecks: 1 }))).toBe("The model changes when the model check ends.");
+    // The same thing waited for as the header's line, whoever uses the model.
+    for (const b of [null, busy({}), busy({ chatTurns: 1, otherApps: 1 }), busy({ otherApps: 2 }), busy({ modelChecks: 1 })]) {
+      const what = waitingWords("switch", b).replace("Changes the model when ", "");
+      expect(switchWaitingReason(b)).toBe(`The model changes when ${what}.`);
+    }
   });
 });
 

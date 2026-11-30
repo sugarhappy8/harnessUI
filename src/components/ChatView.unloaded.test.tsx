@@ -1,11 +1,16 @@
 // WP2: the message box's text after "Unload to free memory" (the rest of ChatView is
 // WP3b's and tested in ChatView.test.tsx). [0.3.0 F2] And a chat whose local model is not
 // the one loaded: what the message box and the header say then.
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
-import type { ChatDetail, MessageDto, RuntimeStatus } from "../lib/types";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import type { ChatDetail, MessageDto, ModelBusy, RuntimeStatus } from "../lib/types";
 
-vi.mock("../lib/ipc", () => ({ isTauri: () => false }));
+// Who uses the loaded model, asked only while a switch to the chat's model waits for it.
+const ipcMock = vi.hoisted(() => ({
+  isTauri: () => false,
+  modelBusy: vi.fn<() => Promise<ModelBusy>>(async () => ({ chatTurns: 1, modelChecks: 0, otherApps: 0 })),
+}));
+vi.mock("../lib/ipc", () => ipcMock);
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 vi.mock("./RuntimeIndicator", () => ({ RuntimeIndicator: () => null }));
@@ -29,6 +34,7 @@ vi.mock("./Composer", () => ({
 Element.prototype.scrollTo = () => undefined;
 
 const { useApp } = await import("../store/app");
+const { useWaiting } = await import("../store/modelChange");
 const { ChatView } = await import("./ChatView");
 
 function chat(modelRef: string | null, messages: MessageDto[] = []): ChatDetail {
@@ -243,5 +249,87 @@ describe("the header of a chat whose model is not the one loaded", () => {
     cleanup();
     show(holding("ready", A), `local:${B}`);
     expect(screen.queryByRole("button", { name: /^Thinking/ })).toBeNull();
+  });
+});
+
+// [0.3.0 F2, fix round 1] A pick gives the chat its model and then asks for the load. Until
+// the app started it the box said "<name> is not loaded. Choose Load at the top." over a load
+// that was already on its way.
+describe("the message box while a switch to the chat's model runs", () => {
+  beforeEach(() => {
+    ipcMock.modelBusy.mockClear();
+    ipcMock.modelBusy.mockResolvedValue({ chatTurns: 1, modelChecks: 0, otherApps: 0 });
+  });
+  afterEach(() => {
+    cleanup();
+    useWaiting.setState({ change: null, kind: null, path: null });
+  });
+
+  /** Shows the chat on model B and lets the answer about who uses the model arrive. */
+  async function shown(runtime: RuntimeStatus) {
+    useApp.setState({ activeChatId: 1, detail: chat(`local:${B}`), runtime, generation: null, error: null, approvals: [] });
+    await act(async () => {
+      render(<ChatView />);
+    });
+    return screen.getByTestId("composer").textContent;
+  }
+
+  it("says the model is still loading from the moment it is picked", async () => {
+    useWaiting.setState({ change: null, kind: "switch", path: B });
+    // The other model is still ready, is being unloaded, has just been unloaded.
+    for (const runtime of [
+      holding("ready", A),
+      { ...holding("ready", A), state: "stopping" as const },
+      stopped(null),
+      holding("failed", A),
+    ]) {
+      expect(await shown(runtime), runtime.state).toBe("The model is still loading…");
+      cleanup();
+    }
+    // Nothing waits, so nobody is asked who uses the model.
+    expect(ipcMock.modelBusy).not.toHaveBeenCalled();
+  });
+
+  it("still names the chat's model as not loaded when the switch loads another chat's model", async () => {
+    useWaiting.setState({ change: null, kind: "switch", path: "/models/c.gguf" });
+    expect(await shown(holding("ready", A))).toBe("b.gguf is not loaded. Choose Load at the top.");
+  });
+
+  it("says the model changes when the reply ends while the switch waits for it", async () => {
+    // "Restart when it ends": the user asked the switch to wait.
+    useWaiting.setState({ change: "switch", kind: "switch", path: B });
+    expect(await shown(holding("ready", A))).toBe("The model changes when the reply ends.");
+    cleanup();
+    // The backend waits on its own: something began to use the model after the check.
+    useWaiting.setState({ change: null, kind: "switch", path: B });
+    expect(await shown({ ...holding("ready", A), reloadWaiting: true })).toBe("The model changes when the reply ends.");
+  });
+
+  it("names what the switch waits for as the header's line does", async () => {
+    useWaiting.setState({ change: "switch", kind: "switch", path: B });
+    ipcMock.modelBusy.mockResolvedValue({ chatTurns: 0, modelChecks: 0, otherApps: 1 });
+    expect(await shown(holding("ready", A))).toBe("The model changes when the other app's request ends.");
+    cleanup();
+    ipcMock.modelBusy.mockResolvedValue({ chatTurns: 0, modelChecks: 1, otherApps: 0 });
+    expect(await shown(holding("ready", A))).toBe("The model changes when the model check ends.");
+  });
+
+  it("says the model is still loading once the wait is over and the loaded model is being unloaded", async () => {
+    useWaiting.setState({ change: "switch", kind: "switch", path: B });
+    expect(await shown({ ...holding("ready", A), state: "stopping" })).toBe("The model is still loading…");
+  });
+
+  it("keeps the not-loaded words when the change that waits is not a switch to this chat's model", async () => {
+    // A reload of the loaded model waits.
+    useWaiting.setState({ change: "reload", kind: "reload", path: null });
+    expect(await shown({ ...holding("ready", A), reloadWaiting: true })).toBe(
+      "b.gguf is not loaded. Choose Load at the top.",
+    );
+    cleanup();
+    // A switch to another chat's model waits.
+    useWaiting.setState({ change: "switch", kind: "switch", path: "/models/c.gguf" });
+    expect(await shown({ ...holding("ready", A), reloadWaiting: true })).toBe(
+      "b.gguf is not loaded. Choose Load at the top.",
+    );
   });
 });

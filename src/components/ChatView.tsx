@@ -1,9 +1,9 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Brain, FileText, PanelRight, Settings2 } from "lucide-react";
 import * as ipc from "../lib/ipc";
-import { aboutWords } from "../lib/words";
+import { aboutWords, switchWaitingReason } from "../lib/words";
 import { useApp, toErrorInfo, turnChatId } from "../store/app";
-import { isLoadedNow } from "../store/modelChange";
+import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
 import { MessageItem } from "./MessageItem";
 import { Composer } from "./Composer";
 import { ModelPicker } from "./ModelPicker";
@@ -22,7 +22,8 @@ import { Markdown } from "./Markdown";
 import { EmptyChat, Welcome } from "./Welcome";
 import { formatCount } from "../lib/format";
 import { INPUT_DELAY_MS } from "../lib/useInputDelay";
-import type { MessageDto, ToolResultDto } from "../lib/types";
+import { usePageVisible, usePoll } from "../lib/usePoll";
+import type { MessageDto, ModelBusy, ToolResultDto } from "../lib/types";
 
 /** The reply being written. Text arrives many times a second; when rendering it cannot
  *  keep up (a long answer with code), React shows the latest it has finished instead of
@@ -152,6 +153,11 @@ export function ModelSettingsAction(props: { path: string }) {
 /** Messages rendered at first in a long chat. */
 const RECENT_MESSAGES = 80;
 
+/** [0.3.0 F2] Who uses the loaded model, for "The model changes when the reply ends": asked
+ *  every 1.5 seconds while a switch to the chat's model waits, as the header's waiting line asks. */
+const readBusy = () => ipc.modelBusy();
+const busyDelay = () => 1500;
+
 export function ChatView() {
   const {
     detail,
@@ -177,6 +183,10 @@ export function ChatView() {
     continueTurn,
     dismissStoppedTurn,
   } = useApp();
+  // A change of what is loaded that waits, and the model a switch loads while its call runs.
+  const waiting = useWaiting((s) => s.change);
+  const switchPath = useWaiting((s) => s.path);
+  const visible = usePageVisible();
   const [promptOpen, setPromptOpen] = useState(false);
   // Long chats render their latest messages; earlier ones on request.
   const [earlier, setEarlier] = useState<{ chatId: number | null; count: number }>({ chatId: null, count: 0 });
@@ -272,13 +282,20 @@ export function ChatView() {
   // [0.3.0 F2] One local model is loaded at a time, and each chat remembers its own. What the
   // runtime reports (ready, how much it remembers, tools, thinking) is this chat's only while
   // the loaded model is this chat's: the app refuses a message sent to any other.
+  const mine = localPath !== null && holdsModel(runtime, localPath);
   const loadedHere = localPath !== null && isLoadedNow(runtime, localPath);
+  // A switch to this chat's model is on its way (a pick gives the chat its model, then asks
+  // for the load) and the app has not started the load yet: the header already says the
+  // model loads, or that the switch waits for the reply to end (RuntimeIndicator).
+  const switching = localPath !== null && switchingTo(runtime, localPath, switchPath);
+  const switchWaits = switching && changeWaits(runtime, waiting);
+  const busyCounts = usePoll<ModelBusy>(switchWaits && visible, readBusy, busyDelay);
   // Another model is loaded, is loading or failed to load: here the header says
-  // "Not loaded · Load" (RuntimeIndicator), which loads this chat's own.
+  // "Not loaded · Load", which loads this chat's own.
   const otherModel =
     localPath !== null &&
     !!runtime &&
-    runtime.modelPath !== localPath &&
+    !mine &&
     (runtime.state === "ready" || runtime.state === "starting" || runtime.state === "failed");
   let disabledReason: string | null = null;
   // With no chat open, sending starts one with the loaded model.
@@ -290,6 +307,8 @@ export function ChatView() {
           ? "The model is still loading…"
           : "Choose a model to start chatting";
   else if (!modelRef) disabledReason = "Choose a model above to start chatting";
+  else if (switchWaits) disabledReason = switchWaitingReason(busyCounts);
+  else if (switching) disabledReason = "The model is still loading…";
   else if (otherModel) {
     // The model by its file name, as the list above names it.
     const name = visiblePath(localPath.split(/[\\/]/).pop() ?? localPath);
