@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { RuntimeStatus } from "../lib/types";
 import type { Run } from "./studio/types";
 import { RUN } from "./studio/fixtures/models";
@@ -262,7 +262,8 @@ describe("the Studio button", () => {
 });
 
 // [0.3.0 F6] Rename and Delete were `display: none` until the pointer was over their row, and a
-// button that is not drawn takes no focus: no key and no touch reached them.
+// button that is not drawn takes no focus: no key and no touch reached them. And a rename or a
+// delete that failed said nothing.
 describe("a chat's Rename and Delete", () => {
   afterEach(cleanup);
 
@@ -270,6 +271,12 @@ describe("a chat's Rename and Delete", () => {
     { id: 1, title: "Install the toolchain", updatedAt: 0, snippet: null },
     { id: 2, title: "Holiday plans", updatedAt: 0, snippet: null },
   ];
+  const failure = {
+    code: "storage",
+    message: "The chat could not be changed.",
+    nextStep: "Try again.",
+    details: "disk I/O error",
+  };
 
   function show(patch: Partial<ReturnType<typeof useApp.getState>> = {}) {
     useStudio.setState({ view: "chat", live: {} });
@@ -323,5 +330,46 @@ describe("a chat's Rename and Delete", () => {
       remove,
       screen.getByRole("button", { name: "Holiday plans" }),
     ]);
+  });
+
+  it("a rename that fails shows the error and leaves the old title", async () => {
+    const renameChat = vi.fn(async () => {
+      throw failure;
+    });
+    const original = useApp.getState();
+    try {
+      show({ renameChat });
+      fireEvent.click(screen.getByRole("button", { name: "Rename Install the toolchain" }));
+      const title = screen.getByRole("textbox", { name: "Chat title" });
+      fireEvent.change(title, { target: { value: "Set up the compiler" } });
+      await act(async () => {
+        fireEvent.submit(title.closest("form") as HTMLFormElement);
+      });
+      expect(renameChat).toHaveBeenCalledWith(1, "Set up the compiler");
+      expect(useApp.getState().error).toEqual(failure);
+      expect(screen.getByRole("button", { name: "Install the toolchain" })).toBeTruthy();
+      expect(screen.queryByText("Set up the compiler")).toBeNull();
+    } finally {
+      useApp.setState({ renameChat: original.renameChat, error: null });
+    }
+  });
+
+  it("a delete that fails shows the error and keeps the chat in the list", async () => {
+    const deleteChat = vi.fn(async () => {
+      throw failure;
+    });
+    const original = useApp.getState();
+    try {
+      show({ deleteChat });
+      fireEvent.click(screen.getByRole("button", { name: "Delete Install the toolchain" }));
+      await act(async () => {
+        fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+      });
+      expect(deleteChat).toHaveBeenCalledWith(1);
+      expect(useApp.getState().error).toEqual(failure);
+      expect(screen.getByRole("button", { name: "Install the toolchain" })).toBeTruthy();
+    } finally {
+      useApp.setState({ deleteChat: original.deleteChat, error: null });
+    }
   });
 });

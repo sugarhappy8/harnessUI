@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Boxes, Hand, Plus, Search, Settings, Sparkles, Trash2, Pencil } from "lucide-react";
 import { AlertDialog } from "radix-ui";
-import { turnChatId, useApp } from "../store/app";
+import { toErrorInfo, turnChatId, useApp } from "../store/app";
 import { runningCount, useStudio } from "../store/studio";
 import { APP_NAME } from "../lib/app";
 import { dayGroup } from "../lib/format";
@@ -92,6 +92,7 @@ export function Sidebar(props: {
     newChat,
     renameChat,
     deleteChat,
+    showError,
   } = useApp();
   // [0.0.7 P6] Which chat's reply runs, and which chats wait for an approval: their cards are
   // drawn in their own chat only, so the list marks them.
@@ -107,6 +108,9 @@ export function Sidebar(props: {
   const [draft, setDraft] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  // A rename or a delete that failed is said in the app's error notice, never dropped. The
+  // list is as it was: the chat keeps its title, or stays.
+  const fail = (e: unknown) => showError(toErrorInfo(e));
 
   useEffect(() => {
     function onFocusSearch() {
@@ -235,7 +239,7 @@ export function Sidebar(props: {
                       onSubmit={(e) => {
                         e.preventDefault();
                         const title = draft.trim();
-                        if (title) void renameChat(c.id, title);
+                        if (title) renameChat(c.id, title).catch(fail);
                         setEditing(null);
                       }}
                     >
@@ -356,9 +360,9 @@ export function Sidebar(props: {
               </AlertDialog.Cancel>
               <AlertDialog.Action
                 className="rounded-md bg-danger px-3 py-1.5 text-sm text-white"
-                onClick={() =>
-                  confirmDelete !== null && void deleteChat(confirmDelete)
-                }
+                onClick={() => {
+                  if (confirmDelete !== null) deleteChat(confirmDelete).catch(fail);
+                }}
               >
                 Delete
               </AlertDialog.Action>
