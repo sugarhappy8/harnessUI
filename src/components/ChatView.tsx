@@ -20,6 +20,7 @@ import { FolderChip, visiblePath } from "./FolderChip";
 import { ApprovalCard } from "./ApprovalCard";
 import { Markdown } from "./Markdown";
 import { EmptyChat, Welcome } from "./Welcome";
+import { FOCUS_RING } from "./ui/styles";
 import { formatCount } from "../lib/format";
 import { INPUT_DELAY_MS } from "../lib/useInputDelay";
 import { usePageVisible, usePoll } from "../lib/usePoll";
@@ -36,6 +37,26 @@ function LiveReply(props: { text: string }) {
     </div>
   );
 }
+
+/** [0.3.0 C4] A button of the chat's header, as Studio's top bar draws its own (*Get models*,
+ *  studio/TopBar.tsx): a bordered box on the surface, 32 pixels high like the model chip beside
+ *  it, with the one focus ring. Pressed (`aria-pressed`), a toggle takes the accent on its
+ *  border, ground and words, which hover's grey ground does not look like.
+ *  No button is wider than the plain one it replaces, so the header's parts fit on their rows at
+ *  every width as they did (the e2e scenario header-layout measures them): the padding is
+ *  0.375rem, not Studio's 0.625rem (with the border, the 0.5rem the plain button had), and a
+ *  button that shows its icon alone is 1.75rem wide. */
+const HEADER_BUTTON_BOX =
+  "flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-surface text-sm font-medium whitespace-nowrap text-fg-muted shadow-soft " +
+  "hover:border-border-strong hover:bg-bg-muted hover:text-fg " +
+  "aria-pressed:border-accent/40 aria-pressed:bg-accent/10 aria-pressed:text-accent aria-pressed:shadow-none " +
+  FOCUS_RING;
+/** One with words beside its icon. */
+const HEADER_BUTTON = `${HEADER_BUTTON_BOX} px-1.5`;
+/** One with its icon alone. */
+const HEADER_ICON_BUTTON = `${HEADER_BUTTON_BOX} w-7 justify-center`;
+/** One that says its name from @5xl and shows its icon alone below. */
+const HEADER_NAMED_BUTTON = `${HEADER_BUTTON_BOX} justify-center @max-5xl:w-7 @5xl:px-1.5`;
 
 /** [0.0.5 memory] The meter's title: how much of what the model can remember the last
  *  request used, in tokens and in words. */
@@ -436,7 +457,7 @@ export function ChatView() {
                         .catch((e) => showError(toErrorInfo(e)))
                     }
                     // Lower on the usage line's row (under @2xl) than on the name's row.
-                    className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm whitespace-nowrap hover:bg-bg-muted @max-2xl:py-0 ${detail.chat.thinking ? "text-accent" : "text-fg-muted"}`}
+                    className={`${HEADER_BUTTON} @max-2xl:h-6`}
                   >
                     <Brain size={15} aria-hidden />
                     {/* "On" or "Off" at every width; "Thinking on" from @5xl while the chat has no
@@ -454,7 +475,9 @@ export function ChatView() {
           </div>
         </div>
         {detail && (
-          <div data-header-controls className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1 @md:gap-1.5">
+          // [0.3.0 C4] Level with the model's name (`self-start`): both are 32 pixels high, and
+          // the usage line under the name no longer pushes the buttons half a row down.
+          <div data-header-controls className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1 self-start @md:gap-1.5">
             {/* [0.0.7 P6a review] A panel of its own for each chat: nothing it held for the
                 previous chat (its tools, its folders, a lookup on its way) can be saved here. */}
             <ToolsPanel
@@ -469,7 +492,7 @@ export function ChatView() {
             <button
               type="button"
               onClick={() => setPromptOpen(true)}
-              className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm whitespace-nowrap text-fg-muted hover:bg-bg-muted hover:text-fg"
+              className={HEADER_NAMED_BUTTON}
               title="System prompt"
               aria-label="System prompt"
             >
@@ -482,7 +505,7 @@ export function ChatView() {
               aria-pressed={workbench.open}
               aria-label="Panel"
               title="Artifacts, task, sources and context beside the chat"
-              className={`flex shrink-0 items-center rounded-lg p-1.5 hover:bg-bg-muted ${workbench.open ? "text-accent" : "text-fg-muted hover:text-fg"}`}
+              className={HEADER_ICON_BUTTON}
             >
               <PanelRight size={16} aria-hidden />
             </button>

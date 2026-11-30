@@ -241,6 +241,40 @@ describe("the header (header-layout)", () => {
     expect(prompt.className).toBe("hidden @5xl:inline");
   });
 
+  // [0.3.0 C4] The header's own buttons are Studio's top-bar buttons: a bordered box on the
+  // surface, 32 pixels high, with the one focus ring; pressed, a toggle takes the accent. The
+  // look only: every name, tooltip and pressed state is as it was.
+  it("draws Thinking, System prompt and Panel as Studio's top-bar buttons, pressed in the accent", () => {
+    useApp.setState({ runtime: READY, workbench: { open: true, tab: "artifacts" } });
+    const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
+    show(detail("local:/models/a.gguf", null, [message(1, "user", "hi"), answered]));
+    const thinking = screen.getByRole("button", { name: "Thinking on" });
+    const prompt = screen.getByRole("button", { name: "System prompt" });
+    const panel = screen.getByRole("button", { name: "Panel" });
+    const box = ["h-8", "rounded-lg", "border", "border-border", "bg-surface", "text-sm", "font-medium", "shadow-soft"];
+    const hover = ["hover:border-border-strong", "hover:bg-bg-muted"];
+    const pressed = ["aria-pressed:border-accent/40", "aria-pressed:bg-accent/10", "aria-pressed:text-accent", "aria-pressed:shadow-none"];
+    const ring = ["outline-none", "focus-visible:outline-hidden", "focus-visible:ring-2", "focus-visible:ring-accent/40"];
+    for (const b of [thinking, prompt, panel]) {
+      for (const c of [...box, ...hover, ...pressed, ...ring]) expect(b.className.split(" "), `${b.title}: ${c}`).toContain(c);
+      // Never a colour of its own for "on": the pressed state alone gives the accent.
+      expect(b.className).not.toMatch(/(^| )text-accent( |$)/);
+    }
+    expect(thinking.getAttribute("aria-pressed")).toBe("true");
+    expect(panel.getAttribute("aria-pressed")).toBe("true");
+    // System prompt opens a dialog: it is not a toggle.
+    expect(prompt.hasAttribute("aria-pressed")).toBe(false);
+    expect(thinking.title).toBe("Thinking is on: slower, often better answers");
+    expect(prompt.title).toBe("System prompt");
+    expect(panel.title).toBe("Artifacts, task, sources and context beside the chat");
+    // The buttons' group starts level with the model's name, not half-way down its two rows.
+    const controls = document.querySelector("[data-header-controls]") as HTMLElement;
+    expect(controls.className.split(" ")).toContain("self-start");
+    expect([...controls.querySelectorAll("button")].slice(-2)).toEqual([prompt, panel]);
+    act(() => useApp.setState({ workbench: { open: false, tab: "artifacts" } }));
+    expect(panel.getAttribute("aria-pressed")).toBe("false");
+  });
+
   it("says whether Thinking is on in words at every width, never by its colour alone (header-layout r2)", () => {
     const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
     for (const on of [true, false]) {
