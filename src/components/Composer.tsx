@@ -13,7 +13,7 @@ import type { DocumentInput, ImageInput, MentionHit, MentionInput } from "../lib
 import { COMPOSE_IMAGES_EVENT, type ComposeImagesDetail } from "../lib/composeImages";
 import { resolveMentions, searchMentions } from "../lib/ipc";
 import { COMPOSER_WORDS } from "../lib/words";
-import { type Draft, editDraft, editDraftById, useDraft } from "../store/drafts";
+import { type Draft, editDraft, editDraftById, holdDraft, releaseDraft, useDraft } from "../store/drafts";
 import { ApprovalHint } from "./AllowAllButton";
 import { messagePlaceholder, useWorkingFolderName } from "./FolderChip";
 import { dropNoteText, useDroppedPrograms } from "./useDroppedPrograms";
@@ -277,29 +277,32 @@ export function Composer(props: {
     setDraft((d) => ({ ...d, chips: d.chips.filter((c) => c.label !== label), text: removeToken(d.text, label) }));
   }
 
-  /** The open chat's draft, by its id (started when nothing is written yet): where files
-   *  dropped now go once they are read, whichever chat is open then. */
-  const draftNow = () => setDraft((d) => d);
-
-  /** Reads `files` and attaches them to the draft `id`. */
-  async function addFiles(id: number, files: Iterable<File>) {
-    editDraftById(id, (d) => ({ ...d, problem: null }));
-    const all = [...files];
-    const imgs = all.filter((f) => f.type.startsWith("image/"));
-    const docs = all.filter((f) => !f.type.startsWith("image/"));
-    // [0.3.0 F3] Each file by itself: one that cannot be read says why, and the others are
-    // attached all the same.
-    const [pictures, others] = await Promise.all([
-      Promise.allSettled(imgs.map(readImage)).then(readOnes),
-      Promise.allSettled(docs.map(readDocument)).then(readOnes),
-    ]);
-    const failed = [...pictures.failed, ...others.failed];
-    editDraftById(id, (d) => {
-      let next = d;
-      if (pictures.read.length > 0) next = withPictures(next, pictures.read);
-      if (others.read.length > 0) next = withDocuments(next, others.read);
-      return failed.length > 0 ? { ...next, problem: failed.join(" ") } : next;
-    });
+  /** Reads `files` (given now, or once they are known) and attaches them to the draft of the
+   *  chat that is open now, whichever chat is open when they are read. */
+  async function addFiles(files: Iterable<File> | Promise<Iterable<File>>) {
+    // Held until the files are read: an empty box has no draft to keep them otherwise.
+    const id = holdDraft(chatId);
+    try {
+      editDraftById(id, (d) => (d.problem === null ? d : { ...d, problem: null }));
+      const all = [...(await files)];
+      const imgs = all.filter((f) => f.type.startsWith("image/"));
+      const docs = all.filter((f) => !f.type.startsWith("image/"));
+      // [0.3.0 F3] Each file by itself: one that cannot be read says why, and the others are
+      // attached all the same.
+      const [pictures, others] = await Promise.all([
+        Promise.allSettled(imgs.map(readImage)).then(readOnes),
+        Promise.allSettled(docs.map(readDocument)).then(readOnes),
+      ]);
+      const failed = [...pictures.failed, ...others.failed];
+      editDraftById(id, (d) => {
+        let next = d;
+        if (pictures.read.length > 0) next = withPictures(next, pictures.read);
+        if (others.read.length > 0) next = withDocuments(next, others.read);
+        return failed.length > 0 ? { ...next, problem: failed.join(" ") } : next;
+      });
+    } finally {
+      releaseDraft(id);
+    }
   }
 
   // In a layout effect: a chat made a moment ago (Studio's *Send to chat* with no chat open)
@@ -389,8 +392,7 @@ export function Composer(props: {
       onDrop={(e) => {
         if (e.dataTransfer.files.length > 0) {
           e.preventDefault();
-          const id = draftNow();
-          void dropped.withoutPrograms([...e.dataTransfer.files]).then((files) => addFiles(id, files));
+          void addFiles(dropped.withoutPrograms([...e.dataTransfer.files]));
         }
       }}
     >
@@ -473,7 +475,7 @@ export function Composer(props: {
             multiple
             hidden
             onChange={(e) => {
-              if (e.target.files) void addFiles(draftNow(), e.target.files);
+              if (e.target.files) void addFiles([...e.target.files]);
               e.target.value = "";
             }}
           />
@@ -502,7 +504,7 @@ export function Composer(props: {
               const files = [...e.clipboardData.files];
               if (files.length > 0) {
                 e.preventDefault();
-                void addFiles(draftNow(), files);
+                void addFiles(files);
               }
             }}
             onKeyDown={(e) => {

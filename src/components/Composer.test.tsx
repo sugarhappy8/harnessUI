@@ -344,6 +344,8 @@ describe("a send the app refuses (0.3.0 F3)", () => {
     expect(box.value).toBe("");
     expect(screen.queryByRole("group", { name: "Attachments" })).toBeNull();
     expect(screen.queryByRole("list", { name: "Mentions" })).toBeNull();
+    // Nothing is kept for a chat whose box is empty.
+    expect(useDrafts.getState().byChat).toEqual({});
   });
 
   it("leaves in the box what was typed and attached after Enter, before the app answered", async () => {

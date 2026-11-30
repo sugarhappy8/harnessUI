@@ -1,7 +1,14 @@
 // [0.3.0 F3] What is written in the chat's message box and attached to it, not sent yet: one
-// draft for each chat, kept while the app runs (not across a restart). The box used to hold
-// one draft for the whole app, so half a message and its `@` mentions followed into whichever
-// chat was opened next.
+// draft for each chat. The box used to hold one draft for the whole app, so half a message and
+// its `@` mentions followed into whichever chat was opened next.
+//
+// Drafts live only in memory: they are there while the app runs and gone after a restart.
+// A draft's text weighs nothing; what it has attached can. Pictures and files are kept as
+// the box read them, as base64 text (a third more than the file): a screenshot or two is a
+// few megabytes, and a draft at the box's limits (8 pictures of 20 MB, 8 files of 32 MB) is
+// about 550 MB. That stays until the message is sent, the attachments are removed, the chat
+// is deleted or the app is closed. A chat with nothing written and nothing attached has no
+// entry here at all: its entry goes when its box is empty again.
 //
 // The first screen (no chat open) has a draft of its own, for the new chat that has no id
 // yet: the chat made from there (the first Send, a model picked, New chat) takes it
@@ -11,8 +18,11 @@
 // whether it takes a message, while another chat is opened or the new chat gets its id. Those
 // name the draft by its `id` (`editDraftById`), which stays the same wherever the draft is.
 //
-// Pictures and files are kept as the box read them (their bytes as text, no object URL), so
-// there is nothing to release when a draft goes.
+// A file being read is on its way to a draft that may still be empty: the box holds that
+// draft until the file is read (`holdDraft`, `releaseDraft`), so it is not forgotten meanwhile.
+//
+// No object URL is made for a picture or a file, so there is nothing to revoke when a draft
+// goes.
 //
 // A store of its own, so that typing draws the message box again and nothing else.
 import { create } from "zustand";
@@ -70,15 +80,52 @@ export function useDraft(chatId: number | null): Draft {
   return useDrafts((s) => s.byChat[keyOf(chatId)] ?? NO_DRAFT);
 }
 
+/** Whether nothing is written or attached, and there is nothing to say about a file. */
+function isEmpty(draft: Draft): boolean {
+  return (
+    draft.text === "" &&
+    draft.images.length === 0 &&
+    draft.documents.length === 0 &&
+    draft.chips.length === 0 &&
+    draft.problem === null &&
+    !draft.cut &&
+    !draft.filesCut
+  );
+}
+
+/** How many files are on their way to each draft (by draft `id`): such a draft is kept while
+ *  it is empty. */
+const held = new Map<number, number>();
+
+/** `byChat` without the entry `key`. */
+function without(byChat: Record<string, Draft>, key: string): Record<string, Draft> {
+  const rest = { ...byChat };
+  delete rest[key];
+  return rest;
+}
+
+/** Stores `draft` at `key`, or forgets the entry when the draft is empty and nothing is on its
+ *  way to it: only chats with something in their box have an entry. */
+function keep(key: string, draft: Draft) {
+  const { byChat } = useDrafts.getState();
+  if (!isEmpty(draft) || held.has(draft.id)) useDrafts.setState({ byChat: { ...byChat, [key]: draft } });
+  else if (key in byChat) useDrafts.setState({ byChat: without(byChat, key) });
+}
+
+/** The key the draft `id` is stored at now (undefined: it is gone). */
+function keyOfDraft(id: number): string | undefined {
+  const { byChat } = useDrafts.getState();
+  return Object.keys(byChat).find((k) => byChat[k]?.id === id);
+}
+
 function put(key: string, old: Draft, stored: Draft | undefined, change: (draft: Draft) => Draft) {
   const next = change(old);
-  if (next === stored) return;
-  useDrafts.setState({ byChat: { ...useDrafts.getState().byChat, [key]: { ...next, id: old.id } } });
+  if (next !== stored) keep(key, { ...next, id: old.id });
 }
 
 /**
  * Changes the draft of chat `chatId` (null: the new chat that has no id yet), starting one when
- * the chat has none. Returns the draft's `id`, for a change that comes later (`editDraftById`).
+ * the chat has none. Returns the draft's `id`.
  */
 export function editDraft(chatId: number | null, change: (draft: Draft) => Draft): number {
   const key = keyOf(chatId);
@@ -90,23 +137,51 @@ export function editDraft(chatId: number | null, change: (draft: Draft) => Draft
 
 /**
  * Changes the draft `id`, in whichever chat it is now (the new chat's draft may have moved to
- * its chat since). Does nothing when it is gone: its chat was deleted.
+ * its chat since). Does nothing when it is gone: its chat was deleted, or its box was emptied.
  */
 export function editDraftById(id: number, change: (draft: Draft) => Draft): void {
-  const { byChat } = useDrafts.getState();
-  const key = Object.keys(byChat).find((k) => byChat[k]?.id === id);
-  const stored = key === undefined ? undefined : byChat[key];
+  const key = keyOfDraft(id);
+  const stored = key === undefined ? undefined : useDrafts.getState().byChat[key];
   if (key !== undefined && stored) put(key, stored, stored, change);
+}
+
+/**
+ * Something is on its way to the draft of chat `chatId` (a dropped file is being read): the
+ * draft is started if the chat has none and kept, even empty, until `releaseDraft`. Returns its
+ * `id`, which names it when the file is read (`editDraftById`), whichever chat is open then.
+ */
+export function holdDraft(chatId: number | null): number {
+  const key = keyOf(chatId);
+  const { byChat } = useDrafts.getState();
+  const draft = byChat[key] ?? { ...NO_DRAFT, id: ++lastId };
+  held.set(draft.id, (held.get(draft.id) ?? 0) + 1);
+  if (!byChat[key]) useDrafts.setState({ byChat: { ...byChat, [key]: draft } });
+  return draft.id;
+}
+
+/** What was on its way to the draft `id` has arrived (or will not): once nothing else is, an
+ *  empty draft is forgotten. */
+export function releaseDraft(id: number): void {
+  const left = (held.get(id) ?? 0) - 1;
+  if (left > 0) {
+    held.set(id, left);
+    return;
+  }
+  held.delete(id);
+  const key = keyOfDraft(id);
+  const draft = key === undefined ? undefined : useDrafts.getState().byChat[key];
+  if (key !== undefined && draft) keep(key, draft);
 }
 
 /** Chat `chatId` was just made while no chat was open: what was written for it is its draft. */
 export function adoptNewChatDraft(chatId: number): void {
-  const { [NEW_CHAT]: written, ...rest } = useDrafts.getState().byChat;
-  if (written) useDrafts.setState({ byChat: { ...rest, [keyOf(chatId)]: written } });
+  const { byChat } = useDrafts.getState();
+  const written = byChat[NEW_CHAT];
+  if (written) useDrafts.setState({ byChat: { ...without(byChat, NEW_CHAT), [keyOf(chatId)]: written } });
 }
 
 /** Forgets the draft of chat `chatId` (the chat was deleted). */
 export function dropDraft(chatId: number): void {
-  const { [keyOf(chatId)]: gone, ...rest } = useDrafts.getState().byChat;
-  if (gone) useDrafts.setState({ byChat: rest });
+  const { byChat } = useDrafts.getState();
+  if (keyOf(chatId) in byChat) useDrafts.setState({ byChat: without(byChat, keyOf(chatId)) });
 }
