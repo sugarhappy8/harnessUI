@@ -13,7 +13,10 @@ const ipcMock = vi.hoisted(() => ({
 }));
 vi.mock("../lib/ipc", () => ipcMock);
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
-vi.mock("./context/PinMessageButton", () => ({ PinMessageButton: () => null }));
+// The pin button talks to the backend; here it is a button in its place.
+vi.mock("./context/PinMessageButton", () => ({
+  PinMessageButton: () => <button type="button" aria-label="Pin for this chat" />,
+}));
 vi.mock("./studio/api");
 
 const { MessageItem } = await import("./MessageItem");
@@ -432,5 +435,142 @@ describe("Open in Studio", () => {
     expect(useStudio.getState().view).toBe("studio");
     expect(studioApi.studioRefreshModels).not.toHaveBeenCalled();
     expect(studioApi.studioModelPrice).not.toHaveBeenCalled();
+  });
+});
+
+// [0.3.0 C2] A message's small buttons are out of the way until they are wanted. They must
+// never be out of reach: see-through at rest, never `display: none`, and shown while the pointer
+// is over the message or focus is anywhere inside it.
+describe("a message's actions (0.3.0 C2)", () => {
+  afterEach(cleanup);
+
+  function reply(over: Partial<MessageDto> = {}): MessageDto {
+    return user({
+      id: 13,
+      parentId: 12,
+      role: "assistant",
+      text: "It is the missing comma.",
+      modelRef: "local:/models/Qwen3-8B-Q4_K_M.gguf",
+      tokensPerSecond: 40.6,
+      siblingIds: [13],
+      imageIds: [],
+      documents: [],
+      mentions: [],
+      ...over,
+    });
+  }
+
+  async function shown(m: MessageDto, isLastAssistant = false) {
+    await act(async () => {
+      render(
+        <MessageItem
+          message={m}
+          isLastAssistant={isLastAssistant}
+          busy={false}
+          onRegenerate={() => undefined}
+          onEditResend={async () => true}
+          onSwitchBranch={() => undefined}
+        />,
+      );
+    });
+  }
+
+  /** The box that holds `buttons`: see-through at rest, shown on hover, while focus is in the
+   *  message `inside` is part of, and always where nothing can hover. */
+  function expectShownWhenWanted(buttons: HTMLElement[], inside: HTMLElement) {
+    const box = buttons[0]!.parentElement as HTMLElement;
+    for (const b of buttons) {
+      expect(b.tagName).toBe("BUTTON");
+      // In the tab order, and never `display: none`: a button that is not drawn takes no focus.
+      expect(b.getAttribute("tabindex")).not.toBe("-1");
+      expect(b.classList.contains("hidden"), "display: none").toBe(false);
+      expect(b.closest("[hidden], [inert], [aria-hidden='true']")).toBeNull();
+      expect(b.parentElement).toBe(box);
+    }
+    expect(box.classList.contains("hidden"), "display: none").toBe(false);
+    expect(box.classList.contains("opacity-0")).toBe(true);
+    expect(box.className).toContain("group-hover:opacity-100");
+    expect(box.className).toContain("group-focus-within:opacity-100");
+    // Where nothing can hover (a touch screen) they are always shown.
+    expect(box.className).toContain("[@media(hover:none)]:opacity-100");
+    // The message is the group: the pointer over its text, or focus on any of its buttons.
+    const message = box.closest(".group") as HTMLElement;
+    expect(message).toBeTruthy();
+    expect(message.contains(inside)).toBe(true);
+    for (const b of buttons) {
+      b.focus();
+      expect(document.activeElement).toBe(b);
+      expect(message.contains(document.activeElement)).toBe(true);
+    }
+  }
+
+  it("an older reply's Copy shows while the pointer is over the reply or focus is in it", async () => {
+    await shown(reply());
+    const copy = screen.getByRole("button", { name: "Copy message" });
+    expectShownWhenWanted([copy], screen.getByText("It is the missing comma."));
+    // Only the newest reply can be asked for again.
+    expect(screen.queryByRole("button", { name: "Regenerate" })).toBeNull();
+  });
+
+  it("the newest reply's Copy and Regenerate stay in sight", async () => {
+    // It is the reply a person copies or asks for again; after a reply that failed, Regenerate
+    // is the way to try again, and must not have to be found by hovering.
+    await shown(reply(), true);
+    const copy = screen.getByRole("button", { name: "Copy message" });
+    const again = screen.getByRole("button", { name: "Regenerate" });
+    const box = copy.parentElement as HTMLElement;
+    expect(again.parentElement).toBe(box);
+    expect(box.classList.contains("opacity-0")).toBe(false);
+    expect(box.classList.contains("hidden")).toBe(false);
+    expect(copy.closest(".opacity-0, .hidden, [hidden], [inert], [aria-hidden='true']")).toBeNull();
+    // Their names, the title and their order stay.
+    expect(again.getAttribute("title")).toBe("Regenerate");
+    const order = screen.getAllByRole("button");
+    expect(order.indexOf(again)).toBe(order.indexOf(copy) + 1);
+  });
+
+  it("a reply that failed with nothing written still offers Regenerate, in sight", async () => {
+    const failed = { code: "network", message: "The model did not answer.", nextStep: "Try again.", details: "" };
+    await shown(reply({ text: "", status: "error", error: failed, tokensPerSecond: null }), true);
+    const again = screen.getByRole("button", { name: "Regenerate" });
+    expect(again.closest(".opacity-0, .hidden, [hidden], [inert], [aria-hidden='true']")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy message" })).toBeNull();
+  });
+
+  it("my message's Edit and Pin show while the pointer is over the message or focus is in it", async () => {
+    await shown(user({ imageIds: [], documents: [], mentions: [] }));
+    const edit = screen.getByRole("button", { name: "Edit and resend" });
+    const pin = screen.getByRole("button", { name: "Pin for this chat" });
+    expectShownWhenWanted([edit, pin], screen.getByText("What's wrong here?"));
+    expect(edit.getAttribute("title")).toBe("Edit and resend");
+    const order = screen.getAllByRole("button");
+    expect(order.indexOf(pin)).toBe(order.indexOf(edit) + 1);
+  });
+
+  it("keeps in sight what is not an action: the versions, Stopped and the speed", async () => {
+    await shown(reply({ status: "stopped", siblingIds: [9, 13] }));
+    const hidden = (screen.getByRole("button", { name: "Copy message" }).parentElement as HTMLElement);
+    expect(hidden.classList.contains("opacity-0")).toBe(true);
+    for (const said of [screen.getByText("Stopped"), screen.getByText("40.6 tokens/s"), screen.getByText(/2\s*\/\s*2/)]) {
+      expect(hidden.contains(said)).toBe(false);
+      expect(said.closest(".opacity-0")).toBeNull();
+    }
+    // The version buttons are beside their count, in sight too, and still named.
+    for (const name of ["Previous version", "Next version"]) {
+      const b = screen.getByRole("button", { name });
+      expect(hidden.contains(b)).toBe(false);
+      expect(b.closest(".opacity-0")).toBeNull();
+    }
+    expect(screen.getByText("40.6 tokens/s").getAttribute("title")).toBe("Generation speed");
+  });
+
+  it("my message's versions stay in sight beside its hidden actions", async () => {
+    await shown(user({ siblingIds: [10, 12], imageIds: [], documents: [], mentions: [] }));
+    const hidden = screen.getByRole("button", { name: "Edit and resend" }).parentElement as HTMLElement;
+    expect(hidden.classList.contains("opacity-0")).toBe(true);
+    for (const name of ["Previous version", "Next version"]) {
+      expect(hidden.contains(screen.getByRole("button", { name }))).toBe(false);
+    }
+    expect(screen.getByText(/2\s*\/\s*2/).closest(".opacity-0")).toBeNull();
   });
 });
