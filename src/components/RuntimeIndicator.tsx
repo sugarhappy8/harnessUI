@@ -16,7 +16,16 @@ import {
 } from "../lib/words";
 import { usePageVisible, usePoll } from "../lib/usePoll";
 import { toErrorInfo, useApp } from "../store/app";
-import { reloadModel, switchModel, unloadModel, useRestartNote, useWaiting } from "../store/modelChange";
+import {
+  changeWaits,
+  holdsModel,
+  reloadModel,
+  switchingTo,
+  switchModel,
+  unloadModel,
+  useRestartNote,
+  useWaiting,
+} from "../store/modelChange";
 import { useStudio } from "../store/studio";
 import { visiblePath } from "./FolderChip";
 import { ModelSettingsHost, openModelSettings, QuestionHost } from "./ModelSettings";
@@ -127,6 +136,10 @@ const shareDelay = (last: ShareStatus | null) => (last && !last.enabled ? 10_000
 
 const MENU_ITEM =
   "flex cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[highlighted]:bg-bg-muted";
+/** The Model menu's button (the state's own words) and its list, wherever the menu is. */
+const MENU_BUTTON =
+  "flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded hover:text-fg hover:underline focus-visible:underline";
+const MENU_LIST = "z-50 max-w-sm min-w-64 rounded-xl border border-border bg-surface p-1.5 shadow-pop";
 
 /**
  * The local model's state in the chat header (0.0.6 D1, D3, D4): loading in plain words,
@@ -135,7 +148,9 @@ const MENU_ITEM =
  * hosts the model settings panel and the D3 question for the whole chat window.
  * [0.3.0 F2] One local model is loaded at a time, and each chat remembers its own: loading,
  * ready and failed are shown only in a chat on that model. Any other local chat says
- * "Not loaded · Load", and Load loads its own.
+ * "Not loaded · Load", and Load loads its own; while another model is ready, the state's
+ * words are a Model menu that can unload that model. A chat says its model loads from the
+ * moment a switch to it is asked for, before the runtime does.
  */
 export function RuntimeIndicator() {
   return (
@@ -200,16 +215,20 @@ function Status() {
   const showError = useApp((s) => s.showError);
   const waiting = useWaiting((s) => s.change);
   const running = useWaiting((s) => s.kind);
+  const switchPath = useWaiting((s) => s.path);
   const restarted = useRestartNote((s) => s.shown);
   const visible = usePageVisible();
   const modelRef = detail?.chat.modelRef ?? null;
   const isLocal = modelRef?.startsWith("local:") ?? false;
   const chatPath = isLocal && modelRef ? modelRef.slice(6) : null;
   // [0.3.0 F2] The state is the loaded model's: it is this chat's only when the model is.
-  const mine = chatPath !== null && runtime?.modelPath === chatPath;
+  const mine = chatPath !== null && holdsModel(runtime, chatPath);
   const ready = mine && runtime?.state === "ready";
   // A change waits for the loaded model to be free: said in every local chat, with its Cancel.
-  const waitingLine = isLocal && runtime?.state === "ready" && (runtime.reloadWaiting || waiting !== null);
+  const waitingLine = isLocal && changeWaits(runtime, waiting);
+  // A switch to this chat's model is on its way (a pick gives the chat its model, then asks
+  // for the load): the runtime still holds another model, or none.
+  const switching = chatPath !== null && switchingTo(runtime, chatPath, switchPath);
 
   // The first reply after a restart is slower; the note goes once a reply has ended.
   const wasGenerating = useRef(generating);
@@ -226,6 +245,7 @@ function Status() {
   const fail = (err: unknown) => showError(toErrorInfo(err));
   const reload = (force: boolean) => void reloadModel(useApp.getState().runtime, force).catch(fail);
   const settings = () => runtime.modelPath && openModelSettings(runtime.modelPath);
+  const unload = () => void unloadModel(useApp.getState().runtime).catch(fail);
   // A load waits for a local Studio job: the line says so in place of the state of the model
   // loaded now, except this chat's own ready model's line (it still writes replies), which it
   // goes under.
@@ -238,9 +258,13 @@ function Status() {
     );
   }
 
-  if (mine && runtime.state === "starting") {
-    const pct = runtime.progress !== null ? Math.round(runtime.progress * 100) : null;
-    const stage = runtime.loadStage ? ` · ${loadStageWords(runtime.loadStage)}` : "";
+  // This chat's model loads. [0.3.0 F2] Also from the moment a switch to it is asked for
+  // until the app starts the load, with no stage or percentage yet. A switch that waits for
+  // a reply says so instead (below); one to another chat's model changes nothing here.
+  const loading = mine ? runtime.state === "starting" : switching && !waitingLine;
+  if (loading) {
+    const pct = mine && runtime.progress !== null ? Math.round(runtime.progress * 100) : null;
+    const stage = mine && runtime.loadStage ? ` · ${loadStageWords(runtime.loadStage)}` : "";
     const end = pct !== null ? ` ${pct}%` : "…";
     // [0.0.6 header-layout] The bar first, where the ready line's dot will be, then the words
     // on a row one line high: what does not fit moves onto its hidden second line whole (the
@@ -325,7 +349,7 @@ function Status() {
                 title={[full, shared ? "Used by another app" : null, runtime.modelPath && visiblePath(runtime.modelPath)]
                   .filter(Boolean)
                   .join("\n")}
-                className="flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded hover:text-fg hover:underline focus-visible:underline"
+                className={MENU_BUTTON}
               >
                 <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" aria-hidden />
                 {parts ? (
@@ -353,11 +377,7 @@ function Status() {
               </button>
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
-              <DropdownMenu.Content
-                align="start"
-                sideOffset={4}
-                className="z-50 max-w-sm min-w-64 rounded-xl border border-border bg-surface p-1.5 shadow-pop"
-              >
+              <DropdownMenu.Content align="start" sideOffset={4} className={MENU_LIST}>
                 <DropdownMenu.Label className="px-2.5 py-1 text-xs text-fg-muted">
                   <bdi dir="ltr">{visiblePath(runtime.modelName ?? "Local model")}</bdi> · runs on{" "}
                   {backendWords(runtime.backend)}
@@ -376,10 +396,7 @@ function Status() {
                 <DropdownMenu.Item className={MENU_ITEM} onSelect={settings}>
                   <Settings2 size={14} aria-hidden /> Model settings…
                 </DropdownMenu.Item>
-                <DropdownMenu.Item
-                  className={MENU_ITEM}
-                  onSelect={() => void unloadModel(useApp.getState().runtime).catch(fail)}
-                >
+                <DropdownMenu.Item className={MENU_ITEM} onSelect={unload}>
                   <PowerOff size={14} aria-hidden /> Unload to free memory
                 </DropdownMenu.Item>
               </DropdownMenu.Content>
@@ -478,9 +495,40 @@ function Status() {
   // message box's placeholder says it too).
   const unloaded = runtime.unloadedPath !== null;
   const stateWords = unloaded ? "Unloaded to free memory" : "Not loaded";
+  const words = <span className="truncate @max-xl:hidden">{stateWords}</span>;
   const notLoaded = (
     <span className="flex min-w-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-muted" title={stateWords}>
-      <span className="truncate @max-xl:hidden">{stateWords}</span>
+      {runtime.state === "ready" ? (
+        // Another chat's model is loaded and ready: its memory can be freed from here, as from
+        // its own chat. The state's words are the Model menu's button, as on the ready line.
+        // In the narrowest header the words go and its mark stays, in a box a pointer can hit,
+        // so the menu can be reached at every width. Reload and Model settings… are that
+        // model's, and stay in a chat on it.
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <button
+              type="button"
+              aria-label="Model menu"
+              className={MENU_BUTTON + " @max-xl:size-4 @max-xl:justify-center @max-xl:hover:bg-bg-muted"}
+            >
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-border-strong" aria-hidden />
+              {words}
+            </button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content align="start" sideOffset={4} className={MENU_LIST}>
+              <DropdownMenu.Item className={MENU_ITEM} onSelect={unload}>
+                <PowerOff size={14} aria-hidden />
+                <span className="min-w-0 wrap-anywhere">
+                  Unload <bdi dir="ltr">{visiblePath(runtime.modelName ?? "Local model")}</bdi> to free memory
+                </span>
+              </DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
+      ) : (
+        words
+      )}
       <span aria-hidden className="@max-xl:hidden">
         ·
       </span>

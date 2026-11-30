@@ -685,7 +685,7 @@ describe("RuntimeIndicator: a chat whose model is not the one loaded (0.3.0)", (
     vi.clearAllMocks();
     ipcMock.modelBusy.mockResolvedValue(IDLE);
     ipcMock.shareStatus.mockResolvedValue(SHARE_OFF);
-    useWaiting.setState({ change: null, kind: null });
+    useWaiting.setState({ change: null, kind: null, path: null });
     useRestartNote.setState({ shown: false });
     useStudio.setState({ live: {} });
   });
@@ -693,9 +693,8 @@ describe("RuntimeIndicator: a chat whose model is not the one loaded (0.3.0)", (
 
   it("says Not loaded while another model is ready, and Load loads the chat's own", async () => {
     await show(status({ settingsChanged: true }), chat(B));
-    // Nothing of model A: its ready line, its memory, its menu, its notes.
+    // Nothing of model A: its ready line, its memory, its notes.
     expect(document.querySelector("[data-ready-line]")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Model menu" })).toBeNull();
     expect(text()).not.toMatch(/Remembers|24,000|Change|Settings changed/);
     expect(ipcMock.shareStatus).not.toHaveBeenCalled();
     const load = screen.getByRole("button", { name: "Load" });
@@ -756,5 +755,185 @@ describe("RuntimeIndicator: a chat whose model is not the one loaded (0.3.0)", (
     cleanup();
     await show(status({ modelPath: "/models/b.gguf", modelName: "b.gguf", state: "failed" }), chat(B));
     expect(text()).toContain("Didn't load");
+  });
+});
+
+// [0.3.0 F2, fix round 1] A pick gives the chat its model and then asks for the load: until
+// the app started it, the header said "Not loaded · Load" over a load that was already on
+// its way. The store now says which model a running switch loads.
+describe("RuntimeIndicator: a switch to this chat's model runs (0.3.0)", () => {
+  const B = "local:/models/b.gguf";
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.modelBusy.mockResolvedValue(IDLE);
+    ipcMock.shareStatus.mockResolvedValue(SHARE_OFF);
+    useWaiting.setState({ change: null, kind: null, path: null });
+    useRestartNote.setState({ shown: false });
+    useStudio.setState({ live: {} });
+  });
+  afterEach(() => {
+    cleanup();
+    useWaiting.setState({ change: null, kind: null, path: null });
+  });
+
+  it.each([
+    ["is still ready", status()],
+    ["is being unloaded", status({ state: "stopping" })],
+    ["has just been unloaded", status({ state: "stopped", modelPath: null, modelName: null, nCtx: null })],
+    ["failed to load before", status({ state: "failed" })],
+  ])("says the model loads, in the words of its own load, while the other model %s", async (_what, runtime) => {
+    useWaiting.setState({ change: null, kind: "switch", path: "/models/b.gguf" });
+    await show(runtime, chat(B));
+    const line = document.querySelector("[data-loading-line]") as HTMLElement;
+    expect(line.title).toBe("Loading model…");
+    expect(line.getAttribute("data-header-state")).toBe("loading");
+    expect((line.querySelector("[data-loading='start']") as HTMLElement).textContent).toBe("Loading model");
+    // Nothing to click twice, and nothing of the other model.
+    expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Model menu" })).toBeNull();
+    expect(text()).not.toMatch(/Not loaded|Unloading|Didn't load|Remembers/);
+  });
+
+  it("goes on to the load's own stage and percentage once the app starts it", async () => {
+    useWaiting.setState({ change: null, kind: "switch", path: "/models/b.gguf" });
+    await show(
+      status({ modelPath: "/models/b.gguf", modelName: "b.gguf", state: "starting", progress: 0.45, loadStage: { kind: "readingModel" } }),
+      chat(B),
+    );
+    expect((document.querySelector("[data-loading-line]") as HTMLElement).title).toBe(
+      "Loading model · Reading the model file 45%",
+    );
+  });
+
+  it("leaves this chat's header alone when the switch loads another chat's model", async () => {
+    useWaiting.setState({ change: null, kind: "switch", path: "/models/c.gguf" });
+    await show(status(), chat(B));
+    expect(document.querySelector("[data-loading-line]")).toBeNull();
+    expect(text()).toContain("Not loaded");
+    expect(screen.getByRole("button", { name: "Load" })).toBeTruthy();
+    cleanup();
+    // Nor a chat on the loaded model: its ready line stays.
+    await show(status(), chat("local:/models/a.gguf"));
+    expect(document.querySelector("[data-loading-line]")).toBeNull();
+    expect(text()).toContain("Remembers about 24,000 words (Automatic)");
+  });
+
+  it("says the switch waits, with Cancel, while it waits for the reply to end", async () => {
+    // "Restart when it ends": the model that is loaded goes on writing the reply.
+    useWaiting.setState({ change: "switch", kind: "switch", path: "/models/b.gguf" });
+    await show(status({ reloadWaiting: true }), chat(B));
+    expect(document.querySelector("[data-loading-line]")).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("Changes the model when the reply ends");
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    cleanup();
+    // A wait the backend started on its own (something began to use the model after the check).
+    useWaiting.setState({ change: null, kind: "switch", path: "/models/b.gguf" });
+    await show(status({ reloadWaiting: true }), chat(B));
+    expect(document.querySelector("[data-loading-line]")).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("Changes the model when the reply ends");
+  });
+
+  it("says a load waits for Studio rather than that it loads", async () => {
+    useWaiting.setState({ change: null, kind: "switch", path: "/models/b.gguf" });
+    await show(status({ waitingForStudio: true }), chat(B));
+    expect(document.querySelector("[data-loading-line]")).toBeNull();
+    screen.getByText("Studio is using the graphics card. The chat model loads when it finishes.");
+  });
+});
+
+// [0.3.0 F2, fix round 1] "Unload to free memory" was only in the ready line's menu, which a
+// chat on another model no longer shows: a person in a chat on model B could not free model
+// A's memory. The not-loaded line keeps the Model menu while another model is ready.
+describe("RuntimeIndicator: freeing the loaded model's memory from a chat on another model (0.3.0)", () => {
+  const B = "local:/models/b.gguf";
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.modelBusy.mockResolvedValue(IDLE);
+    ipcMock.shareStatus.mockResolvedValue(SHARE_OFF);
+    useWaiting.setState({ change: null, kind: null, path: null });
+    useRestartNote.setState({ shown: false });
+    useStudio.setState({ live: {} });
+  });
+  afterEach(cleanup);
+
+  it("has a Model menu with one item, which names the loaded model and unloads it", async () => {
+    await show(status(), chat(B));
+    await openMenu();
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((i) => i.textContent?.trim())).toEqual(["Unload a.gguf to free memory"]);
+    // Reload and Model settings… there would be model A's, in a chat on model B.
+    expect(screen.queryByRole("menuitem", { name: /Reload/ })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /Model settings/ })).toBeNull();
+    expect(screen.getByRole("menu").textContent).not.toMatch(/Remembers|runs on/);
+    await click(items[0] as HTMLElement);
+    expect(ipcMock.unloadModel).toHaveBeenCalledWith(true);
+    expect(ipcMock.loadLocalModel).not.toHaveBeenCalled();
+  });
+
+  it("asks first when the loaded model is busy, as Unload to free memory does", async () => {
+    ipcMock.modelBusy.mockResolvedValue({ chatTurns: 1, modelChecks: 0, otherApps: 0 });
+    await show(status(), chat(B));
+    await openMenu();
+    await click(screen.getByRole("menuitem", { name: "Unload a.gguf to free memory" }));
+    expect(screen.getByText("A reply is being written. Stop it and restart the model?")).toBeTruthy();
+    expect(ipcMock.unloadModel).not.toHaveBeenCalled();
+    await click(screen.getByRole("button", { name: "Stop and restart" }));
+    expect(ipcMock.unloadModel).toHaveBeenCalledWith(false);
+  });
+
+  it("shows the loaded model's file name with hidden and right-to-left characters as codes", async () => {
+    await show(status({ modelName: "X-\u202Efuug.Q4_K_M.gguf\u200B", modelPath: "/models/X-\u202Efuug.Q4_K_M.gguf\u200B" }), chat(B));
+    await openMenu();
+    const item = screen.getByRole("menuitem");
+    expect(item.textContent?.trim()).toBe("Unload X-\\u{202E}fuug.Q4_K_M.gguf\\u{200B} to free memory");
+    expect(item.querySelector('bdi[dir="ltr"]')?.textContent).toBe("X-\\u{202E}fuug.Q4_K_M.gguf\\u{200B}");
+    expect(new XMLSerializer().serializeToString(document.body)).not.toMatch(/[\u202E\u200B]/);
+  });
+
+  it("keeps the not-loaded line as it was: the state, then Load, and only Load in the narrowest header", async () => {
+    await show(status(), chat(B));
+    const load = screen.getByRole("button", { name: "Load" });
+    const line = load.parentElement as HTMLElement;
+    expect(line.getAttribute("title")).toBe("Not loaded");
+    const menu = screen.getByRole("button", { name: "Model menu" });
+    expect(line.firstElementChild).toBe(menu);
+    // The menu's button is the state's words; the words and the dot before Load go in the
+    // narrowest header, the button stays (its mark) so the memory can be freed at any width.
+    const words = screen.getByText("Not loaded");
+    expect(menu.contains(words)).toBe(true);
+    expect(words.className).toContain("@max-xl:hidden");
+    // (No class that hides the button at some width; `overflow-hidden` clips, it does not hide.)
+    expect(menu.className.split(" ").filter((c) => c === "hidden" || c.endsWith(":hidden"))).toEqual([]);
+    // Alone there, the mark gets a box a pointer can hit (jsdom has no layout: 16 by 16 pixels
+    // in the browser, measured in the preview harness), and says it can be pressed.
+    for (const c of ["@max-xl:size-4", "@max-xl:justify-center", "@max-xl:hover:bg-bg-muted"]) {
+      expect(menu.className.split(" ")).toContain(c);
+    }
+    expect(load.className).not.toContain("hidden");
+    expect((load.previousElementSibling as HTMLElement).className).toContain("@max-xl:hidden");
+  });
+
+  it("is offered only while another model is ready", async () => {
+    for (const runtime of [
+      status({ state: "starting" }),
+      status({ state: "failed" }),
+      status({ state: "stopped", modelPath: null, modelName: null, nCtx: null }),
+      status({ state: "stopped", modelPath: null, modelName: null, nCtx: null, unloadedPath: "/models/a.gguf" }),
+    ]) {
+      await show(runtime, chat(B));
+      expect(screen.getByRole("button", { name: "Load" }), runtime.state).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Model menu" }), runtime.state).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("leaves the menu of the chat's own loaded model as it was", async () => {
+    await show(status());
+    await openMenu();
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent?.trim())).toEqual([
+      "Reload",
+      "Model settings…",
+      "Unload to free memory",
+    ]);
   });
 });
