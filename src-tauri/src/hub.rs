@@ -387,6 +387,10 @@ pub async fn hub_repo(
     // A file in an early layout of a kind the engine knows (an early Inkling 2 upload) still
     // cannot load; no update brings it, and the name alone would have said it can.
     .with_layout(summary.as_ref().is_some_and(|s| s.older_layout));
+    let (template_tools, template_thinking) = template_flags(
+        summary.as_ref(),
+        (detail.template_tools, detail.template_thinking),
+    );
     Ok(RepoView {
         architecture_supported: judged.supported,
         cant_open_why: judged.why,
@@ -396,12 +400,8 @@ pub async fn hub_repo(
             .and_then(|s| s.context_length)
             .or(detail.gguf.as_ref().and_then(|g| g.context_length)),
         parameters: detail.gguf.as_ref().and_then(|g| g.parameters),
-        template_tools: summary
-            .as_ref()
-            .map_or(detail.template_tools, |s| s.template_tools),
-        template_thinking: summary
-            .as_ref()
-            .map_or(detail.template_thinking, |s| s.template_thinking),
+        template_tools,
+        template_thinking,
         id: detail.id,
         commit: detail.commit,
         gated: detail.gated,
@@ -412,6 +412,22 @@ pub async fn hub_repo(
         card,
         fit_context,
     })
+}
+
+/// Whether the model's chat template knows tools and thinking (in that order), for the badges
+/// of a repository's page and a Compare column. `summary` is the header read from the first
+/// megabytes of a file, `listing` what Hugging Face's own listing says (it reads the whole
+/// template of the repository's first file). The header decides only when the template was in
+/// what was read: a tokenizer's lists come before it and can push it past those megabytes, and
+/// "no template read" then said "no tools" for a model that has them.
+pub(crate) fn template_flags(
+    summary: Option<&ModelSummary>,
+    listing: (bool, bool),
+) -> (bool, bool) {
+    match summary.filter(|s| s.has_chat_template) {
+        Some(s) => (s.template_tools, s.template_thinking),
+        None => listing,
+    }
 }
 
 // ---- Token ------------------------------------------------------------------
@@ -2265,6 +2281,38 @@ mod tests {
             refusal(header_of("flux"), true).unwrap().code,
             "picture_model"
         );
+    }
+
+    /// D5: the header is read from the first megabytes of a file, and a tokenizer's lists can
+    /// push the chat template past them. The header then says nothing about tools, and the
+    /// page said "no tools" for a model that has them: Hugging Face's listing reads the whole
+    /// template, so it answers when the header could not.
+    #[test]
+    fn the_listing_says_whether_the_template_has_tools_when_the_header_read_stopped_before_it() {
+        let cut = summary_of(header_of("qwen3").build());
+        assert!(!cut.has_chat_template);
+        assert_eq!(template_flags(Some(&cut), (true, true)), (true, true));
+        assert_eq!(template_flags(Some(&cut), (true, false)), (true, false));
+        assert_eq!(template_flags(Some(&cut), (false, false)), (false, false));
+        // A header that holds the template is the file's own word, whatever the listing says.
+        let plain = summary_of(
+            header_of("qwen3")
+                .str("tokenizer.chat_template", "{{ messages }}")
+                .build(),
+        );
+        assert!(plain.has_chat_template);
+        assert_eq!(template_flags(Some(&plain), (true, true)), (false, false));
+        let both = summary_of(
+            header_of("qwen3")
+                .str(
+                    "tokenizer.chat_template",
+                    "{% if tools %}{% endif %}<think>",
+                )
+                .build(),
+        );
+        assert_eq!(template_flags(Some(&both), (false, false)), (true, true));
+        // No header was read at all: the listing, as before.
+        assert_eq!(template_flags(None, (true, false)), (true, false));
     }
 
     /// The engine knows the name `inkling2`; the early uploads of it still fail to load

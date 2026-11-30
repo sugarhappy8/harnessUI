@@ -1247,6 +1247,49 @@ async fn a_listing_alone_says_what_it_can() {
     assert_eq!(f.fit, None);
 }
 
+/// D5: a header read from the first megabytes of a file can stop before the chat template
+/// (the tokenizer's lists come first), and then it says nothing about tools. The column said
+/// "no" for a model whose listing says it has them: the listing answers when the header could
+/// not, for a repository's file and for a catalog entry alike.
+#[tokio::test]
+async fn the_listing_answers_for_tools_when_the_header_read_stopped_before_the_template() {
+    let k = known(Vec::new(), Vec::new());
+    // `moe_bytes` holds no chat template; the fixture's listing has one with tools and thinking.
+    assert!(!summary(&moe_bytes()).has_chat_template);
+    let hub = FakeHub::default()
+        .with_listing(FULL)
+        .with_head("example-quants/Sample-7B-GGUF", summary(&moe_bytes()));
+    let f = facts_for(
+        &hub,
+        &k,
+        repo_item("example-quants/Sample-7B-GGUF", "Sample-7B-Q8_0.gguf"),
+        CTX,
+    )
+    .await;
+    let ff = f.file_facts.expect("the header's facts");
+    assert!(ff.tools && ff.thinking, "{ff:?}");
+    let f = facts_for(&hub, &k, catalog_item("sample-7b-q4km"), CTX).await;
+    let ff = f.file_facts.expect("the header's facts");
+    assert!(ff.tools && ff.thinking, "{ff:?}");
+    // A header that holds a template without them is the file's own word.
+    let plain = models::gguf::testing::Writer::new()
+        .str("general.architecture", "sample")
+        .str("tokenizer.chat_template", "{{ messages }}")
+        .build();
+    let hub = FakeHub::default()
+        .with_listing(FULL)
+        .with_head("example-quants/Sample-7B-GGUF", summary(&plain));
+    let f = facts_for(
+        &hub,
+        &k,
+        repo_item("example-quants/Sample-7B-GGUF", "Sample-7B-Q8_0.gguf"),
+        CTX,
+    )
+    .await;
+    let ff = f.file_facts.expect("the header's facts");
+    assert!(!ff.tools && !ff.thinking, "{ff:?}");
+}
+
 // ---- "Will it fit on this computer?" for an installed file (compare-fit-words) ----------
 
 /// What Settings for this model shows for `plan` with its context fixed at `ctx`: the

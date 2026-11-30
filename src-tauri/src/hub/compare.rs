@@ -1057,10 +1057,13 @@ async fn catalog_item<P: Plans>(
             .ok_or(HfError::Network("not asked".into())),
     };
     let mut parameters = None;
+    // What the listing says about the chat template, when there is a listing.
+    let mut listed_template = None;
     match &listing {
         Ok(d) => {
             f.hub = Some(hub_facts(d, hub.page_url(&e.repo)));
             parameters = d.gguf.as_ref().and_then(|g| g.parameters);
+            listed_template = Some((d.template_tools, d.template_thinking));
         }
         Err(err) => f.problem = Some(problem_of(err)),
     }
@@ -1074,12 +1077,11 @@ async fn catalog_item<P: Plans>(
                 ctx,
                 &known.target,
             ));
-            f.file_facts = Some(file_facts(
-                &s,
-                parameters,
-                e.mmproj.is_some(),
-                Some(e.quant.clone()),
-            ));
+            let mut ff = file_facts(&s, parameters, e.mmproj.is_some(), Some(e.quant.clone()));
+            if let Some(listed) = listed_template {
+                (ff.tools, ff.thinking) = super::template_flags(Some(&s), listed);
+            }
+            f.file_facts = Some(ff);
         }
         Err(err) => {
             f.problem.get_or_insert(problem_of(&err));
@@ -1199,6 +1201,8 @@ async fn repo_item<P: Plans>(
             }
             let parameters = d.gguf.as_ref().and_then(|g| g.parameters);
             let mut ff = file_facts(&s, parameters, projector_bytes > 0, quant);
+            (ff.tools, ff.thinking) =
+                super::template_flags(Some(&s), (d.template_tools, d.template_thinking));
             if head_file != file {
                 // Another file's quantisation is not this one's.
                 ff.quantization = f.quant.clone();
