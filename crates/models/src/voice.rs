@@ -1,13 +1,22 @@
-//! Voice models (0.3.0; docs/dev/0.3.0/voice-design.md, section 5): whether a pair of model
-//! files is a voice model the pinned engine can run ("the verdict").
+//! Voice models (0.3.0; docs/dev/0.3.0/voice-design.md, sections 5 and 6.3): whether a
+//! pair of model files is a voice model the pinned engine can run ("the verdict"), and the
+//! signed catalog's suggested voice models (its `voices` key, which [`Catalog`] keeps as raw
+//! JSON, read here one entry at a time).
 //!
 //! A voice model is two files: a backbone and an mmproj. The verdict is read from the
 //! mmproj's header, never from a name, and never from the backbone's architecture (Soprano's
 //! is `qwen3` and Chatterbox Turbo's is `gpt2`, which are ordinary chat architectures).
+//!
+//! A catalog entry that cannot be used is hidden with a reason, never an error, and the
+//! chat and Studio parts of the catalog never depend on it.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
+use crate::catalog::{Catalog, is_hex};
+use crate::gen_catalog::{BUNDLED_LICENCE_TEXTS, GenLicence, Hidden, sha256_hex};
 use crate::gguf::GgufHeader;
+use crate::hf::{validate_repo_id, validate_repo_path};
 
 /// What a projector type of the pinned engine makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -214,12 +223,209 @@ pub fn judge_mmproj(mmproj: &GgufHeader) -> VoiceVerdict {
     }
 }
 
+/// One pinned file of a suggested voice model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoicePart {
+    /// Path inside the repository.
+    pub path: String,
+    pub size: u64,
+    /// Lowercase hex.
+    pub sha256: String,
+}
+
+/// A suggested voice model that can be offered on this build.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceEntry {
+    pub id: String,
+    pub name: String,
+    /// The projector type ([`Family::projector`]): a [`FamilyKind::Speech`] family.
+    pub family: String,
+    /// The family's proper name ([`Family::name`]).
+    pub family_name: String,
+    /// Whether it speaks in a voice made from a reference clip.
+    pub clones: bool,
+    /// Its built-in voices, in a few words.
+    pub voices_note: String,
+    /// The languages it speaks, in a few words.
+    pub languages_note: String,
+    /// Language codes (`en`); empty when unknown.
+    pub languages: Vec<String>,
+    /// One line about what it is for.
+    pub why: String,
+    /// `owner/name` on Hugging Face.
+    pub repo: String,
+    /// 40-hex commit.
+    pub revision: String,
+    pub backbone: VoicePart,
+    pub mmproj: VoicePart,
+    pub licence: GenLicence,
+}
+
+impl VoiceEntry {
+    /// Both files' sizes added up: what a download from nothing takes.
+    pub fn total_bytes(&self) -> u64 {
+        self.backbone.size.saturating_add(self.mmproj.size)
+    }
+}
+
+/// The catalog's suggested voice models as this build can use them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VoiceCatalog {
+    /// In the order the catalog ranks them.
+    pub entries: Vec<VoiceEntry>,
+    /// Each entry left out (by id), and why.
+    pub hidden: Vec<Hidden>,
+}
+
+/// Canonical licence texts bundled for voice models (third_party/licenses/models/), by
+/// licence id, beside Studio's ([`BUNDLED_LICENCE_TEXTS`]): the catalog pins their SHA-256.
+/// MIT's is here and not in Studio's list because the signed catalog's Studio rows named
+/// `mit` pin a publisher's own page, which Studio's check would then refuse.
+pub const VOICE_LICENCE_TEXTS: &[(&str, &str)] = &[(
+    "mit",
+    include_str!("../../../third_party/licenses/models/mit.txt"),
+)];
+
+/// The bundled canonical text of licence `id`, Studio's or Voice's, whatever the id's case.
+fn bundled_licence_text(id: &str) -> Option<&'static str> {
+    BUNDLED_LICENCE_TEXTS
+        .iter()
+        .chain(VOICE_LICENCE_TEXTS)
+        .find(|(bundled, _)| bundled.eq_ignore_ascii_case(id))
+        .map(|(_, text)| *text)
+}
+
+const UNKNOWN_FAMILY: &str = "unknown family";
+const NOT_SPEECH: &str = "its family does not make speech";
+const NOT_PINNED: &str = "a file is not pinned";
+const NOT_GGUF: &str = "a file is not a .gguf file";
+const NO_LICENCE: &str = "no licence";
+const TEXT_MISMATCH: &str = "licence text does not match";
+const LICENCE_NOT_PINNED: &str = "its licence is not pinned";
+
+/// An entry as the catalog writes it. Its family's name is not written: it is the family's.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VoiceEntryRaw {
+    /// Its place among the suggested models, lowest first; an entry with none comes last.
+    #[serde(default)]
+    order: Option<u32>,
+    name: String,
+    family: String,
+    #[serde(default)]
+    clones: bool,
+    #[serde(default)]
+    voices_note: String,
+    #[serde(default)]
+    languages_note: String,
+    #[serde(default)]
+    languages: Vec<String>,
+    #[serde(default)]
+    why: String,
+    repo: String,
+    revision: String,
+    backbone: VoicePart,
+    mmproj: VoicePart,
+    #[serde(default)]
+    licence: Option<GenLicence>,
+}
+
+/// Reads the catalog's suggested voice models, in the catalog's order (`order`, then id).
+/// Never fails: an entry that cannot be used is listed in `hidden` with a reason, and a
+/// catalog without `voices` has none.
+pub fn voice_catalog(catalog: &Catalog) -> VoiceCatalog {
+    let mut ranked = Vec::new();
+    let mut hidden = Vec::new();
+    for (id, raw) in &catalog.voices {
+        match read_entry(id, raw) {
+            Ok(entry) => ranked.push(entry),
+            Err(reason) => hidden.push(Hidden {
+                id: id.clone(),
+                reason,
+            }),
+        }
+    }
+    // Stable, and the ids come sorted: entries of one place stay in the order of their ids.
+    ranked.sort_by_key(|(order, _)| order.unwrap_or(u32::MAX));
+    VoiceCatalog {
+        entries: ranked.into_iter().map(|(_, entry)| entry).collect(),
+        hidden,
+    }
+}
+
+/// One entry with its place, or why it cannot be offered.
+fn read_entry(id: &str, raw: &Value) -> Result<(Option<u32>, VoiceEntry), String> {
+    let raw: VoiceEntryRaw =
+        serde_json::from_value(raw.clone()).map_err(|e| format!("not a valid entry: {e}"))?;
+    let family = family(&raw.family).ok_or(UNKNOWN_FAMILY)?;
+    if family.kind != FamilyKind::Speech {
+        return Err(NOT_SPEECH.into());
+    }
+    if validate_repo_id(&raw.repo).is_err() || !is_hex(&raw.revision, 40) {
+        return Err(NOT_PINNED.into());
+    }
+    check_part(&raw.backbone)?;
+    check_part(&raw.mmproj)?;
+    let licence = raw
+        .licence
+        .filter(|l| !l.id.trim().is_empty())
+        .ok_or(NO_LICENCE)?;
+    check_licence(&licence)?;
+    let entry = VoiceEntry {
+        id: id.to_string(),
+        name: raw.name,
+        family: family.projector.to_string(),
+        family_name: family.name.to_string(),
+        clones: raw.clones,
+        voices_note: raw.voices_note,
+        languages_note: raw.languages_note,
+        languages: raw.languages,
+        why: raw.why,
+        repo: raw.repo,
+        revision: raw.revision,
+        backbone: raw.backbone,
+        mmproj: raw.mmproj,
+        licence,
+    };
+    Ok((raw.order, entry))
+}
+
+/// A file of an entry is a `.gguf` file (whatever the case) at a path inside its repository,
+/// with its size and SHA-256.
+fn check_part(part: &VoicePart) -> Result<(), String> {
+    if validate_repo_path(&part.path).is_err() {
+        return Err(NOT_PINNED.into());
+    }
+    if !part.path.to_ascii_lowercase().ends_with(".gguf") {
+        return Err(NOT_GGUF.into());
+    }
+    if !is_hex(&part.sha256, 64) || part.size == 0 {
+        return Err(NOT_PINNED.into());
+    }
+    Ok(())
+}
+
+/// Studio's rule for a licence (`gen_catalog::check_licences`): one whose id has a bundled
+/// text pins that text's SHA-256, and any other keeps its own, which must be one.
+fn check_licence(licence: &GenLicence) -> Result<(), String> {
+    match bundled_licence_text(&licence.id) {
+        Some(text) if sha256_hex(text.as_bytes()) != licence.sha256 => Err(TEXT_MISMATCH.into()),
+        Some(_) => Ok(()),
+        None if is_hex(&licence.sha256, 64) => Ok(()),
+        None => Err(LICENCE_NOT_PINNED.into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::BUNDLED;
+    use crate::gen_catalog::Commercial;
     use crate::gguf::testing::Writer;
     use crate::gguf::{read_file, read_prefix};
-    use serde_json::json;
+    use serde_json::{Value, json};
     use std::path::PathBuf;
 
     // ---- the families ----------------------------------------------------------------------
@@ -782,5 +988,409 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    // ---- the catalog's voices ----------------------------------------------------------------
+
+    /// One chat model and two usable voice entries (`sample-reader`, ranked first, and
+    /// `sample-cloner`). Every name, repository and number is made up; each licence hash is
+    /// its bundled text's.
+    const VOICES: &str = include_str!("../tests/fixtures/catalog/voices.json");
+    /// One chat model beside made-up picture and video entries, and no `voices`.
+    const GEN: &str = include_str!("../tests/fixtures/catalog/generators.json");
+    /// The signed 0.0.5 test catalog: from before `voices`.
+    const OLD: &str = include_str!("../tests/fixtures/catalog/models.json");
+
+    /// The fixture after `change` to its whole JSON.
+    fn read_with(change: impl FnOnce(&mut Value)) -> VoiceCatalog {
+        let mut v: Value = serde_json::from_str(VOICES).unwrap();
+        change(&mut v);
+        voice_catalog(&Catalog::parse(&v.to_string()).unwrap())
+    }
+
+    /// The fixture after `change` to `sample-reader`.
+    fn read_changed(change: impl FnOnce(&mut Value)) -> VoiceCatalog {
+        read_with(|v| change(&mut v["voices"]["sample-reader"]))
+    }
+
+    fn ids(c: &VoiceCatalog) -> Vec<&str> {
+        c.entries.iter().map(|e| e.id.as_str()).collect()
+    }
+
+    fn reason(c: &VoiceCatalog, id: &str) -> Option<String> {
+        c.hidden
+            .iter()
+            .find(|h| h.id == id)
+            .map(|h| h.reason.clone())
+    }
+
+    /// `sample-reader` with `change` is hidden, for exactly `why`, and only it.
+    fn hidden_for(why: &str, change: impl FnOnce(&mut Value)) {
+        let c = read_changed(change);
+        assert_eq!(reason(&c, "sample-reader").as_deref(), Some(why));
+        assert_eq!(ids(&c), ["sample-cloner"], "{why}");
+        assert_eq!(c.hidden.len(), 1, "{why}");
+    }
+
+    #[test]
+    fn the_fixtures_entries_are_read() {
+        let c = voice_catalog(&Catalog::parse(VOICES).unwrap());
+        assert_eq!(c.hidden, []);
+        // In the catalog's order, not the ids'.
+        assert_eq!(ids(&c), ["sample-reader", "sample-cloner"]);
+        let reader = &c.entries[0];
+        assert_eq!(
+            (reader.name.as_str(), reader.family.as_str()),
+            ("Sample Reader 80M", "kokoro")
+        );
+        assert_eq!(reader.family_name, "Kokoro", "its family's, from FAMILIES");
+        assert!(!reader.clones);
+        assert_eq!(
+            (reader.voices_note.as_str(), reader.languages_note.as_str()),
+            ("12 built-in voices", "English")
+        );
+        assert_eq!(reader.languages, ["en"]);
+        assert_eq!(reader.why, "Reading aloud, fast on any computer");
+        assert_eq!(reader.repo, "example-quants/Sample-Reader-80M-GGUF");
+        assert_eq!(reader.revision, "2".repeat(40));
+        assert_eq!(
+            reader.backbone,
+            VoicePart {
+                path: "Sample-Reader-80M-F32.gguf".into(),
+                size: 61_000_000,
+                sha256: "b".repeat(64),
+            }
+        );
+        assert_eq!(reader.mmproj.path, "mmproj-Sample-Reader-80M-F16.gguf");
+        assert_eq!(reader.total_bytes(), 61_000_000 + 208_000_000);
+        assert_eq!(reader.licence.id, "apache-2.0");
+        assert_eq!(reader.licence.commercial_outputs, Commercial::Yes);
+        assert_eq!(
+            reader.licence.plain_words,
+            "Free for any use, including commercial."
+        );
+
+        let cloner = &c.entries[1];
+        assert_eq!(
+            (cloner.family.as_str(), cloner.family_name.as_str()),
+            ("chatterbox", "Chatterbox")
+        );
+        assert!(cloner.clones);
+        assert_eq!(cloner.languages, ["en", "fr"]);
+        assert_eq!(cloner.licence.id, "mit");
+    }
+
+    /// The keys later code and the webview's `SuggestedVoiceModel` are made from.
+    #[test]
+    fn an_entry_is_written_in_camel_case() {
+        let c = voice_catalog(&Catalog::parse(VOICES).unwrap());
+        let written = serde_json::to_value(&c.entries[0]).unwrap();
+        let keys: Vec<&str> = written
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "backbone",
+                "clones",
+                "family",
+                "familyName",
+                "id",
+                "languages",
+                "languagesNote",
+                "licence",
+                "mmproj",
+                "name",
+                "repo",
+                "revision",
+                "voicesNote",
+                "why"
+            ]
+        );
+        assert_eq!(
+            written["backbone"],
+            json!({
+                "path": "Sample-Reader-80M-F32.gguf",
+                "size": 61_000_000,
+                "sha256": "b".repeat(64)
+            })
+        );
+        assert_eq!(written["licence"]["commercialOutputs"], "yes");
+        assert_eq!(
+            serde_json::from_value::<VoiceEntry>(written).unwrap(),
+            c.entries[0]
+        );
+    }
+
+    #[test]
+    fn entries_come_in_the_catalogs_order_then_by_id() {
+        let order = |reader: Value, cloner: Value| {
+            let c = read_with(|v| {
+                for (id, order) in [("sample-reader", &reader), ("sample-cloner", &cloner)] {
+                    let e = v["voices"][id].as_object_mut().unwrap();
+                    if order.is_null() {
+                        e.remove("order");
+                    } else {
+                        e.insert("order".into(), order.clone());
+                    }
+                }
+            });
+            assert_eq!(c.hidden, []);
+            c.entries.into_iter().map(|e| e.id).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            order(json!(2), json!(1)),
+            ["sample-cloner", "sample-reader"]
+        );
+        assert_eq!(
+            order(json!(1), json!(2)),
+            ["sample-reader", "sample-cloner"]
+        );
+        // The same place, or none: by id. An entry with no place comes after one with.
+        assert_eq!(
+            order(json!(3), json!(3)),
+            ["sample-cloner", "sample-reader"]
+        );
+        assert_eq!(
+            order(Value::Null, Value::Null),
+            ["sample-cloner", "sample-reader"]
+        );
+        assert_eq!(
+            order(json!(7), Value::Null),
+            ["sample-reader", "sample-cloner"]
+        );
+    }
+
+    #[test]
+    fn a_revision_that_is_not_a_commit_hides_the_entry() {
+        for revision in [
+            json!("main"),
+            json!("2".repeat(39)),
+            json!("2".repeat(41)),
+            json!("A".repeat(40)),
+            json!("g".repeat(40)),
+            json!(""),
+        ] {
+            hidden_for("a file is not pinned", |e| e["revision"] = revision);
+        }
+    }
+
+    #[test]
+    fn a_sha256_that_is_not_lowercase_hex_hides_the_entry() {
+        for (part, sha256) in [
+            ("backbone", json!("b".repeat(63))),
+            ("backbone", json!("B".repeat(64))),
+            ("mmproj", json!("g".repeat(64))),
+            ("mmproj", json!("c".repeat(65))),
+            ("mmproj", json!("")),
+        ] {
+            hidden_for("a file is not pinned", |e| e[part]["sha256"] = sha256);
+        }
+    }
+
+    #[test]
+    fn a_size_of_nothing_hides_the_entry() {
+        for part in ["backbone", "mmproj"] {
+            hidden_for("a file is not pinned", |e| e[part]["size"] = json!(0));
+        }
+    }
+
+    #[test]
+    fn a_path_that_is_not_a_gguf_file_hides_the_entry() {
+        for (part, path) in [
+            ("backbone", "Sample-Reader-80M-F32.safetensors"),
+            ("backbone", "Sample-Reader-80M-F32.bin"),
+            ("mmproj", "mmproj-Sample-Reader-80M-F16.gguf.part"),
+            ("mmproj", "mmproj-Sample-Reader-80M-F16"),
+            ("mmproj", "gguf"),
+        ] {
+            hidden_for("a file is not a .gguf file", |e| {
+                e[part]["path"] = json!(path)
+            });
+        }
+        // Whatever the case, and in a folder.
+        let c = read_changed(|e| {
+            e["backbone"]["path"] = json!("f32/Sample-Reader-80M-F32.GGUF");
+        });
+        assert_eq!(c.hidden, []);
+        assert_eq!(c.entries[0].backbone.path, "f32/Sample-Reader-80M-F32.GGUF");
+    }
+
+    /// A repository or a path that is not one could point a download anywhere.
+    #[test]
+    fn a_repository_or_path_that_is_not_one_hides_the_entry() {
+        for repo in ["no-owner", "example/../evil", "", "a/b/c"] {
+            hidden_for("a file is not pinned", |e| e["repo"] = json!(repo));
+        }
+        for (part, path) in [
+            ("backbone", "../Sample-Reader-80M-F32.gguf"),
+            ("backbone", "/Sample-Reader-80M-F32.gguf"),
+            ("mmproj", "a/../../mmproj.gguf"),
+            ("mmproj", "C:\\mmproj.gguf"),
+            ("mmproj", ""),
+        ] {
+            hidden_for("a file is not pinned", |e| e[part]["path"] = json!(path));
+        }
+    }
+
+    #[test]
+    fn a_family_this_build_does_not_have_hides_the_entry() {
+        for family in ["futuretts_gen", "Kokoro", "qwen3tts", "kokoro_spkenc", ""] {
+            hidden_for("unknown family", |e| e["family"] = json!(family));
+        }
+    }
+
+    #[test]
+    fn a_family_that_does_not_make_speech_hides_the_entry() {
+        for family in ["yue2_gen", "minimax_music3_gen", "moshi_gen"] {
+            hidden_for("its family does not make speech", |e| {
+                e["family"] = json!(family);
+            });
+        }
+        // Every family that does is taken.
+        for f in FAMILIES.iter().filter(|f| f.kind == Speech) {
+            let c = read_changed(|e| e["family"] = json!(f.projector));
+            assert_eq!(c.hidden, [], "{}", f.projector);
+            assert_eq!(c.entries[0].family_name, f.name);
+        }
+    }
+
+    #[test]
+    fn an_entry_without_a_licence_is_hidden() {
+        hidden_for("no licence", |e| {
+            e.as_object_mut().unwrap().remove("licence");
+        });
+        hidden_for("no licence", |e| e["licence"] = Value::Null);
+        hidden_for("no licence", |e| e["licence"]["id"] = json!(""));
+        hidden_for("no licence", |e| {
+            e["licence"].as_object_mut().unwrap().remove("id");
+        });
+    }
+
+    #[test]
+    fn a_licence_hash_is_the_bundled_texts() {
+        hidden_for("licence text does not match", |e| {
+            e["licence"]["sha256"] = json!("0".repeat(64));
+        });
+        // Whatever the case of the id, as in Studio.
+        hidden_for("licence text does not match", |e| {
+            e["licence"]["id"] = json!("Apache-2.0");
+            e["licence"]["sha256"] = json!("ab".repeat(32));
+        });
+        // MIT's text is bundled too: the Apache text's hash is not MIT's.
+        let c = read_with(|v| {
+            let apache = v["voices"]["sample-reader"]["licence"]["sha256"].clone();
+            v["voices"]["sample-cloner"]["licence"]["sha256"] = apache;
+        });
+        assert_eq!(
+            reason(&c, "sample-cloner").as_deref(),
+            Some("licence text does not match")
+        );
+        assert_eq!(ids(&c), ["sample-reader"]);
+    }
+
+    /// Studio's rule: a licence id with no bundled text keeps its own pinned SHA-256, which
+    /// must be one.
+    #[test]
+    fn a_licence_without_a_bundled_text_keeps_its_own_hash() {
+        let c = read_changed(|e| {
+            e["licence"]["id"] = json!("example-licence");
+            e["licence"]["sha256"] = json!("ab".repeat(32));
+        });
+        assert_eq!(c.hidden, []);
+        assert_eq!(c.entries[0].licence.id, "example-licence");
+        assert_eq!(c.entries[0].licence.sha256, "ab".repeat(32));
+        for sha256 in ["", "ab", &"AB".repeat(32), &"g".repeat(64)] {
+            hidden_for("its licence is not pinned", |e| {
+                e["licence"]["id"] = json!("example-licence");
+                e["licence"]["sha256"] = json!(sha256);
+            });
+        }
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_read_says_why() {
+        for change in [
+            (|e| e["backbone"]["size"] = json!("big")) as fn(&mut Value),
+            |e| {
+                e.as_object_mut().unwrap().remove("mmproj");
+            },
+            |e| e["licence"]["commercialOutputs"] = json!("maybe"),
+            |e| *e = json!(5),
+            |e| *e = json!(["sample"]),
+        ] {
+            let c = read_changed(change);
+            let why = reason(&c, "sample-reader").unwrap();
+            assert!(why.starts_with("not a valid entry: "), "{why}");
+            assert_eq!(ids(&c), ["sample-cloner"]);
+        }
+    }
+
+    /// The canonical MIT text from SPDX's licence list (license-list-data v3.27.0,
+    /// `text/MIT.txt`), byte for byte (`.gitattributes` keeps Git from changing its line
+    /// endings on Windows, which would change the hash).
+    #[test]
+    fn the_bundled_mit_text_is_the_canonical_one() {
+        assert_eq!(VOICE_LICENCE_TEXTS.len(), 1);
+        let (id, text) = VOICE_LICENCE_TEXTS[0];
+        assert_eq!(id, "mit");
+        assert_eq!(
+            sha256_hex(text.as_bytes()),
+            "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+        );
+        assert!(text.starts_with("MIT License\n\nCopyright (c) <year> <copyright holders>\n"));
+    }
+
+    /// MIT's text is Voice's alone. The signed catalog's Studio rows named `mit` pin a
+    /// publisher's own page, so Studio's list cannot take the text (its check would refuse
+    /// those rows), and no licence id has a text in both lists.
+    #[test]
+    fn no_licence_id_has_two_bundled_texts() {
+        for (id, _) in VOICE_LICENCE_TEXTS {
+            assert!(
+                !BUNDLED_LICENCE_TEXTS
+                    .iter()
+                    .any(|(studio, _)| studio.eq_ignore_ascii_case(id)),
+                "{id} has two texts"
+            );
+        }
+        let studio = crate::gen_catalog::gen_catalog(&Catalog::bundled(), u32::MAX);
+        assert!(studio.companions.licenses.contains_key("mit"));
+    }
+
+    /// A catalog from before `voices` gives no entries and hides nothing.
+    /// (`voices` of the wrong shape is in `catalog::tests`, the one test that may reach the
+    /// warning it logs.)
+    #[test]
+    fn a_catalog_from_before_voices_has_none() {
+        for old in [OLD, GEN] {
+            let c = Catalog::parse(old).unwrap();
+            assert!(c.voices.is_empty());
+            assert_eq!(voice_catalog(&c), VoiceCatalog::default());
+        }
+    }
+
+    /// One bad voice entry, or all of them, never costs the chat or Studio their models.
+    #[test]
+    fn broken_voices_never_fail_the_rest_of_the_catalog() {
+        let mut v: Value = serde_json::from_str(BUNDLED).unwrap();
+        let good = Catalog::bundled();
+        v["voices"] = json!({ "x": 5, "y": { "name": "Y" }, "z": null });
+        let c = Catalog::parse(&v.to_string()).unwrap();
+        let voices = voice_catalog(&c);
+        assert_eq!(voices.entries, []);
+        let hidden: Vec<&str> = voices.hidden.iter().map(|h| h.id.as_str()).collect();
+        assert_eq!(hidden, ["x", "y", "z"]);
+        assert_eq!(c.models, good.models);
+        assert_eq!(c.tiers, good.tiers);
+        assert_eq!(c.generators, good.generators);
+        assert_eq!(c.generator_families, good.generator_families);
+        assert_eq!(c.companions, good.companions);
+        let studio = crate::gen_catalog::gen_catalog(&c, u32::MAX);
+        assert_eq!(studio, crate::gen_catalog::gen_catalog(&good, u32::MAX));
+        assert!(!studio.entries.is_empty() && !studio.companions.files.is_empty());
     }
 }
