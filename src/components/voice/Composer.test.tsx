@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import type { DownloadGroup, ErrorInfo } from "../../lib/types";
-import type { VoiceClip } from "./types";
+import type { VoiceClip, VoiceModel } from "./types";
 
 const ipc = vi.hoisted(() => ({
   isTauri: () => true,
@@ -19,7 +19,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 
 const api = await import("./api");
-const { CHATTERBOX, clip, KOKORO, models, QWEN, QWEN_READY, SOPRANO, VOICES } = await import("./testing/fixtures");
+const { CHATTERBOX, clip, KOKORO, models, PREFS, QWEN, QWEN_READY, SOPRANO, VOICES } = await import("./testing/fixtures");
 const { click, downloadListener, flush, showVoice, wait } = await import("./testing/voice");
 const { useStudio } = await import("../../store/studio");
 const { useVoice } = await import("../../store/voice");
@@ -259,38 +259,78 @@ describe("Create", () => {
     within(composer()).getByText("This model has no voices of its own. It needs a voice made from your audio.");
   });
 
-  it("with a model that clones and was never loaded, first has its voices got: with none of its own nothing is made, and it says to pick a voice", async () => {
-    await showVoice({ models: models([QWEN]) });
-    await type("Good morning.");
-    // Not known yet: nothing is refused before the press.
-    expect(create().disabled).toBe(false);
-    await click(create());
+  it("a model that clones and was never loaded has its voices got as Voice shows it, and Create waits meanwhile, saying so", async () => {
+    let answer: (m: VoiceModel) => void = () => undefined;
+    await showVoice({ models: models([QWEN]) }, () =>
+      vi.mocked(api.voiceModelPrepare).mockImplementation(() => new Promise((resolve) => (answer = resolve))),
+    );
     expect(api.voiceModelPrepare).toHaveBeenCalledExactlyOnceWith(QWEN.id);
-    expect(api.voiceClipStart).not.toHaveBeenCalled();
+    await type("Good morning.");
+    // It may have a voice of its own or none: nothing is made in a voice nobody chose.
     expect(create().disabled).toBe(true);
+    within(composer()).getByText("Getting this model's voices…");
+    expect(describedBy(create())).toContain("Getting this model's voices…");
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true });
+    });
+    await act(async () => answer(QWEN_READY));
+    await flush();
+    // It has none: only a voice of the person's will do.
+    expect(within(composer()).queryByText("Getting this model's voices…")).toBeNull();
     within(composer()).getByText("Pick a voice first.");
+    expect(create().disabled).toBe(true);
+    expect(api.voiceClipStart).not.toHaveBeenCalled();
+    expect(api.voiceModelPrepare).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("with a model that clones and was never loaded, which turns out to have a voice of its own, makes the clip with it", async () => {
-    await showVoice({ models: models([{ ...CHATTERBOX, voices: null, defaultVoice: null }]) });
-    vi.mocked(api.voiceModelPrepare).mockResolvedValue(CHATTERBOX);
+  it("such a model that turns out to have a voice of its own speaks with it: Create is on once that is known", async () => {
+    await showVoice({ models: models([{ ...CHATTERBOX, voices: null, defaultVoice: null }]) }, () =>
+      vi.mocked(api.voiceModelPrepare).mockResolvedValue(CHATTERBOX),
+    );
+    expect(api.voiceModelPrepare).toHaveBeenCalledExactlyOnceWith(CHATTERBOX.id);
     vi.mocked(api.voiceClipStart).mockResolvedValue(started("Good morning."));
     await type("Good morning.");
-    await click(create());
-    expect(api.voiceModelPrepare).toHaveBeenCalledExactlyOnceWith(CHATTERBOX.id);
-    expect(api.voiceClipStart).toHaveBeenCalledExactlyOnceWith("Good morning.", CHATTERBOX.id, { kind: "default" });
     expect(create().disabled).toBe(false);
+    expect(within(composer()).queryByText("Getting this model's voices…")).toBeNull();
+    await click(create());
+    expect(api.voiceClipStart).toHaveBeenCalledExactlyOnceWith("Good morning.", CHATTERBOX.id, { kind: "default" });
+    expect(api.voiceModelPrepare).toHaveBeenCalledTimes(1);
   });
 
-  it("a model that cannot be loaded for its voices is said in the composer, and nothing is made", async () => {
-    await showVoice({ models: models([QWEN]) });
-    vi.mocked(api.voiceModelPrepare).mockRejectedValue(ENGINE_FAILED);
+  it("voices that could not be got are said on the banner; Create then asks again itself, and says in the composer why nothing was made", async () => {
+    await showVoice({ models: models([QWEN]) }, () => vi.mocked(api.voiceModelPrepare).mockRejectedValue(ENGINE_FAILED));
+    const banner = screen.getByRole("alert");
+    within(banner).getByText("The voice engine could not start.");
+    await click(within(banner).getByRole("button", { name: "Dismiss" }));
     await type("Good morning.");
+    // Not known still, and nothing being got: a press asks again.
+    expect(create().disabled).toBe(false);
     await click(create());
+    expect(api.voiceModelPrepare).toHaveBeenCalledTimes(2);
     within(within(composer()).getByRole("alert")).getByText("The voice engine could not start.");
     expect(api.voiceClipStart).not.toHaveBeenCalled();
     expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(create().disabled).toBe(false);
+  });
+
+  it("nothing is got by itself for a model that does not clone, nor with a voice of the person's chosen", async () => {
+    await showVoice({ models: models([{ ...KOKORO, voices: null, defaultVoice: null }]) });
+    expect(api.voiceModelPrepare).not.toHaveBeenCalled();
+    cleanup();
+    useVoice.setState(INITIAL, true);
+    await showVoice({
+      models: models([QWEN]),
+      prefs: { ...PREFS, defaultModelId: QWEN.id, defaultVoice: { kind: "own", voiceId: "voice-mira" } },
+    });
+    expect(api.voiceModelPrepare).not.toHaveBeenCalled();
+    // Create sends that voice, with nothing got first: the model is loaded to speak.
+    vi.mocked(api.voiceClipStart).mockResolvedValue(started("Hello."));
+    await type("Hello.");
+    expect(create().disabled).toBe(false);
+    await click(create());
+    expect(api.voiceClipStart).toHaveBeenCalledExactlyOnceWith("Hello.", QWEN.id, { kind: "own", voiceId: "voice-mira" });
+    expect(api.voiceModelPrepare).not.toHaveBeenCalled();
   });
 
   it("a model with one voice speaks with it, whatever voice was chosen before: nothing holds Create back", async () => {

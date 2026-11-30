@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import type { ErrorInfo } from "../../lib/types";
 import { VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
-import { useVoice, voiceProblem, voiceToUse } from "../../store/voice";
+import { useVoice, voiceProblem, voicesUnsure, voiceToUse } from "../../store/voice";
 import { ErrorBanner } from "../ErrorBanner";
 import { ModelChip } from "./ModelChip";
 import { chosenModel, VoicePicker } from "./VoicePicker";
@@ -21,9 +21,11 @@ import { chosenModel, VoicePicker } from "./VoicePicker";
 // voice of the person's with a model that does not clone, or a model that clones and has no
 // voice of its own with none of the person's picked (the store's `voiceProblem`; while the
 // person has no voice either, a line says what such a model needs). A model that clones and
-// was never loaded may turn out to have no voice of its own: Create then has its voices got
-// first (which starts the engine, as Create would), and makes the clip only if it can speak
-// with the voice chosen. Ctrl+Enter (Cmd+Enter) creates; Enter alone is a new line, as this
+// was never loaded may turn out to have no voice of its own: the view has its voices got as it
+// shows such a model (VoiceView.tsx), and Create is off meanwhile, saying it is getting them.
+// Should that have failed, Create is on and asks again itself (which starts the engine, as
+// Create would), and makes the clip only if the model can speak with the voice chosen.
+// Ctrl+Enter (Cmd+Enter) creates; Enter alone is a new line, as this
 // is a box for long text. The text stays after Create, as Studio's prompt does, so the same
 // words can be made again with another voice. The design sets no limit on the text, so the
 // count is a count only.
@@ -95,6 +97,7 @@ export function Composer(props: { onMakeVoice?: () => void }) {
   const voice = useVoice((s) => s.voice);
   const voices = useVoice((s) => s.voices);
   const model = useVoice(chosenModel);
+  const gettingVoices = useVoice((s) => s.gettingVoices);
   const box = useRef<HTMLTextAreaElement>(null);
   const aboutId = useId();
   const whyId = useId();
@@ -121,6 +124,10 @@ export function Composer(props: { onMakeVoice?: () => void }) {
   const empty = !/\S/.test(text);
   // What holds Create back for the model or the voice chosen, said above the toolbar.
   const problem = model === null ? null : voiceProblem(voice, voices, model);
+  // A model that clones, never loaded, with no voice of the person's chosen: while its voices
+  // are got, what it would speak with cannot be told.
+  const unsure = voicesUnsure(voice, voices, model);
+  const getting = unsure && model !== null && gettingVoices.includes(model.id);
   const why =
     model === null
       ? VOICE.composer.noModel
@@ -128,7 +135,9 @@ export function Composer(props: { onMakeVoice?: () => void }) {
         ? VOICE.composer.notCloning
         : problem === "pickVoice"
           ? VOICE.composer.pickVoice
-          : null;
+          : getting
+            ? VOICE.picker.getting
+            : null;
   const disabled = empty || why !== null || starting;
   const hint =
     clones && names.length >= 2
@@ -149,9 +158,8 @@ export function Composer(props: { onMakeVoice?: () => void }) {
     setStarting(true);
     setRefusal(null);
     const store = useVoice.getState();
-    // A model that clones and was never loaded may have no voice of its own: its voices are
-    // got first, and nothing is made in a voice nobody chose.
-    const unsure = model.clones && model.voices === null && voiceToUse(voice, voices, model).kind !== "own";
+    // Still not known what the model would speak with (its voices could not be got before):
+    // they are got first, and nothing is made in a voice nobody chose.
     (unsure ? store.prepareModel(model.id) : Promise.resolve(model))
       .then((ready) => {
         if (voiceProblem(voice, voices, ready) !== null) return undefined;

@@ -11,7 +11,7 @@ import { UiProviders } from "../../ui/UiProviders";
 import * as api from "../api";
 import type { Voice, VoiceClip, VoiceEngineStatus, VoiceModels, VoicePrefs } from "../types";
 import { VoiceView } from "../VoiceView";
-import { ENGINE, models, PREFS, VOICES } from "./fixtures";
+import { CHATTERBOX, ENGINE, KOKORO, models, PREFS, QWEN, SOPRANO, VOICES } from "./fixtures";
 
 // Radix positions tooltips with ResizeObserver, which jsdom does not have.
 globalThis.ResizeObserver ??= class {
@@ -62,8 +62,9 @@ export function answers(saved: Partial<Saved> = {}) {
   vi.mocked(api.voiceClips).mockResolvedValue({ clips: saved.clips ?? [], next: saved.next ?? null });
   vi.mocked(api.voiceSetPrefs).mockImplementation(async (patch) => ({ ...(saved.prefs ?? PREFS), ...patch }));
   // A model loaded once for its voices: one never loaded turns out to have none of its own.
+  // (Any of the fixtures' models: a test may install one after Voice is shown.)
   vi.mocked(api.voiceModelPrepare).mockImplementation(async (id) => {
-    const model = (saved.models ?? models()).installed.find((m) => m.id === id);
+    const model = [...(saved.models ?? models()).installed, KOKORO, CHATTERBOX, QWEN, SOPRANO].find((m) => m.id === id);
     if (!model) throw new Error(`no model ${id}`);
     return { ...model, voices: model.voices ?? [] };
   });

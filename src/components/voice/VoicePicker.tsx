@@ -4,7 +4,7 @@ import { AudioLines, Check, ChevronDown, CircleAlert, Loader2, Plus, RotateCcw }
 import type { ErrorInfo } from "../../lib/types";
 import { VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
-import { useVoice, voiceToUse } from "../../store/voice";
+import { useVoice, voicesUnsure, voiceToUse } from "../../store/voice";
 import { COMPOSER_CHIP } from "../studio/styles";
 import { OPTION, POPUP } from "../ui/styles";
 import type { Voice, VoiceChoice, VoiceModel } from "./types";
@@ -16,7 +16,9 @@ import type { Voice, VoiceChoice, VoiceModel } from "./types";
 // design's sentence saying why. With a model that was never loaded, its voices are not known
 // yet: the list says it is getting them and has the backend load the model once
 // (`voice_model_prepare`); the person's voices can be picked meanwhile, and a failure is said
-// in the list with *Try again*.
+// in the list with *Try again*. A model that clones and was never loaded may have no voice of
+// its own, so the chip claims none for it: it says its voices are being got while they are
+// (the view asks as it shows such a model), and to pick a voice otherwise.
 //
 // The models differ in their own voices, as the real engine has them, and the picker with them:
 // - many named voices (Kokoro): each is listed, the model's default one ticked while none is picked;
@@ -55,14 +57,14 @@ function needsOwnVoice(model: VoiceModel | null): boolean {
 }
 
 /** The name of the voice Create would use, for the chip; `null` while nothing is chosen that
- *  the model can speak with (a model that clones and has no voice of its own, with none of the
- *  person's picked). */
+ *  the model is known to speak with: a model that clones and has no voice of its own, or was
+ *  never loaded (it may have none), with none of the person's picked. */
 export function voiceName(voice: VoiceChoice, voices: readonly Voice[], model: VoiceModel | null): string | null {
   if (oneVoiced(model)) return VOICE.picker.oneVoice;
   const used = voiceToUse(voice, voices, model);
   if (used.kind === "own") return voices.find((v) => v.id === used.voiceId)?.name ?? null;
+  if (needsOwnVoice(model) || voicesUnsure(voice, voices, model)) return null;
   if (used.kind === "builtIn") return voiceWords(used.name);
-  if (needsOwnVoice(model)) return null;
   return model?.defaultVoice != null ? voiceWords(model.defaultVoice) : VOICE.picker.defaultVoice;
 }
 
@@ -103,6 +105,7 @@ export function VoicePicker(props: { onMakeVoice?: () => void }) {
   const voices = useVoice((s) => s.voices);
   const voice = useVoice((s) => s.voice);
   const model = useVoice(chosenModel);
+  const gettingVoices = useVoice((s) => s.gettingVoices);
   const setVoice = useVoice((s) => s.setVoice);
   const yoursId = useId();
   const modelsId = useId();
@@ -144,7 +147,9 @@ export function VoicePicker(props: { onMakeVoice?: () => void }) {
     );
   }
 
-  const value = valueOf(voice, model);
+  // The row ticked is the voice Create would use (a built-in voice the model does not have is
+  // not it).
+  const value = valueOf(voiceToUse(voice, voices, model), model);
   const pick = (v: string) => setVoice(choiceOf(v));
   const clones = model?.clones ?? false;
   const builtIn = model?.voices ?? NO_VOICES;
@@ -153,8 +158,11 @@ export function VoicePicker(props: { onMakeVoice?: () => void }) {
   const modelsGroup = model !== null && (unknown || builtIn.length > 0);
   // A model that clones and has no voice of its own, and a person with none either.
   const nothingToPick = needsOwnVoice(model) && voices.length === 0;
-  // What the chip says with no voice chosen: to pick one, unless there is none to pick.
-  const unchosen = nothingToPick ? VOICE.picker.none : VOICE.picker.pick;
+  // The voices of a cloning model never loaded, on their way: the chip says so.
+  const getting = modelId !== null && gettingVoices.includes(modelId) && voicesUnsure(voice, voices, model);
+  // What the chip says with no voice chosen: that the model's are being got; else to pick one,
+  // unless there is none to pick.
+  const unchosen = getting ? VOICE.picker.gettingShort : nothingToPick ? VOICE.picker.none : VOICE.picker.pick;
 
   return (
     <DropdownMenu.Root
@@ -170,7 +178,11 @@ export function VoicePicker(props: { onMakeVoice?: () => void }) {
         data-voice-picker
         className={COMPOSER_CHIP}
       >
-        <AudioLines size={14} aria-hidden className={name !== null ? "shrink-0 text-accent" : "shrink-0 text-fg-muted"} />
+        {getting ? (
+          <Loader2 size={14} aria-hidden className="shrink-0 animate-spin text-fg-muted" />
+        ) : (
+          <AudioLines size={14} aria-hidden className={name !== null ? "shrink-0 text-accent" : "shrink-0 text-fg-muted"} />
+        )}
         <span className={name !== null ? "max-w-[11rem] min-w-0 truncate font-medium" : "min-w-0 truncate text-fg-muted"}>
           {name ?? unchosen}
         </span>

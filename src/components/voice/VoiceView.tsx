@@ -3,7 +3,7 @@ import { ArrowLeft } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import { VOICE } from "../../lib/words";
 import { useStudio } from "../../store/studio";
-import { followVoice, isFirstRun, useVoice } from "../../store/voice";
+import { followVoice, isFirstRun, useVoice, voicesUnsure } from "../../store/voice";
 import { ErrorBanner } from "../ErrorBanner";
 import { FOCUS_RING } from "../ui/styles";
 import { Clips } from "./Clips";
@@ -11,6 +11,7 @@ import { Composer } from "./Composer";
 import { FirstRun } from "./EmptyStates";
 import { SuggestedModels } from "./SuggestedModels";
 import { ProcessorNote, TopBar } from "./TopBar";
+import { chosenModel } from "./VoicePicker";
 import type { VoiceEngineStatus } from "./types";
 
 // Voice's view (0.3.0 Task W1, design 6.1). It mirrors Studio's (studio/StudioView.tsx): the top
@@ -27,6 +28,12 @@ import type { VoiceEngineStatus } from "./types";
 // installing is chosen by the store as it reads the models, whether Voice is shown then (the
 // composer takes the first run's place, with the cursor in its text box) or shown again later.
 //
+// A model that clones and was never loaded may have a voice of its own or none, and until that
+// is known the composer cannot say what Create would speak with. So shown with such a model
+// chosen and no voice of the person's picked, Voice has its voices got (`voice_model_prepare`,
+// which starts the voice engine, as design 6.2 says choosing such a model does): once by itself
+// for each model, and never behind the chat or Studio. A failure goes to the banner.
+//
 // Opening Voice reads what is saved (`load`), and showing it again, or closing Settings over it,
 // reads the models, voices, preferences and engine again (`reread`); a first read that failed is
 // done again the next time, or on the banner's *Try again*. From the moment Voice first opens it
@@ -39,6 +46,11 @@ export function VoiceView() {
   const firstRun = useVoice(isFirstRun);
   const getModelsOpen = useVoice((s) => s.getModelsOpen);
   const startedClip = useVoice((s) => s.startedClip);
+  // The chosen model, while what it would speak with cannot be told (the store's `voicesUnsure`).
+  const unsure = useVoice((s) => {
+    const model = chosenModel(s);
+    return model !== null && voicesUnsure(s.voice, s.voices, model) ? model.id : null;
+  });
   const scroller = useRef<HTMLElement>(null);
 
   // What is saved, each time Voice is shown (App keeps it mounted while the chat or Studio is
@@ -57,6 +69,16 @@ export function VoiceView() {
 
   // Voice's events and the app's downloads, from the moment Voice first opens.
   useEffect(() => followVoice(), []);
+
+  // The voices of a cloning model never loaded, got once by Voice itself while it is shown.
+  // (Its own ask on its way already, from *Use it* or the model sheet, is that same ask.)
+  const askedVoices = useRef(new Set<string>());
+  useEffect(() => {
+    if (!shown || !loaded || unsure === null || askedVoices.current.has(unsure)) return;
+    askedVoices.current.add(unsure);
+    const voice = useVoice.getState();
+    if (!voice.gettingVoices.includes(unsure)) voice.prepareModel(unsure).catch(voice.fail);
+  }, [shown, loaded, unsure]);
 
   // Get models opens at its top, whatever the clips' scroll was, and so do the clips after it.
   // A clip Create just started is the newest: its card is brought into sight at the top.

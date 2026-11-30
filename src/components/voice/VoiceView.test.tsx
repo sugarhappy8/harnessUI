@@ -306,6 +306,32 @@ describe("with a model chosen", () => {
   });
 });
 
+describe("a model that clones and was never loaded", () => {
+  it("has its voices got once by Voice itself: shown again after the chat, Voice does not ask again", async () => {
+    await showVoice({ models: models([QWEN]) }, () => vi.mocked(api.voiceModelPrepare).mockRejectedValue(NO_SPACE));
+    expect(api.voiceModelPrepare).toHaveBeenCalledExactlyOnceWith(QWEN.id);
+    within(screen.getByRole("alert")).getByText("There is not enough free space for this model.");
+    await act(async () => useStudio.getState().showChat());
+    await act(async () => useStudio.getState().showVoice());
+    await flush();
+    expect(api.voiceModelPrepare).toHaveBeenCalledTimes(1);
+  });
+
+  it("chosen for the person while the chat is shown, is loaded only once Voice is shown", async () => {
+    await showVoice();
+    await act(async () => useStudio.getState().showChat());
+    vi.mocked(api.voiceModels).mockResolvedValue(models([QWEN]));
+    await act(async () => heard.modelsChanged!());
+    await flush();
+    expect(useVoice.getState().modelId).toBe(QWEN.id);
+    // Nothing starts the voice engine behind the chat.
+    expect(api.voiceModelPrepare).not.toHaveBeenCalled();
+    await act(async () => useStudio.getState().showVoice());
+    await flush();
+    expect(api.voiceModelPrepare).toHaveBeenCalledExactlyOnceWith(QWEN.id);
+  });
+});
+
 describe("the processor note", () => {
   it("is one line under the top bar, in the design's words, while the engine runs on the processor", async () => {
     await showVoice({

@@ -54,8 +54,9 @@ beforeEach(() => {
 afterEach(cleanup);
 
 /** The picker's chip: named "Voice: Mira" with a voice chosen; "Pick a voice" with none chosen
- *  that the model can use; "No voices yet" while there is none to pick. */
-const chip = () => screen.getByRole("button", { name: /^(Voice: |Pick a voice$|No voices yet$)/ });
+ *  that the model can use; "No voices yet" while there is none to pick; "Getting voices…" while
+ *  a model that clones is loaded for the first time. */
+const chip = () => screen.getByRole("button", { name: /^(Voice: |Pick a voice$|No voices yet$|Getting voices…$)/ });
 
 /** What `within` gives: the queries inside one element. */
 type Inside = BoundFunctions<typeof queries>;
@@ -125,24 +126,46 @@ describe("the voice picker", () => {
 
   it("with a model whose voices are not known yet, says it is getting them and has the backend load it, once", async () => {
     let answer: (m: VoiceModel) => void = () => undefined;
-    await showVoice({ models: models([QWEN]) });
+    await showVoice({ models: models([{ ...KOKORO, voices: null, defaultVoice: null }]) });
     vi.mocked(api.voiceModelPrepare).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
-    // Nothing is loaded for opening Voice alone.
+    // Nothing is loaded for opening Voice alone: a model that does not clone has a voice of its own.
     expect(api.voiceModelPrepare).not.toHaveBeenCalled();
+    expect(chip().getAttribute("aria-label")).toBe("Voice: Default voice");
     const menu = await openPicker();
     expect(menu.getByRole("status").textContent).toBe("Getting this model's voices…");
-    expect(api.voiceModelPrepare).toHaveBeenCalledExactlyOnceWith(QWEN.id);
-    // The person's voices can be picked meanwhile: the model clones.
-    expect(listed(menu)).toEqual(["Mira", "Tom"]);
-    await act(async () => answer(QWEN_VOICES));
+    expect(api.voiceModelPrepare).toHaveBeenCalledExactlyOnceWith(KOKORO.id);
+    await act(async () => answer(KOKORO));
     await flush();
     expect(menu.queryByRole("status")).toBeNull();
-    expect(listed(menu)).toEqual(["Mira", "Tom", "Vivian", "Ryan"]);
+    expect(listed(within(menu.getByRole("group", { name: "Kokoro 82M" })))).toEqual(KOKORO.voices);
     expect(api.voiceModelPrepare).toHaveBeenCalledTimes(1);
+    // (Behind the open list, the chip is out of a screen reader's sight: read from the page.)
+    expect(document.querySelector("[data-voice-picker]")?.getAttribute("aria-label")).toBe("Voice: af_heart");
+  });
+
+  it("with a model that clones and was never loaded, says on its chip that its voices are being got; the person's can be picked meanwhile", async () => {
+    let answer: (m: VoiceModel) => void = () => undefined;
+    await showVoice({ models: models([QWEN]) }, () =>
+      vi.mocked(api.voiceModelPrepare).mockImplementation(() => new Promise((resolve) => (answer = resolve))),
+    );
+    // Not "Default voice": it may have none of its own.
+    expect(chip().getAttribute("aria-label")).toBe("Getting voices…");
+    expect(chip().textContent).toBe("Getting voices…");
+    const menu = await openPicker();
+    expect(menu.getByRole("status").textContent).toBe("Getting this model's voices…");
+    expect(listed(menu)).toEqual(["Mira", "Tom"]);
+    // The list's ask and the view's are one.
+    expect(api.voiceModelPrepare).toHaveBeenCalledExactlyOnceWith(QWEN.id);
+    await click(menu.getByRole("menuitemradio", { name: "Mira" }));
+    expect(chip().getAttribute("aria-label")).toBe("Voice: Mira");
+    await act(async () => answer(QWEN_VOICES));
+    await flush();
+    expect(chip().getAttribute("aria-label")).toBe("Voice: Mira");
+    expect(listed(await openPicker())).toEqual(["Mira", "Tom", "Vivian", "Ryan"]);
   });
 
   it("voices that could not be got are said in the list with Try again, which asks again", async () => {
-    await showVoice({ models: models([QWEN]) });
+    await showVoice({ models: models([{ ...KOKORO, voices: null, defaultVoice: null }]) });
     vi.mocked(api.voiceModelPrepare).mockRejectedValueOnce(ENGINE_FAILED);
     const menu = await openPicker();
     await flush();
@@ -150,11 +173,13 @@ describe("the voice picker", () => {
     within(said).getByText("The voice engine could not start.");
     within(said).getByText("Try again, or pick a smaller model.");
     expect(menu.queryByRole("status")).toBeNull();
-    vi.mocked(api.voiceModelPrepare).mockResolvedValue(QWEN_VOICES);
+    // In the list only: the section's banner does not say it too.
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    vi.mocked(api.voiceModelPrepare).mockResolvedValue(KOKORO);
     await click(menu.getByRole("menuitem", { name: "Try again" }));
     expect(api.voiceModelPrepare).toHaveBeenCalledTimes(2);
     // Asked from the list, the list stays open, and the voices come into it.
-    expect(listed(within(screen.getByRole("menu")))).toEqual(["Mira", "Tom", "Vivian", "Ryan"]);
+    expect(listed(within(screen.getByRole("menu")))).toEqual(["Mira", "Tom", ...KOKORO.voices!]);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

@@ -79,6 +79,9 @@ export interface VoiceState {
   speed: number;
   /** The clip Create last started here; the view brings its card into sight. */
   startedClip: string | null;
+  /** The models being loaded once so their voices are known (`prepareModel`), by id, for as
+   *  long as that takes: the voice picker and Create say so meanwhile. */
+  gettingVoices: string[];
   /** The voice models' downloads that finished while Voice followed them, by download group id,
    *  newest first: their cards say "Ready" with *Use it* until the model is used. */
   doneDownloads: string[];
@@ -210,12 +213,27 @@ function voiceFor(voice: VoiceChoice, model: VoiceModel | undefined): VoiceChoic
  * (Chatterbox), none at all with cloning (Qwen3-TTS), or one with no name and no cloning
  * (Soprano). `{ kind: "default" }` is the model's default voice. A model with one voice and no
  * cloning speaks with that voice whatever was chosen before: there is nothing to pick. A voice
- * of the person's that is gone is no voice chosen.
+ * of the person's that is gone is no voice chosen, and a built-in voice the model is known not
+ * to have is its default voice (a model never loaded is taken at the choice's word).
  */
 export function voiceToUse(voice: VoiceChoice, voices: readonly Voice[], model: VoiceModel | null): VoiceChoice {
   if (model !== null && !model.clones && model.voices !== null && model.voices.length === 0) return { kind: "default" };
   if (voice.kind === "own" && !voices.some((v) => v.id === voice.voiceId)) return { kind: "default" };
+  if (voice.kind === "builtIn" && model !== null && model.voices !== null && !model.voices.includes(voice.name)) {
+    return { kind: "default" };
+  }
   return voice;
+}
+
+/**
+ * Whether what `model` would speak with cannot be told yet: a model that clones and was never
+ * loaded may have a voice of its own or none, and with none only a voice of the person's will
+ * do. So with no voice of the person's chosen, its voices are got before anything is made
+ * (the view has them got as it shows such a model; Create waits for them). A model that does
+ * not clone always has a voice of its own.
+ */
+export function voicesUnsure(voice: VoiceChoice, voices: readonly Voice[], model: VoiceModel | null): boolean {
+  return model !== null && model.clones && model.voices === null && voiceToUse(voice, voices, model).kind !== "own";
 }
 
 /**
@@ -276,7 +294,8 @@ let modelsAsked = 0;
  *  runs the view's effect twice), it is that same read, never a second one beside it. */
 let loading: Promise<void> | null = null;
 
-/** Each model being loaded for its voices, by id, while the answer is on its way. */
+/** Each model being loaded for its voices, by id, while the answer is on its way (the store's
+ *  `gettingVoices` lists the same ids, for the screen). */
 const preparing = new Map<string, Promise<VoiceModel>>();
 
 /** What pauses the one sound Voice plays now; `null` while nothing plays. */
@@ -320,8 +339,16 @@ export const useVoice = create<VoiceState>()((set, get) => {
    *  there is none. */
   async function readModels(): Promise<void> {
     const asked = ++modelsAsked;
-    const models = await api.voiceModels();
+    let models = await api.voiceModels();
     if (asked !== modelsAsked) return;
+    // A model's voices, once a load found them, stay known: a read asked before the load ended
+    // may still say they are not.
+    const held = new Map(get().models?.installed.map((m) => [m.id, m]));
+    const installed = models.installed.map((m) => {
+      const was = held.get(m.id);
+      return m.voices === null && was && was.voices !== null ? { ...m, voices: was.voices, defaultVoice: was.defaultVoice } : m;
+    });
+    models = { ...models, installed };
     const before = get().modelId;
     const modelId = isInstalled(models, before) ? before : startingModel(models, get().prefs);
     set((s) => ({
@@ -383,6 +410,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
     text: "",
     speed: 1,
     startedClip: null,
+    gettingVoices: [],
     doneDownloads: [],
 
     load: () => {
@@ -445,8 +473,8 @@ export const useVoice = create<VoiceState>()((set, get) => {
     },
     prepareModel: (id) => {
       const asked = preparing.get(id);
-      if (asked) return asked;
-      const answer = api
+      if (asked && get().gettingVoices.includes(id)) return asked;
+      const answer: Promise<VoiceModel> = api
         .voiceModelPrepare(id)
         .then((model) => {
           set((s) => ({
@@ -454,8 +482,14 @@ export const useVoice = create<VoiceState>()((set, get) => {
           }));
           return model;
         })
-        .finally(() => preparing.delete(id));
+        .finally(() => {
+          // Only its own ask: a later one for the same model has taken its place.
+          if (preparing.get(id) !== answer) return;
+          preparing.delete(id);
+          set((s) => ({ gettingVoices: s.gettingVoices.filter((m) => m !== id) }));
+        });
       preparing.set(id, answer);
+      set((s) => ({ gettingVoices: s.gettingVoices.includes(id) ? s.gettingVoices : [...s.gettingVoices, id] }));
       return answer;
     },
     deleteModel: async (id) => {

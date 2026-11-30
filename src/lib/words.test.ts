@@ -1501,6 +1501,8 @@ describe("Voice's words (0.3.0)", () => {
     // Design 6.4, word for word.
     expect(p.cantUseYours).toBe("This model can't use your voices. Pick a model that clones.");
     expect(p.getting).toBe("Getting this model's voices…");
+    // The same, on the chip.
+    expect(p.gettingShort).toBe("Getting voices…");
     // The chip with nothing chosen that the model can use; a model's one voice named "default";
     // and a model with one voice and nothing to pick.
     expect(p.pick).toBe("Pick a voice");
@@ -1532,7 +1534,7 @@ describe("Voice's words (0.3.0)", () => {
     );
     expect(m.getMore).toBe("Get more models");
     const all = [
-      p.chip("Mira"), p.yours, p.cantUseYours, p.getting, p.pick, p.none, p.defaultVoice, p.oneVoice, p.noVoices, p.noVoicesYet,
+      p.chip("Mira"), p.yours, p.cantUseYours, p.getting, p.gettingShort, p.pick, p.none, p.defaultVoice, p.oneVoice, p.noVoices, p.noVoicesYet,
       p.make, p.tryAgain,
       m.chip("Kokoro 82M"), m.choose, m.sheet, m.here, m.tag, m.clones, m.builtIn, m.oneVoice, m.voices(54), m.languages(10),
       m.delete("Kokoro 82M"), m.confirmDelete("Kokoro 82M"), m.getMore,

@@ -2918,8 +2918,10 @@ export const VOICE = {
     yours: "Your voices",
     /** Under "Your voices", greyed, with a model that does not clone (design 6.4's sentence). */
     cantUseYours: "This model can't use your voices. Pick a model that clones.",
-    /** While the model is loaded once so its voices are known. */
+    /** While the model is loaded once so its voices are known: in the list (and where Create
+     *  says why it waits), and on the chip. */
     getting: "Getting this model's voices…",
+    gettingShort: "Getting voices…",
     /** On the chip while nothing is chosen that the model can speak with; and while there is
      *  no voice to pick at all (the list then says what the model needs). */
     pick: "Pick a voice",
