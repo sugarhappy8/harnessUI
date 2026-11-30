@@ -93,11 +93,15 @@ jobs:
       - run: python3 -I scripts/setup_updater_test.py
       - run: python3 -I scripts/release_notes_test.py
       - run: python3 -I scripts/vendor_sd_recipes_test.py
+      # The script that fetches the small voice model for the voice contract test, without
+      # the network: its pins, its checks, and that this file fetches, caches and exports
+      # the pair wherever it does so for the chat test model.
+      - run: python3 -I scripts/fetch_test_voice_test.py
       # ARCHITECTURE.md's sentences about rea's tests and CI against the workflows and test
       # files they describe, and no TODO(lead) marker left in it.
       - run: python3 -I scripts/docs_test.py
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Cache llama.cpp, the Studio engine and the test model
+      - name: Cache llama.cpp, the Studio engine and the test models
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -105,17 +109,20 @@ jobs:
             .cache/models
             .cache/sd
             .cache/sd-linux
-          key: contract-linux-${{ hashFiles('llama.lock.json', 'sd.lock.json', 'scripts/fetch_sd.py', 'scripts/fetch_test_model.py') }}
+          key: contract-linux-${{ hashFiles('llama.lock.json', 'sd.lock.json', 'scripts/fetch_sd.py', 'scripts/fetch_test_model.py', 'scripts/fetch_test_voice.py') }}
       # The Studio engine's Linux sd-cli is built from the pinned commit, on the processor
       # only (the upstream Linux build needs a newer glibc than the runner has); its build
       # folder is cached above, so a cached run only checks it is up to date.
-      - name: Fetch the Linux llama-server, build the Linux sd-cli, fetch the test model
+      # The voice model (.cache/models/voice, cached above with the chat test model) is two
+      # files; its script prints the TEST_VOICE_GGUF and TEST_VOICE_MMPROJ lines itself.
+      - name: Fetch the Linux llama-server, build the Linux sd-cli, fetch the test models
         run: |
           python3 scripts/fetch_llama.py linux
           echo "LLAMA_SERVER_BIN=$PWD/.cache/llama-linux/llama-server" >> "$GITHUB_ENV"
           python3 scripts/fetch_sd.py linux
           echo "SD_CLI_BIN=$PWD/.cache/sd-linux/sd-cli" >> "$GITHUB_ENV"
           echo "TEST_GGUF=$(python3 scripts/fetch_test_model.py .cache/models)" >> "$GITHUB_ENV"
+          python3 scripts/fetch_test_voice.py .cache/models/voice >> "$GITHUB_ENV"
       - name: Workspace tests (with llama-server contract tests)
         # Every crate's tests run even when one crate fails, so one run shows everything
         # that is wrong. The step still fails.
@@ -191,7 +198,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Cache llama.cpp runtime and the test model
+      - name: Cache llama.cpp runtime and the test models
         id: llama-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -200,7 +207,7 @@ jobs:
             .cache/models
             .cache/sd
             src-tauri/binaries
-          key: llama-${{ matrix.target }}-${{ hashFiles('llama.lock.json', 'sd.lock.json', 'scripts/fetch_llama.py', 'scripts/fetch_sd.py', 'scripts/fetch_test_model.py') }}
+          key: llama-${{ matrix.target }}-${{ hashFiles('llama.lock.json', 'sd.lock.json', 'scripts/fetch_llama.py', 'scripts/fetch_sd.py', 'scripts/fetch_test_model.py', 'scripts/fetch_test_voice.py') }}
       - name: llama.cpp runtime (Windows, pinned Vulkan + CPU build)
         if: runner.os == 'Windows'
         run: python scripts/fetch_llama.py windows
@@ -244,6 +251,7 @@ jobs:
         shell: bash
         run: |
           echo "TEST_GGUF=$(python3 scripts/fetch_test_model.py .cache/models)" >> "$GITHUB_ENV"
+          python3 scripts/fetch_test_voice.py .cache/models/voice >> "$GITHUB_ENV"
           if [ "$RUNNER_OS" = "Windows" ]; then
             echo "LLAMA_SERVER_BIN=$(cygpath -w "$PWD/src-tauri/resources/llama/main/llama-server.exe")" >> "$GITHUB_ENV"
           else
