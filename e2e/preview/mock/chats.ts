@@ -1,0 +1,362 @@
+// The chats the mocked backend holds, one per state of the chat screen (0.3.0 Task C2), and a
+// reply that is written piece by piece when a message is sent.
+//
+// By chat (the sidebar's titles, mock/data.ts `CHATS`):
+//   7 "Refactor the download queue"   a short exchange (mock/data.ts `chatDetail`, as before)
+//   6 "Lisbon in March: 4-day plan"   several turns; a long reply with headings, lists, a table,
+//                                     a quote, a link and inline code; code blocks with a language
+//                                     and without; a reply by a model the list does not hold, and
+//                                     one stored before replies kept their model
+//   5 "Vulkan or ROCm on a 7600?"     tool calls (done, failed), a reply's thinking, a reply that
+//                                     failed (its error and Model settings)
+//   4 "Regex for nginx access logs"   what must not break the column: a very long word, a wide
+//                                     table, a long line of code, right-to-left and mixed text
+//   3 "Summarise the release notes"   the person's messages with a picture, a document and a
+//                                     mention; a message with several versions
+//   2 "Sourdough schedule"            a chat with no message yet
+//
+// Sending a message (or Regenerate) stores it and writes `REPLY` back in small pieces, as the app
+// does. `?hold=1`: the reply stops part of the way and stays "being written", for a screenshot.
+import type { ChatDetail, ErrorInfo, MessageDto, TurnStreamEvent } from "../../../src/lib/types";
+import { chatDetail, CHATS } from "./data";
+
+const MODEL_PATH = "/home/me/models/Qwen3-8B-Q4_K_M.gguf";
+const QWEN = `local:${MODEL_PATH}`;
+/** A model the chat's list does not hold (its endpoint was removed): named by its id. */
+const GONE = "remote:9:anthropic/claude-sonnet-4.5";
+
+const minutes = (n: number) => n * 60_000;
+
+type Draft = Partial<MessageDto> & Pick<MessageDto, "id" | "role" | "text">;
+
+/** A chat's messages: each answers the one before it, one minute apart. */
+function thread(endsAt: number, drafts: Draft[]): MessageDto[] {
+  return drafts.map((d, i) => ({
+    parentId: i === 0 ? null : (drafts[i - 1]?.id ?? null),
+    reasoning: null,
+    status: "complete",
+    modelRef: d.role === "assistant" ? QWEN : null,
+    promptTokens: null,
+    completionTokens: null,
+    tokensPerSecond: d.role === "assistant" ? 40.6 : null,
+    error: null,
+    createdAt: endsAt - minutes(drafts.length - i),
+    siblingIds: [d.id],
+    imageIds: [],
+    documents: [],
+    toolCalls: [],
+    toolResult: null,
+    ...d,
+  }));
+}
+
+const LISBON_PLAN = `# Lisbon in four days
+
+March is mild (about 12 to 18 °C) and quiet, so you can walk most of it. Buy a \`Viva Viagem\` card at the first metro station: it works on trams, buses and the ferry.
+
+## The plan at a glance
+
+| Day | Morning | Afternoon | Evening |
+| --- | --- | --- | --- |
+| 1 | Alfama and the castle | Tram 28, the cathedral | Fado dinner |
+| 2 | Belém: the tower and the monastery | Pastéis de Belém, MAAT | Sunset by the river |
+| 3 | Day trip to Sintra | Pena Palace, Quinta da Regaleira | Back by 19:30 |
+| 4 | Time Out Market | LX Factory, bookshops | Miradouro da Graça |
+
+## Day by day
+
+### Day 1: Alfama
+
+- Start at **Miradouro de Santa Luzia** before the tour groups arrive.
+- Walk up to the castle; the walls open at 09:00.
+- Lunch near the cathedral, then ride tram 28 *towards* Estrela, not back.
+
+### Day 2: Belém
+
+1. Take tram 15E from Praça da Figueira.
+2. See the monastery first; the queue is shortest before 10:00.
+3. Eat the custard tarts warm, with cinnamon.
+
+> If it rains, swap day 2 and day 4: the market and the bookshops are indoors.
+
+## What it costs
+
+A day of food, transport and one museum is about 55 €. The city's own guide has the opening hours: [visitlisboa.com](https://www.visitlisboa.com/en).`;
+
+const LISBON_DAY_3 = `Here is day 3 as plain text:
+
+\`\`\`
+[ ] 08:10  Train from Rossio to Sintra (40 min)
+[ ] 09:15  Bus 434 to Pena Palace
+[ ] 12:30  Lunch in the old town
+[ ] 14:00  Quinta da Regaleira
+[ ] 18:40  Train back to Rossio
+\`\`\`
+
+And the trains, for your trip app:
+
+\`\`\`json
+{
+  "line": "Sintra",
+  "from": "Rossio",
+  "departures": ["08:10", "08:40", "09:10"],
+  "return": ["18:10", "18:40", "19:10"],
+  "minutes": 40
+}
+\`\`\`
+
+The \`departures\` are the weekday times; check them the day before.`;
+
+const GPU_ANSWER = `For llama.cpp on an RX 7600, **Vulkan** is the one to use:
+
+- It works with the stock driver, so there is nothing to install.
+- Your notes measured 41 tokens a second with it, against 38 with ROCm.
+- ROCm does not list the 7600 as supported, and broke after your last driver update.
+
+I could not run \`vulkaninfo\` here, so the driver version is still unknown.`;
+
+/** A word with no place to break it: a file's SHA-512, 128 characters. */
+const LONG_WORD = "9f2c7a1e4b6d4c1a8e0f2d3b5a7c9e11".repeat(4);
+const LONG_PATH = `/api/v1/downloads/qwen3-8b-q4_k_m.gguf?sha512=${LONG_WORD}`;
+
+const REGEX_ANSWER = `Use one named group for each field. This is the whole expression on one line:
+
+\`\`\`python
+LINE = re.compile(r'^(?P<ip>\\S+) \\S+ (?P<user>\\S+) \\[(?P<time>[^\\]]+)\\] "(?P<method>[A-Z]+) (?P<path>\\S+) (?P<proto>[^"]+)" (?P<status>\\d{3}) (?P<bytes>\\d+|-) "(?P<referer>[^"]*)" "(?P<agent>[^"]*)"$')
+\`\`\`
+
+What each group takes:
+
+| Group | Pattern | Takes | From your line | Can be empty | Notes |
+| --- | --- | --- | --- | --- | --- |
+| \`ip\` | \`\\S+\` | the client's address | 203.0.113.7 | no | also an IPv6 address |
+| \`time\` | \`[^\\]]+\` | everything inside the brackets | 30/Nov/2026:06:25:14 +0000 | no | parse it with \`%d/%b/%Y:%H:%M:%S %z\` |
+| \`path\` | \`\\S+\` | the path with its query | ${LONG_PATH} | no | split the query off with \`urlsplit\` |
+| \`status\` | \`\\d{3}\` | the status code | 206 | no | |
+| \`bytes\` | \`\\d+\\|-\` | the size sent | 1048576 | yes, as \`-\` | |
+
+The path has no space in it, so \`\\S+\` is enough. The file's own check is one long word, \`${LONG_WORD}\`, and stays whole: ${LONG_WORD}`;
+
+const ARABIC_QUESTION = "هل يمكنك شرح المجموعة path بالعربية؟ وماذا تعني S+\\ هنا؟";
+
+const ARABIC_ANSWER = `بالتأكيد. المجموعة \`path\` تأخذ المسار كاملاً من السطر:
+
+- \`\\S+\` تعني حرفاً واحداً أو أكثر ليس مسافة.
+- المسار في nginx لا يحتوي على مسافات، لذلك يكفي هذا النمط.
+- مثال: \`GET /api/v1/downloads HTTP/1.1\` يعطي \`/api/v1/downloads\`.
+
+In English: \`\\S+\` is one or more characters that are not a space.`;
+
+const NOTES_SUMMARY = `0.1.2 is about getting models into Studio:
+
+1. Hugging Face search reads a repository's files and says whether Studio can run it.
+2. A download can be paused, and picks up where it stopped.
+3. LoRAs are listed with the model type they fit.
+
+Nothing in them changes how a chat works.`;
+
+const TOO_LONG: ErrorInfo = {
+  code: "context_full",
+  message: "This chat no longer fits in what the model can remember.",
+  nextStep: "Start a new chat, or let the model remember more in Model settings.",
+  details: "",
+};
+
+const BUILDERS: Record<number, (endsAt: number) => MessageDto[]> = {
+  6: (t) =>
+    thread(t, [
+      { id: 601, role: "user", text: "I have four days in Lisbon in March. Can you plan them? I like food, viewpoints and a bit of history." },
+      { id: 602, role: "assistant", text: LISBON_PLAN, tokensPerSecond: 39.8 },
+      { id: 603, role: "user", text: "Can you give me day 3 as a checklist I can paste into my notes, and the trains as JSON?" },
+      { id: 604, role: "assistant", text: LISBON_DAY_3, modelRef: GONE, tokensPerSecond: 61.3 },
+      { id: 605, role: "user", text: "Perfect, thanks!" },
+      // Stored before replies kept their model: only the mark shows.
+      { id: 606, role: "assistant", text: "You're welcome. Have a good trip, and bring a light rain jacket.", modelRef: null, tokensPerSecond: null },
+    ]),
+  5: (t) =>
+    thread(t, [
+      { id: 501, role: "user", text: "Which is faster for llama.cpp on my RX 7600: Vulkan or ROCm? Read my notes in the docs folder first." },
+      {
+        id: 502,
+        role: "assistant",
+        text: "I'll read your notes first.",
+        toolCalls: [{ id: "call_notes", name: "read_file", arguments: { path: "docs/gpu-notes.md" }, recovered: false }],
+      },
+      {
+        id: 503,
+        role: "tool",
+        text: "",
+        toolResult: {
+          callId: "call_notes",
+          name: "read_file",
+          status: "ok",
+          text: "# GPU notes\n\nVulkan: 41.2 tokens/s (Qwen3 8B, Q4_K_M, all 37 layers)\nROCm 6.2: 38.0 tokens/s, broke after the driver update of 12 Nov\n",
+          imageCount: 0,
+        },
+      },
+      {
+        id: 504,
+        role: "assistant",
+        text: "",
+        toolCalls: [{ id: "call_info", name: "run_command", arguments: { command: "vulkaninfo --summary" }, recovered: false }],
+      },
+      {
+        id: 505,
+        role: "tool",
+        text: "",
+        toolResult: { callId: "call_info", name: "run_command", status: "error", text: "sh: 1: vulkaninfo: not found\n(exit code 127)", imageCount: 0 },
+      },
+      {
+        id: 506,
+        role: "assistant",
+        text: GPU_ANSWER,
+        reasoning: "The notes give both numbers. Vulkan is faster and needs no set-up. The command failed, so I cannot name the driver.",
+      },
+      { id: 507, role: "user", text: "Now run the same benchmark with both and show me the full log." },
+      { id: 508, role: "assistant", text: "", status: "error", error: TOO_LONG, tokensPerSecond: null },
+    ]),
+  4: (t) =>
+    thread(t, [
+      {
+        id: 401,
+        role: "user",
+        text: `How do I match an nginx access log line and pull out the path? This is one of mine:\n203.0.113.7 - - [30/Nov/2026:06:25:14 +0000] "GET ${LONG_PATH} HTTP/1.1" 206 1048576 "-" "curl/8.9.1"`,
+      },
+      { id: 402, role: "assistant", text: REGEX_ANSWER },
+      { id: 403, role: "user", text: ARABIC_QUESTION },
+      { id: 404, role: "assistant", text: ARABIC_ANSWER },
+    ]),
+  3: (t) =>
+    thread(t, [
+      { id: 301, role: "user", text: "What is in this picture?", imageIds: [31] },
+      { id: 302, role: "assistant", text: "A red fox, curled up asleep in the snow, with soft light behind it." },
+      {
+        id: 303,
+        role: "user",
+        text: "Summarise the release notes in three points.",
+        siblingIds: [300, 303],
+        documents: [{ id: 32, name: "release-notes-0.1.2.pdf" }],
+        mentions: [
+          { attachmentId: 33, label: "CHANGELOG.md", kind: "file", path: "/home/me/harnessUI/CHANGELOG.md", startLine: 1, endLine: 120, truncated: true },
+        ],
+      },
+      { id: 304, role: "assistant", text: NOTES_SUMMARY, siblingIds: [304] },
+    ]),
+  2: () => [],
+};
+
+/** The chats made so far, kept so a sent message stays in its chat. */
+const made = new Map<number, ChatDetail>();
+
+/** The mock's own record of chat `id`, made the first time it is asked for. */
+function kept(id: number): ChatDetail {
+  let detail = made.get(id);
+  if (!detail) {
+    const build = BUILDERS[id];
+    const plain = chatDetail(id);
+    const summary = CHATS.find((c) => c.id === id);
+    const messages = build && summary ? build(summary.updatedAt) : plain.messages;
+    detail = { ...plain, chat: { ...plain.chat, leafMessageId: messages[messages.length - 1]?.id ?? null }, messages };
+    made.set(id, detail);
+  }
+  return detail;
+}
+
+/** What `get_chat` answers: a new object each time, as the app's answer is. */
+export function chatFor(id: number): ChatDetail {
+  const detail = kept(id);
+  return { ...detail, chat: { ...detail.chat }, messages: [...detail.messages] };
+}
+
+// ---- a reply being written ----------------------------------------------------------------------
+
+/** What every sent message is answered with. */
+const REPLY = `Here is a schedule that fits a working day.
+
+## The day before
+
+1. **08:00** Feed the starter: 20 g starter, 40 g flour, 40 g water.
+2. **18:00** Mix the dough and let it rest for 30 minutes.
+3. **18:30 to 21:30** Fold it four times, 45 minutes apart.
+
+| Step | When | How long |
+| --- | --- | --- |
+| Feed | 08:00 | 10 hours |
+| Bulk rise | 18:30 | 3 to 4 hours |
+| Cold proof | 22:00 | overnight |
+
+> The dough is ready to shape when it has grown by half and wobbles like jelly.
+
+## Baking day
+
+Heat the oven to \`250 °C\` with the pot inside, then:
+
+\`\`\`text
+20 min  lid on   250 °C
+25 min  lid off  220 °C
+\`\`\`
+
+Let it cool for an hour before you cut it.`;
+
+/** `?hold=1`: how much of `REPLY` is written before it stops and stays being written. */
+const HOLD_AT = REPLY.indexOf("## Baking day") + 40;
+const hold = new URLSearchParams(location.search).get("hold") === "1";
+
+/** The reply on its way: ended by `stopReply`. */
+let writing: { stop(): void } | null = null;
+
+/** `send_message` and `regenerate`: stores `text` as the person's message (`null`: none, the
+ *  reply to the chat's last message is written again), then writes the reply in pieces to
+ *  `channel` and stores it. Ends when the reply is stored. */
+export function writeReply(
+  chatId: number,
+  text: string | null,
+  channel: { onmessage: (e: TurnStreamEvent) => void },
+): Promise<void> {
+  const detail = kept(chatId);
+  let nextId = Math.max(1000, ...detail.messages.map((m) => m.id)) + 1;
+  /** Stores a message as the answer to the chat's last one, and gives its id. */
+  const store = (m: Omit<Draft, "id">): number => {
+    const id = nextId++;
+    const [stored] = thread(Date.now() + minutes(1), [{ ...m, id }]);
+    const parentId = detail.messages[detail.messages.length - 1]?.id ?? null;
+    if (stored) detail.messages = [...detail.messages, { ...stored, parentId }];
+    detail.chat = { ...detail.chat, leafMessageId: id };
+    return id;
+  };
+  const userId = text === null ? null : store({ role: "user", text });
+  return new Promise<void>((resolve) => {
+    const send = (e: TurnStreamEvent) => channel.onmessage(e);
+    let at = 0;
+    const end = (status: MessageDto["status"]) => {
+      window.clearInterval(timer);
+      writing = null;
+      const id = store({ role: "assistant", text: REPLY.slice(0, at), status });
+      send({ type: "messageSaved", messageId: id, role: "assistant" });
+      send({ type: "finished", status, message: null });
+      resolve();
+    };
+    send({ type: "started", userMessageId: userId });
+    // About 40 pieces a second, a few characters each, as a local model writes.
+    const timer = window.setInterval(() => {
+      const until = hold ? HOLD_AT : REPLY.length;
+      if (at >= until) {
+        if (!hold) end("complete");
+        return;
+      }
+      const piece = REPLY.slice(at, Math.min(until, at + 4));
+      at += piece.length;
+      send({ type: "content", text: piece });
+      if (at % 40 < 4) {
+        const written = Math.round(at / 4);
+        send({ type: "usage", promptTokens: 412, completionTokens: written, tokensPerSecond: 40.6, contextUsed: 412 + written, nCtx: 16384 });
+      }
+    }, 25);
+    writing = { stop: () => end("stopped") };
+  });
+}
+
+/** `stop_generation`: the reply stops where it is and is stored as stopped. */
+export function stopReply() {
+  writing?.stop();
+}

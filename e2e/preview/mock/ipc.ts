@@ -6,7 +6,6 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import type { Lora, Run, RunsFilter, SearchFilter, StudioPrefs } from "../../../src/components/studio/types";
 import {
   CHATS,
-  chatDetail,
   ENDPOINTS,
   estimateFor,
   INSTALLED_CHAT_MODELS,
@@ -26,6 +25,7 @@ import {
   zimageDownload,
 } from "./data";
 import { pictureBytes } from "./pictures";
+import { chatFor, stopReply, writeReply } from "./chats";
 import { compareFacts, INSTALLED_CANT_OPEN, repoViewFor, searchPage } from "./chatModels";
 import type {
   SuggestedVoiceModel,
@@ -648,7 +648,22 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "list_chats":
       return a.query ? CHATS.filter((c) => c.title.toLowerCase().includes(String(a.query).toLowerCase())) : CHATS;
     case "get_chat":
-      return chatDetail(Number(a.chatId ?? a.id));
+      return chatFor(Number(a.chatId ?? a.id));
+    // A message sent, or Regenerate: the reply is written piece by piece (mock/chats.ts).
+    case "send_message":
+      return writeReply(Number(a.chatId), String(a.text ?? ""), a.onEvent);
+    case "regenerate":
+      return writeReply(Number(a.chatId), null, a.onEvent);
+    case "stop_generation":
+      stopReply();
+      return null;
+    // A picture attached to a message, as a `data:` URI.
+    case "get_attachment": {
+      const bytes = new Uint8Array(await pictureBytes(`attachment-${a.id}`, "fox", 640, 480, "image/jpeg"));
+      let binary = "";
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      return `data:image/jpeg;base64,${btoa(binary)}`;
+    }
     case "runtime_status":
       return RUNTIME;
     case "list_model_options":
