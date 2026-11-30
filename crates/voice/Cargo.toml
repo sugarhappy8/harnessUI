@@ -12,7 +12,7 @@ name = "voice"
 path = "src/lib.rs"
 
 [dependencies]
-# Reads MP3, WAV, FLAC, Ogg Vorbis and M4A files into samples.
+# Reads MP3, WAV, FLAC and Ogg Vorbis files into samples.
 symphonia = { workspace = true }
 # Brings the sound to the one rate the voice engine is given.
 rubato = { workspace = true }

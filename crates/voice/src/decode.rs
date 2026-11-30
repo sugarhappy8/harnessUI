@@ -1,8 +1,12 @@
 //! A person's recording read into sound the voice engine can be given (design 6.4).
 //!
-//! [`decode_file`] reads one MP3, WAV, FLAC, Ogg Vorbis or M4A (AAC) file and gives its sound
-//! back in one channel at [`REFERENCE_RATE`]. Symphonia reads the file and rubato changes
-//! the rate. It is the only function in this crate that opens a file.
+//! [`decode_file`] reads one MP3, WAV, FLAC or Ogg Vorbis file and gives its sound back in
+//! one channel at [`REFERENCE_RATE`]. Symphonia reads the file and rubato changes the rate.
+//! It is the only function in this crate that opens a file.
+//!
+//! An M4A file is not read. Its sound is AAC, which is not a codec that is free to use, so
+//! no decoder for it is built in until the owner decides to carry one. The workspace's
+//! `Cargo.toml` says how to turn it on.
 //!
 //! The file is a stranger's: it may be broken, or made to do harm. So:
 //!
@@ -132,9 +136,10 @@ const LIMITS: Limits = Limits {
 
 /// The sound of the file at `path`, in one channel at [`REFERENCE_RATE`].
 ///
-/// The file may be MP3, WAV, FLAC, Ogg Vorbis or M4A (AAC). What it is is found from its
-/// bytes; its name only says where to look first. It may be at most [`MAX_FILE_BYTES`] on
-/// disk and hold [`MIN_SECONDS`] to [`MAX_SECONDS`] of sound.
+/// The file may be MP3, WAV, FLAC or Ogg Vorbis. What it is is found from its bytes; its
+/// name only says where to look first. It may be at most [`MAX_FILE_BYTES`] on disk and hold
+/// [`MIN_SECONDS`] to [`MAX_SECONDS`] of sound. Any other kind of file, an M4A file among
+/// them, is [`DecodeError::Unreadable`].
 ///
 /// This reads the whole file and can take seconds, so it must not run on a thread that
 /// other work waits for.
@@ -515,10 +520,8 @@ mod tests {
     const FLAC: &[u8] = include_bytes!("../tests/fixtures/tone.flac");
     /// Ogg Vorbis, 16 kHz, one channel (`-ar 16000 -ac 1 -c:a libvorbis -q:a 0`).
     const OGG: &[u8] = include_bytes!("../tests/fixtures/tone.ogg");
-    /// AAC-LC in an MP4 file, 16 kHz, one channel (`-ar 16000 -ac 1 -c:a aac -b:a 16k`).
-    const M4A: &[u8] = include_bytes!("../tests/fixtures/tone.m4a");
 
-    /// The tone of the four files above: its pitch, its length and its height.
+    /// The tone of the three files above: its pitch, its length and its height.
     const FIXTURE_HZ: f64 = 440.0;
     const FIXTURE_SECONDS: f64 = 1.5;
     const FIXTURE_AMPLITUDE: f64 = 0.125;
@@ -836,9 +839,9 @@ mod tests {
         assert_is_the_tone(&from_bytes(&file).unwrap(), 2.0, 0.5, "no length");
     }
 
-    // ---- MP3, FLAC, Ogg Vorbis and AAC ---------------------------------------------------------
+    // ---- MP3, FLAC and Ogg Vorbis -------------------------------------------------------------
 
-    /// Checks one of the four fixture files. `slack` is how far from one and a half seconds
+    /// Checks one of the three fixture files. `slack` is how far from one and a half seconds
     /// the sound may be: a file may hold a little silence its encoder added.
     #[track_caller]
     fn assert_is_the_fixture_tone(name: &str, bytes: &[u8], slack: f64) {
@@ -886,10 +889,41 @@ mod tests {
         assert_is_the_fixture_tone("mine.ogg", OGG, 0.01);
     }
 
+    /// What an M4A file is made of: the box that says what kind of MP4 file it is, and the
+    /// box that holds its sound, here bytes that mean nothing.
+    fn m4a_shaped() -> Vec<u8> {
+        let sound: Vec<u8> = (0..4_000u32)
+            .map(|n| (n.wrapping_mul(2_654_435_761) >> 24) as u8)
+            .collect();
+        let mut file = 32u32.to_be_bytes().to_vec();
+        file.extend_from_slice(b"ftypM4A \0\0\x02\0M4A mp42isom\0\0\0\0");
+        file.extend_from_slice(&(8 + sound.len() as u32).to_be_bytes());
+        file.extend_from_slice(b"mdat");
+        file.extend_from_slice(&sound);
+        file
+    }
+
     #[test]
-    fn an_m4a_file_is_read() {
-        // AAC in an MP4 file comes with the silence its encoder put before and after.
-        assert_is_the_fixture_tone("mine.m4a", M4A, 0.15);
+    fn an_m4a_file_is_unreadable_while_aac_is_turned_off() {
+        use symphonia::core::codecs::audio::well_known::{
+            CODEC_ID_AAC, CODEC_ID_FLAC, CODEC_ID_MP3, CODEC_ID_PCM_S16LE, CODEC_ID_VORBIS,
+        };
+        // AAC is not a codec that is free to use, so whether to carry a decoder for it is
+        // the owner's to decide. Until then there is none, and an M4A file is one more file
+        // that is not sound this app reads.
+        let (_folder, path) = on_disk("mine.m4a", &m4a_shaped());
+        assert_eq!(decode_file(&path), Err(DecodeError::Unreadable));
+        let decoders = symphonia::default::get_codecs();
+        assert!(decoders.get_audio_decoder(CODEC_ID_AAC).is_none());
+        // The four kinds that are read each have theirs.
+        for kind in [
+            CODEC_ID_MP3,
+            CODEC_ID_FLAC,
+            CODEC_ID_VORBIS,
+            CODEC_ID_PCM_S16LE,
+        ] {
+            assert!(decoders.get_audio_decoder(kind).is_some(), "{kind}");
+        }
     }
 
     #[test]
@@ -1253,7 +1287,6 @@ mod tests {
             ("MP3", MP3),
             ("FLAC", FLAC),
             ("Ogg", OGG),
-            ("M4A", M4A),
         ] {
             for round in 0..20 {
                 let mut damaged = bytes.to_vec();
