@@ -345,10 +345,11 @@ export function ChatView() {
   const dividerAfter = summary ? summaryDividerAfter(messages, summary.lastMessageId) : null;
 
   // Stable callbacks, so the memoised messages are not rendered again for every token.
-  // [0.0.7 P6] The new message keeps the attachments left in the edit box.
+  // [0.0.7 P6] The new message keeps the attachments left in the edit box. [0.3.0 F3] The edit
+  // box hears whether the app took the message, and stays open with the edit when it did not.
   const editResend = useCallback(
     (m: MessageDto, text: string, attachmentIds: number[]) =>
-      void send(
+      send(
         text,
         m.parentId,
         undefined,
@@ -686,7 +687,7 @@ export function ChatView() {
         busy={busyHere}
         disabledReason={disabledReason}
         chatId={detail?.chat.id ?? null}
-        onSend={(t, images, documents, mentions) => void send(t, undefined, images, documents, mentions)}
+        onSend={(t, images, documents, mentions) => send(t, undefined, images, documents, mentions)}
         onStop={() => void (detail ? stop(detail.chat.id) : undefined)}
       />
       <SystemPromptDialog

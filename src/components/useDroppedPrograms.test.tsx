@@ -33,7 +33,7 @@ const ELF = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]);
 
 async function setup(chatId: number | null = CHAT) {
   await act(async () => {
-    render(<Composer busy={false} disabledReason={null} chatId={chatId} onSend={() => undefined} onStop={() => undefined} />);
+    render(<Composer busy={false} disabledReason={null} chatId={chatId} onSend={async () => true} onStop={() => undefined} />);
   });
   return screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
 }

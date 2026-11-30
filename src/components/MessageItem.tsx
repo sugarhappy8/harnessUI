@@ -70,8 +70,9 @@ interface Props {
   isLastAssistant: boolean;
   busy: boolean;
   onRegenerate: (id: number) => void;
-  /** [0.0.7 P6] With the attachments (by attachment id) the new message keeps. */
-  onEditResend: (message: MessageDto, newText: string, attachmentIds: number[]) => void;
+  /** [0.0.7 P6] With the attachments (by attachment id) the new message keeps. [0.3.0 F3]
+   *  Answers whether the app took the new message: the edit box stays open until it has. */
+  onEditResend: (message: MessageDto, newText: string, attachmentIds: number[]) => Promise<boolean>;
   onSwitchBranch: (messageId: number) => void;
 }
 
@@ -144,6 +145,12 @@ export const MessageItem = memo(function MessageItem(props: Props) {
     }
   }
 
+  /** [0.3.0 F3] Sends the edit. The box closes once the app has taken the new message; one it
+   *  refuses (the chat shows why) stays in the open box, with what is left attached. */
+  async function resend(text: string) {
+    if (await props.onEditResend(m, text, kept)) setEditing(false);
+  }
+
   async function copy() {
     try {
       if (isTauri()) await writeText(m.text);
@@ -168,8 +175,8 @@ export const MessageItem = memo(function MessageItem(props: Props) {
               if (props.busy) return;
               const text = draft.trim();
               // With attachments left, the text may be empty (a message with only an image).
-              if (text || kept.length > 0) props.onEditResend(m, text, kept);
-              setEditing(false);
+              if (text || kept.length > 0) void resend(text);
+              else setEditing(false);
             }}
           >
             {kept.length > 0 && (

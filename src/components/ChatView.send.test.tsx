@@ -1,0 +1,231 @@
+// [0.3.0 F3] The chat with its real message box and its real messages, against the app's
+// answers: a message the app refuses stays in the box (and an edit in its edit box) with the
+// reason in the error line above, and a Stop the app could not do says so.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ChatDetail, ErrorInfo, MessageDto, RuntimeStatus, TurnStreamEvent } from "../lib/types";
+
+type OnEvent = (e: TurnStreamEvent) => void;
+
+const fixtures = vi.hoisted(() => ({ details: new Map<number, unknown>() }));
+
+const ipcMock = vi.hoisted(() => ({
+  isTauri: () => false,
+  listChats: vi.fn(async () => [] as unknown[]),
+  getChat: vi.fn(async (chatId: number) => fixtures.details.get(chatId)),
+  getAttachment: vi.fn(async (id: number) => `data:image/png;base64,${id}`),
+  sendMessage: vi.fn<(opts: { chatId: number; text: string }, onEvent: OnEvent) => Promise<void>>(),
+  stopGeneration: vi.fn<(chatId?: number | null) => Promise<void>>(async () => undefined),
+  searchMentions: vi.fn(async () => ({ hits: [], indexing: false, files: 0, folders: 0 })),
+  resolveMentions: vi.fn(async () => []),
+}));
+vi.mock("../lib/ipc", () => ipcMock);
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
+vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
+vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
+vi.mock("./RuntimeIndicator", () => ({ RuntimeIndicator: () => null }));
+vi.mock("./ToolsPanel", () => ({ ToolsPanel: () => null }));
+vi.mock("./AllowAllButton", () => ({ ApprovalModeMenu: () => null, ApprovalHint: () => null }));
+vi.mock("./SystemPromptDialog", () => ({ SystemPromptDialog: () => null }));
+vi.mock("./UsageLine", () => ({ UsageLine: () => null }));
+vi.mock("./context/PinMessageButton", () => ({ PinMessageButton: () => null }));
+// The chip is left out; the box's placeholder and how a name is shown are the real ones.
+vi.mock("./FolderChip", async (original) => ({
+  ...(await original<typeof import("./FolderChip")>()),
+  FolderChip: () => null,
+}));
+
+// jsdom does not scroll.
+Element.prototype.scrollTo = () => undefined;
+
+const { useApp } = await import("../store/app");
+const { ChatView } = await import("./ChatView");
+
+function message(id: number, role: "user" | "assistant", text: string): MessageDto {
+  return {
+    id,
+    parentId: id > 1 ? id - 1 : null,
+    role,
+    text,
+    reasoning: null,
+    status: "complete",
+    modelRef: null,
+    promptTokens: null,
+    completionTokens: null,
+    tokensPerSecond: null,
+    error: null,
+    createdAt: 0,
+    siblingIds: [id],
+    imageIds: [],
+    documents: [],
+    toolCalls: [],
+    toolResult: null,
+  };
+}
+
+function chat(id: number, modelRef: string | null, messages: MessageDto[] = []): ChatDetail {
+  return {
+    chat: {
+      id,
+      title: `Chat ${id}`,
+      modelRef,
+      systemPrompt: null,
+      leafMessageId: null,
+      createdAt: 0,
+      updatedAt: 0,
+      thinking: true,
+      workingFolder: null,
+    },
+    messages,
+    summary: null,
+  };
+}
+
+const A = "/models/a.gguf";
+
+/** The runtime with the model at `path` ready. */
+function ready(path: string, over: Partial<RuntimeStatus> = {}): RuntimeStatus {
+  return {
+    state: "ready",
+    backend: null,
+    device: null,
+    modelPath: path,
+    modelName: path.split("/").pop() ?? null,
+    progress: null,
+    stage: null,
+    nCtx: 4_096,
+    supportsTools: true,
+    preserveReasoning: false,
+    thinking: false,
+    speedTps: null,
+    slow: false,
+    vision: true,
+    offloadedLayers: null,
+    totalLayers: null,
+    error: null,
+    loadStage: null,
+    adjustments: [],
+    ctxSource: null,
+    settingsChanged: false,
+    reloadWaiting: false,
+    unloadedPath: null,
+    placement: null,
+    ...over,
+  };
+}
+
+const DIFFERENT_MODEL: ErrorInfo = {
+  code: "model_not_loaded",
+  message: "A different model is loaded right now.",
+  nextStep: "Pick this chat's model again from the list at the top to load it.",
+  details: "",
+};
+
+/** Shows `open` (null: no chat open), with the runtime as given. */
+function show(open: ChatDetail | null, runtime: RuntimeStatus | null = ready(A)) {
+  if (open) fixtures.details.set(open.chat.id, open);
+  useApp.setState({
+    chats: [],
+    activeChatId: open?.chat.id ?? null,
+    detail: open,
+    runtime,
+    generation: null,
+    runningTurn: null,
+    turnNotes: null,
+    stoppedTurns: {},
+    error: null,
+    approvals: [],
+  });
+  return render(<ChatView />);
+}
+
+const box = () => screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
+const type = (value: string) => fireEvent.change(box(), { target: { value } });
+
+/** The app takes the message, writes a reply and ends the turn. */
+function taken(_opts: unknown, onEvent: OnEvent): Promise<void> {
+  onEvent({ type: "started", userMessageId: 9 });
+  onEvent({ type: "finished", status: "complete", message: null });
+  return Promise.resolve();
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  fixtures.details.clear();
+  ipcMock.sendMessage.mockImplementation(taken);
+  ipcMock.stopGeneration.mockImplementation(async () => undefined);
+});
+afterEach(cleanup);
+
+describe("a message the app refuses", () => {
+  it("stays in the box, with the reason in the error line", async () => {
+    ipcMock.sendMessage.mockRejectedValue(DIFFERENT_MODEL);
+    show(chat(1, `local:${A}`));
+    type("A long question that took a while to write");
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+    });
+    await waitFor(() => expect(ipcMock.sendMessage).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("alert").textContent).toContain("A different model is loaded right now.");
+    expect(box().value).toBe("A long question that took a while to write");
+    // Once the reason is dealt with, the same message goes.
+    ipcMock.sendMessage.mockImplementation(taken);
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+    });
+    await waitFor(() => expect(ipcMock.sendMessage).toHaveBeenCalledTimes(2));
+    expect(ipcMock.sendMessage.mock.calls[1]?.[0]).toMatchObject({
+      chatId: 1,
+      text: "A long question that took a while to write",
+    });
+    expect(box().value).toBe("");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps an edit in its edit box, with the reason in the error line", async () => {
+    ipcMock.sendMessage.mockRejectedValue(DIFFERENT_MODEL);
+    show(chat(1, `local:${A}`, [message(1, "user", "What is 2 + 2?"), message(2, "assistant", "4")]));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Edit and resend" }));
+    });
+    const edit = screen.getByRole("textbox", { name: "Edit message" });
+    fireEvent.change(edit, { target: { value: "What is 3 + 3?" } });
+    await act(async () => {
+      // The edit box's own Send (the message box has one too).
+      fireEvent.click(within(edit.closest("form")!).getByRole("button", { name: "Send" }));
+    });
+    await waitFor(() => expect(ipcMock.sendMessage).toHaveBeenCalledTimes(1));
+    expect(ipcMock.sendMessage.mock.calls[0]?.[0]).toMatchObject({ chatId: 1, text: "What is 3 + 3?", parentId: null });
+    expect(screen.getByRole("alert").textContent).toContain("A different model is loaded right now.");
+    expect((screen.getByRole("textbox", { name: "Edit message" }) as HTMLTextAreaElement).value).toBe("What is 3 + 3?");
+  });
+});
+
+describe("a Stop the app could not do", () => {
+  it("shows the error", async () => {
+    const failed: ErrorInfo = {
+      code: "unexpected",
+      message: "The reply could not be stopped.",
+      nextStep: "Try again.",
+      details: "",
+    };
+    ipcMock.stopGeneration.mockRejectedValue(failed);
+    // The reply never ends by itself.
+    ipcMock.sendMessage.mockImplementation((_opts, onEvent) => {
+      onEvent({ type: "started", userMessageId: 9 });
+      return new Promise<void>(() => undefined);
+    });
+    show(chat(1, "remote:1:m"));
+    type("hi");
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+    });
+    await act(async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    });
+    expect(ipcMock.stopGeneration).toHaveBeenCalledWith(1);
+    expect(screen.getByRole("alert").textContent).toContain("The reply could not be stopped.");
+    // The reply goes on, so Stop is still there.
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+  });
+});

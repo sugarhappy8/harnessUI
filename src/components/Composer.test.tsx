@@ -33,8 +33,9 @@ const ok = (label: string): MentionCheck => ({
   truncated: false,
 });
 
+/** `onSend` answers whether the app took the message: yes, unless a test says otherwise. */
 function setup(chatId: number | null = 3) {
-  const onSend = vi.fn();
+  const onSend = vi.fn().mockResolvedValue(true);
   render(<Composer busy={false} disabledReason={null} chatId={chatId} onSend={onSend} onStop={() => undefined} />);
   const box = screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
   return { onSend, box };
@@ -255,6 +256,110 @@ describe("app:compose-images", () => {
     expect(shown.map((img) => img.getAttribute("alt"))).toEqual(["lighthouse-1.png"]);
     expect(shown[0]?.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgoStudio");
     expect(useStudio.getState().view).toBe("chat");
+  });
+});
+
+// [0.3.0 F3] The box was emptied the moment Enter was pressed. When the app then refused the
+// message (a different model loaded, a model that reads no pictures, a document too big), the
+// text and everything attached were gone. The box now empties only once the app has taken the
+// message.
+describe("a send the app refuses (0.3.0 F3)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.searchMentions.mockImplementation(async (_chat, query) => ({
+      hits: [ADD, NOTES].filter((h) => h.label.includes(query)),
+      indexing: false,
+      files: 2,
+      folders: 1,
+    }));
+    ipcMock.resolveMentions.mockImplementation(async (_chat, mentions) => mentions.map((m) => ok(m.path)));
+  });
+  afterEach(cleanup);
+
+  const picture = { mime: "image/png", fileName: "screenshot.png", data: "iVBORw0KGgoShot" };
+  const attachments = () => screen.getByRole("group", { name: "Attachments" });
+
+  /** A message with text, a mention, a picture and a file, ready to send. */
+  async function write(box: HTMLTextAreaElement) {
+    type(box, "explain @ad");
+    fireEvent.click(await screen.findByRole("option"));
+    type(box, `${box.value}and this picture`);
+    act(() => {
+      window.dispatchEvent(new CustomEvent(COMPOSE_IMAGES_EVENT, { detail: [picture] }));
+    });
+    fireEvent.paste(box, {
+      clipboardData: { files: [new File(["some notes"], "notes.md", { type: "text/markdown" })] },
+    });
+    await within(attachments()).findByText("notes.md");
+  }
+
+  it("keeps the text, the picture, the file and the mention", async () => {
+    const { box, onSend } = setup();
+    onSend.mockResolvedValue(false);
+    await write(box);
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(box.value).toBe("explain @calc.py#add and this picture");
+    expect(within(attachments()).getByRole("img").getAttribute("alt")).toBe("screenshot.png");
+    expect(within(attachments()).getByText("notes.md")).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Mentions" }).textContent).toContain("calc.py#add");
+    // It can be sent again as it is once the reason is dealt with.
+    onSend.mockResolvedValue(true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    expect(onSend.mock.calls[1]).toEqual(onSend.mock.calls[0]);
+    expect(box.value).toBe("");
+    expect(screen.queryByRole("group", { name: "Attachments" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Mentions" })).toBeNull();
+  });
+
+  it("empties the box only once the app has taken the message", async () => {
+    const { box, onSend } = setup();
+    let answer: (taken: boolean) => void = () => undefined;
+    onSend.mockImplementation(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    await write(box);
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    // The app is still checking the message: nothing has left the box.
+    expect(box.value).toBe("explain @calc.py#add and this picture");
+    expect(within(attachments()).getByRole("img")).toBeTruthy();
+    // Enter again, or Send, sends nothing more meanwhile.
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      answer(true);
+    });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(box.value).toBe("");
+    expect(screen.queryByRole("group", { name: "Attachments" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Mentions" })).toBeNull();
+  });
+
+  it("leaves in the box what was typed and attached after Enter, before the app answered", async () => {
+    const { box, onSend } = setup();
+    let answer: (taken: boolean) => void = () => undefined;
+    onSend.mockImplementation(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    type(box, "First question");
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    // The next message is started while the first is still on its way.
+    type(box, "First questionAnd a second one");
+    act(() => {
+      window.dispatchEvent(new CustomEvent(COMPOSE_IMAGES_EVENT, { detail: [picture] }));
+    });
+    await act(async () => {
+      answer(true);
+    });
+    expect(box.value).toBe("And a second one");
+    expect(within(attachments()).getByRole("img").getAttribute("alt")).toBe("screenshot.png");
   });
 });
 
