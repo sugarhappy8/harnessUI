@@ -1455,6 +1455,27 @@ fn the_engine_stops_when_the_app_quits() {
     assert!(voice < chat);
 }
 
+/// The engine stops before an update is installed: only once the package is here (a refusal
+/// or a failed download stops nothing), and before the installer starts.
+#[test]
+fn the_engine_stops_before_an_update_is_installed() {
+    let updates = product(include_str!("../updates.rs"));
+    let install = part(&updates, "pub async fn install_update(", "\n}\n");
+    let package = install
+        .find("package_to_install(")
+        .expect("the package is fetched first");
+    let voice = install
+        .find("crate::voice::stop(&app).await;")
+        .expect("installing stops the voice engine");
+    let installed = install
+        .find("package.update.install(")
+        .expect("the install");
+    assert!(
+        package < voice && voice < installed,
+        "only once the package is here, and before it is installed"
+    );
+}
+
 // ---- the app's own launch ---------------------------------------------------------------------
 
 /// What the voice engine's server is started with: the two files, one slot, the context and
