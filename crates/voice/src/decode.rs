@@ -25,6 +25,9 @@
 //!   stepped over, up to 64 of them (`MAX_BAD_PACKETS`); after that, or when the file ends
 //!   early, the sound read so far is kept. A file with something wrong in it and less than
 //!   [`MIN_SECONDS`] of sound is [`DecodeError::Unreadable`].
+//! - **A file cannot keep the reader busy with nothing.** After 100,000 pieces in a row
+//!   that hold no sound (`MAX_EMPTY_PACKETS`) the rest of the file is left out, like the
+//!   rest of a broken file.
 //! - **Nothing here panics on a file.** The readers are other people's code, so a panic in
 //!   them is caught and counts as a broken file.
 //!
@@ -40,10 +43,10 @@ use std::path::Path;
 
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Indexing, Resampler};
-use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, TrackType};
+use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 
@@ -71,6 +74,11 @@ const SOURCE_RATES: std::ops::RangeInclusive<u32> = 4_000..=384_000;
 /// How many pieces of a file may fail to be read before the rest of it is left out. Players
 /// step over a broken piece the same way; 64 of them are a second or two of sound.
 const MAX_BAD_PACKETS: u32 = 64;
+
+/// How many pieces in a row may hold no sound before the rest of the file is left out. A
+/// real file has a few such pieces where its sound starts; this many are a file made to
+/// keep the reader busy.
+const MAX_EMPTY_PACKETS: u32 = 100_000;
 
 /// The most pieces that are taken from one file. 30 minutes of sound are well under a
 /// million pieces in every format read here, so this only stops a file made to keep the
@@ -209,12 +217,23 @@ fn decode_source(
     extension: Option<&str>,
     limits: &Limits,
 ) -> Result<Decoded, DecodeError> {
+    sound_from(limits, |samples| {
+        read_all(source, extension, limits, samples)
+    })
+}
+
+/// The answer for the sound `read` puts into the list it is given. `read` says `Ok(true)`
+/// when it came to the end of a file with nothing wrong in it, and `Ok(false)` when a part
+/// of the file could not be read and the list holds the rest. A panic in `read` counts as
+/// a part that could not be read.
+fn sound_from(
+    limits: &Limits,
+    read: impl FnOnce(&mut Vec<f32>) -> Result<bool, DecodeError>,
+) -> Result<Decoded, DecodeError> {
     let mut samples = Vec::new();
     // The sound read before a panic is in `samples` and is whole samples, so it is kept
     // like the sound before any other broken stretch.
-    let read = panic::catch_unwind(AssertUnwindSafe(|| {
-        read_all(source, extension, limits, &mut samples)
-    }));
+    let read = panic::catch_unwind(AssertUnwindSafe(|| read(&mut samples)));
     let whole = match read {
         Ok(read) => read?,
         Err(_) => false,
@@ -233,9 +252,8 @@ fn decode_source(
     Ok(Decoded { samples, seconds })
 }
 
-/// Reads the sound of `source` into `out`. `Ok(true)` when the file was read to its end and
-/// nothing in it was wrong; `Ok(false)` when a part of it could not be read, and `out`
-/// holds the rest.
+/// Reads the sound of `source` into `out`: finds what kind of file it is and which decoder
+/// it needs, then leaves the rest to [`read_packets`], whose answer this gives.
 fn read_all(
     source: Box<dyn MediaSource>,
     extension: Option<&str>,
@@ -277,10 +295,31 @@ fn read_all(
     let mut decoder = symphonia::default::get_codecs()
         .make_audio_decoder(about, &AudioDecoderOptions::default())
         .map_err(|_| DecodeError::Unreadable)?;
+    read_packets(
+        format.as_mut(),
+        decoder.as_mut(),
+        track_id,
+        said_frames,
+        limits,
+        out,
+    )
+}
 
+/// Takes the sound of one track of a file, piece by piece, from its reader through its
+/// decoder into `out`. `said_frames` is how many samples the file says the track has in
+/// each channel. `Ok(true)` when the file was read to its end and nothing in it was wrong;
+/// `Ok(false)` when a part of it could not be read, and `out` holds the rest.
+fn read_packets(
+    format: &mut dyn FormatReader,
+    decoder: &mut dyn AudioDecoder,
+    track_id: u32,
+    said_frames: Option<u64>,
+    limits: &Limits,
+    out: &mut Vec<f32>,
+) -> Result<bool, DecodeError> {
     let mut mixer: Option<Mixer> = None;
     let mut interleaved = Vec::new();
-    let (mut packets, mut bad) = (0u64, 0u32);
+    let (mut packets, mut bad, mut empty) = (0u64, 0u32, 0u32);
     let whole = loop {
         packets += 1;
         if packets > MAX_PACKETS {
@@ -304,8 +343,13 @@ fn read_all(
             Err(_) => break false,
         };
         if audio.frames() == 0 {
+            empty += 1;
+            if empty == MAX_EMPTY_PACKETS {
+                break false;
+            }
             continue;
         }
+        empty = 0;
         let (rate, channels) = (audio.spec().rate(), audio.num_planes());
         let mixer = match &mut mixer {
             Some(mixer) => mixer,
@@ -1340,6 +1384,192 @@ mod tests {
                 }
             }
         }
+    }
+
+    // ---- A reader made to keep this busy -------------------------------------------------------
+
+    use symphonia::core::audio::{AudioBuffer, AudioSpec, Channels, GenericAudioBufferRef};
+    use symphonia::core::codecs::CodecInfo;
+    use symphonia::core::codecs::audio::{AudioCodecParameters, FinalizeResult};
+    use symphonia::core::errors::SeekErrorKind;
+    use symphonia::core::formats::{
+        FORMAT_ID_NULL, FormatInfo, MediaInfo, SeekMode, SeekTo, SeekedTo, Track,
+    };
+    use symphonia::core::meta::{Metadata, MetadataLog};
+    use symphonia::core::packet::{Packet, PacketRef};
+    use symphonia::core::units::{Duration, Timestamp};
+
+    /// A stand-in for a file's reader. It gives one piece after another for as long as its
+    /// plan says, and counts how many it was asked for.
+    struct MadeUpFile {
+        /// How many samples the piece of this number holds, or `None` where the file ends.
+        plan: fn(u64) -> Option<usize>,
+        asked: Arc<AtomicU64>,
+        tracks: Vec<Track>,
+        about: MediaInfo,
+        tags: MetadataLog,
+    }
+
+    impl FormatReader for MadeUpFile {
+        fn format_info(&self) -> &FormatInfo {
+            &FormatInfo {
+                format: FORMAT_ID_NULL,
+                short_name: "made-up",
+                long_name: "A file made up by a test",
+            }
+        }
+
+        fn media_info(&self) -> &MediaInfo {
+            &self.about
+        }
+
+        fn metadata(&mut self) -> Metadata<'_> {
+            self.tags.metadata()
+        }
+
+        fn seek(&mut self, _: SeekMode, _: SeekTo) -> symphonia::core::errors::Result<SeekedTo> {
+            Err(Error::SeekError(SeekErrorKind::Unseekable))
+        }
+
+        fn tracks(&self) -> &[Track] {
+            &self.tracks
+        }
+
+        fn next_packet(&mut self) -> symphonia::core::errors::Result<Option<Packet>> {
+            let number = self.asked.fetch_add(1, Ordering::Relaxed);
+            // The piece is nothing but the number of samples it stands for.
+            Ok((self.plan)(number).map(|samples| {
+                let data = (samples as u64).to_le_bytes();
+                Packet::new(0, Timestamp::ZERO, Duration::ZERO, data)
+            }))
+        }
+
+        fn into_inner<'s>(self: Box<Self>) -> MediaSourceStream<'s>
+        where
+            Self: 's,
+        {
+            MediaSourceStream::new(Box::new(Cursor::new(Vec::new())), Default::default())
+        }
+    }
+
+    /// The decoder that goes with [`MadeUpFile`]: each piece becomes as many samples as it
+    /// says, in one channel at the rate that needs no change, all a quarter of full scale.
+    struct MadeUpDecoder {
+        sound: AudioBuffer<f32>,
+        about: AudioCodecParameters,
+    }
+
+    impl AudioDecoder for MadeUpDecoder {
+        fn reset(&mut self) {}
+
+        fn codec_info(&self) -> &CodecInfo {
+            &CodecInfo {
+                short_name: "made-up",
+                long_name: "Sound made up by a test",
+                profiles: &[],
+            }
+        }
+
+        fn codec_params(&self) -> &AudioCodecParameters {
+            &self.about
+        }
+
+        fn decode_ref(
+            &mut self,
+            packet: &PacketRef<'_>,
+        ) -> symphonia::core::errors::Result<GenericAudioBufferRef<'_>> {
+            let samples = u64::from_le_bytes(packet.data.try_into().unwrap()) as usize;
+            self.sound.clear();
+            self.sound.render(Some(samples), &[0.25]);
+            Ok(self.last_decoded())
+        }
+
+        fn finalize(&mut self) -> FinalizeResult {
+            FinalizeResult::default()
+        }
+
+        fn last_decoded(&self) -> GenericAudioBufferRef<'_> {
+            GenericAudioBufferRef::F32(&self.sound)
+        }
+    }
+
+    /// The most samples one made-up piece holds: a twentieth of a second.
+    const PIECE: usize = RATE as usize / 20;
+
+    /// Reads a made-up file with this plan. Gives the answer and how many pieces the reader
+    /// was asked for.
+    fn read_made_up(plan: fn(u64) -> Option<usize>) -> (Result<Decoded, DecodeError>, u64) {
+        let asked = Arc::new(AtomicU64::new(0));
+        let mut file = MadeUpFile {
+            plan,
+            asked: asked.clone(),
+            tracks: vec![Track::new(0)],
+            about: MediaInfo::default(),
+            tags: MetadataLog::default(),
+        };
+        let mut decoder = MadeUpDecoder {
+            sound: AudioBuffer::new(AudioSpec::new(RATE, Channels::Discrete(1)), PIECE),
+            about: AudioCodecParameters::new(),
+        };
+        let sound = sound_from(&LIMITS, |samples| {
+            read_packets(&mut file, &mut decoder, 0, None, &LIMITS, samples)
+        });
+        (sound, asked.load(Ordering::Relaxed))
+    }
+
+    #[test]
+    fn a_made_up_file_is_read_like_a_real_one() {
+        // Thirty pieces of sound and the end: a second and a half, and one more ask to
+        // learn that there is no more.
+        let (sound, asked) = read_made_up(|piece| (piece < 30).then_some(PIECE));
+        let sound = sound.unwrap();
+        assert_eq!(sound.seconds, 1.5);
+        assert!(sound.samples.iter().all(|sample| *sample == 0.25));
+        assert_eq!(asked, 31);
+        // Nine empty pieces among the thirty, as real files have a few, change nothing.
+        let (sound, asked) = read_made_up(|piece| match piece {
+            0..3 | 10..13 | 30..33 => Some(0),
+            3..39 => Some(PIECE),
+            _ => None,
+        });
+        assert_eq!(sound.unwrap().seconds, 1.5);
+        assert_eq!(asked, 40);
+        // The same pieces with too little sound: a whole file that is too short.
+        let (sound, _) = read_made_up(|piece| (piece < 10).then_some(PIECE));
+        assert_eq!(sound, Err(DecodeError::TooShort));
+    }
+
+    #[test]
+    fn reading_stops_after_a_hundred_thousand_empty_pieces_in_a_row() {
+        const LIMIT: u64 = MAX_EMPTY_PACKETS as u64;
+        assert_eq!(LIMIT, 100_000);
+        // A second and a quarter of sound, then empty pieces without end: the sound is
+        // kept, and the reader is asked for no piece after the last empty one it may give.
+        let (sound, asked) = read_made_up(|piece| Some(if piece < 25 { PIECE } else { 0 }));
+        assert_eq!(sound.unwrap().seconds, 1.25);
+        assert_eq!(asked, 25 + LIMIT);
+        // Half a second of sound first: too little, from a file that is not whole.
+        let (sound, asked) = read_made_up(|piece| Some(if piece < 10 { PIECE } else { 0 }));
+        assert_eq!(sound, Err(DecodeError::Unreadable));
+        assert_eq!(asked, 10 + LIMIT);
+        // One empty piece fewer than the limit, with sound on both sides of them: all the
+        // sound is kept, and the file is whole. So it is pieces in a row that are counted,
+        // and sound starts the count again.
+        let (sound, asked) = read_made_up(|piece| match piece {
+            0..20 => Some(PIECE),
+            20..100_019 => Some(0),
+            100_019..100_029 => Some(PIECE),
+            100_029..200_028 => Some(0),
+            _ => None,
+        });
+        assert_eq!(sound.unwrap().seconds, 1.5);
+        assert_eq!(asked, 200_029);
+        let (sound, _) = read_made_up(|piece| match piece {
+            0..10 => Some(PIECE),
+            10..100_009 => Some(0),
+            _ => None,
+        });
+        assert_eq!(sound, Err(DecodeError::TooShort));
     }
 
     // ---- The error ----------------------------------------------------------------------------
