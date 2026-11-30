@@ -1,13 +1,56 @@
-# Lane wt/r1 (worktree /home/user/hu-r1). Base commit: c2ed5fac4ef5ff6eb35258e333460245bb5e7823. Lane head when saved: c2ed5fac4ef5ff6eb35258e333460245bb5e7823. Saved 2026-11-30T02:59:54Z.
+# Lane wt/r1 (worktree /home/user/hu-r1). Base commit: c2ed5fac4ef5ff6eb35258e333460245bb5e7823. Lane head when saved: c2ed5fac4ef5ff6eb35258e333460245bb5e7823. Saved 2026-11-30T05:24:27Z.
 # Holds committed and uncommitted work of the lane. Restore: git checkout -b wt/r1 c2ed5fac4ef5ff6eb35258e333460245bb5e7823 && git apply --index --whitespace=nowarn <this file>
+diff --git a/e2e/preview/mock/chatModels.ts b/e2e/preview/mock/chatModels.ts
+index 65d5277..9b28f5b 100644
+--- a/e2e/preview/mock/chatModels.ts
++++ b/e2e/preview/mock/chatModels.ts
+@@ -81,6 +81,8 @@ export function cantOpenView(): RepoView {
+       fit: fitOf(verdictFor(f.size), f.size * 1.08),
+       installed: false,
+       hasChecksum: true,
++      // 0.3.0 F7: what each file's own first bytes say.
++      check: "unknownKind" as const,
+     })),
+     incomplete: [],
+     card: "# Inkling 2 Mini 26B\n\nA made-up model card for the preview.",
+@@ -117,6 +119,8 @@ export function opensView(): RepoView {
+       fit: fitOf("green", size * 1.1),
+       installed: false,
+       hasChecksum: true,
++      // 0.3.0 F7: each file's own first bytes were read, and the chat can open it.
++      check: "opens" as const,
+     })),
+     incomplete: [],
+     card: null,
 diff --git a/src-tauri/src/hub.rs b/src-tauri/src/hub.rs
-index 4e5d541..e04a6e7 100644
+index 4e5d541..caba152 100644
 --- a/src-tauri/src/hub.rs
 +++ b/src-tauri/src/hub.rs
-@@ -387,6 +387,10 @@ pub async fn hub_repo(
-     // A file in an early layout of a kind the engine knows (an early Inkling 2 upload) still
-     // cannot load; no update brings it, and the name alone would have said it can.
-     .with_layout(summary.as_ref().is_some_and(|s| s.older_layout));
+@@ -21,6 +21,8 @@ use crate::state::AppState;
+ 
+ mod compare;
+ use compare::{Hub as _, LiveHub};
++// 0.3.0 (F7): what the runner makes of one file, from the file's own first bytes.
++pub(crate) mod file_check;
+ // 0.0.7 (P2): which image file a load uses, ones that could not be read, downloading one.
+ pub mod image_file;
+ 
+@@ -376,17 +378,11 @@ pub async fn hub_repo(
+             has_checksum: v.files.iter().all(|f| f.sha256.is_some()),
+         });
+     }
+-    // The page claims "this version can't open it" only on evidence that holds together: the
+-    // smallest file's header and Hugging Face's listing (`arch::page_architecture`). A header
+-    // with no kind is not read, and two that disagree claim nothing.
+-    let judged = models::arch::page_architecture(
+-        summary.as_ref().map(|s| s.architecture.as_str()),
+-        detail.gguf.as_ref().and_then(|g| g.architecture.as_deref()),
+-        detail.info.pipeline_tag.as_deref(),
+-    )
+-    // A file in an early layout of a kind the engine knows (an early Inkling 2 upload) still
+-    // cannot load; no update brings it, and the name alone would have said it can.
+-    .with_layout(summary.as_ref().is_some_and(|s| s.older_layout));
++    let judged = page_kind(summary.as_ref(), &detail);
 +    let (template_tools, template_thinking) = template_flags(
 +        summary.as_ref(),
 +        (detail.template_tools, detail.template_thinking),
@@ -15,7 +58,7 @@ index 4e5d541..e04a6e7 100644
      Ok(RepoView {
          architecture_supported: judged.supported,
          cant_open_why: judged.why,
-@@ -396,12 +400,8 @@ pub async fn hub_repo(
+@@ -396,12 +392,8 @@ pub async fn hub_repo(
              .and_then(|s| s.context_length)
              .or(detail.gguf.as_ref().and_then(|g| g.context_length)),
          parameters: detail.gguf.as_ref().and_then(|g| g.parameters),
@@ -30,10 +73,29 @@ index 4e5d541..e04a6e7 100644
          id: detail.id,
          commit: detail.commit,
          gated: detail.gated,
-@@ -414,6 +414,19 @@ pub async fn hub_repo(
+@@ -414,6 +406,38 @@ pub async fn hub_repo(
      })
  }
  
++/// What a repository's page says about the kind of its model, and so does its Compare column
++/// (one judge, so the two cannot disagree). The page claims "this version can't open it" only
++/// on evidence that holds together: `summary`, the header of the repository's smallest file
++/// (when it was read), Hugging Face's listing and the author's task
++/// (`arch::page_architecture`). A header with no kind is not read, and two that disagree claim
++/// nothing. A file in an early layout of a kind the engine knows (an early Inkling 2 upload)
++/// still cannot load; no update brings it, and the name alone would have said it can.
++pub(crate) fn page_kind(
++    summary: Option<&ModelSummary>,
++    detail: &models::hf::RepoDetail,
++) -> models::arch::PageArchitecture {
++    models::arch::page_architecture(
++        summary.map(|s| s.architecture.as_str()),
++        detail.gguf.as_ref().and_then(|g| g.architecture.as_deref()),
++        detail.info.pipeline_tag.as_deref(),
++    )
++    .with_layout(summary.is_some_and(|s| s.older_layout))
++}
++
 +/// Whether the model's chat template knows tools and thinking (in that order), for the badges
 +/// of a repository's page and a Compare column. `summary` is the header read from the first
 +/// megabytes of a file, `listing` what Hugging Face's own listing says (it reads the whole
@@ -50,10 +112,162 @@ index 4e5d541..e04a6e7 100644
  // ---- Token ------------------------------------------------------------------
  
  #[derive(Debug, Clone, Serialize)]
-@@ -2267,6 +2280,38 @@ mod tests {
+@@ -997,6 +1021,10 @@ pub struct InstalledModelDto {
+     pub projector_path: Option<String>,
+     pub summary: Option<serde_json::Value>,
+     pub architecture_supported: Option<bool>,
++    /// 0.3.0 (F7): set with `architecture_supported == Some(false)` when no newer version
++    /// would change it (a speech or picture model, a file in an early layout): the row says
++    /// what the model's page says, not that a newer version may open it.
++    pub cant_open_why: Option<models::arch::Why>,
+     /// The path the model loaded or loading now was loaded with, when it is this row's
+     /// file under any spelling (a link, a mapped drive), so Delete asks before unloading it
+     /// (0.0.6 item 8). Sent only then.
+@@ -1037,10 +1065,25 @@ pub async fn list_installed_models(
+     let models_dir = models_dir(&app).await;
+     let in_use = InUse::of(&all);
+     let gen_files = state.store.gen_model_files().await?;
++    // 0.3.0 (F7): what each file's own first bytes say about its kind and layout, read once
++    // in a session and off this thread; the list never waits for a slow disk.
++    let kinds = file_check::local_kinds(
++        all.iter().map(|m| m.path.clone()).collect(),
++        file_check::LIST_WAIT,
++    )
++    .await;
++    let dev = dev_engine();
+     let mut out = Vec::new();
+     for m in all {
+-        let stored: StoredSummary =
++        let mut stored: StoredSummary =
+             serde_json::from_value(m.gguf_summary.clone()).unwrap_or_default();
++        let file = kinds.get(&m.path);
++        let (architecture_supported, cant_open_why) =
++            installed_verdict(stored.architecture.as_deref(), file, dev);
++        // A row saved without its kind names the one its file gives, for the row's words.
++        if stored.architecture.is_none() {
++            stored.architecture = file.map(|kind| kind.name.clone());
++        }
+         let preview = match m.source {
+             ModelSource::Download => delete_preview(&m, &models_dir, |f| {
+                 in_use.by_other_than(m.id, f) || used_elsewhere(&[], &gen_files, f)
+@@ -1059,10 +1102,8 @@ pub async fn list_installed_models(
+                 ModelSource::Import => "import".into(),
+             },
+             projector_path: image.path,
+-            architecture_supported: stored
+-                .architecture
+-                .as_deref()
+-                .map(models::arch::is_supported),
++            architecture_supported,
++            cant_open_why,
+             summary: stored
+                 .architecture
+                 .is_some()
+@@ -1081,6 +1122,36 @@ pub async fn list_installed_models(
+     Ok(out)
+ }
+ 
++/// What a row of Models → Installed says about whether the runner can open its file
++/// (`architecture_supported`, and why when no update would change it). `saved_kind` is the
++/// kind saved with the row when it was installed; `file` what the file's own first bytes say
++/// now (`file_check::local_kind`), when they were read.
++/// The file decides when it could be judged (an early layout is in no saved row, and a row
++/// saved before 0.0.6 has no kind); else the saved kind, where a speech or picture kind is
++/// not for chat whatever the runner knows. `None` first: nothing says what the file is, or a
++/// development engine (`dev_engine`) may know a kind the list lacks.
++fn installed_verdict(
++    saved_kind: Option<&str>,
++    file: Option<&file_check::Kind>,
++    dev_engine: bool,
++) -> (Option<bool>, Option<models::arch::Why>) {
++    if let Some(check) = file.and_then(|kind| kind.check(dev_engine)) {
++        return (Some(check.opens()), check.why());
++    }
++    let Some(kind) = saved_kind.map(str::trim) else {
++        return (None, None);
++    };
++    // Saved from the whole header at install: a file that names no kind ("unknown") cannot
++    // open, and no engine changes that.
++    let named = !kind.is_empty() && kind != "unknown";
++    match models::arch::not_for_chat(Some(kind), None) {
++        Some(why) => (Some(false), Some(why)),
++        None if models::arch::is_supported(kind) => (Some(true), None),
++        None if dev_engine && named => (None, None),
++        None => (Some(false), None),
++    }
++}
++
+ /// Whether a development runtime directory is in use (`APP_DEV_LLAMA_DIR`): its engine may know
+ /// more kinds than the list of the pinned build does.
+ pub(crate) fn dev_engine() -> bool {
+@@ -2267,6 +2338,102 @@ mod tests {
          );
      }
  
++    /// D6: an installed speech or picture file, or one in an early layout (installed before
++    /// the app refused them), read as fine on its Installed row: only the saved kind's name
++    /// was asked whether the runner knows it, and it knows "kokoro" and "inkling2". The row
++    /// is judged as the model's page and the load judge the file.
++    #[test]
++    fn an_installed_file_that_is_not_for_chat_says_so_on_its_row() {
++        use file_check::Kind;
++        use models::arch::Why;
++        let file = |w: models::gguf::testing::Writer| Kind::of_first_bytes(&w.build());
++        // From the kind saved with the row alone (the file was not read in time).
++        assert_eq!(installed_verdict(Some("qwen3"), None, false), (Some(true), None));
++        assert_eq!(
++            installed_verdict(Some("futurearch"), None, false),
++            (Some(false), None)
++        );
++        assert_eq!(
++            installed_verdict(Some("kokoro"), None, false),
++            (Some(false), Some(Why::Speech))
++        );
++        assert_eq!(
++            installed_verdict(Some("flux"), None, false),
++            (Some(false), Some(Why::Picture))
++        );
++        // A row saved without its kind: nothing to say. One whose file names none (read whole
++        // when it was installed) cannot open, as before, whatever the engine.
++        assert_eq!(installed_verdict(None, None, false), (None, None));
++        for dev_engine in [false, true] {
++            assert_eq!(
++                installed_verdict(Some("unknown"), None, dev_engine),
++                (Some(false), None)
++            );
++        }
++        // The file's own first bytes: an early layout is in no saved row.
++        let early = file(header_of("inkling2").u32("inkling2.num_loops", 2));
++        assert_eq!(
++            installed_verdict(Some("inkling2"), early.as_ref(), false),
++            (Some(false), Some(Why::Layout))
++        );
++        // They decide for a row saved without its kind too.
++        assert_eq!(
++            installed_verdict(None, file(header_of("kokoro")).as_ref(), false),
++            (Some(false), Some(Why::Speech))
++        );
++        assert_eq!(
++            installed_verdict(None, file(header_of("futurearch")).as_ref(), false),
++            (Some(false), None)
++        );
++        assert_eq!(
++            installed_verdict(None, file(header_of("qwen3")).as_ref(), false),
++            (Some(true), None)
++        );
++        // A development engine may open a kind the list lacks: the row claims nothing then,
++        // as the model's settings do. It never chats with a speech model.
++        assert_eq!(installed_verdict(Some("futurearch"), None, true), (None, None));
++        assert_eq!(
++            installed_verdict(None, file(header_of("futurearch")).as_ref(), true),
++            (Some(true), None)
++        );
++        assert_eq!(
++            installed_verdict(Some("kokoro"), None, true),
++            (Some(false), Some(Why::Speech))
++        );
++    }
++
 +    /// D5: the header is read from the first megabytes of a file, and a tokenizer's lists can
 +    /// push the chat template past them. The header then says nothing about tools, and the
 +    /// page said "no tools" for a model that has them: Hugging Face's listing reads the whole
@@ -90,7 +304,7 @@ index 4e5d541..e04a6e7 100644
      /// (5 repositories, about 65,000 downloads, were offered after the bump as 9 to 17 GB
      /// downloads that would have failed afterwards). The click refuses them, with the reason
 diff --git a/src-tauri/src/hub/compare.rs b/src-tauri/src/hub/compare.rs
-index 045f020..ede7d59 100644
+index 045f020..3286a73 100644
 --- a/src-tauri/src/hub/compare.rs
 +++ b/src-tauri/src/hub/compare.rs
 @@ -1057,10 +1057,13 @@ async fn catalog_item<P: Plans>(
@@ -125,23 +339,156 @@ index 045f020..ede7d59 100644
          }
          Err(err) => {
              f.problem.get_or_insert(problem_of(&err));
-@@ -1199,6 +1201,8 @@ async fn repo_item<P: Plans>(
+@@ -1187,7 +1189,8 @@ async fn repo_item<P: Plans>(
+         return f;
+     };
+     // The header of the repository's smallest file (the repository page reads the same
+-    // one): the model's shape is the same in every file of the repository.
++    // one): the model's shape is the same in every file of the repository. What it says
++    // about the kind is one witness of three, as on the page.
+     let Some(head_file) = smallest else {
+         return f;
+     };
+@@ -1199,6 +1202,15 @@ async fn repo_item<P: Plans>(
              }
              let parameters = d.gguf.as_ref().and_then(|g| g.parameters);
              let mut ff = file_facts(&s, parameters, projector_bytes > 0, quant);
 +            (ff.tools, ff.thinking) =
 +                super::template_flags(Some(&s), (d.template_tools, d.template_thinking));
++            // The kind is judged as the repository's page judges it, not by this one header:
++            // the smallest file is often a helper (a patch file that names no kind, a draft
++            // model), and a good repository then read "Not checked".
++            let judged = super::page_kind(Some(&s), &d);
++            ff.architecture = judged.name.as_deref().and_then(architecture_text);
++            ff.engine_knows = judged.supported;
++            ff.cant_open_why = judged.why;
              if head_file != file {
                  // Another file's quantisation is not this one's.
                  ff.quantization = f.quant.clone();
+@@ -1209,11 +1221,7 @@ async fn repo_item<P: Plans>(
+             f.problem.get_or_insert(problem_of(&err));
+             // What the listing says about the files, when the header cannot be read.
+             if let Some(g) = &d.gguf {
+-                let judged = models::arch::page_architecture(
+-                    None,
+-                    g.architecture.as_deref(),
+-                    d.info.pipeline_tag.as_deref(),
+-                );
++                let judged = super::page_kind(None, &d);
+                 f.file_facts = Some(FileFacts {
+                     architecture: g.architecture.as_deref().and_then(architecture_text),
+                     // A hint from the repository's first file: it may say "no", never "yes".
 diff --git a/src-tauri/src/hub/compare/tests.rs b/src-tauri/src/hub/compare/tests.rs
-index 2dd03dd..388feff 100644
+index 2dd03dd..c1a48db 100644
 --- a/src-tauri/src/hub/compare/tests.rs
 +++ b/src-tauri/src/hub/compare/tests.rs
-@@ -1247,6 +1247,49 @@ async fn a_listing_alone_says_what_it_can() {
+@@ -1247,6 +1247,152 @@ async fn a_listing_alone_says_what_it_can() {
      assert_eq!(f.fit, None);
  }
  
++/// The fixture's listing with its kind (`gguf.architecture`) and the author's task
++/// (`pipeline_tag`) replaced; `None` leaves the field out.
++fn listing_naming(kind: Option<&str>, task: Option<&str>) -> String {
++    let mut v: serde_json::Value = serde_json::from_str(FULL).unwrap();
++    match kind {
++        Some(kind) => v["gguf"]["architecture"] = kind.into(),
++        None => {
++            v["gguf"].as_object_mut().unwrap().remove("architecture");
++        }
++    }
++    match task {
++        Some(task) => v["pipeline_tag"] = task.into(),
++        None => {
++            v.as_object_mut().unwrap().remove("pipeline_tag");
++        }
++    }
++    v.to_string()
++}
++
++/// D4: the comparison read the header of the repository's smallest file and judged the column
++/// by it alone, so a good repository whose smallest file is a helper (a patch file that names
++/// no kind, a draft model) read "Not checked. This file does not say what kind of model it is."
++/// A column is judged as the repository's page judges it (`hub::page_kind`): the header, the
++/// listing's kind and the author's task, where a header with no kind is not read, one witness
++/// decides, two that agree decide and two that disagree claim nothing.
++#[tokio::test]
++async fn a_repository_is_judged_as_its_page_judges_it() {
++    const REPO: &str = "example-quants/Sample-7B-GGUF";
++    let k = known(Vec::new(), Vec::new());
++    let nameless = models::gguf::testing::Writer::new()
++        .u32("general.file_type", 15)
++        .build();
++    let early = models::gguf::testing::Writer::new()
++        .str("general.architecture", "inkling2")
++        .u32("inkling2.block_count", 48)
++        .u32("inkling2.num_loops", 2)
++        .build();
++    let picture = Some(models::arch::Why::Picture);
++    let layout = Some(models::arch::Why::Layout);
++    type Judged<'a> = (Option<&'a str>, Option<bool>, Option<models::arch::Why>);
++    let cases: [(&[u8], Option<&str>, Option<&str>, Judged); 7] = [
++        // A helper that names no kind is not read: the listing's kind decides.
++        (
++            &nameless,
++            Some("qwen35"),
++            Some("text-generation"),
++            (Some("qwen35"), Some(true), None),
++        ),
++        // The smallest file is a helper of another kind: two witnesses that disagree claim
++        // nothing, and the name the runner knows is shown.
++        (
++            &bytes_of("deepseek4_mtp_support"),
++            Some("deepseek4"),
++            None,
++            (Some("deepseek4"), None, None),
++        ),
++        // Both name a kind the runner has not learned.
++        (
++            &bytes_of("futurearch"),
++            Some("futurearch"),
++            None,
++            (Some("futurearch"), Some(false), None),
++        ),
++        // The header alone, where the listing names no kind.
++        (
++            &bytes_of("qwen3"),
++            None,
++            None,
++            (Some("qwen3"), Some(true), None),
++        ),
++        // Nothing names a kind: nothing is claimed (the click reads the file itself).
++        (&nameless, None, Some("text-generation"), (None, None, None)),
++        // The author's task speaks where nothing else was read: a picture model is not for chat.
++        (
++            &nameless,
++            None,
++            Some("text-to-image"),
++            (None, Some(false), picture),
++        ),
++        // An early layout of a kind the runner knows, said by the header.
++        (
++            &early,
++            Some("inkling2"),
++            None,
++            (Some("inkling2"), Some(false), layout),
++        ),
++    ];
++    for (head, kind, task, expected) in cases {
++        let hub = FakeHub::default()
++            .with_listing(&listing_naming(kind, task))
++            .with_head(REPO, summary(head));
++        let f = facts_for(&hub, &k, repo_item(REPO, "Sample-7B-Q8_0.gguf"), CTX).await;
++        let ff = f.file_facts.expect("the header's facts");
++        assert_eq!(
++            (ff.architecture.as_deref(), ff.engine_knows, ff.cant_open_why),
++            expected,
++            "listing {kind:?}, task {task:?}"
++        );
++        // The estimate is the page's, from the same header, whatever the verdict on the kind.
++        assert!(f.fit.is_some());
++    }
++}
++
 +/// D5: a header read from the first megabytes of a file can stop before the chat template
 +/// (the tokenizer's lists come first), and then it says nothing about tools. The column said
 +/// "no" for a model whose listing says it has them: the listing answers when the header could
@@ -188,6 +535,640 @@ index 2dd03dd..388feff 100644
  // ---- "Will it fit on this computer?" for an installed file (compare-fit-words) ----------
  
  /// What Settings for this model shows for `plan` with its context fixed at `ctx`: the
+diff --git a/src-tauri/src/model_options.rs b/src-tauri/src/model_options.rs
+index 529add2..28e0253 100644
+--- a/src-tauri/src/model_options.rs
++++ b/src-tauri/src/model_options.rs
+@@ -120,6 +120,11 @@ pub struct ModelOptionEntry {
+     /// stop the working model and fail.
+     #[serde(rename = "cantOpen", skip_serializing_if = "std::ops::Not::not")]
+     pub cant_open: bool,
++    /// 0.3.0 (F7): with `cant_open`, why no update would change it (a speech or picture model,
++    /// a file in an early layout), so the chat header can say what the model's page says.
++    /// Left out for a kind the runner has not learned yet.
++    #[serde(rename = "cantOpenWhy", skip_serializing_if = "Option::is_none")]
++    pub cant_open_why: Option<models::arch::Why>,
+ }
+ 
+ impl ModelOptionEntry {
+@@ -130,6 +135,7 @@ impl ModelOptionEntry {
+             hint: None,
+             recent: false,
+             cant_open: false,
++            cant_open_why: None,
+         }
+     }
+ }
+@@ -306,6 +312,7 @@ pub fn local_entries(
+             hint: hint.map(|h| visible(&h)),
+             recent,
+             cant_open: false,
++            cant_open_why: None,
+         })
+         .collect()
+ }
+@@ -909,8 +916,24 @@ mod tests {
+         // The wire: sent only when true.
+         let json = serde_json::to_value(&out[1]).unwrap();
+         assert_eq!(json["cantOpen"], true);
++        // 0.3.0 (F7): and why, when no update would change it (the header says what the
++        // model's page says): a speech model here, nothing for a kind not learned yet.
++        assert_eq!(json["cantOpenWhy"], "speech");
+         let json = serde_json::to_value(&out[0]).unwrap();
+         assert!(json.get("cantOpen").is_none());
++        assert!(json.get("cantOpenWhy").is_none());
++        let mut out = local_entries(
++            &[],
++            &strings(&["/m/new.gguf"]),
++            None,
++            None,
++            PathRule::Unix,
++            all_there,
++        );
++        mark_cant_open(&mut out, &kinds, false);
++        let json = serde_json::to_value(&out[0]).unwrap();
++        assert_eq!(json["cantOpen"], true);
++        assert!(json.get("cantOpenWhy").is_none());
+     }
+ 
+     /// The model loaded now is listed under the spelling it was loaded with (a link, a mapped
+diff --git a/src-tauri/src/models_cmd.rs b/src-tauri/src/models_cmd.rs
+index c43ecdd..0ad684f 100644
+--- a/src-tauri/src/models_cmd.rs
++++ b/src-tauri/src/models_cmd.rs
+@@ -529,7 +529,13 @@ pub async fn list_model_options(
+     .then_some(status.model_path)
+     .flatten();
+     let chat = chat_model.as_deref().and_then(|r| r.strip_prefix("local:"));
+-    let local = crate::model_options::local_options(&state.store, loaded.as_deref(), chat).await?;
++    let local = local_model_options(
++        &state.store,
++        loaded.as_deref(),
++        chat,
++        crate::hub::dev_engine(),
++    )
++    .await?;
+     let mut endpoints = Vec::new();
+     for p in state.store.list_providers().await? {
+         let cached: Vec<ModelOptionDto> = state
+@@ -546,6 +552,40 @@ pub async fn list_model_options(
+     Ok(crate::model_options::arrange(local, endpoints))
+ }
+ 
++/// "On this computer" for the chat's model list (`model_options::local_options`), with each
++/// file judged by its own first bytes as well (0.3.0 F7): a file opened from disk with *Open a
++/// GGUF file…* is in no installed row, and a row saved before the app kept kinds has none, so
++/// neither was dimmed and a pick was refused only after the click. The files are read once in
++/// a session, off this thread, and the list never waits for a slow disk
++/// (`hub::file_check::local_kinds`).
++async fn local_model_options(
++    store: &store::Store,
++    loaded: Option<&str>,
++    chat: Option<&str>,
++    dev_engine: bool,
++) -> Result<Vec<crate::model_options::ModelOptionEntry>, store::StoreError> {
++    let mut local = crate::model_options::local_options(store, loaded, chat).await?;
++    let paths = local
++        .iter()
++        .filter_map(|e| e.option.reference.strip_prefix("local:"))
++        .map(str::to_owned)
++        .collect();
++    let kinds =
++        crate::hub::file_check::local_kinds(paths, crate::hub::file_check::LIST_WAIT).await;
++    mark_from_files(&mut local, &kinds, dev_engine);
++    Ok(local)
++}
++
++/// Dims the entries whose file's own first bytes say the runner cannot open it (`kinds`, by
++/// the path the entry names), with why when no update would change it. The file decides where
++/// it could be judged; an entry whose file was not read keeps what its saved kind said.
++fn mark_from_files(
++    _entries: &mut [crate::model_options::ModelOptionEntry],
++    _kinds: &std::collections::HashMap<String, crate::hub::file_check::Kind>,
++    _dev_engine: bool,
++) {
++}
++
+ #[tauri::command]
+ pub async fn get_setting(
+     state: State<'_, AppState>,
+@@ -992,6 +1032,134 @@ mod tests {
+         let _ = std::fs::remove_file(junk);
+     }
+ 
++    /// 0.3.0 (F7): the load judges a file as the model list judges it, before anything stops:
++    /// a speech model the runner opens (it knows "kokoro", and the chat then failed on its
++    /// first message) and a file in an early layout (the runner knows the name and the load
++    /// failed after the working model was stopped) are refused like the rest, whatever the
++    /// engine or the backend.
++    #[test]
++    fn what_the_model_list_dims_is_refused_before_anything_stops() {
++        let refusal = |w: models::gguf::testing::Writer, backend: Option<&str>, dev: bool| {
++            let path = std::env::temp_dir().join(format!("kind-{}.gguf", uuid::Uuid::new_v4()));
++            std::fs::write(&path, w.build()).unwrap();
++            let r = super::unknown_kind_refusal(&path, backend, dev);
++            let _ = std::fs::remove_file(path);
++            r
++        };
++        let header = |kind: &str| {
++            models::gguf::testing::Writer::new()
++                .str("general.architecture", kind)
++                .u32(&format!("{kind}.block_count"), 8)
++        };
++        for (backend, dev) in [(None, false), (Some("rocm"), false), (None, true)] {
++            let e = refusal(header("kokoro"), backend, dev).unwrap();
++            assert_eq!(e.code, "speech_model", "{backend:?} {dev}");
++            let e = refusal(
++                header("inkling2").u32("inkling2.num_loops", 2),
++                backend,
++                dev,
++            )
++            .unwrap();
++            assert_eq!(e.code, "cant_open", "{backend:?} {dev}");
++            assert_eq!(
++                e.message,
++                "This file is in an early layout this version can't read."
++            );
++            assert!(e.next_step.contains("newer upload"), "{}", e.next_step);
++            assert!(refusal(header("inkling2"), backend, dev).is_none());
++        }
++    }
++
++    /// D1: a file opened from disk is in no installed row, and a row saved before the app
++    /// kept kinds has none, so neither was dimmed in the chat's model list: a pick was refused
++    /// only after the click. Each listed file is judged by its own first bytes.
++    #[tokio::test]
++    async fn a_file_the_runner_cannot_open_is_dimmed_wherever_it_came_from() {
++        use models::arch::Why;
++        let dir = std::env::temp_dir().join(format!("options-{}", uuid::Uuid::new_v4()));
++        std::fs::create_dir_all(&dir).unwrap();
++        let header = |kind: &str| {
++            models::gguf::testing::Writer::new()
++                .str("general.architecture", kind)
++                .u32(&format!("{kind}.block_count"), 8)
++        };
++        let file = |name: &str, bytes: Vec<u8>| {
++            let path = dir.join(name);
++            std::fs::write(&path, bytes).unwrap();
++            path.to_string_lossy().into_owned()
++        };
++        // Opened from disk: on the recent list only.
++        let chat = file("a-chat.gguf", header("qwen3").build());
++        let speech = file("b-speech.gguf", header("kokoro").build());
++        let early = file(
++            "c-early.gguf",
++            header("inkling2").u32("inkling2.num_loops", 2).build(),
++        );
++        let next = file("d-next.gguf", header("futurearch").build());
++        let nameless = file(
++            "e-nameless.gguf",
++            models::gguf::testing::Writer::new()
++                .u32("general.file_type", 15)
++                .build(),
++        );
++        // Installed, its row saved without a kind.
++        let row = file("f-row.gguf", header("whisper").build());
++        let store = store::Store::open_in_memory().unwrap();
++        store
++            .upsert_model(store::ModelInput {
++                path: row.clone(),
++                repo: None,
++                file_name: "f-row.gguf".into(),
++                size_bytes: 4,
++                sha256: None,
++                gguf_summary: serde_json::json!({}),
++                source: store::ModelSource::Import,
++            })
++            .await
++            .unwrap();
++        store
++            .set_setting(
++                crate::settings::RECENT_LOCAL_MODELS,
++                &serde_json::json!([chat, speech, early, next, nameless]),
++            )
++            .await
++            .unwrap();
++
++        let listed = |out: &[crate::model_options::ModelOptionEntry]| -> Vec<(String, bool, Option<Why>)> {
++            out.iter()
++                .map(|e| (e.option.label.clone(), e.cant_open, e.cant_open_why))
++                .collect()
++        };
++        let out = super::local_model_options(&store, None, None, false)
++            .await
++            .unwrap();
++        assert_eq!(
++            listed(&out),
++            vec![
++                ("a-chat.gguf".to_owned(), false, None),
++                ("b-speech.gguf".to_owned(), true, Some(Why::Speech)),
++                ("c-early.gguf".to_owned(), true, Some(Why::Layout)),
++                ("d-next.gguf".to_owned(), true, None),
++                // Not known from its first bytes: left as it was (the click says why).
++                ("e-nameless.gguf".to_owned(), false, None),
++                ("f-row.gguf".to_owned(), true, Some(Why::Speech)),
++            ]
++        );
++        // A development engine may know a kind the list lacks; it chats with no speech model.
++        let out = super::local_model_options(&store, None, None, true)
++            .await
++            .unwrap();
++        assert_eq!(
++            listed(&out).iter().map(|e| e.1).collect::<Vec<_>>(),
++            [false, true, true, false, false, true]
++        );
++        // The wire, as the picker and the chat header read it.
++        let json = serde_json::to_value(&out[2]).unwrap();
++        assert_eq!(json["cantOpen"], true);
++        assert_eq!(json["cantOpenWhy"], "layout");
++        std::fs::remove_dir_all(&dir).unwrap();
++    }
++
+     /// 0.0.7 (P6b review m6): a load or reload whose backend cannot run here stops nothing.
+     /// Before, "Stop and restart" stopped the reply first and the backend was refused only
+     /// then.
+diff --git a/src/components/ChatView.tsx b/src/components/ChatView.tsx
+index 9bb0dbc..5060793 100644
+--- a/src/components/ChatView.tsx
++++ b/src/components/ChatView.tsx
+@@ -1,7 +1,7 @@
+ import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+ import { ArrowDown, Brain, FileText, PanelRight, Settings2 } from "lucide-react";
+ import * as ipc from "../lib/ipc";
+-import { aboutWords, switchWaitingReason } from "../lib/words";
++import { aboutWords, CANT_OPEN, switchWaitingReason } from "../lib/words";
+ import { useApp, toErrorInfo, turnChatId } from "../store/app";
+ import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
+ import { MessageItem } from "./MessageItem";
+@@ -279,6 +279,8 @@ export function ChatView() {
+ 
+   const modelRef = detail?.chat.modelRef ?? null;
+   const localPath = modelRef?.startsWith("local:") ? modelRef.slice(6) : null;
++  // [0.3.0 F7] The model list dims this chat's model: this version cannot open the file.
++  const cantOpen = useApp((s) => s.modelOptions.some((o) => o.ref === modelRef && o.cantOpen === true));
+   // [0.3.0 F2] One local model is loaded at a time, and each chat remembers its own. What the
+   // runtime reports (ready, how much it remembers, tools, thinking) is this chat's only while
+   // the loaded model is this chat's: the app refuses a message sent to any other.
+@@ -309,6 +311,8 @@ export function ChatView() {
+   else if (!modelRef) disabledReason = "Choose a model above to start chatting";
+   else if (switchWaits) disabledReason = switchWaitingReason(busyCounts);
+   else if (switching) disabledReason = "The model is still loading…";
++  // [0.3.0 F7] A file this version cannot open: the header offers another model, not Load.
++  else if (cantOpen && !(mine && runtime?.state === "ready")) disabledReason = CANT_OPEN.messageBox;
+   else if (otherModel) {
+     // The model by its file name, as the list above names it.
+     const name = visiblePath(localPath.split(/[\\/]/).pop() ?? localPath);
+diff --git a/src/components/ChatView.unloaded.test.tsx b/src/components/ChatView.unloaded.test.tsx
+index 8a5f80b..c0d9100 100644
+--- a/src/components/ChatView.unloaded.test.tsx
++++ b/src/components/ChatView.unloaded.test.tsx
+@@ -157,6 +157,34 @@ describe("the message box after Unload to free memory", () => {
+   });
+ });
+ 
++// [0.3.0 F7] A chat on a file this version cannot open: the header offers another model, never
++// Load or Try again, and the message box says the same instead of sending the person to them.
++describe("the message box of a chat whose model can't be used", () => {
++  const dim = (ref: string) =>
++    useApp.setState({ modelOptions: [{ ref, label: "x.gguf", source: "local", contextLength: null, cantOpen: true }] });
++  afterEach(() => {
++    cleanup();
++    useApp.setState({ modelOptions: [] });
++  });
++
++  it("says to choose another model, whatever is loaded", () => {
++    const words = "This version can't use this model. Choose another model at the top.";
++    dim(`local:${A}`);
++    // Nothing is loaded, its own load failed, or another chat's model is loaded.
++    expect(show(stopped(null))).toBe(words);
++    cleanup();
++    expect(show(holding("failed", A))).toBe(words);
++    cleanup();
++    dim(`local:${B}`);
++    expect(show(holding("ready", A), `local:${B}`)).toBe(words);
++  });
++
++  it("leaves every other chat's words as they were", () => {
++    dim(`local:${B}`);
++    expect(show(stopped(null))).toBe("The model is not loaded. Pick it again from the list above.");
++  });
++});
++
+ // [0.3.0 F2] One local model is loaded at a time, and each chat remembers its own. A chat on
+ // model B looked ready while model A was loaded, and its message was then refused.
+ describe("the message box in a chat whose model is not the one loaded", () => {
+diff --git a/src/components/ModelPicker.test.tsx b/src/components/ModelPicker.test.tsx
+index 50efb36..6eb58d3 100644
+--- a/src/components/ModelPicker.test.tsx
++++ b/src/components/ModelPicker.test.tsx
+@@ -53,6 +53,43 @@ describe("ModelPicker: a gear on each local model", () => {
+     window.removeEventListener("app:open-model-settings", opened);
+   });
+ 
++  // [0.3.0 F7] The header's "Choose another model" (after a load that cannot work) opens this menu.
++  it("opens when the header asks for another model, and reads the list again", async () => {
++    const refresh = vi.fn(async () => undefined);
++    useApp.setState({ refreshModelOptions: refresh });
++    await act(async () => {
++      render(<ModelPicker />);
++    });
++    expect(screen.queryByRole("menu")).toBeNull();
++    refresh.mockClear();
++    await act(async () => {
++      window.dispatchEvent(new Event("app:choose-model"));
++    });
++    expect(screen.getByRole("menu")).toBeTruthy();
++    expect(screen.getByRole("menuitem", { name: "b.gguf" })).toBeTruthy();
++    expect(refresh).toHaveBeenCalledTimes(1);
++    // It closes as it does after a click on its own button.
++    await act(async () => {
++      fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
++    });
++    expect(screen.queryByRole("menu")).toBeNull();
++  });
++
++  // [0.3.0 F7] A file the app refused is on the list afterwards, dimmed: the list is read again
++  // once the pick is over, so the header and the menu say so without the menu being reopened.
++  it("reads the list again after Open a GGUF file…, whether the file loaded or was refused", async () => {
++    const refresh = vi.fn(async () => undefined);
++    const openModelFile = vi.fn(async () => undefined);
++    useApp.setState({ refreshModelOptions: refresh, openModelFile });
++    await openMenu();
++    refresh.mockClear();
++    await act(async () => {
++      fireEvent.click(screen.getByRole("menuitem", { name: "Open a GGUF file…" }));
++    });
++    expect(openModelFile).toHaveBeenCalledTimes(1);
++    expect(refresh).toHaveBeenCalledTimes(1);
++  });
++
+   it("keeps room for about 12 characters of the model's name, with the whole name as its tooltip (header-layout)", async () => {
+     const name = "Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf";
+     useApp.setState({
+diff --git a/src/components/ModelPicker.tsx b/src/components/ModelPicker.tsx
+index 34f44cc..dafaab2 100644
+--- a/src/components/ModelPicker.tsx
++++ b/src/components/ModelPicker.tsx
+@@ -1,4 +1,4 @@
+-import { useEffect, useRef } from "react";
++import { useEffect, useRef, useState } from "react";
+ import { DropdownMenu } from "radix-ui";
+ import { Boxes, ChevronDown, FolderOpen, HardDrive, Globe, Settings2 } from "lucide-react";
+ import { refreshModelsAfterDownloads, useApp } from "../store/app";
+@@ -24,9 +24,22 @@ function entryWords(o: ModelOption): string {
+ export function ModelPicker() {
+   const { detail, modelOptions, refreshModelOptions, pickModel, openModelFile } = useApp();
+   const current = detail?.chat.modelRef ?? null;
+-  const openFile = openModelFile;
++  // [0.3.0 F7] A file the app refused is on the list afterwards, dimmed: the list is read again
++  // once the pick is over, so the header and this menu say so without the menu being reopened.
++  const openFile = () => openModelFile().then(() => refreshModelOptions().catch(() => undefined));
+   const choose = pickModel;
+ 
++  // [0.3.0 F7] The header's "Choose another model" (after a load that cannot work) opens this menu.
++  const [open, setOpen] = useState(false);
++  useEffect(() => {
++    const onChoose = () => {
++      setOpen(true);
++      refreshModelOptions().catch(() => undefined);
++    };
++    window.addEventListener("app:choose-model", onChoose);
++    return () => window.removeEventListener("app:choose-model", onChoose);
++  }, [refreshModelOptions]);
++
+   // The settings panel opens as the menu closes; the menu must not take the focus back.
+   const openingSettings = useRef(false);
+ 
+@@ -58,7 +71,13 @@ export function ModelPicker() {
+   const shownName = visiblePath(labelFor(current, modelOptions));
+ 
+   return (
+-    <DropdownMenu.Root onOpenChange={(o) => o && void refreshModelOptions()}>
++    <DropdownMenu.Root
++      open={open}
++      onOpenChange={(o) => {
++        setOpen(o);
++        if (o) void refreshModelOptions();
++      }}
++    >
+       <DropdownMenu.Trigger asChild>
+         <button
+           type="button"
+diff --git a/src/components/RuntimeIndicator.test.tsx b/src/components/RuntimeIndicator.test.tsx
+index 2b486be..b0be400 100644
+--- a/src/components/RuntimeIndicator.test.tsx
++++ b/src/components/RuntimeIndicator.test.tsx
+@@ -1,6 +1,6 @@
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+-import type { ChatDetail, LoadFailure, ModelBusy, RuntimeStatus, ShareStatus } from "../lib/types";
++import type { ChatDetail, LoadFailure, ModelBusy, ModelOption, RuntimeStatus, ShareStatus } from "../lib/types";
+ import { placement } from "./fine.fixtures";
+ import { LOCAL_RUN } from "./studio/fixtures/models";
+ 
+@@ -548,6 +548,101 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
+     expect(ipcMock.loadLocalModel).toHaveBeenCalledWith("/models/a.gguf", null, true);
+   });
+ 
++  // D2: "Try again" after a load the model runner refused for what the file is repeated a
++  // failure that is certain. The header says why in the words of the model's own page, and
++  // offers the way out instead.
++  describe("after a load that no second try can pass", () => {
++    const failedWith = (code: LoadFailure["code"], message: string) =>
++      status({
++        state: "failed",
++        loadFailure: { code } as LoadFailure,
++        error: { code: "load_failed", message, nextStep: "", details: "" },
++      });
++    const options = (patch: Partial<ModelOption>) =>
++      useApp.setState({
++        modelOptions: [{ ref: "local:/models/a.gguf", label: "a.gguf", source: "local", contextLength: null, ...patch }],
++      });
++    afterEach(() => useApp.setState({ modelOptions: [] }));
++
++    for (const [why, sentence] of [
++      ["layout", "This file is in an early layout"],
++      ["speech", "This is a speech or sound model"],
++      ["picture", "This is a picture or video model"],
++      [undefined, "This version can't open this model yet"],
++    ] as const) {
++      it(`says what the model's page says and offers Choose another model (${why ?? "a kind it has not learned"})`, async () => {
++        options({ cantOpen: true, cantOpenWhy: why });
++        await show(failedWith("model_file_invalid", "The model file couldn't be read. It may be incomplete or damaged."));
++        expect(text()).toContain("Didn't load");
++        expect(screen.getByRole("status").textContent).toBe(sentence);
++        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
++        // Model settings… stays: the model's settings say the same, at length.
++        expect(screen.getByRole("button", { name: "Model settings…" })).toBeTruthy();
++        const asked = vi.fn();
++        window.addEventListener("app:choose-model", asked);
++        await click(screen.getByRole("button", { name: "Choose another model" }));
++        window.removeEventListener("app:choose-model", asked);
++        expect(asked).toHaveBeenCalledTimes(1);
++        expect(ipcMock.loadLocalModel).not.toHaveBeenCalled();
++      });
++    }
++
++    it("offers no second try for a kind the runner said it does not know, whatever the list says", async () => {
++      // A development build's runner, or the ROCm download: the list could not say beforehand.
++      options({});
++      await show(failedWith("unknown_architecture", "This version can't open this kind of model yet."));
++      expect(screen.getByRole("status").textContent).toBe("This version can't open this model yet");
++      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
++      expect(screen.getByRole("button", { name: "Choose another model" })).toBeTruthy();
++    });
++
++    it("offers no second try for a file that could not be read, and keeps the failure's own words", async () => {
++      options({});
++      const words = "The model file couldn't be read. It may be incomplete or damaged.";
++      await show(failedWith("model_file_invalid", words));
++      expect(screen.getByRole("status").textContent).toBe(words);
++      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
++      expect(screen.getByRole("button", { name: "Choose another model" })).toBeTruthy();
++    });
++
++    it("keeps Try again for a failure that can pass the next time", async () => {
++      options({});
++      for (const code of ["out_of_memory", "context_too_large", "port_in_use", "unknown"] as const) {
++        await show(failedWith(code, "This model needs more memory than is free."));
++        expect(screen.getByRole("status").textContent).toBe("This model needs more memory than is free.");
++        expect(screen.queryByRole("button", { name: "Choose another model" })).toBeNull();
++        await click(screen.getByRole("button", { name: "Try again" }));
++        expect(ipcMock.loadLocalModel).toHaveBeenCalledWith("/models/a.gguf", null, true);
++        cleanup();
++        vi.clearAllMocks();
++      }
++      // A status without the failure's code (nothing says a second try cannot work).
++      await show(status({ state: "failed", error: { code: "load_failed", message: "x", nextStep: "", details: "" } }));
++      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
++    });
++
++    it("says it in place of Load when the app refused the load before anything was stopped", async () => {
++      // The chat is on a file the picker dims; another model (or none) is loaded.
++      options({ cantOpen: true, cantOpenWhy: "speech" });
++      await show(status({ state: "stopped", modelPath: null, modelName: null, nCtx: null }));
++      expect(text()).toContain("This is a speech or sound model");
++      expect(text()).not.toContain("Not loaded");
++      expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
++      const asked = vi.fn();
++      window.addEventListener("app:choose-model", asked);
++      await click(screen.getByRole("button", { name: "Choose another model" }));
++      window.removeEventListener("app:choose-model", asked);
++      expect(asked).toHaveBeenCalledTimes(1);
++      expect(ipcMock.loadLocalModel).not.toHaveBeenCalled();
++      cleanup();
++      // A model the list does not dim keeps Load.
++      options({});
++      await show(status({ state: "stopped", modelPath: null, modelName: null, nCtx: null }));
++      expect(text()).toContain("Not loaded");
++      expect(screen.getByRole("button", { name: "Load" })).toBeTruthy();
++    });
++  });
++
+   it("says only Load in the narrowest header, where the usage icons keep their room (0.0.6 item 6)", async () => {
+     // jsdom has no layout: the classes are checked here, the real widths in the fine-control e2e.
+     for (const [unloadedPath, words] of [
+diff --git a/src/components/RuntimeIndicator.tsx b/src/components/RuntimeIndicator.tsx
+index 57032b0..114fa96 100644
+--- a/src/components/RuntimeIndicator.tsx
++++ b/src/components/RuntimeIndicator.tsx
+@@ -6,8 +6,11 @@ import type { LoadStage, ModelBusy, RuntimeStatus, ShareStatus } from "../lib/ty
+ import {
+   adjustmentWords,
+   backendWords,
++  CANT_OPEN,
++  cantOpenReason,
+   loadStageWords,
+   readyLineParts,
++  retryCanWork,
+   SLOW_WORDS,
+   slowSpeedWords,
+   STUDIO_CHAT_WAIT,
+@@ -88,6 +91,12 @@ export function openInstalledModels() {
+   window.dispatchEvent(new CustomEvent("app:open-models", { detail: "installed" }));
+ }
+ 
++/** [0.3.0 F7] Opens the chat's model list (ModelPicker listens): the way out after a load that
++ *  no second try can pass. */
++function chooseAnotherModel() {
++  window.dispatchEvent(new Event("app:choose-model"));
++}
++
+ /**
+  * Whether part of the loaded model runs on the processor and the rest on the graphics card
+  * (the "part on the processor" slow state). From where the model went (0.0.6 item 6, the
+@@ -219,6 +228,9 @@ function Status() {
+   const restarted = useRestartNote((s) => s.shown);
+   const visible = usePageVisible();
+   const modelRef = detail?.chat.modelRef ?? null;
++  // [0.3.0 F7] This chat's model as the model list has it: dimmed there when this version
++  // cannot open the file (its kind, a speech or picture model, an early layout).
++  const cantOpen = useApp((s) => s.modelOptions.find((o) => o.ref === modelRef && o.cantOpen) ?? null);
+   const isLocal = modelRef?.startsWith("local:") ?? false;
+   const chatPath = isLocal && modelRef ? modelRef.slice(6) : null;
+   // [0.3.0 F2] The state is the loaded model's: it is this chat's only when the model is.
+@@ -439,8 +451,18 @@ function Status() {
+   }
+ 
+   if (mine && runtime.state === "failed") {
++    // [0.3.0 F7] A file this version cannot open, or one the runner could not read, fails the
++    // same way every time: no Try again. The reason is the sentence of the model's own page
++    // when the file's kind is the cause, and the way out is another model.
++    const dead = cantOpen !== null || !retryCanWork(runtime.loadFailure);
++    const pageWords = cantOpen
++      ? cantOpenReason(cantOpen.cantOpenWhy)
++      : runtime.loadFailure?.code === "unknown_architecture"
++        ? CANT_OPEN.title
++        : null;
+     // Why, as visible text: the error, else what the load had to change before it gave up.
+     const why =
++      pageWords ||
+       runtime.error?.message ||
+       runtime.adjustments.map(adjustmentWords).find((t): t is string => t !== null) ||
+       null;
+@@ -469,7 +491,12 @@ function Status() {
+                 {why}
+               </span>
+             )}
+-            {runtime.modelPath && (
++            {runtime.modelPath && dead && (
++              <button type="button" onClick={chooseAnotherModel} className="shrink-0 underline hover:text-fg">
++                {CANT_OPEN.chooseAnother}
++              </button>
++            )}
++            {runtime.modelPath && !dead && (
+               <button
+                 type="button"
+                 onClick={() => runtime.modelPath && void switchModel(runtime, runtime.modelPath).catch(fail)}
+@@ -493,8 +520,14 @@ function Status() {
+   // not loaded, and Load loads it. In the narrowest header, where the usage line's icons keep
+   // their room (0.0.6 item 6), only "Load" shows, whole; the state is its tooltip (and the
+   // message box's placeholder says it too).
++  // [0.3.0 F7] A chat on a file the app refuses to load (the list dims it) says why in place of
++  // the state, and Choose another model in place of Load, which could only be refused again.
+   const unloaded = runtime.unloadedPath !== null;
+-  const stateWords = unloaded ? "Unloaded to free memory" : "Not loaded";
++  const stateWords = cantOpen
++    ? cantOpenReason(cantOpen.cantOpenWhy)
++    : unloaded
++      ? "Unloaded to free memory"
++      : "Not loaded";
+   const words = <span className="truncate @max-xl:hidden">{stateWords}</span>;
+   const notLoaded = (
+     <span className="flex min-w-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-muted" title={stateWords}>
+@@ -534,10 +567,10 @@ function Status() {
+       </span>
+       <button
+         type="button"
+-        onClick={() => chatPath && void useApp.getState().pickModel(`local:${chatPath}`)}
++        onClick={() => (cantOpen ? chooseAnotherModel() : chatPath && void useApp.getState().pickModel(`local:${chatPath}`))}
+         className="underline hover:text-fg"
+       >
+-        Load
++        {cantOpen ? CANT_OPEN.chooseAnother : "Load"}
+       </button>
+     </span>
+   );
 diff --git a/src/components/models/CantOpen.tsx b/src/components/models/CantOpen.tsx
 index 4fd1181..77dd84e 100644
 --- a/src/components/models/CantOpen.tsx
@@ -239,10 +1220,66 @@ index 4fd1181..77dd84e 100644
            {" "}
            <UpdateCheck look="link" />
 diff --git a/src/components/models/Compare.test.tsx b/src/components/models/Compare.test.tsx
-index 014846f..e64195b 100644
+index 014846f..25dbf69 100644
 --- a/src/components/models/Compare.test.tsx
 +++ b/src/components/models/Compare.test.tsx
-@@ -602,6 +602,57 @@ describe("Compare: problems", () => {
+@@ -161,6 +161,8 @@ function variant(label: string, size: number, verdict: Verdict): VariantView {
+     fit: fit(verdict),
+     installed: false,
+     hasChecksum: true,
++    // Its own first bytes were read, and the chat can open it.
++    check: "opens",
+   };
+ }
+ 
+@@ -461,6 +463,46 @@ describe("Compare: a repository's file", () => {
+     expect(screen.queryByText(/Picked for you/)).toBeNull();
+   });
+ 
++  // 0.3.0 F7: the Change menu lists the page's files, and says of each what its page row says.
++  it("gives no verdict in Change for a file that was not read, and the reason for one that cannot open", async () => {
++    ipcMock.hubRepo.mockImplementation(async (repo, ctx) =>
++      repoView(repo, ctx ?? 8192, [
++        variant("Q2_K", 2e9, "green"),
++        { ...variant("Q4_K_M", 4e9, "green"), check: null },
++        { ...variant("Q5_K_M", 5e9, "green"), check: "layout" },
++        { ...variant("Q6_K", 6e9, "green"), check: "unknownKind" },
++        { ...variant("Q8_0", 8e9, "green"), check: null, installed: true },
++      ]),
++    );
++    useCompare.setState({ entries: [{ repo: "someone/alpha-GGUF", file: "alpha-Q4_K_M.gguf" }] });
++    await show();
++    await act(async () => {
++      fireEvent.click(screen.getByRole("button", { name: "Change" }));
++    });
++    await act(async () => {
++      await new Promise((r) => setTimeout(r, 0));
++    });
++    const files = screen.getByRole("group", { name: "Files in this repository" });
++    expect(within(files).getAllByRole("button").map((b) => b.textContent)).toEqual([
++      "Q2_K: very small file, noticeably lower quality · 2.0 GB · Fits",
++      "Q4_K_M: smaller file, good quality · 4.0 GB",
++      "Q5_K_M: medium file, very good quality · 5.0 GB · Can't be read",
++      "Q6_K: large file, very close to the original quality · 6.0 GB · Can't open yet",
++      // On this computer: judged from the file itself.
++      "Q8_0: large file, almost the original quality · 8.0 GB · Fits",
++    ]);
++  });
++
++  it("does not say a file fits that was picked before it could be read", async () => {
++    ipcMock.hubRepo.mockImplementation(async (repo, ctx) =>
++      repoView(repo, ctx ?? 8192, [{ ...variant("Q4_K_M", 4e9, "green"), check: null }]),
++    );
++    useCompare.setState({ entries: [{ repo: "someone/alpha-GGUF", file: null }] });
++    await show();
++    expect(useCompare.getState().entries).toEqual([{ repo: "someone/alpha-GGUF", file: "alpha-Q4_K_M.gguf" }]);
++    expect(screen.queryByText(/Picked for you/)).toBeNull();
++  });
++
+   it("takes the smallest file when none fits", async () => {
+     ipcMock.hubRepo.mockImplementation(async (repo, ctx) =>
+       repoView(repo, ctx ?? 8192, [variant("Q8_0", 8e9, "red"), variant("Q4_K_M", 4e9, "yellow")]),
+@@ -602,6 +644,57 @@ describe("Compare: problems", () => {
      expect(cell("Who made it?", 1).textContent).toContain("Example Org");
    });
  
@@ -301,10 +1338,27 @@ index 014846f..e64195b 100644
      ipcMock.compareFacts.mockRejectedValueOnce({ ...net, code: "hf_rate_limited" });
      useCompare.setState({ entries: [{ catalogId: "one" }] });
 diff --git a/src/components/models/Compare.tsx b/src/components/models/Compare.tsx
-index 766349c..8cfc421 100644
+index 766349c..a1cd763 100644
 --- a/src/components/models/Compare.tsx
 +++ b/src/components/models/Compare.tsx
-@@ -36,6 +36,7 @@ import {
+@@ -7,6 +7,7 @@ import type {
+   CompareProblem,
+   ErrorInfo,
+   RepoView,
++  VariantView,
+ } from "../../lib/types";
+ import { formatBytes } from "../../lib/format";
+ import {
+@@ -21,7 +22,7 @@ import {
+   sizeAnswer,
+   tagWords,
+ } from "../../lib/abilities";
+-import { backendWords, CANT_OPEN, FIT_WORDS, tokensWithWords } from "../../lib/words";
++import { backendWords, CANT_OPEN, FIT_WORDS, refusedFileWords, tokensWithWords } from "../../lib/words";
+ import {
+   COMPARE_FULL,
+   COMPARE_LIMIT,
+@@ -36,6 +37,7 @@ import {
  import { toErrorInfo } from "../../store/app";
  import { FitBadge } from "../FitBadge";
  import { SafeLink } from "../Markdown";
@@ -312,7 +1366,7 @@ index 766349c..8cfc421 100644
  
  // Models → Compare (0.0.6 item 4): up to four models side by side, each row a plain
  // question, each answer with where it comes from (D6): the publisher's model card (signed
-@@ -978,6 +979,12 @@ function ColumnHead(props: {
+@@ -978,12 +980,25 @@ function ColumnHead(props: {
                <RefreshCw size={11} aria-hidden /> Try again
              </button>
            )}
@@ -325,7 +1379,31 @@ index 766349c..8cfc421 100644
          </div>
        )}
      </div>
-@@ -1023,7 +1030,19 @@ function FileChange(props: {
+   );
+ }
+ 
++/** [0.3.0 F7] Whether a file's memory verdict may be said: its own first bytes were read and
++ *  the chat can open it, or it is on this computer (judged from the file itself). The same rule
++ *  as its row on the repository's page: nothing positive before the check. */
++function verdictHolds(v: VariantView): boolean {
++  return v.installed || v.check === "opens";
++}
++
+ /** "Change": the repository's files with their fit at the comparison size. */
+ function FileChange(props: {
+   repo: string;
+@@ -1011,7 +1026,9 @@ function FileChange(props: {
+ 
+   return (
+     <div className="text-xs">
+-      {props.auto && picked && !cantOpen && (
++      {/* A file picked because the estimate said it fits, before its own bytes were read: said
++          of no file until it is. */}
++      {props.auto && picked && !cantOpen && (picked.fit?.verdict !== "green" || verdictHolds(picked)) && (
+         <p className="text-fg-muted">
+           {picked.fit?.verdict === "green"
+             ? "Picked for you: the largest file that fits."
+@@ -1023,12 +1040,26 @@ function FileChange(props: {
        </button>
        {open && (
          <div role="group" aria-label="Files in this repository" className="mt-1 space-y-0.5">
@@ -346,6 +1424,22 @@ index 766349c..8cfc421 100644
            {!error && !view && <p className="text-fg-muted">Loading files…</p>}
            {view?.variants.map((v) => {
              const path = v.files[0]?.path;
+             if (!path) return null;
+             const current = path === props.file;
++            // What the file's own header says, where it says the chat cannot open it.
++            const refused = cantOpen ? null : refusedFileWords(v.check);
+             return (
+               <button
+                 key={path}
+@@ -1043,7 +1074,7 @@ function FileChange(props: {
+                 {current && <Check size={11} className="mr-1 inline" aria-hidden />}
+                 {/* A label without a quantisation is the uploader's file name. */}
+                 <Outside text={fileWords(v.label) ?? v.label} cap={80} /> · {formatBytes(v.totalSize)}
+-                {v.fit && !cantOpen ? ` · ${FIT_WORDS[v.fit.verdict]}` : ""}
++                {refused ? ` · ${refused.short}` : v.fit && !cantOpen && verdictHolds(v) ? ` · ${FIT_WORDS[v.fit.verdict]}` : ""}
+               </button>
+             );
+           })}
 diff --git a/src/components/models/ImageFile.test.tsx b/src/components/models/ImageFile.test.tsx
 index 313055f..4e88f5a 100644
 --- a/src/components/models/ImageFile.test.tsx
@@ -616,10 +1710,130 @@ index dcd441d..135891a 100644
          className="rounded-md bg-accent px-3 py-1 text-xs text-accent-fg disabled:opacity-40"
        >
 diff --git a/src/components/models/RepoDetail.test.tsx b/src/components/models/RepoDetail.test.tsx
-index 32c7551..f497343 100644
+index 32c7551..c1b7336 100644
 --- a/src/components/models/RepoDetail.test.tsx
 +++ b/src/components/models/RepoDetail.test.tsx
-@@ -341,6 +341,12 @@ describe("the page of a model this version can't open yet", () => {
+@@ -56,6 +56,8 @@ const VIEW: RepoView = {
+     fit,
+     installed: false,
+     hasChecksum: true,
++    // Each file's own first bytes were read, and the chat can open it.
++    check: "opens" as const,
+   })),
+   incomplete: [],
+   card: null,
+@@ -272,6 +274,110 @@ async function open(view: RepoView) {
+   });
+ }
+ 
++// D3 and "an early layout hidden in a file that is not the smallest": the page judged the
++// repository by one file and the listing, and each row promised Download whatever its own file
++// was. A row now says what its own file's first bytes say (`check`), read when the page opens.
++describe("what a file's row promises before the click", () => {
++  const variant = (label: string, check: RepoView["variants"][number]["check"]) => ({
++    label,
++    files: [{ path: `alpha-${label}.gguf`, size: 1e9, sha256: "0".repeat(64) }],
++    totalSize: 1e9,
++    bits: null,
++    fit,
++    installed: false,
++    hasChecksum: true,
++    check,
++  });
++  /** The page could read no kind for the repository: its smallest file names none, and so does the listing. */
++  const NOTHING_READ: RepoView = {
++    ...VIEW,
++    architecture: null,
++    architectureSupported: null,
++    projector: null,
++    variants: [variant("Q8_0", "opens"), variant("Q4_K_M", null)],
++  };
++  const rowOf = (label: string) => screen.getByText(label).closest("li") as HTMLElement;
++
++  it("says Not checked yet for a file it could not read, and makes no promise for it", async () => {
++    await open(NOTHING_READ);
++    const row = rowOf("Q4_K_M");
++    const label = within(row).getByText("Not checked yet");
++    // No verdict and no filled button: nothing positive before the file is read.
++    expect(row.textContent).not.toContain("Fits");
++    const button = within(row).getByRole("button", { name: "Download" });
++    expect(button.className).not.toContain("bg-accent");
++    expect(button.getAttribute("aria-describedby")).toBe(label.id);
++    expect(label.getAttribute("title")).toBe(
++      "The app could not read this file yet. Download reads it first, and starts only if this version can open it.",
++    );
++    // No box: nothing says the model cannot open.
++    expect(screen.queryByRole("status")).toBeNull();
++  });
++
++  it("keeps Download and the verdict for a file it read and can open", async () => {
++    await open(NOTHING_READ);
++    const row = rowOf("Q8_0");
++    expect(within(row).queryByText("Not checked yet")).toBeNull();
++    expect(row.textContent).toContain("Fits");
++    expect(within(row).getByRole("button", { name: "Download" }).className).toContain("bg-accent");
++  });
++
++  it("reads the file first when Download is clicked, and says why when the app then refuses it", async () => {
++    ipcMock.startDownload.mockRejectedValueOnce({
++      code: "cant_open",
++      message: "This file does not say what kind of model it is, so this version can't open it.",
++      nextStep: "Pick another file. Nothing was downloaded.",
++      details: "",
++    });
++    await open(NOTHING_READ);
++    await act(async () => fireEvent.click(within(rowOf("Q4_K_M")).getByRole("button", { name: "Download" })));
++    expect(ipcMock.startDownload).toHaveBeenCalledWith("someone/alpha-GGUF", "a".repeat(40), "Q4_K_M", false);
++    const alert = screen.getByRole("alert");
++    within(alert).getByText("This file does not say what kind of model it is, so this version can't open it.");
++    within(alert).getByText("Pick another file. Nothing was downloaded.");
++  });
++
++  it("says a file is in an early layout on its own row, while the files that open keep Download", async () => {
++    await open({ ...VIEW, projector: null, variants: [variant("Q8_0", "opens"), variant("Q4_K_M", "layout")] });
++    const early = rowOf("Q4_K_M");
++    const words = within(early).getByText("Can't be read");
++    expect(words.getAttribute("title")).toBe("This file is in an early layout");
++    expect(within(early).queryByRole("button", { name: "Download" })).toBeNull();
++    expect(early.textContent).not.toContain("Fits");
++    // It can still be compared.
++    expect(within(early).getByRole("button", { name: /Add to comparison/ })).toBeTruthy();
++    expect(within(rowOf("Q8_0")).getByRole("button", { name: "Download" })).toBeTruthy();
++    // The repository as a whole opens: no box above the list.
++    expect(screen.queryByRole("status")).toBeNull();
++  });
++
++  it("says the same for a file that is not for chat, or of a kind the runner has not learned", async () => {
++    await open({
++      ...VIEW,
++      projector: null,
++      variants: [variant("Q8_0", "opens"), variant("speech", "speech"), variant("picture", "picture"), variant("next", "unknownKind")],
++    });
++    for (const [label, short, title] of [
++      ["speech", "Not for chat", "This is a speech or sound model"],
++      ["picture", "Not for chat", "This is a picture or video model"],
++      ["next", "Can't open yet", "This version can't open this model yet"],
++    ] as const) {
++      const row = rowOf(label);
++      expect(within(row).getByText(short).getAttribute("title")).toBe(title);
++      expect(within(row).queryByRole("button", { name: "Download" })).toBeNull();
++      expect(row.textContent).not.toContain("Fits");
++    }
++  });
++
++  it("an installed file says Installed, whatever was read", async () => {
++    await open({ ...NOTHING_READ, variants: [{ ...variant("Q4_K_M", null), installed: true }] });
++    const row = rowOf("Q4_K_M");
++    expect(row.textContent).toContain("Installed");
++    expect(within(row).queryByText("Not checked yet")).toBeNull();
++    expect(row.textContent).toContain("Fits");
++  });
++});
++
+ describe("the page of a model this version can't open yet", () => {
+   it("says it once, in plain words, and whose fault it is not", async () => {
+     await open(CANT_OPEN_VIEW);
+@@ -341,6 +447,12 @@ describe("the page of a model this version can't open yet", () => {
      expect(box.textContent).toContain("It is a “fu[U+202E]ture” model.");
    });
  
@@ -632,6 +1846,100 @@ index 32c7551..f497343 100644
    it("says plainly when the file names no kind, and offers no update for that", async () => {
      await open({ ...CANT_OPEN_VIEW, architecture: null });
      const box = screen.getByRole("status", { name: "This version can't open this model yet" });
+diff --git a/src/components/models/RepoDetail.tsx b/src/components/models/RepoDetail.tsx
+index c1d4e81..22c4b20 100644
+--- a/src/components/models/RepoDetail.tsx
++++ b/src/components/models/RepoDetail.tsx
+@@ -1,10 +1,10 @@
+-import { useEffect, useRef, useState } from "react";
++import { useEffect, useId, useRef, useState } from "react";
+ import { ArrowLeft, Check, CircleSlash, Download, ExternalLink, Lock } from "lucide-react";
+ import * as ipc from "../../lib/ipc";
+ import type { ErrorInfo, RepoView, VariantView } from "../../lib/types";
+ import { licenseWords } from "../../lib/abilities";
+ import { formatBytes, formatParams } from "../../lib/format";
+-import { CANT_OPEN, tokensWithWords } from "../../lib/words";
++import { CANT_OPEN, refusedFileWords, tokensWithWords } from "../../lib/words";
+ import { toErrorInfo } from "../../store/app";
+ import { COMPARE_FULL, COMPARE_LIMIT, useAddToComparison, useCompare } from "../../store/compare";
+ import { ErrorBanner } from "../ErrorBanner";
+@@ -41,6 +41,49 @@ function CompareVariant(props: { view: RepoView; variant: VariantView }) {
+   );
+ }
+ 
++/**
++ * Where Download is on a file's row, for a file whose own first bytes say what the click would
++ * find (`check`, 0.3.0 F7): Download when the chat can open it; the reason in words when it
++ * cannot (an early layout, a speech or picture model, a kind the runner has not learned);
++ * and "Not checked yet" beside a plain Download when they could not be read. That click reads
++ * the file first, as every click does, and then starts or says why not.
++ */
++function DownloadSlot(props: { variant: VariantView; starting: boolean; onDownload: () => void }) {
++  const labelId = useId();
++  const check = props.variant.check ?? null;
++  const refused = refusedFileWords(check);
++  if (refused) {
++    return (
++      <span title={refused.title} className="text-xs text-fg-muted">
++        {refused.short}
++      </span>
++    );
++  }
++  const read = check === "opens";
++  return (
++    <>
++      {!read && (
++        <span id={labelId} title={CANT_OPEN.notChecked.title} className="text-xs text-fg-muted">
++          {CANT_OPEN.notChecked.short}
++        </span>
++      )}
++      <button
++        type="button"
++        onClick={props.onDownload}
++        disabled={props.starting}
++        aria-describedby={read ? undefined : labelId}
++        className={
++          "flex items-center gap-1 rounded-md px-3 py-1 text-xs disabled:opacity-40 " +
++          // Filled only once the file was read and opens: no promise before the check.
++          (read ? "bg-accent text-accent-fg" : "border border-border hover:bg-bg-muted")
++        }
++      >
++        <Download size={12} aria-hidden /> Download
++      </button>
++    </>
++  );
++}
++
+ /**
+  * One Hugging Face repository: its files with a fit badge each, and Download. For a model this
+  * version cannot open yet (the model runner it comes with does not know its kind) the page says
+@@ -188,7 +231,9 @@ export function RepoDetail(props: {
+                       {v.files.length > 1 ? ` · ${v.files.length} parts` : ""}
+                     </span>
+                   </p>
+-                  {v.fit && !cantOpen && <FitBadge fit={v.fit} />}
++                  {/* A verdict only for a file that was read and opens (or is on this computer):
++                      "Fits" beside "Not checked yet" or "Can't be read" would promise too much. */}
++                  {v.fit && !cantOpen && (v.installed || v.check === "opens") && <FitBadge fit={v.fit} />}
+                   {!v.hasChecksum && (
+                     <p className="text-xs text-fg-muted">No checksum is published for this file.</p>
+                   )}
+@@ -203,14 +248,7 @@ export function RepoDetail(props: {
+                     {noUpdate ? noUpdate.short : CANT_OPEN.short}
+                   </span>
+                 ) : (
+-                  <button
+-                    type="button"
+-                    onClick={() => void download(v)}
+-                    disabled={starting}
+-                    className="flex items-center gap-1 rounded-md bg-accent px-3 py-1 text-xs text-accent-fg disabled:opacity-40"
+-                  >
+-                    <Download size={12} aria-hidden /> Download
+-                  </button>
++                  <DownloadSlot variant={v} starting={starting} onDownload={() => void download(v)} />
+                 )}
+               </li>
+             ))}
 diff --git a/src/components/models/gated.ts b/src/components/models/gated.ts
 index fceea78..963914e 100644
 --- a/src/components/models/gated.ts
@@ -654,10 +1962,57 @@ index fceea78..963914e 100644
 +  return error?.code === "hf_needs_token" ? OPEN_TOKEN_SETTINGS : undefined;
  }
 diff --git a/src/lib/types.ts b/src/lib/types.ts
-index 19fb93d..fb4f18e 100644
+index 19fb93d..4760f2f 100644
 --- a/src/lib/types.ts
 +++ b/src/lib/types.ts
-@@ -498,6 +498,9 @@ export interface InstalledModel {
+@@ -192,6 +192,9 @@ export interface RuntimeStatus {
+   offloadedLayers: number | null;
+   totalLayers: number | null;
+   error: ErrorInfo | null;
++  /** [0.3.0 F7] After a failed load: why it failed, typed (`error` has the words), so the header
++   *  knows whether trying again can work. Null or left out when nothing failed. */
++  loadFailure?: LoadFailure | null;
+   /** 0.0.5: where the load is, typed (plain words in words.ts). `stage` keeps the old text. */
+   loadStage: LoadStage | null;
+   /** 0.0.5: what this load had to change to start (step-downs, retries), in order. */
+@@ -270,8 +273,13 @@ export interface ModelOption {
+   /** [0.0.6 item 8] A local file used recently; installed models never used are left without
+    *  it. The list starts with these, then the endpoints' models, then the other installed ones. */
+   recent?: boolean;
+-  /** An installed file whose kind this version's model runner cannot open: dimmed, not picked. */
++  /** A local file this version's model runner cannot open: dimmed, not picked. [0.3.0 F7] Judged
++   *  from the kind saved with an installed model and from the file's own first bytes, so a file
++   *  opened from disk, or a row saved without its kind, is dimmed too. */
+   cantOpen?: boolean;
++  /** [0.3.0 F7] With `cantOpen`: why no update would change it (a speech or picture model, an
++   *  early layout). Left out for a kind the runner has not learned yet. */
++  cantOpenWhy?: CantOpenWhy;
+ }
+ 
+ /**
+@@ -409,12 +417,21 @@ export interface VariantView {
+   fit: FitResult | null;
+   installed: boolean;
+   hasChecksum: boolean;
++  /** [0.3.0 F7] What this file's own first bytes say, read when the page was made: what the
++   *  click on Download would find. Null or left out: they could not be read (the row says
++   *  "Not checked yet", and the click reads them first). */
++  check?: FileCheck | null;
+ }
+ 
+ /** Why a model cannot be opened and no update would change it: a picture or video model, a
+  *  speech or sound model (neither is for chat), or a file in an early layout of its kind. */
+ export type CantOpenWhy = "picture" | "speech" | "layout";
+ 
++/** [0.3.0 F7] What the chat's model runner makes of one file, from the file's own header
++ *  (src-tauri/src/hub/file_check.rs): it opens, its kind is one the runner has not learned
++ *  yet, or it cannot be opened and no update would change that. */
++export type FileCheck = "opens" | "unknownKind" | CantOpenWhy;
++
+ export interface RepoView {
+   id: string;
+   commit: string;
+@@ -498,6 +515,9 @@ export interface InstalledModel {
    projectorPath: string | null;
    summary: ModelSummaryView | null;
    architectureSupported: boolean | null;
@@ -749,10 +2104,23 @@ index a1e86b2..2d7575a 100644
 +  });
 +});
 diff --git a/src/lib/words.ts b/src/lib/words.ts
-index 39434ab..31f840a 100644
+index 39434ab..fddc1e9 100644
 --- a/src/lib/words.ts
 +++ b/src/lib/words.ts
-@@ -292,6 +292,36 @@ export const PACK_OLDER = {
+@@ -24,10 +24,12 @@ import { APP_NAME } from "./app";
+ import { formatBytes, formatCount, formatEta } from "./format";
+ import type {
+   BackendKind,
++  CantOpenWhy,
+   ContextSource,
+   DeviceOption,
+   DownloadGroup,
+   DownloadStatus,
++  FileCheck,
+   FitDevice,
+   FitResult,
+   GpuUse,
+@@ -292,6 +294,36 @@ export const PACK_OLDER = {
    removeLabel: (title: string) => `Remove the old ${title} download`,
  } as const;
  
@@ -789,7 +2157,7 @@ index 39434ab..31f840a 100644
  /**
   * A model whose kind this version of the app cannot open yet: the model runner it comes with
   * (the pinned llama-server) does not know the model's architecture, and only a newer version
-@@ -310,7 +340,7 @@ export const CANT_OPEN = {
+@@ -310,7 +342,7 @@ export const CANT_OPEN = {
    title: "This version can't open this model yet",
    /** The box's second line: the kind goes between the halves. */
    body: {
@@ -798,3 +2166,528 @@ index 39434ab..31f840a 100644
      after: `” model. The model runner in this version of ${APP_NAME} does not know that kind yet. Nothing is wrong with your computer.`,
    },
    /** A file that names no kind at all (an imported file, say): an update cannot help it. */
+@@ -360,6 +392,18 @@ export const CANT_OPEN = {
+     short: "can't be used",
+     title: "This version can't use this model. Its settings say why.",
+   },
++  /** A file's row on a repository's page whose own first bytes could not be read (offline, a
++   *  busy server, a file that names no kind where they are): no Download is promised, and
++   *  the click reads the file before it starts anything. */
++  notChecked: {
++    short: "Not checked yet",
++    title: "The app could not read this file yet. Download reads it first, and starts only if this version can open it.",
++  },
++  /** The chat header, after a load that no second try can pass: the way out, in place of Try
++   *  again or Load. It opens the model list. */
++  chooseAnother: "Choose another model",
++  /** The message box of that chat: where to go, in place of "Choose Load at the top". */
++  messageBox: "This version can't use this model. Choose another model at the top.",
+   /** Where the memory sentence would be: no verdict is given for a model that cannot open. */
+   memory: "Memory use is worked out once this version can open the model.",
+   /** Compare's "Will it fit on this computer?". */
+@@ -373,6 +417,36 @@ export const CANT_OPEN = {
+   },
+ } as const;
+ 
++/**
++ * Why this version cannot use a model, in one sentence: the title of the box on the model's own
++ * page (a repository's page, Settings for this model), so the chat header says what they say.
++ * `why`: a speech or picture model, or an early layout; none for a kind the runner has not
++ * learned yet.
++ */
++export function cantOpenReason(why: CantOpenWhy | null | undefined): string {
++  return why ? CANT_OPEN[why].title : CANT_OPEN.title;
++}
++
++/**
++ * What a file's row says where Download would be, when the file's own header says the chat
++ * cannot open it: the short words, and the sentence behind them (the title of the box its page
++ * would show). Null for a file that opens, and for one that was not read.
++ */
++export function refusedFileWords(check: FileCheck | null | undefined): { short: string; title: string } | null {
++  if (!check || check === "opens") return null;
++  return check === "unknownKind" ? { short: CANT_OPEN.short, title: CANT_OPEN.title } : CANT_OPEN[check];
++}
++
++/**
++ * Whether loading the model again can work after `failure`. A file the runner could not read,
++ * or whose kind it does not know, fails the same way every time: the header offers another
++ * model instead of Try again. Every other failure may pass the next time (memory freed, another
++ * setting, a start that crashed), and so does one whose cause is not known.
++ */
++export function retryCanWork(failure: LoadFailure | null | undefined): boolean {
++  return failure?.code !== "model_file_invalid" && failure?.code !== "unknown_architecture";
++}
++
+ /**
+  * What the updater is doing or found since the app started, in one line: Settings → General →
+  * Updates puts it under "Check now", and a model's page that cannot open yet puts it under
+diff --git a/src-tauri/src/hub/file_check.rs b/src-tauri/src/hub/file_check.rs
+new file mode 100644
+index 0000000..6da3025
+--- /dev/null
++++ b/src-tauri/src/hub/file_check.rs
+@@ -0,0 +1,463 @@
++//! What the chat's model runner makes of one model file, judged from the file's own first
++//! bytes (0.3.0 F7). One judge stands behind the click on Download, a row of a repository's
++//! page, a row of Models → Installed, the chat's model list and the load itself, so that none
++//! of them offers what another then refuses.
++//!
++//! Only the first [`FIRST_BYTES`] are read: a kind's name is the first key of a header and the
++//! model's own keys follow it, before the tokenizer's lists, which is where a header grows to
++//! megabytes (38 MB in one speech model, which takes 18 seconds to read whole). What those
++//! bytes do not say is "not known", never an error and never "it opens".
++
++use std::collections::HashMap;
++use std::io::Read;
++use std::path::Path;
++use std::sync::{Arc, LazyLock, Mutex};
++use std::time::{Duration, SystemTime};
++
++use models::arch::Why;
++use models::summary::ModelSummary;
++use serde::Serialize;
++
++/// Bytes read from the start of a file to tell its kind and its layout.
++pub(crate) const FIRST_BYTES: u64 = 64 * 1024;
++
++/// How long a list (Models → Installed, the chat's model list) waits for its files' first bytes
++/// before it shows without them. They are read once in a session, so this is the wait of the
++/// first list after a start on a slow disk, at most.
++pub(crate) const LIST_WAIT: Duration = Duration::from_millis(250);
++
++/// What the chat's model runner makes of one file.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
++#[serde(rename_all = "camelCase")]
++pub enum FileCheck {
++    /// Its kind is one the runner opens, and nothing in its layout says otherwise.
++    Opens,
++    /// A kind the runner has not learned: a newer version of the app may open it.
++    UnknownKind,
++    /// A picture or video model: Studio makes those, the chat does not.
++    Picture,
++    /// A speech or sound model: it can't chat.
++    Speech,
++    /// An early layout of a kind the runner knows: no update changes what the file holds.
++    Layout,
++}
++
++impl FileCheck {
++    /// Whether the chat may load the file.
++    pub fn opens(self) -> bool {
++        self == Self::Opens
++    }
++
++    /// Why no update would change it, for the words of the model's page (`Why`). `None` for a
++    /// file that opens, and for a kind a newer version may bring.
++    pub fn why(self) -> Option<Why> {
++        match self {
++            Self::Picture => Some(Why::Picture),
++            Self::Speech => Some(Why::Speech),
++            Self::Layout => Some(Why::Layout),
++            Self::Opens | Self::UnknownKind => None,
++        }
++    }
++}
++
++/// What a file's own header says about what it is.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub(crate) struct Kind {
++    /// Its `general.architecture`, trimmed. Never empty and never "unknown".
++    pub name: String,
++    /// It is in an early layout the runner cannot read (`models::summary::early_layout`).
++    pub early_layout: bool,
++    /// Every key of the model's own was in what was read: the whole metadata, or as far as
++    /// the tokenizer's keys, which follow them. Only then is "nothing is wrong with its
++    /// layout" a finding.
++    pub whole: bool,
++}
++
++impl Kind {
++    /// From a header read whole or from megabytes of it. `None`: it names no kind.
++    pub fn of_summary(s: &ModelSummary) -> Option<Self> {
++        Some(Self {
++            name: named(&s.architecture)?,
++            early_layout: s.older_layout,
++            whole: true,
++        })
++    }
++
++    /// From the first bytes of a file. `None`: they name no kind (the file has none, or it
++    /// lies beyond these bytes), or they are not the start of a GGUF file.
++    pub fn of_first_bytes(bytes: &[u8]) -> Option<Self> {
++        let header = models::gguf::read_prefix(bytes).ok()?;
++        // How many entries the file says it has (after the magic, the version and the tensor
++        // count): all of them read means nothing lies beyond.
++        let entries = bytes
++            .get(16..24)
++            .and_then(|b| <[u8; 8]>::try_from(b).ok())
++            .map(u64::from_le_bytes);
++        let all_read = entries == Some(header.metadata.len() as u64);
++        let reached_tokenizer = header.metadata.keys().any(|k| k.starts_with("tokenizer."));
++        Some(Self {
++            name: named(header.architecture()?)?,
++            early_layout: models::summary::early_layout(&header),
++            whole: all_read || reached_tokenizer,
++        })
++    }
++
++    /// What the runner makes of the file. With a development engine (`dev_engine`) a kind the
++    /// list of the pinned build lacks may open. `None`: not known, because the keys that tell
++    /// an early layout may lie beyond what was read.
++    pub fn check(&self, dev_engine: bool) -> Option<FileCheck> {
++        if models::arch::is_speech(&self.name) {
++            Some(FileCheck::Speech)
++        } else if models::arch::is_diffusion(&self.name) {
++            Some(FileCheck::Picture)
++        } else if self.early_layout {
++            Some(FileCheck::Layout)
++        } else if !dev_engine && !models::arch::is_supported(&self.name) {
++            Some(FileCheck::UnknownKind)
++        } else {
++            self.whole.then_some(FileCheck::Opens)
++        }
++    }
++}
++
++/// A kind's name as a file gives it, when it gives one: a header without the key reads
++/// "unknown", and an empty value is no value.
++fn named(architecture: &str) -> Option<String> {
++    let name = architecture.trim();
++    (!name.is_empty() && name != "unknown").then(|| name.to_owned())
++}
++
++/// A file's size and modification time: what its remembered kind is good for.
++type Stamp = (u64, Option<SystemTime>);
++
++/// The kinds of local files read in this session, by path. A file is read again only when its
++/// size or modification time changed.
++static LOCAL: LazyLock<Mutex<HashMap<String, (Stamp, Option<Kind>)>>> =
++    LazyLock::new(Default::default);
++/// Files remembered at most; past it the memory starts anew (a list of models is far shorter).
++const LOCAL_MAX: usize = 512;
++
++/// The kind of the model file at `path`, from its first bytes. `None`: there is no such file,
++/// or its first bytes name no kind.
++pub(crate) fn local_kind(path: &Path) -> Option<Kind> {
++    let meta = std::fs::metadata(path).ok()?;
++    let stamp: Stamp = (meta.len(), meta.modified().ok());
++    let key = path.to_string_lossy().into_owned();
++    if let Ok(known) = LOCAL.lock()
++        && let Some((at, kind)) = known.get(&key)
++        && *at == stamp
++    {
++        return kind.clone();
++    }
++    let mut first = Vec::new();
++    std::fs::File::open(path)
++        .ok()?
++        .take(FIRST_BYTES)
++        .read_to_end(&mut first)
++        .ok()?;
++    let kind = Kind::of_first_bytes(&first);
++    if let Ok(mut known) = LOCAL.lock() {
++        if known.len() >= LOCAL_MAX && !known.contains_key(&key) {
++            known.clear();
++        }
++        known.insert(key, (stamp, kind.clone()));
++    }
++    kind
++}
++
++/// [`local_kind`] of each of `paths`, by path. The files are read on a blocking thread and
++/// waited for at most `wait`: a list shows with what is known by then, and the rest is read
++/// on in the background and known the next time the list is made.
++pub(crate) async fn local_kinds(paths: Vec<String>, wait: Duration) -> HashMap<String, Kind> {
++    local_kinds_with(paths, wait, |path| local_kind(Path::new(path))).await
++}
++
++/// [`local_kinds`] with the reader given (a slow one in tests).
++async fn local_kinds_with(
++    paths: Vec<String>,
++    wait: Duration,
++    read: impl Fn(&str) -> Option<Kind> + Send + 'static,
++) -> HashMap<String, Kind> {
++    if paths.is_empty() {
++        return HashMap::new();
++    }
++    // Filled file by file, so what was read before the wait ran out is not lost.
++    let found = Arc::new(Mutex::new(HashMap::new()));
++    let fill = found.clone();
++    let reading = tokio::task::spawn_blocking(move || {
++        for path in paths {
++            if let Some(kind) = read(&path)
++                && let Ok(mut found) = fill.lock()
++            {
++                found.insert(path, kind);
++            }
++        }
++    });
++    // Past the wait the thread reads on by itself: `local_kind` remembers what it finds.
++    let _ = tokio::time::timeout(wait, reading).await;
++    found.lock().map(|f| f.clone()).unwrap_or_default()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use models::gguf::testing::Writer;
++
++    fn header_of(kind: &str) -> Writer {
++        Writer::new()
++            .str("general.architecture", kind)
++            .u32(&format!("{kind}.block_count"), 8)
++    }
++
++    fn check(w: Writer, dev_engine: bool) -> Option<FileCheck> {
++        Kind::of_first_bytes(&w.build()).and_then(|k| k.check(dev_engine))
++    }
++
++    /// The same verdicts as the click on Download gives (`hub::download_refusal`), from the
++    /// file's first bytes.
++    #[test]
++    fn a_file_is_judged_by_its_own_first_bytes() {
++        assert_eq!(check(header_of("qwen3"), false), Some(FileCheck::Opens));
++        assert_eq!(
++            check(header_of("inkling2_loop"), false),
++            Some(FileCheck::Opens)
++        );
++        assert_eq!(
++            check(header_of("futurearch"), false),
++            Some(FileCheck::UnknownKind)
++        );
++        // A development engine may know a kind the list lacks.
++        assert_eq!(check(header_of("futurearch"), true), Some(FileCheck::Opens));
++        // Not for chat, whatever the runner knows (it opens kokoro) and whatever the engine.
++        for dev_engine in [false, true] {
++            assert_eq!(
++                check(header_of("kokoro"), dev_engine),
++                Some(FileCheck::Speech)
++            );
++            assert_eq!(
++                check(header_of("whisper"), dev_engine),
++                Some(FileCheck::Speech)
++            );
++            assert_eq!(
++                check(header_of("flux"), dev_engine),
++                Some(FileCheck::Picture)
++            );
++            // An early Inkling 2 upload: the runner knows the name and cannot read the file.
++            assert_eq!(
++                check(header_of("inkling2").u32("inkling2.num_loops", 2), dev_engine),
++                Some(FileCheck::Layout)
++            );
++        }
++        assert_eq!(check(header_of("inkling2"), false), Some(FileCheck::Opens));
++    }
++
++    /// The words of the model's page for each verdict: only what no update would change has a
++    /// reason of its own.
++    #[test]
++    fn a_verdict_says_why_no_update_would_change_it() {
++        assert_eq!(FileCheck::Speech.why(), Some(Why::Speech));
++        assert_eq!(FileCheck::Picture.why(), Some(Why::Picture));
++        assert_eq!(FileCheck::Layout.why(), Some(Why::Layout));
++        assert_eq!(FileCheck::UnknownKind.why(), None);
++        assert_eq!(FileCheck::Opens.why(), None);
++        assert!(FileCheck::Opens.opens());
++        assert!(!FileCheck::UnknownKind.opens() && !FileCheck::Layout.opens());
++        assert_eq!(
++            serde_json::to_value([
++                FileCheck::Opens,
++                FileCheck::UnknownKind,
++                FileCheck::Picture,
++                FileCheck::Speech,
++                FileCheck::Layout
++            ])
++            .unwrap(),
++            serde_json::json!(["opens", "unknownKind", "picture", "speech", "layout"])
++        );
++    }
++
++    /// What the first bytes do not say is not known: never an error, and never "it opens".
++    #[test]
++    fn what_the_first_bytes_do_not_say_is_not_known() {
++        // No kind at all (a patch file, a picture file without metadata).
++        let nameless = Writer::new().u32("general.file_type", 15).build();
++        assert_eq!(Kind::of_first_bytes(&nameless), None);
++        for empty in ["", "  ", "unknown"] {
++            let w = Writer::new().str("general.architecture", empty);
++            assert_eq!(Kind::of_first_bytes(&w.build()), None, "{empty:?}");
++        }
++        // Not a GGUF file, and a file cut before its first key.
++        assert_eq!(Kind::of_first_bytes(b"not a model"), None);
++        assert_eq!(Kind::of_first_bytes(&header_of("qwen3").build()[..20]), None);
++        assert_eq!(Kind::of_first_bytes(&[]), None);
++
++        // The kind is in the bytes, the rest of the model's own keys is not (a long text
++        // before them): what the kind alone settles is said, "it opens" is not.
++        let long = "x".repeat(4096);
++        let cut = |kind: &str| {
++            let bytes = header_of(kind)
++                .str("general.description", &long)
++                .u32(&format!("{kind}.num_loops"), 2)
++                .str("tokenizer.ggml.model", "gpt2")
++                .build();
++            Kind::of_first_bytes(&bytes[..2048])
++        };
++        let known = cut("inkling2").expect("the kind is the first key");
++        assert_eq!(
++            (known.name.as_str(), known.early_layout, known.whole),
++            ("inkling2", false, false)
++        );
++        assert_eq!(known.check(false), None);
++        assert_eq!(cut("kokoro").unwrap().check(false), Some(FileCheck::Speech));
++        assert_eq!(
++            cut("futurearch").unwrap().check(false),
++            Some(FileCheck::UnknownKind)
++        );
++        assert_eq!(cut("futurearch").unwrap().check(true), None);
++
++        // Read as far as the tokenizer's keys, which follow the model's own: all of them were
++        // seen, though the file goes on (the tokens, megabytes of them, are not read).
++        let bytes = header_of("qwen3")
++            .str("tokenizer.ggml.model", "gpt2")
++            .str("tokenizer.chat_template", &long)
++            .build();
++        let kind = Kind::of_first_bytes(&bytes[..256]).unwrap();
++        assert!(kind.whole);
++        assert_eq!(kind.check(false), Some(FileCheck::Opens));
++    }
++
++    /// A header read whole (or megabytes of it, as the page and the click read it) is judged
++    /// the same way.
++    #[test]
++    fn a_header_read_whole_is_judged_the_same_way() {
++        let summary = |w: Writer| {
++            ModelSummary::from_header(&models::gguf::read_prefix(&w.build()).unwrap())
++        };
++        let kind = Kind::of_summary(&summary(header_of(" qwen3 "))).unwrap();
++        assert_eq!((kind.name.as_str(), kind.whole), ("qwen3", true));
++        assert_eq!(kind.check(false), Some(FileCheck::Opens));
++        let early = summary(header_of("inkling2").u32("inkling2.loop.core_start", 6));
++        assert_eq!(
++            Kind::of_summary(&early).unwrap().check(false),
++            Some(FileCheck::Layout)
++        );
++        let nameless = summary(Writer::new().u32("general.file_type", 15));
++        assert_eq!(Kind::of_summary(&nameless), None);
++    }
++
++    /// A folder of its own for one test's files, removed when the test ends.
++    struct Scratch(std::path::PathBuf);
++    impl Scratch {
++        fn new() -> Self {
++            let dir = std::env::temp_dir().join(format!("file-check-{}", uuid::Uuid::new_v4()));
++            std::fs::create_dir_all(&dir).unwrap();
++            Self(dir)
++        }
++        fn file(&self, name: &str, bytes: &[u8]) -> std::path::PathBuf {
++            let path = self.0.join(name);
++            std::fs::write(&path, bytes).unwrap();
++            path
++        }
++    }
++    impl Drop for Scratch {
++        fn drop(&mut self) {
++            let _ = std::fs::remove_dir_all(&self.0);
++        }
++    }
++
++    /// A local file is read once: its kind is remembered by its path, its size and its
++    /// modification time, and read again only when one of them changed.
++    #[test]
++    fn a_local_file_is_read_once_until_it_changes() {
++        let dir = Scratch::new();
++        let path = dir.file("model.gguf", &header_of("aaaa1").build());
++        assert_eq!(local_kind(&path).unwrap().name, "aaaa1");
++        let stamp = std::fs::metadata(&path).unwrap().modified().unwrap();
++        // Other bytes of the same length, with the time put back: nothing says the file
++        // changed, so it is not read again.
++        std::fs::write(&path, header_of("bbbb1").build()).unwrap();
++        let file = std::fs::File::options().write(true).open(&path).unwrap();
++        file.set_modified(stamp).unwrap();
++        drop(file);
++        assert_eq!(local_kind(&path).unwrap().name, "aaaa1");
++        // A new modification time: read again.
++        let file = std::fs::File::options().write(true).open(&path).unwrap();
++        file.set_modified(stamp + Duration::from_secs(5)).unwrap();
++        drop(file);
++        assert_eq!(local_kind(&path).unwrap().name, "bbbb1");
++        // Another size: read again.
++        std::fs::write(&path, header_of("cccccc1").build()).unwrap();
++        assert_eq!(local_kind(&path).unwrap().name, "cccccc1");
++        // A file that names no kind, one that is no model, one that is not there.
++        let junk = dir.file("junk.gguf", b"not a model");
++        assert_eq!(local_kind(&junk), None);
++        assert_eq!(local_kind(&junk), None);
++        assert_eq!(local_kind(&dir.0.join("gone.gguf")), None);
++    }
++
++    /// Only the first bytes are read: a file whose tokenizer lists run to megabytes costs no
++    /// more than a small one, and its kind is still read.
++    #[test]
++    fn only_the_first_bytes_of_a_large_header_are_read() {
++        let dir = Scratch::new();
++        let tokens = "t".repeat(4 * 1024 * 1024);
++        let bytes = header_of("kokoro")
++            .str("tokenizer.ggml.model", "gpt2")
++            .str("tokenizer.huge", &tokens)
++            .build();
++        assert!(bytes.len() as u64 > 8 * FIRST_BYTES);
++        let path = dir.file("large.gguf", &bytes);
++        let kind = local_kind(&path).expect("the kind is in the first bytes");
++        assert_eq!(kind.check(false), Some(FileCheck::Speech));
++        // The same bytes cut at the limit say the same: nothing past it was needed.
++        assert_eq!(
++            Kind::of_first_bytes(&bytes[..FIRST_BYTES as usize]),
++            Some(kind)
++        );
++    }
++
++    /// A list never waits for its files longer than it says: what is known by then is given,
++    /// and a file that could not be read in time is simply not known (this time).
++    #[tokio::test]
++    async fn a_list_shows_with_what_is_known_in_time() {
++        let kind = |name: &str| Kind {
++            name: name.into(),
++            early_layout: false,
++            whole: true,
++        };
++        let started = std::time::Instant::now();
++        let found = local_kinds_with(
++            vec!["fast.gguf".into(), "none.gguf".into(), "slow.gguf".into()],
++            Duration::from_millis(100),
++            move |path| match path {
++                "fast.gguf" => Some(kind("qwen3")),
++                "none.gguf" => None,
++                _ => {
++                    std::thread::sleep(Duration::from_millis(1500));
++                    Some(kind("kokoro"))
++                }
++            },
++        )
++        .await;
++        assert!(started.elapsed() < Duration::from_millis(1000));
++        assert_eq!(found.len(), 1);
++        assert_eq!(found["fast.gguf"].name, "qwen3");
++    }
++
++    /// The real reader: every file of a list in one go, and each remembered for the next.
++    #[tokio::test]
++    async fn the_files_of_a_list_are_read_off_the_callers_thread() {
++        let dir = Scratch::new();
++        let chat = dir.file("chat.gguf", &header_of("qwen3").build());
++        let speech = dir.file("speech.gguf", &header_of("kokoro").build());
++        let gone = dir.0.join("gone.gguf");
++        let paths: Vec<String> = [&chat, &speech, &gone]
++            .iter()
++            .map(|p| p.display().to_string())
++            .collect();
++        let found = local_kinds(paths.clone(), Duration::from_secs(20)).await;
++        assert_eq!(found.len(), 2);
++        assert_eq!(found[&paths[0]].check(false), Some(FileCheck::Opens));
++        assert_eq!(found[&paths[1]].check(false), Some(FileCheck::Speech));
++        assert!(!found.contains_key(&paths[2]));
++    }
++}

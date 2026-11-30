@@ -1,4 +1,4 @@
-# Lane wt/w3 (worktree /home/user/hu-w3). Base commit: 7ce0308332ebe36bf571a850d74ecfff65baf446. Lane head when saved: 7ce0308332ebe36bf571a850d74ecfff65baf446. Saved 2026-11-30T02:59:54Z.
+# Lane wt/w3 (worktree /home/user/hu-w3). Base commit: 7ce0308332ebe36bf571a850d74ecfff65baf446. Lane head when saved: 2b39dd885b54f5d1eea1d73146613c9c1d41464d. Saved 2026-11-30T05:24:25Z.
 # Holds committed and uncommitted work of the lane. Restore: git checkout -b wt/w3 7ce0308332ebe36bf571a850d74ecfff65baf446 && git apply --index --whitespace=nowarn <this file>
 diff --git a/src/components/voice/VoiceView.test.tsx b/src/components/voice/VoiceView.test.tsx
 index 36a5b5e..198f695 100644
@@ -102,6 +102,164 @@ index 36a5b5e..198f695 100644
    });
  });
  
+diff --git a/src/components/voice/VoiceView.tsx b/src/components/voice/VoiceView.tsx
+index a2db02b..e02209f 100644
+--- a/src/components/voice/VoiceView.tsx
++++ b/src/components/voice/VoiceView.tsx
+@@ -3,21 +3,29 @@ import { ArrowLeft } from "lucide-react";
+ import * as ipc from "../../lib/ipc";
+ import { VOICE } from "../../lib/words";
+ import { useStudio } from "../../store/studio";
+-import { followVoice, useVoice } from "../../store/voice";
++import { followVoice, isFirstRun, useVoice } from "../../store/voice";
+ import { ErrorBanner } from "../ErrorBanner";
+-import { RUN_CARD } from "../studio/styles";
+ import { FOCUS_RING } from "../ui/styles";
+-import { FirstRun, NothingMade } from "./EmptyStates";
++import { Clips } from "./Clips";
++import { Composer } from "./Composer";
++import { FirstRun } from "./EmptyStates";
+ import { SuggestedModels } from "./SuggestedModels";
+ import { ProcessorNote, TopBar } from "./TopBar";
+ import type { VoiceEngineStatus } from "./types";
+ 
+ // Voice's view (0.3.0 Task W1, design 6.1). It mirrors Studio's (studio/StudioView.tsx): the top
+ // bar (TopBar.tsx) with, under it, the line that says why Voice runs on the processor; then the
+-// page, which scrolls: the banner every failure goes to, and the clips, newest first, or, while
+-// no model is chosen, "Get a voice model" with the suggested models (EmptyStates.tsx); and at
+-// its foot the text box. While Get models is open it is a full view: it takes the whole page
+-// under the top bar, without the clips or the text box, and opens at its top.
++// page, which scrolls: the banner every failure goes to, and the clips, newest first
++// (Clips.tsx), or, on the first run, "Get a voice model" with the suggested models
++// (EmptyStates.tsx); and at its foot the composer (Composer.tsx). While Get models is open it is
++// a full view: it takes the whole page under the top bar, without the clips or the composer,
++// and opens at its top.
++//
++// The first run (Task W2): it shows while no model is chosen and none is installed, by the
++// store's one rule (`isFirstRun`); the composer is there exactly when it is not, so the first
++// run has no text box and nothing to press but the models' own buttons. A model that finishes
++// installing is chosen by the store as it reads the models, whether Voice is shown then (the
++// composer takes the first run's place, with the cursor in its text box) or shown again later.
+ //
+ // Opening Voice reads what is saved (`load`), and showing it again, or closing Settings over it,
+ // reads the models, voices, preferences and engine again (`reread`); a first read that failed is
+@@ -25,15 +33,12 @@ import type { VoiceEngineStatus } from "./types";
+ // follows its events and the app's downloads (`followVoice`) for as long as the app runs (App
+ // keeps this view mounted), so a model that finishes while the chat is shown is listed at once.
+ //
+-// This task leaves two parts for Task W2, each a component of its own below: the clips (here a
+-// plain list of what was made, or "Nothing made yet.") and the composer (here only the text
+-// box, which keeps what is typed).
+-
+ export function VoiceView() {
+   const shown = useStudio((s) => s.view === "voice");
+   const loaded = useVoice((s) => s.loaded);
+-  const firstRun = useVoice((s) => s.modelId === null);
++  const firstRun = useVoice(isFirstRun);
+   const getModelsOpen = useVoice((s) => s.getModelsOpen);
++  const startedClip = useVoice((s) => s.startedClip);
+   const scroller = useRef<HTMLElement>(null);
+ 
+   // What is saved, each time Voice is shown (App keeps it mounted while the chat or Studio is
+@@ -54,10 +59,25 @@ export function VoiceView() {
+   useEffect(() => followVoice(), []);
+ 
+   // Get models opens at its top, whatever the clips' scroll was, and so do the clips after it.
++  // A clip Create just started is the newest: its card is brought into sight at the top.
+   useLayoutEffect(() => {
+     const el = scroller.current;
+     if (el) el.scrollTop = 0;
+-  }, [getModelsOpen]);
++  }, [getModelsOpen, startedClip]);
++
++  // The first run over while it was on screen (its model finished installing and was chosen):
++  // the buttons that had focus went with it, so the cursor goes to the composer's text box,
++  // unless focus is somewhere else by now.
++  const onFirstRun = useRef(false);
++  useEffect(() => {
++    const was = onFirstRun.current;
++    onFirstRun.current = loaded && shown && firstRun;
++    if (!was || firstRun || !shown) return;
++    const now = document.activeElement;
++    if (now === null || now === document.body) {
++      requestAnimationFrame(() => window.dispatchEvent(new Event("app:focus-voice-text")));
++    }
++  }, [loaded, shown, firstRun]);
+ 
+   return (
+     <div className="studio-page flex min-w-0 flex-1 flex-col" data-voice-view>
+@@ -87,8 +107,9 @@ export function VoiceView() {
+             </div>
+           )}
+         </main>
+-        {/* Get models is a full view: no text box under it. */}
+-        {loaded && !getModelsOpen && (
++        {/* Only once a model is chosen: the first run has no text box. Get models is a full
++            view: no composer under it. */}
++        {loaded && !getModelsOpen && !firstRun && (
+           <div className="shrink-0 px-4 pt-1 pb-3">
+             <Composer />
+           </div>
+@@ -165,59 +186,3 @@ function GetModelsView() {
+     </section>
+   );
+ }
+-
+-/** The clips, newest first. Task W1 lists what was made by its first line, voice and model, or
+- *  says nothing was; Task W2 gives each clip its card, with its player and its actions. */
+-function Clips() {
+-  const clips = useVoice((s) => s.clips);
+-  return (
+-    <section
+-      aria-label={VOICE.clips.title}
+-      data-voice-clips
+-      // With no clip, the card sits in the middle of the page, narrower, as Studio's does.
+-      className={clips.length === 0 ? "mx-auto my-auto w-full max-w-2xl" : "flex flex-col gap-3"}
+-    >
+-      {clips.length === 0 ? (
+-        <NothingMade />
+-      ) : (
+-        clips.map((clip) => (
+-          <article key={clip.id} data-voice-clip={clip.id} className={RUN_CARD}>
+-            <div className="flex min-w-0 flex-col gap-0.5">
+-              <h3 className="truncate text-[15px] leading-snug font-semibold">{clip.firstLine}</h3>
+-              <p className="truncate text-meta">
+-                {clip.voiceLabel} · {clip.modelName}
+-              </p>
+-            </div>
+-          </article>
+-        ))
+-      )}
+-    </section>
+-  );
+-}
+-
+-/** The composer. Task W1 has the text box alone, which keeps what is typed and takes the cursor
+- *  when Voice is opened by its key (`app:focus-voice-text`); Task W2 adds the character count,
+- *  the voice picker, the model chip and Create. */
+-function Composer() {
+-  const text = useVoice((s) => s.text);
+-  const setText = useVoice((s) => s.setText);
+-  const box = useRef<HTMLTextAreaElement>(null);
+-  useEffect(() => {
+-    const focus = () => box.current?.focus();
+-    window.addEventListener("app:focus-voice-text", focus);
+-    return () => window.removeEventListener("app:focus-voice-text", focus);
+-  }, []);
+-  return (
+-    <div data-voice-composer className="composer flex flex-col gap-2 rounded-2xl p-2.5">
+-      <textarea
+-        ref={box}
+-        aria-label={VOICE.composer.text}
+-        placeholder={VOICE.composer.placeholder}
+-        value={text}
+-        onChange={(e) => setText(e.target.value)}
+-        rows={2}
+-        className="field-sizing-content max-h-60 min-h-14 w-full resize-none bg-transparent px-1.5 py-1 text-[15px] leading-relaxed outline-none placeholder:text-fg-muted"
+-      />
+-    </div>
+-  );
+-}
 diff --git a/src/components/voice/testing/voice.tsx b/src/components/voice/testing/voice.tsx
 index 801dc07..5956d02 100644
 --- a/src/components/voice/testing/voice.tsx
@@ -227,7 +385,7 @@ index 801dc07..5956d02 100644
  export function downloadListener(to: { download?: (g: DownloadGroup) => void }) {
    return async (handler: (g: DownloadGroup) => void) => {
 diff --git a/src/lib/words.test.ts b/src/lib/words.test.ts
-index b35e2b8..a24e0d3 100644
+index b35e2b8..ea5bc8d 100644
 --- a/src/lib/words.test.ts
 +++ b/src/lib/words.test.ts
 @@ -1445,8 +1445,9 @@ describe("Voice's words (0.3.0)", () => {
@@ -242,7 +400,7 @@ index b35e2b8..a24e0d3 100644
      expect(VOICE.tryAgain).toBe("Try again");
      const all = [
        ...Object.values(VOICE.firstRun),
-@@ -1455,9 +1456,119 @@ describe("Voice's words (0.3.0)", () => {
+@@ -1455,9 +1456,120 @@ describe("Voice's words (0.3.0)", () => {
        VOICE.card.download,
        VOICE.card.installed,
        ...Object.values(VOICE.clips),
@@ -295,6 +453,7 @@ index b35e2b8..a24e0d3 100644
 +    expect(p.tryAgain).toBe("Try again");
 +    const m = VOICE.models;
 +    expect(m.chip("Kokoro 82M")).toBe("Model: Kokoro 82M");
++    expect(m.choose).toBe("Choose a model");
 +    expect(m.sheet).toBe("Voice models");
 +    expect(m.here).toBe("On this computer");
 +    expect(m.tag).toBe("free · private · nothing is sent");
@@ -311,7 +470,7 @@ index b35e2b8..a24e0d3 100644
 +    expect(m.getMore).toBe("Get more models");
 +    const all = [
 +      p.chip("Mira"), p.yours, p.cantUseYours, p.getting, p.modelsOwn, p.make, p.tryAgain,
-+      m.chip("Kokoro 82M"), m.sheet, m.here, m.tag, m.clones, m.builtIn, m.oneVoice, m.voices(54), m.languages(10),
++      m.chip("Kokoro 82M"), m.choose, m.sheet, m.here, m.tag, m.clones, m.builtIn, m.oneVoice, m.voices(54), m.languages(10),
 +      m.delete("Kokoro 82M"), m.confirmDelete("Kokoro 82M"), m.getMore,
 +    ];
 +    for (const text of all) plain(text);
@@ -364,7 +523,7 @@ index b35e2b8..a24e0d3 100644
 +  });
  });
 diff --git a/src/lib/words.ts b/src/lib/words.ts
-index 39434ab..78f5a32 100644
+index 39434ab..067c173 100644
 --- a/src/lib/words.ts
 +++ b/src/lib/words.ts
 @@ -2845,7 +2845,8 @@ export const VOICE_NAV = {
@@ -377,7 +536,7 @@ index 39434ab..78f5a32 100644
  export const VOICE = {
    /** Why Voice runs on the processor although this computer has a graphics card (design 6.2):
     *  one line under Voice's top bar, while the voice engine runs. */
-@@ -2875,15 +2876,118 @@ export const VOICE = {
+@@ -2875,15 +2876,119 @@ export const VOICE = {
      download: LOCAL_MODELS.download,
      installed: GET_MODELS.installed,
    },
@@ -433,8 +592,9 @@ index 39434ab..78f5a32 100644
 +  /** The model chip and the sheet it opens: the installed voice models, what each does (in the
 +   *  verdict's words, design 6.3), its size and its Delete, and *Get more models*. */
 +  models: {
-+    /** The chip, named with the model chosen: "Model: Kokoro 82M". */
++    /** The chip, named with the model chosen: "Model: Kokoro 82M"; and what it says with none. */
 +    chip: (model: string) => `Model: ${model}`,
++    choose: STUDIO_PICKER.choose,
 +    sheet: "Voice models",
 +    here: MODEL_SHEET.local,
 +    tag: STUDIO_PICKER.localTag,
@@ -1160,7 +1320,7 @@ index 1e49507..035448f 100644
    };
 diff --git a/src/components/voice/ClipCard.test.tsx b/src/components/voice/ClipCard.test.tsx
 new file mode 100644
-index 0000000..d96432f
+index 0000000..294ce17
 --- /dev/null
 +++ b/src/components/voice/ClipCard.test.tsx
 @@ -0,0 +1,327 @@
@@ -1316,7 +1476,7 @@ index 0000000..d96432f
 +  });
 +
 +  it("a cancel the backend refuses is said on the card", async () => {
-+    await withClips();
++    await withClips({ clips: [WORKING] });
 +    vi.mocked(api.voiceClipCancel).mockRejectedValue(REFUSED);
 +    await click(within(card(WORKING.firstLine)).getByRole("button", { name: "Cancel" }));
 +    const said = within(card(WORKING.firstLine)).getByRole("alert");
@@ -1362,7 +1522,7 @@ index 0000000..d96432f
 +  });
 +
 +  it("Save as… left without a file chosen saves nothing and says nothing", async () => {
-+    await withClips();
++    await withClips({ clips: [DONE] });
 +    vi.mocked(dialog.save).mockResolvedValue(null);
 +    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Save as…" }));
 +    expect(api.voiceClipSaveAs).not.toHaveBeenCalled();
@@ -1491,12 +1651,263 @@ index 0000000..d96432f
 +    expect(buttons(card(FAILED.firstLine))).toEqual(["Play", "Speed: 1×", "Details", "Save as…", "Copy text", "Make again", "Delete"]);
 +  });
 +});
+diff --git a/src/components/voice/ClipCard.tsx b/src/components/voice/ClipCard.tsx
+new file mode 100644
+index 0000000..8cfda12
+--- /dev/null
++++ b/src/components/voice/ClipCard.tsx
+@@ -0,0 +1,245 @@
++import { useId, useState, type ReactNode } from "react";
++import { save as saveDialog } from "@tauri-apps/plugin-dialog";
++import { writeText } from "@tauri-apps/plugin-clipboard-manager";
++import { ArrowDownToLine, Check, ChevronDown, CircleAlert, Copy, Info, RotateCcw, Trash2 } from "lucide-react";
++import clsx from "clsx";
++import { confirmBox } from "../../lib/confirm";
++import * as ipc from "../../lib/ipc";
++import type { ErrorInfo } from "../../lib/types";
++import { VOICE } from "../../lib/words";
++import { toErrorInfo } from "../../store/app";
++import { useVoice } from "../../store/voice";
++import { SavedTo } from "../studio/results";
++import { CARD_BUTTON, GHOST_BUTTON, RUN_CARD } from "../studio/styles";
++import { lengthWords, Player } from "./Player";
++import type { VoiceClip } from "./types";
++
++// A clip's card (0.3.0 Task W2, design 6.1 and 6.5), drawn as a run's card in Studio is
++// (studio/RunCard.tsx): the text's first line as its heading with the clip's length at its
++// right, and the voice and the model as one quiet line under it; the backend's notes ("No voice
++// called 'Bob'"); then, by state: while it is spoken, a thin progress bar over one status line
++// ("Speaking 3 of 12…") with Cancel, which keeps what was made as a shorter clip; once done, the
++// player (Player.tsx); stopped, a label that says how far it got, and the player for what was
++// made; failed, the player for what was made and the error in an inline alert with its next
++// step and its details when asked for. At its foot, a clip's actions, always in one order: *Save
++// as…* (the app's save dialog, then the backend copies the file), *Copy text* (the whole text),
++// *Make again* (puts the text, the voice and the model back in the composer, with the cursor
++// there; it starts nothing) and *Delete* (asked first, through the app's confirm box). An
++// action that fails is said on the card with its next step, never only on the section's banner.
++
++/** A finished card's action: quiet, its icon and words (as a run card's). */
++const CARD_ACTION = `${GHOST_BUTTON} first:-ml-2`;
++
++/** The name *Save as…* offers for a clip's file: its first line without the marks a file name
++ *  cannot hold, at most 60 characters, or "Voice clip" when nothing is left. */
++export function fileNameOf(firstLine: string): string {
++  const name = Array.from(firstLine.replace(/[\\/]+/g, " "))
++    .filter((c) => c.charCodeAt(0) >= 32 && !'<>:"|?*'.includes(c))
++    .join("")
++    .replace(/\s+/g, " ")
++    .trim()
++    .slice(0, 60)
++    .replace(/[. ]+$/, "");
++  return `${name || VOICE.clip.fileName}.wav`;
++}
++
++/** One clip's card. */
++export function ClipCard(props: { clip: VoiceClip }) {
++  const { clip } = props;
++  const headingId = useId();
++  // While the engine starts, a clip's first piece is not being spoken yet.
++  const engineStarting = useVoice((s) => s.engine?.state === "starting");
++  // An action on its way (the card's buttons wait), why the last one failed, and what the last
++  // one has to say (where the file was saved; what Make again could not put back).
++  const [busy, setBusy] = useState(false);
++  const [failure, setFailure] = useState<ErrorInfo | null>(null);
++  const [said, setSaid] = useState<ReactNode>(null);
++  const [copied, setCopied] = useState(false);
++  const [detailsOpen, setDetailsOpen] = useState(false);
++
++  const store = useVoice.getState;
++  const perform = (action: () => Promise<void>) => {
++    setBusy(true);
++    setFailure(null);
++    setSaid(null);
++    action().then(
++      () => setBusy(false),
++      (e: unknown) => {
++        setBusy(false);
++        setFailure(toErrorInfo(e));
++      },
++    );
++  };
++
++  const cancel = () => perform(() => store().cancelClip(clip.id));
++  const saveAs = () =>
++    perform(async () => {
++      const path = await saveDialog({
++        defaultPath: fileNameOf(clip.firstLine),
++        filters: [{ name: VOICE.clip.fileType, extensions: ["wav"] }],
++      });
++      if (typeof path !== "string") return;
++      await store().saveClipAs(clip.id, path);
++      setSaid(<SavedTo path={path} />);
++    });
++  const copy = () => {
++    setFailure(null);
++    setSaid(null);
++    Promise.resolve()
++      .then(() => (ipc.isTauri() ? writeText(clip.text) : navigator.clipboard.writeText(clip.text)))
++      .then(
++        () => {
++          setCopied(true);
++          window.setTimeout(() => setCopied(false), 1500);
++        },
++        () => setFailure({ code: "voice_copy", message: VOICE.clip.noCopy, nextStep: "", details: "" }),
++      );
++  };
++  const makeAgain = () => {
++    const back = store().makeAgain(clip);
++    setFailure(null);
++    const missing: string[] = [];
++    if (!back.model) missing.push(VOICE.clip.modelGone);
++    if (!back.voice) missing.push(VOICE.clip.voiceGone);
++    setSaid(missing.length > 0 ? missing.map((line) => <span key={line}>{line}</span>) : null);
++    requestAnimationFrame(() => window.dispatchEvent(new Event("app:focus-voice-text")));
++  };
++  const remove = () =>
++    perform(async () => {
++      if (await confirmBox(VOICE.clip.confirmDelete)) await store().deleteClip(clip.id);
++    });
++
++  const working = clip.state === "working";
++  // What was made can be played: a finished clip, or the pieces made before it stopped or failed.
++  const hasSound = clip.state === "done" || (!working && clip.piecesDone > 0);
++  const pct = clip.piecesTotal > 0 ? Math.round((Math.min(clip.piecesDone, clip.piecesTotal) / clip.piecesTotal) * 100) : null;
++  // The piece being spoken is the one after those made.
++  const status =
++    clip.piecesTotal === 0 || (clip.piecesDone === 0 && engineStarting)
++      ? VOICE.clip.starting
++      : VOICE.clip.speaking(Math.min(clip.piecesDone + 1, clip.piecesTotal), clip.piecesTotal);
++  const error = clip.state === "failed" ? clip.error : null;
++
++  return (
++    <article data-voice-clip={clip.id} data-state={clip.state} aria-labelledby={headingId} className={RUN_CARD}>
++      <div className="flex min-w-0 flex-col gap-0.5">
++        {/* The first line, and at its right the clip's length. */}
++        <div className="flex items-baseline gap-3">
++          <h3 id={headingId} className="line-clamp-2 min-w-0 flex-1 text-section break-words">
++            {clip.firstLine}
++          </h3>
++          {clip.seconds > 0 && (
++            <span data-clip-length className="ml-auto shrink-0 text-sm text-fg-muted tabular-nums">
++              {lengthWords(clip.seconds)}
++            </span>
++          )}
++        </div>
++        <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-meta">
++          <span className="min-w-0 break-words">{`${clip.voiceLabel}${VOICE.clip.joiner}${clip.modelName}`}</span>
++          {clip.state === "stopped" && (
++            <span className="rounded-full bg-bg-muted px-2 py-px text-xs font-medium text-fg-muted">
++              {clip.piecesDone > 0 ? VOICE.clip.stopped(clip.piecesDone, clip.piecesTotal) : VOICE.clip.stoppedEarly}
++            </span>
++          )}
++        </p>
++      </div>
++
++      {clip.notes.length > 0 && (
++        <div className="flex flex-col gap-0.5">
++          {clip.notes.map((note) => (
++            <p key={note} className="flex items-start gap-1.5 text-xs text-warning">
++              <Info size={13} aria-hidden className="mt-px shrink-0" />
++              <span className="min-w-0 break-words">{note}</span>
++            </p>
++          ))}
++        </div>
++      )}
++
++      {working && (
++        <>
++          <div
++            role="progressbar"
++            aria-label={VOICE.clip.progress}
++            aria-valuemin={0}
++            aria-valuemax={100}
++            aria-valuenow={pct ?? undefined}
++            className="h-1 w-full overflow-hidden rounded-full bg-bg-muted"
++          >
++            <div className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out" style={{ width: `${pct ?? 0}%` }} />
++          </div>
++          <div className="flex flex-wrap items-center gap-2 text-sm">
++            <p className="min-w-0 flex-1 tabular-nums">{status}</p>
++            <button type="button" className={CARD_BUTTON} disabled={busy} onClick={cancel}>
++              {VOICE.clip.cancel}
++            </button>
++          </div>
++        </>
++      )}
++
++      {hasSound && <Player clip={clip} describedBy={headingId} />}
++
++      {error && (
++        <div role="alert" className="flex gap-2.5 rounded-xl border border-danger/25 bg-danger/[0.06] p-3">
++          <CircleAlert size={16} aria-hidden className="mt-0.5 shrink-0 text-danger" />
++          <div className="flex min-w-0 flex-1 flex-col gap-1">
++            <p className="text-sm font-medium break-words">{error.message}</p>
++            {error.nextStep && <p className="text-sm break-words text-fg-muted">{error.nextStep}</p>}
++            {detailsOpen && error.details && (
++              <pre className="mt-1 max-h-40 overflow-y-auto rounded-md border border-border bg-surface p-2 text-xs break-words whitespace-pre-wrap text-fg-muted">
++                {error.details}
++              </pre>
++            )}
++            {error.details && (
++              <div className="flex">
++                <button
++                  type="button"
++                  className={`${GHOST_BUTTON} -ml-2 aria-expanded:text-fg`}
++                  aria-expanded={detailsOpen}
++                  onClick={() => setDetailsOpen((open) => !open)}
++                >
++                  {VOICE.clip.details}
++                  <ChevronDown size={14} aria-hidden className={clsx("transition-transform", detailsOpen && "rotate-180")} />
++                </button>
++              </div>
++            )}
++          </div>
++        </div>
++      )}
++
++      {!working && (
++        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
++          {hasSound && (
++            <button type="button" className={CARD_ACTION} disabled={busy} onClick={saveAs}>
++              <ArrowDownToLine size={14} aria-hidden />
++              {VOICE.clip.saveAs}
++            </button>
++          )}
++          <button type="button" className={CARD_ACTION} onClick={copy}>
++            {copied ? <Check size={14} aria-hidden className="text-success" /> : <Copy size={14} aria-hidden />}
++            {copied ? VOICE.clip.copied : VOICE.clip.copyText}
++          </button>
++          <button type="button" className={CARD_ACTION} onClick={makeAgain}>
++            <RotateCcw size={14} aria-hidden />
++            {VOICE.clip.makeAgain}
++          </button>
++          <button type="button" className={CARD_ACTION} disabled={busy} onClick={remove}>
++            <Trash2 size={14} aria-hidden />
++            {VOICE.clip.delete}
++          </button>
++        </div>
++      )}
++
++      {said && (
++        <p role="status" className="flex flex-col gap-0.5 text-xs text-fg-muted">
++          {said}
++        </p>
++      )}
++      {failure && (
++        <div className="text-xs" role="alert">
++          <p className="text-danger">{failure.message}</p>
++          {failure.nextStep && <p className="text-fg-muted">{failure.nextStep}</p>}
++        </div>
++      )}
++    </article>
++  );
++}
 diff --git a/src/components/voice/Clips.test.tsx b/src/components/voice/Clips.test.tsx
 new file mode 100644
-index 0000000..0b3e37d
+index 0000000..08e4626
 --- /dev/null
 +++ b/src/components/voice/Clips.test.tsx
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,152 @@
 +// Voice's clips (0.3.0 Task W2, design 6.1): each clip a card, newest first; "Nothing made yet."
 +// before any is made; *Show older* while an older page exists (the backend pages them 30 at a
 +// time); and the card of a clip just started brought into sight.
@@ -1553,7 +1964,9 @@ index 0000000..0b3e37d
 +afterEach(cleanup);
 +
 +const list = () => screen.getByRole("region", { name: "Clips" });
-+const firstLines = () => within(list()).getAllByRole("article").map((a) => within(a).getByRole("heading").textContent);
++/** The cards' headings, top to bottom. (Read from the page itself: with dozens of cards, finding
++ *  each by its role takes jsdom seconds.) */
++const firstLines = () => Array.from(list().querySelectorAll("article[data-voice-clip] h3")).map((h) => h.textContent);
 +
 +describe("the clips", () => {
 +  it("say nothing was made yet, with a model and no clip", async () => {
@@ -1580,25 +1993,27 @@ index 0000000..0b3e37d
 +
 +describe("Show older", () => {
 +  it("is there while an older page exists; it reads that page with its cursor and adds its clips below", async () => {
++    // A full page of 30, as the backend pages them, and 12 older.
 +    await showVoice({ models: models([KOKORO]), clips: page(30), next: "cursor-30" });
 +    expect(firstLines()).toHaveLength(30);
 +    vi.mocked(api.voiceClips).mockResolvedValue({ clips: page(12, 31), next: null });
-+    const older = screen.getByRole("button", { name: "Show older" });
++    const older = within(list()).getByText("Show older") as HTMLButtonElement;
++    expect(older.tagName).toBe("BUTTON");
 +    // Under the clips shown, where the older ones go.
-+    const cards = within(list()).getAllByRole("article");
++    const cards = list().querySelectorAll("article");
 +    expect(cards[cards.length - 1]!.compareDocumentPosition(older) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 +    await click(older);
 +    expect(api.voiceClips).toHaveBeenLastCalledWith("cursor-30");
-+    expect(firstLines()).toHaveLength(42);
-+    expect(firstLines()[29]).toBe("Clip 30");
-+    expect(firstLines()[30]).toBe("Clip 31");
-+    expect(firstLines()[41]).toBe("Clip 42");
++    const lines = firstLines();
++    expect(lines).toHaveLength(42);
++    expect(lines.slice(28, 32)).toEqual(["Clip 29", "Clip 30", "Clip 31", "Clip 32"]);
++    expect(lines[41]).toBe("Clip 42");
 +    // That was the last page.
-+    expect(screen.queryByRole("button", { name: "Show older" })).toBeNull();
-+  });
++    expect(within(list()).queryByText("Show older")).toBeNull();
++  }, 20_000);
 +
 +  it("stays while yet another page exists, and reads each page once however fast it is pressed", async () => {
-+    await showVoice({ models: models([KOKORO]), clips: page(30), next: "cursor-30" });
++    await showVoice({ models: models([KOKORO]), clips: page(4), next: "cursor-4" });
 +    let answer: (p: VoiceClipsPage) => void = () => undefined;
 +    vi.mocked(api.voiceClips).mockClear();
 +    vi.mocked(api.voiceClips).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
@@ -1609,25 +2024,25 @@ index 0000000..0b3e37d
 +    });
 +    expect(older.disabled).toBe(true);
 +    expect(api.voiceClips).toHaveBeenCalledTimes(1);
-+    await act(async () => answer({ clips: page(30, 31), next: "cursor-60" }));
++    await act(async () => answer({ clips: page(4, 5), next: "cursor-8" }));
 +    await flush();
-+    expect(firstLines()).toHaveLength(60);
++    expect(firstLines()).toHaveLength(8);
 +    expect((screen.getByRole("button", { name: "Show older" }) as HTMLButtonElement).disabled).toBe(false);
 +  });
 +
 +  it("an older page that cannot be read is said on the banner, and Show older stays to be pressed again", async () => {
-+    await showVoice({ models: models([KOKORO]), clips: page(30), next: "cursor-30" });
++    await showVoice({ models: models([KOKORO]), clips: page(4), next: "cursor-4" });
 +    vi.mocked(api.voiceClips).mockRejectedValue(NOT_READ);
 +    await click(screen.getByRole("button", { name: "Show older" }));
 +    within(screen.getByRole("alert")).getByText("The older clips could not be read.");
-+    expect(firstLines()).toHaveLength(30);
++    expect(firstLines()).toHaveLength(4);
 +    expect((screen.getByRole("button", { name: "Show older" }) as HTMLButtonElement).disabled).toBe(false);
 +  });
 +});
 +
 +describe("a clip just started", () => {
 +  it("has its card brought into sight at the top of the clips", async () => {
-+    await showVoice({ models: models([KOKORO]), clips: page(30), next: "cursor-30" });
++    await showVoice({ models: models([KOKORO]), clips: page(4), next: "cursor-4" });
 +    const scroller = screen.getByRole("main");
 +    scroller.scrollTop = 900;
 +    vi.mocked(api.voiceClipStart).mockResolvedValue(
@@ -1645,6 +2060,66 @@ index 0000000..0b3e37d
 +    expect(scroller.scrollTop).toBe(400);
 +  });
 +});
+diff --git a/src/components/voice/Clips.tsx b/src/components/voice/Clips.tsx
+new file mode 100644
+index 0000000..d206e97
+--- /dev/null
++++ b/src/components/voice/Clips.tsx
+@@ -0,0 +1,54 @@
++import { useRef, useState } from "react";
++import { VOICE } from "../../lib/words";
++import { useVoice } from "../../store/voice";
++import { CARD_BUTTON } from "../studio/styles";
++import { ClipCard } from "./ClipCard";
++import { NothingMade } from "./EmptyStates";
++
++// Voice's clips (0.3.0 Task W2, design 6.1): each clip a card (ClipCard.tsx), newest first, as
++// the backend pages them; before any is made, "Nothing made yet." in the middle of the page, as
++// Studio's empty states sit. The backend pages clips 30 at a time: while an older page exists,
++// *Show older* under the cards reads it and adds its clips below (also when every clip shown
++// was deleted: the page never says nothing was made while older clips exist). A page that
++// cannot be read is said on the section's banner, and the button stays to be pressed again.
++
++/** The clips, newest first, with *Show older* while there are older ones. */
++export function Clips() {
++  const clips = useVoice((s) => s.clips);
++  const more = useVoice((s) => s.next !== null);
++  // The older page on its way: the button waits, so each page is read once however fast it is
++  // pressed (the ref: two presses before the button is drawn again).
++  const [reading, setReading] = useState(false);
++  const asked = useRef(false);
++
++  const showOlder = () => {
++    if (asked.current) return;
++    asked.current = true;
++    const voice = useVoice.getState();
++    setReading(true);
++    voice
++      .loadMoreClips()
++      .catch(voice.fail)
++      .finally(() => {
++        asked.current = false;
++        setReading(false);
++      });
++  };
++  const none = clips.length === 0 && !more;
++
++  return (
++    <section
++      aria-label={VOICE.clips.title}
++      data-voice-clips
++      // With no clip, the card sits in the middle of the page, narrower, as Studio's does.
++      className={none ? "mx-auto my-auto w-full max-w-2xl" : "flex flex-col gap-3"}
++    >
++      {none ? <NothingMade /> : clips.map((clip) => <ClipCard key={clip.id} clip={clip} />)}
++      {more && (
++        <button type="button" className={`${CARD_BUTTON} self-center`} disabled={reading} onClick={showOlder}>
++          {VOICE.clips.showOlder}
++        </button>
++      )}
++    </section>
++  );
++}
 diff --git a/src/components/voice/Composer.test.tsx b/src/components/voice/Composer.test.tsx
 new file mode 100644
 index 0000000..4614820
@@ -1942,18 +2417,282 @@ index 0000000..4614820
 +    within(composer()).getByText(PLAIN_HINT);
 +  });
 +});
+diff --git a/src/components/voice/Composer.tsx b/src/components/voice/Composer.tsx
+new file mode 100644
+index 0000000..5c7fe70
+--- /dev/null
++++ b/src/components/voice/Composer.tsx
+@@ -0,0 +1,203 @@
++import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
++import type { ErrorInfo } from "../../lib/types";
++import { VOICE } from "../../lib/words";
++import { toErrorInfo } from "../../store/app";
++import { useVoice } from "../../store/voice";
++import { ErrorBanner } from "../ErrorBanner";
++import { ModelChip } from "./ModelChip";
++import { chosenModel, VoicePicker } from "./VoicePicker";
++
++// Voice's composer (0.3.0 Task W2, design 6.1 and 6.5), drawn as Studio's is
++// (studio/Composer.tsx): one raised card at the foot of the clips. The text box (15 px; it
++// grows to ten lines, then scrolls) keeps what is typed in the store; under it, what holds
++// Create back for the voice or the model chosen, the hint about lines that start with a voice's
++// name, and why the last press was refused; then a toolbar: the voice picker (VoicePicker.tsx),
++// the model chip (ModelChip.tsx), and at its end the character count beside Create. Under the
++// card, one quiet line says where the text goes.
++//
++// It is drawn only once a model is chosen (VoiceView.tsx): the first run has no text box.
++// Create is always there, and off with its reason said when it cannot work: nothing typed (in
++// the count's place beside it, so the card keeps its height as typing starts), no model, or a
++// voice of the person's with a model that does not clone. Ctrl+Enter (Cmd+Enter) creates; Enter
++// alone is a new line, as this is a box for long text. The text stays after Create, as Studio's
++// prompt does, so the same words can be made again with another voice. The design sets no limit
++// on the text, so the count is a count only.
++//
++// The hint (design 6.5, "Character lines"): with two or more voices of the person's and a model
++// that clones, it says how a line is given to a voice. With a model that does not clone, once
++// the text has such a line, it says those are read as plain text. The text is looked at for
++// that only once typing has rested (`REST_MS`), never on each key, however long it is.
++
++/** How long typing rests before the text's lines are looked at. */
++const REST_MS = 250;
++
++/** How many characters `text` has, as a person counts them: a pair of surrogates is one. */
++function characters(text: string): number {
++  let pairs = 0;
++  for (let i = 1; i < text.length; i++) {
++    const low = text.charCodeAt(i);
++    const high = text.charCodeAt(i - 1);
++    if (low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff) pairs += 1;
++  }
++  return text.length - pairs;
++}
++
++/** The first of `names` that starts a line of `text` as "Name:", in any case, after any spaces
++ *  (the backend's rule for a character line); `null` when no line does. */
++export function namedLine(text: string, names: readonly string[]): string | null {
++  if (names.length === 0) return null;
++  const escaped = names.map((n) => n.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).filter((n) => n !== "");
++  if (escaped.length === 0) return null;
++  const found = new RegExp(`^[^\\S\\n]*(${escaped.join("|")}):`, "im").exec(text)?.[1];
++  if (found === undefined) return null;
++  return names.find((n) => n.trim().toLowerCase() === found.toLowerCase()) ?? found;
++}
++
++/** The voice of `names` whose name starts a line of `text`, looked for once typing has rested;
++ *  `null` while there is none, and always while not `wanted` (the text is then never read). */
++function useNamedLine(text: string, names: readonly string[], wanted: boolean): string | null {
++  const [found, setFound] = useState<string | null>(null);
++  const key = names.join("\n");
++  useEffect(() => {
++    if (!wanted) return;
++    const timer = window.setTimeout(() => setFound(namedLine(text, key === "" ? [] : key.split("\n"))), REST_MS);
++    return () => window.clearTimeout(timer);
++  }, [text, key, wanted]);
++  return wanted ? found : null;
++}
++
++/** The arrow keys move along a toolbar's controls; Tab still reaches each of them (as in
++ *  Studio's composer). */
++function toolbarArrows(e: KeyboardEvent<HTMLDivElement>) {
++  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
++  // Not out of a menu opened from it.
++  if (!(e.target instanceof HTMLElement) || e.target.closest("input, textarea, [role=menu]")) return;
++  const controls = Array.from(e.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), [tabindex='0']"));
++  const at = controls.indexOf(e.target);
++  if (at < 0) return;
++  const next = controls[at + (e.key === "ArrowRight" ? 1 : -1)];
++  if (next) {
++    e.preventDefault();
++    next.focus();
++  }
++}
++
++/** The composer. `onMakeVoice` is handed to the voice picker: it opens the dialog that makes a
++ *  voice from audio (Task W3); without it the picker has no such entry. */
++export function Composer(props: { onMakeVoice?: () => void }) {
++  const text = useVoice((s) => s.text);
++  const setText = useVoice((s) => s.setText);
++  const voice = useVoice((s) => s.voice);
++  const voices = useVoice((s) => s.voices);
++  const model = useVoice(chosenModel);
++  const box = useRef<HTMLTextAreaElement>(null);
++  const aboutId = useId();
++  const whyId = useId();
++  // A start on its way (Create waits; the ref for two presses before it is drawn again), and
++  // why the last one was refused.
++  const [starting, setStarting] = useState(false);
++  const asked = useRef(false);
++  const [refusal, setRefusal] = useState<ErrorInfo | null>(null);
++
++  // Voice opened by its key, *Use it* and *Make again* put the cursor here.
++  useEffect(() => {
++    const focus = () => box.current?.focus();
++    window.addEventListener("app:focus-voice-text", focus);
++    return () => window.removeEventListener("app:focus-voice-text", focus);
++  }, []);
++
++  const names = useMemo(() => voices.map((v) => v.name), [voices]);
++  const clones = model?.clones ?? false;
++  // Only a model that does not clone has lines to warn of, and only when there are names.
++  const plainLine = useNamedLine(text, names, model !== null && !clones && names.length > 0);
++  const count = useMemo(() => characters(text), [text]);
++
++  // Spaces and empty lines are not text. (It stops at the first character that is.)
++  const empty = !/\S/.test(text);
++  // What holds Create back for the model or the voice chosen, said above the toolbar.
++  const why = model === null ? VOICE.composer.noModel : !clones && voice.kind === "own" ? VOICE.composer.notCloning : null;
++  const disabled = empty || why !== null || starting;
++  const hint =
++    clones && names.length >= 2
++      ? VOICE.composer.namesHint(names[0]!, names[1]!)
++      : plainLine !== null
++        ? VOICE.composer.namesPlain(plainLine)
++        : null;
++
++  const create = () => {
++    if (disabled || model === null || asked.current) return;
++    asked.current = true;
++    setStarting(true);
++    setRefusal(null);
++    useVoice
++      .getState()
++      .startClip(text, model.id, voice)
++      .catch((e: unknown) => setRefusal(toErrorInfo(e)))
++      .finally(() => {
++        asked.current = false;
++        setStarting(false);
++      });
++  };
++
++  return (
++    <div className="mx-auto w-full max-w-4xl">
++      <section
++        aria-label={VOICE.composer.region}
++        data-voice-composer
++        className="composer @container flex flex-col gap-2 rounded-2xl p-2.5"
++      >
++        <textarea
++          ref={box}
++          aria-label={VOICE.composer.text}
++          placeholder={VOICE.composer.placeholder}
++          value={text}
++          onChange={(e) => setText(e.target.value)}
++          onKeyDown={(e) => {
++            if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey) || e.nativeEvent.isComposing) return;
++            e.preventDefault();
++            // Held down, it repeats: one press is one clip.
++            if (!e.repeat) create();
++          }}
++          rows={2}
++          // Ten lines of 15 px text, then it scrolls; on a low window, no more than two fifths of it.
++          className="field-sizing-content max-h-[min(15.75rem,40vh)] min-h-14 w-full resize-none bg-transparent px-1.5 py-1 text-[15px] leading-relaxed outline-none placeholder:text-fg-muted"
++        />
++        <div className="flex flex-col gap-1.5 px-1.5 empty:hidden">
++          {why !== null && (
++            <p id={whyId} className="text-xs text-warning">
++              {why}
++            </p>
++          )}
++          {hint !== null && <p className="text-xs text-fg-muted">{hint}</p>}
++          {refusal && <ErrorBanner error={refusal} onDismiss={() => setRefusal(null)} />}
++        </div>
++        <div
++          role="toolbar"
++          aria-label={VOICE.composer.toolbar}
++          onKeyDown={toolbarArrows}
++          className="flex flex-wrap items-center gap-1.5 @max-2xl:gap-1"
++        >
++          <VoicePicker onMakeVoice={props.onMakeVoice} />
++          <ModelChip />
++          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1.5 pl-1">
++            {/* The count, or why Create is off while nothing is typed: one place, so the card
++                keeps its height as typing starts. */}
++            <span id={aboutId} className="min-w-[8.5rem] text-right text-sm whitespace-nowrap text-fg-muted tabular-nums">
++              {empty ? VOICE.composer.noText : VOICE.composer.count(count)}
++            </span>
++            <button
++              type="button"
++              aria-describedby={why !== null ? `${aboutId} ${whyId}` : aboutId}
++              disabled={disabled}
++              onClick={create}
++              className="btn-primary h-9 rounded-full px-5 text-sm font-semibold"
++            >
++              {VOICE.composer.create}
++            </button>
++          </div>
++        </div>
++      </section>
++      <p className="mt-1.5 truncate px-3 text-center text-meta">{VOICE.composer.privacy}</p>
++    </div>
++  );
++}
+diff --git a/src/components/voice/ModelChip.tsx b/src/components/voice/ModelChip.tsx
+new file mode 100644
+index 0000000..b556f95
+--- /dev/null
++++ b/src/components/voice/ModelChip.tsx
+@@ -0,0 +1,49 @@
++import { useRef, useState } from "react";
++import { ChevronDown } from "lucide-react";
++import { VOICE } from "../../lib/words";
++import { useVoice } from "../../store/voice";
++import { FOCUS_RING } from "../ui/styles";
++import { modelDoes, ModelSheet } from "./ModelSheet";
++import { chosenModel } from "./VoicePicker";
++
++// The composer's model chip (0.3.0 Task W2), drawn as Studio's is (studio/ModelChip.tsx): the
++// model Voice speaks with by name, what it does ("Clones voices", "7 voices"; left out on a
++// narrow composer), and the green dot of a model on this computer (every voice model is: the
++// line under the composer says where the text stays). Pressing the chip opens the model sheet
++// anchored to it, and pressing it again closes it (ModelSheet.tsx).
++
++/** The model chip, with the model sheet it opens. */
++export function ModelChip() {
++  const model = useVoice(chosenModel);
++  const [open, setOpen] = useState(false);
++  const chip = useRef<HTMLDivElement>(null);
++  return (
++    <>
++      <div
++        ref={chip}
++        data-voice-model-chip
++        className="inline-flex h-8 min-w-0 items-center rounded-full bg-bg-muted/70 hover:bg-bg-muted has-[[aria-expanded=true]]:bg-bg-muted"
++      >
++        <button
++          type="button"
++          aria-label={model ? VOICE.models.chip(model.name) : VOICE.models.choose}
++          aria-haspopup="dialog"
++          aria-expanded={open}
++          onClick={(e) => {
++            // Focused first (WebKit does not focus a pressed button), so the sheet gives focus
++            // back here as it closes.
++            e.currentTarget.focus();
++            setOpen(!open);
++          }}
++          className={`flex h-8 min-w-0 items-center gap-1.5 rounded-full pr-2.5 pl-3 text-sm ${FOCUS_RING}`}
++        >
++          {model && <span aria-hidden className="size-2 shrink-0 rounded-full bg-success" />}
++          <span className="max-w-[14rem] min-w-0 truncate font-medium">{model?.name ?? VOICE.models.choose}</span>
++          {model && <span className="shrink-0 text-fg-muted @max-2xl:hidden">{modelDoes(model)}</span>}
++          <ChevronDown size={14} aria-hidden className="shrink-0 text-fg-muted" />
++        </button>
++      </div>
++      <ModelSheet open={open} onOpenChange={setOpen} anchor={chip} />
++    </>
++  );
++}
 diff --git a/src/components/voice/ModelSheet.test.tsx b/src/components/voice/ModelSheet.test.tsx
 new file mode 100644
-index 0000000..4bd37aa
+index 0000000..056a1ac
 --- /dev/null
 +++ b/src/components/voice/ModelSheet.test.tsx
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,242 @@
 +// The model chip and its sheet (0.3.0 Task W2): the chip in the composer's toolbar names the
 +// model Voice speaks with and opens the sheet, which lists the installed voice models with what
 +// each does and its size, a Delete on each (asked first, through the app's confirm box), and
 +// *Get more models*. Picking one goes through the store's `pickModel`.
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
++import { act, cleanup, fireEvent, screen, within, type BoundFunctions, type queries } from "@testing-library/react";
 +import type { DownloadGroup, ErrorInfo } from "../../lib/types";
 +import type { VoiceModel } from "./types";
 +
@@ -1970,7 +2709,7 @@ index 0000000..4bd37aa
 +
 +const api = await import("./api");
 +const { KOKORO, models, PREFS, QWEN } = await import("./testing/fixtures");
-+const { click, downloadListener, flush, showVoice } = await import("./testing/voice");
++const { click, downloadListener, flush, showVoice, wait } = await import("./testing/voice");
 +const { useStudio } = await import("../../store/studio");
 +const { useVoice } = await import("../../store/voice");
 +const { useDownloads } = await import("../../store/downloads");
@@ -2018,14 +2757,17 @@ index 0000000..4bd37aa
 +
 +const chip = () => screen.getByRole("button", { name: /^Model: / });
 +
++/** What `within` gives: the queries inside one element. */
++type Inside = BoundFunctions<typeof queries>;
++
 +/** The sheet, opened from the chip. */
-+async function openSheet() {
++async function openSheet(): Promise<Inside> {
 +  await click(chip());
 +  return within(screen.getByRole("dialog", { name: "Voice models" }));
 +}
 +
 +/** The row of the model called `name`. */
-+function row(sheet: ReturnType<typeof within>, name: string): HTMLElement {
++function row(sheet: Inside, name: string): HTMLElement {
 +  return sheet.getAllByRole("listitem").find((li) => li.textContent?.startsWith(name))!;
 +}
 +
@@ -2077,6 +2819,8 @@ index 0000000..4bd37aa
 +    expect(useVoice.getState().modelId).toBe(QWEN.id);
 +    expect(screen.queryByRole("dialog", { name: "Voice models" })).toBeNull();
 +    expect(chip().getAttribute("aria-label")).toBe("Model: Qwen3-TTS 1.7B Base");
++    // Focus goes back a moment after the sheet has gone, as Radix gives it back.
++    await wait(0);
 +    expect(document.activeElement).toBe(chip());
 +    // Choosing a model whose voices are not known yet loads it once, so they are (design 6.2).
 +    expect(api.voiceModelPrepare).toHaveBeenCalledExactlyOnceWith(QWEN.id);
@@ -2180,17 +2924,260 @@ index 0000000..4bd37aa
 +    await act(async () => {
 +      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
 +    });
-+    await flush();
++    await wait(0);
 +    expect(screen.queryByRole("dialog", { name: "Voice models" })).toBeNull();
 +    expect(document.activeElement).toBe(chip());
 +  });
 +});
+diff --git a/src/components/voice/ModelSheet.tsx b/src/components/voice/ModelSheet.tsx
+new file mode 100644
+index 0000000..0b5f396
+--- /dev/null
++++ b/src/components/voice/ModelSheet.tsx
+@@ -0,0 +1,237 @@
++import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
++import { Popover } from "radix-ui";
++import { Check, Download, Monitor, Trash2 } from "lucide-react";
++import { clsx } from "clsx";
++import { confirmBox } from "../../lib/confirm";
++import { formatBytes } from "../../lib/format";
++import type { ErrorInfo } from "../../lib/types";
++import { VOICE } from "../../lib/words";
++import { toErrorInfo } from "../../store/app";
++import { useVoice } from "../../store/voice";
++import { ErrorBanner } from "../ErrorBanner";
++import { ICON_BUTTON } from "../studio/styles";
++import { FOCUS_RING } from "../ui/styles";
++import type { VoiceModel } from "./types";
++
++// Voice's model sheet (0.3.0 Task W2), drawn as Studio's is (studio/ModelSheet.tsx): the
++// composer's model chip (ModelChip.tsx) opens it as a popover anchored to the chip. It lists the
++// voice models on this computer, each on one line: its name, what it does (in the verdict's
++// words of design 6.3: "Clones voices", "7 voices", "One voice", or "Built-in voices" for a
++// model never loaded) with its languages, its size, and its Delete, which asks first through the
++// app's confirm box. Its foot has *Get more models* (Task W5 adds *Add a model file* beside it).
++// Picking a model goes through the store's `pickModel`; one whose voices are not known yet is
++// then loaded once, as design 6.2 says choosing it does. The sheet opens with focus on the
++// model chosen; the arrow keys move through the models, Enter picks, Esc closes it, and focus
++// goes back to the chip. Every model here runs on this computer, so the sheet has no place
++// filter and no search; a voice model's licence is shown where it is downloaded, not here.
++
++const NONE: VoiceModel[] = [];
++
++/** A model's language in words, for the one code it has; `null` when it cannot be named. */
++function languageName(code: string): string | null {
++  try {
++    return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? null;
++  } catch {
++    return null;
++  }
++}
++
++/** What a model does, in a few words: whether it clones, else how many voices it has (when it
++ *  was loaded once), then its language or how many it speaks. "Clones voices · 10 languages". */
++export function modelDoes(model: VoiceModel): string {
++  const voices = model.clones
++    ? VOICE.models.clones
++    : model.voices === null
++      ? VOICE.models.builtIn
++      : model.voices.length > 1
++        ? VOICE.models.voices(model.voices.length)
++        : VOICE.models.oneVoice;
++  const languages =
++    model.languages.length > 1
++      ? VOICE.models.languages(model.languages.length)
++      : model.languages[0] !== undefined
++        ? languageName(model.languages[0])
++        : null;
++  return languages ? `${voices}${VOICE.clip.joiner}${languages}` : voices;
++}
++
++/** The model sheet, anchored to the chip `anchor` holds (its button gets focus back). */
++export function ModelSheet(props: {
++  open: boolean;
++  onOpenChange(open: boolean): void;
++  anchor: RefObject<HTMLElement | null>;
++}) {
++  const { open, onOpenChange, anchor } = props;
++  // The sheet closed because focus went elsewhere (a press outside it, Get models): it then
++  // stays there rather than going back to the chip.
++  const leftFocus = useRef(false);
++  const chipButton = () => anchor.current?.querySelector<HTMLElement>("button") ?? null;
++  return (
++    <Popover.Root open={open} onOpenChange={onOpenChange}>
++      <Popover.Anchor virtualRef={anchor as RefObject<HTMLElement>} />
++      <Popover.Portal>
++        <Popover.Content
++          side="top"
++          align="start"
++          sideOffset={8}
++          collisionPadding={8}
++          aria-label={VOICE.models.sheet}
++          data-voice-model-sheet
++          onOpenAutoFocus={(e) => {
++            e.preventDefault();
++            leftFocus.current = false;
++            const sheet = e.currentTarget as HTMLElement;
++            (sheet.querySelector<HTMLElement>("[data-sheet-pick][aria-current]") ?? sheet.querySelector<HTMLElement>("[data-sheet-pick]"))?.focus();
++          }}
++          onInteractOutside={(e) => {
++            // A press of the chip itself closes the sheet from the chip.
++            if (anchor.current?.contains(e.target as Node)) e.preventDefault();
++            else leftFocus.current = true;
++          }}
++          onCloseAutoFocus={(e) => {
++            // Back to the chip, as Radix does for a trigger: it has none here.
++            e.preventDefault();
++            if (!leftFocus.current) chipButton()?.focus();
++          }}
++          className="z-50 flex max-h-[min(30rem,var(--radix-popover-content-available-height))] w-[30rem] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-2xl border border-border bg-surface text-fg shadow-pop"
++        >
++          <SheetBody
++            onClose={() => onOpenChange(false)}
++            onHandOff={() => {
++              leftFocus.current = true;
++            }}
++          />
++        </Popover.Content>
++      </Popover.Portal>
++    </Popover.Root>
++  );
++}
++
++/** The sheet's list and foot. */
++function SheetBody(props: { onClose(): void; onHandOff(): void }) {
++  const installed = useVoice((s) => s.models?.installed ?? NONE);
++  const modelId = useVoice((s) => s.modelId);
++  const headingId = useId();
++  // The model being deleted (its buttons wait), and why the last delete failed.
++  const [deleting, setDeleting] = useState<string | null>(null);
++  const [error, setError] = useState<ErrorInfo | null>(null);
++  // Whether the sheet is still there when a delete's answer comes (the confirm box is another
++  // window): a failure is then said on the section's banner instead, never nowhere.
++  const shown = useRef(true);
++  useEffect(() => {
++    shown.current = true;
++    return () => {
++      shown.current = false;
++    };
++  }, []);
++
++  const pick = (model: VoiceModel) => {
++    const voice = useVoice.getState();
++    voice.pickModel(model.id);
++    // Choosing a model whose voices are not known yet loads it once (design 6.2).
++    if (model.voices === null) voice.prepareModel(model.id).catch(voice.fail);
++    props.onClose();
++  };
++  const remove = (model: VoiceModel) => {
++    setError(null);
++    setDeleting(model.id);
++    confirmBox(VOICE.models.confirmDelete(model.name))
++      .then((yes) => (yes ? useVoice.getState().deleteModel(model.id) : undefined))
++      .catch((e: unknown) => {
++        if (shown.current) setError(toErrorInfo(e));
++        else useVoice.getState().fail(e);
++      })
++      .finally(() => {
++        if (shown.current) setDeleting(null);
++      });
++  };
++  const getMore = () => {
++    props.onHandOff();
++    props.onClose();
++    useVoice.getState().showGetModels(true);
++    requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-voice-get-models-button]")?.focus());
++  };
++
++  // Up and Down move through the models (from a row's Delete, as from the row).
++  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
++    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
++    const target = e.target as HTMLElement;
++    const picks = Array.from(e.currentTarget.querySelectorAll<HTMLElement>("[data-sheet-pick]"));
++    const row = target.closest<HTMLElement>("[data-sheet-row]")?.querySelector<HTMLElement>("[data-sheet-pick]") ?? target;
++    const at = picks.indexOf(row);
++    if (at < 0) return;
++    const next = picks[at + (e.key === "ArrowDown" ? 1 : -1)];
++    e.preventDefault();
++    next?.focus();
++  };
++
++  return (
++    <div onKeyDown={onKeyDown} className="@container flex min-h-0 flex-auto flex-col">
++      <div className="min-h-0 flex-auto overflow-y-auto px-2 pb-2">
++        <section aria-labelledby={headingId}>
++          <div className="flex min-w-0 items-center gap-2 px-2 pt-3 pb-1 text-fg-muted">
++            <Monitor size={14} aria-hidden />
++            <h3 id={headingId} className="text-section shrink-0 text-fg">
++              {VOICE.models.here}
++            </h3>
++            <span className="ml-auto min-w-0 truncate text-xs">{VOICE.models.tag}</span>
++          </div>
++          {error && (
++            <div className="px-1 py-1">
++              <ErrorBanner error={error} onDismiss={() => setError(null)} />
++            </div>
++          )}
++          <ul className="flex flex-col">
++            {installed.map((model) => {
++              const selected = model.id === modelId;
++              return (
++                <li
++                  key={model.id}
++                  data-sheet-row
++                  className={clsx(
++                    "flex min-w-0 items-center rounded-lg pr-1 hover:bg-bg-muted has-[[data-sheet-pick]:focus-visible]:bg-bg-muted",
++                    selected && "bg-accent/5",
++                  )}
++                >
++                  <button
++                    type="button"
++                    data-sheet-pick
++                    aria-current={selected || undefined}
++                    onClick={() => pick(model)}
++                    className={`flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1.5 pr-1 pl-2 text-left ${FOCUS_RING}`}
++                  >
++                    <Check size={14} aria-hidden className={clsx("shrink-0 text-accent", !selected && "invisible")} />
++                    <span className="flex min-w-0 flex-1 flex-col">
++                      <span className="min-w-0 truncate text-sm font-medium">{model.name}</span>
++                      <span className="min-w-0 truncate text-xs text-fg-muted">{modelDoes(model)}</span>
++                    </span>
++                    <span className="shrink-0 pl-2 text-sm text-fg-muted tabular-nums">{formatBytes(model.sizeBytes)}</span>
++                  </button>
++                  <button
++                    type="button"
++                    aria-label={VOICE.models.delete(model.name)}
++                    disabled={deleting !== null}
++                    onClick={() => remove(model)}
++                    className={ICON_BUTTON}
++                  >
++                    <Trash2 size={15} aria-hidden />
++                  </button>
++                </li>
++              );
++            })}
++          </ul>
++        </section>
++      </div>
++      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border bg-bg-subtle/60 px-3 py-2.5">
++        <button
++          type="button"
++          onClick={getMore}
++          className={`btn-primary inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-medium ${FOCUS_RING}`}
++        >
++          <Download size={15} aria-hidden />
++          {VOICE.models.getMore}
++        </button>
++      </div>
++    </div>
++  );
++}
 diff --git a/src/components/voice/Player.test.tsx b/src/components/voice/Player.test.tsx
 new file mode 100644
-index 0000000..4d134a0
+index 0000000..e087c58
 --- /dev/null
 +++ b/src/components/voice/Player.test.tsx
-@@ -0,0 +1,317 @@
+@@ -0,0 +1,318 @@
 +// A clip's player (0.3.0 Task W2): a plain `<audio>` on a `blob:` URL read by the clip's id,
 +// drawn by the app (no browser controls): play and pause, a seek bar that is a real slider, the
 +// time, and the speed (0.75×, 1×, 1.25×, 1.5×, kept for the session). The sound is read only
@@ -2354,10 +3341,11 @@ index 0000000..4d134a0
 +  it("moved before the sound was read, the bar reads it and waits there, without playing", async () => {
 +    await withClips();
 +    const bar = story().getByRole("slider", { name: "Position" });
-+    await act(async () => {
-+      fireEvent.keyDown(bar, { key: "ArrowRight" });
-+      fireEvent.keyDown(bar, { key: "ArrowRight" });
-+    });
++    for (let press = 0; press < 2; press++) {
++      await act(async () => {
++        fireEvent.keyDown(bar, { key: "ArrowRight" });
++      });
++    }
 +    await flush();
 +    expect(api.voiceClipBytes).toHaveBeenCalledExactlyOnceWith(STORY.id);
 +    expect(sound.play).not.toHaveBeenCalled();
@@ -2760,10 +3748,10 @@ index 0000000..307488b
 +}
 diff --git a/src/components/voice/VoicePicker.test.tsx b/src/components/voice/VoicePicker.test.tsx
 new file mode 100644
-index 0000000..b5d0dca
+index 0000000..785c851
 --- /dev/null
 +++ b/src/components/voice/VoicePicker.test.tsx
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,222 @@
 +// The voice picker (0.3.0 Task W2, design 6.4 "Built-in voices"): a chip in the composer's
 +// toolbar that names the voice chosen and opens the list: the person's voices first, then the
 +// model's built-in voices under the model's name. With a model that does not clone the person's
@@ -2771,7 +3759,7 @@ index 0000000..b5d0dca
 +// asks the backend to load it once. *Make a voice from your audio* is there only once its dialog
 +// is (Task W3 passes `onMakeVoice`).
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
++import { act, cleanup, fireEvent, render, screen, within, type BoundFunctions, type queries } from "@testing-library/react";
 +import type { DownloadGroup, ErrorInfo } from "../../lib/types";
 +import type { VoiceModel } from "./types";
 +
@@ -2788,7 +3776,7 @@ index 0000000..b5d0dca
 +
 +const api = await import("./api");
 +const { KOKORO, models, QWEN } = await import("./testing/fixtures");
-+const { click, downloadListener, flush, openMenu, showVoice } = await import("./testing/voice");
++const { click, downloadListener, flush, openMenu, showVoice, wait } = await import("./testing/voice");
 +const { useStudio } = await import("../../store/studio");
 +const { useVoice } = await import("../../store/voice");
 +const { useDownloads } = await import("../../store/downloads");
@@ -2819,14 +3807,17 @@ index 0000000..b5d0dca
 +
 +const chip = () => screen.getByRole("button", { name: /^Voice: / });
 +
++/** What `within` gives: the queries inside one element. */
++type Inside = BoundFunctions<typeof queries>;
++
 +/** The picker's list, opened from its chip. */
-+async function openPicker() {
++async function openPicker(): Promise<Inside> {
 +  await openMenu(chip());
 +  return within(screen.getByRole("menu"));
 +}
 +
 +/** The names of the voices listed, in order. */
-+function listed(menu: ReturnType<typeof within>): string[] {
++function listed(menu: Inside): string[] {
 +  return menu.getAllByRole("menuitemradio").map((i) => i.textContent ?? "");
 +}
 +
@@ -2934,22 +3925,24 @@ index 0000000..b5d0dca
 +      chip().focus();
 +      fireEvent.keyDown(chip(), { key: "ArrowDown" });
 +    });
-+    await flush();
++    await wait(0);
 +    const menu = screen.getByRole("menu");
-+    const item = () => document.activeElement?.textContent;
-+    await act(async () => {
++    // Opened from the keyboard, the list has focus on its first voice.
++    expect(document.activeElement?.textContent).toBe("Mira");
++    // The menu moves focus a moment after the key, as Radix's menus do.
++    for (const next of ["Tom", "Vivian", "Ryan"]) {
 +      fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
-+    });
-+    const first = item();
-+    await act(async () => {
-+      fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
-+    });
-+    expect(item()).not.toBe(first);
++      await wait(0);
++      expect(document.activeElement?.textContent).toBe(next);
++    }
++    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
++    await wait(0);
++    expect(document.activeElement?.textContent).toBe("Vivian");
 +    expect(menu.contains(document.activeElement)).toBe(true);
 +    await act(async () => {
 +      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
 +    });
-+    await flush();
++    await wait(0);
 +    expect(screen.queryByRole("menu")).toBeNull();
 +    expect(document.activeElement).toBe(chip());
 +  });
@@ -2981,6 +3974,205 @@ index 0000000..b5d0dca
 +    expect(screen.queryByRole("menu")).toBeNull();
 +  });
 +});
+diff --git a/src/components/voice/VoicePicker.tsx b/src/components/voice/VoicePicker.tsx
+new file mode 100644
+index 0000000..e004b73
+--- /dev/null
++++ b/src/components/voice/VoicePicker.tsx
+@@ -0,0 +1,193 @@
++import { useEffect, useId, useState } from "react";
++import { DropdownMenu } from "radix-ui";
++import { AudioLines, Check, ChevronDown, CircleAlert, Loader2, Plus, RotateCcw } from "lucide-react";
++import type { ErrorInfo } from "../../lib/types";
++import { VOICE } from "../../lib/words";
++import { toErrorInfo } from "../../store/app";
++import { useVoice } from "../../store/voice";
++import { COMPOSER_CHIP } from "../studio/styles";
++import { OPTION, POPUP } from "../ui/styles";
++import type { Voice, VoiceChoice, VoiceModel } from "./types";
++
++// The voice picker (0.3.0 Task W2, design 6.4 "Built-in voices"): a chip in the composer's
++// toolbar, named with the voice chosen, which opens a menu as the composer's menus in Studio
++// are. The person's voices come first, then the model's built-in voices under the model's
++// name. With a model that does not clone, the person's voices are listed greyed, with the
++// design's sentence saying why. With a model that was never loaded, its voices are not known
++// yet: the list says it is getting them and has the backend load the model once
++// (`voice_model_prepare`); the person's voices can be picked meanwhile, and a failure is said
++// in the list with *Try again*. A model with no voice to name offers "The model's own voice".
++// *Make a voice from your audio* is at the foot of the list only when `onMakeVoice` is given:
++// Task W3, which builds that dialog, passes it; until then the entry is not there at all.
++
++const NO_VOICES: string[] = [];
++
++/** The model Voice speaks with, as listed among the installed ones; `null` when none is. */
++export function chosenModel(s: { models: { installed: VoiceModel[] } | null; modelId: string | null }): VoiceModel | null {
++  return s.models?.installed.find((m) => m.id === s.modelId) ?? null;
++}
++
++/** The name of the voice chosen: one of the person's, one of the model's, or the voice the
++ *  model speaks with when none is named. */
++export function voiceName(voice: VoiceChoice, voices: Voice[], model: VoiceModel | null): string {
++  if (voice.kind === "builtIn") return voice.name;
++  const own = voice.kind === "own" ? voices.find((v) => v.id === voice.voiceId) : undefined;
++  return own?.name ?? model?.defaultVoice ?? VOICE.picker.modelsOwn;
++}
++
++/** A menu row's value for a voice. The model's own voice is its default voice's row when that
++ *  has a name, else the row of its own. */
++const OWN = "own:";
++const BUILT_IN = "builtIn:";
++const MODELS_OWN = "default";
++function valueOf(voice: VoiceChoice, model: VoiceModel | null): string {
++  if (voice.kind === "own") return `${OWN}${voice.voiceId}`;
++  if (voice.kind === "builtIn") return `${BUILT_IN}${voice.name}`;
++  return model?.defaultVoice != null ? `${BUILT_IN}${model.defaultVoice}` : MODELS_OWN;
++}
++function choiceOf(value: string): VoiceChoice {
++  if (value.startsWith(OWN)) return { kind: "own", voiceId: value.slice(OWN.length) };
++  if (value.startsWith(BUILT_IN)) return { kind: "builtIn", name: value.slice(BUILT_IN.length) };
++  return { kind: "default" };
++}
++
++/** A group's heading in the menu. */
++const HEADING = "px-2.5 pt-2 pb-1 text-xs font-medium text-fg-muted";
++
++/** One voice in the menu, ticked when chosen. */
++function VoiceRow(props: { value: string; name: string; disabled?: boolean }) {
++  return (
++    <DropdownMenu.RadioItem value={props.value} disabled={props.disabled} className={OPTION}>
++      <span className="min-w-0 truncate">{props.name}</span>
++      <DropdownMenu.ItemIndicator className="ml-auto shrink-0">
++        <Check className="size-4 text-accent" aria-hidden />
++      </DropdownMenu.ItemIndicator>
++    </DropdownMenu.RadioItem>
++  );
++}
++
++/** The voice picker. `onMakeVoice` opens the dialog that makes a voice from audio; without it
++ *  the list has no such entry. */
++export function VoicePicker(props: { onMakeVoice?: () => void }) {
++  const voices = useVoice((s) => s.voices);
++  const voice = useVoice((s) => s.voice);
++  const model = useVoice(chosenModel);
++  const setVoice = useVoice((s) => s.setVoice);
++  const yoursId = useId();
++  const modelsId = useId();
++  const [open, setOpen] = useState(false);
++  // Why the model's voices could not be got, for the model it was asked of; and each ask.
++  const [failed, setFailed] = useState<{ modelId: string; error: ErrorInfo } | null>(null);
++  const [asks, setAsks] = useState(0);
++
++  const modelId = model?.id ?? null;
++  const unknown = model !== null && model.voices === null;
++  // A model whose voices are not known yet is loaded once, while the list is open.
++  useEffect(() => {
++    if (!open || modelId === null || !unknown) return;
++    let alive = true;
++    useVoice
++      .getState()
++      .prepareModel(modelId)
++      .catch((e: unknown) => {
++        if (alive) setFailed({ modelId, error: toErrorInfo(e) });
++      });
++    return () => {
++      alive = false;
++    };
++  }, [open, modelId, unknown, asks]);
++
++  const name = voiceName(voice, voices, model);
++  const value = valueOf(voice, model);
++  const pick = (v: string) => setVoice(choiceOf(v));
++  const clones = model?.clones ?? false;
++  const builtIn = model?.voices ?? NO_VOICES;
++  const error = unknown && failed?.modelId === modelId ? failed.error : null;
++
++  return (
++    <DropdownMenu.Root
++      open={open}
++      onOpenChange={(now) => {
++        // Each opening asks afresh.
++        if (now) setFailed(null);
++        setOpen(now);
++      }}
++    >
++      <DropdownMenu.Trigger aria-label={VOICE.picker.chip(name)} data-voice-picker className={COMPOSER_CHIP}>
++        <AudioLines size={14} aria-hidden className="shrink-0 text-accent" />
++        <span className="max-w-[11rem] min-w-0 truncate font-medium">{name}</span>
++        <ChevronDown size={14} aria-hidden className="shrink-0 text-fg-muted" />
++      </DropdownMenu.Trigger>
++      <DropdownMenu.Portal>
++        <DropdownMenu.Content
++          side="top"
++          align="start"
++          sideOffset={8}
++          collisionPadding={8}
++          className={`${POPUP} max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-64 max-w-[calc(100vw-1rem)] overflow-y-auto`}
++        >
++          {voices.length > 0 && (
++            <DropdownMenu.RadioGroup aria-labelledby={yoursId} value={value} onValueChange={pick}>
++              <DropdownMenu.Label id={yoursId} className={HEADING}>
++                {VOICE.picker.yours}
++              </DropdownMenu.Label>
++              {!clones && <p className="px-2.5 pb-1.5 text-xs text-fg-muted">{VOICE.picker.cantUseYours}</p>}
++              {voices.map((v) => (
++                <VoiceRow key={v.id} value={`${OWN}${v.id}`} name={v.name} disabled={!clones} />
++              ))}
++            </DropdownMenu.RadioGroup>
++          )}
++          {model && (
++            <DropdownMenu.RadioGroup aria-labelledby={modelsId} value={value} onValueChange={pick}>
++              <DropdownMenu.Label id={modelsId} className={`${HEADING} truncate`}>
++                {model.name}
++              </DropdownMenu.Label>
++              {unknown && !error && (
++                <p role="status" className="flex items-center gap-2 px-2.5 py-1.5 text-sm text-fg-muted">
++                  <Loader2 size={14} aria-hidden className="shrink-0 animate-spin" />
++                  {VOICE.picker.getting}
++                </p>
++              )}
++              {error && (
++                <>
++                  <div role="alert" className="mx-1 mb-1 flex gap-2 rounded-lg border border-danger/25 bg-danger/[0.06] p-2.5">
++                    <CircleAlert size={15} aria-hidden className="mt-0.5 shrink-0 text-danger" />
++                    <div className="flex min-w-0 flex-col gap-0.5">
++                      <p className="text-sm font-medium break-words">{error.message}</p>
++                      {error.nextStep && <p className="text-xs break-words text-fg-muted">{error.nextStep}</p>}
++                    </div>
++                  </div>
++                  <DropdownMenu.Item
++                    className={OPTION}
++                    onSelect={(e) => {
++                      // The list stays open: the voices come into it.
++                      e.preventDefault();
++                      setFailed(null);
++                      setAsks((n) => n + 1);
++                    }}
++                  >
++                    <RotateCcw size={14} aria-hidden className="text-fg-muted" />
++                    {VOICE.picker.tryAgain}
++                  </DropdownMenu.Item>
++                </>
++              )}
++              {/* A model with no voice to name, or whose own voice is none of those it names. */}
++              {!unknown && model.defaultVoice === null && <VoiceRow value={MODELS_OWN} name={VOICE.picker.modelsOwn} />}
++              {builtIn.map((v) => (
++                <VoiceRow key={v} value={`${BUILT_IN}${v}`} name={v} />
++              ))}
++            </DropdownMenu.RadioGroup>
++          )}
++          {props.onMakeVoice && (
++            <div className="sticky -bottom-1 -mx-1 mt-1 -mb-1 border-t border-border bg-surface p-1">
++              <DropdownMenu.Item className={OPTION} onSelect={props.onMakeVoice}>
++                <Plus size={14} aria-hidden className="text-accent" />
++                {VOICE.picker.make}
++              </DropdownMenu.Item>
++            </div>
++          )}
++        </DropdownMenu.Content>
++      </DropdownMenu.Portal>
++    </DropdownMenu.Root>
++  );
++}
 diff --git a/src/components/voice/useClipUrl.ts b/src/components/voice/useClipUrl.ts
 new file mode 100644
 index 0000000..0123b40

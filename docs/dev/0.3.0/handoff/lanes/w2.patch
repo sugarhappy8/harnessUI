@@ -1,4 +1,4 @@
-# Lane wt/w2 (worktree /home/user/hu-w2). Base commit: 1c290fc6134871a967fca13f16d5f83ed4908b6e. Lane head when saved: 1c290fc6134871a967fca13f16d5f83ed4908b6e. Saved 2026-11-30T02:59:54Z.
+# Lane wt/w2 (worktree /home/user/hu-w2). Base commit: 1c290fc6134871a967fca13f16d5f83ed4908b6e. Lane head when saved: 1c290fc6134871a967fca13f16d5f83ed4908b6e. Saved 2026-11-30T05:24:22Z.
 # Holds committed and uncommitted work of the lane. Restore: git checkout -b wt/w2 1c290fc6134871a967fca13f16d5f83ed4908b6e && git apply --index --whitespace=nowarn <this file>
 diff --git a/e2e/preview/mock/data.ts b/e2e/preview/mock/data.ts
 index 750adca..10b693b 100644
@@ -551,7 +551,7 @@ index 57032b0..9995628 100644
              </button>
            </DropdownMenu.Trigger>
 diff --git a/src/components/Sidebar.test.tsx b/src/components/Sidebar.test.tsx
-index f6f6cf0..4ecd287 100644
+index f6f6cf0..61d649e 100644
 --- a/src/components/Sidebar.test.tsx
 +++ b/src/components/Sidebar.test.tsx
 @@ -7,7 +7,8 @@ import { RUN } from "./studio/fixtures/models";
@@ -564,7 +564,7 @@ index f6f6cf0..4ecd287 100644
  const { useApp } = await import("../store/app");
  const { useStudio } = await import("../store/studio");
  
-@@ -528,3 +529,87 @@ describe("where the focus goes after a rename or a delete", () => {
+@@ -528,3 +529,92 @@ describe("where the focus goes after a rename or a delete", () => {
      expect(document.activeElement).toBe(asked);
    });
  });
@@ -637,6 +637,11 @@ index f6f6cf0..4ecd287 100644
 +    // Two buttons of 1.75rem: the 3.5rem the chat's own button leaves while they show.
 +    expect(classes(rename)).toContain("size-7");
 +    expect(classes(screen.getByRole("button", { name: "Holiday plans" }))).toContain("group-hover:pr-14");
++    // Delete's icon takes the danger colour under the pointer. On the icon, by the button's own
++    // group: a colour on the button would lose to the icon button's hover colour.
++    expect(classes(remove)).toContain("group/delete");
++    expect(remove.querySelector("svg")?.classList.contains("group-hover/delete:text-danger")).toBe(true);
++    expect(rename.querySelector("svg")?.classList.contains("group-hover/delete:text-danger")).toBe(false);
 +  });
 +
 +  it("asks before a delete with Studio's buttons", () => {
@@ -653,7 +658,7 @@ index f6f6cf0..4ecd287 100644
 +  });
 +});
 diff --git a/src/components/Sidebar.tsx b/src/components/Sidebar.tsx
-index fe0353f..213c875 100644
+index fe0353f..51638ec 100644
 --- a/src/components/Sidebar.tsx
 +++ b/src/components/Sidebar.tsx
 @@ -9,6 +9,15 @@ import { STUDIO_NAV, backendWords, studioButtonLabel } from "../lib/words";
@@ -733,16 +738,26 @@ index fe0353f..213c875 100644
                            onClick={() => {
                              renameFromButton.current = true;
                              setEditing(c.id);
-@@ -359,7 +368,7 @@ export function Sidebar(props: {
+@@ -359,14 +368,16 @@ export function Sidebar(props: {
                          <button
                            type="button"
                            aria-label={`Delete ${c.title}`}
 -                          className="p-1 pr-2 text-fg-muted hover:text-danger"
-+                          className={`${ICON_BUTTON} hover:text-danger`}
++                          // Its icon takes the danger colour under the pointer (a colour on
++                          // the button itself would lose to the icon button's own).
++                          className={`group/delete ${ICON_BUTTON}`}
                            onClick={(e) => {
                              deleteAsked.current = e.currentTarget;
                              afterDelete.current = undefined;
-@@ -387,7 +396,7 @@ export function Sidebar(props: {
+                             setConfirmDelete(c.id);
+                           }}
+                         >
+-                          <Trash2 size={13} aria-hidden />
++                          <Trash2 size={13} aria-hidden className="group-hover/delete:text-danger" />
+                         </button>
+                       </div>
+                     </div>
+@@ -387,7 +398,7 @@ export function Sidebar(props: {
          <AlertDialog.Portal>
            <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
            <AlertDialog.Content
@@ -751,7 +766,7 @@ index fe0353f..213c875 100644
              // The question has no trigger of its own to give the focus back to. After Cancel
              // it goes back to the Delete button that asked; after Delete, to the chat that
              // followed the deleted one (else the one before it, else New chat).
-@@ -400,19 +409,19 @@ export function Sidebar(props: {
+@@ -400,19 +411,19 @@ export function Sidebar(props: {
                (to ?? newChatRef.current)?.focus();
              }}
            >

@@ -1,2 +1,2988 @@
-# Lane wt/r5 (worktree /home/user/hu-r5). Base commit: 5696e42d9461d18e4c9e7b301311cd21cc19db05. Lane head when saved: 5696e42d9461d18e4c9e7b301311cd21cc19db05. Saved 2026-11-30T02:59:54Z.
+# Lane wt/r5 (worktree /home/user/hu-r5). Base commit: 5696e42d9461d18e4c9e7b301311cd21cc19db05. Lane head when saved: 5696e42d9461d18e4c9e7b301311cd21cc19db05. Saved 2026-11-30T05:24:30Z.
 # Holds committed and uncommitted work of the lane. Restore: git checkout -b wt/r5 5696e42d9461d18e4c9e7b301311cd21cc19db05 && git apply --index --whitespace=nowarn <this file>
+diff --git a/src-tauri/src/children.rs b/src-tauri/src/children.rs
+index a59b63c..a2d7a87 100644
+--- a/src-tauri/src/children.rs
++++ b/src-tauri/src/children.rs
+@@ -16,6 +16,10 @@ pub struct Children {
+     registry: Option<ChildRegistry>,
+     /// The llama-server pid currently recorded in the registry.
+     tracked: Mutex<Option<u32>>,
++    /// 0.3.0 Voice: the voice engine's llama-server pid recorded in the registry. A slot of
++    /// its own: recording or forgetting it never touches the chat model's pid, and the
++    /// reverse.
++    voice: Mutex<Option<u32>>,
+ }
+ 
+ impl Children {
+@@ -55,8 +59,20 @@ impl Children {
+         Self {
+             registry,
+             tracked: Mutex::new(None),
++            voice: Mutex::new(None),
+         }
+     }
++
++    /// Records `pid` in `slot` in place of the pid that slot recorded before. A pid another
++    /// slot recorded stays in the registry.
++    fn track_in(&self, slot: &Mutex<Option<u32>>, pid: u32, exe: &Path) {
++        let _ = (slot, pid, exe);
++    }
++
++    /// Forgets the pid `slot` recorded, when it is `pid` (`None`: whichever it is).
++    fn untrack_in(&self, slot: &Mutex<Option<u32>>, pid: Option<u32>) {
++        let _ = (slot, pid);
++    }
+ }
+ 
+ /// Records the running llama-server so a crashed app's successor can stop it.
+@@ -91,3 +107,107 @@ pub fn untrack(app: &AppHandle) {
+         let _ = reg.unregister(old);
+     }
+ }
++
++/// 0.3.0 Voice: records the voice engine's running llama-server, in its own slot, so a
++/// crashed app's successor can stop it too.
++pub fn track_voice(app: &AppHandle, pid: u32, exe: &Path) {
++    if let Some(children) = app.try_state::<Children>() {
++        children.track_in(&children.voice, pid, exe);
++    }
++}
++
++/// 0.3.0 Voice: forgets the voice engine's llama-server `pid` once it has stopped. A newer
++/// one recorded since stays.
++pub fn untrack_voice(app: &AppHandle, pid: u32) {
++    if let Some(children) = app.try_state::<Children>() {
++        children.untrack_in(&children.voice, Some(pid));
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::studio::test_support::Scratch;
++
++    fn children(scratch: &Scratch) -> Children {
++        Children {
++            registry: Some(ChildRegistry::open(scratch.path().join("children.json"))),
++            tracked: Mutex::new(None),
++            voice: Mutex::new(None),
++        }
++    }
++
++    fn recorded(children: &Children) -> Vec<u32> {
++        let mut pids: Vec<u32> = children
++            .registry
++            .as_ref()
++            .unwrap()
++            .records()
++            .iter()
++            .map(|record| record.pid)
++            .collect();
++        pids.sort_unstable();
++        pids
++    }
++
++    /// The chat model's server and the voice engine's are recorded side by side: a new one
++    /// of either kind takes the place of its own kind only, and forgetting one leaves the
++    /// other for the sweep after a crash.
++    #[test]
++    fn the_voice_engine_has_a_slot_of_its_own() {
++        let scratch = Scratch::new();
++        let exe = Path::new("llama-server");
++        let c = children(&scratch);
++        const CHAT: u32 = 4_000_001;
++        const VOICE: u32 = 4_000_002;
++
++        c.track_in(&c.tracked, CHAT, exe);
++        c.track_in(&c.voice, VOICE, exe);
++        assert_eq!(recorded(&c), [CHAT, VOICE]);
++
++        // The voice engine starts again (another model, or after a crash).
++        c.track_in(&c.voice, VOICE + 10, exe);
++        assert_eq!(recorded(&c), [CHAT, VOICE + 10]);
++        // The chat model is loaded again.
++        c.track_in(&c.tracked, CHAT + 10, exe);
++        assert_eq!(recorded(&c), [CHAT + 10, VOICE + 10]);
++
++        // An older voice server reporting its end forgets nothing of the one running now.
++        c.untrack_in(&c.voice, Some(VOICE));
++        assert_eq!(recorded(&c), [CHAT + 10, VOICE + 10]);
++        c.untrack_in(&c.voice, Some(VOICE + 10));
++        assert_eq!(recorded(&c), [CHAT + 10]);
++        c.track_in(&c.voice, VOICE + 20, exe);
++        c.untrack_in(&c.tracked, None);
++        assert_eq!(recorded(&c), [VOICE + 20]);
++
++        // What is on disk is what a successor would sweep.
++        let reopened = ChildRegistry::open(scratch.path().join("children.json"));
++        assert_eq!(
++            reopened.records().iter().map(|r| r.pid).collect::<Vec<_>>(),
++            [VOICE + 20]
++        );
++    }
++
++    /// The chat model's own functions keep to the chat model's slot.
++    #[test]
++    fn the_chat_models_functions_never_touch_the_voice_slot() {
++        // A checkout on Windows ends its lines in "\r\n".
++        let source = include_str!("children.rs").replace("\r\n", "\n");
++        for start in ["pub fn track(", "pub fn untrack("] {
++            let body = &source[source.find(start).expect(start)..];
++            let body = &body[..body.find("\n}\n").expect("the end of the function")];
++            assert!(body.contains("children.tracked"), "{start}");
++            assert!(!body.contains("voice"), "{start}");
++        }
++        for (start, slot) in [
++            ("pub fn track_voice(", "&children.voice"),
++            ("pub fn untrack_voice(", "&children.voice"),
++        ] {
++            let body = &source[source.find(start).expect(start)..];
++            let body = &body[..body.find("\n}\n").expect("the end of the function")];
++            assert!(body.contains(slot), "{start}");
++            assert!(!body.contains("children.tracked"), "{start}");
++        }
++    }
++}
+diff --git a/src-tauri/src/gpu_lease.rs b/src-tauri/src/gpu_lease.rs
+index fe48183..eedfb50 100644
+--- a/src-tauri/src/gpu_lease.rs
++++ b/src-tauri/src/gpu_lease.rs
+@@ -127,6 +127,10 @@ pub trait ChatSide: Send + Sync {
+     /// whose load waits at the gate or is in flight (`loads_in_flight` chat loads passed the
+     /// gate and have not started their server yet) is theirs, and goes ahead instead.
+     async fn reload(&self, path: &str, loads_in_flight: usize);
++    /// 0.3.0 Voice: a local job has the card. A voice engine that is on the card is stopped
++    /// (it starts again at its next use, on the processor while the job works); one on the
++    /// processor is left running. Nothing unless the chat side has a voice engine.
++    async fn stop_voice_on_card(&self) {}
+ }
+ 
+ /// The app's chat side: the local llama-server and everything that uses it.
+diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
+index 737953b..5b26103 100644
+--- a/src-tauri/src/lib.rs
++++ b/src-tauri/src/lib.rs
+@@ -57,6 +57,8 @@ mod toolset;
+ mod turns;
+ mod updates;
+ mod usage_cmd;
++// 0.3.0: Voice, speech from local voice models with its own llama-server.
++mod voice;
+ 
+ use std::sync::Arc;
+ use std::time::Duration;
+diff --git a/src-tauri/src/voice/commands.rs b/src-tauri/src/voice/commands.rs
+new file mode 100644
+index 0000000..0ad13ba
+--- /dev/null
++++ b/src-tauri/src/voice/commands.rs
+@@ -0,0 +1,232 @@
++//! Voice's commands (the Voice contract, `src/components/voice/api.ts`): each one is granted
++//! to the main window alone and checks the calling window first. The commands of this file:
++//! the voice engine's status and its stop, and Settings → Voice.
++//!
++//! Every Voice command is named in [`tests::VOICE_COMMANDS`], which a test checks against
++//! `commands.list`, `capabilities/main.json` and `lib.rs`: a command added by a later task
++//! goes on that list.
++
++use std::sync::Arc;
++
++use tauri::State;
++
++use super::dto::VoiceEngineStatus;
++use super::engine::VoiceEngine;
++use super::prefs::{self, VoicePrefs, VoicePrefsPatch};
++use crate::commands::only_main_window;
++use crate::error::{AppError, AppResult};
++use crate::state::AppState;
++
++/// The voice engine as it is now (its changes come as the `voice-engine` event).
++#[tauri::command]
++pub async fn voice_engine_status(
++    window: tauri::WebviewWindow,
++    engine: State<'_, Arc<VoiceEngine>>,
++) -> AppResult<VoiceEngineStatus> {
++    only_main_window(window.label())?;
++    Ok(engine.status())
++}
++
++/// Stops the voice engine. What it was speaking, and what waited to be spoken, ends as
++/// stopped; it starts again at its next use.
++#[tauri::command]
++pub async fn voice_engine_stop(
++    window: tauri::WebviewWindow,
++    engine: State<'_, Arc<VoiceEngine>>,
++) -> AppResult<()> {
++    only_main_window(window.label())?;
++    engine.stop().await;
++    Ok(())
++}
++
++/// Settings → Voice, as saved.
++#[tauri::command]
++pub async fn voice_prefs(
++    window: tauri::WebviewWindow,
++    state: State<'_, AppState>,
++) -> AppResult<VoicePrefs> {
++    only_main_window(window.label())?;
++    Ok(prefs::load(&state.store).await)
++}
++
++/// Changes the fields of Settings → Voice that `patch` sends, and answers them all. A value
++/// outside its rule is refused in plain words and nothing is saved.
++#[tauri::command]
++pub async fn voice_set_prefs(
++    window: tauri::WebviewWindow,
++    state: State<'_, AppState>,
++    engine: State<'_, Arc<VoiceEngine>>,
++    patch: VoicePrefsPatch,
++) -> AppResult<VoicePrefs> {
++    only_main_window(window.label())?;
++    set_prefs(&state.store, &engine, patch).await
++}
++
++/// The saved preferences with `patch` applied: checked, saved, and told to the engine, so how
++/// long it stays loaded and where it runs change without a restart of the app.
++pub(crate) async fn set_prefs(
++    store: &store::Store,
++    engine: &VoiceEngine,
++    patch: VoicePrefsPatch,
++) -> AppResult<VoicePrefs> {
++    let next = prefs::load(store)
++        .await
++        .apply(patch)
++        .map_err(AppError::bad_request)?;
++    prefs::save(store, &next).await?;
++    engine.set_prefs(&next);
++    Ok(next)
++}
++
++#[cfg(test)]
++pub(crate) mod tests {
++    use serde_json::json;
++
++    use super::*;
++    use crate::voice::dto::EngineState;
++    use crate::voice::engine::tests::{Fake, kokoro, next_check};
++    use crate::voice::prefs::RunOn;
++
++    /// Every Voice command. A task that adds one adds its name here.
++    pub(crate) const VOICE_COMMANDS: &[&str] = &[
++        "voice_engine_status",
++        "voice_engine_stop",
++        "voice_prefs",
++        "voice_set_prefs",
++    ];
++
++    /// The modules Voice's commands live in, each with its source. A task that puts commands
++    /// in another file of `voice/` adds it here.
++    pub(crate) const VOICE_COMMAND_MODULES: &[(&str, &str)] =
++        &[("commands", include_str!("commands.rs"))];
++
++    /// The names of the `#[tauri::command]` functions in `source`'s product code.
++    fn commands_in(source: &str) -> Vec<String> {
++        let product = &source[..source.find("\n#[cfg(test)]\n").unwrap_or(source.len())];
++        product
++            .split("#[tauri::command]\npub async fn ")
++            .skip(1)
++            .map(|rest| rest[..rest.find('(').expect("a command's name")].to_owned())
++            .collect()
++    }
++
++    #[test]
++    fn every_voice_command_is_listed_granted_registered_and_checks_the_window_first() {
++        let list = include_str!("../../commands.list");
++        let main = include_str!("../../capabilities/main.json");
++        let others = [
++            include_str!("../../capabilities/overlay.json"),
++            include_str!("../../capabilities/indicator.json"),
++        ];
++        let lib = include_str!("../lib.rs");
++        for c in VOICE_COMMANDS {
++            assert!(list.lines().any(|l| l.trim() == *c), "{c} is not listed");
++            let grant = format!("\"allow-{}\"", c.replace('_', "-"));
++            assert!(main.contains(&grant), "main.json lacks {grant}");
++            for other in others {
++                assert!(!other.contains(&grant), "{grant} is for the main window alone");
++            }
++            let start = format!("pub async fn {c}(");
++            let (module, source) = VOICE_COMMAND_MODULES
++                .iter()
++                .find(|(_, source)| source.contains(&start))
++                .unwrap_or_else(|| panic!("{c} is in none of the modules"));
++            // A `#[tauri::command]` function is registered by its own module path (a
++            // re-export does not work in generate_handler!).
++            assert!(
++                lib.contains(&format!("voice::{module}::{c},")),
++                "{c} is not registered"
++            );
++            // A checkout on Windows ends its lines in "\r\n".
++            let source = source.replace("\r\n", "\n");
++            let body = &source[source.find(&start).expect("the command")..];
++            let first = body[body.find('{').expect("its body") + 1..].trim_start();
++            assert!(
++                first.starts_with("only_main_window(window.label())?;"),
++                "{c} must check the window first"
++            );
++        }
++        // And the other way: nothing of Voice is listed, or is a command, without being here.
++        for listed in list.lines().map(str::trim).filter(|l| l.starts_with("voice_")) {
++            assert!(VOICE_COMMANDS.contains(&listed), "{listed}");
++        }
++        for (module, source) in VOICE_COMMAND_MODULES {
++            let found = commands_in(&source.replace("\r\n", "\n"));
++            assert!(!found.is_empty(), "{module} has no command");
++            for command in found {
++                assert!(
++                    VOICE_COMMANDS.contains(&command.as_str()),
++                    "{command} in {module}"
++                );
++            }
++        }
++    }
++
++    fn patch(v: serde_json::Value) -> VoicePrefsPatch {
++        serde_json::from_value(v).unwrap()
++    }
++
++    #[tokio::test]
++    async fn a_change_that_breaks_a_rule_is_refused_in_plain_words_and_nothing_is_saved() {
++        let store = store::Store::open_in_memory().unwrap();
++        let engine = Fake::new().engine();
++        for (sent, words) in [
++            (json!({"readSpeed": 0.5}), "Choose a speed from 0.75× to 1.5×."),
++            (json!({"readSpeed": 1.6}), "Choose a speed from 0.75× to 1.5×."),
++            (
++                json!({"keepLoadedMinutes": 61}),
++                "Choose a whole number of minutes from 0 to 60.",
++            ),
++            (
++                json!({"keepLoadedMinutes": -5}),
++                "Choose a whole number of minutes from 0 to 60.",
++            ),
++            (
++                json!({"readAloud": true, "folder": "/no/such/folder/for/voice"}),
++                "Pick an existing folder.",
++            ),
++            (json!({"folder": "voices"}), "Pick an existing folder."),
++        ] {
++            let err = set_prefs(&store, &engine, patch(sent.clone()))
++                .await
++                .unwrap_err();
++            assert_eq!(err.code, "bad_request", "{sent}");
++            assert_eq!(err.message, words, "{sent}");
++            assert!(!err.details.contains("folder"), "{}", err.details);
++        }
++        assert_eq!(prefs::load(&store).await, VoicePrefs::default());
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn a_change_is_saved_answered_and_used_by_the_engine_at_once() {
++        let store = store::Store::open_in_memory().unwrap();
++        let fake = Fake::new();
++        let engine = fake.engine();
++        engine.ensure(&kokoro()).await.unwrap();
++
++        let answered = set_prefs(
++            &store,
++            &engine,
++            patch(json!({"keepLoadedMinutes": 1, "runOn": "processor", "readSpeed": 1.25})),
++        )
++        .await
++        .unwrap();
++        assert_eq!(
++            answered,
++            VoicePrefs {
++                keep_loaded_minutes: 1,
++                run_on: RunOn::Processor,
++                read_speed: 1.25,
++                ..VoicePrefs::default()
++            }
++        );
++        assert_eq!(prefs::load(&store).await, answered);
++
++        // The engine that was running stops after the one minute now.
++        fake.pass(60_000);
++        next_check().await;
++        assert_eq!(engine.status().state, EngineState::Stopped);
++        // And its next start is on the processor.
++        assert!(engine.ensure(&kokoro()).await.unwrap().on_processor);
++    }
++}
+diff --git a/src-tauri/src/voice/dto.rs b/src-tauri/src/voice/dto.rs
+new file mode 100644
+index 0000000..b3a7b7c
+--- /dev/null
++++ b/src-tauri/src/voice/dto.rs
+@@ -0,0 +1,219 @@
++//! Voice's shapes on the wire: what its commands answer and its events carry. Each one
++//! serialises to exactly the shape of the same name in `src/components/voice/types.ts`
++//! (camelCase; a Rust `Option` is `null`), which the webview is written against.
++
++use serde::{Deserialize, Serialize};
++
++use crate::error::AppError;
++
++/// Where the voice engine is: `"stopped"`, `"starting"`, `"ready"` or `"failed"`.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
++#[serde(rename_all = "camelCase")]
++pub enum EngineState {
++    /// No voice engine runs.
++    #[default]
++    Stopped,
++    /// Its model is loading.
++    Starting,
++    /// It can speak.
++    Ready,
++    /// It could not start, or it stopped twice while speaking.
++    Failed,
++}
++
++/// Why Voice runs on the processor although this computer has a graphics card. The webview
++/// shows one line for each:
++///
++/// - `chatFillsCard`: "Voice runs on the processor because the chat model fills the graphics
++///   memory, so it is slower."
++/// - `studioWorking`: "Voice runs on the processor while Studio is working."
++/// - `cardFailed`: "Voice could not start on the graphics card, so it runs on the processor."
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(rename_all = "camelCase")]
++pub enum ProcessorNote {
++    /// The voice model does not fit beside the chat model on the graphics card.
++    ChatFillsCard,
++    /// A Studio job on this computer holds the graphics card.
++    StudioWorking,
++    /// The start on the graphics card failed, and the one on the processor worked.
++    CardFailed,
++}
++
++/// The voice engine as the webview shows it: the answer of `voice_engine_status` and the
++/// payload of the `voice-engine` event.
++#[derive(Debug, Clone, Default, Serialize)]
++#[serde(rename_all = "camelCase")]
++pub struct VoiceEngineStatus {
++    /// Where the engine is.
++    pub state: EngineState,
++    /// The voice model it loads, runs or failed with; `None` when it is stopped.
++    pub model_id: Option<String>,
++    /// It runs (or starts) on the processor.
++    pub on_processor: bool,
++    /// Why it runs on the processor although there is a graphics card; `None` on the card,
++    /// with no card, and when the person chose the processor.
++    pub note: Option<ProcessorNote>,
++    /// Why it failed; `None` unless `state` is failed.
++    pub error: Option<AppError>,
++}
++
++impl PartialEq for VoiceEngineStatus {
++    /// Two statuses are the same when the webview would show the same: every field, and an
++    /// error by its four parts.
++    fn eq(&self, other: &Self) -> bool {
++        let same_error = match (&self.error, &other.error) {
++            (None, None) => true,
++            (Some(a), Some(b)) => {
++                a.code == b.code
++                    && a.message == b.message
++                    && a.next_step == b.next_step
++                    && a.details == b.details
++            }
++            _ => false,
++        };
++        self.state == other.state
++            && self.model_id == other.model_id
++            && self.on_processor == other.on_processor
++            && self.note == other.note
++            && same_error
++    }
++}
++
++/// The voice to speak with: one the person made (`{"kind":"own","voiceId":…}`), one of the
++/// model's own (`{"kind":"builtIn","name":…}`), or the model's default (`{"kind":"default"}`).
++#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
++#[serde(
++    tag = "kind",
++    rename_all = "camelCase",
++    rename_all_fields = "camelCase"
++)]
++pub enum VoiceChoice {
++    /// A voice the person made, by its id.
++    Own {
++        /// The voice's id.
++        voice_id: String,
++    },
++    /// One of the model's built-in voices, by the model's name for it.
++    BuiltIn {
++        /// The built-in voice's name.
++        name: String,
++    },
++    /// The voice the model speaks in when none is chosen.
++    #[default]
++    Default,
++}
++
++#[cfg(test)]
++mod tests {
++    use serde_json::json;
++
++    use super::*;
++
++    #[test]
++    fn the_engine_status_serialises_as_the_contract_shapes_it() {
++        let stopped = serde_json::to_value(VoiceEngineStatus::default()).unwrap();
++        assert_eq!(
++            stopped,
++            json!({"state": "stopped", "modelId": null, "onProcessor": false, "note": null, "error": null})
++        );
++        let failed = VoiceEngineStatus {
++            state: EngineState::Failed,
++            model_id: Some("catalog:kokoro-82m".into()),
++            on_processor: false,
++            note: None,
++            error: Some(AppError::new(
++                "voice_engine_failed",
++                "The voice engine could not start.",
++                "Try again, or pick a smaller model.",
++                "exit status 1",
++            )),
++        };
++        assert_eq!(
++            serde_json::to_value(failed).unwrap(),
++            json!({
++                "state": "failed", "modelId": "catalog:kokoro-82m", "onProcessor": false, "note": null,
++                "error": {
++                    "code": "voice_engine_failed",
++                    "message": "The voice engine could not start.",
++                    "nextStep": "Try again, or pick a smaller model.",
++                    "details": "exit status 1"
++                }
++            })
++        );
++        for (state, word) in [
++            (EngineState::Stopped, "stopped"),
++            (EngineState::Starting, "starting"),
++            (EngineState::Ready, "ready"),
++            (EngineState::Failed, "failed"),
++        ] {
++            assert_eq!(serde_json::to_value(state).unwrap(), json!(word));
++        }
++        for (note, word) in [
++            (ProcessorNote::ChatFillsCard, "chatFillsCard"),
++            (ProcessorNote::StudioWorking, "studioWorking"),
++            (ProcessorNote::CardFailed, "cardFailed"),
++        ] {
++            let status = VoiceEngineStatus {
++                state: EngineState::Ready,
++                model_id: Some("catalog:kokoro-82m".into()),
++                on_processor: true,
++                note: Some(note),
++                error: None,
++            };
++            assert_eq!(serde_json::to_value(status).unwrap()["note"], json!(word));
++        }
++    }
++
++    #[test]
++    fn two_statuses_are_the_same_when_every_part_is() {
++        let error = |details: &str| {
++            Some(AppError::new(
++                "voice_engine_failed",
++                "The voice engine could not start.",
++                "Try again, or pick a smaller model.",
++                details,
++            ))
++        };
++        let failed = |details: &str| VoiceEngineStatus {
++            state: EngineState::Failed,
++            model_id: Some("m".into()),
++            error: error(details),
++            ..VoiceEngineStatus::default()
++        };
++        assert_eq!(failed("a"), failed("a"));
++        assert_ne!(failed("a"), failed("b"));
++        assert_ne!(failed("a"), VoiceEngineStatus::default());
++        assert_ne!(
++            VoiceEngineStatus {
++                on_processor: true,
++                ..VoiceEngineStatus::default()
++            },
++            VoiceEngineStatus::default()
++        );
++    }
++
++    #[test]
++    fn a_voice_choice_serialises_as_the_contract_shapes_it() {
++        for (choice, shape) in [
++            (
++                VoiceChoice::Own {
++                    voice_id: "v1".into(),
++                },
++                json!({"kind": "own", "voiceId": "v1"}),
++            ),
++            (
++                VoiceChoice::BuiltIn {
++                    name: "af_heart".into(),
++                },
++                json!({"kind": "builtIn", "name": "af_heart"}),
++            ),
++            (VoiceChoice::Default, json!({"kind": "default"})),
++        ] {
++            assert_eq!(serde_json::to_value(&choice).unwrap(), shape);
++            assert_eq!(
++                serde_json::from_value::<VoiceChoice>(shape).unwrap(),
++                choice
++            );
++        }
++    }
++}
+diff --git a/src-tauri/src/voice/engine.rs b/src-tauri/src/voice/engine.rs
+new file mode 100644
+index 0000000..7cae051
+--- /dev/null
++++ b/src-tauri/src/voice/engine.rs
+@@ -0,0 +1,219 @@
++//! The voice engine: Voice's own `llama-server`, a second managed child beside the chat
++//! model's (`docs/dev/0.3.0/voice-design.md` 6.2). SKELETON: the behaviour is not written yet.
++
++use std::sync::Arc;
++use std::time::Duration;
++
++use async_trait::async_trait;
++use runtime::llama::tts::{SpeechInfo, TtsError, TtsRequest};
++use store::{VoiceFile, VoiceModelRow};
++use tokio_util::sync::CancellationToken;
++
++use super::dto::{ProcessorNote, VoiceEngineStatus};
++use super::prefs::{RunOn, VoicePrefs};
++use crate::error::{AppError, AppResult};
++
++/// How often a running engine is checked against its last use.
++pub const IDLE_CHECK_EVERY: Duration = Duration::from_secs(10);
++
++/// The most processor threads the voice engine's server gets.
++pub const MAX_VOICE_THREADS: u16 = 4;
++
++/// The processor threads the voice engine's server is started with.
++pub fn voice_threads(physical_cores: u32) -> u16 {
++    let _ = physical_cores;
++    0
++}
++
++/// The processor's cores, from its threads.
++pub fn physical_cores(logical: u32, x86_64: bool) -> u32 {
++    let _ = (logical, x86_64);
++    0
++}
++
++/// `lines` with each of `files` named by its file name only.
++pub fn without_paths(lines: &str, files: &[&std::path::Path]) -> String {
++    let _ = files;
++    lines.to_owned()
++}
++
++/// The graphics memory a voice model needs to go on the card.
++pub fn card_need(files_bytes: u64) -> u64 {
++    let _ = files_bytes;
++    0
++}
++
++/// The graphics card as the voice engine reads it before a start.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct CardNow {
++    /// The free graphics memory with the chat model counted; `None` with no card.
++    pub free_bytes: Option<u64>,
++    /// A chat model is on the card.
++    pub chat_on_card: bool,
++    /// A Studio job on this computer holds the card.
++    pub studio_working: bool,
++}
++
++/// Where a start goes.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Placement {
++    /// On the graphics card.
++    Card,
++    /// On the processor, with the line that says why when there is one.
++    Processor(Option<ProcessorNote>),
++}
++
++/// Where a model of `files_bytes` starts.
++pub fn place(card: &CardNow, files_bytes: u64, run_on: RunOn) -> Placement {
++    let _ = (card, files_bytes, run_on);
++    Placement::Card
++}
++
++/// What to start.
++pub struct Launch {
++    /// The voice model's id.
++    pub model_id: String,
++    /// The model file.
++    pub backbone: VoiceFile,
++    /// The file it speaks through.
++    pub mmproj: VoiceFile,
++    /// On the graphics card (else on the processor).
++    pub on_card: bool,
++}
++
++/// Starting a server and talking to it.
++#[async_trait]
++pub trait Servers: Send + Sync {
++    /// Starts `launch` and waits until it answers.
++    async fn start(&self, launch: &Launch) -> AppResult<Box<dyn Server>>;
++    /// Whether the model a server loaded speaks, and its voices.
++    async fn speech_info(&self, base_url: &str, api_key: &str) -> Result<SpeechInfo, TtsError>;
++    /// One request for speech.
++    async fn speak(
++        &self,
++        base_url: &str,
++        api_key: &str,
++        request: &TtsRequest,
++        timeout: Duration,
++    ) -> Result<Vec<u8>, TtsError>;
++}
++
++/// A started server.
++#[async_trait]
++pub trait Server: Send {
++    /// Its address.
++    fn base_url(&self) -> String;
++    /// Its key.
++    fn api_key(&self) -> String;
++    /// Returns once the process has ended by itself.
++    async fn wait_exit(&mut self);
++    /// Its own last lines.
++    fn last_lines(&self) -> String;
++    /// Stops it and waits for it to end.
++    async fn stop(self: Box<Self>);
++}
++
++/// The graphics card.
++#[async_trait]
++pub trait Card: Send + Sync {
++    /// The card as it is now.
++    async fn now(&self) -> CardNow;
++}
++
++/// The time.
++pub trait Clock: Send + Sync {
++    /// Now, in milliseconds.
++    fn now_ms(&self) -> i64;
++}
++
++/// Where a change of status goes.
++pub trait StatusSink: Send + Sync {
++    /// The status changed to `status`.
++    fn status(&self, status: &VoiceEngineStatus);
++}
++
++/// What the engine needs from the app.
++pub struct EngineDeps {
++    /// Starting a server and talking to it.
++    pub servers: Arc<dyn Servers>,
++    /// The graphics card.
++    pub card: Arc<dyn Card>,
++    /// The time.
++    pub clock: Arc<dyn Clock>,
++    /// Where a change of status goes.
++    pub sink: Arc<dyn StatusSink>,
++}
++
++/// A voice engine that can speak.
++#[derive(Clone)]
++pub struct Running {
++    /// The server's address.
++    pub base_url: String,
++    /// The server's key.
++    pub api_key: String,
++    /// Whether its model speaks, and its voices.
++    pub info: SpeechInfo,
++    /// It runs on the processor.
++    pub on_processor: bool,
++}
++
++impl std::fmt::Debug for Running {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("Running")
++            .field("base_url", &self.base_url)
++            .field("api_key", &"<redacted>")
++            .field("info", &self.info)
++            .field("on_processor", &self.on_processor)
++            .finish()
++    }
++}
++
++/// The voice engine.
++pub struct VoiceEngine {
++    #[allow(dead_code, reason = "skeleton")]
++    deps: EngineDeps,
++}
++
++impl VoiceEngine {
++    /// A stopped engine.
++    pub fn new(deps: EngineDeps) -> Arc<Self> {
++        Arc::new(Self { deps })
++    }
++
++    /// Settings → Voice changed.
++    pub fn set_prefs(&self, prefs: &VoicePrefs) {
++        let _ = prefs;
++    }
++
++    /// Starts or reuses the server for `model`.
++    pub async fn ensure(&self, model: &VoiceModelRow) -> AppResult<Running> {
++        let _ = model;
++        Err(AppError::internal("the voice engine is not written yet"))
++    }
++
++    /// Speaks `request` with `model`.
++    pub async fn speak(
++        &self,
++        model: &VoiceModelRow,
++        request: TtsRequest,
++        cancel: CancellationToken,
++    ) -> AppResult<Vec<u8>> {
++        let _ = (model, request, cancel);
++        Err(AppError::internal("the voice engine is not written yet"))
++    }
++
++    /// Stops the engine.
++    pub async fn stop(&self) {}
++
++    /// Stops the engine if it is on the graphics card.
++    pub async fn stop_if_on_card(&self) {}
++
++    /// The engine as the webview shows it.
++    pub fn status(&self) -> VoiceEngineStatus {
++        VoiceEngineStatus::default()
++    }
++}
++
++#[cfg(test)]
++#[path = "engine_tests.rs"]
++pub(crate) mod tests;
+diff --git a/src-tauri/src/voice/engine_tests.rs b/src-tauri/src/voice/engine_tests.rs
+new file mode 100644
+index 0000000..8f80597
+--- /dev/null
++++ b/src-tauri/src/voice/engine_tests.rs
+@@ -0,0 +1,1367 @@
++//! The voice engine's tests. Everything the engine asks of the app is a fake here: no server
++//! is started, no card is read and no real time passes (the clock is the test's, and tokio's
++//! own time is paused, so a wait ends as soon as nothing else can run).
++
++use std::collections::VecDeque;
++use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
++use std::sync::{Arc, Mutex as StdMutex, Weak};
++use std::time::Duration;
++
++use async_trait::async_trait;
++use runtime::llama::tts::{SpeechInfo, TtsError, TtsRequest};
++use store::{VoiceFile, VoiceModelRow, VoiceSource};
++use tokio::sync::Notify;
++use tokio_util::sync::CancellationToken;
++
++use super::*;
++use crate::voice::dto::{EngineState, ProcessorNote, VoiceEngineStatus};
++use crate::voice::errors;
++use crate::voice::prefs::{RunOn, VoicePrefs};
++
++const MIB: u64 = 1024 * 1024;
++const GIB: u64 = 1024 * MIB;
++const MINUTE_MS: i64 = 60_000;
++const KOKORO: &str = "catalog:kokoro-82m";
++const QWEN: &str = "catalog:qwen3-tts-1.7b";
++
++/// How a start the test planned goes.
++enum Start {
++    Fails,
++    /// It does not come up until the test says so.
++    Waits(Arc<Notify>),
++}
++
++/// How a request the test planned is answered.
++enum Answer {
++    /// The server's process ends while it speaks.
++    Dies,
++    /// No answer until the test says so; then the sound.
++    Waits(Arc<Notify>),
++    Fails(TtsError),
++}
++
++/// One started server's process.
++#[derive(Default)]
++struct Process {
++    /// Fired by a test: the process ended by itself.
++    exit: CancellationToken,
++    /// The engine stopped it.
++    stopped: AtomicBool,
++    /// The engine let go of it, stopped or not.
++    gone: AtomicBool,
++}
++
++/// Everything the engine asks of the app.
++pub(crate) struct Fake {
++    now_ms: AtomicI64,
++    card: StdMutex<CardNow>,
++    statuses: StdMutex<Vec<VoiceEngineStatus>>,
++    /// Each start asked for: the model and whether it was on the card.
++    starts: StdMutex<Vec<(String, bool)>>,
++    /// How the next starts go; one that is not planned works.
++    start_plan: StdMutex<VecDeque<Start>>,
++    info: StdMutex<Result<SpeechInfo, TtsError>>,
++    processes: StdMutex<Vec<Arc<Process>>>,
++    /// How the next requests are answered; one that is not planned gets its sound.
++    answers: StdMutex<VecDeque<Answer>>,
++    /// The texts that reached a server, in the order they came.
++    spoken: StdMutex<Vec<String>>,
++    speaking: AtomicUsize,
++    most_at_once: AtomicUsize,
++}
++
++impl Fake {
++    /// A computer with a large empty graphics card, and a model that speaks.
++    pub(crate) fn new() -> Arc<Self> {
++        Arc::new(Self {
++            now_ms: AtomicI64::new(1_800_000_000_000),
++            card: StdMutex::new(CardNow {
++                free_bytes: Some(24 * GIB),
++                chat_on_card: false,
++                studio_working: false,
++            }),
++            statuses: StdMutex::new(Vec::new()),
++            starts: StdMutex::new(Vec::new()),
++            start_plan: StdMutex::new(VecDeque::new()),
++            info: StdMutex::new(Ok(SpeechInfo {
++                speaks: true,
++                voices: vec!["af_heart".into(), "am_adam".into()],
++            })),
++            processes: StdMutex::new(Vec::new()),
++            answers: StdMutex::new(VecDeque::new()),
++            spoken: StdMutex::new(Vec::new()),
++            speaking: AtomicUsize::new(0),
++            most_at_once: AtomicUsize::new(0),
++        })
++    }
++
++    pub(crate) fn engine(self: &Arc<Self>) -> Arc<VoiceEngine> {
++        VoiceEngine::new(EngineDeps {
++            servers: self.clone(),
++            card: self.clone(),
++            clock: self.clone(),
++            sink: self.clone(),
++        })
++    }
++
++    fn set_card(&self, card: CardNow) {
++        *self.card.lock().unwrap() = card;
++    }
++
++    fn set_info(&self, info: Result<SpeechInfo, TtsError>) {
++        *self.info.lock().unwrap() = info;
++    }
++
++    fn plan_start(&self, start: Start) {
++        self.start_plan.lock().unwrap().push_back(start);
++    }
++
++    fn plan_answer(&self, answer: Answer) {
++        self.answers.lock().unwrap().push_back(answer);
++    }
++
++    /// The clock moves on by `ms`.
++    pub(crate) fn pass(&self, ms: i64) {
++        self.now_ms.fetch_add(ms, Ordering::SeqCst);
++    }
++
++    fn starts(&self) -> Vec<(String, bool)> {
++        self.starts.lock().unwrap().clone()
++    }
++
++    fn spoken(&self) -> Vec<String> {
++        self.spoken.lock().unwrap().clone()
++    }
++
++    fn process(&self, n: usize) -> Arc<Process> {
++        self.processes.lock().unwrap()[n].clone()
++    }
++
++    fn statuses(&self) -> Vec<VoiceEngineStatus> {
++        self.statuses.lock().unwrap().clone()
++    }
++
++    /// Each status that was sent, in short: its state, the processor and the note.
++    fn sent(&self) -> Vec<(EngineState, bool, Option<ProcessorNote>)> {
++        self.statuses()
++            .iter()
++            .map(|s| (s.state, s.on_processor, s.note))
++            .collect()
++    }
++}
++
++/// One request being answered, counted while it is.
++struct Speaking<'a>(&'a Fake);
++
++impl<'a> Speaking<'a> {
++    fn begin(fake: &'a Fake) -> Self {
++        let now = fake.speaking.fetch_add(1, Ordering::SeqCst) + 1;
++        fake.most_at_once.fetch_max(now, Ordering::SeqCst);
++        Self(fake)
++    }
++}
++
++impl Drop for Speaking<'_> {
++    fn drop(&mut self) {
++        self.0.speaking.fetch_sub(1, Ordering::SeqCst);
++    }
++}
++
++fn sound(text: &str) -> Vec<u8> {
++    format!("RIFF {text}").into_bytes()
++}
++
++#[async_trait]
++impl Servers for Fake {
++    async fn start(&self, launch: &Launch) -> AppResult<Box<dyn Server>> {
++        self.starts
++            .lock()
++            .unwrap()
++            .push((launch.model_id.clone(), launch.on_card));
++        let planned = self.start_plan.lock().unwrap().pop_front();
++        match planned {
++            Some(Start::Fails) => {
++                return Err(errors::engine_not_started("the fake engine did not start"));
++            }
++            Some(Start::Waits(go)) => go.notified().await,
++            None => {}
++        }
++        let process = Arc::new(Process::default());
++        let n = {
++            let mut all = self.processes.lock().unwrap();
++            all.push(process.clone());
++            all.len() - 1
++        };
++        Ok(Box::new(FakeServer { n, process }))
++    }
++
++    async fn speech_info(&self, _base_url: &str, _api_key: &str) -> Result<SpeechInfo, TtsError> {
++        self.info.lock().unwrap().clone()
++    }
++
++    async fn speak(
++        &self,
++        base_url: &str,
++        _api_key: &str,
++        request: &TtsRequest,
++        _timeout: Duration,
++    ) -> Result<Vec<u8>, TtsError> {
++        let n: usize = base_url
++            .strip_prefix("http://fake/")
++            .expect("a fake server's address")
++            .parse()
++            .unwrap();
++        let process = self.process(n);
++        if process.gone.load(Ordering::SeqCst) || process.exit.is_cancelled() {
++            return Err(TtsError::Io("connection refused".into()));
++        }
++        self.spoken.lock().unwrap().push(request.input.clone());
++        let _speaking = Speaking::begin(self);
++        let planned = self.answers.lock().unwrap().pop_front();
++        match planned {
++            Some(Answer::Dies) => {
++                process.exit.cancel();
++                Err(TtsError::Io("connection reset".into()))
++            }
++            Some(Answer::Waits(go)) => {
++                go.notified().await;
++                Ok(sound(&request.input))
++            }
++            Some(Answer::Fails(error)) => Err(error),
++            None => Ok(sound(&request.input)),
++        }
++    }
++}
++
++struct FakeServer {
++    n: usize,
++    process: Arc<Process>,
++}
++
++#[async_trait]
++impl Server for FakeServer {
++    fn base_url(&self) -> String {
++        format!("http://fake/{}", self.n)
++    }
++
++    fn api_key(&self) -> String {
++        format!("key-{}", self.n)
++    }
++
++    async fn wait_exit(&mut self) {
++        self.process.exit.cancelled().await;
++    }
++
++    fn last_lines(&self) -> String {
++        format!("fake engine {}: its last line", self.n)
++    }
++
++    async fn stop(self: Box<Self>) {
++        self.process.stopped.store(true, Ordering::SeqCst);
++    }
++}
++
++impl Drop for FakeServer {
++    fn drop(&mut self) {
++        self.process.gone.store(true, Ordering::SeqCst);
++    }
++}
++
++#[async_trait]
++impl Card for Fake {
++    async fn now(&self) -> CardNow {
++        *self.card.lock().unwrap()
++    }
++}
++
++impl Clock for Fake {
++    fn now_ms(&self) -> i64 {
++        self.now_ms.load(Ordering::SeqCst)
++    }
++}
++
++impl StatusSink for Fake {
++    fn status(&self, status: &VoiceEngineStatus) {
++        self.statuses.lock().unwrap().push(status.clone());
++    }
++}
++
++/// An installed voice model whose two files take `files_bytes` together.
++fn model(id: &str, files_bytes: u64) -> VoiceModelRow {
++    let file = |name: &str, size: u64| VoiceFile {
++        path: format!("ggml-org/voices/{name}"),
++        size,
++        sha256: "0".repeat(64),
++        local: false,
++    };
++    VoiceModelRow {
++        id: id.to_owned(),
++        catalog_id: None,
++        name: "A voice model".to_owned(),
++        family: "kokoro".to_owned(),
++        clones: false,
++        tried: true,
++        voices: None,
++        default_voice: None,
++        languages: Vec::new(),
++        size_bytes: files_bytes,
++        source: VoiceSource::Catalog,
++        repo: None,
++        revision: None,
++        backbone: file("backbone.gguf", files_bytes / 4),
++        mmproj: file("mmproj.gguf", files_bytes - files_bytes / 4),
++        licence_json: None,
++        added_at: "2026-11-30T09:15:02.123Z".to_owned(),
++    }
++}
++
++pub(crate) fn kokoro() -> VoiceModelRow {
++    model(KOKORO, 270 * MIB)
++}
++
++fn say(text: &str) -> TtsRequest {
++    TtsRequest {
++        input: text.to_owned(),
++        ..TtsRequest::default()
++    }
++}
++
++fn token() -> CancellationToken {
++    CancellationToken::new()
++}
++
++/// Lets everything that can run now run (tokio's time is paused: this takes no real time).
++async fn settle() {
++    tokio::time::sleep(Duration::from_millis(1)).await;
++}
++
++/// Lets a running engine's check against its last use happen once.
++pub(crate) async fn next_check() {
++    tokio::time::sleep(IDLE_CHECK_EVERY).await;
++    settle().await;
++}
++
++fn keep_loaded(minutes: u32) -> VoicePrefs {
++    VoicePrefs {
++        keep_loaded_minutes: minutes,
++        ..VoicePrefs::default()
++    }
++}
++
++fn full_card() -> CardNow {
++    CardNow {
++        free_bytes: Some(100 * MIB),
++        chat_on_card: true,
++        studio_working: false,
++    }
++}
++
++// ---- placement and threads --------------------------------------------------------------------
++
++#[test]
++fn the_card_must_hold_the_two_files_a_quarter_more_and_512_mib() {
++    assert_eq!(card_need(1000 * MIB), (1000 + 250 + 512) * MIB);
++    assert_eq!(card_need(0), 512 * MIB);
++    assert_eq!(card_need(u64::MAX), u64::MAX, "no overflow");
++}
++
++#[test]
++fn a_model_goes_on_the_card_exactly_when_it_fits_there() {
++    let files = 1000 * MIB;
++    let card = |free: Option<u64>, chat_on_card: bool, studio_working: bool| CardNow {
++        free_bytes: free,
++        chat_on_card,
++        studio_working,
++    };
++    let need = card_need(files);
++    // It fits, to the byte.
++    assert_eq!(
++        place(&card(Some(need), true, false), files, RunOn::Auto),
++        Placement::Card
++    );
++    // One byte short beside the chat model: the processor, and the line says why.
++    assert_eq!(
++        place(&card(Some(need - 1), true, false), files, RunOn::Auto),
++        Placement::Processor(Some(ProcessorNote::ChatFillsCard))
++    );
++    // Too big for a card with no chat model on it: no line would be true.
++    assert_eq!(
++        place(&card(Some(need - 1), false, false), files, RunOn::Auto),
++        Placement::Processor(None)
++    );
++    // No card: the processor, with nothing to explain.
++    assert_eq!(
++        place(&card(None, false, false), files, RunOn::Auto),
++        Placement::Processor(None)
++    );
++    // The person chose the processor: nothing to explain either, whatever the card holds.
++    for studio in [false, true] {
++        assert_eq!(
++            place(&card(Some(need), true, studio), files, RunOn::Processor),
++            Placement::Processor(None)
++        );
++    }
++    // Studio works: the processor, however much is free.
++    assert_eq!(
++        place(&card(Some(24 * GIB), false, true), files, RunOn::Auto),
++        Placement::Processor(Some(ProcessorNote::StudioWorking))
++    );
++    assert_eq!(
++        place(&card(None, false, true), files, RunOn::Auto),
++        Placement::Processor(None),
++        "with no card there is nothing Studio keeps Voice from"
++    );
++}
++
++#[test]
++fn the_server_gets_half_the_cores_from_one_to_four_threads() {
++    for (cores, threads) in [(1, 1), (2, 1), (4, 2), (8, 4), (16, 4), (64, 4)] {
++        assert_eq!(voice_threads(cores), threads, "{cores} cores");
++    }
++    assert_eq!(voice_threads(0), 1, "a count that could not be read");
++    assert_eq!(MAX_VOICE_THREADS, 4);
++}
++
++#[test]
++fn the_cores_are_half_the_threads_on_an_x86_processor() {
++    assert_eq!(physical_cores(8, true), 4);
++    assert_eq!(physical_cores(8, false), 8);
++    assert_eq!(physical_cores(1, true), 1);
++    assert_eq!(physical_cores(0, false), 1);
++}
++
++#[test]
++fn a_model_files_path_never_shows_in_the_engines_lines() {
++    let lines = "load_model: loading model '/home/mira/models/ggml-org/Kokoro/Kokoro-82M-F32.gguf'\n\
++                 load_model: loaded multimodal model, 'C:\\Users\\mira\\voices\\mmproj-Kokoro-82M-F16.gguf'\n\
++                 error: out of memory";
++    let shown = without_paths(
++        lines,
++        &[
++            std::path::Path::new("/home/mira/models/ggml-org/Kokoro/Kokoro-82M-F32.gguf"),
++            std::path::Path::new("C:\\Users\\mira\\voices\\mmproj-Kokoro-82M-F16.gguf"),
++        ],
++    );
++    assert!(!shown.contains("mira"), "{shown}");
++    assert!(shown.contains("Kokoro-82M-F32.gguf"), "{shown}");
++    assert!(shown.contains("mmproj-Kokoro-82M-F16.gguf"), "{shown}");
++    assert!(shown.contains("error: out of memory"), "{shown}");
++}
++
++// ---- starting: where it goes ------------------------------------------------------------------
++
++#[tokio::test(start_paused = true)]
++async fn a_model_that_fits_starts_on_the_card() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    assert_eq!(engine.status(), VoiceEngineStatus::default());
++
++    let running = engine.ensure(&kokoro()).await.unwrap();
++    assert!(!running.on_processor);
++    assert_eq!(running.base_url, "http://fake/0");
++    assert_eq!(running.api_key, "key-0");
++    assert_eq!(running.info.voices, ["af_heart", "am_adam"]);
++    assert_eq!(fake.starts(), [(KOKORO.to_owned(), true)]);
++    assert_eq!(
++        engine.status(),
++        VoiceEngineStatus {
++            state: EngineState::Ready,
++            model_id: Some(KOKORO.into()),
++            on_processor: false,
++            note: None,
++            error: None,
++        }
++    );
++    assert_eq!(
++        fake.sent(),
++        [
++            (EngineState::Starting, false, None),
++            (EngineState::Ready, false, None)
++        ]
++    );
++    assert_eq!(fake.statuses()[0].model_id.as_deref(), Some(KOKORO));
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_model_that_does_not_fit_beside_the_chat_model_runs_on_the_processor_and_says_why() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    fake.set_card(full_card());
++    let running = engine.ensure(&kokoro()).await.unwrap();
++    assert!(running.on_processor);
++    assert_eq!(fake.starts(), [(KOKORO.to_owned(), false)]);
++    let note = Some(ProcessorNote::ChatFillsCard);
++    assert_eq!(
++        fake.sent(),
++        [
++            (EngineState::Starting, true, note),
++            (EngineState::Ready, true, note)
++        ]
++    );
++}
++
++#[tokio::test(start_paused = true)]
++async fn with_no_card_it_runs_on_the_processor_and_says_nothing() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    fake.set_card(CardNow {
++        free_bytes: None,
++        chat_on_card: false,
++        studio_working: false,
++    });
++    assert!(engine.ensure(&kokoro()).await.unwrap().on_processor);
++    assert_eq!(fake.starts(), [(KOKORO.to_owned(), false)]);
++    assert_eq!(fake.sent().last(), Some(&(EngineState::Ready, true, None)));
++}
++
++#[tokio::test(start_paused = true)]
++async fn processor_only_in_settings_keeps_it_off_the_card() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    engine.set_prefs(&VoicePrefs {
++        run_on: RunOn::Processor,
++        ..VoicePrefs::default()
++    });
++    assert!(engine.ensure(&kokoro()).await.unwrap().on_processor);
++    assert_eq!(fake.starts(), [(KOKORO.to_owned(), false)]);
++    assert_eq!(fake.sent().last(), Some(&(EngineState::Ready, true, None)));
++}
++
++#[tokio::test(start_paused = true)]
++async fn while_studio_works_it_runs_on_the_processor() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    fake.set_card(CardNow {
++        free_bytes: Some(24 * GIB),
++        chat_on_card: false,
++        studio_working: true,
++    });
++    assert!(engine.ensure(&kokoro()).await.unwrap().on_processor);
++    assert_eq!(fake.starts(), [(KOKORO.to_owned(), false)]);
++    assert_eq!(
++        fake.sent().last(),
++        Some(&(
++            EngineState::Ready,
++            true,
++            Some(ProcessorNote::StudioWorking)
++        ))
++    );
++}
++
++#[tokio::test(start_paused = true)]
++async fn choosing_the_processor_moves_a_running_engine_at_its_next_use() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    engine.ensure(&kokoro()).await.unwrap();
++    engine.set_prefs(&VoicePrefs {
++        run_on: RunOn::Processor,
++        ..VoicePrefs::default()
++    });
++    // Nothing moves until it is used.
++    assert!(!fake.process(0).stopped.load(Ordering::SeqCst));
++    assert!(engine.ensure(&kokoro()).await.unwrap().on_processor);
++    assert!(fake.process(0).stopped.load(Ordering::SeqCst));
++    // Back to Automatic: placed afresh at the next use, on the card again.
++    engine.set_prefs(&VoicePrefs::default());
++    assert!(!engine.ensure(&kokoro()).await.unwrap().on_processor);
++    assert_eq!(
++        fake.starts(),
++        [
++            (KOKORO.to_owned(), true),
++            (KOKORO.to_owned(), false),
++            (KOKORO.to_owned(), true)
++        ]
++    );
++}
++
++// ---- starting: when it fails ------------------------------------------------------------------
++
++#[tokio::test(start_paused = true)]
++async fn a_failed_start_on_the_card_is_tried_once_more_on_the_processor() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    fake.plan_start(Start::Fails);
++    let running = engine.ensure(&kokoro()).await.unwrap();
++    assert!(running.on_processor);
++    assert_eq!(
++        fake.starts(),
++        [(KOKORO.to_owned(), true), (KOKORO.to_owned(), false)]
++    );
++    let note = Some(ProcessorNote::CardFailed);
++    assert_eq!(
++        fake.sent(),
++        [
++            (EngineState::Starting, false, None),
++            (EngineState::Starting, true, note),
++            (EngineState::Ready, true, note)
++        ]
++    );
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_start_that_fails_on_the_processor_too_fails_with_the_engines_own_lines() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    fake.plan_start(Start::Fails);
++    fake.plan_start(Start::Fails);
++    let err = engine.ensure(&kokoro()).await.unwrap_err();
++    assert_eq!(err.code, "voice_engine_failed");
++    assert_eq!(err.message, "The voice engine could not start.");
++    assert_eq!(err.details, "the fake engine did not start");
++    assert_eq!(fake.starts().len(), 2, "one retry, no more");
++    let status = engine.status();
++    assert_eq!(status.state, EngineState::Failed);
++    assert_eq!(status.model_id.as_deref(), Some(KOKORO));
++    assert_eq!(
++        status.error.as_ref().map(|e| e.message.as_str()),
++        Some("The voice engine could not start.")
++    );
++    assert_eq!(fake.statuses().last(), Some(&status));
++
++    // The next use tries again, placed afresh.
++    assert!(!engine.ensure(&kokoro()).await.unwrap().on_processor);
++    assert_eq!(engine.status().state, EngineState::Ready);
++    assert!(engine.status().error.is_none());
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_failed_start_on_the_processor_is_not_tried_again() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    fake.set_card(full_card());
++    fake.plan_start(Start::Fails);
++    let err = engine.ensure(&kokoro()).await.unwrap_err();
++    assert_eq!(err.code, "voice_engine_failed");
++    assert_eq!(fake.starts(), [(KOKORO.to_owned(), false)]);
++    assert_eq!(engine.status().state, EngineState::Failed);
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_model_whose_speech_part_did_not_load_is_stopped_and_refused() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    fake.set_info(Ok(SpeechInfo {
++        speaks: false,
++        voices: Vec::new(),
++    }));
++    let err = engine.ensure(&kokoro()).await.unwrap_err();
++    assert_eq!(err.code, "voice_engine_failed");
++    assert_eq!(
++        err.message,
++        "This model's speech part did not load, so it cannot speak."
++    );
++    assert!(
++        fake.process(0).stopped.load(Ordering::SeqCst),
++        "the server that cannot speak is stopped"
++    );
++    assert_eq!(
++        fake.starts(),
++        [(KOKORO.to_owned(), true)],
++        "the processor would load the same files"
++    );
++    let status = engine.status();
++    assert_eq!(status.state, EngineState::Failed);
++    assert_eq!(
++        status.error.map(|e| e.message),
++        Some("This model's speech part did not load, so it cannot speak.".to_owned())
++    );
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_server_that_cannot_be_asked_whether_it_speaks_is_stopped_and_refused() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    fake.set_info(Err(TtsError::Io("the request timed out".into())));
++    let err = engine.ensure(&kokoro()).await.unwrap_err();
++    assert_eq!(err.code, "voice_engine_failed");
++    assert_eq!(err.message, "The voice engine could not start.");
++    assert!(err.details.contains("the request timed out"), "{}", err.details);
++    assert!(err.details.contains("its last line"), "{}", err.details);
++    assert!(fake.process(0).stopped.load(Ordering::SeqCst));
++    assert_eq!(engine.status().state, EngineState::Failed);
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_start_that_is_given_up_leaves_nothing_behind() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    fake.plan_start(Start::Waits(Arc::new(Notify::new())));
++    let m = kokoro();
++    // The caller drops its wait while the model loads.
++    let given_up = tokio::time::timeout(Duration::from_secs(30), engine.ensure(&m)).await;
++    assert!(given_up.is_err());
++    assert_eq!(engine.status(), VoiceEngineStatus::default());
++    assert_eq!(
++        fake.sent(),
++        [
++            (EngineState::Starting, false, None),
++            (EngineState::Stopped, false, None)
++        ]
++    );
++    engine.ensure(&m).await.unwrap();
++    assert_eq!(fake.starts().len(), 2);
++    assert_eq!(engine.status().state, EngineState::Ready);
++}
++
++// ---- reuse and another model ------------------------------------------------------------------
++
++#[tokio::test(start_paused = true)]
++async fn the_same_model_is_reused_and_another_model_takes_its_place() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    let first = engine.ensure(&kokoro()).await.unwrap();
++    let again = engine.ensure(&kokoro()).await.unwrap();
++    assert_eq!(first.base_url, again.base_url);
++    assert_eq!(fake.starts().len(), 1);
++
++    let other = engine.ensure(&model(QWEN, 1500 * MIB)).await.unwrap();
++    assert_eq!(other.base_url, "http://fake/1");
++    assert!(
++        fake.process(0).stopped.load(Ordering::SeqCst),
++        "the first model's server is stopped"
++    );
++    assert!(!fake.process(1).stopped.load(Ordering::SeqCst));
++    assert_eq!(
++        fake.starts(),
++        [(KOKORO.to_owned(), true), (QWEN.to_owned(), true)]
++    );
++    assert_eq!(engine.status().model_id.as_deref(), Some(QWEN));
++    assert_eq!(engine.status().state, EngineState::Ready);
++}
++
++// ---- the idle stop ----------------------------------------------------------------------------
++
++#[tokio::test(start_paused = true)]
++async fn it_stops_five_minutes_after_its_last_use() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    engine.ensure(&kokoro()).await.unwrap();
++
++    fake.pass(5 * MINUTE_MS - 1);
++    next_check().await;
++    assert_eq!(engine.status().state, EngineState::Ready);
++    assert!(!fake.process(0).stopped.load(Ordering::SeqCst));
++
++    fake.pass(1);
++    next_check().await;
++    assert_eq!(engine.status(), VoiceEngineStatus::default());
++    assert!(fake.process(0).stopped.load(Ordering::SeqCst));
++    assert_eq!(
++        fake.sent().last(),
++        Some(&(EngineState::Stopped, false, None))
++    );
++
++    // It starts again at its next use.
++    engine.ensure(&kokoro()).await.unwrap();
++    assert_eq!(fake.starts().len(), 2);
++}
++
++#[tokio::test(start_paused = true)]
++async fn zero_minutes_keeps_it_loaded() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    engine.set_prefs(&keep_loaded(0));
++    engine.ensure(&kokoro()).await.unwrap();
++    fake.pass(24 * 60 * MINUTE_MS);
++    next_check().await;
++    next_check().await;
++    assert_eq!(engine.status().state, EngineState::Ready);
++    assert!(!fake.process(0).stopped.load(Ordering::SeqCst));
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_new_time_in_settings_counts_at_once() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    engine.ensure(&kokoro()).await.unwrap();
++    fake.pass(2 * MINUTE_MS);
++    next_check().await;
++    assert_eq!(engine.status().state, EngineState::Ready);
++    // One minute now: the two that passed are already more.
++    engine.set_prefs(&keep_loaded(1));
++    next_check().await;
++    assert_eq!(engine.status().state, EngineState::Stopped);
++
++    // And the other way: a longer time keeps a running engine.
++    engine.ensure(&kokoro()).await.unwrap();
++    engine.set_prefs(&keep_loaded(60));
++    fake.pass(59 * MINUTE_MS);
++    next_check().await;
++    assert_eq!(engine.status().state, EngineState::Ready);
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_use_starts_the_wait_again_and_a_request_that_runs_is_never_cut_off() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    let m = kokoro();
++    engine.ensure(&m).await.unwrap();
++
++    fake.pass(4 * MINUTE_MS);
++    engine.speak(&m, say("one"), token()).await.unwrap();
++    fake.pass(4 * MINUTE_MS);
++    next_check().await;
++    assert_eq!(
++        engine.status().state,
++        EngineState::Ready,
++        "four minutes since it last spoke"
++    );
++
++    // A request that takes longer than the time it may stay loaded.
++    let go = Arc::new(Notify::new());
++    fake.plan_answer(Answer::Waits(go.clone()));
++    let long = {
++        let (engine, m) = (engine.clone(), m.clone());
++        tokio::spawn(async move { engine.speak(&m, say("two"), token()).await })
++    };
++    settle().await;
++    fake.pass(30 * MINUTE_MS);
++    next_check().await;
++    assert_eq!(engine.status().state, EngineState::Ready);
++    go.notify_one();
++    long.await.unwrap().unwrap();
++
++    // The wait counts from the end of that request.
++    fake.pass(5 * MINUTE_MS - 1);
++    next_check().await;
++    assert_eq!(engine.status().state, EngineState::Ready);
++    fake.pass(1);
++    next_check().await;
++    assert_eq!(engine.status().state, EngineState::Stopped);
++    assert_eq!(fake.starts().len(), 1);
++}
++
++// ---- giving way to the chat model and to Studio ------------------------------------------------
++
++#[tokio::test(start_paused = true)]
++async fn giving_way_stops_it_on_the_card_and_leaves_it_on_the_processor() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    engine.ensure(&kokoro()).await.unwrap();
++    engine.stop_if_on_card().await;
++    assert!(fake.process(0).stopped.load(Ordering::SeqCst));
++    assert_eq!(engine.status(), VoiceEngineStatus::default());
++
++    // Placed afresh at its next use: the chat model fills the card now.
++    fake.set_card(full_card());
++    assert!(engine.ensure(&kokoro()).await.unwrap().on_processor);
++    let before = fake.statuses().len();
++    engine.stop_if_on_card().await;
++    assert!(
++        !fake.process(1).stopped.load(Ordering::SeqCst),
++        "on the processor it takes nothing from the card"
++    );
++    assert_eq!(engine.status().state, EngineState::Ready);
++    assert_eq!(fake.statuses().len(), before);
++
++    // With nothing running there is nothing to do.
++    engine.stop().await;
++    engine.stop_if_on_card().await;
++    assert_eq!(engine.status(), VoiceEngineStatus::default());
++}
++
++#[tokio::test(start_paused = true)]
++async fn giving_way_ends_the_request_that_runs_and_the_next_one_is_placed_afresh() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    let m = kokoro();
++    fake.plan_answer(Answer::Waits(Arc::new(Notify::new())));
++    let speak = |text: &'static str| {
++        let (engine, m) = (engine.clone(), m.clone());
++        tokio::spawn(async move { engine.speak(&m, say(text), token()).await })
++    };
++    let running = speak("one");
++    settle().await;
++    let waiting = speak("two");
++    settle().await;
++
++    // A chat model starts loading: the hook returns once the server is stopped.
++    fake.set_card(full_card());
++    engine.stop_if_on_card().await;
++    assert!(fake.process(0).stopped.load(Ordering::SeqCst));
++
++    let err = running.await.unwrap().unwrap_err();
++    assert_eq!(err.code, "voice_cancelled");
++    assert_eq!(err.details, errors::why::GAVE_WAY);
++    assert_eq!(waiting.await.unwrap().unwrap(), sound("two"));
++    assert_eq!(
++        fake.starts(),
++        [(KOKORO.to_owned(), true), (KOKORO.to_owned(), false)]
++    );
++    assert_eq!(
++        fake.sent().last(),
++        Some(&(
++            EngineState::Ready,
++            true,
++            Some(ProcessorNote::ChatFillsCard)
++        ))
++    );
++}
++
++#[tokio::test(start_paused = true)]
++async fn giving_way_ends_a_start_on_the_card_without_waiting_for_it() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    fake.plan_start(Start::Waits(Arc::new(Notify::new())));
++    let starting = {
++        let engine = engine.clone();
++        tokio::spawn(async move { engine.ensure(&kokoro()).await })
++    };
++    settle().await;
++    assert_eq!(engine.status().state, EngineState::Starting);
++
++    engine.stop_if_on_card().await;
++    assert_eq!(engine.status(), VoiceEngineStatus::default());
++    let err = starting.await.unwrap().unwrap_err();
++    assert_eq!(err.code, "voice_cancelled");
++    assert_eq!(err.details, errors::why::GAVE_WAY);
++}
++
++// ---- stop -------------------------------------------------------------------------------------
++
++#[tokio::test(start_paused = true)]
++async fn stop_ends_the_request_that_runs_and_those_that_wait_and_is_safe_to_repeat() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    let m = kokoro();
++    fake.plan_answer(Answer::Waits(Arc::new(Notify::new())));
++    let speak = |text: &'static str| {
++        let (engine, m) = (engine.clone(), m.clone());
++        tokio::spawn(async move { engine.speak(&m, say(text), token()).await })
++    };
++    let running = speak("one");
++    settle().await;
++    let waiting = speak("two");
++    settle().await;
++
++    engine.stop().await;
++    assert!(fake.process(0).stopped.load(Ordering::SeqCst));
++    assert_eq!(engine.status(), VoiceEngineStatus::default());
++    for task in [running, waiting] {
++        let err = task.await.unwrap().unwrap_err();
++        assert_eq!(err.code, "voice_cancelled");
++        assert_eq!(err.details, errors::why::ENGINE_STOPPED);
++    }
++    assert_eq!(fake.spoken(), ["one"], "the one that waited reached no server");
++    assert_eq!(fake.starts().len(), 1);
++
++    // Again, and again: nothing to stop, and nothing is said about it.
++    let before = fake.statuses().len();
++    engine.stop().await;
++    engine.stop().await;
++    assert_eq!(fake.statuses().len(), before);
++
++    // A request made after the stop starts the engine again.
++    engine.speak(&m, say("three"), token()).await.unwrap();
++    assert_eq!(fake.starts().len(), 2);
++}
++
++#[tokio::test(start_paused = true)]
++async fn stop_ends_a_start() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    fake.plan_start(Start::Waits(Arc::new(Notify::new())));
++    let starting = {
++        let engine = engine.clone();
++        tokio::spawn(async move { engine.ensure(&kokoro()).await })
++    };
++    settle().await;
++    assert_eq!(engine.status().state, EngineState::Starting);
++    engine.stop().await;
++    assert_eq!(engine.status(), VoiceEngineStatus::default());
++    let err = starting.await.unwrap().unwrap_err();
++    assert_eq!(err.code, "voice_cancelled");
++    assert_eq!(
++        fake.sent(),
++        [
++            (EngineState::Starting, false, None),
++            (EngineState::Stopped, false, None)
++        ]
++    );
++}
++
++#[tokio::test(start_paused = true)]
++async fn stop_clears_a_failure() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    fake.set_card(full_card());
++    fake.plan_start(Start::Fails);
++    engine.ensure(&kokoro()).await.unwrap_err();
++    assert_eq!(engine.status().state, EngineState::Failed);
++    engine.stop().await;
++    assert_eq!(engine.status(), VoiceEngineStatus::default());
++}
++
++// ---- one request at a time --------------------------------------------------------------------
++
++#[tokio::test(start_paused = true)]
++async fn requests_are_spoken_one_at_a_time_in_the_order_they_came() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    let m = kokoro();
++    let go = Arc::new(Notify::new());
++    fake.plan_answer(Answer::Waits(go.clone()));
++    let mut tasks = Vec::new();
++    for text in ["one", "two", "three"] {
++        let (engine, m) = (engine.clone(), m.clone());
++        tasks.push(tokio::spawn(async move {
++            engine.speak(&m, say(text), token()).await
++        }));
++        settle().await;
++    }
++    assert_eq!(fake.spoken(), ["one"], "the others wait their turn");
++    go.notify_one();
++    let mut sounds = Vec::new();
++    for task in tasks {
++        sounds.push(task.await.unwrap().unwrap());
++    }
++    assert_eq!(sounds, [sound("one"), sound("two"), sound("three")]);
++    assert_eq!(fake.spoken(), ["one", "two", "three"]);
++    assert_eq!(fake.most_at_once.load(Ordering::SeqCst), 1);
++    assert_eq!(fake.starts().len(), 1, "one engine for all of them");
++}
++
++#[tokio::test(start_paused = true)]
++async fn the_callers_cancel_ends_only_its_own_request() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    let m = kokoro();
++    fake.plan_answer(Answer::Waits(Arc::new(Notify::new())));
++    let (first, second) = (token(), token());
++    let speak = |text: &'static str, cancel: CancellationToken| {
++        let (engine, m) = (engine.clone(), m.clone());
++        tokio::spawn(async move { engine.speak(&m, say(text), cancel).await })
++    };
++    let running = speak("one", first.clone());
++    settle().await;
++    let waiting = speak("two", second.clone());
++    let third = speak("three", token());
++    settle().await;
++
++    // The one that waits its turn is cancelled: it never reaches the server.
++    second.cancel();
++    let err = waiting.await.unwrap().unwrap_err();
++    assert_eq!(err.code, "voice_cancelled");
++    assert_eq!(err.details, errors::why::BY_REQUEST);
++
++    // The one that runs is cancelled: the engine stays, and the next one is spoken.
++    first.cancel();
++    let err = running.await.unwrap().unwrap_err();
++    assert_eq!(err.code, "voice_cancelled");
++    assert_eq!(third.await.unwrap().unwrap(), sound("three"));
++    assert_eq!(fake.spoken(), ["one", "three"]);
++    assert!(!fake.process(0).stopped.load(Ordering::SeqCst));
++    assert_eq!(engine.status().state, EngineState::Ready);
++    assert_eq!(fake.starts().len(), 1);
++}
++
++// ---- a crash ----------------------------------------------------------------------------------
++
++#[tokio::test(start_paused = true)]
++async fn a_crash_while_idle_shows_stopped_and_the_next_use_starts_it_again() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    engine.ensure(&kokoro()).await.unwrap();
++    fake.process(0).exit.cancel();
++    settle().await;
++    assert_eq!(engine.status(), VoiceEngineStatus::default());
++    assert_eq!(
++        fake.sent(),
++        [
++            (EngineState::Starting, false, None),
++            (EngineState::Ready, false, None),
++            (EngineState::Stopped, false, None)
++        ]
++    );
++
++    let running = engine.ensure(&kokoro()).await.unwrap();
++    assert_eq!(running.base_url, "http://fake/1");
++    assert_eq!(engine.status().state, EngineState::Ready);
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_crash_while_it_speaks_is_started_again_once_and_the_request_is_spoken() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    let m = kokoro();
++    fake.plan_answer(Answer::Dies);
++    assert_eq!(
++        engine.speak(&m, say("one"), token()).await.unwrap(),
++        sound("one")
++    );
++    assert_eq!(fake.starts().len(), 2, "one restart");
++    assert_eq!(fake.spoken(), ["one", "one"]);
++    assert_eq!(engine.status().state, EngineState::Ready);
++    assert!(engine.status().error.is_none());
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_second_crash_fails_the_request_with_the_engines_own_lines() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    let m = kokoro();
++    fake.plan_answer(Answer::Dies);
++    fake.plan_answer(Answer::Dies);
++    let err = engine.speak(&m, say("one"), token()).await.unwrap_err();
++    assert_eq!(err.code, "voice_engine_failed");
++    assert_eq!(
++        err.message,
++        "The voice engine stopped while it was speaking."
++    );
++    assert_eq!(err.details, "fake engine 1: its last line");
++    assert_eq!(fake.starts().len(), 2, "started again once, not twice");
++    let status = engine.status();
++    assert_eq!(status.state, EngineState::Failed);
++    assert_eq!(status.model_id.as_deref(), Some(KOKORO));
++    assert_eq!(
++        status.error.map(|e| e.message),
++        Some("The voice engine stopped while it was speaking.".to_owned())
++    );
++
++    // The next request starts it once more.
++    engine.speak(&m, say("two"), token()).await.unwrap();
++    assert_eq!(fake.starts().len(), 3);
++    assert_eq!(engine.status().state, EngineState::Ready);
++}
++
++// ---- answers that are not sound ---------------------------------------------------------------
++
++#[tokio::test(start_paused = true)]
++async fn an_answer_that_fails_while_the_engine_lives_is_not_asked_again() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    let m = kokoro();
++    for (answer, message, details) in [
++        (
++            TtsError::Io("the request timed out".into()),
++            "The voice engine could not finish speaking.",
++            "the request to llama-server failed: the request timed out",
++        ),
++        (
++            TtsError::Http {
++                status: 400,
++                message: "this model has no voice encoder".into(),
++            },
++            "This voice model could not speak that.",
++            "llama-server answered HTTP 400: this model has no voice encoder",
++        ),
++        (
++            TtsError::NotSpeech,
++            "This model's speech part did not load, so it cannot speak.",
++            "the engine does not list audio among what the loaded model gives",
++        ),
++    ] {
++        fake.plan_answer(Answer::Fails(answer));
++        let err = engine.speak(&m, say("one"), token()).await.unwrap_err();
++        assert_eq!(err.code, "voice_engine_failed");
++        assert_eq!(err.message, message);
++        assert_eq!(err.details, details);
++    }
++    assert_eq!(fake.starts().len(), 1, "the engine was never started again");
++    assert_eq!(fake.spoken().len(), 3, "each request was asked once");
++    assert_eq!(
++        engine.status().state,
++        EngineState::Ready,
++        "the engine itself is fine"
++    );
++}
++
++// ---- the status event -------------------------------------------------------------------------
++
++#[tokio::test(start_paused = true)]
++async fn the_status_is_sent_only_when_it_changes() {
++    let fake = Fake::new();
++    let engine = fake.engine();
++    let m = kokoro();
++    engine.stop().await;
++    engine.ensure(&m).await.unwrap();
++    engine.ensure(&m).await.unwrap();
++    engine.speak(&m, say("one"), token()).await.unwrap();
++    engine.stop_if_on_card().await;
++    engine.stop_if_on_card().await;
++    engine.stop().await;
++    assert_eq!(
++        fake.sent(),
++        [
++            (EngineState::Starting, false, None),
++            (EngineState::Ready, false, None),
++            (EngineState::Stopped, false, None)
++        ]
++    );
++    let all = fake.statuses();
++    assert!(
++        all.windows(2).all(|pair| pair[0] != pair[1]),
++        "no status twice in a row"
++    );
++    assert_eq!(all.last(), Some(&engine.status()));
++}
++
++// ---- where the engine is wired into the app ---------------------------------------------------
++
++/// The text of `source` from `start` to the first `end` after it.
++fn part<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
++    let from = source
++        .find(start)
++        .unwrap_or_else(|| panic!("not found: {start}"));
++    let rest = &source[from..];
++    &rest[..rest
++        .find(end)
++        .unwrap_or_else(|| panic!("no end after: {start}"))]
++}
++
++/// The product code of a source file: everything before its tests.
++fn product(source: &str) -> String {
++    // A checkout on Windows ends its lines in "\r\n".
++    let source = source.replace("\r\n", "\n");
++    match source.find("\n#[cfg(test)]\n") {
++        Some(tests) => source[..tests].to_owned(),
++        None => source,
++    }
++}
++
++/// A chat model's load stops a voice engine that is on the graphics card: after the load has
++/// passed Studio's gate (from then on the engine waits for the load before it reads the card,
++/// `AppCard`), and before the load reads the card again or picks where the model goes. Every
++/// load, reload and switch of the chat model goes through `RuntimeManager::load`.
++#[test]
++fn a_chat_load_stops_a_voice_engine_on_the_card_before_it_reads_the_card() {
++    let source = product(include_str!("../runtime_manager.rs"));
++    let hook = "crate::voice::stop_if_on_card(&self.app).await;";
++    let wait = part(&source, "    async fn wait_for_studio(", "\n    }\n");
++    let hooks: Vec<usize> = wait.match_indices(hook).map(|(at, _)| at).collect();
++    assert_eq!(hooks.len(), 2, "with Studio's gate and without one");
++    let gate = wait.find("pass_studio_gate(").expect("the gate");
++    let read = wait
++        .find("self.backends(true).await")
++        .expect("the card is read again");
++    assert!(hooks[0] < gate, "without a gate, the hook is all it does");
++    assert!(gate < hooks[1], "after the gate");
++    assert!(hooks[1] < read, "before the card is read again");
++    assert_eq!(source.matches(hook).count(), 2);
++
++    let load = part(&source, "    pub async fn load(\n", "\n    }\n");
++    let pass = load
++        .find("self.wait_for_studio().await")
++        .expect("load passes the gate");
++    let choose = load
++        .find("self.choose(&settings).await?")
++        .expect("load picks where the model goes");
++    let stop = load
++        .find("self.stop_server().await")
++        .expect("load stops the loaded model");
++    assert!(pass < choose && pass < stop);
++    assert_eq!(
++        source.matches("Supervisor::local(").count(),
++        1,
++        "only load starts the chat model's server"
++    );
++    assert_eq!(source.matches("self.wait_for_studio(").count(), 1);
++}
++
++/// The chat model's side of the card, watched: whether the lease held the card for the job
++/// each time it was told to stop a voice engine on the card.
++#[derive(Default)]
++struct WatchedChat {
++    lease: StdMutex<Option<Weak<crate::gpu_lease::GpuLease>>>,
++    held_when_told: StdMutex<Vec<bool>>,
++}
++
++#[async_trait]
++impl crate::gpu_lease::ChatSide for WatchedChat {
++    fn loaded_device_bytes(&self) -> Option<u64> {
++        None
++    }
++
++    fn keeps_in_memory(&self) -> bool {
++        false
++    }
++
++    async fn unload_when_idle(
++        &self,
++        _on_wait: &(dyn Fn(bool) + Send + Sync),
++        _go_ahead: &(dyn Fn() -> bool + Send + Sync),
++    ) -> AppResult<Option<String>> {
++        Ok(None)
++    }
++
++    async fn reload(&self, _path: &str, _loads_in_flight: usize) {}
++
++    async fn stop_voice_on_card(&self) {
++        use crate::runtime_manager::StudioGate as _;
++        let lease = self.lease.lock().unwrap().as_ref().and_then(Weak::upgrade);
++        let held = lease.is_some_and(|lease| lease.holds_card());
++        self.held_when_told.lock().unwrap().push(held);
++    }
++}
++
++/// A Studio job on this computer stops a voice engine that is on the graphics card, once the
++/// card is the job's own (from then on the engine starts on the processor), and before the
++/// job gets its grant.
++#[tokio::test]
++async fn a_studio_job_stops_a_voice_engine_on_the_card_once_the_card_is_its_own() {
++    use crate::gpu_lease::{GpuLease, Grant, StudioNeed};
++    use crate::runtime_manager::StudioGate as _;
++    use crate::studio::prefs::GpuPolicy;
++
++    let chat = Arc::new(WatchedChat::default());
++    let lease = GpuLease::new(chat.clone());
++    *chat.lease.lock().unwrap() = Some(Arc::downgrade(&lease));
++    let need = StudioNeed {
++        alongside: true,
++        after_unload: true,
++        processor_ok: true,
++        shared_memory: false,
++        judged_with: None,
++    };
++    let (grant, hold) = lease
++        .acquire_for_studio(&need, GpuPolicy::Unload, None, &token(), &|_| {})
++        .await
++        .unwrap();
++    assert_eq!(grant, Grant::Alongside);
++    assert_eq!(*chat.held_when_told.lock().unwrap(), [true]);
++    drop(hold);
++    assert!(!lease.holds_card());
++
++    // The app's own chat side does it through the engine's hook.
++    let source = product(include_str!("../gpu_lease.rs"));
++    let runtime_chat = part(&source, "impl ChatSide for RuntimeChat {", "\n}\n");
++    assert!(
++        runtime_chat.contains("crate::voice::stop_if_on_card(self.runtime.app()).await;"),
++        "the app's chat side stops the voice engine"
++    );
++    assert_eq!(
++        source.matches("self.chat.stop_voice_on_card().await;").count(),
++        1,
++        "every local job takes the card through acquire_for_studio"
++    );
++}
++
++/// The engine stops when the app quits and before an update is installed.
++#[test]
++fn the_engine_stops_at_quit_and_before_an_update_is_installed() {
++    let lib = product(include_str!("../lib.rs"));
++    let exit = part(&lib, "if let RunEvent::Exit = event {", "tracing::info!(\"stopped\");");
++    let voice = exit
++        .find("voice::stop(handle).await;")
++        .expect("the exit block stops the voice engine");
++    let chat = exit
++        .find("runtime.shutdown().await;")
++        .expect("the exit block stops the chat model");
++    assert!(voice < chat);
++
++    let updates = product(include_str!("../updates.rs"));
++    let install = part(&updates, "pub async fn install_update(", "\n}\n");
++    let package = install
++        .find("package_to_install(")
++        .expect("the package is fetched first");
++    let voice = install
++        .find("crate::voice::stop(&app).await;")
++        .expect("installing stops the voice engine");
++    let installed = install
++        .find("package.update.install(")
++        .expect("the install");
++    assert!(
++        package < voice && voice < installed,
++        "only once the package is here, and before it is installed"
++    );
++}
+diff --git a/src-tauri/src/voice/errors.rs b/src-tauri/src/voice/errors.rs
+new file mode 100644
+index 0000000..7f75562
+--- /dev/null
++++ b/src-tauri/src/voice/errors.rs
+@@ -0,0 +1,175 @@
++//! Voice's backend wording: every sentence a Voice error shows, in plain English, one
++//! function a sentence.
++//!
++//! Each error is a four-part [`AppError`]: a code the webview can test, a message and a next
++//! step in plain words, and details for a bug report. No message, and no details, holds the
++//! text to speak, a voice's name, a transcript or the path of a person's file: the details
++//! are the voice engine's own last lines with the model files named by file name only
++//! (`engine::without_paths`), or a fixed phrase.
++
++use crate::error::AppError;
++
++/// The code of every failure of the voice engine itself: it could not start, its model cannot
++/// speak, or it stopped while it was speaking.
++pub const ENGINE_FAILED: &str = "voice_engine_failed";
++/// The code of a request that was stopped: by the person, by a stop of the engine, or because
++/// the engine gave way to a chat model or a Studio job. The webview shows nothing for it.
++pub const CANCELLED: &str = "voice_cancelled";
++
++/// Settings → Voice: the read-aloud speed is outside [`super::prefs::READ_SPEED_RANGE`].
++pub const READ_SPEED_OUT_OF_RANGE: &str = "Choose a speed from 0.75× to 1.5×.";
++/// Settings → Voice: the minutes the engine stays loaded are not a whole number within
++/// [`super::prefs::KEEP_LOADED_RANGE`].
++pub const KEEP_LOADED_OUT_OF_RANGE: &str = "Choose a whole number of minutes from 0 to 60.";
++
++/// The Voice folder given is not a full path: it would be read from the folder the app was
++/// started in.
++pub fn folder_not_full_path() -> AppError {
++    AppError::new(
++        "bad_request",
++        "Pick an existing folder.",
++        "Choose the folder again.",
++        String::new(),
++    )
++}
++
++/// The voice engine could not start: its process did not start, ended while the model loaded,
++/// or did not answer. `details` are the engine's own last lines.
++pub fn engine_not_started(details: impl Into<String>) -> AppError {
++    AppError::new(
++        ENGINE_FAILED,
++        "The voice engine could not start.",
++        "Try again, or pick a smaller model.",
++        details,
++    )
++}
++
++/// One of the voice model's two files is no longer where it was.
++pub fn model_files_missing() -> AppError {
++    AppError::new(
++        ENGINE_FAILED,
++        "This voice model's files could not be found.",
++        "Delete the model in Voice and get it again.",
++        "a file of the voice model is missing",
++    )
++}
++
++/// The engine started, but the model it loaded cannot speak: its speech part (the second
++/// file) did not load, so it came up as a text model.
++pub fn no_speech_part() -> AppError {
++    AppError::new(
++        ENGINE_FAILED,
++        "This model's speech part did not load, so it cannot speak.",
++        "Delete the model in Voice and get it again.",
++        "the engine does not list audio among what the loaded model gives",
++    )
++}
++
++/// The voice engine stopped by itself while it was speaking, a second time: it was started
++/// again once already for this request. `details` are the engine's own last lines.
++pub fn engine_stopped_speaking(details: impl Into<String>) -> AppError {
++    AppError::new(
++        ENGINE_FAILED,
++        "The voice engine stopped while it was speaking.",
++        "Make it again. If it keeps happening, try a smaller model.",
++        details,
++    )
++}
++
++/// The engine runs, but no whole answer came for this request (it took too long, or the
++/// answer could not be read).
++pub fn speech_not_finished(details: impl Into<String>) -> AppError {
++    AppError::new(
++        ENGINE_FAILED,
++        "The voice engine could not finish speaking.",
++        "Try again. If it keeps happening, try a smaller model.",
++        details,
++    )
++}
++
++/// The engine refused the request (a setting this model does not take, or a voice it does
++/// not have). `details` are the status and the engine's own words.
++pub fn request_refused(details: impl Into<String>) -> AppError {
++    AppError::new(
++        ENGINE_FAILED,
++        "This voice model could not speak that.",
++        "Try another voice or another model.",
++        details,
++    )
++}
++
++/// The request was stopped before it was spoken. `details` say what stopped it, in a fixed
++/// phrase.
++pub fn cancelled(details: &'static str) -> AppError {
++    AppError::new(
++        CANCELLED,
++        "Speaking was stopped.",
++        "Start it again when you want it.",
++        details,
++    )
++}
++
++/// What stopped a request ([`cancelled`]'s details).
++pub mod why {
++    /// The caller cancelled its own request.
++    pub const BY_REQUEST: &str = "the request was cancelled";
++    /// The voice engine was stopped (the person's Stop, quitting, an update).
++    pub const ENGINE_STOPPED: &str = "the voice engine was stopped";
++    /// The voice engine left the graphics card to a chat model or a Studio job.
++    pub const GAVE_WAY: &str =
++        "the voice engine left the graphics card to the chat model or to Studio";
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// Every sentence is plain: it ends with a full stop, shouts nothing and names no part of
++    /// the machinery.
++    #[test]
++    fn every_sentence_is_plain() {
++        let errors = [
++            folder_not_full_path(),
++            engine_not_started("lines"),
++            model_files_missing(),
++            no_speech_part(),
++            engine_stopped_speaking("lines"),
++            speech_not_finished("lines"),
++            request_refused("HTTP 400"),
++            cancelled(why::BY_REQUEST),
++        ];
++        for e in &errors {
++            for sentence in [&e.message, &e.next_step] {
++                assert!(sentence.ends_with('.'), "{sentence}");
++                assert!(!sentence.contains('!'), "{sentence}");
++                for jargon in ["llama", "mmproj", "GGUF", "server", "GPU", "CPU", "HTTP", "_"] {
++                    assert!(!sentence.contains(jargon), "{sentence}: {jargon}");
++                }
++            }
++        }
++        for rule in [READ_SPEED_OUT_OF_RANGE, KEEP_LOADED_OUT_OF_RANGE] {
++            assert!(rule.ends_with('.') && !rule.contains('!'), "{rule}");
++        }
++    }
++
++    #[test]
++    fn the_codes_are_the_contracts() {
++        assert_eq!(engine_not_started("x").code, "voice_engine_failed");
++        assert_eq!(model_files_missing().code, "voice_engine_failed");
++        assert_eq!(no_speech_part().code, "voice_engine_failed");
++        assert_eq!(engine_stopped_speaking("x").code, "voice_engine_failed");
++        assert_eq!(speech_not_finished("x").code, "voice_engine_failed");
++        assert_eq!(request_refused("x").code, "voice_engine_failed");
++        assert_eq!(cancelled(why::GAVE_WAY).code, "voice_cancelled");
++        assert_eq!(folder_not_full_path().code, "bad_request");
++    }
++
++    /// The words a model that cannot speak gets say that its speech part did not load.
++    #[test]
++    fn a_model_that_cannot_speak_says_its_speech_part_did_not_load() {
++        assert_eq!(
++            no_speech_part().message,
++            "This model's speech part did not load, so it cannot speak."
++        );
++    }
++}
+diff --git a/src-tauri/src/voice/mod.rs b/src-tauri/src/voice/mod.rs
+new file mode 100644
+index 0000000..799e138
+--- /dev/null
++++ b/src-tauri/src/voice/mod.rs
+@@ -0,0 +1,45 @@
++//! Voice (0.3.0): speech from local voice models (`docs/dev/0.3.0/voice-design.md`).
++//!
++//! - [`engine`]: the voice engine, Voice's own `llama-server` beside the chat model's. It
++//!   starts on first use, goes on the graphics card only when it fits beside the chat model,
++//!   gives way to a chat model's load and to a Studio job, stops when it was not used for a
++//!   while, and is started again once after a crash.
++//! - [`prefs`]: Settings → Voice, one saved setting with a version.
++//! - [`dto`]: the shapes the webview reads (`src/components/voice/types.ts`).
++//! - [`errors`]: every sentence a Voice error shows.
++//! - [`commands`]: the commands, each for the main window alone.
++//!
++//! **Privacy.** The text to speak, a voice's name, a transcript and the path of a person's
++//! file never reach a log line, an error or an event: things are named by id, and a model's
++//! files by their file names.
++
++pub mod commands;
++pub mod dto;
++pub mod engine;
++pub mod errors;
++pub mod prefs;
++
++use std::sync::Arc;
++
++use tauri::{AppHandle, Manager};
++
++use engine::VoiceEngine;
++
++/// Stops the voice engine: when the app quits, and before an update is installed. It starts
++/// again at its next use. Without an engine (the app is still starting) there is nothing to
++/// stop.
++pub async fn stop(app: &AppHandle) {
++    if let Some(engine) = app.try_state::<Arc<VoiceEngine>>() {
++        engine.stop().await;
++    }
++}
++
++/// The voice engine gives way: a chat model's load calls this before it reads the graphics
++/// card, and a Studio job on this computer once the card is its own. An engine on the card is
++/// stopped (it starts again at its next use, placed afresh); one on the processor is left
++/// running. It cannot fail, and it takes no longer than the stop.
++pub async fn stop_if_on_card(app: &AppHandle) {
++    if let Some(engine) = app.try_state::<Arc<VoiceEngine>>() {
++        engine.stop_if_on_card().await;
++    }
++}
+diff --git a/src-tauri/src/voice/prefs.rs b/src-tauri/src/voice/prefs.rs
+new file mode 100644
+index 0000000..12bef3f
+--- /dev/null
++++ b/src-tauri/src/voice/prefs.rs
+@@ -0,0 +1,515 @@
++//! Voice's preferences (Settings → Voice), kept as one setting ([`PREFS_KEY`]) with a
++//! version, like Studio's.
++//!
++//! - **Defaults**: no default model, the model's own voice, replies are not read aloud, the
++//!   read-aloud speed is 1×, the voice engine stays loaded for 5 minutes after its last use,
++//!   it runs where it fits ([`RunOn::Auto`]), and the Voice folder is `<home>/<app name>/voice`.
++//! - **Reading** ([`load`]): fields missing from what was saved read as their defaults; a
++//!   value that is missing, cannot be read or breaks a rule reads as the defaults.
++//! - **Rules** ([`VoicePrefs::validate`]): the speed is within [`READ_SPEED_RANGE`] and the
++//!   minutes within [`KEEP_LOADED_RANGE`] (0 keeps the engine loaded until the app quits).
++//!   [`save`] checks them first and, when the folder changed, that the new folder is a full
++//!   path, exists and takes files.
++//! - **Changes** ([`VoicePrefs::apply`]): only the fields a [`VoicePrefsPatch`] sends change;
++//!   `null` clears the default model or puts the folder back in its default place.
++//! - **Privacy**: the folder is a path of the person's, so `Debug` never prints it and no log
++//!   line or error names it.
++
++use std::ops::RangeInclusive;
++use std::path::{Path, PathBuf};
++
++use serde::{Deserialize, Serialize};
++use tauri::{AppHandle, Manager};
++
++use super::dto::VoiceChoice;
++use super::errors;
++use crate::error::{AppError, AppResult};
++use crate::hub::check_writable_folder;
++
++/// The settings key the preferences are kept under, as one JSON value.
++pub const PREFS_KEY: &str = "voicePrefs";
++/// The version of the saved preferences.
++pub const PREFS_VERSION: u32 = 1;
++/// What the read-aloud speed can be set to (playback only: the engine is not asked for it).
++pub const READ_SPEED_RANGE: RangeInclusive<f64> = 0.75..=1.5;
++/// The minutes the voice engine may stay loaded after its last use; 0 means until the app
++/// quits.
++pub const KEEP_LOADED_RANGE: RangeInclusive<u32> = 0..=60;
++/// The minutes the voice engine stays loaded unless the person changes it.
++pub const DEFAULT_KEEP_LOADED_MINUTES: u32 = 5;
++/// The folder under `<home>/<app name>` that Voice keeps its clips and voices in.
++const FOLDER_NAME: &str = "voice";
++
++/// *Run voice on*: `"auto"` or `"processor"`.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
++#[serde(rename_all = "camelCase")]
++pub enum RunOn {
++    /// On the graphics card when the model fits there, else on the processor.
++    #[default]
++    Auto,
++    /// Always on the processor.
++    Processor,
++}
++
++/// Settings → Voice.
++#[derive(Clone, PartialEq, Serialize, Deserialize)]
++#[serde(rename_all = "camelCase", default)]
++pub struct VoicePrefs {
++    /// Which version of the preferences this is. Set only by [`load`], never by a patch.
++    pub prefs_version: u32,
++    /// The voice model read aloud uses, by its id; `None` when none was chosen.
++    pub default_model_id: Option<String>,
++    /// The voice read aloud speaks in.
++    pub default_voice: VoiceChoice,
++    /// *Read replies aloud*: a reply is read as it arrives.
++    pub read_aloud: bool,
++    /// The read-aloud speed, within [`READ_SPEED_RANGE`].
++    pub read_speed: f64,
++    /// *Keep the voice engine loaded*: minutes after its last use, within
++    /// [`KEEP_LOADED_RANGE`]; 0 means until the app quits.
++    pub keep_loaded_minutes: u32,
++    /// *Run voice on*.
++    pub run_on: RunOn,
++    /// The folder Voice keeps clips and voices in; `None` for the default one.
++    pub folder: Option<String>,
++}
++
++impl Default for VoicePrefs {
++    fn default() -> Self {
++        Self {
++            prefs_version: PREFS_VERSION,
++            default_model_id: None,
++            default_voice: VoiceChoice::Default,
++            read_aloud: false,
++            read_speed: 1.0,
++            keep_loaded_minutes: DEFAULT_KEEP_LOADED_MINUTES,
++            run_on: RunOn::Auto,
++            folder: None,
++        }
++    }
++}
++
++impl std::fmt::Debug for VoicePrefs {
++    /// Everything but the folder, which is a path of the person's.
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("VoicePrefs")
++            .field("prefs_version", &self.prefs_version)
++            .field("default_model_id", &self.default_model_id)
++            .field("default_voice", &self.default_voice)
++            .field("read_aloud", &self.read_aloud)
++            .field("read_speed", &self.read_speed)
++            .field("keep_loaded_minutes", &self.keep_loaded_minutes)
++            .field("run_on", &self.run_on)
++            .field("folder", &self.folder.as_ref().map(|_| "<a folder>"))
++            .finish()
++    }
++}
++
++/// A change to [`VoicePrefs`]: only the fields sent change. For the default model and the
++/// folder, a missing field keeps the value and `null` clears it.
++#[derive(Clone, Default, PartialEq, Deserialize)]
++#[serde(rename_all = "camelCase")]
++pub struct VoicePrefsPatch {
++    /// See [`VoicePrefs::default_model_id`]; `Some(None)` clears it.
++    #[serde(default, with = "store::double_option")]
++    pub default_model_id: Option<Option<String>>,
++    /// See [`VoicePrefs::default_voice`].
++    pub default_voice: Option<VoiceChoice>,
++    /// See [`VoicePrefs::read_aloud`].
++    pub read_aloud: Option<bool>,
++    /// See [`VoicePrefs::read_speed`].
++    pub read_speed: Option<f64>,
++    /// See [`VoicePrefs::keep_loaded_minutes`]. Any number is read, so one that is not a
++    /// whole number of minutes from 0 to 60 is refused in plain words.
++    pub keep_loaded_minutes: Option<f64>,
++    /// See [`VoicePrefs::run_on`].
++    pub run_on: Option<RunOn>,
++    /// See [`VoicePrefs::folder`]; `Some(None)` goes back to the default folder.
++    #[serde(default, with = "store::double_option")]
++    pub folder: Option<Option<String>>,
++}
++
++impl VoicePrefs {
++    /// The rules the preferences keep, as the sentence to show when one is broken. The folder
++    /// is checked by [`save`], which can look at the disk.
++    pub fn validate(&self) -> Result<(), String> {
++        Ok(())
++    }
++
++    /// These preferences with `patch` applied (only the fields it sends change), if the
++    /// result keeps the rules.
++    pub fn apply(&self, patch: VoicePrefsPatch) -> Result<VoicePrefs, String> {
++        let _ = patch;
++        Ok(self.clone())
++    }
++}
++
++/// The saved preferences; the defaults when none were saved, or what was saved cannot be read
++/// or breaks a rule.
++pub async fn load(store: &store::Store) -> VoicePrefs {
++    let _ = store;
++    VoicePrefs::default()
++}
++
++/// Saves `prefs` once they keep the rules ([`VoicePrefs::validate`], refused as
++/// `bad_request`) and, when the folder changed, the new folder passes its check. A folder
++/// saved earlier is not checked again, so other settings still save while it is away (a drive
++/// unplugged).
++pub async fn save(store: &store::Store, prefs: &VoicePrefs) -> AppResult<()> {
++    let _ = (store, prefs);
++    Ok(())
++}
++
++/// The folder Voice keeps clips and voices in when the person chose none:
++/// `<home>/<app name>/voice`.
++pub fn default_folder(home: &Path, app_name: &str) -> PathBuf {
++    let _ = (home, app_name);
++    PathBuf::new()
++}
++
++/// The folder Voice keeps clips and voices in: the one in `prefs`, or the default
++/// `<home>/<app name>/voice`.
++#[allow(
++    dead_code,
++    reason = "0.3.0 Voice contract: the clips and the voices of the next tasks are kept there"
++)]
++pub fn voice_folder(app: &AppHandle, prefs: &VoicePrefs) -> PathBuf {
++    match &prefs.folder {
++        Some(folder) => PathBuf::from(folder),
++        None => default_folder(
++            &app.path().home_dir().unwrap_or_else(|_| PathBuf::from(".")),
++            &app.package_info().name,
++        ),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use serde_json::{Value, json};
++
++    use super::*;
++    use crate::studio::test_support::Scratch;
++
++    fn patch(v: Value) -> VoicePrefsPatch {
++        serde_json::from_value(v).unwrap()
++    }
++
++    fn with_folder(dir: &Path) -> VoicePrefs {
++        VoicePrefs {
++            folder: Some(dir.to_string_lossy().into_owned()),
++            ..VoicePrefs::default()
++        }
++    }
++
++    #[test]
++    fn the_defaults_are_the_designs() {
++        let p = VoicePrefs::default();
++        assert_eq!((PREFS_KEY, PREFS_VERSION), ("voicePrefs", 1));
++        assert_eq!(p.prefs_version, 1);
++        assert_eq!(p.default_model_id, None);
++        assert_eq!(p.default_voice, VoiceChoice::Default);
++        assert!(!p.read_aloud);
++        assert_eq!(p.read_speed, 1.0);
++        assert_eq!(p.keep_loaded_minutes, 5);
++        assert_eq!(p.run_on, RunOn::Auto);
++        assert_eq!(p.folder, None);
++        assert_eq!(p.validate(), Ok(()));
++    }
++
++    #[test]
++    fn prefs_serialise_as_the_contract_shapes_them() {
++        let v = serde_json::to_value(VoicePrefs::default()).unwrap();
++        assert_eq!(
++            v,
++            json!({
++                "prefsVersion": 1, "defaultModelId": null, "defaultVoice": {"kind": "default"},
++                "readAloud": false, "readSpeed": 1.0, "keepLoadedMinutes": 5, "runOn": "auto",
++                "folder": null
++            })
++        );
++        let p = VoicePrefs {
++            default_model_id: Some("catalog:kokoro-82m".into()),
++            default_voice: VoiceChoice::BuiltIn {
++                name: "af_heart".into(),
++            },
++            read_aloud: true,
++            read_speed: 1.25,
++            keep_loaded_minutes: 0,
++            run_on: RunOn::Processor,
++            folder: Some("/voices".into()),
++            ..VoicePrefs::default()
++        };
++        let v = serde_json::to_value(&p).unwrap();
++        assert_eq!(v["runOn"], json!("processor"));
++        assert_eq!(
++            v["defaultVoice"],
++            json!({"kind": "builtIn", "name": "af_heart"})
++        );
++        assert_eq!(serde_json::from_value::<VoicePrefs>(v).unwrap(), p);
++    }
++
++    #[test]
++    fn the_speed_is_between_three_quarters_and_one_and_a_half() {
++        for bad in [0.74, 1.51, 0.0, -1.0, f64::NAN, f64::INFINITY] {
++            let p = VoicePrefs {
++                read_speed: bad,
++                ..VoicePrefs::default()
++            };
++            assert_eq!(
++                p.validate(),
++                Err("Choose a speed from 0.75× to 1.5×.".into()),
++                "{bad}"
++            );
++        }
++        for good in [0.75, 1.0, 1.5] {
++            let p = VoicePrefs {
++                read_speed: good,
++                ..VoicePrefs::default()
++            };
++            assert_eq!(p.validate(), Ok(()), "{good}");
++        }
++    }
++
++    #[test]
++    fn the_engine_stays_loaded_for_0_to_60_minutes() {
++        let p = VoicePrefs {
++            keep_loaded_minutes: 61,
++            ..VoicePrefs::default()
++        };
++        assert_eq!(
++            p.validate(),
++            Err("Choose a whole number of minutes from 0 to 60.".into())
++        );
++        for good in [0, 5, 60] {
++            let p = VoicePrefs {
++                keep_loaded_minutes: good,
++                ..VoicePrefs::default()
++            };
++            assert_eq!(p.validate(), Ok(()), "{good}");
++        }
++        // A patch may carry any number: what is not a whole number from 0 to 60 is refused in
++        // plain words, never by a failure to read the patch.
++        for bad in [json!(-1), json!(61), json!(2.5), json!(1e12)] {
++            assert_eq!(
++                VoicePrefs::default().apply(patch(json!({"keepLoadedMinutes": bad}))),
++                Err("Choose a whole number of minutes from 0 to 60.".into()),
++                "{bad}"
++            );
++        }
++        for (sent, kept) in [(json!(0), 0), (json!(60), 60), (json!(12.0), 12)] {
++            assert_eq!(
++                VoicePrefs::default()
++                    .apply(patch(json!({"keepLoadedMinutes": sent})))
++                    .unwrap()
++                    .keep_loaded_minutes,
++                kept
++            );
++        }
++    }
++
++    #[test]
++    fn a_patch_changes_only_the_fields_it_sends() {
++        let p = VoicePrefs {
++            default_model_id: Some("catalog:kokoro-82m".into()),
++            read_speed: 1.25,
++            folder: Some("/voices".into()),
++            ..VoicePrefs::default()
++        };
++        assert_eq!(p.apply(patch(json!({}))).unwrap(), p);
++        let q = p.apply(patch(json!({"readAloud": true}))).unwrap();
++        assert_eq!(
++            q,
++            VoicePrefs {
++                read_aloud: true,
++                ..p.clone()
++            }
++        );
++        // `null` clears the default model and puts the folder back in its default place.
++        let cleared = p
++            .apply(patch(json!({"defaultModelId": null, "folder": null})))
++            .unwrap();
++        assert_eq!((cleared.default_model_id, cleared.folder), (None, None));
++        assert_eq!(cleared.read_speed, 1.25);
++    }
++
++    #[test]
++    fn a_patch_sets_every_field_it_names_but_never_the_version() {
++        let q = VoicePrefs::default()
++            .apply(patch(json!({
++                "prefsVersion": 9,
++                "defaultModelId": "repo:0123456789abcdef",
++                "defaultVoice": {"kind": "own", "voiceId": "v1"},
++                "readAloud": true,
++                "readSpeed": 0.75,
++                "keepLoadedMinutes": 0,
++                "runOn": "processor",
++                "folder": "/voices"
++            })))
++            .unwrap();
++        assert_eq!(
++            q,
++            VoicePrefs {
++                prefs_version: PREFS_VERSION,
++                default_model_id: Some("repo:0123456789abcdef".into()),
++                default_voice: VoiceChoice::Own {
++                    voice_id: "v1".into()
++                },
++                read_aloud: true,
++                read_speed: 0.75,
++                keep_loaded_minutes: 0,
++                run_on: RunOn::Processor,
++                folder: Some("/voices".into()),
++            }
++        );
++    }
++
++    #[test]
++    fn a_patch_that_breaks_a_rule_is_refused() {
++        assert_eq!(
++            VoicePrefs::default().apply(patch(json!({"readSpeed": 2.0}))),
++            Err("Choose a speed from 0.75× to 1.5×.".into())
++        );
++    }
++
++    #[test]
++    fn the_folder_is_never_printed() {
++        let shown = format!("{:?}", with_folder(Path::new("/home/mira/my voices")));
++        assert!(!shown.contains("mira"), "{shown}");
++        assert!(shown.contains("<a folder>"), "{shown}");
++    }
++
++    #[test]
++    fn the_default_folder_is_voice_under_the_apps_folder_at_home() {
++        assert_eq!(
++            default_folder(Path::new("/home/mira"), "harnessUI"),
++            Path::new("/home/mira").join("harnessUI").join("voice")
++        );
++    }
++
++    #[tokio::test]
++    async fn saved_prefs_read_back() {
++        let store = store::Store::open_in_memory().unwrap();
++        assert_eq!(load(&store).await, VoicePrefs::default());
++        let p = VoicePrefs {
++            default_model_id: Some("catalog:kokoro-82m".into()),
++            default_voice: VoiceChoice::BuiltIn {
++                name: "af_heart".into(),
++            },
++            read_aloud: true,
++            read_speed: 1.5,
++            keep_loaded_minutes: 0,
++            run_on: RunOn::Processor,
++            ..VoicePrefs::default()
++        };
++        save(&store, &p).await.unwrap();
++        assert_eq!(load(&store).await, p);
++        let saved: Value = store.get_setting(PREFS_KEY).await.unwrap().unwrap();
++        assert_eq!(saved["prefsVersion"], json!(1));
++        assert_eq!(saved["keepLoadedMinutes"], json!(0));
++    }
++
++    #[tokio::test]
++    async fn prefs_saved_without_newer_fields_read_with_defaults() {
++        let store = store::Store::open_in_memory().unwrap();
++        store
++            .set_setting(PREFS_KEY, &json!({"readAloud": true}))
++            .await
++            .unwrap();
++        let p = load(&store).await;
++        assert!(p.read_aloud);
++        assert_eq!(
++            (p.read_speed, p.keep_loaded_minutes, p.run_on),
++            (1.0, 5, RunOn::Auto)
++        );
++    }
++
++    #[tokio::test]
++    async fn missing_unreadable_or_broken_prefs_read_as_the_defaults() {
++        let store = store::Store::open_in_memory().unwrap();
++        for saved in [
++            json!("not prefs"),
++            json!({"readAloud": true, "runOn": "card"}),
++            json!({"readAloud": true, "readSpeed": 3.0}),
++            json!({"readAloud": true, "keepLoadedMinutes": 600}),
++        ] {
++            store.set_setting(PREFS_KEY, &saved).await.unwrap();
++            assert_eq!(load(&store).await, VoicePrefs::default(), "{saved}");
++        }
++    }
++
++    #[tokio::test]
++    async fn save_refuses_prefs_that_break_a_rule() {
++        let store = store::Store::open_in_memory().unwrap();
++        let fast = VoicePrefs {
++            read_speed: 2.0,
++            ..VoicePrefs::default()
++        };
++        let err = save(&store, &fast).await.unwrap_err();
++        assert_eq!(
++            (err.code.as_str(), err.message.as_str()),
++            ("bad_request", "Choose a speed from 0.75× to 1.5×.")
++        );
++        assert_eq!(load(&store).await, VoicePrefs::default());
++    }
++
++    #[tokio::test]
++    async fn a_folder_must_be_a_full_path_that_exists_and_takes_files() {
++        let store = store::Store::open_in_memory().unwrap();
++        let scratch = Scratch::new();
++
++        let missing = scratch.path().join("missing");
++        let err = save(&store, &with_folder(&missing)).await.unwrap_err();
++        assert_eq!(err.message, "Pick an existing folder.");
++        // Nothing of the folder's path is in the error.
++        assert!(!err.details.contains("missing"), "{}", err.details);
++
++        let file = scratch.write("a file", b"not a folder");
++        let err = save(&store, &with_folder(&file)).await.unwrap_err();
++        assert_eq!(err.message, "Pick an existing folder.");
++
++        // "." exists and takes files, but it means wherever the app was started.
++        for relative in [".", "voices"] {
++            let err = save(&store, &with_folder(Path::new(relative)))
++                .await
++                .unwrap_err();
++            assert_eq!(
++                (
++                    err.code.as_str(),
++                    err.message.as_str(),
++                    err.next_step.as_str()
++                ),
++                (
++                    "bad_request",
++                    "Pick an existing folder.",
++                    "Choose the folder again."
++                ),
++                "{relative}"
++            );
++        }
++        assert_eq!(load(&store).await.folder, None);
++
++        let good = scratch.path().join("voices");
++        std::fs::create_dir(&good).unwrap();
++        save(&store, &with_folder(&good)).await.unwrap();
++        assert_eq!(load(&store).await, with_folder(&good));
++        assert!(!good.join(".write-test").exists());
++    }
++
++    #[tokio::test]
++    async fn a_saved_folder_is_checked_only_when_it_changes() {
++        let store = store::Store::open_in_memory().unwrap();
++        let scratch = Scratch::new();
++        let folder = scratch.path().join("voices");
++        std::fs::create_dir(&folder).unwrap();
++        save(&store, &with_folder(&folder)).await.unwrap();
++
++        // The folder goes away (a drive unplugged): other settings still save.
++        std::fs::remove_dir(&folder).unwrap();
++        let p = VoicePrefs {
++            read_aloud: true,
++            ..with_folder(&folder)
++        };
++        save(&store, &p).await.unwrap();
++        assert_eq!(load(&store).await, p);
++    }
++}

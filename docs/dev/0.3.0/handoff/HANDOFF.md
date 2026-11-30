@@ -1,9 +1,31 @@
 # Handoff: harnessUI 0.3.0, work in progress
 
-Written 2026-11-30 about 03:05 UTC by the agent that was running this work. The owner's usage was
+Written 2026-11-30 about 03:05 UTC by the agent that was running this work, updated 05:25 UTC. The owner's usage was
 about to run out, so this file is for whoever picks the work up next. **Delete this whole folder
 (`docs/dev/0.3.0/handoff/`) before the pull request is merged.** It is working material, not
 documentation.
+
+## Update, 05:25 UTC: where each builder stopped
+
+The owner's weekly usage ran out at about 03:15 UTC and every builder was cut off in the middle of
+its task. The limit reset at 05:00 UTC. Nothing was lost: the worktrees are intact and the patches
+in `lanes/` were saved again after the stop. No builder was resumed, because the owner had allowed
+"all of my usage" only up to the reset.
+
+| Lane | Task | Where it stopped |
+| --- | --- | --- |
+| w1 | F3 fix round 1 | Items 1 and 2 committed (the late-failure duplicate; Resume back to paused), tree clean. Left: item 3 (drop empty drafts), the full test run, the report's "Fix round 1" section, then the re-review |
+| r6 | F8 | Six commits, tree clean: summary in plain words, same-name files told apart, a preview page. Left: the two flaky tests (not started), the loops, the report, then the review |
+| w3 | W2 | Two commits (words; the first-run rule) and 16 uncommitted files: the pickers, model sheet and composer were being written. No report yet |
+| r1 | F7 | Nothing committed, 26 files changed. It was on item 5 of 8. No report yet |
+| r2 | V8a | `decode_file` committed (MP3, WAV, FLAC, Ogg Vorbis, M4A through Symphonia, to one channel at 24 kHz). `reference.rs` in progress, uncommitted. No report yet |
+| r5 | V5 | Early: failing tests and stubs only, uncommitted |
+| w2 | C4 | Early: "before" pictures taken, tests being written, uncommitted |
+| (none) | Cloning check | It had loaded a model and was testing; `notes/recon-clone.md` was never written. Run it again |
+
+Each builder's saved conversation can be continued by the same session that started it (the
+controller's `SendMessage` to the builder). From any other session, give a new builder the brief,
+the lane's worktree or patch, and the row above.
 
 ## What the owner asked for
 
