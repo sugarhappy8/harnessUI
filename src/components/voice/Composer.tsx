@@ -16,19 +16,21 @@ import { chosenModel, VoicePicker } from "./VoicePicker";
 // card, one quiet line says where the text goes.
 //
 // It is drawn only once a model is chosen (VoiceView.tsx): the first run has no text box.
-// Create is always there, and off with its reason said when it cannot work: nothing typed (in
-// the count's place beside it, so the card keeps its height as typing starts), no model, a
-// voice of the person's with a model that does not clone, or a model that clones and has no
-// voice of its own with none of the person's picked (the store's `voiceProblem`; while the
-// person has no voice either, a line says what such a model needs). A model that clones and
-// was never loaded may turn out to have no voice of its own: the view has its voices got as it
-// shows such a model (VoiceView.tsx), and Create is off meanwhile, saying it is getting them.
-// Should that have failed, Create is on and asks again itself (which starts the engine, as
-// Create would), and makes the clip only if the model can speak with the voice chosen.
-// Ctrl+Enter (Cmd+Enter) creates; Enter alone is a new line, as this
-// is a box for long text. The text stays after Create, as Studio's prompt does, so the same
-// words can be made again with another voice. The design sets no limit on the text, so the
-// count is a count only.
+// Create is always there, and off with its reason said when it cannot work:
+// - nothing typed (said in the count's place beside it, so the card keeps its height as typing
+//   starts);
+// - no model;
+// - a voice of the person's with a model that does not clone;
+// - a model that clones and has no voice of its own, with none of the person's picked (the
+//   store's `voiceProblem`; while the person has no voice either, a line says what such a
+//   model needs);
+// - a model that clones and was never loaded, while its voices are got: it may turn out to have
+//   none of its own. The view has them got as it shows such a model (VoiceView.tsx). Should
+//   that have failed, Create is on and asks again itself (which starts the engine, as Create
+//   would), and makes the clip only if the model can speak with the voice chosen.
+// Ctrl+Enter (Cmd+Enter) creates; Enter alone is a new line, as this is a box for long text.
+// The text stays after Create, as Studio's prompt does, so the same words can be made again
+// with another voice. The design sets no limit on the text, so the count is a count only.
 //
 // The hint (design 6.5, "Character lines"): with two or more voices of the person's and a model
 // that clones, it says how a line is given to a voice. With a model that does not clone, once
