@@ -9,6 +9,7 @@ import { toErrorInfo } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
 import { Badge } from "./Badge";
+import { tokenAction } from "./gated";
 
 /** Models → Downloads: progress, pause, resume and cancel; a picture or video model's
  *  download (0.1.0 Studio) says which it is. */
@@ -58,6 +59,7 @@ export function Downloads() {
       <ul className="space-y-2">
         {groups.map((g) => {
           const savedPath = g.savedFile?.path;
+          const toSettings = tokenAction(g.error);
           const pct = g.bytesTotal > 0 ? Math.min(100, (g.bytesDone / g.bytesTotal) * 100) : 0;
           return (
             <li key={g.id} className="rounded-md border border-border px-3 py-2 text-sm">
@@ -114,6 +116,15 @@ export function Downloads() {
               {g.error && (
                 <p className="mt-1 text-xs text-danger">
                   {g.error.message} {g.error.nextStep}
+                  {/* A gated model: the page the token goes on, one click away. */}
+                  {toSettings && (
+                    <>
+                      {" "}
+                      <button type="button" className="text-accent underline" onClick={toSettings.onClick}>
+                        {toSettings.label}
+                      </button>
+                    </>
+                  )}
                 </p>
               )}
             </li>

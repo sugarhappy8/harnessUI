@@ -13,6 +13,7 @@ import { SafeLink } from "../Markdown";
 import { Badge } from "./Badge";
 import { CantOpenBox } from "./CantOpen";
 import { AddToComparison, Outside, shown } from "./Compare";
+import { tokenAction } from "./gated";
 
 /** The most of a model card shown (the backend reads at most 256 KB of it). */
 const CARD_CHARS = 262_144;
@@ -49,6 +50,8 @@ function CompareVariant(props: { view: RepoView; variant: VariantView }) {
 export function RepoDetail(props: { repoId: string; onBack: () => void; onStarted: () => void }) {
   const [view, setView] = useState<RepoView | null>(null);
   const [error, setError] = useState<ErrorInfo | null>(null);
+  // Counts the reads asked for after the first (one that failed for want of a token).
+  const [again, setAgain] = useState(0);
   const [withProjector, setWithProjector] = useState(true);
   const [showCard, setShowCard] = useState(false);
   // [0.0.7 P6] While a download starts (the app asks Hugging Face first), Download is off: a
@@ -66,7 +69,22 @@ export function RepoDetail(props: { repoId: string; onBack: () => void; onStarte
     return () => {
       alive = false;
     };
-  }, [props.repoId]);
+  }, [props.repoId, again]);
+
+  // A token saved in Settings changes the answer. Once Settings closes, the page no longer
+  // says one is missing, and a page that could not be read without it is read again (as
+  // Studio's is).
+  const needsToken = error?.code === "hf_needs_token";
+  const unread = view === null;
+  useEffect(() => {
+    if (!needsToken) return;
+    const closed = () => {
+      setError(null);
+      if (unread) setAgain((n) => n + 1);
+    };
+    window.addEventListener("app:settings-closed", closed);
+    return () => window.removeEventListener("app:settings-closed", closed);
+  }, [needsToken, unread]);
 
   const cantOpen = view?.architectureSupported === false;
   // Picture, video, speech, an early layout: no update would change it, so the words say what
@@ -94,7 +112,7 @@ export function RepoDetail(props: { repoId: string; onBack: () => void; onStarte
       <button type="button" onClick={props.onBack} className="flex items-center gap-1 text-xs text-fg-muted hover:text-fg">
         <ArrowLeft size={12} aria-hidden /> Back to results
       </button>
-      {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
+      {error && <ErrorBanner error={error} action={tokenAction(error)} onDismiss={() => setError(null)} />}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="truncate text-base font-semibold" title={props.repoId}>

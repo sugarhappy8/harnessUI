@@ -107,6 +107,99 @@ describe("Download on a repository page", () => {
     expect(screen.getByText("One of this model's files is already being downloaded.")).toBeTruthy();
     expect(onStarted).not.toHaveBeenCalled();
     expect(q8!.disabled).toBe(false);
+    // Only a gated model's error sends the person to Settings.
+    expect(screen.queryByRole("button", { name: "Open Settings" })).toBeNull();
+  });
+});
+
+// ---- A gated repository (0.3.0 F4) ----------------------------------------------------
+//
+// "Add a Hugging Face token in Settings → Hugging Face." used to name a page Settings does
+// not have, with no way there. The error now has the button Studio's gate line has.
+
+describe("a gated repository's page", () => {
+  const NEEDS_TOKEN = {
+    code: "hf_needs_token",
+    message: "This model is gated.",
+    nextStep: "Add a Hugging Face token in Settings → Hugging Face.",
+    details: "",
+  };
+
+  /** What each `app:open-settings` asked for (its detail), while `during` runs. */
+  async function settingsOpened(during: () => Promise<void>): Promise<unknown[]> {
+    const opened: unknown[] = [];
+    const onOpen = (e: Event) => opened.push((e as CustomEvent<unknown>).detail);
+    window.addEventListener("app:open-settings", onOpen);
+    try {
+      await during();
+    } finally {
+      window.removeEventListener("app:open-settings", onOpen);
+    }
+    return opened;
+  }
+
+  async function showGated() {
+    ipcMock.hubRepo.mockRejectedValue(NEEDS_TOKEN);
+    render(<RepoDetail repoId="someone/alpha-GGUF" onBack={() => undefined} onStarted={() => undefined} />);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 5));
+    });
+  }
+
+  it("that could not be read without a token has Open Settings, which opens the Hugging Face page", async () => {
+    const opened = await settingsOpened(async () => {
+      await showGated();
+      const alert = screen.getByRole("alert");
+      within(alert).getByText("This model is gated.");
+      within(alert).getByText("Add a Hugging Face token in Settings → Hugging Face.");
+      fireEvent.click(within(alert).getByRole("button", { name: "Open Settings" }));
+    });
+    expect(opened).toEqual(["huggingface"]);
+  });
+
+  it("has it too when a download is refused for want of a token", async () => {
+    ipcMock.startDownload.mockRejectedValueOnce({
+      ...NEEDS_TOKEN,
+      nextStep: "Add a Hugging Face token in Settings → Hugging Face, then resume the download.",
+    });
+    const opened = await settingsOpened(async () => {
+      const [q4] = await show(() => undefined);
+      await act(async () => fireEvent.click(q4!));
+      fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Open Settings" }));
+    });
+    expect(opened).toEqual(["huggingface"]);
+  });
+
+  it("is read again once Settings closes, as Studio's is: a token saved there shows the files", async () => {
+    await showGated();
+    expect(ipcMock.hubRepo).toHaveBeenCalledTimes(1);
+    ipcMock.hubRepo.mockResolvedValue(VIEW);
+    await act(async () => {
+      window.dispatchEvent(new Event("app:settings-closed"));
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    expect(ipcMock.hubRepo).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Download" })).toHaveLength(2);
+  });
+
+  it("says the same again when Settings closes with no token saved", async () => {
+    await showGated();
+    await act(async () => {
+      window.dispatchEvent(new Event("app:settings-closed"));
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    expect(ipcMock.hubRepo).toHaveBeenCalledTimes(2);
+    within(screen.getByRole("alert")).getByRole("button", { name: "Open Settings" });
+  });
+
+  it("a page read for any other reason is left alone when Settings closes", async () => {
+    await show(() => undefined);
+    await act(async () => {
+      window.dispatchEvent(new Event("app:settings-closed"));
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    expect(ipcMock.hubRepo).toHaveBeenCalledTimes(1);
   });
 });
 

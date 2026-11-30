@@ -11,6 +11,7 @@ import { Badge } from "./Badge";
 import { CantOpenHint } from "./CantOpen";
 import { AddToComparison, Outside } from "./Compare";
 import { RepoDetail } from "./RepoDetail";
+import { tokenAction } from "./gated";
 
 /** One search result: opens the repository; Add to comparison puts it in without a file. */
 function ResultRow(props: { repo: RepoSummary; onOpen: () => void }) {
@@ -140,7 +141,7 @@ export function Browse(props: { onStarted: () => void }) {
         <input type="checkbox" checked={allGguf} onChange={(e) => setAllGguf(e.target.checked)} />
         Show all GGUF repositories (including speech, image and video models that cannot chat)
       </label>
-      {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
+      {error && <ErrorBanner error={error} action={tokenAction(error)} onDismiss={() => setError(null)} />}
       {compareFull && items.length > 0 && <p className="text-xs text-fg-muted">{COMPARE_FULL}</p>}
       <ul className="space-y-1">
         {items.map((r) => (

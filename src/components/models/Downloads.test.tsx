@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { DownloadGroup } from "../../lib/types";
 
 const ipcMock = vi.hoisted(() => ({
@@ -150,5 +150,50 @@ describe("Models → Downloads", () => {
     expect(name.textContent).toBe("chroma.gguf");
     expect(screen.queryByText(/^\s*·/)).toBeNull();
     within(name.closest("li") as HTMLElement).getByText("Picture model");
+  });
+
+  it("[0.3.0 F4] a gated model's failed download has Open Settings, on the Hugging Face page", async () => {
+    const failed = (id: string, code: string, message: string, nextStep: string): DownloadGroup => ({
+      id,
+      repo: "someone/sample-GGUF",
+      label: id,
+      fileCount: 1,
+      bytesDone: 0,
+      bytesTotal: 4_000_000_000,
+      status: "error",
+      error: { code, message, nextStep, details: "" },
+      bytesPerSecond: null,
+      unverified: false,
+    });
+    ipcMock.listDownloads.mockResolvedValue([
+      failed(
+        "gated",
+        "hf_needs_token",
+        "This model is gated.",
+        "Add a Hugging Face token in Settings → Hugging Face, then resume the download.",
+      ),
+      failed("full", "disk_full", "The disk is full.", "Free some space, then resume the download."),
+    ]);
+    const opened: unknown[] = [];
+    const onOpen = (e: Event) => opened.push((e as CustomEvent<unknown>).detail);
+    window.addEventListener("app:open-settings", onOpen);
+    try {
+      await act(async () => {
+        render(<Downloads />);
+      });
+      const rowOf = (id: string) => screen.getByText(`someone/sample-GGUF · ${id}`).closest("li") as HTMLElement;
+      const gated = rowOf("gated");
+      within(gated).getByText(
+        "This model is gated. Add a Hugging Face token in Settings → Hugging Face, then resume the download.",
+      );
+      fireEvent.click(within(gated).getByRole("button", { name: "Open Settings" }));
+      expect(opened).toEqual(["huggingface"]);
+      // Resume is still there for afterwards, and no other failure sends the person to Settings.
+      within(gated).getByRole("button", { name: "Resume" });
+      within(rowOf("full")).getByText("The disk is full. Free some space, then resume the download.");
+      expect(within(rowOf("full")).queryByRole("button", { name: "Open Settings" })).toBeNull();
+    } finally {
+      window.removeEventListener("app:open-settings", onOpen);
+    }
   });
 });
