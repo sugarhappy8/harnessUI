@@ -1594,6 +1594,250 @@ fn at_start(statuses: &[DownloadStatus], cancelling: bool) -> AtStart {
     }
 }
 
+// ---- 0.3.0 (F5): room on the disk before a download starts ----------------------------
+//
+// Every download is checked here, whatever it fetches, when it is recorded and when it is
+// resumed: before, a chat model's was never checked, and filled the disk near its end.
+// Studio still makes its own check first where it plans a download (`studio_disk_too_small`:
+// a model's parts, a LoRA, a weights file), without the margin or the other downloads.
+
+/// What a download leaves free on the volume it writes to, besides the bytes it still
+/// fetches: 1 GiB (1,073,741,824 bytes).
+const SPACE_MARGIN_BYTES: u64 = 1 << 30;
+
+/// The disk as the check before a download reads it ([`check_room`]); given, so a test can
+/// fill it. [`Disk::system`] is the computer's own.
+struct Disk<'a> {
+    /// The free bytes for this user on the volume that holds a path; `None` when the system
+    /// does not say.
+    free: &'a (dyn Fn(&Path) -> Option<u64> + Send + Sync),
+    /// The volume that holds a path, the same for two paths on one volume ([`volume_of`]);
+    /// `None` when it is not known.
+    volume: &'a (dyn Fn(&Path) -> Option<String> + Send + Sync),
+    /// The models folder, which names the place of a file inside it ([`place_name`]).
+    models_dir: &'a Path,
+}
+
+impl<'a> Disk<'a> {
+    /// The computer's own disks, with the models folder at `models_dir`.
+    fn system(models_dir: &'a Path) -> Self {
+        Self {
+            free: &reverse::diskspace::free_bytes,
+            volume: &volume_of,
+            models_dir,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Disk<'static> {
+    /// A disk the system says nothing about: nothing is refused for want of room.
+    fn unread() -> Self {
+        Self {
+            free: &|_| None,
+            volume: &|_| None,
+            models_dir: Path::new(""),
+        }
+    }
+}
+
+/// The volume that holds `path`: on Windows its drive ([`windows_drive`]), elsewhere the
+/// device number of the path, or of its nearest folder that exists.
+fn volume_of(path: &Path) -> Option<String> {
+    if cfg!(windows) {
+        return windows_drive(&path.to_string_lossy());
+    }
+    device_of(path)
+}
+
+#[cfg(unix)]
+fn device_of(path: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let existing = path.ancestors().find(|p| p.exists())?;
+    let meta = std::fs::metadata(existing).ok()?;
+    Some(meta.dev().to_string())
+}
+
+#[cfg(not(unix))]
+fn device_of(_path: &Path) -> Option<String> {
+    None
+}
+
+/// The drive a Windows path is on, as a person knows it: `C:` (for `\\?\C:\…` too), or a
+/// shared folder's `\\server\share` (for `\\?\UNC\server\share\…` too); `/` separates as `\`
+/// does. `None` for any other path.
+fn windows_drive(path: &str) -> Option<String> {
+    let path = path.replace('/', "\\");
+    let path = path.as_str();
+    let share = |rest: &str| {
+        let mut names = rest.split('\\').filter(|name| !name.is_empty());
+        let (server, share) = (names.next()?, names.next()?);
+        Some(format!(r"\\{server}\{share}"))
+    };
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        return share(rest);
+    }
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+    if let Some(rest) = path.strip_prefix(r"\\") {
+        return share(rest);
+    }
+    let mut chars = path.chars();
+    match (chars.next(), chars.next()) {
+        (Some(letter), Some(':')) if letter.is_ascii_alphabetic() => {
+            Some(format!("{}:", letter.to_ascii_uppercase()))
+        }
+        _ => None,
+    }
+}
+
+/// How [`no_room`] names the place a download writes to: on Windows its drive, which is its
+/// volume (`C:`); elsewhere the folder, as it is (the app shortens no path): the models
+/// folder for a file inside it, else the file's own folder (an image file next to a model
+/// added from elsewhere).
+fn place_name(volume: &str, dest: &Path, models_dir: &Path, windows: bool) -> String {
+    if windows {
+        return volume.to_string();
+    }
+    let in_models = inside_by(
+        &dest.to_string_lossy(),
+        &models_dir.to_string_lossy(),
+        false,
+    );
+    let folder = if in_models {
+        models_dir
+    } else {
+        dest.parent().unwrap_or(dest)
+    };
+    folder.display().to_string()
+}
+
+/// A download refused before anything is recorded because it will not fit. `needs`: the
+/// bytes it still fetches and [`SPACE_MARGIN_BYTES`]; `free`: what its volume has left for it;
+/// `place`: the volume as a person knows it ([`place_name`]). The sizes are shown as download
+/// sizes are (`models::fit::gb`), what it needs rounded up and what is free rounded down to
+/// the tenth of a gigabyte shown, so the sentence never reads as if it fitted.
+fn no_room(needs: u64, free: u64, place: &str, details: String) -> AppError {
+    const TENTH_GB: u64 = 100_000_000;
+    let needs = models::fit::gb(needs.div_ceil(TENTH_GB).saturating_mul(TENTH_GB));
+    let free = models::fit::gb(free / TENTH_GB * TENTH_GB);
+    AppError::new(
+        "disk_full",
+        format!("Not enough disk space: this needs {needs} and {free} is free on {place}."),
+        "Free some space, then try again.",
+        details,
+    )
+}
+
+/// A file of a download, and the bytes of it still to fetch.
+type ToFetch = (PathBuf, u64);
+
+/// The bytes of `spec` still to fetch to `dest`, as its task fetches it
+/// (`download_file_checked`): none of a file already there whole that can be checked (it is
+/// checked, not fetched), else its size less the partial file the fetch goes on from. A size
+/// Hugging Face did not give is 0 and adds nothing: the check is made with the sizes known.
+fn bytes_to_fetch(spec: &FileSpec, dest: &Path) -> u64 {
+    if spec.sha256.is_some() && file_whole(dest, spec.size) {
+        return 0;
+    }
+    spec.size.saturating_sub(resumable_bytes(dest, spec))
+}
+
+/// What a new download of `files` still fetches ([`bytes_to_fetch`]).
+fn files_to_fetch(files: &[(FileSpec, PathBuf)]) -> Vec<ToFetch> {
+    files
+        .iter()
+        .map(|(spec, dest)| (dest.clone(), bytes_to_fetch(spec, dest)))
+        .collect()
+}
+
+/// The file a group's row downloads, as its task asks for it.
+fn row_spec(meta: &GroupMeta, row: &store::Download) -> FileSpec {
+    FileSpec {
+        repo: row.repo.clone(),
+        commit: row_commit(meta, &row.repo, &row.file),
+        path: row.file.clone(),
+        size: row.size_bytes,
+        sha256: (!row.sha256.is_empty()).then(|| row.sha256.clone()),
+    }
+}
+
+/// What the recorded group `group` still fetches, from its rows among `rows`: nothing of a
+/// file the group is done with ([`file_done`]), else [`bytes_to_fetch`]. Nothing at all when
+/// its metadata does not read (its files' revisions are in it).
+async fn group_to_fetch(
+    store: &store::Store,
+    rows: &[store::Download],
+    group: &str,
+) -> Vec<ToFetch> {
+    let meta: Option<GroupMeta> = store.get_setting(&meta_key(group)).await.ok().flatten();
+    let Some(meta) = meta else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter(|r| r.group_id == group)
+        .map(|row| {
+            let dest = PathBuf::from(&row.dest_path);
+            let bytes = if file_done(row, file_whole(&dest, row.size_bytes)) {
+                0
+            } else {
+                bytes_to_fetch(&row_spec(&meta, row), &dest)
+            };
+            (dest, bytes)
+        })
+        .collect()
+}
+
+/// Refuses a download that will not fit ([`no_room`]). For each volume its files go to: the
+/// bytes it still fetches there (`mine`) and [`SPACE_MARGIN_BYTES`], against the volume's free
+/// space less what the downloads that are going still fetch there (`going`), so two downloads
+/// started one after the other cannot both take the room only one has. Nothing is refused on
+/// a guess: a volume that is not known, or whose free space the system does not say, is not
+/// checked, nor is one this download fetches nothing to.
+fn check_room(disk: &Disk<'_>, mine: &[ToFetch], going: &[ToFetch]) -> AppResult<()> {
+    let volumes = |files: &[ToFetch]| -> Vec<(Option<String>, u64)> {
+        files
+            .iter()
+            .map(|(dest, bytes)| ((disk.volume)(dest), *bytes))
+            .collect()
+    };
+    let on = |files: &[(Option<String>, u64)], volume: &str| -> u64 {
+        files
+            .iter()
+            .filter(|(v, _)| v.as_deref() == Some(volume))
+            .fold(0, |sum, (_, bytes)| sum.saturating_add(*bytes))
+    };
+    let (mine_on, going_on) = (volumes(mine), volumes(going));
+    let mut checked: Vec<&str> = Vec::new();
+    for ((dest, _), (volume, _)) in mine.iter().zip(&mine_on) {
+        let Some(volume) = volume.as_deref() else {
+            continue;
+        };
+        if checked.contains(&volume) {
+            continue;
+        }
+        checked.push(volume);
+        let to_fetch = on(&mine_on, volume);
+        if to_fetch == 0 {
+            continue;
+        }
+        let Some(free) = (disk.free)(dest) else {
+            continue;
+        };
+        let needs = to_fetch.saturating_add(SPACE_MARGIN_BYTES);
+        let others = on(&going_on, volume);
+        let left = free.saturating_sub(others);
+        if needs > left {
+            let place = place_name(volume, dest, disk.models_dir, cfg!(windows));
+            let details = format!(
+                "to fetch: {to_fetch} bytes; kept free: {SPACE_MARGIN_BYTES} bytes; free: {free} \
+                 bytes; downloads that are going still fetch: {others} bytes"
+            );
+            return Err(no_room(needs, left, &place, details));
+        }
+    }
+    Ok(())
+}
+
 impl DownloadManager {
     fn emit(&self, app: &AppHandle, dto: DownloadGroupDto) {
         let _ = app.emit_to(crate::MAIN_WINDOW, "download-progress", dto);
@@ -1708,8 +1952,13 @@ impl DownloadManager {
         files: Vec<(FileSpec, PathBuf)>,
     ) -> AppResult<String> {
         let state = app.state::<AppState>();
+        let models_dir = crate::hub::models_dir(app).await;
+        let disk = Disk::system(&models_dir);
         let _starting = self.starting.lock().await;
-        let group = match self.record_locked(&state.store, &meta, &files).await? {
+        let recorded = self
+            .record_locked(&state.store, &disk, &meta, &files)
+            .await?;
+        let group = match recorded {
             Recorded::Join(group) => return Ok(group),
             Recorded::New(group) | Recorded::Resume(group) => group,
             Recorded::Replaced { new, old } => {
@@ -1723,7 +1972,8 @@ impl DownloadManager {
         Ok(group)
     }
 
-    /// [`Self::record_locked`] holding `starting`, as [`Self::start`] does.
+    /// [`Self::record_on`] a disk the system says nothing about ([`Disk::unread`]), so no
+    /// test depends on the room its computer has.
     #[cfg(test)]
     async fn record(
         &self,
@@ -1731,8 +1981,20 @@ impl DownloadManager {
         meta: &GroupMeta,
         files: &[(FileSpec, PathBuf)],
     ) -> AppResult<Recorded> {
+        self.record_on(store, &Disk::unread(), meta, files).await
+    }
+
+    /// [`Self::record_locked`] holding `starting`, as [`Self::start`] does.
+    #[cfg(test)]
+    async fn record_on(
+        &self,
+        store: &store::Store,
+        disk: &Disk<'_>,
+        meta: &GroupMeta,
+        files: &[(FileSpec, PathBuf)],
+    ) -> AppResult<Recorded> {
         let _starting = self.starting.lock().await;
-        self.record_locked(store, meta, files).await
+        self.record_locked(store, disk, meta, files).await
     }
 
     /// The group [`Self::record`] gives: a new one, or the one it joins, resumes or replaces.
@@ -1753,9 +2015,13 @@ impl DownloadManager {
     /// ([`plan_start`]) and records what it decided. The caller holds `starting`, so two
     /// starts at once (a double click, the image file asked for twice) cannot both find
     /// nothing and then write one file, and a resume or cancel cannot come in between.
+    /// 0.3.0 (F5): a download that would start, go on or start afresh is first checked for
+    /// room on `disk` ([`Self::check_room_for`]), whatever it downloads; refused, nothing is
+    /// recorded or changed.
     async fn record_locked(
         &self,
         store: &store::Store,
+        disk: &Disk<'_>,
         meta: &GroupMeta,
         files: &[(FileSpec, PathBuf)],
     ) -> AppResult<Recorded> {
@@ -1788,13 +2054,21 @@ impl DownloadManager {
             |g| cancelling.iter().any(|c| c == g),
         );
         match plan {
-            Start::New => Ok(Recorded::New(insert_group(store, meta, files).await?)),
+            Start::New => {
+                self.check_room_for(store, disk, &rows, files_to_fetch(files))
+                    .await?;
+                Ok(Recorded::New(insert_group(store, meta, files).await?))
+            }
             Start::Join(group) => Ok(Recorded::Join(group)),
             Start::Resume(group) => {
+                let left = group_to_fetch(store, &rows, &group).await;
+                self.check_room_for(store, disk, &rows, left).await?;
                 requeue(store, &group).await?;
                 Ok(Recorded::Resume(group))
             }
             Start::Replace(group) => {
+                self.check_room_for(store, disk, &rows, files_to_fetch(files))
+                    .await?;
                 let old = self.group_dto(store, &group).await?.map(|mut d| {
                     d.status = status_name(DownloadStatus::Cancelled).into();
                     Box::new(d)
@@ -1809,6 +2083,31 @@ impl DownloadManager {
             Start::Busy { running } => Err(busy_error(Fetching::of(meta), running)),
             Start::Cancelling => Err(cancelling_error(Fetching::of(meta))),
         }
+    }
+
+    /// 0.3.0 (F5): refuses a download that still fetches `mine` when it will not fit on
+    /// `disk` ([`check_room`]) beside the downloads that are going: those whose task runs,
+    /// from every download row `rows`. A paused or failed download counts for nothing until it
+    /// is resumed (it may never be), and is checked itself then. The download asked about is
+    /// never among them: it is new, or it has stopped. The caller holds `starting`.
+    async fn check_room_for(
+        &self,
+        store: &store::Store,
+        disk: &Disk<'_>,
+        rows: &[store::Download],
+        mine: Vec<ToFetch>,
+    ) -> AppResult<()> {
+        let mut groups: Vec<&str> = Vec::new();
+        for r in rows {
+            if !groups.contains(&r.group_id.as_str()) && self.is_running(&r.group_id) {
+                groups.push(&r.group_id);
+            }
+        }
+        let mut going = Vec::new();
+        for group in groups {
+            going.extend(group_to_fetch(store, rows, group).await);
+        }
+        check_room(disk, &mine, &going)
     }
 
     /// Resumes every group that was running or queued when the app last stopped. 0.0.7
@@ -1905,13 +2204,7 @@ impl DownloadManager {
             if file_done(&row, file_whole(Path::new(&row.dest_path), row.size_bytes)) {
                 continue;
             }
-            let spec = FileSpec {
-                repo: row.repo.clone(),
-                commit: row_commit(&meta, &row.repo, &row.file),
-                path: row.file.clone(),
-                size: row.size_bytes,
-                sha256: (!row.sha256.is_empty()).then(|| row.sha256.clone()),
-            };
+            let spec = row_spec(&meta, &row);
             let dest = PathBuf::from(&row.dest_path);
             state
                 .store
@@ -2211,24 +2504,44 @@ impl DownloadManager {
     /// that comes next sees it running.
     pub async fn resume(self: &Arc<Self>, app: &AppHandle, group: &str) -> AppResult<()> {
         let state = app.state::<AppState>();
+        let models_dir = crate::hub::models_dir(app).await;
+        let disk = Disk::system(&models_dir);
         let _starting = self.starting.lock().await;
-        self.ready_to_resume_locked(&state.store, group).await?;
+        self.ready_to_resume_locked(&state.store, &disk, group)
+            .await?;
         self.spawn_group(app.clone(), group.to_string());
         Ok(())
     }
 
-    /// [`Self::ready_to_resume_locked`] holding `starting`.
+    /// [`Self::ready_to_resume_on`] a disk the system says nothing about ([`Disk::unread`]).
     #[cfg(test)]
     async fn ready_to_resume(&self, store: &store::Store, group: &str) -> AppResult<()> {
+        self.ready_to_resume_on(store, &Disk::unread(), group).await
+    }
+
+    /// [`Self::ready_to_resume_locked`] holding `starting`.
+    #[cfg(test)]
+    async fn ready_to_resume_on(
+        &self,
+        store: &store::Store,
+        disk: &Disk<'_>,
+        group: &str,
+    ) -> AppResult<()> {
         let _starting = self.starting.lock().await;
-        self.ready_to_resume_locked(store, group).await
+        self.ready_to_resume_locked(store, disk, group).await
     }
 
     /// Readies a stopped group to go on ([`requeue`]); the caller holds `starting`. P6b round
     /// 2: refused while the group is being cancelled, and while another download not finished
     /// yet writes one of its files (both would write one partial file). A group that runs is
-    /// left as it is.
-    async fn ready_to_resume_locked(&self, store: &store::Store, group: &str) -> AppResult<()> {
+    /// left as it is. 0.3.0 (F5): refused too when the bytes it still fetches will not fit on
+    /// `disk` ([`Self::check_room_for`]); nothing is changed then.
+    async fn ready_to_resume_locked(
+        &self,
+        store: &store::Store,
+        disk: &Disk<'_>,
+        group: &str,
+    ) -> AppResult<()> {
         if self.is_running(group) {
             return Ok(());
         }
@@ -2261,6 +2574,8 @@ impl DownloadManager {
             let running = others.iter().any(|r| self.is_running(&r.group_id));
             return Err(busy_error(what, running));
         }
+        let left = group_to_fetch(store, &rows, group).await;
+        self.check_room_for(store, disk, &rows, left).await?;
         requeue(store, group).await
     }
 
@@ -5354,5 +5669,483 @@ mod tests {
         assert_eq!(added[0].id, group.gen_model_id);
         assert_eq!(added[0].parts.as_array().unwrap().len(), 3);
         assert!(dests.iter().all(|d| d.exists()));
+    }
+
+    // ---- 0.3.0 (F5): room on the disk before a download starts ---------------------------
+
+    const GB: u64 = 1_000_000_000;
+
+    /// A disk's free space for a test: `bytes` on every volume (`None`: the system does not
+    /// say).
+    fn free_is(bytes: Option<u64>) -> impl Fn(&Path) -> Option<u64> + Send + Sync {
+        move |_| bytes
+    }
+
+    /// A disk of one volume, `D:`, with `free` free and the models folder at `models_dir`.
+    fn on_d<'a>(
+        free: &'a (dyn Fn(&Path) -> Option<u64> + Send + Sync),
+        models_dir: &'a Path,
+    ) -> Disk<'a> {
+        Disk {
+            free,
+            volume: &|_| Some("D:".into()),
+            models_dir,
+        }
+    }
+
+    /// How a refusal names the volume of [`on_d`] whose models folder is `models_dir`.
+    fn place_on_d(models_dir: &Path) -> String {
+        if cfg!(windows) {
+            "D:".into()
+        } else {
+            models_dir.display().to_string()
+        }
+    }
+
+    /// The new group a download was recorded as.
+    fn new_group(recorded: Recorded) -> String {
+        match recorded {
+            Recorded::New(group) => group,
+            other => panic!("a new download, not {other:?}"),
+        }
+    }
+
+    /// Leaves the partial file of a download of `spec` to `dest` that stopped after `bytes`
+    /// bytes, as `models::download` keeps it (the file, and beside it what it belongs to).
+    fn partial(dest: &Path, spec: &FileSpec, bytes: usize) {
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        let part = format!("{}.part", dest.display());
+        std::fs::write(&part, vec![0u8; bytes]).unwrap();
+        let belongs_to = serde_json::json!({
+            "repo": spec.repo,
+            "path": spec.path,
+            "commit": spec.commit,
+            "size": spec.size,
+            "sha256": spec.sha256,
+        });
+        std::fs::write(format!("{part}.json"), belongs_to.to_string()).unwrap();
+    }
+
+    /// The bug (0.3.0 bug hunt M4): a chat model's download was never checked against the
+    /// room on the disk, so a 40 GB model started on a disk with less free and failed near
+    /// its end. Now it is refused before anything is recorded, in words that say what it
+    /// needs and what is free where; it starts once it fits with 1 GiB to spare.
+    #[tokio::test]
+    async fn a_download_that_will_not_fit_is_refused_before_it_is_recorded() {
+        assert_eq!(SPACE_MARGIN_BYTES, 1_073_741_824);
+        let dir = Scratch::new();
+        let folder = dir.path().join("example-quants/Sample-7B-GGUF");
+        let files = vec![
+            file(&folder.join("Sample-7B-Q8_0.gguf"), 40 * GB),
+            file(&folder.join("mmproj-Sample-F16.gguf"), GB),
+        ];
+        let store = store::Store::open_in_memory().unwrap();
+        let manager = DownloadManager::default();
+        let meta = group_meta(None);
+        let fits = 41 * GB + SPACE_MARGIN_BYTES;
+
+        let free = free_is(Some(fits - 1));
+        let err = manager
+            .record_on(&store, &on_d(&free, dir.path()), &meta, &files)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (err.code.as_str(), err.message, err.next_step.as_str()),
+            (
+                "disk_full",
+                format!(
+                    "Not enough disk space: this needs 42.1 GB and 42.0 GB is free on {}.",
+                    place_on_d(dir.path())
+                ),
+                "Free some space, then try again."
+            )
+        );
+        assert!(
+            store.list_downloads(None).await.unwrap().is_empty(),
+            "nothing is recorded"
+        );
+
+        let free = free_is(Some(fits));
+        let recorded = manager
+            .record_on(&store, &on_d(&free, dir.path()), &meta, &files)
+            .await
+            .unwrap();
+        assert!(matches!(recorded, Recorded::New(_)), "{recorded:?}");
+    }
+
+    /// Only the bytes still to fetch must fit: a file already there whole is checked, not
+    /// fetched, and a partial file is gone on from. A partial file of another revision is
+    /// not (that fetch starts again), and a whole file with no published checksum cannot be
+    /// checked, so it is fetched again. A download with nothing left to fetch is never
+    /// refused, however full the disk.
+    #[tokio::test]
+    async fn only_the_bytes_still_to_fetch_must_fit() {
+        let dir = Scratch::new();
+        let (spec, dest) = file(&dir.path().join("Sample-7B-Q4_K_M.gguf"), 3000);
+        assert_eq!(bytes_to_fetch(&spec, &dest), 3000, "nothing there yet");
+        partial(&dest, &spec, 1000);
+        assert_eq!(bytes_to_fetch(&spec, &dest), 2000, "a partial file");
+        let newer = FileSpec {
+            commit: "5".repeat(40),
+            ..spec.clone()
+        };
+        assert_eq!(
+            bytes_to_fetch(&newer, &dest),
+            3000,
+            "a partial file of another revision"
+        );
+        let no_size = FileSpec {
+            size: 0,
+            ..spec.clone()
+        };
+        assert_eq!(
+            bytes_to_fetch(&no_size, &dir.path().join("Sample-7B-Q2_K.gguf")),
+            0,
+            "a size Hugging Face did not give adds nothing"
+        );
+        let (whole_spec, whole) = file(&dir.path().join("Sample-7B-Q8_0.gguf"), 100);
+        std::fs::write(&whole, vec![0u8; 100]).unwrap();
+        assert_eq!(
+            bytes_to_fetch(&whole_spec, &whole),
+            0,
+            "whole: only checked"
+        );
+        let unchecked = FileSpec {
+            sha256: None,
+            ..whole_spec.clone()
+        };
+        assert_eq!(
+            bytes_to_fetch(&unchecked, &whole),
+            100,
+            "no checksum to check it by: fetched again"
+        );
+
+        // A download of the three: 0 + 2000 + 500 bytes to fetch.
+        let files = vec![
+            (whole_spec.clone(), whole.clone()),
+            (spec, dest),
+            file(&dir.path().join("mmproj-Sample-F16.gguf"), 500),
+        ];
+        let store = store::Store::open_in_memory().unwrap();
+        let manager = DownloadManager::default();
+        let meta = group_meta(None);
+        let free = free_is(Some(2500 + SPACE_MARGIN_BYTES - 1));
+        let err = manager
+            .record_on(&store, &on_d(&free, dir.path()), &meta, &files)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "disk_full");
+        let free = free_is(Some(2500 + SPACE_MARGIN_BYTES));
+        manager
+            .record_on(&store, &on_d(&free, dir.path()), &meta, &files)
+            .await
+            .unwrap();
+
+        // On its own, the file that is already there.
+        let store = store::Store::open_in_memory().unwrap();
+        let full = free_is(Some(0));
+        let here = vec![(whole_spec, whole)];
+        manager
+            .record_on(&store, &on_d(&full, dir.path()), &meta, &here)
+            .await
+            .expect("nothing to fetch: never refused");
+    }
+
+    /// Resuming a paused download checks the bytes it has left in the same way, and so does
+    /// asking for its files again (which goes on with it, or starts afresh in place of a
+    /// failed one). Refused, the download is left exactly as it was.
+    #[tokio::test]
+    async fn resuming_a_download_checks_the_bytes_it_has_left() {
+        let dir = Scratch::new();
+        let (spec, dest) = file(&dir.path().join("Sample-7B-Q8_0.gguf"), 3000);
+        let files = vec![(spec.clone(), dest.clone())];
+        let store = store::Store::open_in_memory().unwrap();
+        let manager = DownloadManager::default();
+        let meta = group_meta(None);
+        let group = new_group(manager.record(&store, &meta, &files).await.unwrap());
+        set_all(&store, &group, S::Paused).await;
+        partial(&dest, &spec, 1000);
+
+        let free = free_is(Some(2000 + SPACE_MARGIN_BYTES - 1));
+        let tight = on_d(&free, dir.path());
+        let err = manager
+            .ready_to_resume_on(&store, &tight, &group)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (err.code.as_str(), err.next_step.as_str()),
+            ("disk_full", "Free some space, then try again.")
+        );
+        assert_eq!(statuses(&store, &group).await, vec![S::Paused]);
+        let err = manager
+            .record_on(&store, &tight, &meta, &files)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "disk_full", "Download again goes on with it");
+        assert_eq!(statuses(&store, &group).await, vec![S::Paused]);
+
+        set_all(&store, &group, S::Failed).await;
+        let err = manager
+            .record_on(&store, &tight, &meta, &files)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "disk_full", "Download again starts afresh");
+        assert_eq!(
+            statuses(&store, &group).await,
+            vec![S::Failed],
+            "the failed download is not forgotten"
+        );
+
+        let free = free_is(Some(2000 + SPACE_MARGIN_BYTES));
+        manager
+            .ready_to_resume_on(&store, &on_d(&free, dir.path()), &group)
+            .await
+            .unwrap();
+        assert_eq!(statuses(&store, &group).await, vec![S::Queued]);
+    }
+
+    /// When the system does not say how much is free, or which volume a file goes to, the
+    /// download starts and goes on as before.
+    #[tokio::test]
+    async fn a_disk_that_cannot_be_read_refuses_nothing() {
+        let dir = Scratch::new();
+        let store = store::Store::open_in_memory().unwrap();
+        let manager = DownloadManager::default();
+        let meta = group_meta(None);
+
+        let unread = free_is(None);
+        let files = vec![file(&dir.path().join("Sample-7B-Q8_0.gguf"), 500 * GB)];
+        let group = new_group(
+            manager
+                .record_on(&store, &on_d(&unread, dir.path()), &meta, &files)
+                .await
+                .unwrap(),
+        );
+        set_all(&store, &group, S::Paused).await;
+        manager
+            .ready_to_resume_on(&store, &on_d(&unread, dir.path()), &group)
+            .await
+            .unwrap();
+        assert_eq!(statuses(&store, &group).await, vec![S::Queued]);
+
+        let full = free_is(Some(0));
+        let nowhere = Disk {
+            free: &full,
+            volume: &|_| None,
+            models_dir: dir.path(),
+        };
+        let files = vec![file(&dir.path().join("Other-7B-Q8_0.gguf"), 500 * GB)];
+        manager
+            .record_on(&store, &nowhere, &meta, &files)
+            .await
+            .expect("a volume that is not known is not checked");
+    }
+
+    /// Two downloads started one after the other cannot both take the room only one has: what
+    /// a download that is going still fetches counts against the volume it writes to, and the
+    /// refusal says what that leaves. A download to another volume is not held up by it. A
+    /// paused download counts for nothing until it is resumed, and is refused then.
+    #[tokio::test]
+    async fn a_download_that_is_going_counts_against_its_volume() {
+        let dir = Scratch::new();
+        let big = vec![file(&dir.path().join("Big-70B-Q8_0.gguf"), 30 * GB)];
+        let small = vec![file(&dir.path().join("Small-7B-Q8_0.gguf"), 8 * GB)];
+        let other = vec![file(
+            &dir.path().join("elsewhere/Other-7B-Q8_0.gguf"),
+            8 * GB,
+        )];
+        let store = store::Store::open_in_memory().unwrap();
+        let manager = DownloadManager::default();
+        let meta = group_meta(None);
+        // Room for either of the two, with the margin, and not for both.
+        let free = free_is(Some(38 * GB + SPACE_MARGIN_BYTES - 1));
+        let volume = |p: &Path| {
+            let drive = if p.to_string_lossy().contains("elsewhere") {
+                "E:"
+            } else {
+                "D:"
+            };
+            Some(drive.to_string())
+        };
+        let disk = Disk {
+            free: &free,
+            volume: &volume,
+            models_dir: dir.path(),
+        };
+
+        let first = new_group(manager.record_on(&store, &disk, &meta, &big).await.unwrap());
+        let _task = fake_task(&manager, &first);
+        let err = manager
+            .record_on(&store, &disk, &meta, &small)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (err.code.as_str(), err.message),
+            (
+                "disk_full",
+                format!(
+                    "Not enough disk space: this needs 9.1 GB and 9.0 GB is free on {}.",
+                    place_on_d(dir.path())
+                )
+            )
+        );
+        manager
+            .record_on(&store, &disk, &meta, &other)
+            .await
+            .expect("another volume's room is its own");
+
+        // Paused, the first holds no room: the second starts, and the first cannot go on
+        // beside it.
+        manager.running.lock().unwrap().remove(&first);
+        set_all(&store, &first, S::Paused).await;
+        let second = new_group(
+            manager
+                .record_on(&store, &disk, &meta, &small)
+                .await
+                .unwrap(),
+        );
+        let _task = fake_task(&manager, &second);
+        let err = manager
+            .ready_to_resume_on(&store, &disk, &first)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "disk_full");
+        assert_eq!(statuses(&store, &first).await, vec![S::Paused]);
+
+        // Once the second has stopped, the first goes on.
+        manager.running.lock().unwrap().remove(&second);
+        manager
+            .ready_to_resume_on(&store, &disk, &first)
+            .await
+            .unwrap();
+        assert_eq!(statuses(&store, &first).await, vec![S::Queued]);
+    }
+
+    /// A download whose files go to two volumes (a model, and an image file next to a model
+    /// added from another disk) is checked on each, with the bytes that go there.
+    #[test]
+    fn each_volume_a_download_writes_to_is_checked_on_its_own() {
+        let elsewhere = |p: &Path| p.starts_with("/other");
+        let volume = |p: &Path| Some(if elsewhere(p) { "E:" } else { "D:" }.to_string());
+        let mine = vec![
+            (PathBuf::from("/models/a/b/c-00001-of-00002.gguf"), 5 * GB),
+            (PathBuf::from("/other/mmproj-c.gguf"), GB),
+            (PathBuf::from("/models/a/b/c-00002-of-00002.gguf"), 5 * GB),
+        ];
+        let roomy = 10 * GB + SPACE_MARGIN_BYTES;
+        let tight = |p: &Path| {
+            Some(if elsewhere(p) {
+                roomy - 9 * GB - 1
+            } else {
+                roomy
+            })
+        };
+        let disk = Disk {
+            free: &tight,
+            volume: &volume,
+            models_dir: Path::new("/models"),
+        };
+        let err = check_room(&disk, &mine, &[]).unwrap_err();
+        let place = if cfg!(windows) { "E:" } else { "/other" };
+        assert_eq!(
+            err.message,
+            format!("Not enough disk space: this needs 2.1 GB and 2.0 GB is free on {place}.")
+        );
+
+        let free = free_is(Some(roomy));
+        let disk = Disk {
+            free: &free,
+            volume: &volume,
+            models_dir: Path::new("/models"),
+        };
+        check_room(&disk, &mine, &[]).unwrap();
+        let going = vec![(PathBuf::from("/models/x/y/z.gguf"), 1)];
+        assert_eq!(
+            check_room(&disk, &mine, &going).unwrap_err().code,
+            "disk_full"
+        );
+    }
+
+    /// The place a download writes to is named as a person knows it: on Windows the drive,
+    /// elsewhere the models folder (for a file outside it, the file's own folder), as it is.
+    #[test]
+    fn the_place_is_named_as_a_person_knows_it() {
+        for (path, drive) in [
+            (r"C:\Users\me\models\a\b.gguf", Some("C:")),
+            (r"c:\models", Some("C:")),
+            (r"\\?\D:\models\b.gguf", Some("D:")),
+            (r"\\nas\models\a\b.gguf", Some(r"\\nas\models")),
+            (r"\\?\UNC\nas\models\a\b.gguf", Some(r"\\nas\models")),
+            ("d:/models/a/b.gguf", Some("D:")),
+            ("//nas/models/a/b.gguf", Some(r"\\nas\models")),
+            (r"\\nas", None),
+            (r"models\b.gguf", None),
+            ("/home/me/models/b.gguf", None),
+            ("", None),
+        ] {
+            assert_eq!(windows_drive(path).as_deref(), drive, "{path}");
+        }
+        let models = Path::new("/home/me/harnessUI/models");
+        assert_eq!(
+            place_name(
+                "D:",
+                Path::new(r"D:\models\a\b.gguf"),
+                Path::new(r"D:\models"),
+                true
+            ),
+            "D:"
+        );
+        assert_eq!(
+            place_name(
+                "2049",
+                Path::new("/home/me/harnessUI/models/a/b/c.gguf"),
+                models,
+                false
+            ),
+            "/home/me/harnessUI/models"
+        );
+        assert_eq!(
+            place_name(
+                "2049",
+                Path::new("/mnt/big/gguf/mmproj-c.gguf"),
+                models,
+                false
+            ),
+            "/mnt/big/gguf"
+        );
+    }
+
+    /// What a download needs is rounded up and what is free rounded down to the tenth of a
+    /// gigabyte shown, so the two numbers never read as if it fitted.
+    #[test]
+    fn the_refusal_never_reads_as_if_it_fitted() {
+        let err = no_room(5_949_000_000, 5_948_000_000, "C:", String::new());
+        assert_eq!(
+            err.message,
+            "Not enough disk space: this needs 6.0 GB and 5.9 GB is free on C:."
+        );
+        let err = no_room(
+            SPACE_MARGIN_BYTES + 1,
+            99_999_999,
+            r"\\nas\models",
+            String::new(),
+        );
+        assert_eq!(
+            err.message,
+            r"Not enough disk space: this needs 1.1 GB and 0.0 GB is free on \\nas\models."
+        );
+    }
+
+    /// The computer's own disk: a folder and a file not yet in it are on one volume, whose
+    /// free space reads.
+    #[test]
+    fn the_computers_own_disk_is_read() {
+        let dir = Scratch::new();
+        let disk = Disk::system(dir.path());
+        let not_yet = dir.path().join("not/yet/there.gguf");
+        let here = (disk.volume)(dir.path());
+        assert!(here.is_some());
+        assert_eq!((disk.volume)(&not_yet), here);
+        assert!((disk.free)(&not_yet).is_some());
     }
 }
