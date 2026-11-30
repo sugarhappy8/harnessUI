@@ -44,13 +44,14 @@ data) and `emit(event, payload)` to send a backend event such as `studio-progres
 
 Each chat in the sidebar holds one state of the chat screen (`mock/chats.ts`): *Refactor the
 download queue* a short exchange · *Lisbon in March* several turns, a long reply with headings,
-lists, a table, a quote, a link, inline code and code blocks with and without a language, a reply
-by a model the list no longer holds and one stored without its model · *Vulkan or ROCm on a
-7600?* tool calls (done and failed), a reply's thinking and a reply that failed · *Regex for
-nginx access logs* what must not break the column (a 128-character word, a wide table, a long
-line of code, right-to-left and mixed text) · *Summarise the release notes* messages with a
-picture, a document and a mention, and one with two versions · *Sourdough schedule* no message
-yet. With no chat opened the page shows the welcome screen.
+lists, a wide table and a small one with a column set to the right, a quote, a link, inline code
+and code blocks with and without a language, a reply by a model the list no longer holds and one
+stored without its model · *Vulkan or ROCm on a 7600?* tool calls (done and failed), a reply's
+thinking and a reply that failed · *Regex for nginx access logs* what must not break the column
+(a 128-character word, a wide table, a long line of code, right-to-left and mixed text) ·
+*Summarise the release notes* messages with a picture, a document and a mention, and one with two
+versions · *Sourdough schedule* no message yet. With no chat opened the page shows the welcome
+screen.
 
 Sending a message (or *Regenerate*) stores it and writes a reply back in small pieces, about 40
 a second, as a local model does; *Stop* ends it. With `?hold=1` the reply stops part of the way
