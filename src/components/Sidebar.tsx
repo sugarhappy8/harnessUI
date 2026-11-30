@@ -278,7 +278,13 @@ export function Sidebar(props: {
                         value={draft}
                         onChange={(e) => setDraft(e.target.value)}
                         onBlur={() => setEditing(null)}
-                        onKeyDown={(e) => e.key === "Escape" && endRename(c.id)}
+                        onKeyDown={(e) => {
+                          if (e.key !== "Escape") return;
+                          // Esc here cancels the rename only. Marked as taken, as a dialog's
+                          // is, so the window's Esc leaves the reply being written alone.
+                          e.preventDefault();
+                          endRename(c.id);
+                        }}
                         className="w-full rounded-md border border-accent bg-bg px-2 py-1.5 text-sm"
                       />
                     </form>
