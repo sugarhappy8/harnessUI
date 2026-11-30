@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { RuntimeStatus } from "../lib/types";
 
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -95,6 +96,90 @@ describe("ModelPicker: a gear on each local model", () => {
       fireEvent.click(screen.getByRole("menuitem", { name: "b.gguf" }));
     });
     expect(pickModel).toHaveBeenCalledWith("local:/models/b.gguf");
+  });
+});
+
+// [0.3.0 C4] The trigger is Studio's model chip: a soft pill, 32 pixels high, with a dot that
+// says whether the chat's model is loaded. The dot is always there for a chosen model and one
+// size, so the chip does not change width as the model loads.
+describe("ModelPicker: the trigger looks like Studio's model chip (0.3.0)", () => {
+  const A = "/models/a.gguf";
+  function show(modelRef: string | null, runtime: Partial<RuntimeStatus> | null) {
+    useApp.setState({
+      runtime: runtime as RuntimeStatus | null,
+      pickModel: async () => undefined,
+      refreshModelOptions: async () => undefined,
+      modelOptions: [
+        { ref: `local:${A}`, label: "a.gguf", source: "local", contextLength: null },
+        { ref: "provider:1:x", label: "x", source: "provider", contextLength: null },
+      ],
+      detail:
+        modelRef === null
+          ? null
+          : {
+              chat: {
+                id: 1,
+                title: "t",
+                modelRef,
+                systemPrompt: null,
+                leafMessageId: null,
+                createdAt: 0,
+                updatedAt: 0,
+                thinking: false,
+                workingFolder: null,
+              },
+              messages: [],
+              summary: null,
+            },
+    });
+    render(<ModelPicker />);
+    const button = screen.getByRole("button", { name: "Model for this chat" });
+    return { button, dot: button.querySelector("[data-model-dot]") as HTMLElement | null };
+  }
+  afterEach(() => {
+    cleanup();
+    useApp.setState({ runtime: null, detail: null });
+  });
+
+  it("is a soft pill as high as the header's buttons, with the one focus ring", () => {
+    const { button } = show(`local:${A}`, { state: "ready", modelPath: A });
+    for (const c of ["h-8", "rounded-full", "bg-bg-muted/70", "hover:bg-bg-muted", "min-w-[9.75rem]", "focus-visible:ring-2"]) {
+      expect(button.className.split(" "), c).toContain(c);
+    }
+    // No box of its own any more: the pill is the chip.
+    expect(button.className).not.toMatch(/(^| )(border|rounded-lg|shadow-soft)( |$)/);
+    // The dot says nothing to a screen reader and adds nothing to the button's text.
+    expect(button.textContent).toBe("a.gguf");
+  });
+
+  it("has a green dot while the chat's model is loaded and ready, a grey one while it is not", () => {
+    const sized = (dot: HTMLElement | null) => {
+      expect(dot?.getAttribute("aria-hidden")).toBe("true");
+      for (const c of ["size-2", "shrink-0", "rounded-full"]) expect(dot?.className.split(" "), c).toContain(c);
+      return dot?.className.split(" ").filter((c) => c.startsWith("bg-"));
+    };
+    expect(sized(show(`local:${A}`, { state: "ready", modelPath: A }).dot)).toEqual(["bg-success"]);
+    cleanup();
+    // Loading is not loaded yet; another chat's model, a failed load and no model are not either.
+    for (const runtime of [
+      { state: "starting", modelPath: A },
+      { state: "failed", modelPath: A },
+      { state: "ready", modelPath: "/models/b.gguf" },
+      { state: "stopped", modelPath: null },
+      null,
+    ] as const) {
+      expect(sized(show(`local:${A}`, runtime).dot), JSON.stringify(runtime)).toEqual(["bg-fg-muted/40"]);
+      cleanup();
+    }
+  });
+
+  it("has the accent's dot for an endpoint's model, which nothing here loads, and none before a model is chosen", () => {
+    const remote = show("provider:1:x", { state: "ready", modelPath: A });
+    expect(remote.dot?.className.split(" ").filter((c) => c.startsWith("bg-"))).toEqual(["bg-accent"]);
+    cleanup();
+    const none = show(null, { state: "ready", modelPath: A });
+    expect(none.dot).toBeNull();
+    expect(none.button.textContent).toBe("Choose a model");
   });
 });
 
