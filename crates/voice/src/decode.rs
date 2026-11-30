@@ -19,6 +19,10 @@
 //! - **Memory stays near the size of the answer.** The sound is brought to one channel and
 //!   to the new rate a small block at a time, so the most this holds is the answer itself:
 //!   30 minutes at 24 kHz are 43 million samples, about 170 MB.
+//! - **A file's rate cannot make the work large.** A file may be at any rate from 4 kHz to
+//!   384 kHz. The usual rates are changed by FFT, in blocks of a few thousand samples. A
+//!   rate that shares too little with the new rate for such blocks is changed by sinc
+//!   interpolation, which needs none. So no header can ask for a block of a second of sound.
 //! - **Bad samples do not get through.** A sample that is not a number becomes silence, and
 //!   one louder than full scale is cut to full scale.
 //! - **A broken stretch costs only itself.** A piece of the file that cannot be read is
@@ -42,7 +46,10 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
-use rubato::{Fft, FixedSync, Indexing, Resampler};
+use rubato::{
+    Async, Fft, FixedAsync, FixedSync, Indexing, Resampler, SincInterpolationParameters,
+    SincInterpolationType, WindowFunction,
+};
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error;
 use symphonia::core::formats::probe::Hint;
@@ -85,9 +92,20 @@ const MAX_EMPTY_PACKETS: u32 = 100_000;
 /// reader busy with pieces that hold nothing.
 const MAX_PACKETS: u64 = 20_000_000;
 
-/// About how many samples the rate change takes at a time. More makes its filter sharper;
-/// this many leaves a tone at 440 Hz as it was and takes out what the new rate cannot hold.
+/// About how many samples of a file the rate change takes at a time: this many, or up to
+/// twice as many where a block must be a whole number of samples at both rates. More makes
+/// the filter of the FFT resampler sharper; this many leaves a tone at 440 Hz as it was and
+/// takes out what the new rate cannot hold.
 const RESAMPLE_BLOCK: usize = 2_048;
+
+/// How long the filter of the sinc resampler is, in samples at the lower of the two rates.
+/// Going down from a file's rate that is more samples of the file: 2,048 at the highest
+/// rate a file may have.
+const SINC_TAPS: usize = 128;
+
+/// How many places between two samples the sinc resampler keeps its filter ready for. It
+/// goes in a straight line between two of them.
+const SINC_STEPS: usize = 128;
 
 /// How much room is added when the answer outgrows what was set aside for it: one minute of
 /// sound. A `Vec` left to itself doubles, which near the end of a long file would ask for
@@ -406,7 +424,7 @@ struct Mixer {
     /// The file's channels.
     channels: usize,
     /// Changes the rate. `None` when the file is at [`REFERENCE_RATE`] already.
-    resampler: Option<Fft<f32>>,
+    resampler: Option<Box<dyn Resampler<f32>>>,
     /// Sound in one channel at the file's rate that the resampler has not taken yet: less
     /// than one of its blocks and one piece of the file.
     waiting: Vec<f32>,
@@ -433,20 +451,7 @@ impl Mixer {
         if !SOURCE_RATES.contains(&rate) || !(1..=MAX_CHANNELS).contains(&channels) {
             return Err(DecodeError::Unreadable);
         }
-        let resampler = if rate == REFERENCE_RATE {
-            None
-        } else {
-            // Blocks of one size in and one size out, whatever the two rates are.
-            let resampler = Fft::<f32>::new(
-                rate as usize,
-                REFERENCE_RATE as usize,
-                RESAMPLE_BLOCK,
-                1,
-                FixedSync::Both,
-            )
-            .map_err(|_| DecodeError::Unreadable)?;
-            Some(resampler)
-        };
+        let resampler = resampler(rate)?;
         let (block, late) = resampler.as_ref().map_or((0, 0), |resampler| {
             (resampler.output_frames_max(), resampler.output_delay())
         });
@@ -532,14 +537,74 @@ impl Mixer {
         let rate = u128::from(self.rate);
         let wanted = (u128::from(self.taken) * u128::from(REFERENCE_RATE) + rate / 2) / rate;
         let wanted = usize::try_from(wanted).map_err(|_| DecodeError::Unreadable)?;
-        // The resampler gives a whole block for each one it takes, so every turn adds to
-        // `out` once its late start is used up, and this ends.
+        // Each turn gives the resampler a block, of what is waiting and then of silence, and
+        // it gives back the sound that goes with a block. So every turn uses up some of the
+        // late start or adds to `out`, and this ends. A turn that did neither would mean a
+        // resampler that never will, and is not waited for.
         while out.len() < wanted {
+            let before = (self.late, out.len());
             self.resample(true, out)?;
+            if (self.late, out.len()) == before {
+                return Err(DecodeError::Unreadable);
+            }
         }
         out.truncate(wanted);
         Ok(())
     }
+}
+
+/// What changes sound of `rate` samples a second to [`REFERENCE_RATE`], a block at a time.
+/// `None` for sound that is at that rate already.
+///
+/// There are two ways, and the rate decides. The FFT resampler is exact and fast, but its
+/// blocks must be a whole number of samples at both rates. For the usual rates such a
+/// stretch is short: 147 samples at 44.1 kHz are 80 at 24 kHz. For a rate that shares little
+/// with 24,000 it is long: a whole second at 22,051 Hz. So where two of the shortest such
+/// stretches are longer than [`RESAMPLE_BLOCK`], sinc interpolation is used instead, which
+/// needs no such block. Either way the blocks are small whatever rate a file claims: under
+/// 4,096 samples in, and under six times that out.
+fn resampler(rate: u32) -> Result<Option<Box<dyn Resampler<f32>>>, DecodeError> {
+    if rate == REFERENCE_RATE {
+        return Ok(None);
+    }
+    // The shortest stretch of the sound that is a whole number of samples at both rates.
+    let shared = (rate / common_factor(rate, REFERENCE_RATE)) as usize;
+    let resampler: Box<dyn Resampler<f32>> = if 2 * shared <= RESAMPLE_BLOCK {
+        // Blocks of one size in and one size out: as few pairs of those stretches as make
+        // up `RESAMPLE_BLOCK` samples. Pairs, because the resampler gives the sound back
+        // half a block late, and half of a block of an odd size, at either rate, is not a
+        // whole number of samples: the sound would come back a little out of its place.
+        let block = 2 * shared * RESAMPLE_BLOCK.div_ceil(2 * shared);
+        let fft = Fft::<f32>::new(
+            rate as usize,
+            REFERENCE_RATE as usize,
+            block,
+            1,
+            FixedSync::Both,
+        );
+        Box::new(fft.map_err(|_| DecodeError::Unreadable)?)
+    } else {
+        let ratio = f64::from(REFERENCE_RATE) / f64::from(rate);
+        // The filter is as long at the lower rate whichever way the change goes, so that
+        // it is as sharp, and takes out what the new rate cannot hold.
+        let taps = (SINC_TAPS as f64 / ratio.min(1.0)).ceil() as usize;
+        let filter = SincInterpolationParameters::new(taps, WindowFunction::BlackmanHarris2)
+            .oversampling_factor(SINC_STEPS)
+            .interpolation(SincInterpolationType::Linear);
+        let sinc =
+            Async::<f32>::new_sinc(ratio, 1.0, &filter, RESAMPLE_BLOCK, 1, FixedAsync::Input);
+        Box::new(sinc.map_err(|_| DecodeError::Unreadable)?)
+    };
+    Ok(Some(resampler))
+}
+
+/// The largest number that divides both `a` and `b`, neither of which is zero.
+fn common_factor(a: u32, b: u32) -> u32 {
+    let (mut a, mut b) = (a, b);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
 }
 
 #[cfg(test)]
@@ -792,18 +857,26 @@ mod tests {
         assert_eq!(strongest(&sound.samples, 400, 480), 440.0);
         assert!(share_at(&sound.samples, 440.0) > 0.999);
         // The tone is where it was: no sample is further from it than moving the sound by
-        // half a sample would put it. The two ends, where the sound starts and stops at
-        // once, are left out.
+        // half a sample would put it.
+        assert_is_in_place(&sound, 0.5, "44.1 kHz");
+    }
+
+    /// Checks that a 440 Hz tone at half of full scale, which started with the file, is
+    /// where it was: no sample is further from it than moving the sound by `samples`
+    /// samples would put it. The first and the last twentieth of a second, where the sound
+    /// starts and stops at once, are left out.
+    #[track_caller]
+    fn assert_is_in_place(sound: &Decoded, samples: f64, what: &str) {
         let turn = std::f64::consts::TAU * 440.0 / f64::from(RATE);
         // The most a sample of this tone changes when the sound moves by one sample.
         let a_sample = 0.5 * turn;
-        let middle = at_rate(0.05)..at_rate(1.95);
+        let middle = at_rate(0.05)..sound.samples.len() - at_rate(0.05);
         for (n, got) in sound.samples.iter().enumerate() {
             let wanted = 0.5 * (turn * n as f64).sin();
             let off = (f64::from(*got) - wanted).abs();
             assert!(
-                !middle.contains(&n) || off < a_sample / 2.0,
-                "sample {n}: {got} {wanted}"
+                !middle.contains(&n) || off < a_sample * samples,
+                "{what}, sample {n}: {got} {wanted}"
             );
         }
     }
@@ -822,6 +895,82 @@ mod tests {
         if RATE <= 24_000 {
             assert!(rms(&sound.samples) < 0.005, "{}", rms(&sound.samples));
         }
+    }
+
+    /// The most samples of a file the rate change takes at a time, and the most it gives at
+    /// a time, whatever the file's rate is.
+    const MOST_IN: usize = 2 * RESAMPLE_BLOCK;
+    const MOST_OUT: usize = 12 * RESAMPLE_BLOCK;
+
+    /// The size of the blocks the rate change works in for a file of this rate: how many
+    /// samples it takes at a time and how many it gives.
+    fn blocks_at(rate: u32) -> (usize, usize) {
+        let mixer = Mixer::new(rate, 1, None, &LIMITS, &mut Vec::new()).unwrap();
+        let resampler = mixer.resampler.as_ref().unwrap();
+        (resampler.input_frames_max(), resampler.output_frames_max())
+    }
+
+    #[test]
+    fn a_rate_that_shares_no_factor_with_the_new_rate_is_changed_in_small_blocks_too() {
+        // A header may claim any rate. These three share no factor with 24,000, so no short
+        // stretch of the file is a whole number of samples at both rates.
+        for rate in [4_001, 22_051, 383_999] {
+            let (taken, given) = blocks_at(rate);
+            assert!(taken <= MOST_IN, "{rate} Hz: {taken} samples at a time");
+            assert!(given <= MOST_OUT, "{rate} Hz: {given} samples at a time");
+            let sound = from_bytes(&tone_wav(rate, 1, 1.0)).unwrap();
+            assert_is_the_tone(&sound, 1.0, 0.5, &format!("{rate} Hz"));
+            // It is in its place to within two samples: the resampler for such rates does
+            // not say more exactly than that how late it gives the sound back.
+            assert_is_in_place(&sound, 2.0, &format!("{rate} Hz"));
+        }
+        // Sound too high for the new rate is taken out at such a rate as well.
+        let high = tone(96_001, 1, 1.0, 0.625 * f64::from(RATE), 0.5);
+        let sound = from_bytes(&wav(Depth::I16, 1, 96_001, &high)).unwrap();
+        assert_eq!(sound.samples.len(), at_rate(1.0));
+        assert!(rms(&sound.samples) < 0.005, "{}", rms(&sound.samples));
+    }
+
+    #[test]
+    fn sound_stays_in_its_place_at_a_rate_whose_blocks_could_be_an_odd_size() {
+        // 4,084 Hz shares 4 with 24,000 and 16,392 Hz shares 24, so their shortest whole
+        // stretches are 1,021 and 683 samples: odd numbers, and three of them make a block
+        // of an odd size, whose middle is no sample. The sound came back half a sample of
+        // the file late, which is three samples at 24 kHz for the first of these.
+        for rate in [4_084, 16_392] {
+            let sound = from_bytes(&tone_wav(rate, 1, 1.5)).unwrap();
+            assert_is_the_tone(&sound, 1.5, 0.5, &format!("{rate} Hz"));
+            assert_is_in_place(&sound, 0.5, &format!("{rate} Hz"));
+        }
+    }
+
+    #[test]
+    fn the_rate_change_works_in_small_blocks_at_every_kind_of_rate() {
+        // The lowest and the highest rate a file may have.
+        let ends = [4_000, 384_000];
+        let usual = [
+            8_000, 11_025, 12_000, 16_000, 22_050, 32_000, 44_100, 48_000, 88_200, 96_000, 176_400,
+            192_000,
+        ];
+        // Rates of old machines and of film, and rates one off a usual one.
+        let unusual = [
+            11_127, 22_254, 37_800, 44_056, 47_952, 50_000, 44_101, 96_001, 191_999,
+        ];
+        // The two rates with the largest blocks of all. At 6,138 Hz the shortest stretch
+        // that is whole at both rates is 1,023 samples, just under half of what is asked
+        // for, so four of them are taken: 4,092 samples. At 4,084 Hz the blocks are 4,084
+        // samples, which are 24,000 at the new rate.
+        let largest = [6_138, 4_084];
+        // Two just past those, where the other way of changing the rate takes over.
+        let past = [4_094, 4_098];
+        for rate in [&ends[..], &usual, &unusual, &largest, &past].concat() {
+            let (taken, given) = blocks_at(rate);
+            assert!(taken <= MOST_IN, "{rate} Hz: {taken} samples at a time");
+            assert!(given <= MOST_OUT, "{rate} Hz: {given} samples at a time");
+        }
+        assert_eq!(blocks_at(6_138), (4_092, 16_000));
+        assert_eq!(blocks_at(4_084), (4_084, 24_000));
+        assert_eq!(blocks_at(44_100), (2_058, 1_120));
     }
 
     #[test]
@@ -851,6 +1000,7 @@ mod tests {
         let sound = from_bytes(&wav(depth, channels, rate, &samples))
             .unwrap_or_else(|error| panic!("{what}: {error}"));
         assert_is_the_tone(&sound, 1.2, 0.5, &what);
+        assert_is_in_place(&sound, 0.5, &what);
     }
 
     #[test]
