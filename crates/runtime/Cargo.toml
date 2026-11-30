@@ -43,6 +43,8 @@ windows = { version = "0.62", features = [
 
 [dev-dependencies]
 tempfile.workspace = true
+# Reads the WAV file the real server answers (tests/llama_voice.rs).
+voice.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "test-util"] }
 
 # Doubles as the reaper process when started with the hidden flag (see the file header).

@@ -411,6 +411,27 @@ class LlamaPinDocs(unittest.TestCase):
             self.assertIn(test, text)
             self.assertIn(f"scripts/{test}", ci, f"CI does not run {test}")
 
+    def test_the_bump_list_runs_the_voice_contract_test_with_its_own_model(self):
+        # Voice reads `/v1/models`, `/props` and `/tts` of the same pinned server (0.3.0): its
+        # contract test is in the contract run, with the model its own script fetches.
+        step = paragraph(section(self.HOWTO), "10. **The contract run")
+        self.assertRegex(step, r"`cargo test -p runtime(?: --test \w+)* --test llama_voice(?: --test \w+)*`")
+        test = read("crates/runtime/tests/llama_voice.rs")
+        script = read("scripts/fetch_test_voice.py")
+        self.assertIn("`export $(python3 scripts/fetch_test_voice.py .cache/models/voice)`", step)
+        self.assertIn('".cache/models/voice"', script, "the folder the step names is the script's own")
+        for name in ("TEST_VOICE_GGUF", "TEST_VOICE_MMPROJ"):
+            self.assertIn(f"`{name}`", step)
+            self.assertIn(f'print(f"{name}=', script, f"fetch_test_voice.py does not print {name}")
+            self.assertIn(f'var("{name}")', test, f"llama_voice.rs does not read {name}")
+        note = re.search(r'"(skipping \{test\}: set [^"]+)"', test)
+        self.assertIsNotNone(note, "llama_voice.rs has no skip note")
+        said = note.group(1).replace("{test}", "...").removesuffix(" to run it")
+        self.assertIn(f'"{said}"', step, "the skip note the step quotes is the test's")
+        ci = read(".github/workflows/ci.yml")
+        self.assertEqual(ci.count("python3 scripts/fetch_test_voice.py .cache/models/voice"), ci.count("TEST_GGUF="),
+                         "CI fetches the voice model wherever it sets TEST_GGUF")
+
     def test_what_the_server_does_with_foreign_headers_is_said_as_checked(self):
         # b12774 answers 403 to a foreign Origin, Sec-Fetch-Site or Host, and in the managed mode to
         # every browser header at all; b12110 served those requests. Checked on the real servers.

@@ -5003,6 +5003,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "voice",
  "which",
  "windows 0.62.2",
  "zip",

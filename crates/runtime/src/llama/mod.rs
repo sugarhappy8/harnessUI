@@ -15,6 +15,7 @@ pub mod props;
 pub mod protocol;
 pub mod server;
 pub mod stage;
+pub mod tts;
 
 /// Crate-visible, not private: the Studio engine's runner (`crate::sd`) reads `sd-cli` with
 /// `LineReader::splitting_cr`.
