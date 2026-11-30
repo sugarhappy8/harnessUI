@@ -114,8 +114,7 @@ function CodeBlock(props: { children?: ReactNode }) {
           {copied ? "Copied" : "Copy code"}
         </button>
       </div>
-      {/* Code keeps its lines whole and reads left to right, whatever is written around it. */}
-      <pre ref={ref} dir="ltr" className="overflow-x-auto bg-surface p-3 font-mono text-[13px] leading-relaxed wrap-normal">
+      <pre ref={ref} className="overflow-x-auto bg-surface p-3 font-mono text-[13px] leading-relaxed">
         {props.children}
       </pre>
     </div>
@@ -161,6 +160,11 @@ function Citation(props: { n: number; children?: ReactNode }) {
 /** A heading of an answer: on the app's type scale, with no gap above it when it comes first. */
 const HEADING = "first:mt-0";
 
+/** The side a table's column is set to, as its own alignment row says (`:--`, `:-:`, `--:`).
+ *  The renderer hands it over as a `text-align` style; it is drawn with the matching class. */
+const ALIGN: Record<string, string> = { left: "text-left", center: "text-center", right: "text-right" };
+const sideOf = (style: React.CSSProperties | undefined) => ALIGN[String(style?.textAlign ?? "")];
+
 const components: Components = {
   a: ({ href, children }) => <SafeLink href={href}>{children}</SafeLink>,
   // Only the citation plugin makes this element (raw HTML in an answer stays text).
@@ -179,7 +183,8 @@ const components: Components = {
   // a wide one scrolls sideways inside the frame. Its cells keep their words whole
   // (`wrap-normal`; the chat's text breaks long words, which would squeeze a table's columns to
   // a letter each instead of letting it scroll). A heading stays on one line, and one cell is
-  // never wider than 28rem: a word longer than that (an address, a hash) breaks inside it.
+  // never wider than 28rem: a word longer than that (an address, a hash) breaks inside it. A
+  // column keeps the side the table set it to (numbers at the right).
   table: ({ children }) => (
     <div className="my-3 w-fit max-w-full overflow-x-auto rounded-xl border border-border bg-surface">
       <table className="text-sm wrap-normal">{children}</table>
@@ -187,12 +192,12 @@ const components: Components = {
   ),
   thead: ({ children }) => <thead className="bg-bg-subtle">{children}</thead>,
   th: ({ children, style }) => (
-    <th className="border-b border-border px-3 py-2 text-left font-semibold whitespace-nowrap" style={style}>
+    <th className={`border-b border-border px-3 py-2 font-semibold whitespace-nowrap ${sideOf(style) ?? "text-left"}`}>
       {children}
     </th>
   ),
   td: ({ children, style }) => (
-    <td className="max-w-[28rem] border-t border-border px-3 py-2 align-top wrap-break-word" style={style}>
+    <td className={`max-w-[28rem] border-t border-border px-3 py-2 align-top wrap-break-word ${sideOf(style) ?? ""}`}>
       {children}
     </td>
   ),

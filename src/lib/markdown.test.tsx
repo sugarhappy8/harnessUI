@@ -110,6 +110,17 @@ describe("Markdown blocks (0.3.0 C2)", () => {
     expect(container.querySelectorAll("td")).toHaveLength(2);
   });
 
+  it("keeps the side a table's column is set to", () => {
+    const { container } = render(<Markdown text={"| Item | Price | Note |\n| :-- | --: | :-: |\n| Tea | 3.50 | hot |"} />);
+    const sides = (cells: NodeListOf<Element>) => [...cells].map((c) => c.className.split(" ").filter((k) => /^text-(left|center|right)$/.test(k)));
+    expect(sides(container.querySelectorAll("th"))).toEqual([["text-left"], ["text-right"], ["text-center"]]);
+    expect(sides(container.querySelectorAll("td"))).toEqual([["text-left"], ["text-right"], ["text-center"]]);
+    // A column the table does not set starts at the left, its heading too.
+    const plain = render(<Markdown text={"| a |\n| --- |\n| 1 |"} />).container;
+    expect(sides(plain.querySelectorAll("th"))).toEqual([["text-left"]]);
+    expect(sides(plain.querySelectorAll("td"))).toEqual([[]]);
+  });
+
   it("draws every heading level as a heading, never as plain text", () => {
     const { container } = render(<Markdown text={"# a\n\n## b\n\n### c\n\n#### d\n\n##### e\n\n###### f"} />);
     const scale = ["text-view-title", "text-title", "text-section", "text-section", "text-section", "text-section"];
