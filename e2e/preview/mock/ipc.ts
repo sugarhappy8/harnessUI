@@ -121,18 +121,76 @@ const state = {
 /** Which state Voice is in. `?voice=none`: as a new user finds it, with no voice model installed.
  *  `?voice=model`: one model with built-in voices (Kokoro), no voice of the person's own, nothing
  *  made yet. Without the flag: two models (Kokoro, and Qwen3-TTS, which clones), two voices the
- *  person made, and a clip in every state (working, done, stopped, failed). */
-const voiceFlag = new URLSearchParams(location.search).get("voice");
+ *  person made, and a clip in every state (working, done, stopped, failed).
+ *
+ *  Task W2, making clips. `&clips=12`: that many finished clips in place of the four (with
+ *  `&page=5` they come five a page, so *Show older* shows; the backend's page is 30, the
+ *  default here too). `&prepare=hold`: a model picked or opened in the voice picker stays at
+ *  "Getting this model's voices…" until the page calls `__preview.releaseVoicePrepare()`.
+ *  A clip made with Create is spoken piece by piece by itself; the fixture's working clip
+ *  moves only when told (`__preview.stepVoiceClip(id)`, `failVoiceClip(id)`), and
+ *  `__preview.failVoiceBytes(id)` makes a clip's sound unreadable until `failVoiceBytes(null)`. */
+const voiceQuery = new URLSearchParams(location.search);
+const voiceFlag = voiceQuery.get("voice");
 const voiceInstalled: VoiceModel[] = voiceFlag === "none" ? [] : voiceFlag === "model" ? [KOKORO] : [KOKORO, QWEN];
+/** How many clips `voice_clips` answers at a time: 30, as the backend's. */
+const voicePage = Math.max(1, Number(voiceQuery.get("page")) || 30);
+
+/** `count` finished clips, the newest first, each a minute older than the one before. */
+function manyClips(count: number): VoiceClip[] {
+  const lines = [
+    "Good morning. Here is the news for today.",
+    "Chapter one. The house stood at the end of the lane.",
+    "Welcome back to the show.",
+    "Thank you for calling. Please stay on the line.",
+    "Once upon a time, in a village by the sea, there lived a clockmaker.",
+    "The next train to the coast leaves from platform four.",
+    "Remember to drink some water.",
+  ];
+  const voices = ["af_heart", "bm_george", "af_bella", "am_adam"];
+  return Array.from({ length: count }, (_, i) => {
+    const text = lines[i % lines.length]!;
+    return {
+      id: `clip-many-${String(count - i).padStart(3, "0")}`,
+      seq: 2,
+      text,
+      firstLine: text,
+      modelId: KOKORO.id,
+      modelName: KOKORO.name,
+      voiceLabel: voices[i % voices.length]!,
+      state: "done",
+      piecesDone: 2,
+      piecesTotal: 2,
+      seconds: 3.4 + (i % 5) * 2.3,
+      error: null,
+      notes: [],
+      createdAt: new Date(Date.UTC(2026, 10, 30, 9, 30) - i * 60_000).toISOString(),
+    };
+  });
+}
+
+const voiceClipCount = Number(voiceQuery.get("clips")) || 0;
 const voice = {
   installed: voiceInstalled,
   voices: (voiceFlag ? [] : VOICES.map((v) => ({ ...v }))) as Voice[],
-  clips: (voiceFlag ? [] : VOICE_CLIPS.map((c) => ({ ...c }))) as VoiceClip[],
+  clips: (voiceFlag ? [] : voiceClipCount > 0 ? manyClips(voiceClipCount) : VOICE_CLIPS.map((c) => ({ ...c }))) as VoiceClip[],
   prefs: { ...VOICE_PREFS, defaultModelId: voiceInstalled[0]?.id ?? null } as VoicePrefs,
   engine: { ...VOICE_ENGINE } as VoiceEngineStatus,
   /** The download group of each suggested model that downloads, by catalog id. */
   downloading: {} as Record<string, string>,
   made: 0,
+  /** The clips whose sound cannot be read (`failVoiceBytes`). */
+  unreadable: new Set<string>(),
+  /** What lets a held `voice_model_prepare` answer (`&prepare=hold`). */
+  releasePrepare: [] as (() => void)[],
+};
+
+/** What the engine says when it stops under a clip. */
+const VOICE_ENGINE_STOPPED = {
+  code: "voice_engine_failed",
+  message: "The voice engine stopped while it was speaking.",
+  nextStep: "Make it again. If it keeps happening, try a smaller model.",
+  details: "llama-server exited with status 1",
 };
 
 /** A suggested model as it is once installed. */
@@ -230,24 +288,61 @@ function voiceLabelOf(choice: VoiceChoice, model: VoiceModel | undefined): strin
   return model?.defaultVoice ?? model?.name ?? "voice deleted";
 }
 
-/** A new clip spoken piece by piece, one `voice-clip` event each, until it is done or stopped. */
-function speakClip(id: string) {
-  const step = () => {
-    const clip = voice.clips.find((c) => c.id === id);
-    if (!clip || clip.state !== "working") return;
-    const piecesDone = clip.piecesDone + 1;
-    const next: VoiceClip = {
-      ...clip,
-      seq: clip.seq + 1,
-      piecesDone,
-      seconds: Math.round((clip.seconds + 2.4) * 10) / 10,
-      state: piecesDone >= clip.piecesTotal ? "done" : "working",
-    };
-    voice.clips = voice.clips.map((c) => (c.id === id ? next : c));
-    void emit("voice-clip", next);
-    if (next.state === "working") setTimeout(step, 700);
+/** One more piece of working clip `id` is made, as the backend would say it (`voice-clip`): the
+ *  last piece finishes the clip. Returns whether it is still being spoken. Called from the page
+ *  (`window.__preview.stepVoiceClip("clip-4")`) to move a clip's progress. */
+function stepVoiceClip(id: string): boolean {
+  const clip = voice.clips.find((c) => c.id === id);
+  if (!clip || clip.state !== "working") return false;
+  const piecesDone = clip.piecesDone + 1;
+  const next: VoiceClip = {
+    ...clip,
+    seq: clip.seq + 1,
+    piecesDone,
+    seconds: Math.round((clip.seconds + 2.4) * 10) / 10,
+    state: piecesDone >= clip.piecesTotal ? "done" : "working",
   };
-  setTimeout(step, 700);
+  voice.clips = voice.clips.map((c) => (c.id === id ? next : c));
+  void emit("voice-clip", next);
+  return next.state === "working";
+}
+
+/** Working clip `id` fails with the engine's words; the pieces made are kept
+ *  (`window.__preview.failVoiceClip("clip-4")`). */
+function failVoiceClip(id: string) {
+  const clip = voice.clips.find((c) => c.id === id);
+  if (!clip || clip.state !== "working") return;
+  const failed: VoiceClip = { ...clip, seq: clip.seq + 1, state: "failed", error: VOICE_ENGINE_STOPPED };
+  voice.clips = voice.clips.map((c) => (c.id === id ? failed : c));
+  void emit("voice-clip", failed);
+}
+
+/** A new clip spoken piece by piece, one `voice-clip` event each, until it is done or stopped:
+ *  the engine starts first when it was at rest. */
+function speakClip(id: string, modelId: string | null) {
+  const step = () => {
+    if (stepVoiceClip(id)) setTimeout(step, 700);
+  };
+  if (voice.engine.state === "ready" && voice.engine.modelId === modelId) {
+    setTimeout(step, 700);
+    return;
+  }
+  voice.engine = { state: "starting", modelId, onProcessor: false, note: null, error: null };
+  void emit("voice-engine", voice.engine);
+  setTimeout(() => {
+    voice.engine = { state: "ready", modelId, onProcessor: false, note: null, error: null };
+    void emit("voice-engine", voice.engine);
+    setTimeout(step, 700);
+  }, 1200);
+}
+
+/** The backend's note for each line of `text` that starts with a name that is no voice of the
+ *  person's ("Bob: Hello." -> "No voice called 'Bob'"), for a model that clones. */
+function unknownNames(text: string, model: VoiceModel | undefined): string[] {
+  if (!model?.clones || voice.voices.length === 0) return [];
+  const known = new Set(voice.voices.map((v) => v.name.toLowerCase()));
+  const names = [...text.matchAll(/^[^\S\n]*([A-Za-z][\w' -]{0,39}):/gm)].map((m) => m[1]!.trim());
+  return [...new Set(names.filter((n) => !known.has(n.toLowerCase())))].map((n) => `No voice called '${n}'`);
 }
 
 /** Hugging Face results for voice models: one that clones, one with built-in voices, one not
@@ -476,6 +571,9 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return group.id;
     }
     case "voice_model_prepare": {
+      // Loading a model takes a moment (`&prepare=hold`: until the page lets it go on).
+      if (voiceQuery.get("prepare") === "hold") await new Promise<void>((r) => voice.releasePrepare.push(r));
+      else await new Promise((r) => setTimeout(r, 900));
       // Loaded once, its voices are known: a model without built-in voices has none.
       const loaded = voice.installed.find((m) => m.id === a.id)!;
       const known: VoiceModel = { ...loaded, voices: loaded.voices ?? [] };
@@ -554,13 +652,12 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         piecesTotal: Math.max(1, text.split(/(?<=[.!?…])\s+|\n+/).filter((p) => p.trim() !== "").length),
         seconds: 0,
         error: null,
-        notes: [],
-        createdAt: new Date().toISOString(),
+        notes: unknownNames(text, model),
+        // The newest clip, whatever this computer's clock says of the fixtures' times.
+        createdAt: new Date(Math.max(Date.now(), ...voice.clips.map((c) => Date.parse(c.createdAt) + 1000))).toISOString(),
       };
       voice.clips = [clip, ...voice.clips];
-      voice.engine = { state: "ready", modelId: clip.modelId, onProcessor: false, note: null, error: null };
-      void emit("voice-engine", voice.engine);
-      speakClip(clip.id);
+      speakClip(clip.id, clip.modelId);
       return clip;
     }
     case "voice_clip_cancel": {
@@ -571,17 +668,26 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return null;
     }
     case "voice_clips": {
-      // 30 a page, newest first; the cursor is the last clip of the page before.
+      // 30 a page (`&page=` for fewer), newest first; the cursor is the last clip of the page before.
       const from = a.before ? voice.clips.findIndex((c) => c.id === a.before) + 1 : 0;
-      const clips = voice.clips.slice(from, from + 30);
-      return { clips, next: from + 30 < voice.clips.length ? (clips[clips.length - 1]?.id ?? null) : null };
+      const clips = voice.clips.slice(from, from + voicePage);
+      return { clips, next: from + voicePage < voice.clips.length ? (clips[clips.length - 1]?.id ?? null) : null };
     }
     case "voice_clip_delete":
       voice.clips = voice.clips.filter((c) => c.id !== a.id);
       return null;
     case "voice_clip_bytes":
+      // A real WAV (16-bit mono), as long as the clip, so the player can be heard and seen to play.
+      if (voice.unreadable.has(String(a.id))) {
+        throw { code: "voice_clip_missing", message: "This clip's sound file could not be read.", nextStep: "Try again, or make the clip again.", details: "" };
+      }
       return wavBytes(voice.clips.find((c) => c.id === a.id)?.seconds ?? 3);
     case "voice_clip_save_as":
+      return null;
+    // *Save as…* and *Copy text*: the save dialog answers a path, and the clipboard takes the text.
+    case "plugin:dialog|save":
+      return "/home/me/Music/Chapter one.wav";
+    case "plugin:clipboard-manager|write_text":
       return null;
     case "voice_speak":
       await new Promise((r) => setTimeout(r, 400));
@@ -751,6 +857,17 @@ export function installMocks() {
     /** Voice's records (the mock's own; `?voice=none` and `?voice=model` choose the state). */
     voice,
     finishVoiceDownload,
+    /** Making clips (Task W2): a working clip's next piece, its failure, a clip whose sound
+     *  cannot be read (`null` clears them), and a held model load let go. */
+    stepVoiceClip,
+    failVoiceClip,
+    failVoiceBytes: (id: string | null) => {
+      if (id === null) voice.unreadable.clear();
+      else voice.unreadable.add(id);
+    },
+    releaseVoicePrepare: () => {
+      for (const release of voice.releasePrepare.splice(0)) release();
+    },
     /** Sends an app event, as the backend would (`studio-progress`, `download-progress`…). */
     emit: (event: string, payload: unknown) => emit(event, payload),
   };
