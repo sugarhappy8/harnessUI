@@ -400,7 +400,7 @@ export function Composer(props: {
         <div
           role="group"
           aria-label={COMPOSER_WORDS.attachments}
-          className="mx-auto mb-2 flex max-w-3xl flex-wrap items-center gap-2"
+          className="mx-auto mb-2 flex max-w-4xl flex-wrap items-center gap-2"
         >
           {images.map((img, i) => (
             <div key={`${img.fileName}-${i}`} className="relative">
@@ -447,7 +447,7 @@ export function Composer(props: {
           )}
         </div>
       )}
-      <div className="relative mx-auto max-w-3xl">
+      <div className="relative mx-auto max-w-4xl">
         {pickerOpen && (
           <MentionPicker
             id={listId}
@@ -573,7 +573,7 @@ export function Composer(props: {
         </div>
       </div>
       {dropped.notes.length > 0 && (
-        <div className="mx-auto mt-1.5 flex max-w-3xl items-start gap-2 px-1 text-xs text-fg-muted" aria-live="polite">
+        <div className="mx-auto mt-1.5 flex max-w-4xl items-start gap-2 px-1 text-xs text-fg-muted" aria-live="polite">
           <ul className="min-w-0 flex-1 space-y-1">
             {dropped.notes.map((n, i) => (
               <li key={`${n.path}-${i}`} className="flex flex-wrap items-center gap-x-2">
@@ -597,7 +597,7 @@ export function Composer(props: {
         </div>
       )}
       {chips.length > 0 && (
-        <ul aria-label="Mentions" className="mx-auto mt-1.5 flex max-w-3xl flex-wrap gap-1.5 px-1">
+        <ul aria-label="Mentions" className="mx-auto mt-1.5 flex max-w-4xl flex-wrap gap-1.5 px-1">
           {chips.map((c) => (
             <li
               key={c.label}
@@ -613,7 +613,7 @@ export function Composer(props: {
           ))}
         </ul>
       )}
-      <p className="mx-auto mt-1.5 max-w-3xl px-2 text-center text-[11px] text-fg-muted">
+      <p className="mx-auto mt-1.5 max-w-4xl px-2 text-center text-[11px] text-fg-muted">
         Enter to send · Shift+Enter for a new line · <ApprovalHint />
       </p>
     </div>
