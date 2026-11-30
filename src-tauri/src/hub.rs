@@ -2114,14 +2114,14 @@ mod tests {
     }
 
     /// Wherever the app's text sends the user to a page of Settings, as
-    /// "Settings → Hugging Face" does, the Settings dialog has a page of that name: a message
-    /// never names one that is not there. This reads the Rust sources, where every error's
+    /// "Settings → Hugging Face" does, there is a page of that name: one of the Settings
+    /// dialog's, or a section of Studio's side panel, which is called Settings too. A message
+    /// never names a page that is not there. This reads the Rust sources, where every error's
     /// text is written, so a comment that names a page is held to the same list.
     #[test]
-    fn every_settings_page_the_text_names_is_in_the_settings_dialog() {
+    fn every_settings_page_the_text_names_exists() {
         let mut pages = settings_pages();
-        // Studio's side panel is also called Settings, and its sections are named the same
-        // way (a model's files are chosen in its Files section).
+        // Studio's side panel: a model's files are chosen in its Files section.
         let panel = words_block("STUDIO_PANEL");
         assert!(panel.contains(&("title", "Settings")));
         pages.extend(
@@ -2181,7 +2181,7 @@ mod tests {
         );
         assert!(
             wrong.is_empty(),
-            "Settings has no page of these names (its pages: {}):\n{}",
+            "No page of Settings has these names (the pages there are: {}):\n{}",
             pages.join(", "),
             wrong.join("\n")
         );
