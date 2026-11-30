@@ -47,8 +47,14 @@ function CompareVariant(props: { view: RepoView; variant: VariantView }) {
  * that once, in a box, and nothing contradicts it: no memory verdict, no image-file offer, and
  * words where Download would be, never a dimmed button.
  */
-export function RepoDetail(props: { repoId: string; onBack: () => void; onStarted: () => void }) {
-  const [view, setView] = useState<RepoView | null>(null);
+export function RepoDetail(props: {
+  repoId: string;
+  /** The page as Browse has just read it, to know the repository is there: not read again. */
+  loaded?: RepoView;
+  onBack: () => void;
+  onStarted: () => void;
+}) {
+  const [view, setView] = useState<RepoView | null>(props.loaded ?? null);
   const [error, setError] = useState<ErrorInfo | null>(null);
   // Counts the reads asked for after the first (one that failed for want of a token).
   const [again, setAgain] = useState(0);
@@ -61,6 +67,7 @@ export function RepoDetail(props: { repoId: string; onBack: () => void; onStarte
   const compareFull = useCompare((s) => s.entries.length >= COMPARE_LIMIT);
 
   useEffect(() => {
+    if (props.loaded) return;
     let alive = true;
     ipc
       .hubRepo(props.repoId, null)
@@ -69,7 +76,7 @@ export function RepoDetail(props: { repoId: string; onBack: () => void; onStarte
     return () => {
       alive = false;
     };
-  }, [props.repoId, again]);
+  }, [props.repoId, props.loaded, again]);
 
   // A token saved in Settings changes the answer. Once Settings closes, the page no longer
   // says one is missing, and a page that could not be read without it is read again (as

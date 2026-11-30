@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Lock, Search } from "lucide-react";
 import * as ipc from "../../lib/ipc";
-import type { ErrorInfo, HubSort, RepoSummary } from "../../lib/types";
+import type { ErrorInfo, HubSort, RepoSummary, RepoView } from "../../lib/types";
 import { licenseWords } from "../../lib/abilities";
 import { formatCount } from "../../lib/format";
 import { toErrorInfo } from "../../store/app";
@@ -56,6 +56,32 @@ function ResultRow(props: { repo: RepoSummary; onOpen: () => void }) {
   );
 }
 
+/** A repository's page, shown in place of the search; `view` when it is already read. */
+type OpenPage = { id: string; view?: RepoView };
+
+/** `text` as a repository's name on Hugging Face ("owner/name"); `null` for any other text. */
+function repoId(text: string): string | null {
+  const id = text.trim();
+  return /^[\w.-]+\/[\w.-]+$/.test(id) ? id : null;
+}
+
+/** The page of repository `id` when it is on Hugging Face: read, or gated (its page says what
+ *  it needs). `null` when it is not there, or when that could not be found out: the text is
+ *  then searched for, and a search that fails says why. */
+async function findRepo(id: string): Promise<OpenPage | null> {
+  try {
+    return { id, view: await ipc.hubRepo(id, null) };
+  } catch (err) {
+    const code = toErrorInfo(err).code;
+    return code === "hf_needs_token" || code === "hf_needs_terms" ? { id } : null;
+  }
+}
+
+/** What a list answers (the text, the order and the checkbox), as one value to compare. */
+function queryKey(text: string, sort: HubSort, allGguf: boolean): string {
+  return JSON.stringify([text, sort, allGguf]);
+}
+
 /** Models → Browse: Hugging Face search, and a repository's page. */
 export function Browse(props: { onStarted: () => void }) {
   const [text, setText] = useState("");
@@ -63,28 +89,48 @@ export function Browse(props: { onStarted: () => void }) {
   const [allGguf, setAllGguf] = useState(false);
   const [items, setItems] = useState<RepoSummary[]>([]);
   const [next, setNext] = useState<string | null>(null);
+  // What the list answers (`queryKey`); `null` until the first search has answered.
+  const [answered, setAnswered] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [page, setPage] = useState<OpenPage | null>(null);
   const timer = useRef<number | undefined>(undefined);
+  // Of two answers that cross, only the newest search's is kept (as the model list's reads).
+  const asked = useRef(0);
+  // The repository name the box last asked about. Each is looked up once, so Back to results,
+  // a new order or the checkbox searches for it instead of opening its page again.
+  const lookedUp = useRef<string | null>(null);
   const compareFull = useCompare((s) => s.entries.length >= COMPARE_LIMIT);
 
   const run = useCallback(async (q: string, s: HubSort, all: boolean) => {
-    // "owner/repo" opens that repository directly.
-    if (/^[\w.-]+\/[\w.-]+$/.test(q.trim())) {
-      setSelected(q.trim());
-      return;
-    }
+    const mine = ++asked.current;
+    const newest = () => mine === asked.current;
+    const id = repoId(q);
+    const lookUp = id !== lookedUp.current ? id : null;
+    lookedUp.current = id;
     setBusy(true);
     setError(null);
     try {
-      const page = await ipc.hubSearch(q, s, all);
-      setItems(page.items);
-      setNext(page.next);
+      if (lookUp !== null) {
+        // "owner/name" opens that repository only when it is there. An author with part of a
+        // name is no repository: it is searched for, like any other text.
+        const found = await findRepo(lookUp);
+        if (!newest()) return;
+        if (found) {
+          // A page opened from the list meanwhile stays.
+          setPage((open) => open ?? found);
+          return;
+        }
+      }
+      const results = await ipc.hubSearch(q, s, all);
+      if (!newest()) return;
+      setItems(results.items);
+      setNext(results.next);
+      setAnswered(queryKey(q, s, all));
     } catch (err) {
-      setError(toErrorInfo(err));
+      if (newest()) setError(toErrorInfo(err));
     } finally {
-      setBusy(false);
+      if (newest()) setBusy(false);
     }
   }, []);
 
@@ -97,21 +143,37 @@ export function Browse(props: { onStarted: () => void }) {
 
   async function more() {
     if (!next) return;
+    // A search started meanwhile replaces the list these belong to: they are not added to it.
+    const mine = asked.current;
+    const current = () => mine === asked.current;
     setBusy(true);
     try {
-      const page = await ipc.hubSearchNext(next);
-      setItems((old) => [...old, ...page.items]);
-      setNext(page.next);
+      const results = await ipc.hubSearchNext(next);
+      if (!current()) return;
+      setItems((old) => [...old, ...results.items]);
+      setNext(results.next);
     } catch (err) {
-      setError(toErrorInfo(err));
+      if (current()) setError(toErrorInfo(err));
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   }
 
-  if (selected) {
-    return <RepoDetail repoId={selected} onBack={() => setSelected(null)} onStarted={props.onStarted} />;
+  function back() {
+    setPage(null);
+    // A page opened from the box took the place of its search: the list is still the answer
+    // to older text, so what the box says is searched for now.
+    if (answered !== queryKey(text, sort, allGguf)) {
+      window.clearTimeout(timer.current);
+      void run(text, sort, allGguf);
+    }
   }
+
+  if (page) {
+    return <RepoDetail repoId={page.id} loaded={page.view} onBack={back} onStarted={props.onStarted} />;
+  }
+  // Said only of the text in the box: never before its search has answered.
+  const none = !busy && !error && items.length === 0 && answered === queryKey(text, sort, allGguf);
   return (
     <div className="space-y-3">
       <div className="flex gap-2">
@@ -145,10 +207,10 @@ export function Browse(props: { onStarted: () => void }) {
       {compareFull && items.length > 0 && <p className="text-xs text-fg-muted">{COMPARE_FULL}</p>}
       <ul className="space-y-1">
         {items.map((r) => (
-          <ResultRow key={r.id} repo={r} onOpen={() => setSelected(r.id)} />
+          <ResultRow key={r.id} repo={r} onOpen={() => setPage({ id: r.id })} />
         ))}
       </ul>
-      {!busy && items.length === 0 && !error && <p className="text-sm text-fg-muted">No matching models.</p>}
+      {none && <p className="text-sm text-fg-muted">No matching models.</p>}
       {next && (
         <button type="button" disabled={busy} onClick={() => void more()} className="text-sm text-accent disabled:opacity-40">
           {busy ? "Loading…" : "Show more"}

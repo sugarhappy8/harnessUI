@@ -203,6 +203,19 @@ describe("a gated repository's page", () => {
   });
 });
 
+describe("a page Browse has already read", () => {
+  it("shows what was read, and asks Hugging Face nothing more", async () => {
+    render(
+      <RepoDetail repoId={VIEW.id} loaded={VIEW} onBack={() => undefined} onStarted={() => undefined} />,
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    expect(ipcMock.hubRepo).not.toHaveBeenCalled();
+    expect(screen.getAllByRole("button", { name: "Download" })).toHaveLength(2);
+  });
+});
+
 // ---- A model whose kind this version can't open yet ----------------------------------
 //
 // The owner's photo: a red box saying the files "would not load", over a memory verdict on
