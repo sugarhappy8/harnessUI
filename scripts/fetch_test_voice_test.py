@@ -47,6 +47,9 @@ class Web:
         if req.full_url not in self.pages:
             raise OSError(f"nothing at {req.full_url}")
         page = self.pages[req.full_url]
+        if page is None:
+            # A fresh answer for every try: `broken` gives it, or raises as the server would.
+            page = self.broken()
         return contextlib.closing(page if isinstance(page, io.IOBase) else io.BytesIO(page))
 
 
@@ -67,10 +70,13 @@ class Fetching(unittest.TestCase):
         self.backbone = pin("backbone.gguf", BACKBONE)
         self.speech_file = pin("mmproj-backbone.gguf", SPEECH_FILE)
         self.web = Web({fv.url(self.backbone.name): BACKBONE, fv.url(self.speech_file.name): SPEECH_FILE})
+        self.waited = []
         for patch in (
             mock.patch.object(fv, "BACKBONE", self.backbone),
             mock.patch.object(fv, "SPEECH_FILE", self.speech_file),
             mock.patch.object(fv.urllib.request, "urlopen", self.web),
+            # No test waits for real: the pauses between tries are only recorded.
+            mock.patch.object(fv.time, "sleep", self.waited.append),
         ):
             patch.start()
             self.addCleanup(patch.stop)
@@ -131,17 +137,52 @@ class Fetching(unittest.TestCase):
                     fv.main()
                 self.assertIn("mmproj-backbone.gguf", str(stop.exception.code), "it says which file")
                 self.assertIn("checksum mismatch", str(stop.exception.code))
+                self.assertIn("after 3 tries", str(stop.exception.code))
                 self.assertEqual(out.getvalue(), "", "nothing is printed, so nothing reaches $GITHUB_ENV")
                 self.assertEqual(self.files(), ["backbone.gguf"], "the wrong file is gone and has no name")
 
-    def test_a_download_that_breaks_leaves_no_file(self):
-        self.web.pages[fv.url(self.backbone.name)] = CutOff(BACKBONE)
+    def test_a_download_that_keeps_breaking_stops_the_run_and_leaves_no_file(self):
+        self.web.pages[fv.url(self.backbone.name)] = None
+        self.web.broken = lambda: CutOff(BACKBONE)
         out = io.StringIO()
-        with self.assertRaises(OSError), contextlib.redirect_stdout(out), \
+        with self.assertRaises(SystemExit) as stop, contextlib.redirect_stdout(out), \
                 mock.patch.object(sys, "argv", ["fetch_test_voice.py", str(self.dir)]):
             fv.main()
+        self.assertIn("download failed", str(stop.exception.code))
+        self.assertIn("backbone.gguf", str(stop.exception.code))
+        self.assertEqual([url for _, url, _, _ in self.web.asked], [fv.url(self.backbone.name)] * 3, "three tries, then it stops")
+        self.assertEqual(self.waited, list(fv.PAUSES), "a pause before the second and the third try")
         self.assertEqual(self.files(), [], "neither the file nor a temporary one")
         self.assertEqual(out.getvalue(), "")
+
+    def test_a_download_cut_short_once_is_tried_again_and_then_kept(self):
+        # A connection that closes early gives no error, only too few bytes: this is what
+        # failed one CI run ("checksum mismatch" on a file that was right an hour before).
+        served = [SPEECH_FILE[: len(SPEECH_FILE) // 2], SPEECH_FILE]
+        self.web.pages[fv.url(self.speech_file.name)] = None
+        self.web.broken = lambda: io.BytesIO(served.pop(0))
+        printed = self.run_main(str(self.dir))
+        self.assertEqual((self.dir / "mmproj-backbone.gguf").read_bytes(), SPEECH_FILE)
+        self.assertEqual(self.waited, [fv.PAUSES[0]], "one pause, before the second try")
+        self.assertEqual(self.files(), ["backbone.gguf", "mmproj-backbone.gguf"], "no temporary file is left")
+        self.assertIn("TEST_VOICE_MMPROJ=", printed)
+
+    def test_the_message_says_how_many_bytes_came(self):
+        self.web.pages[fv.url(self.speech_file.name)] = SPEECH_FILE[:100]
+        with self.assertRaises(SystemExit) as stop, contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(sys, "argv", ["fetch_test_voice.py", str(self.dir)]):
+            fv.main()
+        self.assertIn(f"got 100 bytes, expected {len(SPEECH_FILE)}", str(stop.exception.code))
+
+    def test_a_refusal_from_the_server_is_tried_again_and_named_by_its_status(self):
+        refusal = fv.urllib.error.HTTPError(fv.url(self.backbone.name), 429, "Too Many Requests", None, None)
+        self.web.pages[fv.url(self.backbone.name)] = None
+        self.web.broken = mock.Mock(side_effect=refusal)
+        with self.assertRaises(SystemExit) as stop, contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(sys, "argv", ["fetch_test_voice.py", str(self.dir)]):
+            fv.main()
+        self.assertIn("download failed (429)", str(stop.exception.code))
+        self.assertEqual(self.web.broken.call_count, 3)
 
     def test_without_a_folder_the_files_go_where_ci_caches_them(self):
         with mock.patch.object(fv, "fetch", side_effect=lambda dest_dir, pin: dest_dir / pin.name) as fetch:
