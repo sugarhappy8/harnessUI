@@ -15,7 +15,8 @@
         "extra": {
           "role": "llm"
         }
-      }
+      },
+      "apart": null
     },
     {
       "path": "Qwen-Image-2.1-Turbo-Uncensored-AD-Q3_K.gguf",
@@ -25,7 +26,8 @@
         "extra": {
           "role": "llm"
         }
-      }
+      },
+      "apart": null
     },
     {
       "path": "Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf",
@@ -35,7 +37,8 @@
         "extra": {
           "role": "llm"
         }
-      }
+      },
+      "apart": null
     },
     {
       "path": "Qwen-Image-2.1-Turbo-Uncensored-AD-Q5_K.gguf",
@@ -45,7 +48,8 @@
         "extra": {
           "role": "llm"
         }
-      }
+      },
+      "apart": null
     },
     {
       "path": "Qwen-Image-2.1-Turbo-Uncensored-AD-Q6_K.gguf",
@@ -55,7 +59,8 @@
         "extra": {
           "role": "llm"
         }
-      }
+      },
+      "apart": null
     },
     {
       "path": "Qwen-Image-2.1-Turbo-Uncensored-BF16.gguf",
@@ -65,7 +70,8 @@
         "extra": {
           "role": "llm"
         }
-      }
+      },
+      "apart": null
     },
     {
       "path": "Qwen-Image-2.1-Turbo-Uncensored-Q8_0.gguf",
@@ -75,7 +81,8 @@
         "extra": {
           "role": "llm"
         }
-      }
+      },
+      "apart": null
     },
     {
       "path": "mmproj-Qwen-Image-2.1-Turbo-Uncensored-BF16.gguf",
@@ -85,7 +92,8 @@
         "extra": {
           "role": "llm-vision"
         }
-      }
+      },
+      "apart": null
     },
     {
       "path": "mmproj-Qwen-Image-2.1-Turbo-Uncensored-F16.gguf",
@@ -95,7 +103,8 @@
         "extra": {
           "role": "llm-vision"
         }
-      }
+      },
+      "apart": null
     }
   ],
   "licence": {

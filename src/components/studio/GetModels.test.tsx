@@ -108,7 +108,7 @@ function supported(patch: Partial<LocalRepo> = {}): LocalRepo {
     author: "someone",
     summary: null,
     verdict: { works: { version: "z-image", kind: "picture", recipe: null } },
-    files: [{ file: "z-image-turbo-Q5_K_M.gguf", quant: "Q5_K_M", label: works, plan: plan(), best: true }],
+    files: [{ file: "z-image-turbo-Q5_K_M.gguf", name: "Q5_K_M", quant: "Q5_K_M", label: works, plan: plan(), best: true, apart: null }],
     loras: [],
     fileViews: [],
     licence: apache,
@@ -283,7 +283,7 @@ describe("the pieces", () => {
 
   it("a gated repository whose files could not be read needs a token, or its terms", () => {
     const unread = (reason: "needsToken" | "needsTerms" | "budget"): LocalRepo =>
-      supported({ files: [], fileViews: [{ path: "m.gguf", sizeBytes: 1, quant: null, label: { notRead: { reason } } }] });
+      supported({ files: [], fileViews: [{ path: "m.gguf", sizeBytes: 1, quant: null, label: { notRead: { reason } }, apart: null }] });
     expect(gateProblem(unread("needsToken"))).toBe("hf_needs_token");
     expect(gateProblem(unread("needsTerms"))).toBe("hf_needs_terms");
     expect(gateProblem(unread("budget"))).toBeNull();
@@ -808,7 +808,9 @@ describe("Get models", () => {
         repo: "black-forest-labs/FLUX.1-Kontext-dev",
         files: [],
         gate: { mode: "auto", collects: [] },
-        fileViews: [{ path: "flux1-kontext-dev.safetensors", sizeBytes: 23_800_000_000, quant: null, label: { notRead: { reason } } }],
+        fileViews: [
+          { path: "flux1-kontext-dev.safetensors", sizeBytes: 23_800_000_000, quant: null, label: { notRead: { reason } }, apart: null },
+        ],
         verdict: { works: { version: "flux", kind: "pictureEdit", recipe: null } },
       });
     await showLocal();

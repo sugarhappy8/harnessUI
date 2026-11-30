@@ -2721,6 +2721,10 @@ export const MODEL_DETAIL = {
   duty: (obligation: string) => `The licence asks you to ${SETTING_WORDS.midSentence(obligation)}`,
   /** While a new plan is asked for, after a change of model type or a file chosen. */
   planning: "Updating the files…",
+  /** Beside a file's name when another file in the list has the same name: the folder that
+   *  tells them apart ("Folder: fp8"), or that it is in none. */
+  folder: (folder: string) => `Folder: ${folder}`,
+  topFolder: "Top folder",
 } as const;
 
 /** Studio's downloads (Task U7, design 10.3): a model's or a LoRA's download on its card, in the

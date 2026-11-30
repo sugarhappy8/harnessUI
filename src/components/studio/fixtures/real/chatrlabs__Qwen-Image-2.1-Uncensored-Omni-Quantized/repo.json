@@ -16,7 +16,8 @@
       },
       "path": "qwen-image-2.1-step90000-BF16.gguf",
       "quant": "BF16",
-      "sizeBytes": 14230297376
+      "sizeBytes": 14230297376,
+      "apart": null
     },
     {
       "label": {
@@ -31,7 +32,8 @@
       },
       "path": "qwen-image-2.1-step90000-BF16/diffusion_pytorch_model.safetensors",
       "quant": "BF16",
-      "sizeBytes": 14230284680
+      "sizeBytes": 14230284680,
+      "apart": null
     },
     {
       "label": {
@@ -46,7 +48,8 @@
       },
       "path": "qwen-image-2.1-step90000-FP8-comfy.safetensors",
       "quant": null,
-      "sizeBytes": 7116789419
+      "sizeBytes": 7116789419,
+      "apart": null
     },
     {
       "label": {
@@ -57,7 +60,10 @@
       },
       "path": "qwen-image-2.1-step90000-FP8-torchao/diffusion_pytorch_model.safetensors",
       "quant": null,
-      "sizeBytes": 7121232808
+      "sizeBytes": 7121232808,
+      "apart": {
+        "folder": "qwen-image-2.1-step90000-FP8-torchao"
+      }
     },
     {
       "label": {
@@ -72,7 +78,8 @@
       },
       "path": "qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors",
       "quant": null,
-      "sizeBytes": 7256791144
+      "sizeBytes": 7256791144,
+      "apart": null
     },
     {
       "label": {
@@ -83,7 +90,10 @@
       },
       "path": "qwen-image-2.1-step90000-INT8-bnb/diffusion_pytorch_model.safetensors",
       "quant": null,
-      "sizeBytes": 7121153192
+      "sizeBytes": 7121153192,
+      "apart": {
+        "folder": "qwen-image-2.1-step90000-INT8-bnb"
+      }
     },
     {
       "label": {
@@ -94,7 +104,10 @@
       },
       "path": "qwen-image-2.1-step90000-NF4-bnb/diffusion_pytorch_model.safetensors",
       "quant": null,
-      "sizeBytes": 3670960573
+      "sizeBytes": 3670960573,
+      "apart": {
+        "folder": "qwen-image-2.1-step90000-NF4-bnb"
+      }
     },
     {
       "label": {
@@ -105,7 +118,8 @@
       },
       "path": "qwen-image-2.1-step90000-NVFP4-comfy.safetensors",
       "quant": "NVFP4",
-      "sizeBytes": 4197574792
+      "sizeBytes": 4197574792,
+      "apart": null
     },
     {
       "label": {
@@ -120,7 +134,8 @@
       },
       "path": "qwen-image-2.1-step90000-Q4_0.gguf",
       "quant": "Q4_0",
-      "sizeBytes": 4197522208
+      "sizeBytes": 4197522208,
+      "apart": null
     },
     {
       "label": {
@@ -135,7 +150,8 @@
       },
       "path": "qwen-image-2.1-step90000-Q4_K_M.gguf",
       "quant": "Q4_K_M",
-      "sizeBytes": 4474346272
+      "sizeBytes": 4474346272,
+      "apart": null
     },
     {
       "label": {
@@ -150,7 +166,8 @@
       },
       "path": "qwen-image-2.1-step90000-Q5_K_M.gguf",
       "quant": "Q5_K_M",
-      "sizeBytes": 5212543776
+      "sizeBytes": 5212543776,
+      "apart": null
     },
     {
       "label": {
@@ -165,7 +182,8 @@
       },
       "path": "qwen-image-2.1-step90000-Q6_K.gguf",
       "quant": "Q6_K",
-      "sizeBytes": 5996878624
+      "sizeBytes": 5996878624,
+      "apart": null
     },
     {
       "label": {
@@ -180,7 +198,8 @@
       },
       "path": "qwen-image-2.1-step90000-Q8_0.gguf",
       "quant": "Q8_0",
-      "sizeBytes": 7687183136
+      "sizeBytes": 7687183136,
+      "apart": null
     }
   ],
   "files": [
@@ -333,7 +352,9 @@
         "totalBytes": 24774356344,
         "untested": false
       },
-      "quant": "BF16"
+      "quant": "BF16",
+      "name": "qwen-image-2.1-step90000-BF16.gguf",
+      "apart": null
     },
     {
       "best": false,
@@ -484,7 +505,9 @@
         "totalBytes": 24774343648,
         "untested": false
       },
-      "quant": "BF16"
+      "quant": "BF16",
+      "name": "diffusion_pytorch_model.safetensors",
+      "apart": null
     },
     {
       "best": true,
@@ -635,7 +658,9 @@
         "totalBytes": 18231242104,
         "untested": false
       },
-      "quant": "Q8_0"
+      "quant": "Q8_0",
+      "name": "Q8_0",
+      "apart": null
     },
     {
       "best": false,
@@ -786,7 +811,9 @@
         "totalBytes": 17800850112,
         "untested": false
       },
-      "quant": ""
+      "quant": "",
+      "name": "qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors",
+      "apart": null
     },
     {
       "best": false,
@@ -937,7 +964,9 @@
         "totalBytes": 17660848387,
         "untested": false
       },
-      "quant": ""
+      "quant": "",
+      "name": "qwen-image-2.1-step90000-FP8-comfy.safetensors",
+      "apart": null
     },
     {
       "best": false,
@@ -1088,7 +1117,9 @@
         "totalBytes": 16540937592,
         "untested": false
       },
-      "quant": "Q6_K"
+      "quant": "Q6_K",
+      "name": "Q6_K",
+      "apart": null
     },
     {
       "best": false,
@@ -1239,7 +1270,9 @@
         "totalBytes": 15756602744,
         "untested": false
       },
-      "quant": "Q5_K_M"
+      "quant": "Q5_K_M",
+      "name": "Q5_K_M",
+      "apart": null
     },
     {
       "best": false,
@@ -1390,7 +1423,9 @@
         "totalBytes": 15018405240,
         "untested": false
       },
-      "quant": "Q4_K_M"
+      "quant": "Q4_K_M",
+      "name": "Q4_K_M",
+      "apart": null
     },
     {
       "best": false,
@@ -1541,7 +1576,9 @@
         "totalBytes": 14741581176,
         "untested": false
       },
-      "quant": "Q4_0"
+      "quant": "Q4_0",
+      "name": "Q4_0",
+      "apart": null
     }
   ],
   "gate": {
@@ -1603,7 +1640,7 @@
   "loras": [],
   "readFiles": 7,
   "repo": "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized",
-  "summary": "[![Try the Playground](https://img.shields.io/badge/Playground-Try_it_live-2563eb?style=for-the-badge)](https://thechatr.ai/playground) [![Base model](https://img.shields.io/badge/Hugging_Face-Base_model-ffcc4d?style=for-the-badge)](https://huggingface.co/Qwen/Qwen-Image-2.1) [![Chatr AI](https://img.shields.io/static/v1?label=CHATR%20AI&message=SUPPORT%20OUR%20RESEARCH&color=8B5CF6&labelColor=55…",
+  "summary": null,
   "unreadFiles": 0,
   "verdict": {
     "works": {

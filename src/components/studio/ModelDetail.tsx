@@ -43,6 +43,7 @@ import { fitDotClass, GateLine, gateProblem, useTokenSaved, VerdictBadge, Warnin
 import { CARD_BUTTON } from "./styles";
 import { PanelBoundary } from "../CrashNotice";
 import type {
+  Apart,
   Gate,
   Licence,
   LocalEntry,
@@ -65,7 +66,8 @@ import type {
 // 1. what it is (its verdict and who published it) and its summary;
 // 2. *Main file*: one choice per quantisation or precision, each with its size and fit word,
 //    *Best for this computer* marked and chosen first (with none, the smallest is). A file that
-//    may not fit stays choosable: a warning, never a refusal (design 9.2);
+//    may not fit stays choosable: a warning, never a refusal (design 9.2). Two choices never
+//    read the same: one whose name another has says its precision or its folder too (0.3.0);
 // 3. *Model type*, when the file's version can run with more than one recipe;
 // 4. *Extra files Studio adds* (PlanParts): each part's role, size, licence and whether it is
 //    already on this computer; a part with no file offers *Choose a file* (.safetensors, .sft or
@@ -83,7 +85,7 @@ import type {
 //    too;
 // 7. OtherFiles: the LoRAs, each with *Download LoRA*, and the files Studio can't run (or only
 //    adds to a model), each with what it is and a quiet *Download file anyway* (0.1.2's plain
-//    download). A file Studio can't place (weights of no known kind, or one not read for the
+//    download); one whose name another of them has says its folder beside it (0.3.0). A file Studio can't place (weights of no known kind, or one not read for the
 //    budget or a failed read) also offers *Set it up yourself* (design 7.5; never a pickle
 //    file): ByHandSetup, a Model type, its plan as in 4–6, and Download with that choice, an
 //    untested set-up.
@@ -144,12 +146,14 @@ function firstChoice(repo: LocalRepo): LocalFileChoice | null {
   return repo.files.reduce<LocalFileChoice | null>((small, f) => (small === null || sizeOf(repo, f) < sizeOf(repo, small) ? f : small), null);
 }
 
-/** Each main file's name on its choice: its quantisation, else (none, or two files with the
- *  same one) the file's name. */
-function choiceLabels(files: LocalFileChoice[]): Map<string, string> {
-  const count = new Map<string, number>();
-  for (const f of files) count.set(f.quant, (count.get(f.quant) ?? 0) + 1);
-  return new Map(files.map((f) => [f.file, f.quant !== "" && count.get(f.quant) === 1 ? f.quant : visiblePath(nameOf(f.file))]));
+/** What a file listed under a name another file in its list has says beside that name (the
+ *  backend's `studio::apart` finds it): its quantisation or precision, or its folder
+ *  ("Folder: fp8"; "Top folder" for a file in none); `null` for a name no other has. A folder's
+ *  name is from Hugging Face: shown with invisible characters as codes. */
+export function apartWords(apart: Apart | null | undefined): string | null {
+  if (!apart) return null;
+  if ("format" in apart) return visiblePath(apart.format);
+  return apart.folder === "" ? MODEL_DETAIL.topFolder : MODEL_DETAIL.folder(visiblePath(apart.folder));
 }
 
 /** A repository's licences, with its set-up plan's when it has one: each licence once (by its
@@ -364,7 +368,6 @@ function RepoReview(props: { repo: LocalRepo; local: LocalModels }) {
   const main = plan ? mainSlot(plan.slots) : null;
   const licences = repoLicences(repo, plan);
   const licenceOf = new Map(licences.map((l) => [l.id, l]));
-  const labels = choiceLabels(repo.files);
   const lorasOnly = repo.files.length === 0 && repo.verdict !== "unknown" && "lora" in repo.verdict;
 
   return (
@@ -381,7 +384,8 @@ function RepoReview(props: { repo: LocalRepo; local: LocalModels }) {
           <MainFileList
             choices={repo.files.map((f) => ({
               value: f.file,
-              label: labels.get(f.file) ?? f.file,
+              label: visiblePath(f.name),
+              apart: apartWords(f.apart),
               sizeBytes: sizeOf(repo, f),
               fit: f === chosen ? plan.fit : f.plan.fit,
               fitKnown: fitKnown(f === chosen ? plan : f.plan),
@@ -497,6 +501,8 @@ function ByHandSetup(props: { repo: LocalRepo; file: string; local: LocalModels;
   const installed = local.installed.some((m) => m.id === id);
   const plan = made?.plan ?? null;
   const name = visiblePath(nameOf(file));
+  // Which file, when another in the list has its name: "model.safetensors (Folder: fp8)".
+  const apart = apartWords(repo.fileViews.find((v) => v.path === file)?.apart);
 
   /** Asks for the plan with `next`; only the last answer is kept. */
   function replan(next: SetupChoice) {
@@ -551,7 +557,10 @@ function ByHandSetup(props: { repo: LocalRepo; file: string; local: LocalModels;
       <Why>{MODEL_DETAIL.missingWhy(missingRoles(plan))}</Why>
     ) : null;
   return (
-    <Section title={SETUP.yourself} note={<p className="text-sm text-fg-muted">{MODEL_DETAIL.byHandFor(name)}</p>}>
+    <Section
+      title={SETUP.yourself}
+      note={<p className="text-sm text-fg-muted">{MODEL_DETAIL.byHandFor(apart ? `${name} (${apart})` : name)}</p>}
+    >
       <div className="flex flex-wrap items-end gap-x-3 gap-y-1.5">
         <div className="min-w-56">
           <SelectField
@@ -721,17 +730,21 @@ function Summary(props: { badge: ReactNode; by: string; summary: string | null; 
         )}
         {props.link && <span className="ml-auto">{props.link}</span>}
       </div>
-      {props.summary && <p className="text-sm leading-relaxed text-fg">{props.summary}</p>}
+      {/* A word longer than the panel is wide (an address in a model card) wraps too. */}
+      {props.summary && <p className="text-sm leading-relaxed break-words text-fg">{props.summary}</p>}
       {props.note && <p className="text-xs text-fg-muted">{props.note}</p>}
     </div>
   );
 }
 
-/** One main file to choose: its name on the choice, its own size, its fit here, and whether it
- *  is the best for this computer. */
+/** One main file to choose: its name on the choice (the backend's: its quantisation, or its
+ *  file's name), what tells it from another choice of that name, its own size, its fit here,
+ *  and whether it is the best for this computer. */
 interface MainChoice {
   value: string;
   label: string;
+  /** Said under its name while another choice has the same name (default: nothing). */
+  apart?: string | null;
   sizeBytes: number;
   fit: LocalFit;
   /** `false` while the file's set-up lacks a part: its fit is not said (default: said). */
@@ -814,19 +827,26 @@ function RadioMark() {
   );
 }
 
-/** A main file choice's words: its name and size, its fit word (with its colour), and the best
- *  for this computer's mark. */
+/** A main file choice's words: its name and size, what tells it from another choice of that
+ *  name (on a line of its own: a tile is narrow, and a folder's name wraps rather than be cut
+ *  off), its fit word (with its colour), and the best for this computer's mark. */
 function ChoiceBody(props: { choice: MainChoice; mark: ReactNode }) {
   const { choice: c } = props;
   return (
     <>
       <span className="flex min-w-0 items-center gap-2">
         {props.mark}
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold">
+        {/* A long file name is cut short here: its whole path is its tooltip. */}
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={visiblePath(c.value)}>
           <bdi dir="ltr">{c.label}</bdi>
         </span>
         <span className="shrink-0 text-sm text-fg-muted tabular-nums">{formatBytes(c.sizeBytes)}</span>
       </span>
+      {c.apart && (
+        <span className="pl-6 text-sm break-words text-fg-muted">
+          <bdi dir="ltr">{c.apart}</bdi>
+        </span>
+      )}
       {c.fitKnown !== false && (
         <span className="flex items-start gap-1.5 pl-6 text-sm text-fg-muted">
           <span className={`mt-1.5 inline-block size-2 shrink-0 rounded-full ${fitDotClass(c.fit)}`} aria-hidden />
@@ -1019,13 +1039,23 @@ function FilesLink(props: { repo: LocalRepo }) {
 
 /** A file row's name and what it is: "Can't run in Studio: …", "Extra file · Decoder (VAE)",
  *  "LoRA for SDXL" (a LoRA whose model type is not known says so, and is never said not to fit,
- *  ruling R6-lora-none), with its size. */
+ *  ruling R6-lora-none), with its size. A name another row has too says its folder beside it
+ *  ("model.safetensors · Folder: fp8"). */
 function FileWords(props: { file: RepoFileView; nameId: string }) {
   const { file: f } = props;
+  const apart = apartWords(f.apart);
   return (
     <div className="min-w-0 flex-1">
-      <p id={props.nameId} className="truncate text-sm font-medium" title={visiblePath(f.path)}>
+      {/* Another file in the list has this name: what tells them apart is beside it, and the line
+          wraps rather than cut that off (a folder's name differs at its end). */}
+      <p id={props.nameId} className={`text-sm font-medium ${apart ? "break-words" : "truncate"}`} title={visiblePath(f.path)}>
         <bdi dir="ltr">{visiblePath(nameOf(f.path))}</bdi>
+        {apart && (
+          <span className="font-normal text-fg-muted">
+            {" · "}
+            <bdi dir="ltr">{apart}</bdi>
+          </span>
+        )}
       </p>
       <p className="text-xs text-fg-muted">
         {fileLabelWords(f.label, f.path)} · {formatBytes(f.sizeBytes)}

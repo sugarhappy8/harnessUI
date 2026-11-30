@@ -14,6 +14,7 @@ import type { DownloadGroup } from "../../lib/types";
 import { LOCAL } from "./fixtures/models";
 import qwen21RepoJson from "./fixtures/real/chatrlabs__Qwen-Image-2.1-Uncensored-Omni-Quantized/repo.json";
 import type {
+  Apart,
   FileLabel,
   Licence,
   LocalEntry,
@@ -141,8 +142,11 @@ const works: FileLabel = {
   works: { version: "z-image", recipe: "z-image-turbo", kind: "picture", part: null, parameters: 6_150_000_000, folder: false },
 };
 
-function choice(file: string, quant: string, size: number, fit: LocalFit, best: boolean): LocalFileChoice {
-  return { file, quant, label: works, plan: zPlan(file, size, fit), best };
+/** A main file's choice, named as the backend names it: by its quantisation, or with none by
+ *  its file's name. */
+function choice(file: string, quant: string, size: number, fit: LocalFit, best: boolean, apart: Apart | null = null): LocalFileChoice {
+  const name = quant !== "" ? quant : (file.split("/").pop() ?? file);
+  return { file, name, quant, label: works, plan: zPlan(file, size, fit), best, apart };
 }
 
 /** Its three files, largest set-up first: Q5_K_M is the largest that fits, Q8_0 may not fit. */
@@ -150,8 +154,14 @@ const Q8 = choice("z-image-turbo-Q8_0.gguf", "Q8_0", 6_700_000_000, tooBig, fals
 const Q5 = choice("z-image-turbo-Q5_K_M.gguf", "Q5_K_M", 4_300_000_000, fits, true);
 const Q4 = choice("z-image-turbo-Q4_K.gguf", "Q4_K", 3_600_000_000, fits, false);
 
-function view(path: string, sizeBytes: number, label: FileLabel, quant: string | null = null): RepoFileView {
-  return { path, sizeBytes, quant, label };
+function view(
+  path: string,
+  sizeBytes: number,
+  label: FileLabel,
+  quant: string | null = null,
+  apart: Apart | null = null,
+): RepoFileView {
+  return { path, sizeBytes, quant, label, apart };
 }
 
 function supported(patch: Partial<LocalRepo> = {}): LocalRepo {
@@ -362,7 +372,7 @@ describe("a result's detail panel", () => {
     const file = "flux1-Q4_K_S.gguf";
     const own = zPlan(file, 6_800_000_000, fits, { recipe: schnell, recipes: [schnell, dev] });
     vi.mocked(api.studioSetupPlan).mockResolvedValue({ ...own, recipe: dev, untested: true });
-    const panel = await openRepo(supported({ files: [{ ...Q4, file, quant: "Q4_K_S", plan: own, best: true }] }));
+    const panel = await openRepo(supported({ files: [{ ...Q4, file, name: "Q4_K_S", quant: "Q4_K_S", plan: own, best: true }] }));
     const type = within(panel).getByRole("combobox", { name: "Model type" });
     expect(type.textContent).toContain("FLUX.1 schnell");
     fireEvent.pointerDown(type, { button: 0, ctrlKey: false, pointerType: "mouse" });
@@ -693,6 +703,28 @@ describe("a result's detail panel", () => {
     expect(api.studioLocalDownload).toHaveBeenCalledWith(mystery, choice);
   });
 
+  it("Set it up yourself says which of two files with the same name it sets up", async () => {
+    const unknown: FileLabel = { cannotRun: { reason: "unknownWeights", version: null } };
+    const repo = supported({
+      repo: "someone/two-unplaced",
+      verdict: unknown,
+      files: [],
+      fileViews: [
+        view("v1/model.safetensors", 6_000_000_000, unknown, null, { folder: "v1" }),
+        view("v2/model.safetensors", 6_000_000_000, unknown, null, { folder: "v2" }),
+        view("other.safetensors", 6_000_000_000, unknown),
+      ],
+      byHandRecipes: [{ id: "sdxl-checkpoint", name: "SDXL", kind: "picture" }],
+    });
+    const panel = await openRepo(repo);
+    const files = within(panel).getByRole("region", { name: "Other files in this repository" });
+    const yourself = within(files).getAllByRole("button", { name: "Set it up yourself" });
+    await click(yourself[1]!);
+    within(panel).getByText("Set up model.safetensors (Folder: v2) as:");
+    await click(yourself[2]!);
+    within(panel).getByText("Set up other.safetensors as:");
+  });
+
   it("a pickle file of a repository that works is never a main file", async () => {
     const pickle: FileLabel = { cannotRun: { reason: "pickle", version: null } };
     const repo = supported({ fileViews: [...supported().fileViews, view("z-image-turbo.ckpt", 12_300_000_000, pickle)] });
@@ -722,7 +754,7 @@ describe("a result's detail panel", () => {
       toFetchBytes: 6_940_000_000,
     };
     const panel = await openRepo(
-      supported({ repo: sdxl, verdict: { works: { version: "sdxl", kind: "picture", recipe: null } }, files: [{ file, quant: "fp16", label, plan, best: true }], licence: openrail, licences: [openrail], fileViews: [] }),
+      supported({ repo: sdxl, verdict: { works: { version: "sdxl", kind: "picture", recipe: null } }, files: [{ file, name: "fp16", quant: "fp16", label, plan, best: true, apart: null }], licence: openrail, licences: [openrail], fileViews: [] }),
     );
     const licences = within(panel).getByRole("region", { name: "Licences" });
     const row = within(licences).getByText("Commercial use allowed, with use rules").closest<HTMLElement>("[data-licence]")!;
@@ -849,11 +881,88 @@ describe("a result's detail panel", () => {
 
   it("a searched file's name shows with invisible characters as codes, and goes to the download as it came", async () => {
     const file = "z-image‮turbo.gguf";
-    const panel = await openRepo(supported({ files: [{ ...Q5, file, quant: "" }] }));
+    const panel = await openRepo(supported({ files: [{ ...Q5, file, name: file, quant: "" }] }));
     expect(within(panel).getAllByText("z-image\\u{202E}turbo.gguf").length).toBeGreaterThan(0);
     await click(downloadButton(panel));
     expect(api.studioLocalDownload).toHaveBeenCalledWith(source(file), null);
     expect(new XMLSerializer().serializeToString(document.body)).not.toContain("‮");
+  });
+
+  // Known item D15: several choices could share one file name.
+  it("main files with the same name each say what tells them apart; a name of its own says nothing more", async () => {
+    const small = choice("512/model.safetensors", "", 2_100_000_000, fits, false, { folder: "512" });
+    const large = choice("1024/model.safetensors", "", 2_300_000_000, fits, false, { folder: "1024" });
+    const top = choice("model.safetensors", "", 2_500_000_000, fits, false, { folder: "" });
+    const panel = await openRepo(supported({ files: [Q8, top, large, small], fileViews: [] }));
+    const main = within(panel).getByRole("radiogroup", { name: "Main file" });
+    const [q8, atTop, at1024, at512] = within(main).getAllByRole("radio");
+    // The name stays as it is; the folder is beside it.
+    for (const r of [atTop!, at1024!, at512!]) within(r).getByText("model.safetensors");
+    within(at512!).getByText("Folder: 512");
+    within(at1024!).getByText("Folder: 1024");
+    within(atTop!).getByText("Top folder");
+    // No two choices read the same.
+    const said = within(main)
+      .getAllByRole("radio")
+      .map((r) => r.textContent);
+    expect(new Set(said).size).toBe(said.length);
+    // A choice whose name no other has says nothing more.
+    expect(within(q8!).queryByText(/Folder|folder/)).toBeNull();
+    // Choosing one of them still sends its own file.
+    await click(at512!);
+    await click(downloadButton(panel));
+    expect(api.studioLocalDownload).toHaveBeenCalledWith(source("512/model.safetensors"), null);
+  });
+
+  it("a choice is named as the backend names it, and says the precision that tells it from another of its name", async () => {
+    const f16 = { ...choice("F16/model.safetensors", "F16", 4_000_000_000, fits, false, { format: "F16" }), name: "model.safetensors" };
+    const bf16 = { ...choice("BF16/model.safetensors", "BF16", 4_000_000_000, fits, false, { format: "BF16" }), name: "model.safetensors" };
+    const panel = await openRepo(supported({ files: [f16, bf16], fileViews: [] }));
+    const [first, second] = within(panel).getAllByRole("radio");
+    within(first!).getByText("model.safetensors");
+    within(first!).getByText("F16");
+    within(second!).getByText("model.safetensors");
+    within(second!).getByText("BF16");
+    expect(within(panel).queryByText(/Folder/)).toBeNull();
+  });
+
+  it("other files with the same name say their folders beside it; a name of its own says nothing more", async () => {
+    const bnb: FileLabel = { cannotRun: { reason: "bnb8", version: null } };
+    const repo = supported({
+      fileViews: [
+        view("qwen-FP8-torchao/diffusion_pytorch_model.safetensors", 7_100_000_000, { cannotRun: { reason: "torchao", version: null } }, null, {
+          folder: "qwen-FP8-torchao",
+        }),
+        view("qwen-INT8-bnb/diffusion_pytorch_model.safetensors", 7_100_000_000, bnb, null, { folder: "qwen-INT8-bnb" }),
+        view("vae/ae.safetensors", 335_000_000, { extra: { role: "vae" } }),
+        view("loras/style.safetensors", 150_000_000, { lora: { base: "z-image" } }, null, { folder: "loras" }),
+        view("old/style.safetensors", 150_000_000, { lora: { base: "z-image" } }, null, { folder: "old" }),
+      ],
+    });
+    const panel = await openRepo(repo);
+    const files = within(panel).getByRole("region", { name: "Other files in this repository" });
+    const rows = within(files).getAllByRole("listitem");
+    const words = rows.map((r) => r.querySelector("p")!.textContent);
+    expect(words).toEqual([
+      "style.safetensors · Folder: loras",
+      "style.safetensors · Folder: old",
+      "diffusion_pytorch_model.safetensors · Folder: qwen-FP8-torchao",
+      "diffusion_pytorch_model.safetensors · Folder: qwen-INT8-bnb",
+      "ae.safetensors",
+    ]);
+    // Each button is still described by its own row's name, folder and all.
+    const anyway = within(rows[3]!).getByRole("button", { name: "Download file anyway" });
+    expect(document.getElementById(anyway.getAttribute("aria-describedby")!)!.textContent).toBe(
+      "diffusion_pytorch_model.safetensors · Folder: qwen-INT8-bnb",
+    );
+  });
+
+  it("a folder's name from Hugging Face shows with invisible characters as codes", async () => {
+    const hidden = choice("a‮b/model.safetensors", "", 2_100_000_000, fits, false, { folder: "a‮b" });
+    const other = choice("c/model.safetensors", "", 2_300_000_000, fits, false, { folder: "c" });
+    const panel = await openRepo(supported({ files: [hidden, other], fileViews: [] }));
+    within(panel).getByText("Folder: a\\u{202E}b");
+    expect(panel.textContent).not.toContain("‮");
   });
 
   it("a download that could not start says why, and Download stays", async () => {
