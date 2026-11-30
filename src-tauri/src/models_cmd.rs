@@ -149,6 +149,13 @@ pub async fn load_local_model(
         check_ctx(s.ctx)?;
     }
     settings::remember_local_model(&state, &path).await;
+    // What no engine opens as a chat (a speech or picture model, an early layout) is refused
+    // from the file's first bytes, as if the engine knew every kind, before the plan reads
+    // the file at length: a speech model's header can run to tens of megabytes.
+    if let Some(refusal) = unknown_kind_refusal(&model, None, true) {
+        state.runtime.cancel_waiting();
+        return Err(refusal);
+    }
     let plan = load::plan(&state, &path, settings.clone()).await;
     // A newer load cancels a change that waits, even when nothing needs to change.
     if state
@@ -1081,6 +1088,32 @@ mod tests {
             assert!(e.next_step.contains("newer upload"), "{}", e.next_step);
             assert!(refusal(header("inkling2"), backend, dev).is_none());
         }
+    }
+
+    /// A speech model's header can run to tens of megabytes (38 MB in one), and the plan of a
+    /// load reads the header and the tensor table whole, which takes many seconds for such a
+    /// file. What no engine opens as a chat is refused from the file's first bytes before
+    /// that, so a speech model opened from disk is refused at once, not after the wait.
+    #[test]
+    fn what_no_engine_opens_is_refused_before_the_file_is_read_at_length() {
+        // A checkout on Windows ends its lines in "\r\n".
+        let source = include_str!("models_cmd.rs").replace("\r\n", "\n");
+        let start = source
+            .find("pub async fn load_local_model(")
+            .expect("load_local_model");
+        let body = &source[start..];
+        let body = &body[..body.find("\n}\n").expect("the end of load_local_model")];
+        let early = body
+            .find("unknown_kind_refusal(&model, None, true)")
+            .expect("the refusal from the first bytes, as if the engine knew every kind");
+        let plan = body.find("load::plan(").expect("the load's plan");
+        assert!(early < plan, "refused before the file is read at length");
+        // The kinds a newer engine may bring are left to the check after the plan, which
+        // knows the backend the load would start on.
+        let later = body
+            .rfind("unknown_kind_refusal(")
+            .expect("the refusal after the plan");
+        assert!(plan < later);
     }
 
     /// D1: a file opened from disk is in no installed row, and a row saved before the app
