@@ -24,6 +24,7 @@ import { APP_NAME } from "./app";
 import { formatBytes, formatCount, formatEta } from "./format";
 import type {
   BackendKind,
+  CantOpenWhy,
   ContextSource,
   DeviceOption,
   DownloadGroup,
@@ -390,6 +391,9 @@ export const CANT_OPEN = {
     short: "can't be used",
     title: "This version can't use this model. Its settings say why.",
   },
+  /** The chat header, after a load that no second try can pass: the way out, in place of Try
+   *  again or Load. It opens the model list. */
+  chooseAnother: "Choose another model",
   /** Where the memory sentence would be: no verdict is given for a model that cannot open. */
   memory: "Memory use is worked out once this version can open the model.",
   /** Compare's "Will it fit on this computer?". */
@@ -402,6 +406,26 @@ export const CANT_OPEN = {
     after: "” kind of model. A newer version may open it.",
   },
 } as const;
+
+/**
+ * Why this version cannot use a model, in one sentence: the title of the box on the model's own
+ * page (a repository's page, Settings for this model), so the chat header says what they say.
+ * `why`: a speech or picture model, or an early layout; none for a kind the runner has not
+ * learned yet.
+ */
+export function cantOpenReason(why: CantOpenWhy | null | undefined): string {
+  return why ? CANT_OPEN[why].title : CANT_OPEN.title;
+}
+
+/**
+ * Whether loading the model again can work after `failure`. A file the runner could not read,
+ * or whose kind it does not know, fails the same way every time: the header offers another
+ * model instead of Try again. Every other failure may pass the next time (memory freed, another
+ * setting, a start that crashed), and so does one whose cause is not known.
+ */
+export function retryCanWork(failure: LoadFailure | null | undefined): boolean {
+  return failure?.code !== "model_file_invalid" && failure?.code !== "unknown_architecture";
+}
 
 /**
  * What the updater is doing or found since the app started, in one line: Settings → General →

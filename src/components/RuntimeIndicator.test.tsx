@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { ChatDetail, LoadFailure, ModelBusy, RuntimeStatus, ShareStatus } from "../lib/types";
+import type { ChatDetail, LoadFailure, ModelBusy, ModelOption, RuntimeStatus, ShareStatus } from "../lib/types";
 import { placement } from "./fine.fixtures";
 import { LOCAL_RUN } from "./studio/fixtures/models";
 
@@ -546,6 +546,101 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
     expect(text()).toContain("Unloaded to free memory");
     await click(screen.getByRole("button", { name: "Load" }));
     expect(ipcMock.loadLocalModel).toHaveBeenCalledWith("/models/a.gguf", null, true);
+  });
+
+  // D2: "Try again" after a load the model runner refused for what the file is repeated a
+  // failure that is certain. The header says why in the words of the model's own page, and
+  // offers the way out instead.
+  describe("after a load that no second try can pass", () => {
+    const failedWith = (code: LoadFailure["code"], message: string) =>
+      status({
+        state: "failed",
+        loadFailure: { code } as LoadFailure,
+        error: { code: "load_failed", message, nextStep: "", details: "" },
+      });
+    const options = (patch: Partial<ModelOption>) =>
+      useApp.setState({
+        modelOptions: [{ ref: "local:/models/a.gguf", label: "a.gguf", source: "local", contextLength: null, ...patch }],
+      });
+    afterEach(() => useApp.setState({ modelOptions: [] }));
+
+    for (const [why, sentence] of [
+      ["layout", "This file is in an early layout"],
+      ["speech", "This is a speech or sound model"],
+      ["picture", "This is a picture or video model"],
+      [undefined, "This version can't open this model yet"],
+    ] as const) {
+      it(`says what the model's page says and offers Choose another model (${why ?? "a kind it has not learned"})`, async () => {
+        options({ cantOpen: true, cantOpenWhy: why });
+        await show(failedWith("model_file_invalid", "The model file couldn't be read. It may be incomplete or damaged."));
+        expect(text()).toContain("Didn't load");
+        expect(screen.getByRole("status").textContent).toBe(sentence);
+        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+        // Model settings… stays: the model's settings say the same, at length.
+        expect(screen.getByRole("button", { name: "Model settings…" })).toBeTruthy();
+        const asked = vi.fn();
+        window.addEventListener("app:choose-model", asked);
+        await click(screen.getByRole("button", { name: "Choose another model" }));
+        window.removeEventListener("app:choose-model", asked);
+        expect(asked).toHaveBeenCalledTimes(1);
+        expect(ipcMock.loadLocalModel).not.toHaveBeenCalled();
+      });
+    }
+
+    it("offers no second try for a kind the runner said it does not know, whatever the list says", async () => {
+      // A development build's runner, or the ROCm download: the list could not say beforehand.
+      options({});
+      await show(failedWith("unknown_architecture", "This version can't open this kind of model yet."));
+      expect(screen.getByRole("status").textContent).toBe("This version can't open this model yet");
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Choose another model" })).toBeTruthy();
+    });
+
+    it("offers no second try for a file that could not be read, and keeps the failure's own words", async () => {
+      options({});
+      const words = "The model file couldn't be read. It may be incomplete or damaged.";
+      await show(failedWith("model_file_invalid", words));
+      expect(screen.getByRole("status").textContent).toBe(words);
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Choose another model" })).toBeTruthy();
+    });
+
+    it("keeps Try again for a failure that can pass the next time", async () => {
+      options({});
+      for (const code of ["out_of_memory", "context_too_large", "port_in_use", "unknown"] as const) {
+        await show(failedWith(code, "This model needs more memory than is free."));
+        expect(screen.getByRole("status").textContent).toBe("This model needs more memory than is free.");
+        expect(screen.queryByRole("button", { name: "Choose another model" })).toBeNull();
+        await click(screen.getByRole("button", { name: "Try again" }));
+        expect(ipcMock.loadLocalModel).toHaveBeenCalledWith("/models/a.gguf", null, true);
+        cleanup();
+        vi.clearAllMocks();
+      }
+      // A status without the failure's code (nothing says a second try cannot work).
+      await show(status({ state: "failed", error: { code: "load_failed", message: "x", nextStep: "", details: "" } }));
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    });
+
+    it("says it in place of Load when the app refused the load before anything was stopped", async () => {
+      // The chat is on a file the picker dims; another model (or none) is loaded.
+      options({ cantOpen: true, cantOpenWhy: "speech" });
+      await show(status({ state: "stopped", modelPath: null, modelName: null, nCtx: null }));
+      expect(text()).toContain("This is a speech or sound model");
+      expect(text()).not.toContain("Not loaded");
+      expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
+      const asked = vi.fn();
+      window.addEventListener("app:choose-model", asked);
+      await click(screen.getByRole("button", { name: "Choose another model" }));
+      window.removeEventListener("app:choose-model", asked);
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(ipcMock.loadLocalModel).not.toHaveBeenCalled();
+      cleanup();
+      // A model the list does not dim keeps Load.
+      options({});
+      await show(status({ state: "stopped", modelPath: null, modelName: null, nCtx: null }));
+      expect(text()).toContain("Not loaded");
+      expect(screen.getByRole("button", { name: "Load" })).toBeTruthy();
+    });
   });
 
   it("says only Load in the narrowest header, where the usage icons keep their room (0.0.6 item 6)", async () => {

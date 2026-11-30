@@ -192,6 +192,9 @@ export interface RuntimeStatus {
   offloadedLayers: number | null;
   totalLayers: number | null;
   error: ErrorInfo | null;
+  /** [0.3.0 F7] After a failed load: why it failed, typed (`error` has the words), so the header
+   *  knows whether trying again can work. Null or left out when nothing failed. */
+  loadFailure?: LoadFailure | null;
   /** 0.0.5: where the load is, typed (plain words in words.ts). `stage` keeps the old text. */
   loadStage: LoadStage | null;
   /** 0.0.5: what this load had to change to start (step-downs, retries), in order. */

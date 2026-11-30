@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
 import { Boxes, ChevronDown, FolderOpen, HardDrive, Globe, Settings2 } from "lucide-react";
 import { refreshModelsAfterDownloads, useApp } from "../store/app";
@@ -24,8 +24,21 @@ function entryWords(o: ModelOption): string {
 export function ModelPicker() {
   const { detail, modelOptions, refreshModelOptions, pickModel, openModelFile } = useApp();
   const current = detail?.chat.modelRef ?? null;
-  const openFile = openModelFile;
+  // [0.3.0 F7] A file the app refused is on the list afterwards, dimmed: the list is read again
+  // once the pick is over, so the header and this menu say so without the menu being reopened.
+  const openFile = () => openModelFile().then(() => refreshModelOptions().catch(() => undefined));
   const choose = pickModel;
+
+  // [0.3.0 F7] The header's "Choose another model" (after a load that cannot work) opens this menu.
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const onChoose = () => {
+      setOpen(true);
+      refreshModelOptions().catch(() => undefined);
+    };
+    window.addEventListener("app:choose-model", onChoose);
+    return () => window.removeEventListener("app:choose-model", onChoose);
+  }, [refreshModelOptions]);
 
   // The settings panel opens as the menu closes; the menu must not take the focus back.
   const openingSettings = useRef(false);
@@ -58,7 +71,13 @@ export function ModelPicker() {
   const shownName = visiblePath(labelFor(current, modelOptions));
 
   return (
-    <DropdownMenu.Root onOpenChange={(o) => o && void refreshModelOptions()}>
+    <DropdownMenu.Root
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (o) void refreshModelOptions();
+      }}
+    >
       <DropdownMenu.Trigger asChild>
         <button
           type="button"

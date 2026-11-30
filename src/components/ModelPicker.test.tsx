@@ -53,6 +53,43 @@ describe("ModelPicker: a gear on each local model", () => {
     window.removeEventListener("app:open-model-settings", opened);
   });
 
+  // [0.3.0 F7] The header's "Choose another model" (after a load that cannot work) opens this menu.
+  it("opens when the header asks for another model, and reads the list again", async () => {
+    const refresh = vi.fn(async () => undefined);
+    useApp.setState({ refreshModelOptions: refresh });
+    await act(async () => {
+      render(<ModelPicker />);
+    });
+    expect(screen.queryByRole("menu")).toBeNull();
+    refresh.mockClear();
+    await act(async () => {
+      window.dispatchEvent(new Event("app:choose-model"));
+    });
+    expect(screen.getByRole("menu")).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "b.gguf" })).toBeTruthy();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    // It closes as it does after a click on its own button.
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    });
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  // [0.3.0 F7] A file the app refused is on the list afterwards, dimmed: the list is read again
+  // once the pick is over, so the header and the menu say so without the menu being reopened.
+  it("reads the list again after Open a GGUF file…, whether the file loaded or was refused", async () => {
+    const refresh = vi.fn(async () => undefined);
+    const openModelFile = vi.fn(async () => undefined);
+    useApp.setState({ refreshModelOptions: refresh, openModelFile });
+    await openMenu();
+    refresh.mockClear();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitem", { name: "Open a GGUF file…" }));
+    });
+    expect(openModelFile).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps room for about 12 characters of the model's name, with the whole name as its tooltip (header-layout)", async () => {
     const name = "Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf";
     useApp.setState({

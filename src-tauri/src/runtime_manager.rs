@@ -876,6 +876,7 @@ impl RuntimeManager {
                         s.preserve_reasoning = props.chat_template_caps.supports_preserve_reasoning;
                         s.vision = props.modalities.vision;
                         s.error = None;
+                        s.load_failure = None;
                         s.load_stage = None;
                     });
                     // Item 6: the report may have come before the device was final.
@@ -931,18 +932,19 @@ impl RuntimeManager {
             // user must not be told that this one "was cancelled".
             return Err(replaced_error());
         }
-        let err = match exit {
-            Ok(SupervisorExit::Failed(failure)) => {
-                load_error(&failure, self.tail_text(), self.ended_on())
-            }
+        let (err, failure) = match exit {
+            Ok(SupervisorExit::Failed(failure)) => (
+                load_error(&failure, self.tail_text(), self.ended_on()),
+                Some(failure),
+            ),
             // Stopped by an unload (the model or its backend was removed). The unload has
             // reset the status; there is nothing to mark as failed.
             Ok(SupervisorExit::Stopped) => return Err(cancelled_error()),
             // The task that runs the server ended by itself, which only a bug does. It
             // used to be reported as "Loading was cancelled".
-            Err(why) => loader_stopped_error(why, self.tail_text()),
+            Err(why) => (loader_stopped_error(why, self.tail_text()), None),
         };
-        self.update(|s| mark_failed(s, err.clone()));
+        self.update(|s| mark_failed(s, err.clone(), failure));
         Err(err)
     }
 
@@ -1045,7 +1047,7 @@ impl RuntimeManager {
             }
             ServerEvent::State(ServerState::Failed(failure)) => {
                 let err = load_error(&failure, self.tail_text(), self.ended_on());
-                self.update(|s| mark_failed(s, err));
+                self.update(|s| mark_failed(s, err, Some(failure)));
             }
             ServerEvent::State(_) | ServerEvent::Exited { .. } => {}
             ServerEvent::Memory(report) => self.on_memory(report),
@@ -1389,12 +1391,14 @@ pub(crate) fn planned_backend(
 }
 
 /// Marks the status as a failed load. The stage is cleared, as on Ready; the adjustments
-/// stay, since they explain the failure.
-fn mark_failed(s: &mut RuntimeStatusDto, err: AppError) {
+/// stay, since they explain the failure. `failure` is why it failed, when the runner said so
+/// (0.3.0 F7): the header offers no second try for one that cannot pass.
+fn mark_failed(s: &mut RuntimeStatusDto, err: AppError, failure: Option<LoadFailure>) {
     s.state = RuntimeStateDto::Failed;
     s.progress = None;
     s.load_stage = None;
     s.error = Some(err);
+    s.load_failure = failure;
 }
 
 /// The code of the error a load ends with when a newer load replaced it. The UI shows
@@ -2193,12 +2197,46 @@ mod tests {
             adjustments: vec![step.clone()],
             ..Default::default()
         };
-        mark_failed(&mut s, AppError::internal("sample"));
+        mark_failed(&mut s, AppError::internal("sample"), None);
         assert_eq!(s.state, RuntimeStateDto::Failed);
         assert_eq!(s.progress, None);
         assert_eq!(s.load_stage, None);
         assert_eq!(s.adjustments, vec![step]);
         assert!(s.error.is_some());
+    }
+
+    /// D2: the chat header offered "Try again" after every failed load, because the status
+    /// carried the failure's words and one code for all of them (`load_failed`). It now says
+    /// why in a typed way too, so the header can tell a failure a second try cannot pass (a
+    /// file the runner could not read, a kind it does not know) from one it may.
+    #[test]
+    fn a_failed_load_says_why_in_a_typed_way() {
+        for (failure, code) in [
+            (LoadFailure::ModelFileInvalid, "model_file_invalid"),
+            (LoadFailure::UnknownArchitecture, "unknown_architecture"),
+            (LoadFailure::OutOfMemory, "out_of_memory"),
+            (LoadFailure::Unknown, "unknown"),
+        ] {
+            let mut s = RuntimeStatusDto {
+                state: RuntimeStateDto::Starting,
+                ..Default::default()
+            };
+            let err = load_error(&failure, "tail".into(), None);
+            mark_failed(&mut s, err, Some(failure.clone()));
+            assert_eq!(s.load_failure, Some(failure));
+            // The wire, as the webview's `LoadFailure` reads it; the words stay in `error`.
+            let wire = serde_json::to_value(&s).unwrap();
+            assert_eq!(wire["loadFailure"], serde_json::json!({ "code": code }));
+            assert_eq!(wire["error"]["code"], "load_failed");
+        }
+        // A loader that stopped by itself has no reason of this kind: nothing says a second
+        // try cannot work.
+        let mut s = RuntimeStatusDto::default();
+        mark_failed(&mut s, AppError::internal("sample"), None);
+        assert_eq!(s.load_failure, None);
+        // Nothing failed: null on the wire, and a new load starts without the last one's.
+        let wire = serde_json::to_value(RuntimeStatusDto::default()).unwrap();
+        assert!(wire["loadFailure"].is_null());
     }
 
     /// Item 6: the memory report is explained by what the attempt running now launched
