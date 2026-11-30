@@ -656,12 +656,17 @@ impl RuntimeManager {
     /// load drops it, once its server runs.
     async fn wait_for_studio(&self) -> StudioPass {
         let Some(gate) = self.studio_gate.lock().ok().and_then(|g| g.clone()) else {
+            crate::voice::stop_if_on_card(&self.app).await;
             return StudioPass(None);
         };
         let pass = pass_studio_gate(Arc::clone(&gate), |waiting| {
             self.update(|s| s.waiting_for_studio = waiting);
         })
         .await;
+        // 0.3.0 Voice: a voice engine on the graphics card gives way before this load reads
+        // the card (it starts again at its next use, placed afresh). After the gate: from
+        // there the engine waits for this load before it reads the card itself.
+        crate::voice::stop_if_on_card(&self.app).await;
         if gate.take_reprobe() {
             self.backends(true).await;
         }
@@ -1236,6 +1241,20 @@ pub(crate) fn planned_candidate(
     first_candidate(found, settings)
         .ok()
         .map(|(first, _)| first)
+}
+
+/// 0.3.0 Voice: where the voice engine's own server may start, from the probes a chat load
+/// reads: on a graphics device when Auto would pick one for a chat model (Metal or Vulkan,
+/// never CUDA or ROCm, [`auto_choice`]), and on the processor.
+pub(crate) fn voice_candidates(
+    found: &[(Backend, ProbeResult)],
+) -> (Option<Candidate>, Option<Candidate>) {
+    let candidates = RuntimeManager::candidates(found, None);
+    let card = auto_choice(&candidates)
+        .filter(|c| c.backend.kind != BackendKind::Cpu)
+        .cloned();
+    let processor = explicit_choice(&candidates, kind_name(BackendKind::Cpu)).cloned();
+    (card, processor)
 }
 
 /// What the attempt now running launched with, for its memory report: the backend in the
@@ -1882,6 +1901,45 @@ mod tests {
         let candidates = RuntimeManager::candidates(&found, None);
         assert!(auto_choice(&candidates).is_none());
         assert_eq!(candidates.len(), 1);
+    }
+
+    /// 0.3.0 Voice: the voice engine's server starts on the graphics device Auto would pick
+    /// for a chat model, or on the processor; CUDA and ROCm are never its card.
+    #[test]
+    fn the_voice_engine_starts_on_autos_card_or_on_the_processor() {
+        let cpu = || usable(BackendKind::Cpu, vec![device("CPU", "CPU", 0)]);
+        let found = vec![
+            usable(
+                BackendKind::Vulkan,
+                vec![device("Vulkan0", "NVIDIA GeForce RTX 4070", 12000)],
+            ),
+            usable(
+                BackendKind::Cuda,
+                vec![device("D0", "NVIDIA GeForce RTX 4070", 12000)],
+            ),
+            cpu(),
+        ];
+        let (card, processor) = voice_candidates(&found);
+        let card = card.expect("a card");
+        assert_eq!(card.backend.kind, BackendKind::Vulkan);
+        assert_eq!(card.device.as_deref(), Some("Vulkan0"));
+        let processor = processor.expect("the processor");
+        assert_eq!(processor.backend.kind, BackendKind::Cpu);
+        assert_eq!(processor.device, None);
+
+        // Only CUDA works beside the processor: no card for Voice.
+        let found = vec![
+            broken(BackendKind::Vulkan),
+            usable(
+                BackendKind::Cuda,
+                vec![device("D0", "NVIDIA GeForce RTX 4070", 12000)],
+            ),
+            cpu(),
+        ];
+        let (card, processor) = voice_candidates(&found);
+        assert_eq!(card, None);
+        assert_eq!(processor.map(|c| c.backend.kind), Some(BackendKind::Cpu));
+        assert_eq!(voice_candidates(&[]), (None, None));
     }
 
     /// A Mac with an Intel processor runs models on the CPU unless the user picks Metal:

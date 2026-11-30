@@ -134,7 +134,7 @@ Voice is a third top-level section, beside Chat and Studio, with its own sidebar
 - If it crashes it is restarted once. A second failure shows the engine's own last lines, as the chat model's failures do.
 
 **Memory: Voice never takes memory from the chat or from Studio.**
-- **Placement.** Before it starts, Voice asks how much graphics memory is free with the chat model counted. It goes on the graphics card when the two files' size, plus a quarter, plus 512 MiB, fits. Otherwise it runs on the processor.
+- **Placement.** Before it starts, Voice asks how much graphics memory is free with the chat model counted. It goes on the graphics card when three times the two files' size, plus 512 MiB, fits (measured on the processor after a few requests, Qwen3-TTS with 1.48 GB of files used 4.3 to 4.8 GB, and Chatterbox Turbo with 1.04 GB of files used 2.3 GB). Otherwise it runs on the processor.
 - **The note.** When it runs on the processor although a graphics card exists, the Voice section and the read-aloud control show one line that says why: "Voice runs on the processor because the chat model fills the graphics memory, so it is slower." or "Voice runs on the processor while Studio is working." or "Voice could not start on the graphics card, so it runs on the processor."
 - **A failed start on the card** is tried once more on the processor.
 - **Chat loads and Studio jobs come first.** When a chat model starts loading, or a Studio job on this computer starts, a voice engine that is on the graphics card is stopped before they measure the free memory. It starts again on next use, placed afresh. While Studio is working, Voice runs on the processor. Nothing waits.
