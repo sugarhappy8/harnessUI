@@ -100,7 +100,9 @@ export function TaskTab(props: { chatId: number }) {
     if (turnChatId(useApp.getState()) !== null) return;
     if (!(await setStatus("active"))) return;
     if (useApp.getState().activeChatId === chatId && turnChatId(useApp.getState()) === null) {
-      await useApp.getState().send(RESUME_MESSAGE);
+      // [0.3.0 F3] A message the app refuses starts nothing (the chat's error line says why):
+      // the task goes back to paused, as Pause sets it, so the tab does not say it runs.
+      if (!(await useApp.getState().send(RESUME_MESSAGE))) await setStatus("paused");
     }
   }
 

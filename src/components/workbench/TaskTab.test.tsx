@@ -178,6 +178,30 @@ describe("TaskTab", () => {
     expect((screen.getByRole("button", { name: "Resume" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  // [0.3.0 F3 fix round 1] Resume set the task active, then sent its message. When the app
+  // refused the message (the chat's model is not loaded), the tab said active while nothing
+  // ran and the chat's error line said the opposite.
+  it("goes back to paused when the app refuses Resume's message", async () => {
+    await show(task({ status: "paused" }));
+    apiMock.setTaskStatus.mockImplementation(async (_chat, status) => task({ status }));
+    send.mockResolvedValueOnce(false);
+    await settle();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    });
+    expect(send).toHaveBeenCalledWith(RESUME_MESSAGE);
+    expect(apiMock.setTaskStatus.mock.calls.map((c) => c[1])).toEqual(["active", "paused"]);
+    expect(screen.getByLabelText("Status: paused")).toBeTruthy();
+    // It can be resumed again once the reason is dealt with.
+    await settle();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(apiMock.setTaskStatus.mock.calls.map((c) => c[1])).toEqual(["active", "paused", "active"]);
+    expect(screen.getByLabelText("Status: active")).toBeTruthy();
+  });
+
   // [0.0.7] Resume becomes usable as a reply ends, when the app may also bring its window back
   // after stepping aside for computer use: a stray click must not set the agent going.
   it("ignores Resume for a moment after it appears, when the reply ends and when the window comes back", async () => {
