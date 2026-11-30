@@ -2920,8 +2920,10 @@ export const VOICE = {
     cantUseYours: "This model can't use your voices. Pick a model that clones.",
     /** While the model is loaded once so its voices are known. */
     getting: "Getting this model's voices…",
-    /** On the chip while nothing is chosen that the model can speak with. */
+    /** On the chip while nothing is chosen that the model can speak with; and while there is
+     *  no voice to pick at all (the list then says what the model needs). */
     pick: "Pick a voice",
+    none: "No voices yet",
     /** The voice a model speaks with when none is named, and its one voice called "default". */
     defaultVoice: "Default voice",
     /** In place of the picker for a model that has one voice and does not clone: nothing to pick. */

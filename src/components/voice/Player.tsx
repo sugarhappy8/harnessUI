@@ -207,7 +207,7 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
             onValueChange={(v) => seek(v[0] ?? 0)}
             className="relative flex h-5 min-w-16 flex-1 touch-none items-center select-none"
           >
-            <Slider.Track className="relative h-1.5 grow rounded-full bg-border-strong/60">
+            <Slider.Track className="relative h-1.5 grow rounded-full bg-border-strong/80">
               <Slider.Range className="absolute h-full rounded-full bg-accent" />
             </Slider.Track>
             <Slider.Thumb

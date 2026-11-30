@@ -53,8 +53,9 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-/** The picker's chip: named "Voice: Mira" with a voice chosen, "Pick a voice" with none. */
-const chip = () => screen.getByRole("button", { name: /^(Voice: |Pick a voice$)/ });
+/** The picker's chip: named "Voice: Mira" with a voice chosen; "Pick a voice" with none chosen
+ *  that the model can use; "No voices yet" while there is none to pick. */
+const chip = () => screen.getByRole("button", { name: /^(Voice: |Pick a voice$|No voices yet$)/ });
 
 /** What `within` gives: the queries inside one element. */
 type Inside = BoundFunctions<typeof queries>;
@@ -216,7 +217,9 @@ describe("a model's own voices, as the engine has them", () => {
 
   it("none, with cloning, and no voice of the person's either: one line says what the model needs, and points at nothing that is not there", async () => {
     await showVoice({ models: models([QWEN_READY]), voices: [] });
-    expect(chip().getAttribute("aria-label")).toBe("Pick a voice");
+    // Not "Pick a voice": there is none to pick.
+    expect(chip().getAttribute("aria-label")).toBe("No voices yet");
+    expect(chip().textContent).toBe("No voices yet");
     const menu = await openPicker();
     menu.getByText("This model has no voices of its own. It needs a voice made from your audio.");
     expect(menu.queryByText(/Make a voice from your audio to use it/)).toBeNull();

@@ -1504,6 +1504,8 @@ describe("Voice's words (0.3.0)", () => {
     // The chip with nothing chosen that the model can use; a model's one voice named "default";
     // and a model with one voice and nothing to pick.
     expect(p.pick).toBe("Pick a voice");
+    // The same, while there is no voice to pick: nothing is offered that cannot be done.
+    expect(p.none).toBe("No voices yet");
     expect(p.defaultVoice).toBe("Default voice");
     expect(p.oneVoice).toBe("One voice");
     // A model that clones and has no voice of its own, while the person has none either: with
@@ -1530,7 +1532,7 @@ describe("Voice's words (0.3.0)", () => {
     );
     expect(m.getMore).toBe("Get more models");
     const all = [
-      p.chip("Mira"), p.yours, p.cantUseYours, p.getting, p.pick, p.defaultVoice, p.oneVoice, p.noVoices, p.noVoicesYet,
+      p.chip("Mira"), p.yours, p.cantUseYours, p.getting, p.pick, p.none, p.defaultVoice, p.oneVoice, p.noVoices, p.noVoicesYet,
       p.make, p.tryAgain,
       m.chip("Kokoro 82M"), m.choose, m.sheet, m.here, m.tag, m.clones, m.builtIn, m.oneVoice, m.voices(54), m.languages(10),
       m.delete("Kokoro 82M"), m.confirmDelete("Kokoro 82M"), m.getMore,

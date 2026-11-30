@@ -85,10 +85,10 @@ function choiceOf(value: string): VoiceChoice {
 /** A group's heading in the menu. */
 const HEADING = "px-2.5 pt-2 pb-1 text-xs font-medium text-fg-muted";
 
-/** One voice in the menu, ticked when chosen. */
+/** One voice in the menu, ticked when chosen; greyed when the model cannot use it. */
 function VoiceRow(props: { value: string; name: string; disabled?: boolean }) {
   return (
-    <DropdownMenu.RadioItem value={props.value} disabled={props.disabled} className={OPTION}>
+    <DropdownMenu.RadioItem value={props.value} disabled={props.disabled} className={`${OPTION} data-[disabled]:opacity-60`}>
       <span className="min-w-0 truncate">{props.name}</span>
       <DropdownMenu.ItemIndicator className="ml-auto shrink-0">
         <Check className="size-4 text-accent" aria-hidden />
@@ -153,6 +153,8 @@ export function VoicePicker(props: { onMakeVoice?: () => void }) {
   const modelsGroup = model !== null && (unknown || builtIn.length > 0);
   // A model that clones and has no voice of its own, and a person with none either.
   const nothingToPick = needsOwnVoice(model) && voices.length === 0;
+  // What the chip says with no voice chosen: to pick one, unless there is none to pick.
+  const unchosen = nothingToPick ? VOICE.picker.none : VOICE.picker.pick;
 
   return (
     <DropdownMenu.Root
@@ -164,13 +166,13 @@ export function VoicePicker(props: { onMakeVoice?: () => void }) {
       }}
     >
       <DropdownMenu.Trigger
-        aria-label={name !== null ? VOICE.picker.chip(name) : VOICE.picker.pick}
+        aria-label={name !== null ? VOICE.picker.chip(name) : unchosen}
         data-voice-picker
         className={COMPOSER_CHIP}
       >
         <AudioLines size={14} aria-hidden className={name !== null ? "shrink-0 text-accent" : "shrink-0 text-fg-muted"} />
         <span className={name !== null ? "max-w-[11rem] min-w-0 truncate font-medium" : "min-w-0 truncate text-fg-muted"}>
-          {name ?? VOICE.picker.pick}
+          {name ?? unchosen}
         </span>
         <ChevronDown size={14} aria-hidden className="shrink-0 text-fg-muted" />
       </DropdownMenu.Trigger>
