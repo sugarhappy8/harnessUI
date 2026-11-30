@@ -602,6 +602,57 @@ describe("Compare: problems", () => {
     expect(cell("Who made it?", 1).textContent).toContain("Example Org");
   });
 
+  // 0.3.0 F7: the gated sentence names Settings → Hugging Face, so the page is one click away,
+  // as in Browse, on a repository's page and in a Downloads row.
+  it("gives a gated column Open Settings, which opens Settings on its Hugging Face page", async () => {
+    const problems = { a: "offline", c: "gated" } as const;
+    factsFor = (item, ctx) =>
+      facts(item, ctx, { hub: null, problem: problems[("catalogId" in item ? item.catalogId : "a") as "a" | "c"] });
+    useCompare.setState({ entries: [{ catalogId: "a" }, { catalogId: "c" }] });
+    await show();
+    const opened: unknown[] = [];
+    const onOpen = (e: Event) => opened.push((e as CustomEvent<unknown>).detail);
+    window.addEventListener("app:open-settings", onOpen);
+    try {
+      const gated = screen.getByText(PROBLEM_WORDS.gated).closest("[role=status]") as HTMLElement;
+      fireEvent.click(within(gated).getByRole("button", { name: "Open Settings" }));
+      expect(opened).toEqual(["huggingface"]);
+      // Try again stays beside it, and no other problem has the button.
+      expect(within(gated).getByRole("button", { name: "Try again" })).toBeTruthy();
+      expect(screen.getAllByRole("button", { name: "Open Settings" })).toHaveLength(1);
+    } finally {
+      window.removeEventListener("app:open-settings", onOpen);
+    }
+  });
+
+  it("gives the Change menu Open Settings when the repository's files need a token", async () => {
+    useCompare.setState({ entries: [{ repo: "someone/alpha-GGUF", file: "alpha-Q4_K_M.gguf" }] });
+    await show();
+    ipcMock.hubRepo.mockRejectedValueOnce({
+      code: "hf_needs_token",
+      message: "This model is gated.",
+      nextStep: "Add a Hugging Face token in Settings → Hugging Face.",
+      details: "",
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const files = screen.getByRole("group", { name: "Files in this repository" });
+    expect(within(files).getByText(PROBLEM_WORDS.gated)).toBeTruthy();
+    const opened: unknown[] = [];
+    const onOpen = (e: Event) => opened.push((e as CustomEvent<unknown>).detail);
+    window.addEventListener("app:open-settings", onOpen);
+    try {
+      fireEvent.click(within(files).getByRole("button", { name: "Open Settings" }));
+      expect(opened).toEqual(["huggingface"]);
+    } finally {
+      window.removeEventListener("app:open-settings", onOpen);
+    }
+  });
+
   it("maps a failed request to the same words", async () => {
     ipcMock.compareFacts.mockRejectedValueOnce({ ...net, code: "hf_rate_limited" });
     useCompare.setState({ entries: [{ catalogId: "one" }] });

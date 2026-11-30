@@ -36,6 +36,7 @@ import {
 import { toErrorInfo } from "../../store/app";
 import { FitBadge } from "../FitBadge";
 import { SafeLink } from "../Markdown";
+import { OPEN_TOKEN_SETTINGS, tokenAction } from "./gated";
 
 // Models → Compare (0.0.6 item 4): up to four models side by side, each row a plain
 // question, each answer with where it comes from (D6): the publisher's model card (signed
@@ -978,6 +979,12 @@ function ColumnHead(props: {
               <RefreshCw size={11} aria-hidden /> Try again
             </button>
           )}
+          {/* A gated model: the page the token goes on, one click away. */}
+          {c.problem === "gated" && (
+            <button type="button" onClick={OPEN_TOKEN_SETTINGS.onClick} className="mt-1 ml-3 underline">
+              {OPEN_TOKEN_SETTINGS.label}
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -1023,7 +1030,19 @@ function FileChange(props: {
       </button>
       {open && (
         <div role="group" aria-label="Files in this repository" className="mt-1 space-y-0.5">
-          {error && <p className="text-danger">{PROBLEM_WORDS[problemFromError(error)]}</p>}
+          {error && (
+            <p className="text-danger">
+              {PROBLEM_WORDS[problemFromError(error)]}
+              {tokenAction(error) && (
+                <>
+                  {" "}
+                  <button type="button" onClick={OPEN_TOKEN_SETTINGS.onClick} className="text-accent underline">
+                    {OPEN_TOKEN_SETTINGS.label}
+                  </button>
+                </>
+              )}
+            </p>
+          )}
           {!error && !view && <p className="text-fg-muted">Loading files…</p>}
           {view?.variants.map((v) => {
             const path = v.files[0]?.path;

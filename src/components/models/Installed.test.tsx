@@ -452,6 +452,26 @@ describe("Models → Installed", () => {
     expect(screen.getByText("Image file downloaded. It will be used the next time the model loads.")).toBeTruthy();
   });
 
+  // 0.3.0 F7: the banner's gated sentence names Settings → Hugging Face; the page is one click away.
+  it("gives a gated model's error Open Settings, which opens Settings on its Hugging Face page", async () => {
+    ipcMock.listInstalledModels.mockRejectedValueOnce({
+      code: "hf_needs_token",
+      message: "This model is gated.",
+      nextStep: "Add a Hugging Face token in Settings → Hugging Face.",
+      details: "",
+    });
+    await show();
+    const opened: unknown[] = [];
+    const onOpen = (e: Event) => opened.push((e as CustomEvent<unknown>).detail);
+    window.addEventListener("app:open-settings", onOpen);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
+      expect(opened).toEqual(["huggingface"]);
+    } finally {
+      window.removeEventListener("app:open-settings", onOpen);
+    }
+  });
+
   it("opens the model's settings from its gear", async () => {
     await show();
     await click(screen.getByRole("button", { name: "Settings for this model: small.gguf" }));

@@ -14,6 +14,7 @@ import { visiblePath } from "../FolderChip";
 import { ModelSettings } from "../ModelSettings";
 import { Badge } from "./Badge";
 import { CantOpenLine } from "./CantOpen";
+import { tokenAction } from "./gated";
 import { ImageFileLine, seesImages } from "./ImageFile";
 import * as studioApi from "../studio/api";
 
@@ -199,7 +200,7 @@ export function Installed(props: { onClose: () => void }) {
 
   return (
     <div className="space-y-3">
-      {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
+      {error && <ErrorBanner error={error} action={tokenAction(error)} onDismiss={() => setError(null)} />}
       {note && (
         <p className="text-xs text-fg-muted" role="status">
           {note}
