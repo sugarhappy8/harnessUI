@@ -8,7 +8,9 @@
     <!-- The startup animation. It is here, not in the stylesheet, so it shows from the first
          paint, before any script has run. It needs no script to go away: once the app has
          drawn into #root, the last rule hides it. Colours fall back to the app's own values
-         until the stylesheet has loaded. src/splash.test.ts pins what it promises. -->
+         until the stylesheet has loaded. The gradient is the one of .brand-gradient in
+         src/styles.css. If the app never draws (its script fails to load), the mark stays,
+         where there used to be an empty window. src/splash.test.ts pins what it promises. -->
     <style>
       #splash {
         position: fixed;
@@ -43,7 +45,7 @@
         border-radius: 26px;
         filter: blur(18px);
         opacity: 0.3;
-        animation: splash-breathe 1.6s ease-in-out 0.3s infinite alternate;
+        animation: splash-breathe 1.6s ease-in-out 0.3s infinite alternate backwards;
       }
       @media (prefers-color-scheme: dark) {
         #splash {
