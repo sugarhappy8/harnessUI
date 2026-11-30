@@ -636,8 +636,11 @@ export const useApp = create<AppState>((set, get) => {
         const switches = (): SwitchOf[] => [...(chatId !== null ? [{ chatId, pick }] : []), ...load.riders];
         let done: boolean;
         try {
-          done = await runChange("switch", answer.whenIdle, () =>
-            ipc.loadLocalModel(path, null, backendWhenIdle(answer)),
+          done = await runChange(
+            "switch",
+            answer.whenIdle,
+            () => ipc.loadLocalModel(path, null, backendWhenIdle(answer)),
+            path,
           );
         } catch (err) {
           // A load that failed (its error is shown) leaves its chats on the model they picked.
