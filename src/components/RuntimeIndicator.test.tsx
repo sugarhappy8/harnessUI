@@ -904,11 +904,22 @@ describe("RuntimeIndicator: freeing the loaded model's memory from a chat on ano
     expect(words.className).toContain("@max-xl:hidden");
     // (No class that hides the button at some width; `overflow-hidden` clips, it does not hide.)
     expect(menu.className.split(" ").filter((c) => c === "hidden" || c.endsWith(":hidden"))).toEqual([]);
-    // Alone there, the mark gets a box a pointer can hit (jsdom has no layout: 16 by 16 pixels
-    // in the browser, measured in the preview harness), and says it can be pressed.
-    for (const c of ["@max-xl:size-4", "@max-xl:justify-center", "@max-xl:hover:bg-bg-muted"]) {
-      expect(menu.className.split(" ")).toContain(c);
+    // [0.3.0 C4] A menu button at every width: the app's "more" mark (three dots, as Studio's
+    // menu) before the words, in a box a pointer can hit (jsdom has no layout: 24 pixels high
+    // and at least as wide in the browser, measured in the preview harness; 24 by 24 alone in
+    // the narrowest header), which says it can be pressed, and takes the one focus ring.
+    for (const c of ["h-6", "min-w-6", "hover:bg-bg-muted", "focus-visible:ring-2", "@max-xl:size-6", "@max-xl:justify-center"]) {
+      expect(menu.className.split(" "), c).toContain(c);
     }
+    const mark = menu.firstElementChild as Element;
+    expect(mark.tagName.toLowerCase()).toBe("svg");
+    expect(mark.classList.contains("lucide-ellipsis")).toBe(true);
+    expect(mark.getAttribute("aria-hidden")).toBe("true");
+    expect([...mark.classList].filter((c) => c === "hidden" || c.endsWith(":hidden"))).toEqual([]);
+    expect(mark.nextElementSibling).toBe(words);
+    // The grey dot it replaces is gone: the model's own dot is on its name now.
+    expect(menu.querySelector(".rounded-full")).toBeNull();
+    expect(menu.getAttribute("aria-label")).toBe("Model menu");
     expect(load.className).not.toContain("hidden");
     expect((load.previousElementSibling as HTMLElement).className).toContain("@max-xl:hidden");
   });

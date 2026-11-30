@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { DropdownMenu } from "radix-ui";
-import { RotateCcw, Settings2, PowerOff } from "lucide-react";
+import { Ellipsis, RotateCcw, Settings2, PowerOff } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import type { LoadStage, ModelBusy, RuntimeStatus, ShareStatus } from "../lib/types";
 import {
@@ -29,6 +29,7 @@ import {
 import { useStudio } from "../store/studio";
 import { visiblePath } from "./FolderChip";
 import { ModelSettingsHost, openModelSettings, QuestionHost } from "./ModelSettings";
+import { FOCUS_RING } from "./ui/styles";
 
 /** What a note's one button does ([0.0.7 P2] "installed": Models → Installed, for the image file). */
 export type NoteAction = "reload" | "apply" | "settings" | "installed";
@@ -139,6 +140,14 @@ const MENU_ITEM =
 /** The Model menu's button (the state's own words) and its list, wherever the menu is. */
 const MENU_BUTTON =
   "flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded hover:text-fg hover:underline focus-visible:underline";
+/** [0.3.0 C4] The Model menu's button in a chat whose own model is not loaded: a menu button at
+ *  every width. The app's "more" mark (three dots, as Studio's menu) before the state's words, in
+ *  a box 24 pixels high and at least as wide for the pointer, with a ground under the pointer
+ *  and the one focus ring. In the narrowest header the words go and the mark stays, 24 by 24. */
+const MORE_BUTTON =
+  "flex h-6 max-w-full min-w-6 items-center gap-1 overflow-hidden rounded-md px-1 hover:bg-bg-muted hover:text-fg " +
+  "@max-xl:size-6 @max-xl:justify-center @max-xl:px-0 " +
+  FOCUS_RING;
 const MENU_LIST = "z-50 max-w-sm min-w-64 rounded-xl border border-border bg-surface p-1.5 shadow-pop";
 
 /**
@@ -497,21 +506,19 @@ function Status() {
   const stateWords = unloaded ? "Unloaded to free memory" : "Not loaded";
   const words = <span className="truncate @max-xl:hidden">{stateWords}</span>;
   const notLoaded = (
-    <span className="flex min-w-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-muted" title={stateWords}>
+    // [0.3.0 C4] Never squeezed (`shrink-0`): the model's name beside it gives way first, so
+    // the menu's button keeps its box and Load stays inside the header.
+    <span className="flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-muted" title={stateWords}>
       {runtime.state === "ready" ? (
         // Another chat's model is loaded and ready: its memory can be freed from here, as from
-        // its own chat. The state's words are the Model menu's button, as on the ready line.
-        // In the narrowest header the words go and its mark stays, in a box a pointer can hit,
-        // so the menu can be reached at every width. Reload and Model settings… are that
-        // model's, and stay in a chat on it.
+        // its own chat. The state's words are the Model menu's button, as on the ready line,
+        // after the "more" mark that says it opens a menu. In the narrowest header the words go
+        // and the mark stays, in a box a pointer can hit, so the menu can be reached at every
+        // width. Reload and Model settings… are that model's, and stay in a chat on it.
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
-            <button
-              type="button"
-              aria-label="Model menu"
-              className={MENU_BUTTON + " @max-xl:size-4 @max-xl:justify-center @max-xl:hover:bg-bg-muted"}
-            >
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-border-strong" aria-hidden />
+            <button type="button" aria-label="Model menu" className={MORE_BUTTON}>
+              <Ellipsis size={14} className="shrink-0" aria-hidden />
               {words}
             </button>
           </DropdownMenu.Trigger>
