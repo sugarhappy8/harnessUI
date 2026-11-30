@@ -972,7 +972,7 @@ fn download_error_to_app(e: &models::download::DownloadError) -> AppError {
         D::Hub(H::NeedsToken) => AppError::new(
             "hf_needs_token",
             "This model is gated.",
-            "Add a Hugging Face token in Settings → Models, then resume the download.",
+            "Add a Hugging Face token in Settings → Hugging Face, then resume the download.",
             e.to_string(),
         ),
         D::Hub(H::NeedsTerms) => AppError::new(
@@ -1036,7 +1036,7 @@ fn download_error_for(e: &models::download::DownloadError, what: Fetching) -> Ap
     let (message, next_step) = match err.code.as_str() {
         "hf_needs_token" => (
             studio_errors::LORA_GATED,
-            "Add a Hugging Face token in Settings → Models, then resume the download.",
+            "Add a Hugging Face token in Settings → Hugging Face, then resume the download.",
         ),
         "hf_needs_terms" => (
             studio_errors::LORA_TERMS,
@@ -4428,7 +4428,17 @@ mod tests {
             (
                 "hf_needs_token".into(),
                 "This LoRA is gated.".into(),
-                "Add a Hugging Face token in Settings → Models, then resume the download.".into()
+                "Add a Hugging Face token in Settings → Hugging Face, then resume the download."
+                    .into()
+            )
+        );
+        assert_eq!(
+            shown(&D::Hub(H::NeedsToken), Fetching::Model),
+            (
+                "hf_needs_token".into(),
+                "This model is gated.".into(),
+                "Add a Hugging Face token in Settings → Hugging Face, then resume the download."
+                    .into()
             )
         );
         assert_eq!(
@@ -4447,10 +4457,7 @@ mod tests {
         ] {
             let (_, message, next_step) = shown(&e, Fetching::Lora);
             for text in [message, next_step] {
-                let text = text
-                    .to_lowercase()
-                    .replace("settings → models", "")
-                    .replace("models folder", "");
+                let text = text.to_lowercase().replace("models folder", "");
                 assert!(!text.contains("model"), "{e:?}: {text}");
             }
             assert_eq!(

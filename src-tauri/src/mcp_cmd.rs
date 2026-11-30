@@ -440,8 +440,8 @@ fn secret_names(config: &Value) -> Vec<String> {
 }
 
 /// [0.0.6] Setting: the owner's saved servers that were renamed at start because a new
-/// built-in server has their name. Settings → MCP says so once, until the owner closes
-/// the note (which clears it).
+/// built-in server has their name. Settings → MCP servers says so once, until the owner
+/// closes the note (which clears it).
 pub const RENAMED_SERVERS: &str = "mcpRenamedServers";
 
 /// One saved server renamed at start.
@@ -814,7 +814,7 @@ async fn carry_tool_choices(
 /// [`removable_secret_names`]); its tools stay on in the chats and in the last choice
 /// ([`carry_tool_choices`]), except a tool whose new name cannot be told for sure, which
 /// is switched off (`tools_off`). What was renamed is added to [`RENAMED_SERVERS`] for
-/// Settings → MCP.
+/// Settings → MCP servers.
 pub(crate) async fn rename_clashing_servers(
     store: &store::Store,
     secrets: &dyn store::secrets::SecretStore,
@@ -2750,8 +2750,8 @@ mod tests {
     /// [0.0.6] Data from 0.0.5: the owner saved servers called "reverse" and "coding_apps",
     /// names the app's own servers now have. At start they get free names; each keeps its
     /// row (so its tool switches and on/off switch) and its secrets, which move to the new
-    /// name; the note for Settings → MCP lists them; other servers are left alone, and a
-    /// second start changes nothing.
+    /// name; the note for Settings → MCP servers lists them; other servers are left alone,
+    /// and a second start changes nothing.
     #[tokio::test]
     async fn saved_servers_from_0_0_5_with_a_built_in_name_are_renamed() {
         use store::secrets::SecretStore;
@@ -3234,7 +3234,8 @@ mod tests {
         );
         let note: Vec<RenamedServer> = store.get_setting(RENAMED_SERVERS).await.unwrap().unwrap();
         assert_eq!(note, renamed);
-        // What Settings → MCP reads; a note saved without the mark reads as nothing off.
+        // What Settings → MCP servers reads; a note saved without the mark reads as
+        // nothing off.
         assert_eq!(
             serde_json::to_value(&note).unwrap(),
             json!([{ "from": "reverse", "to": "reverse (yours)", "toolsOff": true }])

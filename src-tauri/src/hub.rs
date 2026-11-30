@@ -37,7 +37,7 @@ pub(crate) fn hf_error(e: HfError) -> AppError {
         HfError::NeedsToken => (
             "hf_needs_token",
             "This model is gated.",
-            "Add a Hugging Face token in Settings → Models.",
+            "Add a Hugging Face token in Settings → Hugging Face.",
         ),
         HfError::NeedsTerms => (
             "hf_needs_terms",
@@ -2038,6 +2038,153 @@ mod tests {
 
     fn table(fixture: &str) -> Vec<models::TensorShape> {
         models::gguf::testing::shapes(fixture)
+    }
+
+    /// A gated model's next step names the Settings page the token goes on.
+    #[test]
+    fn a_gated_model_sends_the_user_to_the_hugging_face_page() {
+        let e = hf_error(HfError::NeedsToken);
+        assert_eq!(
+            (e.code.as_str(), e.message.as_str(), e.next_step.as_str()),
+            (
+                "hf_needs_token",
+                "This model is gated.",
+                "Add a Hugging Face token in Settings → Hugging Face."
+            )
+        );
+    }
+
+    /// The string values of the block `export const <name> = { … }` in the webview's words,
+    /// by key.
+    fn words_block(name: &str) -> Vec<(&'static str, &'static str)> {
+        const WORDS: &str = include_str!("../../src/lib/words.ts");
+        let start = format!("export const {name} = {{");
+        let block = WORDS
+            .split_once(&start)
+            .unwrap_or_else(|| panic!("words.ts has no {name}"))
+            .1;
+        let block = block.split_once("\n}").expect("the block's end").0;
+        block
+            .lines()
+            .filter_map(|line| {
+                let (key, value) = line.trim().split_once(": \"")?;
+                let is_key = key.chars().all(|c| c.is_alphanumeric() || c == '_');
+                is_key.then_some((key, value.split_once('"')?.0))
+            })
+            .collect()
+    }
+
+    /// The pages the Settings dialog has, read from the dialog itself: the label of each of
+    /// its tabs.
+    fn settings_pages() -> Vec<&'static str> {
+        const DIALOG: &str = include_str!("../../src/components/SettingsDialog.tsx");
+        let pages: Vec<&str> = DIALOG
+            .lines()
+            .filter_map(|line| {
+                let tab = line.trim().strip_prefix("<Tabs.Trigger value=\"")?;
+                let label = tab.split_once('>')?.1.strip_suffix("</Tabs.Trigger>")?;
+                Some(match label {
+                    "{STUDIO_NAV.name}" => words_block("STUDIO_NAV")
+                        .into_iter()
+                        .find_map(|(key, value)| (key == "name").then_some(value))
+                        .expect("Studio's name"),
+                    _ => {
+                        assert!(!label.contains(['{', '<']), "a tab's label: {label}");
+                        label
+                    }
+                })
+            })
+            .collect();
+        // No tab was skipped for being written another way.
+        assert_eq!(pages.len(), DIALOG.matches("<Tabs.Trigger").count());
+        assert!(pages.contains(&"General") && pages.contains(&"Hugging Face"));
+        pages
+    }
+
+    /// Every `.rs` file under `dir`.
+    fn rust_files(dir: &Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                rust_files(&path, found);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                found.push(path);
+            }
+        }
+    }
+
+    /// Wherever the app's text sends the user to a page of Settings, as
+    /// "Settings → Hugging Face" does, the Settings dialog has a page of that name: a message
+    /// never names one that is not there. This reads the Rust sources, where every error's
+    /// text is written, so a comment that names a page is held to the same list.
+    #[test]
+    fn every_settings_page_the_text_names_is_in_the_settings_dialog() {
+        let mut pages = settings_pages();
+        // Studio's side panel is also called Settings, and its sections are named the same
+        // way (a model's files are chosen in its Files section).
+        let panel = words_block("STUDIO_PANEL");
+        assert!(panel.contains(&("title", "Settings")));
+        pages.extend(
+            panel
+                .into_iter()
+                .filter(|(key, _)| *key != "title")
+                .map(|(_, section)| section),
+        );
+        // Another program's settings are not this app's (macOS's System Settings).
+        const NOT_THIS_APP: [&str; 1] = ["System "];
+        // Written in two pieces so that this file's own lines are not read as mentions.
+        let arrows = ["\u{2192}", "->"].map(|arrow| format!("Settings {arrow}"));
+
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        rust_files(&manifest.join("src"), &mut files);
+        rust_files(&manifest.join("../crates"), &mut files);
+        let mut mentions = 0;
+        let mut wrong = Vec::new();
+        for file in &files {
+            let text = std::fs::read_to_string(file).unwrap();
+            for arrow in &arrows {
+                for (at, _) in text.match_indices(arrow.as_str()) {
+                    let before = &text[..at];
+                    // A name that only ends in "Settings" (a type's, a component's).
+                    let part_of_a_name =
+                        before.ends_with(|c: char| c.is_alphanumeric() || c == '_');
+                    if part_of_a_name || NOT_THIS_APP.iter().any(|p| before.ends_with(p)) {
+                        continue;
+                    }
+                    mentions += 1;
+                    // The page's name follows the arrow, on the next line of a comment or of
+                    // a string when the line was full.
+                    let rest = text[at + arrow.len()..]
+                        .trim_start_matches(|c: char| c.is_whitespace() || "/!*\\".contains(c));
+                    let named = pages.iter().any(|page| {
+                        rest.strip_prefix(page)
+                            .is_some_and(|after| !after.starts_with(char::is_alphanumeric))
+                    });
+                    if !named {
+                        let line = before.matches('\n').count() + 1;
+                        let words: String = rest.chars().take(30).collect();
+                        wrong.push(format!(
+                            "{}:{line}: {arrow} {}",
+                            file.strip_prefix(manifest).unwrap_or(file).display(),
+                            words.lines().next().unwrap_or_default()
+                        ));
+                    }
+                }
+            }
+        }
+        // The sources were found and read.
+        assert!(
+            mentions > 50,
+            "{mentions} mentions in {} files",
+            files.len()
+        );
+        assert!(
+            wrong.is_empty(),
+            "Settings has no page of these names (its pages: {}):\n{}",
+            pages.join(", "),
+            wrong.join("\n")
+        );
     }
 
     /// 0.1.0 Studio: a picture or video model never joins the chat list, whether its file

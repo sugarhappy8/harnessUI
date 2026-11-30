@@ -1552,7 +1552,7 @@ pub fn lora_hub_error(e: HfError) -> AppError {
         HfError::NeedsToken => (
             "hf_needs_token",
             LORA_GATED,
-            "Add a Hugging Face token in Settings → Models.",
+            "Add a Hugging Face token in Settings → Hugging Face.",
         ),
         HfError::NeedsTerms => (
             "hf_needs_terms",
@@ -2673,8 +2673,8 @@ mod tests {
     }
 
     /// Ruling S10-lora-words: what a LoRA's refusals say never names a model or a part (the
-    /// models folder and Settings → Models are places, not models). Hub refusals that name no
-    /// model keep `hub::hf_error`'s words.
+    /// models folder is a place, not a model). Hub refusals that name no model keep
+    /// `hub::hf_error`'s words.
     #[test]
     fn a_loras_refusals_never_name_a_model() {
         let all = [
@@ -2692,10 +2692,7 @@ mod tests {
         ];
         for e in &all {
             for text in [&e.message, &e.next_step] {
-                let places = text
-                    .to_lowercase()
-                    .replace("models folder", "")
-                    .replace("settings → models", "");
+                let places = text.to_lowercase().replace("models folder", "");
                 assert!(
                     !places.contains("model") && !places.contains("this part"),
                     "{e:?} says {text:?}"
@@ -2708,7 +2705,7 @@ mod tests {
             (
                 "hf_needs_token".into(),
                 "This LoRA is gated.".into(),
-                "Add a Hugging Face token in Settings → Models.".into()
+                "Add a Hugging Face token in Settings → Hugging Face.".into()
             )
         );
         assert_eq!(
