@@ -91,3 +91,20 @@ Integration 5696e42 with forced rebuild (touch rule): cargo test -p app --lib 15
 HANDOFF (owner: usage about to run out): docs/dev/0.3.0/handoff/ committed to the work branch: HANDOFF.md, notes/ (this ledger, briefs, reports, recon, contract), lanes/*.patch (each lane's committed + uncommitted work at ~03:05 UTC). Delete the folder before merge.
 STOP 03:15 UTC: weekly usage limit hit; all eight agents (F3 fix a2503ec, F7 a069ed3, F8 a568d9f, C4 ab5ab12, W2 a194c24, V5 aeaed95, V8a a7bf483, clone check ad7a4e1) failed mid-task with HTTP 429. Limit reset 05:00 UTC. CI on 6999a83: no failed or running check suite (GitHub event 04:38 UTC).
 05:25 UTC: lane patches refreshed and HANDOFF.md updated with where each builder stopped. No builder resumed: the owner's "use all of my usage" covered only the window before the reset; asked the owner how much of the new allowance to spend.
+06:10 UTC: owner said "Pick up where u left off" (the usage question was closed unanswered). The machine had restarted (worktrees, scratch notes, models, build folders and saved agent conversations all intact; no leftover processes). All eight agents resumed by message: F3 fix (a2503ec), F8 (a568d9f), F7 (a069ed3), V5 (aeaed95), V8a (a7bf483), W2 (a194c24), C4 (ab5ab12), clone check (ad7a4e1). Re-subscribed to PR 13.
+F3 fix round 1 built (e357b60..b6e5771); scoped re-review dispatched
+Task F3: fix round 1/5 (3 addressed, 0 open; commits e357b60..b6e5771)
+Task F3: complete (commits db68ada..b6e5771 on wt/w1, review clean after round 1; the Rust `regenerate` was read by the reviewer: given the stored user message's id it answers that message without storing a copy)
+Task F3: minor (deferred): the "saved without a reply" notice is memory-only (after a window reload only Edit and resend is offered, which stores a sibling version); a failed Regenerate now puts the notice back; needs one check in the real app (X1).
+Integration: main merges b6e5771 (F3); conflict in words.test.ts resolved by keeping both describe blocks; lint, typecheck clean.
+CLONE CHECK DONE (recon-clone.md, partly): cloning works with Chatterbox Turbo, Qwen3-TTS and Chatterbox Multilingual at b12774 with the app's flags and -np 1. Facts for later tasks:
+ - FAMILIES: chatterbox and qwen3tts_gen become tried=true (-> V7 flips them).
+ - Reference: at least 5 s (Turbo runs away to the frame limit with 1-3 s); cost of a request grows with the reference's length (about 0.5 s per second on the loaded machine) -> Ruling: MAX_REFERENCE_SECONDS 15 (was 20), new MIN_REFERENCE_SECONDS 5 (-> V8a/V8b).
+ - Long text is cut silently at 512 frames by default (Chatterbox 25 Hz = 20.48 s, Qwen 12.5 Hz = 40.96 s); n_predict raises it (1500 accepted) -> Ruling: V7 passes n_predict sized from the piece's length and the family's frame rate, and notes a piece that ends at the cap.
+ - speaker_ref_text does nothing with the catalog's Qwen mmproj (no reference encoder) -> do not send it; W3 shows no transcript box in 0.3.0.
+ - lang: Qwen accepts only zh en de it pt es ja ko fr ru (anything else is HTTP 500); Chatterbox Turbo ignores it; Multilingual takes codes -> send lang only when the model's own `languages` lists the voice's language.
+ - Built-in voices: Chatterbox has ["default"]; Qwen has none and picks a random voice per seed without a reference -> W2/V7: a model with no voices of its own needs one of the person's voices (or an honest "the model picks a voice" choice).
+ - Memory: Qwen3-TTS (1.48 GB of files) used 4.3-4.8 GB after requests; Turbo (1.04 GB) 2.3 GB -> Ruling: placement estimate = files x 3 + 512 MiB (design said x 1.25) (-> V5, design 6.2).
+ - Cancel = close the connection (slot frees in about a second; during the reference's encoding only when that ends). Two requests queue. Same seed gives the same bytes.
+ - Speed on the loaded 4-core machine: about 5 times slower than real time when cloning (Turbo, Qwen), Multilingual slower. Not measured on a quiet machine.
+Deleted the Chatterbox Multilingual pair from .cache (1.15 GB) to free disk.
