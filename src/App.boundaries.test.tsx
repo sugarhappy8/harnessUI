@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { StrictMode } from "react";
 
-const broken = vi.hoisted(() => ({ chat: false, studio: false, sidebar: false }));
+const broken = vi.hoisted(() => ({ chat: false, studio: false, voice: false, sidebar: false }));
 
 vi.mock("./lib/ipc", () => ({
   isTauri: () => false,
@@ -30,6 +30,13 @@ vi.mock("./components/studio/StudioView", () => ({
   },
 }));
 vi.mock("./components/studio/api");
+vi.mock("./components/voice/VoiceView", () => ({
+  VoiceView: () => {
+    if (broken.voice) throw new TypeError("Cannot read properties of null (reading 'installed')");
+    return <div data-testid="voice-view" />;
+  },
+}));
+vi.mock("./components/voice/api");
 vi.mock("./components/SettingsDialog", () => ({ SettingsDialog: () => null }));
 vi.mock("./components/ModelsDialog", () => ({ ModelsDialog: () => null }));
 vi.mock("./components/FirstRun", () => ({ FirstRun: () => null }));
@@ -45,7 +52,7 @@ const studioApi = await import("./components/studio/api");
 
 let quiet: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
-  Object.assign(broken, { chat: false, studio: false, sidebar: false });
+  Object.assign(broken, { chat: false, studio: false, voice: false, sidebar: false });
   useApp.setState({ activeChatId: null });
   useStudio.setState({ view: "chat", tab: "image", live: {}, readyNotice: null });
   vi.mocked(studioApi.studioLive).mockResolvedValue([]);
@@ -89,6 +96,20 @@ it("Studio that fails to draw shows a notice in its place; the sidebar stays, an
   broken.studio = false;
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(screen.getByTestId("studio-view")).toBeTruthy();
+});
+
+it("Voice that fails to draw shows a notice in its place; the sidebar stays, and Try again draws it", () => {
+  broken.voice = true;
+  useStudio.setState({ view: "voice" });
+  drawApp();
+  expect(screen.getByTestId("chat-list")).toBeTruthy();
+  expect(screen.getByRole("alert", { name: "Voice couldn't be shown." })).toBeTruthy();
+  // Its own way out is offered beside Try again.
+  expect(screen.getByRole("button", { name: "Back to Voice" })).toBeTruthy();
+  broken.voice = false;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(screen.getByTestId("voice-view")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("an error no pane catches shows the whole window's notice, never a blank window, and Try again recovers", () => {

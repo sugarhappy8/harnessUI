@@ -60,6 +60,9 @@ vi.mock("./components/Workbench", () => ({ Workbench: () => null }));
 vi.mock("./components/studio/StudioView", () => ({ StudioView: () => <div data-testid="studio-view" /> }));
 // Every Studio command and event wrapper, mocked as it is.
 vi.mock("./components/studio/api");
+vi.mock("./components/voice/VoiceView", () => ({ VoiceView: () => <div data-testid="voice-view" /> }));
+// Every Voice command and event wrapper too.
+vi.mock("./components/voice/api");
 /** What App last gave the Settings dialog. */
 const settings = vi.hoisted(() => ({ open: false, onOpenChange: null as ((open: boolean) => void) | null }));
 vi.mock("./components/SettingsDialog", () => ({
@@ -78,6 +81,7 @@ const { default: App } = await import("./App");
 const { useApp } = await import("./store/app");
 const { useStudio } = await import("./store/studio");
 const studioApi = await import("./components/studio/api");
+const { useVoice } = await import("./store/voice");
 
 const NAMES = ["approval-request", "approval-closed", "runtime-status", "turn-running"];
 
@@ -95,6 +99,7 @@ beforeEach(() => {
   listeners.delayed = true;
   useApp.setState({ activeChatId: null, detail: null, generation: null, runningTurn: null, approvals: [] });
   useStudio.setState({ view: "chat", tab: "image", live: {}, readyNotice: null });
+  useVoice.setState({ getModelsOpen: false });
   // The automock answers undefined, which is no list of runs.
   vi.mocked(studioApi.studioLive).mockResolvedValue([]);
   // App listens for the quit question while a local job works (QuitWhileMaking).
@@ -464,6 +469,140 @@ describe("Studio", () => {
       expect(focus).toHaveBeenCalledTimes(1);
     } finally {
       window.removeEventListener("app:focus-input", focus);
+    }
+  });
+});
+
+// 0.3.0 Voice: the third section, beside the chat and Studio. The chat stays mounted (hidden)
+// while it is shown, and Esc there stops nothing.
+describe("Voice", () => {
+  const frame = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+
+  it("Ctrl+J opens Voice, and Esc there stops neither a clip nor the chat's reply", async () => {
+    await renderApp();
+    useApp.setState({ activeChatId: 1, generation: turn(1) }); // Esc would stop this reply in the chat view
+    fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+    expect(useStudio.getState().view).toBe("voice");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(ipcMock.stopGeneration).not.toHaveBeenCalled();
+    act(() => useStudio.getState().showChat());
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(ipcMock.stopGeneration).toHaveBeenCalledWith(1);
+  });
+
+  it("the platform key opens it too (Cmd+J on a Mac), from Studio as from the chat", async () => {
+    await renderApp();
+    act(() => useStudio.getState().showStudio());
+    fireEvent.keyDown(window, { key: "J", metaKey: true });
+    expect(useStudio.getState().view).toBe("voice");
+  });
+
+  it("a plain J, or one something on screen already took, opens nothing", async () => {
+    await renderApp();
+    fireEvent.keyDown(window, { key: "j" });
+    expect(useStudio.getState().view).toBe("chat");
+    const taken = new KeyboardEvent("keydown", { key: "j", ctrlKey: true, cancelable: true });
+    taken.preventDefault();
+    act(() => {
+      window.dispatchEvent(taken);
+    });
+    expect(useStudio.getState().view).toBe("chat");
+  });
+
+  it("opening Voice by its key or from elsewhere puts the cursor in its text box", async () => {
+    await renderApp();
+    await frame(); // a frame asked for by a test before has run
+    const focused = vi.fn();
+    window.addEventListener("app:focus-voice-text", focused);
+    try {
+      fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+      await frame();
+      expect(focused).toHaveBeenCalledTimes(1);
+      act(() => useStudio.getState().showChat());
+      act(() => {
+        window.dispatchEvent(new CustomEvent("app:open-voice"));
+      });
+      await frame();
+      expect(focused).toHaveBeenCalledTimes(2);
+    } finally {
+      window.removeEventListener("app:focus-voice-text", focused);
+    }
+  });
+
+  it('app:open-voice opens Voice as it was left; with "models" it opens Get models', async () => {
+    await renderApp();
+    act(() => {
+      window.dispatchEvent(new CustomEvent("app:open-voice"));
+    });
+    expect(useStudio.getState().view).toBe("voice");
+    expect(useVoice.getState().getModelsOpen).toBe(false);
+    act(() => useStudio.getState().showChat());
+    act(() => {
+      window.dispatchEvent(new CustomEvent("app:open-voice", { detail: "models" }));
+    });
+    expect(useStudio.getState().view).toBe("voice");
+    expect(useVoice.getState().getModelsOpen).toBe(true);
+    // Left on Get models, it opens there again.
+    act(() => useStudio.getState().showChat());
+    act(() => {
+      window.dispatchEvent(new CustomEvent("app:open-voice"));
+    });
+    expect(useVoice.getState().getModelsOpen).toBe(true);
+  });
+
+  it("app:open-voice from Settings closes Settings, so Voice is seen", async () => {
+    await renderApp();
+    act(() => {
+      window.dispatchEvent(new CustomEvent("app:open-settings", { detail: "general" }));
+    });
+    expect(settings.open).toBe(true);
+    act(() => {
+      window.dispatchEvent(new CustomEvent("app:open-voice", { detail: "models" }));
+    });
+    expect(settings.open).toBe(false);
+    expect(useStudio.getState().view).toBe("voice");
+  });
+
+  it("the chat and Studio stay mounted, hidden, while Voice is shown", async () => {
+    await renderApp();
+    expect(screen.queryByTestId("voice-view")).toBeNull(); // mounted on first open
+    const chat = screen.getByTestId("chat-view");
+    act(() => useStudio.getState().showStudio());
+    const studio = screen.getByTestId("studio-view");
+    act(() => useStudio.getState().showVoice());
+    const voice = screen.getByTestId("voice-view");
+    expect(voice.closest("[hidden]")).toBeNull();
+    expect(screen.getByTestId("chat-view")).toBe(chat);
+    expect(chat.closest("[hidden]")).not.toBeNull();
+    expect(screen.getByTestId("studio-view")).toBe(studio);
+    expect(studio.closest("[hidden]")).not.toBeNull();
+    // Back in the chat, Voice stays mounted (hidden) too.
+    act(() => useStudio.getState().showChat());
+    expect(chat.closest("[hidden]")).toBeNull();
+    expect(screen.getByTestId("voice-view")).toBe(voice);
+    expect(voice.closest("[hidden]")).not.toBeNull();
+    // And in Studio, only Studio shows.
+    act(() => useStudio.getState().showStudio());
+    expect(studio.closest("[hidden]")).toBeNull();
+    expect(voice.closest("[hidden]")).not.toBeNull();
+    expect(chat.closest("[hidden]")).not.toBeNull();
+  });
+
+  it("Ctrl+N and Ctrl+L go back to the chat from Voice", async () => {
+    const original = useApp.getState().newChat;
+    const newChat = vi.fn(async () => undefined);
+    useApp.setState({ newChat });
+    try {
+      await renderApp();
+      act(() => useStudio.getState().showVoice());
+      fireEvent.keyDown(window, { key: "n", ctrlKey: true });
+      expect(useStudio.getState().view).toBe("chat");
+      expect(newChat).toHaveBeenCalledTimes(1);
+      act(() => useStudio.getState().showVoice());
+      fireEvent.keyDown(window, { key: "l", ctrlKey: true });
+      expect(useStudio.getState().view).toBe("chat");
+    } finally {
+      useApp.setState({ newChat: original });
     }
   });
 });

@@ -13,8 +13,11 @@ import { StudioNotice } from "./components/studio/StudioNotice";
 import { QuitWhileMaking } from "./components/studio/QuitWhileMaking";
 import { PanelBoundary } from "./components/CrashNotice";
 import { StudioBoundary } from "./components/studio/StudioBoundary";
+import { VoiceView } from "./components/voice/VoiceView";
+import { VoiceBoundary } from "./components/voice/VoiceBoundary";
 import { followApprovals, followRunningTurn, turnChatId, useApp, toErrorInfo } from "./store/app";
 import { followStudio, useStudio } from "./store/studio";
+import { useVoice } from "./store/voice";
 import * as ipc from "./lib/ipc";
 import { listenInEffect } from "./lib/listen";
 
@@ -23,6 +26,10 @@ import { listenInEffect } from "./lib/listen";
  *  box it may have been in is hidden now, and the focus would fall to the page. */
 function focusStudioPrompt() {
   requestAnimationFrame(() => window.dispatchEvent(new Event("app:focus-studio-prompt")));
+}
+/** The same for Voice's text box (0.3.0), once Voice is shown. */
+function focusVoiceText() {
+  requestAnimationFrame(() => window.dispatchEvent(new Event("app:focus-voice-text")));
 }
 export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -40,6 +47,11 @@ export default function App() {
   const activeChatId = useApp((s) => s.activeChatId);
   const [studioMounted, setStudioMounted] = useState(studioShown);
   if (studioShown && !studioMounted) setStudioMounted(true);
+  // 0.3.0 Voice: the third section, shown in place of the chat as Studio is, mounted when first
+  // opened, then kept.
+  const voiceShown = useStudio((s) => s.view === "voice");
+  const [voiceMounted, setVoiceMounted] = useState(voiceShown);
+  if (voiceShown && !voiceMounted) setVoiceMounted(true);
 
   // Approval cards: Rust sends each request only to this window with a random id.
   // [0.0.7 P6] Each listener is stopped even when it starts after the cleanup ran, and the
@@ -92,16 +104,27 @@ export default function App() {
       if (tab === "local") studio.showLocalModels(true);
       focusStudioPrompt();
     };
+    // Voice, as it was left; "models" opens it on Get models (a voice model found in Models, a
+    // reply read aloud with no voice model yet). A dialog it was asked from closes, so Voice is seen.
+    const onOpenVoice = (event: Event) => {
+      useStudio.getState().showVoice();
+      if ((event as CustomEvent<unknown>).detail === "models") useVoice.getState().showGetModels(true);
+      setSettingsOpen(false);
+      setModelsOpen(false);
+      focusVoiceText();
+    };
     // Studio's top bar shows or hides the chat list, as Ctrl/⌘ B does.
     const onToggleSidebar = () => setSidebarOpen((o) => !o);
     window.addEventListener("app:open-models", onOpenModels);
     window.addEventListener("app:open-settings", onOpenSettings);
     window.addEventListener("app:open-studio", onOpenStudio);
+    window.addEventListener("app:open-voice", onOpenVoice);
     window.addEventListener("app:toggle-sidebar", onToggleSidebar);
     return () => {
       window.removeEventListener("app:open-models", onOpenModels);
       window.removeEventListener("app:open-settings", onOpenSettings);
       window.removeEventListener("app:open-studio", onOpenStudio);
+      window.removeEventListener("app:open-voice", onOpenVoice);
       window.removeEventListener("app:toggle-sidebar", onToggleSidebar);
     };
   }, []);
@@ -129,6 +152,10 @@ export default function App() {
         event.preventDefault();
         useStudio.getState().showStudio();
         focusStudioPrompt();
+      } else if (mod && event.key.toLowerCase() === "j") {
+        event.preventDefault();
+        useStudio.getState().showVoice();
+        focusVoiceText();
       } else if (mod && event.key.toLowerCase() === "n") {
         event.preventDefault();
         useStudio.getState().showChat();
@@ -142,8 +169,8 @@ export default function App() {
         window.dispatchEvent(new Event("app:focus-input"));
       } else if (event.key === "Escape") {
         // Esc never cancels a Studio job, nor the chat's reply while Studio is shown: there it
-        // only closes the viewer or a popup.
-        if (useStudio.getState().view === "studio") return;
+        // only closes the viewer or a popup. In Voice it never stops a clip either.
+        if (useStudio.getState().view !== "chat") return;
         // [0.0.7 P6] The open chat's reply only: never one running in another chat.
         const s = useApp.getState();
         const turn = turnChatId(s);
@@ -217,7 +244,7 @@ export default function App() {
             onOpenModels={() => setModelsOpen(true)}
           />
         )}
-        <div className="relative flex min-w-0 flex-1" hidden={studioShown}>
+        <div className="relative flex min-w-0 flex-1" hidden={studioShown || voiceShown}>
           {/* Each pane has its own error boundary: one that fails to draw shows a notice with
               Try again in its place, and the sidebar and the other panes keep working. */}
           <PanelBoundary where="chat" fill resetKeys={[activeChatId]}>
@@ -233,6 +260,13 @@ export default function App() {
             <StudioBoundary>
               <StudioView />
             </StudioBoundary>
+          </div>
+        )}
+        {voiceMounted && (
+          <div className="flex min-w-0 flex-1" hidden={!voiceShown}>
+            <VoiceBoundary>
+              <VoiceView />
+            </VoiceBoundary>
           </div>
         )}
       </div>
