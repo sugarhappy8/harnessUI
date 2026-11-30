@@ -29,8 +29,14 @@
 //!   as written, name included. The name is listed in [`Split::unknown_names`], so the
 //!   card can say "No voice called 'Bob'", but only when the text has a voice name too.
 
+use std::collections::HashSet;
+
 /// The most characters (`char`s) one piece holds.
 pub const MAX_PIECE_CHARS: usize = 300;
+
+/// The most unknown names [`split`] lists: the first fifty. The card shows a handful at
+/// most, and a text of thousands of "word: words" lines must not be slow to cut.
+pub const MAX_UNKNOWN_NAMES: usize = 50;
 
 /// Words whose full stop does not end a sentence, in small letters and without that full
 /// stop: titles and short forms that another word always follows. Two more are
@@ -69,7 +75,8 @@ pub struct Split {
     /// to say.
     pub pieces: Vec<Piece>,
     /// The names of lines shaped like `Name: words` that match no voice, once each, as
-    /// first written and in the order they appear. Empty unless the text has a voice name.
+    /// first written and in the order they appear, [`MAX_UNKNOWN_NAMES`] at most. Empty
+    /// unless the text has a voice name.
     pub unknown_names: Vec<String>,
 }
 
@@ -80,6 +87,8 @@ pub struct Split {
 pub fn split(text: &str, names: &[&str]) -> Split {
     let mut pieces: Vec<Piece> = Vec::new();
     let mut unknown_names: Vec<String> = Vec::new();
+    // The unknown names so far, in small letters: a name written again is found at once.
+    let mut seen: HashSet<String> = HashSet::new();
     let mut any_voice = false;
     for line in text.lines().map(str::trim) {
         if line.is_empty() {
@@ -93,10 +102,14 @@ pub fn split(text: &str, names: &[&str]) -> Split {
             Some((index, said)) => (Some(index), said),
             None => (None, line),
         };
+        // An unknown name is not looked for when there are no voice names (none can be
+        // unknown then), nor once the list is full.
         if voice.is_some() {
             any_voice = true;
-        } else if let Some(name) = line_name(line)
-            && !unknown_names.iter().any(|listed| same_name(listed, name))
+        } else if !names.is_empty()
+            && unknown_names.len() < MAX_UNKNOWN_NAMES
+            && let Some(name) = line_name(line)
+            && seen.insert(name.chars().flat_map(char::to_lowercase).collect())
         {
             unknown_names.push(name.to_owned());
         }
@@ -146,16 +159,6 @@ fn after_name<'a>(text: &'a str, name: &str) -> Option<&'a str> {
         }
     }
     rest.as_str().trim_start().strip_prefix(COLONS)
-}
-
-/// Whether two names are the same, whatever their case.
-fn same_name(a: &str, b: &str) -> bool {
-    let lower = |name: &str| {
-        name.chars()
-            .flat_map(char::to_lowercase)
-            .collect::<String>()
-    };
-    lower(a) == lower(b)
 }
 
 /// The name of a line shaped like `Name: words`: 1 to 40 characters that start with a
@@ -938,5 +941,24 @@ mod tests {
                 piece("Dr. Who: Run, you J. Doe!", None, false),
             ]
         );
+    }
+
+    #[test]
+    fn at_most_fifty_unknown_names_are_listed() {
+        // 20,000 lines, each with a name of its own, and the one voice on the last line.
+        let mut text: String = (0..20_000).map(|n| format!("name{n}: hi\n")).collect();
+        text.push_str("Mira: hi");
+        let many = split(&text, &["Mira"]);
+        let first_fifty: Vec<String> = (0..50).map(|n| format!("name{n}")).collect();
+        assert_eq!(many.unknown_names, first_fifty);
+        assert_eq!(many.pieces.len(), 20_001);
+        // A name written again does not take a second place in the list.
+        let mut text = "Mira: hi\n".to_owned();
+        text.push_str(&"Bob: hi\nBOB: hi\n".repeat(100));
+        text.extend((0..60).map(|n| format!("name{n}: hi\n")));
+        let repeated = split(&text, &["Mira"]);
+        assert_eq!(repeated.unknown_names.len(), MAX_UNKNOWN_NAMES);
+        assert_eq!(repeated.unknown_names[0], "Bob");
+        assert_eq!(repeated.unknown_names[49], "name48");
     }
 }
