@@ -32,6 +32,17 @@ const PICTURES_ONLY: LocalModels = {
 };
 /** The refusal 0.1.x said for video on such a computer: never beside a Get models button. */
 const REFUSAL = /needs a graphics card/;
+/** An endpoint with a cloud model to use: with it the tab is not empty. */
+const OPENROUTER: StudioEndpoint = {
+  providerId: 1,
+  name: "OpenRouter",
+  company: "openrouter",
+  host: "openrouter.ai",
+  cloud: true,
+  hasKey: true,
+  fetchedAt: 1,
+  models: MODELS,
+};
 
 function prefs(patch: Partial<StudioPrefs> = {}): StudioPrefs {
   return {
@@ -54,10 +65,13 @@ function prefs(patch: Partial<StudioPrefs> = {}): StudioPrefs {
   };
 }
 
+/** Draws the notices, and gives back what they report errors to (Studio's banner, in the app). */
 function show(state: { local: LocalModels; endpoints?: StudioEndpoint[]; prefs?: StudioPrefs; tab?: "image" | "video" }) {
   const tab = state.tab ?? "image";
+  const onError = vi.fn();
   useStudio.setState({ local: state.local, endpoints: state.endpoints ?? [], prefs: state.prefs ?? prefs(), loaded: true, tab });
-  render(<Notices tab={tab} onError={vi.fn()} />);
+  render(<Notices tab={tab} onError={onError} />);
+  return onError;
 }
 
 async function click(el: HTMLElement) {
@@ -151,20 +165,30 @@ describe("Studio's empty states", () => {
   });
 
   it("the one-time suggestion opens the model it names in its detail panel", async () => {
-    const openrouter: StudioEndpoint = {
-      providerId: 1,
-      name: "OpenRouter",
-      company: "openrouter",
-      host: "openrouter.ai",
-      cloud: true,
-      hasKey: true,
-      fetchedAt: 1,
-      models: MODELS,
-    };
     // A cloud model to use, so the tab is not empty; nothing installed here yet.
-    show({ local: NONE, endpoints: [openrouter], prefs: prefs({ suggestionDismissed: false }) });
+    show({ local: NONE, endpoints: [OPENROUTER], prefs: prefs({ suggestionDismissed: false }) });
     const card = screen.getByText(`Studio works on this computer. ${klein.name} fits here: free and private.`).closest("section")!;
     await click(within(card).getByRole("button", { name: `Get ${klein.name}` }));
     expect(useStudio.getState().detail).toEqual({ entryId: klein.id });
+  });
+
+  // [0.3.0 F6] A model that could not be opened from here said nothing: the failure was dropped.
+  it("a model that cannot be opened from the first-use card or the suggestion is reported, not dropped", async () => {
+    const failure = { code: "storage", message: "The model could not be opened.", nextStep: "Try again.", details: "x" };
+    const openDetail = vi.fn(async () => {
+      throw failure;
+    });
+    let onError = show({ local: NONE });
+    useStudio.setState({ openDetail });
+    await click(screen.getByRole("button", { name: `Get ${klein.name}` }));
+    expect(openDetail).toHaveBeenCalledWith({ entryId: klein.id });
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith(failure);
+    cleanup();
+    onError = show({ local: NONE, endpoints: [OPENROUTER], prefs: prefs({ suggestionDismissed: false }) });
+    useStudio.setState({ openDetail });
+    await click(screen.getByRole("button", { name: `Get ${klein.name}` }));
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith(failure);
   });
 });
