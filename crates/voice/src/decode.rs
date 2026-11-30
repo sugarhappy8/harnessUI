@@ -329,9 +329,9 @@ fn read_all(
     Ok(whole && bad == 0 && all_there)
 }
 
-/// A sample as this module gives it out: silence in place of what is not a number, and
+/// A sample as this crate gives it out: silence in place of what is not a number, and
 /// nothing louder than full scale.
-fn clean(sample: f32) -> f32 {
+pub(crate) fn clean(sample: f32) -> f32 {
     if sample.is_finite() {
         sample.clamp(-1.0, 1.0)
     } else {

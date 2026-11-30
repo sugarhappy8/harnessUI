@@ -7,6 +7,9 @@
 //!   and written as a WAV file that carries the AI label.
 //! - [`decode`]: a person's recording (MP3, WAV, FLAC, Ogg Vorbis or M4A) read into sound in
 //!   one channel at 24 kHz.
+//! - [`mod@reference`]: the clearest speech in those recordings, found and joined into the
+//!   short reference recording a voice is made from, and the statement a person agrees to
+//!   first.
 //!
 //! Every function but one takes text, bytes or samples and gives text, bytes or samples
 //! back. [`decode::decode_file`] is the one that reads a file. Nothing writes a file, opens
@@ -16,5 +19,6 @@
 #![warn(missing_docs)]
 
 pub mod decode;
+pub mod reference;
 pub mod text;
 pub mod wav;

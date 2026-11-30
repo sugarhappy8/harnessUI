@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Voice's own code with no network access: a clip's text cut into the pieces the voice engine speaks, WAV sound read, joined and written with its AI label, and a person's recordings read into sound."
+description = "Voice's own code with no network access: a clip's text cut into the pieces the voice engine speaks, WAV sound read, joined and written with its AI label, and a person's recordings read into sound and made into the reference recording of a voice."
 
 [lib]
 name = "voice"
