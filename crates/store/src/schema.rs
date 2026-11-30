@@ -1688,6 +1688,105 @@ mod tests {
         assert_eq!(whole_schema(&conn), whole_schema(&stepwise));
     }
 
+    /// [voice 0.3.0] A 0.2.x database file, opened as the app opens it, is upgraded once:
+    /// what it held reads back, Voice starts empty and takes its first model, voice and
+    /// clip, and they are there when the file is opened again.
+    #[tokio::test]
+    async fn an_02x_database_file_opens_with_what_it_held_and_voice_empty() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("app.sqlite3");
+        drop(at_v4_with_rows_in(
+            rusqlite::Connection::open(&path).expect("open"),
+        ));
+        let store = crate::Store::open(&path).await.expect("upgraded");
+        assert_eq!(store.list_gen_models().await.expect("models").len(), 2);
+        assert_eq!(store.list_gen_loras().await.expect("loras").len(), 1);
+        assert!(store.voice_models().await.expect("voice models").is_empty());
+        assert!(store.voice_model_files().await.expect("files").is_empty());
+        assert!(store.voices().await.expect("voices").is_empty());
+        assert!(store.voice_clips(None, 0).await.expect("clips").is_empty());
+        assert!(
+            store
+                .working_voice_clips()
+                .await
+                .expect("working")
+                .is_empty()
+        );
+
+        let now = "2026-11-30T09:15:02.123Z";
+        let file = |path: &str, size: u64| crate::VoiceFile {
+            path: path.into(),
+            size,
+            sha256: "ab".repeat(32),
+            local: false,
+        };
+        let model = crate::VoiceModelRow {
+            id: "catalog:kokoro-82m".into(),
+            catalog_id: Some("kokoro-82m".into()),
+            name: "Kokoro 82M".into(),
+            family: "kokoro".into(),
+            clones: false,
+            tried: true,
+            voices: None,
+            default_voice: None,
+            languages: vec!["en".into()],
+            size_bytes: 30,
+            source: crate::VoiceSource::Catalog,
+            repo: Some("o/r".into()),
+            revision: Some("0123456789abcdef0123456789abcdef01234567".into()),
+            backbone: file("o/r/kokoro.gguf", 10),
+            mmproj: file("o/r/mmproj-kokoro.gguf", 20),
+            licence_json: Some("{\"id\":\"apache-2.0\"}".into()),
+            added_at: now.into(),
+        };
+        let voice = crate::VoiceRow {
+            id: "v1".into(),
+            name: "Mira".into(),
+            language: Some("en".into()),
+            transcript: None,
+            kind: "reference".into(),
+            reference_sha256: "cd".repeat(32),
+            seconds: 18.5,
+            sources_json: "[]".into(),
+            consent_version: 1,
+            consent_text: "This is my voice.".into(),
+            consent_at: now.into(),
+            created_at: now.into(),
+        };
+        let clip = crate::VoiceClipRow {
+            id: "c1".into(),
+            text: "Hi.".into(),
+            model_id: Some(model.id.clone()),
+            model_name: model.name.clone(),
+            voice_label: "Mira".into(),
+            voice_ids_json: "[\"v1\"]".into(),
+            seed: 42,
+            rate: 24_000,
+            seconds: 0.0,
+            state: crate::ClipState::Working,
+            pieces_done: 0,
+            pieces_total: 1,
+            error_json: None,
+            notes_json: "[]".into(),
+            file: None,
+            created_at: now.into(),
+        };
+        store
+            .insert_voice_model(model.clone())
+            .await
+            .expect("model");
+        store.insert_voice(voice.clone()).await.expect("voice");
+        store.insert_voice_clip(clip.clone()).await.expect("clip");
+        drop(store);
+
+        // Opened again, nothing more to do.
+        let store = crate::Store::open(&path).await.expect("reopened");
+        assert_eq!(store.voice_models().await.expect("voice models"), [model]);
+        assert_eq!(store.voices().await.expect("voices"), [voice]);
+        assert_eq!(store.voice_clips(None, 0).await.expect("clips"), [clip]);
+        assert_eq!(store.list_gen_models().await.expect("models").len(), 2);
+    }
+
     /// A voice model row as version 5 holds it, with `id` and the given `source`,
     /// `voices_json` and `licence_json`.
     fn insert_voice_model(

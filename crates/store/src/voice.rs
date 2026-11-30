@@ -1,5 +1,5 @@
-//! Voice (app 0.3.0): the voice models installed for the voice engine, and the voices a
-//! person made from their own audio.
+//! Voice (app 0.3.0): the voice models installed for the voice engine, the voices a person
+//! made from their own audio, and the clips of speech made in Voice.
 //!
 //! - A **voice model** is one row of `voice_models`: a backbone and the mmproj it speaks
 //!   through, each a file checked by its size and SHA-256. It is never in `models`, which
@@ -11,19 +11,23 @@
 //!   `voices/<id>/`; the row holds no path, and nothing of where the audio came from but
 //!   each file's SHA-256 and length. No two voices have the same name, however it is typed
 //!   (`Mira`, `mira` and `MIRA` are one name), because a "Name:" line must mean one voice.
+//! - A **clip** is one row of `voice_clips`: the text, the model, the voice, the seed, the
+//!   length and the state of one WAV under the Voice folder. A clip outlives its model
+//!   (its `model_id` becomes `None`, its `model_name` stays) and the voices it was spoken
+//!   in (its `voice_label` and `voice_ids_json` are a record, not links).
 //! - **Times** are text: RFC 3339 in UTC with milliseconds (`2026-11-30T09:15:02.123Z`,
 //!   what `format!("{:.3}", jiff::Timestamp::now())` writes), from the caller's clock. A
 //!   time written another way is refused, because the lists are ordered by that text.
 //! - **Privacy.** No error from this module carries a name, a text to be spoken or a path:
 //!   rows are named by id.
 
-use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
+use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, Value as SqlValue, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 use crate::Store;
 use crate::error::StoreError;
-use crate::ids::{sql_enum, sql_u64};
+use crate::ids::{sql_enum, sql_limit, sql_u64};
 
 sql_enum!(
     /// Where an installed voice model came from.
@@ -34,6 +38,20 @@ sql_enum!(
         Search => "search",
         /// Files brought from this computer.
         Import => "import",
+    }
+);
+
+sql_enum!(
+    /// Where a clip is in its making.
+    ClipState, "voice clip state" {
+        /// Its pieces are still being spoken (or the app closed while they were).
+        Working => "working",
+        /// Every piece was spoken.
+        Done => "done",
+        /// The person stopped it; the pieces spoken by then are kept.
+        Stopped => "stopped",
+        /// It failed; the pieces spoken by then are kept, with the error.
+        Failed => "failed",
     }
 );
 
@@ -117,6 +135,46 @@ pub struct VoiceRow {
     /// When the consent was given: a UTC time with milliseconds.
     pub consent_at: String,
     /// When the voice was made: a UTC time with milliseconds.
+    pub created_at: String,
+}
+
+/// A row of `voice_clips`: one clip of speech made in Voice.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VoiceClipRow {
+    /// Its id.
+    pub id: String,
+    /// What was spoken. It can be tens of thousands of characters.
+    pub text: String,
+    /// The installed model it was made with; `None` once that model is deleted.
+    pub model_id: Option<String>,
+    /// That model's name when the clip was made. It outlives the model.
+    pub model_name: String,
+    /// The voice as shown: `Mira`, `af_heart`, or `Mira, Tom`.
+    pub voice_label: String,
+    /// The ids of the person's own voices it was spoken in, as JSON text (an array). A
+    /// record, not a link: deleting a voice leaves it as it is.
+    pub voice_ids_json: String,
+    /// The seed every piece was spoken with.
+    pub seed: i64,
+    /// Samples a second; 0 when the caller does not know it yet. Set when the clip is
+    /// recorded, and not changed after.
+    pub rate: u32,
+    /// The clip's length so far.
+    pub seconds: f64,
+    /// Where it is in its making.
+    pub state: ClipState,
+    /// Pieces spoken so far.
+    pub pieces_done: u32,
+    /// Pieces the text was split into. Set when the clip is recorded, and not changed
+    /// after.
+    pub pieces_total: u32,
+    /// Why it failed, as JSON text; `None` when it did not.
+    pub error_json: Option<String>,
+    /// What its card notes, as JSON text (an array of sentences).
+    pub notes_json: String,
+    /// Its WAV, relative to the Voice folder; `None` while no file is kept.
+    pub file: Option<String>,
+    /// When it was started: a UTC time with milliseconds.
     pub created_at: String,
 }
 
@@ -474,6 +532,190 @@ fn delete_voice(conn: &mut Connection, id: &str) -> Result<Option<VoiceRow>, Sto
     Ok(voice)
 }
 
+const VOICE_CLIP_COLUMNS: &str = "id, text, model_id, model_name, voice_label, voice_ids_json, \
+     seed, rate, seconds, state, pieces_done, pieces_total, error_json, notes_json, file, \
+     created_at";
+
+fn voice_clip_from_row(r: &Row<'_>) -> rusqlite::Result<VoiceClipRow> {
+    Ok(VoiceClipRow {
+        id: r.get(0)?,
+        text: r.get(1)?,
+        model_id: r.get(2)?,
+        model_name: r.get(3)?,
+        voice_label: r.get(4)?,
+        voice_ids_json: r.get(5)?,
+        seed: r.get(6)?,
+        rate: r.get(7)?,
+        seconds: r.get(8)?,
+        state: r.get(9)?,
+        pieces_done: r.get(10)?,
+        pieces_total: r.get(11)?,
+        error_json: r.get(12)?,
+        notes_json: r.get(13)?,
+        file: r.get(14)?,
+        created_at: r.get(15)?,
+    })
+}
+
+/// How far a clip has come: what [`Store::update_voice_clip`] records.
+struct ClipProgress {
+    state: ClipState,
+    pieces_done: u32,
+    seconds: f64,
+    file: Option<String>,
+    error_json: Option<String>,
+    notes_json: String,
+}
+
+/// What a new clip and an update of one are both checked for.
+fn check_clip_progress(
+    seconds: f64,
+    error_json: Option<&str>,
+    notes_json: &str,
+) -> Result<(), StoreError> {
+    check_seconds("a voice clip's length", seconds)?;
+    if let Some(error) = error_json {
+        check_json("a voice clip's error", error)?;
+    }
+    check_json("a voice clip's notes", notes_json)
+}
+
+fn insert_voice_clip(conn: &Connection, c: VoiceClipRow) -> Result<(), StoreError> {
+    if c.id.is_empty() {
+        return Err(StoreError::InvalidInput("a voice clip needs an id".into()));
+    }
+    check_clip_progress(c.seconds, c.error_json.as_deref(), &c.notes_json)?;
+    check_json("a voice clip's voice ids", &c.voice_ids_json)?;
+    check_time("a voice clip's created time", &c.created_at)?;
+    // The table's own rule (a clip's model is an installed one, or none) would refuse
+    // this too, with words that name nothing.
+    if let Some(model_id) = &c.model_id
+        && get_voice_model(conn, model_id)?.is_none()
+    {
+        return Err(StoreError::InvalidInput(format!(
+            "there is no voice model {model_id}"
+        )));
+    }
+    let sql = format!(
+        "INSERT INTO voice_clips ({VOICE_CLIP_COLUMNS}) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"
+    );
+    let inserted = conn.execute(
+        &sql,
+        params![
+            c.id,
+            c.text,
+            c.model_id,
+            c.model_name,
+            c.voice_label,
+            c.voice_ids_json,
+            c.seed,
+            c.rate,
+            c.seconds,
+            c.state,
+            c.pieces_done,
+            c.pieces_total,
+            c.error_json,
+            c.notes_json,
+            c.file,
+            c.created_at
+        ],
+    );
+    match inserted {
+        Ok(_) => Ok(()),
+        Err(e) if StoreError::is_unique_violation(&e) => Err(StoreError::Conflict(format!(
+            "a voice clip with the id {} already exists",
+            c.id
+        ))),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn update_voice_clip(
+    conn: &Connection,
+    id: &str,
+    p: ClipProgress,
+) -> Result<Option<VoiceClipRow>, StoreError> {
+    check_clip_progress(p.seconds, p.error_json.as_deref(), &p.notes_json)?;
+    conn.execute(
+        "UPDATE voice_clips SET state = ?2, pieces_done = ?3, seconds = ?4, file = ?5, \
+         error_json = ?6, notes_json = ?7 WHERE id = ?1",
+        params![
+            id,
+            p.state,
+            p.pieces_done,
+            p.seconds,
+            p.file,
+            p.error_json,
+            p.notes_json
+        ],
+    )?;
+    get_voice_clip(conn, id)
+}
+
+fn get_voice_clip(conn: &Connection, id: &str) -> Result<Option<VoiceClipRow>, StoreError> {
+    let sql = format!("SELECT {VOICE_CLIP_COLUMNS} FROM voice_clips WHERE id = ?1");
+    Ok(conn.query_row(&sql, [id], voice_clip_from_row).optional()?)
+}
+
+/// The query of one page of clips, newest first; `after_a_cursor`: only the clips after a
+/// `(created_at, id)`. Its parameters: the cursor's two values when there is one, then the
+/// limit.
+fn clips_page_sql(after_a_cursor: bool) -> String {
+    // The cursor is compared in the same order as ORDER BY, so clips sharing a time are
+    // neither skipped nor repeated at a page break.
+    let after = if after_a_cursor {
+        " WHERE (created_at, id) < (?, ?)"
+    } else {
+        ""
+    };
+    format!(
+        "SELECT {VOICE_CLIP_COLUMNS} FROM voice_clips{after} \
+         ORDER BY created_at DESC, id DESC LIMIT ?"
+    )
+}
+
+/// The query of the clips still marked as working, oldest first.
+fn working_clips_sql() -> String {
+    format!(
+        "SELECT {VOICE_CLIP_COLUMNS} FROM voice_clips WHERE state = 'working' \
+         ORDER BY created_at, id"
+    )
+}
+
+fn list_voice_clips(
+    conn: &Connection,
+    before: Option<(String, String)>,
+    limit: u32,
+) -> Result<Vec<VoiceClipRow>, StoreError> {
+    let mut values: Vec<SqlValue> = Vec::new();
+    let sql = clips_page_sql(before.is_some());
+    if let Some((created_at, id)) = before {
+        values.push(SqlValue::Text(created_at));
+        values.push(SqlValue::Text(id));
+    }
+    values.push(SqlValue::Integer(sql_limit(limit)));
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(values), voice_clip_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn working_voice_clips(conn: &Connection) -> Result<Vec<VoiceClipRow>, StoreError> {
+    let mut stmt = conn.prepare_cached(&working_clips_sql())?;
+    let rows = stmt.query_map([], voice_clip_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn delete_voice_clip(conn: &mut Connection, id: &str) -> Result<Option<VoiceClipRow>, StoreError> {
+    let tx = conn.transaction()?;
+    let clip = get_voice_clip(&tx, id)?;
+    if clip.is_some() {
+        tx.execute("DELETE FROM voice_clips WHERE id = ?1", [id])?;
+    }
+    tx.commit()?;
+    Ok(clip)
+}
+
 impl Store {
     /// Records an installed voice model. A model added again (the same id) replaces its
     /// row, and the clips made with it keep their link to it.
@@ -568,6 +810,79 @@ impl Store {
         let id = id.to_owned();
         self.call(move |c| delete_voice(c, &id)).await
     }
+
+    /// Records a clip.
+    ///
+    /// An id that is taken is [`StoreError::Conflict`]. An empty id, a model that is not
+    /// installed, a length that is not a number of seconds, voice ids, notes or an error
+    /// that are not JSON, or a time not written as this module's times are, is
+    /// [`StoreError::InvalidInput`].
+    pub async fn insert_voice_clip(&self, row: VoiceClipRow) -> Result<(), StoreError> {
+        self.call(move |c| insert_voice_clip(c, row)).await
+    }
+
+    /// Records how far clip `id` has come: its state, the pieces spoken, its length, its
+    /// file, its error and its notes, each replaced by the value given (`None` clears the
+    /// file or the error). Everything else about the clip stays as it was recorded.
+    /// Returns the clip as it now is; `None` when there is no such clip.
+    ///
+    /// A length that is not a number of seconds, or notes or an error that are not JSON, is
+    /// [`StoreError::InvalidInput`] and changes nothing.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn update_voice_clip(
+        &self,
+        id: &str,
+        state: ClipState,
+        pieces_done: u32,
+        seconds: f64,
+        file: Option<String>,
+        error_json: Option<String>,
+        notes_json: String,
+    ) -> Result<Option<VoiceClipRow>, StoreError> {
+        let id = id.to_owned();
+        let progress = ClipProgress {
+            state,
+            pieces_done,
+            seconds,
+            file,
+            error_json,
+            notes_json,
+        };
+        self.call(move |c| update_voice_clip(c, &id, progress))
+            .await
+    }
+
+    /// Clip `id`; `None` when there is none.
+    pub async fn voice_clip(&self, id: &str) -> Result<Option<VoiceClipRow>, StoreError> {
+        let id = id.to_owned();
+        self.call(move |c| get_voice_clip(c, &id)).await
+    }
+
+    /// A page of clips, newest first: by `created_at`, then by `id`, both descending.
+    ///
+    /// `before` is the place the page starts after: the `(created_at, id)` of the previous
+    /// page's last clip, or `None` for the first page. Both are needed because clips can
+    /// share a time. `limit` is the most clips to return; 0 means no limit.
+    pub async fn voice_clips(
+        &self,
+        before: Option<(String, String)>,
+        limit: u32,
+    ) -> Result<Vec<VoiceClipRow>, StoreError> {
+        self.call(move |c| list_voice_clips(c, before, limit)).await
+    }
+
+    /// Forgets clip `id` and returns it as it was, so the caller can remove its file; `None`
+    /// when there was none. The file stays on disk.
+    pub async fn delete_voice_clip(&self, id: &str) -> Result<Option<VoiceClipRow>, StoreError> {
+        let id = id.to_owned();
+        self.call(move |c| delete_voice_clip(c, &id)).await
+    }
+
+    /// The clips still marked as working, oldest first. At start-up these are the clips the
+    /// app closed on, for the caller to mark as ended.
+    pub async fn working_voice_clips(&self) -> Result<Vec<VoiceClipRow>, StoreError> {
+        self.call(|c| working_voice_clips(c)).await
+    }
 }
 
 #[cfg(test)]
@@ -579,6 +894,24 @@ mod tests {
     fn at(ms: i64) -> String {
         let t = jiff::Timestamp::from_millisecond(1_796_030_102_000 + ms).expect("a time");
         format!("{t:.3}")
+    }
+
+    /// The one form of a time is what jiff writes with three decimals, whole seconds
+    /// included, so every time is as wide as every other and text order is time order.
+    #[test]
+    fn a_time_is_text_whose_order_is_the_order_in_time() {
+        assert_eq!(at(0), "2026-11-30T09:15:02.000Z");
+        assert_eq!(at(1_500), "2026-11-30T09:15:03.500Z");
+        let in_time = [0, 1, 20, 999, 1_000, 59_999, 3_600_000, 86_400_000].map(at);
+        for time in &in_time {
+            check_time("a time", time).expect("the one form");
+            assert_eq!(time.len(), in_time[0].len(), "{time}");
+        }
+        let mut as_text = in_time.clone();
+        as_text.sort();
+        assert_eq!(as_text, in_time);
+        let now = format!("{:.3}", jiff::Timestamp::now());
+        check_time("now", &now).expect("the clock's time");
     }
 
     fn file(path: &str, size: u64) -> VoiceFile {
@@ -1087,5 +1420,441 @@ mod tests {
             );
         }
         assert!(s.voices().await.expect("list").is_empty());
+    }
+
+    /// A clip as `id`, made with `model_id`, started at `created_ms`, still working.
+    fn clip(id: &str, model_id: Option<&str>, created_ms: i64) -> VoiceClipRow {
+        VoiceClipRow {
+            id: id.into(),
+            text: "Hi. Mira: Where were you?\nBob: Here.".into(),
+            model_id: model_id.map(str::to_owned),
+            model_name: "Kokoro 82M".into(),
+            voice_label: "af_heart".into(),
+            voice_ids_json: "[]".into(),
+            seed: 42,
+            rate: 24_000,
+            seconds: 0.0,
+            state: ClipState::Working,
+            pieces_done: 0,
+            pieces_total: 3,
+            error_json: None,
+            notes_json: "[]".into(),
+            file: None,
+            created_at: at(created_ms),
+        }
+    }
+
+    fn clip_ids(clips: &[VoiceClipRow]) -> Vec<&str> {
+        clips.iter().map(|c| c.id.as_str()).collect()
+    }
+
+    /// Every field of a clip reads back as written: a text of tens of thousands of
+    /// characters, the model, the voices, the seed, the state, the error and the notes.
+    #[tokio::test]
+    async fn a_clip_reads_back_as_written() {
+        let s = Store::open_in_memory().expect("open");
+        s.insert_voice_model(model("catalog:a", 1))
+            .await
+            .expect("a");
+        let long = VoiceClipRow {
+            text: "Ünï: 声 and words. ".repeat(3_000),
+            voice_label: "Mira, Tom".into(),
+            voice_ids_json: r#"["v1","v2"]"#.into(),
+            seed: i64::MIN,
+            rate: 44_100,
+            seconds: 1_234.5,
+            state: ClipState::Failed,
+            pieces_done: 180,
+            pieces_total: 200,
+            error_json: Some(r#"{"code":"voice_engine_failed","message":"It stopped."}"#.into()),
+            notes_json: r#"["No voice called 'Bob'"]"#.into(),
+            file: Some("clips/2026-11/c1.wav".into()),
+            ..clip("c1", Some("catalog:a"), 1)
+        };
+        assert_eq!(long.text.chars().count(), 54_000);
+        let plain = VoiceClipRow {
+            seed: i64::MAX,
+            rate: 0,
+            ..clip("c2", None, 2)
+        };
+        s.insert_voice_clip(long.clone()).await.expect("long");
+        s.insert_voice_clip(plain.clone()).await.expect("plain");
+
+        assert_eq!(s.voice_clip("c1").await.expect("get"), Some(long.clone()));
+        assert_eq!(s.voice_clip("c2").await.expect("get"), Some(plain.clone()));
+        assert_eq!(s.voice_clip("c3").await.expect("get"), None);
+        assert_eq!(s.voice_clips(None, 30).await.expect("list"), [plain, long]);
+    }
+
+    /// An update records how far a clip has come and leaves the rest as it was recorded.
+    #[tokio::test]
+    async fn a_clip_is_updated_as_its_pieces_are_spoken() {
+        let s = Store::open_in_memory().expect("open");
+        s.insert_voice_clip(clip("c1", None, 1)).await.expect("c1");
+        s.insert_voice_clip(clip("c2", None, 2)).await.expect("c2");
+
+        let first = s
+            .update_voice_clip(
+                "c1",
+                ClipState::Working,
+                1,
+                2.5,
+                None,
+                None,
+                r#"["No voice called 'Bob'"]"#.into(),
+            )
+            .await
+            .expect("update");
+        let want = VoiceClipRow {
+            pieces_done: 1,
+            seconds: 2.5,
+            notes_json: r#"["No voice called 'Bob'"]"#.into(),
+            ..clip("c1", None, 1)
+        };
+        assert_eq!(first, Some(want));
+
+        let failed = s
+            .update_voice_clip(
+                "c1",
+                ClipState::Failed,
+                2,
+                4.75,
+                Some("clips/2026-11/c1.wav".into()),
+                Some(r#"{"code":"voice_engine_failed"}"#.into()),
+                "[]".into(),
+            )
+            .await
+            .expect("update");
+        let want = VoiceClipRow {
+            state: ClipState::Failed,
+            pieces_done: 2,
+            seconds: 4.75,
+            file: Some("clips/2026-11/c1.wav".into()),
+            error_json: Some(r#"{"code":"voice_engine_failed"}"#.into()),
+            ..clip("c1", None, 1)
+        };
+        assert_eq!(failed, Some(want.clone()));
+        assert_eq!(s.voice_clip("c1").await.expect("get"), Some(want.clone()));
+
+        // What an update refuses changes nothing.
+        for (seconds, error, notes) in [
+            (f64::NAN, None, "[]"),
+            (-1.0, None, "[]"),
+            (1.0, Some("it broke"), "[]"),
+            (1.0, None, "a note"),
+        ] {
+            let refused = s
+                .update_voice_clip(
+                    "c1",
+                    ClipState::Done,
+                    3,
+                    seconds,
+                    None,
+                    error.map(str::to_owned),
+                    notes.into(),
+                )
+                .await;
+            assert!(
+                matches!(refused, Err(StoreError::InvalidInput(_))),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(s.voice_clip("c1").await.expect("get"), Some(want));
+
+        // `None` clears the file and the error.
+        let stopped = s
+            .update_voice_clip("c1", ClipState::Stopped, 2, 4.75, None, None, "[]".into())
+            .await
+            .expect("update")
+            .expect("the clip");
+        assert_eq!((stopped.file, stopped.error_json), (None, None));
+        assert_eq!(stopped.state, ClipState::Stopped);
+
+        let none = s
+            .update_voice_clip("c9", ClipState::Done, 3, 1.0, None, None, "[]".into())
+            .await
+            .expect("update");
+        assert_eq!(none, None);
+        assert_eq!(
+            s.voice_clip("c2").await.expect("get"),
+            Some(clip("c2", None, 2)),
+            "the other clip is as it was"
+        );
+    }
+
+    /// Walks every page of `limit` clips, each starting after the last clip of the one
+    /// before, and returns the ids in the order they came.
+    async fn walk_pages(s: &Store, limit: u32) -> Vec<String> {
+        let mut seen: Vec<String> = Vec::new();
+        let mut before: Option<(String, String)> = None;
+        loop {
+            let page = s.voice_clips(before.clone(), limit).await.expect("page");
+            let Some(last) = page.last() else {
+                break;
+            };
+            assert!(page.len() <= limit as usize, "the limit holds: {page:?}");
+            before = Some((last.created_at.clone(), last.id.clone()));
+            seen.extend(page.iter().map(|c| c.id.clone()));
+            assert!(seen.len() <= 7, "the pages end: {seen:?}");
+        }
+        seen
+    }
+
+    /// Clips page newest first by time and then by id. Clips started in the same
+    /// millisecond are neither skipped nor repeated when a page ends among them.
+    #[tokio::test]
+    async fn clips_page_newest_first_across_clips_of_the_same_time() {
+        let s = Store::open_in_memory().expect("open");
+        // Three share one time and two another; none is recorded in the order it is listed.
+        for (id, ms) in [
+            ("c3", 2),
+            ("c6", 3),
+            ("c1", 1),
+            ("c4", 2),
+            ("c7", 4),
+            ("c2", 2),
+            ("c5", 3),
+        ] {
+            s.insert_voice_clip(clip(id, None, ms))
+                .await
+                .expect("insert");
+        }
+        let newest_first = ["c7", "c6", "c5", "c4", "c3", "c2", "c1"];
+
+        assert_eq!(
+            clip_ids(&s.voice_clips(None, 0).await.expect("all")),
+            newest_first,
+            "no limit"
+        );
+        assert_eq!(
+            clip_ids(&s.voice_clips(None, 3).await.expect("first page")),
+            ["c7", "c6", "c5"]
+        );
+        for limit in [1, 2, 3, 4, 7, 30] {
+            assert_eq!(
+                walk_pages(&s, limit).await,
+                newest_first,
+                "pages of {limit}"
+            );
+        }
+        assert_eq!(
+            clip_ids(
+                &s.voice_clips(Some((at(2), "c3".into())), 30)
+                    .await
+                    .expect("after c3")
+            ),
+            ["c2", "c1"],
+            "a page starts just after its cursor"
+        );
+        assert!(
+            s.voice_clips(Some((at(1), "c1".into())), 30)
+                .await
+                .expect("after the last")
+                .is_empty()
+        );
+    }
+
+    /// Deleting returns the clip as it was, with the file for the caller to remove.
+    #[tokio::test]
+    async fn deleting_a_clip_returns_it() {
+        let s = Store::open_in_memory().expect("open");
+        let kept = VoiceClipRow {
+            state: ClipState::Done,
+            file: Some("clips/2026-11/c1.wav".into()),
+            ..clip("c1", None, 1)
+        };
+        s.insert_voice_clip(kept.clone()).await.expect("c1");
+        s.insert_voice_clip(clip("c2", None, 2)).await.expect("c2");
+
+        assert_eq!(s.delete_voice_clip("c1").await.expect("delete"), Some(kept));
+        assert_eq!(s.delete_voice_clip("c1").await.expect("delete"), None);
+        assert_eq!(
+            clip_ids(&s.voice_clips(None, 0).await.expect("list")),
+            ["c2"]
+        );
+    }
+
+    /// The clips the app closed on are the ones still working, oldest first.
+    #[tokio::test]
+    async fn the_clips_left_working_are_listed_oldest_first() {
+        let s = Store::open_in_memory().expect("open");
+        assert!(s.working_voice_clips().await.expect("working").is_empty());
+        for (id, ms, state) in [
+            ("c5", 3, ClipState::Working),
+            ("c1", 1, ClipState::Done),
+            ("c4", 2, ClipState::Working),
+            ("c2", 1, ClipState::Working),
+            ("c6", 4, ClipState::Stopped),
+            ("c3", 2, ClipState::Working),
+            ("c7", 5, ClipState::Failed),
+        ] {
+            s.insert_voice_clip(VoiceClipRow {
+                state,
+                ..clip(id, None, ms)
+            })
+            .await
+            .expect("insert");
+        }
+        assert_eq!(
+            clip_ids(&s.working_voice_clips().await.expect("working")),
+            ["c2", "c3", "c4", "c5"]
+        );
+
+        // Marked as ended, as the app does at start-up, none is left.
+        for id in ["c2", "c3", "c4", "c5"] {
+            s.update_voice_clip(id, ClipState::Stopped, 0, 0.0, None, None, "[]".into())
+                .await
+                .expect("update");
+        }
+        assert!(s.working_voice_clips().await.expect("working").is_empty());
+    }
+
+    /// A clip outlives its model and the voices it was spoken in: deleting the model
+    /// leaves the clip with the model's name and no link, deleting a voice changes no
+    /// clip, and adding a model again keeps its clips' link.
+    #[tokio::test]
+    async fn a_clip_outlives_its_model_and_its_voices() {
+        let s = Store::open_in_memory().expect("open");
+        s.insert_voice_model(model("catalog:a", 1))
+            .await
+            .expect("a");
+        s.insert_voice_model(model("catalog:b", 2))
+            .await
+            .expect("b");
+        s.insert_voice(voice("v1", "Mira", 1)).await.expect("Mira");
+        let in_mira = |id: &str, model_id: &str, ms: i64| VoiceClipRow {
+            voice_label: "Mira".into(),
+            voice_ids_json: r#"["v1"]"#.into(),
+            state: ClipState::Done,
+            file: Some(format!("clips/2026-11/{id}.wav")),
+            ..clip(id, Some(model_id), ms)
+        };
+        s.insert_voice_clip(in_mira("c1", "catalog:a", 1))
+            .await
+            .expect("c1");
+        s.insert_voice_clip(in_mira("c2", "catalog:b", 2))
+            .await
+            .expect("c2");
+        let as_made = [in_mira("c2", "catalog:b", 2), in_mira("c1", "catalog:a", 1)];
+
+        // The model added again (downloaded again, say): the clip is still its clip.
+        s.insert_voice_model(model("catalog:a", 3))
+            .await
+            .expect("a again");
+        assert_eq!(s.voice_clips(None, 0).await.expect("list"), as_made);
+
+        s.delete_voice("v1").await.expect("delete the voice");
+        assert_eq!(s.voice_clips(None, 0).await.expect("list"), as_made);
+
+        s.delete_voice_model("catalog:a")
+            .await
+            .expect("delete the model")
+            .expect("it was installed");
+        let orphan = VoiceClipRow {
+            model_id: None,
+            ..in_mira("c1", "catalog:a", 1)
+        };
+        assert_eq!(orphan.model_name, "Kokoro 82M");
+        assert_eq!(
+            s.voice_clips(None, 0).await.expect("list"),
+            [in_mira("c2", "catalog:b", 2), orphan]
+        );
+    }
+
+    /// A clip needs an id no other clip has, a model that is installed (or none), a length,
+    /// JSON where JSON is kept, and a time in the one form. No refusal repeats its text.
+    #[tokio::test]
+    async fn a_clip_needs_an_id_an_installed_model_and_values_that_can_be_kept() {
+        let s = Store::open_in_memory().expect("open");
+        s.insert_voice_model(model("catalog:a", 1))
+            .await
+            .expect("a");
+        let good = || clip("c1", Some("catalog:a"), 1);
+        let bad = [
+            VoiceClipRow {
+                id: String::new(),
+                ..good()
+            },
+            VoiceClipRow {
+                model_id: Some("catalog:gone".into()),
+                ..good()
+            },
+            VoiceClipRow {
+                seconds: f64::NAN,
+                ..good()
+            },
+            VoiceClipRow {
+                seconds: -2.0,
+                ..good()
+            },
+            VoiceClipRow {
+                voice_ids_json: "v1".into(),
+                ..good()
+            },
+            VoiceClipRow {
+                notes_json: "No voice called 'Bob'".into(),
+                ..good()
+            },
+            VoiceClipRow {
+                error_json: Some("it broke".into()),
+                ..good()
+            },
+            VoiceClipRow {
+                created_at: "2026-11-30T09:15:02.123456Z".into(),
+                ..good()
+            },
+        ];
+        for row in bad {
+            let err = s.insert_voice_clip(row.clone()).await.expect_err("refused");
+            assert!(
+                matches!(err, StoreError::InvalidInput(_)),
+                "{row:?}: {err:?}"
+            );
+            assert!(!err.to_string().contains("Where were you"), "{err}");
+        }
+        assert!(s.voice_clips(None, 0).await.expect("list").is_empty());
+
+        s.insert_voice_clip(good()).await.expect("c1");
+        let again = s
+            .insert_voice_clip(clip("c1", None, 2))
+            .await
+            .expect_err("the id is taken");
+        assert!(matches!(again, StoreError::Conflict(_)), "{again:?}");
+        assert!(!again.to_string().contains("Where were you"), "{again}");
+        assert_eq!(s.voice_clips(None, 0).await.expect("list"), [good()]);
+    }
+
+    /// How SQLite reads `sql`, given `values` for its parameters.
+    async fn plan(s: &Store, sql: String, values: Vec<SqlValue>) -> String {
+        s.call(move |conn| {
+            let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+            let steps = stmt.query_map(rusqlite::params_from_iter(values), |r| r.get(3))?;
+            Ok(steps.collect::<Result<Vec<String>, _>>()?.join("; "))
+        })
+        .await
+        .expect("plan")
+    }
+
+    /// A page of clips is read through the index on the time and the id, in order, without
+    /// reading or sorting every clip; the clips left working are found through their own
+    /// index.
+    #[tokio::test]
+    async fn clips_are_read_through_their_indexes() {
+        let s = Store::open_in_memory().expect("open");
+        let limit = SqlValue::Integer(30);
+        let cursor = || SqlValue::Text(at(1));
+        for (after_a_cursor, values) in [
+            (false, vec![limit.clone()]),
+            (true, vec![cursor(), cursor(), limit.clone()]),
+        ] {
+            let steps = plan(&s, clips_page_sql(after_a_cursor), values).await;
+            assert!(steps.contains("USING INDEX voice_clips_created"), "{steps}");
+            assert!(
+                !steps.contains("TEMP B-TREE"),
+                "the page is sorted: {steps}"
+            );
+        }
+        let steps = plan(&s, working_clips_sql(), Vec::new()).await;
+        assert!(steps.contains("USING INDEX voice_clips_working"), "{steps}");
     }
 }
