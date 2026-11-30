@@ -729,6 +729,14 @@ describe("making a clip", () => {
     expect(useVoice.getState().models?.installed[0]?.voices).toEqual(["default", "calm"]);
   });
 
+  it("a model that was loaded and still names no voices is taken to have none: its voices are never left unknown", async () => {
+    saved({ models: models([QWEN]) });
+    await useVoice.getState().load();
+    vi.mocked(api.voiceModelPrepare).mockResolvedValue(QWEN);
+    await expect(useVoice.getState().prepareModel(QWEN.id)).resolves.toMatchObject({ id: QWEN.id, voices: [] });
+    expect(useVoice.getState().models?.installed[0]?.voices).toEqual([]);
+  });
+
   it("a model's voices are asked for once while the answer is on its way", async () => {
     saved({ models: models([QWEN]) });
     await useVoice.getState().load();

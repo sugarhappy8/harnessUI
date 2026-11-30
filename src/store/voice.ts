@@ -125,8 +125,9 @@ export interface VoiceState {
   /** Download on a suggested model's card: starts it, reads the downloads and the models again
    *  so the card shows it, and returns the download group's id. */
   downloadSuggested(catalogId: string): Promise<string>;
-  /** Loads a model once so its voices are known; it takes its place among the installed ones.
-   *  Asked again while the answer is on its way, it is that same ask. */
+  /** Loads a model once so its voices are known; it takes its place among the installed ones
+   *  (its voices are never left unknown: a loaded model that names none has none). Asked again
+   *  while the answer is on its way, it is that same ask; `gettingVoices` lists it meanwhile. */
   prepareModel(id: string): Promise<VoiceModel>;
   deleteModel(id: string): Promise<void>;
   refreshEngine(): Promise<void>;
@@ -479,7 +480,9 @@ export const useVoice = create<VoiceState>()((set, get) => {
       if (asked && get().gettingVoices.includes(id)) return asked;
       const answer: Promise<VoiceModel> = api
         .voiceModelPrepare(id)
-        .then((model) => {
+        .then((loaded) => {
+          // Loaded, its voices are known: one that still names none has none.
+          const model: VoiceModel = loaded.voices === null ? { ...loaded, voices: [] } : loaded;
           set((s) => ({
             models: s.models && { ...s.models, installed: s.models.installed.map((m) => (m.id === model.id ? model : m)) },
           }));
