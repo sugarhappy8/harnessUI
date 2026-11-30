@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChatDetail, TurnStreamEvent } from "../lib/types";
+import type { ChatDetail, ModelOption, RuntimeStatus, TurnStreamEvent } from "../lib/types";
 
 // Capture the stream callback the store hands to sendMessage, and serve a chat detail.
 let emit: (e: TurnStreamEvent) => void = () => undefined;
@@ -204,6 +204,53 @@ describe("picking a model", () => {
     await useApp.getState().setChatModel("local:/models/b.gguf");
     expect(ipc.setChatModel).toHaveBeenCalledWith(1, "local:/models/b.gguf");
     expect(ipc.createChat).not.toHaveBeenCalled();
+  });
+});
+
+// [0.3.0 F2] One local model is loaded at a time. A new chat took the open chat's model even
+// when another one was loaded, so it looked ready and its first message was refused.
+describe("a new chat's model", () => {
+  const A = "local:/models/a.gguf";
+  const B = "local:/models/b.gguf";
+  const on = (modelRef: string | null): ChatDetail => ({ ...detail, chat: { ...detail.chat, modelRef } });
+  const runtime = (state: RuntimeStatus["state"], modelPath: string | null) => ({ state, modelPath }) as RuntimeStatus;
+  const A_READY = runtime("ready", "/models/a.gguf");
+
+  async function newChatFrom(open: ChatDetail | null, rt: RuntimeStatus | null, modelOptions: ModelOption[] = []) {
+    const ipc = await import("../lib/ipc");
+    vi.mocked(ipc.createChat).mockClear();
+    useApp.setState({ activeChatId: open?.chat.id ?? null, detail: open, runtime: rt, modelOptions, error: null });
+    await useApp.getState().newChat();
+    return vi.mocked(ipc.createChat).mock.calls.map((c) => c[0]);
+  }
+
+  it("is the loaded model when the open chat's local model is not the one loaded", async () => {
+    expect(await newChatFrom(on(B), A_READY)).toEqual([A]);
+    // Loading counts: the new chat can send as soon as the load ends.
+    expect(await newChatFrom(on(B), runtime("starting", "/models/a.gguf"))).toEqual([A]);
+  });
+
+  it("is the open chat's model when that is the one loaded, or when no model is loaded", async () => {
+    expect(await newChatFrom(on(A), A_READY)).toEqual([A]);
+    expect(await newChatFrom(on(B), runtime("stopped", null))).toEqual([B]);
+    expect(await newChatFrom(on(B), runtime("failed", "/models/a.gguf"))).toEqual([B]);
+    expect(await newChatFrom(on(B), null)).toEqual([B]);
+  });
+
+  it("is the open chat's endpoint model whatever is loaded: an endpoint needs no load", async () => {
+    expect(await newChatFrom(on("remote:1:m"), A_READY)).toEqual(["remote:1:m"]);
+    expect(await newChatFrom(on("remote:1:m"), runtime("stopped", null))).toEqual(["remote:1:m"]);
+  });
+
+  it("with no chat open, or an open chat without a model, is the loaded model, else the most recent one that can be opened", async () => {
+    const options: ModelOption[] = [
+      { ref: "local:/models/old.gguf", label: "old.gguf", source: "local", contextLength: null, cantOpen: true },
+      { ref: B, label: "b.gguf", source: "local", contextLength: null },
+    ];
+    expect(await newChatFrom(null, A_READY, options)).toEqual([A]);
+    expect(await newChatFrom(on(null), A_READY, options)).toEqual([A]);
+    expect(await newChatFrom(null, runtime("stopped", null), options)).toEqual([B]);
+    expect(await newChatFrom(null, runtime("stopped", null))).toEqual([null]);
   });
 });
 

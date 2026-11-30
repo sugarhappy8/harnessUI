@@ -467,8 +467,13 @@ export const useApp = create<AppState>((set, get) => {
       const rt = get().runtime;
       const loaded =
         rt && rt.modelPath && (rt.state === "ready" || rt.state === "starting") ? `local:${rt.modelPath}` : null;
+      // [0.3.0 F2] One local model is loaded at a time. The open chat's local model, when another
+      // one is loaded, could not answer in the new chat either (a send to it is refused): the
+      // new chat takes the loaded one. An endpoint's model needs no load and is kept.
+      const open = get().detail?.chat.modelRef ?? null;
+      const notLoaded = open !== null && open.startsWith("local:") && loaded !== null && open !== loaded;
       // The most recent that this version can open: a chat started on one it cannot is stuck.
-      const lastUsed = get().detail?.chat.modelRef ?? loaded ?? options.find((o) => !o.cantOpen)?.ref ?? null;
+      const lastUsed = (notLoaded ? null : open) ?? loaded ?? options.find((o) => !o.cantOpen)?.ref ?? null;
       const chat = await ipc.createChat(lastUsed);
       await get().refreshChats();
       await get().openChat(chat.id);
@@ -634,8 +639,11 @@ export const useApp = create<AppState>((set, get) => {
         const switches = (): SwitchOf[] => [...(chatId !== null ? [{ chatId, pick }] : []), ...load.riders];
         let done: boolean;
         try {
-          done = await runChange("switch", answer.whenIdle, () =>
-            ipc.loadLocalModel(path, null, backendWhenIdle(answer)),
+          done = await runChange(
+            "switch",
+            answer.whenIdle,
+            () => ipc.loadLocalModel(path, null, backendWhenIdle(answer)),
+            path,
           );
         } catch (err) {
           // A load that failed (its error is shown) leaves its chats on the model they picked.

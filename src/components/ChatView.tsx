@@ -1,8 +1,9 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Brain, FileText, PanelRight, Settings2 } from "lucide-react";
 import * as ipc from "../lib/ipc";
-import { aboutWords } from "../lib/words";
+import { aboutWords, switchWaitingReason } from "../lib/words";
 import { useApp, toErrorInfo, turnChatId } from "../store/app";
+import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
 import { MessageItem } from "./MessageItem";
 import { Composer } from "./Composer";
 import { ModelPicker } from "./ModelPicker";
@@ -15,13 +16,14 @@ import { ErrorBanner } from "./ErrorBanner";
 import { ToolCallCard, type ToolCallView } from "./ToolCallCard";
 import { ToolsPanel } from "./ToolsPanel";
 import { ApprovalModeMenu } from "./AllowAllButton";
-import { FolderChip } from "./FolderChip";
+import { FolderChip, visiblePath } from "./FolderChip";
 import { ApprovalCard } from "./ApprovalCard";
 import { Markdown } from "./Markdown";
 import { EmptyChat, Welcome } from "./Welcome";
 import { formatCount } from "../lib/format";
 import { INPUT_DELAY_MS } from "../lib/useInputDelay";
-import type { MessageDto, ToolResultDto } from "../lib/types";
+import { usePageVisible, usePoll } from "../lib/usePoll";
+import type { MessageDto, ModelBusy, ToolResultDto } from "../lib/types";
 
 /** The reply being written. Text arrives many times a second; when rendering it cannot
  *  keep up (a long answer with code), React shows the latest it has finished instead of
@@ -151,6 +153,11 @@ export function ModelSettingsAction(props: { path: string }) {
 /** Messages rendered at first in a long chat. */
 const RECENT_MESSAGES = 80;
 
+/** [0.3.0 F2] Who uses the loaded model, for "The model changes when the reply ends": asked
+ *  every 1.5 seconds while a switch to the chat's model waits, as the header's waiting line asks. */
+const readBusy = () => ipc.modelBusy();
+const busyDelay = () => 1500;
+
 export function ChatView() {
   const {
     detail,
@@ -176,6 +183,10 @@ export function ChatView() {
     continueTurn,
     dismissStoppedTurn,
   } = useApp();
+  // A change of what is loaded that waits, and the model a switch loads while its call runs.
+  const waiting = useWaiting((s) => s.change);
+  const switchPath = useWaiting((s) => s.path);
+  const visible = usePageVisible();
   const [promptOpen, setPromptOpen] = useState(false);
   // Long chats render their latest messages; earlier ones on request.
   const [earlier, setEarlier] = useState<{ chatId: number | null; count: number }>({ chatId: null, count: 0 });
@@ -267,11 +278,42 @@ export function ChatView() {
   }, [scrollKey]);
 
   const modelRef = detail?.chat.modelRef ?? null;
+  const localPath = modelRef?.startsWith("local:") ? modelRef.slice(6) : null;
+  // [0.3.0 F2] One local model is loaded at a time, and each chat remembers its own. What the
+  // runtime reports (ready, how much it remembers, tools, thinking) is this chat's only while
+  // the loaded model is this chat's: the app refuses a message sent to any other.
+  const mine = localPath !== null && holdsModel(runtime, localPath);
+  const loadedHere = localPath !== null && isLoadedNow(runtime, localPath);
+  // A switch to this chat's model is on its way (a pick gives the chat its model, then asks
+  // for the load) and the app has not started the load yet: the header already says the
+  // model loads, or that the switch waits for the reply to end (RuntimeIndicator).
+  const switching = localPath !== null && switchingTo(runtime, localPath, switchPath);
+  const switchWaits = switching && changeWaits(runtime, waiting);
+  const busyCounts = usePoll<ModelBusy>(switchWaits && visible, readBusy, busyDelay);
+  // Another model is loaded, is loading or failed to load: here the header says
+  // "Not loaded · Load", which loads this chat's own.
+  const otherModel =
+    localPath !== null &&
+    !!runtime &&
+    !mine &&
+    (runtime.state === "ready" || runtime.state === "starting" || runtime.state === "failed");
   let disabledReason: string | null = null;
   // With no chat open, sending starts one with the loaded model.
-  if (!detail) disabledReason = runtime?.state === "ready" ? null : "Choose a model to start chatting";
+  if (!detail)
+    disabledReason =
+      runtime?.state === "ready"
+        ? null
+        : runtime?.state === "starting"
+          ? "The model is still loading…"
+          : "Choose a model to start chatting";
   else if (!modelRef) disabledReason = "Choose a model above to start chatting";
-  else if (modelRef.startsWith("local:") && runtime?.state === "starting")
+  else if (switchWaits) disabledReason = switchWaitingReason(busyCounts);
+  else if (switching) disabledReason = "The model is still loading…";
+  else if (otherModel) {
+    // The model by its file name, as the list above names it.
+    const name = visiblePath(localPath.split(/[\\/]/).pop() ?? localPath);
+    disabledReason = `${name} is not loaded. Choose Load at the top.`;
+  } else if (modelRef.startsWith("local:") && runtime?.state === "starting")
     disabledReason = "The model is still loading…";
   else if (modelRef.startsWith("local:") && runtime?.state === "stopped" && runtime.unloadedPath)
     disabledReason = "The model was unloaded to free memory. Choose Load at the top to load it again.";
@@ -291,10 +333,9 @@ export function ChatView() {
         : lastAssistant?.promptTokens !== null && lastAssistant?.promptTokens !== undefined
           ? lastAssistant.promptTokens + (lastAssistant.completionTokens ?? 0)
           : null;
-  const nCtx = live?.nCtx ?? (modelRef?.startsWith("local:") ? (runtime?.nCtx ?? null) : null);
+  const nCtx = live?.nCtx ?? (loadedHere ? (runtime?.nCtx ?? null) : null);
   // Thinking on and off: a local model that can think, or [0.0.7 P5] Claude on its endpoint.
-  const thinkingSwitch =
-    !!detail && ((!!modelRef?.startsWith("local:") && !!runtime?.thinking) || !!detail.chat.endpointThinking);
+  const thinkingSwitch = !!detail && ((loadedHere && !!runtime?.thinking) || !!detail.chat.endpointThinking);
   // [0.0.7 P5] A model whose thinking cannot stop (Claude Opus 5.5): "off" is "low".
   const offWord = detail?.chat.endpointThinkingLow ? "low" : "off";
 
@@ -302,7 +343,6 @@ export function ChatView() {
   // message its line goes under.
   const summary = detail?.summary ?? null;
   const dividerAfter = summary ? summaryDividerAfter(messages, summary.lastMessageId) : null;
-  const localPath = modelRef?.startsWith("local:") ? modelRef.slice(6) : null;
 
   // Stable callbacks, so the memoised messages are not rendered again for every token.
   // [0.0.7 P6] The new message keeps the attachments left in the edit box.
@@ -422,7 +462,7 @@ export function ChatView() {
               chatId={detail.chat.id}
               nCtx={nCtx}
               workingFolder={detail.chat.workingFolder ?? null}
-              unsupported={!!modelRef?.startsWith("local:") && runtime?.state === "ready" && !runtime.supportsTools}
+              unsupported={loadedHere && runtime?.state === "ready" && !runtime.supportsTools}
             />
             <FolderChip chatId={detail.chat.id} workingFolder={detail.chat.workingFolder ?? null} />
             <ApprovalModeMenu chatId={detail.chat.id} />

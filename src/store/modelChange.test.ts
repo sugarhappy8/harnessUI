@@ -293,6 +293,116 @@ describe("a question with no host on screen", () => {
   });
 });
 
+// [0.3.0 F2] One local model is loaded at a time, and each chat remembers its own. The chat
+// header and the message box ask the same two questions, here, so they cannot drift: is what
+// the runtime reports about this chat's model, and is a switch to this chat's model running.
+describe("which model the runtime holds, and which model a running switch loads", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useApp.setState({ runtime: null, activeChatId: 3, detail: null, error: null });
+    change.useWaiting.setState({ change: null, kind: null, path: null });
+  });
+
+  it("holds a model whatever its state: ready, loading, failed to load or being unloaded", () => {
+    for (const state of ["ready", "starting", "failed", "stopping"] as const) {
+      expect(change.holdsModel(runtime(state, "/m/a.gguf"), "/m/a.gguf"), state).toBe(true);
+      expect(change.holdsModel(runtime(state, "/m/a.gguf"), "/m/b.gguf"), state).toBe(false);
+    }
+    expect(change.holdsModel(runtime("stopped", null), "/m/a.gguf")).toBe(false);
+    expect(change.holdsModel(null, "/m/a.gguf")).toBe(false);
+    // Loaded now is narrower: a model that failed to load, or is being unloaded, is held and not loaded.
+    expect(change.isLoadedNow(runtime("failed", "/m/a.gguf"), "/m/a.gguf")).toBe(false);
+    expect(change.isLoadedNow(runtime("stopping", "/m/a.gguf"), "/m/a.gguf")).toBe(false);
+    expect(change.isLoadedNow(runtime("starting", "/m/a.gguf"), "/m/a.gguf")).toBe(true);
+  });
+
+  it("remembers which model a switch loads while its call runs, and forgets it when the call ends", async () => {
+    let end: (v: boolean) => void = () => undefined;
+    const run = change.runChange("switch", undefined, () => new Promise<boolean>((r) => (end = r)), "/m/b.gguf");
+    // At once, before the backend says anything: the chat on that model says it loads.
+    expect(change.useWaiting.getState()).toMatchObject({ kind: "switch", path: "/m/b.gguf", change: null });
+    end(true);
+    await run;
+    expect(change.useWaiting.getState()).toMatchObject({ kind: null, path: null });
+    // Also when the load fails.
+    const failed = change.runChange("switch", true, () => Promise.reject(new Error("no")), "/m/b.gguf");
+    expect(change.useWaiting.getState()).toMatchObject({ kind: "switch", path: "/m/b.gguf", change: "switch" });
+    await expect(failed).rejects.toThrow("no");
+    expect(change.useWaiting.getState()).toMatchObject({ kind: null, path: null, change: null });
+  });
+
+  it("names no model for a reload or an unload, and drops a switch's model when one replaces it", async () => {
+    let endSwitch: (v: boolean) => void = () => undefined;
+    const first = change.runChange("switch", true, () => new Promise<boolean>((r) => (endSwitch = r)), "/m/b.gguf");
+    let endUnload: (v: boolean) => void = () => undefined;
+    const second = change.runChange("unload", true, () => new Promise<boolean>((r) => (endUnload = r)));
+    expect(change.useWaiting.getState()).toMatchObject({ kind: "unload", path: null });
+    // The older switch ending leaves the newer change as it is.
+    endSwitch(false);
+    await first;
+    expect(change.useWaiting.getState()).toMatchObject({ kind: "unload", path: null });
+    endUnload(true);
+    await second;
+    await change.runChange("reload", undefined, async () => {
+      expect(change.useWaiting.getState()).toMatchObject({ kind: "reload", path: null });
+      return true;
+    });
+  });
+
+  it("keeps the newer switch's model when an older switch ends", async () => {
+    let endFirst: (v: boolean) => void = () => undefined;
+    const first = change.runChange("switch", undefined, () => new Promise<boolean>((r) => (endFirst = r)), "/m/b.gguf");
+    let endSecond: (v: boolean) => void = () => undefined;
+    const second = change.runChange("switch", undefined, () => new Promise<boolean>((r) => (endSecond = r)), "/m/c.gguf");
+    expect(change.useWaiting.getState().path).toBe("/m/c.gguf");
+    endFirst(false);
+    await first;
+    expect(change.useWaiting.getState()).toMatchObject({ kind: "switch", path: "/m/c.gguf" });
+    endSecond(true);
+    await second;
+    expect(change.useWaiting.getState().path).toBeNull();
+  });
+
+  it("says which model loads from both ways to switch: a pick in a chat, and the first-run load", async () => {
+    const during: (string | null)[] = [];
+    ipcMock.loadLocalModel.mockImplementation(async () => {
+      during.push(change.useWaiting.getState().path);
+      return true;
+    });
+    await useApp.getState().pickModel("local:/m/b.gguf");
+    await change.switchModel(runtime("stopped", null), "/m/c.gguf");
+    expect(during).toEqual(["/m/b.gguf", "/m/c.gguf"]);
+    expect(change.useWaiting.getState().path).toBeNull();
+    ipcMock.loadLocalModel.mockImplementation(async () => true);
+  });
+
+  it("knows a switch to a model is on its way until the runtime holds that model", () => {
+    const B = "/m/b.gguf";
+    // The runtime still holds another model, is unloading it, or holds none: the load was asked for.
+    for (const rt of [runtime("ready"), runtime("stopping"), runtime("stopped", null), runtime("failed"), null]) {
+      expect(change.switchingTo(rt, B, B), rt?.state ?? "no status").toBe(true);
+    }
+    // The runtime holds it: its own state says the rest (loading, ready, failed).
+    for (const state of ["starting", "ready", "failed"] as const) {
+      expect(change.switchingTo(runtime(state, B), B, B), state).toBe(false);
+    }
+    // No switch runs, or it loads another model.
+    expect(change.switchingTo(runtime("ready"), B, null)).toBe(false);
+    expect(change.switchingTo(runtime("ready"), B, "/m/c.gguf")).toBe(false);
+  });
+
+  it("knows when a change waits for the loaded model: the backend says so, or the user asked it to", () => {
+    const ready = runtime("ready");
+    expect(change.changeWaits(ready, null)).toBe(false);
+    expect(change.changeWaits({ ...ready, reloadWaiting: true }, null)).toBe(true);
+    expect(change.changeWaits(ready, "switch")).toBe(true);
+    // Once the loaded model is being stopped the wait is over: the change runs.
+    expect(change.changeWaits(runtime("stopping"), "switch")).toBe(false);
+    expect(change.changeWaits(runtime("starting"), "switch")).toBe(false);
+    expect(change.changeWaits(null, "switch")).toBe(false);
+  });
+});
+
 describe("pickModel (store): the model's own settings, and D3 before a switch", () => {
   beforeEach(() => {
     vi.clearAllMocks();

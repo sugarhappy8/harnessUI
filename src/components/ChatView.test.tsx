@@ -201,8 +201,17 @@ describe("the header (header-layout)", () => {
     useApp.setState({ runtime: null });
   });
 
+  // The chat's own model (these chats are on /models/a.gguf), loaded and ready.
+  const READY = {
+    state: "ready",
+    modelPath: "/models/a.gguf",
+    nCtx: 4_096,
+    thinking: true,
+    supportsTools: true,
+  } as RuntimeStatus;
+
   it("keeps the model and its lines in one group and the chat's buttons in another that wraps under it", () => {
-    useApp.setState({ runtime: { state: "ready", nCtx: 4_096, thinking: true, supportsTools: true } as RuntimeStatus });
+    useApp.setState({ runtime: READY });
     const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
     show(detail("local:/models/a.gguf", null, [message(1, "user", "hi"), answered]));
     const header = document.querySelector("main header") as HTMLElement;
@@ -236,7 +245,7 @@ describe("the header (header-layout)", () => {
     const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
     for (const on of [true, false]) {
       for (const messages of [[], [message(1, "user", "hi"), answered]]) {
-        useApp.setState({ runtime: { state: "ready", nCtx: 4_096, thinking: true, supportsTools: true } as RuntimeStatus });
+        useApp.setState({ runtime: READY });
         const d = detail("local:/models/a.gguf", null, messages);
         show({ ...d, chat: { ...d.chat, thinking: on } });
         const button = screen.getByRole("button", { name: on ? "Thinking on" : "Thinking off" });
@@ -259,7 +268,7 @@ describe("the header (header-layout)", () => {
   });
 
   it("places the model's parts by the header's width only, so nothing moves while a reply streams (header-layout r2)", () => {
-    useApp.setState({ runtime: { state: "ready", nCtx: 4_096, thinking: true, supportsTools: true } as RuntimeStatus });
+    useApp.setState({ runtime: READY });
     const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
     show(detail("local:/models/a.gguf", null, [message(1, "user", "hi"), answered]));
     act(() =>
