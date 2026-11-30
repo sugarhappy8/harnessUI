@@ -7,6 +7,7 @@ import { ModelsDialog } from "./components/ModelsDialog";
 import { FirstRun } from "./components/FirstRun";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { AppNotices } from "./components/AppNotices";
+import { ErrorBanner } from "./components/ErrorBanner";
 import type { UpdatePlacement } from "./components/UpdateBox";
 import { StudioView } from "./components/studio/StudioView";
 import { StudioNotice } from "./components/studio/StudioNotice";
@@ -32,10 +33,13 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   // null while loading; true once first run was completed or skipped.
   const [firstRunDone, setFirstRunDone] = useState<boolean | null>(ipc.isTauri() ? null : true);
-  const { refreshChats, refreshModelOptions, setRuntime, newChat, stop, showError } = useApp();
+  const { refreshChats, refreshModelOptions, setRuntime, newChat, stop, showError, error } = useApp();
   // 0.1.0 Studio: shown in place of the chat, which stays mounted (hidden) so its reply keeps
   // running and its draft stays. Studio is mounted when first opened, then kept.
   const studioShown = useStudio((s) => s.view === "studio");
+  // Whether the chat is the section shown. Any other section has its place (Studio today), and
+  // the chat is hidden then.
+  const chatShown = useStudio((s) => s.view === "chat");
   // Another chat opened draws the chat again after an error drawing it.
   const activeChatId = useApp((s) => s.activeChatId);
   const [studioMounted, setStudioMounted] = useState(studioShown);
@@ -217,24 +221,36 @@ export default function App() {
             onOpenModels={() => setModelsOpen(true)}
           />
         )}
-        <div className="relative flex min-w-0 flex-1" hidden={studioShown}>
-          {/* Each pane has its own error boundary: one that fails to draw shows a notice with
-              Try again in its place, and the sidebar and the other panes keep working. */}
-          <PanelBoundary where="chat" fill resetKeys={[activeChatId]}>
-            <ChatView />
-          </PanelBoundary>
-          {/* The workbench has its boundary inside, around the tab it shows. */}
-          <Workbench />
-          {/* A video that finished while the chat was shown. */}
-          <StudioNotice />
-        </div>
-        {studioMounted && (
-          <div className="flex min-w-0 flex-1" hidden={!studioShown}>
-            <StudioBoundary>
-              <StudioView />
-            </StudioBoundary>
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* The app's error notice (a chat that could not be renamed, a model that did not
+              load). The chat view draws it itself, so while the chat is hidden it is drawn
+              here, above the section shown in its place: never out of sight, never twice. */}
+          {error && !chatShown && (
+            <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pt-3">
+              <ErrorBanner error={error} onDismiss={() => showError(null)} />
+            </div>
+          )}
+          <div className="flex min-h-0 flex-1">
+            <div className="relative flex min-w-0 flex-1" hidden={!chatShown}>
+              {/* Each pane has its own error boundary: one that fails to draw shows a notice with
+                  Try again in its place, and the sidebar and the other panes keep working. */}
+              <PanelBoundary where="chat" fill resetKeys={[activeChatId]}>
+                <ChatView />
+              </PanelBoundary>
+              {/* The workbench has its boundary inside, around the tab it shows. */}
+              <Workbench />
+              {/* A video that finished while the chat was shown. */}
+              <StudioNotice />
+            </div>
+            {studioMounted && (
+              <div className="flex min-w-0 flex-1" hidden={!studioShown}>
+                <StudioBoundary>
+                  <StudioView />
+                </StudioBoundary>
+              </div>
+            )}
           </div>
-        )}
+        </div>
       </div>
       {dialogs}
       {/* Only with the main window on screen, after first run: it asks about chats. */}
