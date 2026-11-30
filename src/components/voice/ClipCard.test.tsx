@@ -1,0 +1,327 @@
+// A clip's card (0.3.0 Task W2, design 6.5): the text's first line, the voice, the model and the
+// length; and by state: while it is spoken, which piece, a progress bar and Cancel; once done,
+// the player with Save as…, Copy text, Make again and Delete; stopped or failed, what was made
+// (playable), with its label or the error, and Make again. The backend's notes show on the card.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, screen, within } from "@testing-library/react";
+import type { DownloadGroup, ErrorInfo } from "../../lib/types";
+
+const ipc = vi.hoisted(() => ({
+  isTauri: () => true,
+  listDownloads: vi.fn<() => Promise<DownloadGroup[]>>(),
+  onDownloadProgress: vi.fn<(handler: (g: DownloadGroup) => void) => Promise<() => void>>(),
+}));
+vi.mock("../../lib/ipc", () => ipc);
+vi.mock("./api");
+vi.mock("../studio/api");
+vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
+vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
+
+const api = await import("./api");
+const dialog = await import("@tauri-apps/plugin-dialog");
+const clipboard = await import("@tauri-apps/plugin-clipboard-manager");
+const { clip, CLIPS, ENGINE, KOKORO, models, PREFS, QWEN } = await import("./testing/fixtures");
+const { click, downloadListener, fakeSound, flush, heard, showVoice } = await import("./testing/voice");
+const { useStudio } = await import("../../store/studio");
+const { useVoice } = await import("../../store/voice");
+const { useDownloads } = await import("../../store/downloads");
+
+const STUDIO = useStudio.getState();
+const INITIAL = useVoice.getState();
+
+const WORKING = CLIPS[0]!;
+const DONE = CLIPS[1]!;
+const STOPPED = CLIPS[2]!;
+const FAILED = CLIPS[3]!;
+
+const REFUSED: ErrorInfo = {
+  code: "voice_engine_failed",
+  message: "The clip could not be saved there.",
+  nextStep: "Pick another folder, then try again.",
+  details: "permission denied",
+};
+
+let confirm: ReturnType<typeof vi.spyOn>;
+let sound: ReturnType<typeof fakeSound>;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  useStudio.setState(STUDIO, true);
+  useVoice.setState(INITIAL, true);
+  useDownloads.setState({ groups: [] });
+  ipc.listDownloads.mockResolvedValue([]);
+  ipc.onDownloadProgress.mockImplementation(downloadListener({}));
+  confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  sound = fakeSound();
+  vi.mocked(api.voiceClipBytes).mockResolvedValue(new ArrayBuffer(8));
+});
+afterEach(() => {
+  cleanup();
+  confirm.mockRestore();
+  sound.restore();
+});
+
+/** Voice with both models and the fixture's clip in each state. */
+async function withClips(saved: Parameters<typeof showVoice>[0] = {}) {
+  await showVoice({ models: models([KOKORO, QWEN]), prefs: { ...PREFS, defaultModelId: KOKORO.id }, clips: CLIPS, ...saved });
+}
+
+/** The card of the clip whose first line is `firstLine`. */
+function card(firstLine: string): HTMLElement {
+  return screen.getByRole("article", { name: firstLine });
+}
+
+/** The names of the buttons on `el`, in order. */
+function buttons(el: HTMLElement): string[] {
+  return within(el)
+    .getAllByRole("button")
+    .map((b) => b.getAttribute("aria-label") ?? b.textContent ?? "");
+}
+
+const box = () => screen.getByRole("textbox", { name: "Text to speak" }) as HTMLTextAreaElement;
+
+describe("a clip's card", () => {
+  it("shows the text's first line, the voice, the model and the length", async () => {
+    await withClips();
+    const done = within(card(DONE.firstLine));
+    expect(done.getByRole("heading", { name: "Chapter one. The house stood at the end of the lane." })).toBeTruthy();
+    done.getByText("bm_george · Kokoro 82M");
+    // 6.8 seconds.
+    expect(card(DONE.firstLine).querySelector("[data-clip-length]")?.textContent).toBe("0:07");
+    const stopped = within(card(STOPPED.firstLine));
+    stopped.getByText("Mira · Qwen3-TTS 1.7B Base");
+    expect(card(STOPPED.firstLine).querySelector("[data-clip-length]")?.textContent).toBe("0:03");
+  });
+
+  it("shows only the first line of a long text, never the whole of it", async () => {
+    const text = "Mira: Where were you?\nTom: I missed the last train, so I walked along the river.";
+    await withClips({ clips: [clip({ text, firstLine: "Mira: Where were you?" })] });
+    expect(screen.queryByText(/I missed the last train/)).toBeNull();
+  });
+
+  it("shows the backend's notes, such as a name that is no voice", async () => {
+    await withClips();
+    within(card(STOPPED.firstLine)).getByText("No voice called 'Bob'");
+    expect(within(card(DONE.firstLine)).queryByText(/No voice called/)).toBeNull();
+  });
+});
+
+describe("a clip being spoken", () => {
+  it("says which piece is spoken, with a progress bar and Cancel, and no player yet", async () => {
+    await withClips();
+    const working = within(card(WORKING.firstLine));
+    // 3 of its 12 pieces are made: the fourth is being spoken.
+    working.getByText("Speaking 4 of 12…");
+    expect(working.getByRole("progressbar", { name: "Progress" }).getAttribute("aria-valuenow")).toBe("25");
+    expect(buttons(card(WORKING.firstLine))).toEqual(["Cancel"]);
+    // It follows the clip's event.
+    await act(async () => heard.clip!({ ...WORKING, seq: WORKING.seq + 1, piecesDone: 6, seconds: 19 }));
+    working.getByText("Speaking 7 of 12…");
+    expect(working.getByRole("progressbar", { name: "Progress" }).getAttribute("aria-valuenow")).toBe("50");
+    expect(card(WORKING.firstLine).querySelector("[data-clip-length]")?.textContent).toBe("0:19");
+  });
+
+  it("before its first piece, while the voice engine starts, says the voice is getting ready", async () => {
+    await withClips({
+      clips: [{ ...WORKING, piecesDone: 0, seconds: 0 }],
+      engine: { ...ENGINE, state: "starting", modelId: QWEN.id },
+    });
+    const working = within(card(WORKING.firstLine));
+    working.getByText("Getting the voice ready…");
+    expect(working.queryByText(/Speaking/)).toBeNull();
+    // Nothing made yet: no length to show.
+    expect(card(WORKING.firstLine).querySelector("[data-clip-length]")).toBeNull();
+    await act(async () => heard.engine!({ ...ENGINE, state: "ready", modelId: QWEN.id }));
+    working.getByText("Speaking 1 of 12…");
+    expect(working.getByRole("progressbar", { name: "Progress" }).getAttribute("aria-valuenow")).toBe("0");
+  });
+
+  it("Cancel sends the clip's id; what was made is then kept as a shorter clip, labelled stopped, with its player", async () => {
+    await withClips();
+    vi.mocked(api.voiceClipCancel).mockResolvedValue(undefined);
+    await click(within(card(WORKING.firstLine)).getByRole("button", { name: "Cancel" }));
+    expect(api.voiceClipCancel).toHaveBeenCalledExactlyOnceWith(WORKING.id);
+    await act(async () => heard.clip!({ ...WORKING, seq: WORKING.seq + 1, state: "stopped" }));
+    const stopped = within(card(WORKING.firstLine));
+    stopped.getByText("Stopped at 3 of 12");
+    expect(stopped.queryByRole("progressbar")).toBeNull();
+    expect(stopped.getByRole("button", { name: "Play" })).toBeTruthy();
+    expect(stopped.queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
+
+  it("a cancel the backend refuses is said on the card", async () => {
+    await withClips({ clips: [WORKING] });
+    vi.mocked(api.voiceClipCancel).mockRejectedValue(REFUSED);
+    await click(within(card(WORKING.firstLine)).getByRole("button", { name: "Cancel" }));
+    const said = within(card(WORKING.firstLine)).getByRole("alert");
+    within(said).getByText("The clip could not be saved there.");
+    within(said).getByText("Pick another folder, then try again.");
+    // On the card only.
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+  });
+});
+
+describe("a finished clip", () => {
+  it("has the player, then Save as…, Copy text, Make again and Delete", async () => {
+    await withClips();
+    expect(within(card(DONE.firstLine)).getByRole("group", { name: "Player" })).toBeTruthy();
+    expect(buttons(card(DONE.firstLine))).toEqual(["Play", "Speed: 1×", "Save as…", "Copy text", "Make again", "Delete"]);
+  });
+
+  it("Save as… asks where, with the first line as the file's name, then sends the id and the path, and says where it was saved", async () => {
+    await withClips();
+    vi.mocked(dialog.save).mockResolvedValue("/home/me/Chapter one.wav");
+    vi.mocked(api.voiceClipSaveAs).mockResolvedValue(undefined);
+    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Save as…" }));
+    expect(dialog.save).toHaveBeenCalledExactlyOnceWith({
+      defaultPath: "Chapter one. The house stood at the end of the lane.wav",
+      filters: [{ name: "WAV audio", extensions: ["wav"] }],
+    });
+    expect(api.voiceClipSaveAs).toHaveBeenCalledExactlyOnceWith(DONE.id, "/home/me/Chapter one.wav");
+    expect(within(card(DONE.firstLine)).getByRole("status").textContent).toBe("Saved to /home/me/Chapter one.wav");
+  });
+
+  it("names the file without the marks a file name cannot hold, and never with nothing", async () => {
+    await withClips({
+      clips: [
+        clip({ id: "a", firstLine: 'Mira: "Where/were\\you?" <now>', createdAt: "2026-11-30T09:02:00Z" }),
+        clip({ id: "b", firstLine: "???", createdAt: "2026-11-30T09:01:00Z" }),
+      ],
+    });
+    vi.mocked(dialog.save).mockResolvedValue(null);
+    await click(within(card('Mira: "Where/were\\you?" <now>')).getByRole("button", { name: "Save as…" }));
+    expect(vi.mocked(dialog.save).mock.calls[0]![0]?.defaultPath).toBe("Mira Where were you now.wav");
+    await click(within(card("???")).getByRole("button", { name: "Save as…" }));
+    expect(vi.mocked(dialog.save).mock.calls[1]![0]?.defaultPath).toBe("Voice clip.wav");
+  });
+
+  it("Save as… left without a file chosen saves nothing and says nothing", async () => {
+    await withClips({ clips: [DONE] });
+    vi.mocked(dialog.save).mockResolvedValue(null);
+    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Save as…" }));
+    expect(api.voiceClipSaveAs).not.toHaveBeenCalled();
+    expect(within(card(DONE.firstLine)).queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a save that fails is said on the card with its next step", async () => {
+    await withClips({ clips: [DONE] });
+    vi.mocked(dialog.save).mockResolvedValue("/root/clip.wav");
+    vi.mocked(api.voiceClipSaveAs).mockRejectedValue(REFUSED);
+    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Save as…" }));
+    const said = within(card(DONE.firstLine)).getByRole("alert");
+    within(said).getByText("The clip could not be saved there.");
+    within(said).getByText("Pick another folder, then try again.");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+  });
+
+  it("Copy text copies the whole text, not only its first line, and says so", async () => {
+    await withClips();
+    vi.mocked(clipboard.writeText).mockResolvedValue(undefined);
+    const stopped = within(card(STOPPED.firstLine));
+    await click(stopped.getByRole("button", { name: "Copy text" }));
+    expect(clipboard.writeText).toHaveBeenCalledExactlyOnceWith(STOPPED.text);
+    expect(STOPPED.text).toContain("\n");
+    expect(stopped.getByRole("button", { name: "Copied" })).toBeTruthy();
+  });
+
+  it("a copy the clipboard refuses is said on the card", async () => {
+    await withClips();
+    vi.mocked(clipboard.writeText).mockRejectedValue(new Error("no clipboard"));
+    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Copy text" }));
+    within(within(card(DONE.firstLine)).getByRole("alert")).getByText("The text could not be copied.");
+  });
+
+  it("Make again puts the text, the voice and the model back in the composer, with the cursor there, and starts nothing", async () => {
+    await withClips();
+    act(() => useVoice.getState().pickModel(QWEN.id));
+    expect(screen.getByRole("button", { name: /^Model: / }).getAttribute("aria-label")).toBe("Model: Qwen3-TTS 1.7B Base");
+    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Make again" }));
+    expect(box().value).toBe(DONE.text);
+    expect(screen.getByRole("button", { name: /^Model: / }).getAttribute("aria-label")).toBe("Model: Kokoro 82M");
+    expect(screen.getByRole("button", { name: /^Voice: / }).getAttribute("aria-label")).toBe("Voice: bm_george");
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(document.activeElement).toBe(box());
+    expect(api.voiceClipStart).not.toHaveBeenCalled();
+    expect(within(card(DONE.firstLine)).queryByRole("status")).toBeNull();
+  });
+
+  it("Make again says when the voice or the model could not be put back", async () => {
+    await withClips();
+    await click(within(card(FAILED.firstLine)).getByRole("button", { name: "Make again" }));
+    expect(box().value).toBe(FAILED.text);
+    within(card(FAILED.firstLine)).getByText("The voice it was made with was not found, so the model's own voice is chosen.");
+    cleanup();
+    useVoice.setState(INITIAL, true);
+    await withClips({ clips: [clip({ modelId: null, modelName: "Tiny Voca", voiceLabel: "Tiny Voca" })] });
+    await click(screen.getByRole("button", { name: "Make again" }));
+    screen.getByText("The model it was made with is no longer on this computer, so the model chosen was left as it is.");
+    expect(screen.queryByText(/was not found/)).toBeNull();
+  });
+
+  it("Delete asks first, and deletes only on OK; the card then goes", async () => {
+    await withClips();
+    vi.mocked(api.voiceClipDelete).mockResolvedValue(undefined);
+    confirm.mockReturnValue(false);
+    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Delete" }));
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(
+      "Delete this clip? Its sound is removed from this computer. A copy you saved elsewhere stays.",
+    );
+    expect(api.voiceClipDelete).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Delete" }));
+    expect(api.voiceClipDelete).toHaveBeenCalledExactlyOnceWith(DONE.id);
+    expect(screen.queryByRole("article", { name: DONE.firstLine })).toBeNull();
+    expect(screen.getAllByRole("article")).toHaveLength(3);
+  });
+
+  it("a delete that fails is said on the card, which stays", async () => {
+    await withClips();
+    vi.mocked(api.voiceClipDelete).mockRejectedValue(REFUSED);
+    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Delete" }));
+    await flush();
+    within(within(card(DONE.firstLine)).getByRole("alert")).getByText("The clip could not be saved there.");
+  });
+});
+
+describe("a clip that was stopped or failed", () => {
+  it("stopped: says how far it got, is playable, and has the actions of a clip", async () => {
+    await withClips();
+    const stopped = within(card(STOPPED.firstLine));
+    stopped.getByText("Stopped at 1 of 2");
+    expect(stopped.getByRole("group", { name: "Player" })).toBeTruthy();
+    expect(buttons(card(STOPPED.firstLine))).toEqual(["Play", "Speed: 1×", "Save as…", "Copy text", "Make again", "Delete"]);
+    // Stopped on purpose: not a failure.
+    expect(stopped.queryByRole("alert")).toBeNull();
+  });
+
+  it("stopped before anything was made: says so, with no player and nothing to save", async () => {
+    await withClips({ clips: [{ ...STOPPED, piecesDone: 0, seconds: 0 }] });
+    const stopped = within(card(STOPPED.firstLine));
+    stopped.getByText("Stopped before anything was made");
+    expect(stopped.queryByRole("group", { name: "Player" })).toBeNull();
+    expect(buttons(card(STOPPED.firstLine))).toEqual(["Copy text", "Make again", "Delete"]);
+  });
+
+  it("failed with nothing made: the error with its next step and its details when asked, no player, Make again and Delete", async () => {
+    await withClips();
+    const failed = within(card(FAILED.firstLine));
+    const said = failed.getByRole("alert");
+    within(said).getByText("The voice engine stopped while it was speaking.");
+    within(said).getByText("Make it again. If it keeps happening, try a smaller model.");
+    expect(failed.queryByRole("group", { name: "Player" })).toBeNull();
+    expect(buttons(card(FAILED.firstLine))).toEqual(["Details", "Copy text", "Make again", "Delete"]);
+    expect(failed.queryByText("llama-server exited with status 1")).toBeNull();
+    await click(failed.getByRole("button", { name: "Details" }));
+    failed.getByText("llama-server exited with status 1");
+    expect(failed.getByRole("button", { name: "Details" }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("failed after some pieces: what was made is kept and playable, with the error", async () => {
+    await withClips({ clips: [{ ...FAILED, piecesDone: 2, seconds: 5.1 }] });
+    const failed = within(card(FAILED.firstLine));
+    within(failed.getByRole("alert")).getByText("The voice engine stopped while it was speaking.");
+    expect(failed.getByRole("group", { name: "Player" })).toBeTruthy();
+    expect(buttons(card(FAILED.firstLine))).toEqual(["Play", "Speed: 1×", "Details", "Save as…", "Copy text", "Make again", "Delete"]);
+  });
+});

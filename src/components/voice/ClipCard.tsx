@@ -1,0 +1,245 @@
+import { useId, useState, type ReactNode } from "react";
+import { save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { ArrowDownToLine, Check, ChevronDown, CircleAlert, Copy, Info, RotateCcw, Trash2 } from "lucide-react";
+import clsx from "clsx";
+import { confirmBox } from "../../lib/confirm";
+import * as ipc from "../../lib/ipc";
+import type { ErrorInfo } from "../../lib/types";
+import { VOICE } from "../../lib/words";
+import { toErrorInfo } from "../../store/app";
+import { useVoice } from "../../store/voice";
+import { SavedTo } from "../studio/results";
+import { CARD_BUTTON, GHOST_BUTTON, RUN_CARD } from "../studio/styles";
+import { lengthWords, Player } from "./Player";
+import type { VoiceClip } from "./types";
+
+// A clip's card (0.3.0 Task W2, design 6.1 and 6.5), drawn as a run's card in Studio is
+// (studio/RunCard.tsx): the text's first line as its heading with the clip's length at its
+// right, and the voice and the model as one quiet line under it; the backend's notes ("No voice
+// called 'Bob'"); then, by state: while it is spoken, a thin progress bar over one status line
+// ("Speaking 3 of 12…") with Cancel, which keeps what was made as a shorter clip; once done, the
+// player (Player.tsx); stopped, a label that says how far it got, and the player for what was
+// made; failed, the player for what was made and the error in an inline alert with its next
+// step and its details when asked for. At its foot, a clip's actions, always in one order: *Save
+// as…* (the app's save dialog, then the backend copies the file), *Copy text* (the whole text),
+// *Make again* (puts the text, the voice and the model back in the composer, with the cursor
+// there; it starts nothing) and *Delete* (asked first, through the app's confirm box). An
+// action that fails is said on the card with its next step, never only on the section's banner.
+
+/** A finished card's action: quiet, its icon and words (as a run card's). */
+const CARD_ACTION = `${GHOST_BUTTON} first:-ml-2`;
+
+/** The name *Save as…* offers for a clip's file: its first line without the marks a file name
+ *  cannot hold, at most 60 characters, or "Voice clip" when nothing is left. */
+export function fileNameOf(firstLine: string): string {
+  const name = Array.from(firstLine.replace(/[\\/]+/g, " "))
+    .filter((c) => c.charCodeAt(0) >= 32 && !'<>:"|?*'.includes(c))
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 60)
+    .replace(/[. ]+$/, "");
+  return `${name || VOICE.clip.fileName}.wav`;
+}
+
+/** One clip's card. */
+export function ClipCard(props: { clip: VoiceClip }) {
+  const { clip } = props;
+  const headingId = useId();
+  // While the engine starts, a clip's first piece is not being spoken yet.
+  const engineStarting = useVoice((s) => s.engine?.state === "starting");
+  // An action on its way (the card's buttons wait), why the last one failed, and what the last
+  // one has to say (where the file was saved; what Make again could not put back).
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<ErrorInfo | null>(null);
+  const [said, setSaid] = useState<ReactNode>(null);
+  const [copied, setCopied] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+
+  const store = useVoice.getState;
+  const perform = (action: () => Promise<void>) => {
+    setBusy(true);
+    setFailure(null);
+    setSaid(null);
+    action().then(
+      () => setBusy(false),
+      (e: unknown) => {
+        setBusy(false);
+        setFailure(toErrorInfo(e));
+      },
+    );
+  };
+
+  const cancel = () => perform(() => store().cancelClip(clip.id));
+  const saveAs = () =>
+    perform(async () => {
+      const path = await saveDialog({
+        defaultPath: fileNameOf(clip.firstLine),
+        filters: [{ name: VOICE.clip.fileType, extensions: ["wav"] }],
+      });
+      if (typeof path !== "string") return;
+      await store().saveClipAs(clip.id, path);
+      setSaid(<SavedTo path={path} />);
+    });
+  const copy = () => {
+    setFailure(null);
+    setSaid(null);
+    Promise.resolve()
+      .then(() => (ipc.isTauri() ? writeText(clip.text) : navigator.clipboard.writeText(clip.text)))
+      .then(
+        () => {
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 1500);
+        },
+        () => setFailure({ code: "voice_copy", message: VOICE.clip.noCopy, nextStep: "", details: "" }),
+      );
+  };
+  const makeAgain = () => {
+    const back = store().makeAgain(clip);
+    setFailure(null);
+    const missing: string[] = [];
+    if (!back.model) missing.push(VOICE.clip.modelGone);
+    if (!back.voice) missing.push(VOICE.clip.voiceGone);
+    setSaid(missing.length > 0 ? missing.map((line) => <span key={line}>{line}</span>) : null);
+    requestAnimationFrame(() => window.dispatchEvent(new Event("app:focus-voice-text")));
+  };
+  const remove = () =>
+    perform(async () => {
+      if (await confirmBox(VOICE.clip.confirmDelete)) await store().deleteClip(clip.id);
+    });
+
+  const working = clip.state === "working";
+  // What was made can be played: a finished clip, or the pieces made before it stopped or failed.
+  const hasSound = clip.state === "done" || (!working && clip.piecesDone > 0);
+  const pct = clip.piecesTotal > 0 ? Math.round((Math.min(clip.piecesDone, clip.piecesTotal) / clip.piecesTotal) * 100) : null;
+  // The piece being spoken is the one after those made.
+  const status =
+    clip.piecesTotal === 0 || (clip.piecesDone === 0 && engineStarting)
+      ? VOICE.clip.starting
+      : VOICE.clip.speaking(Math.min(clip.piecesDone + 1, clip.piecesTotal), clip.piecesTotal);
+  const error = clip.state === "failed" ? clip.error : null;
+
+  return (
+    <article data-voice-clip={clip.id} data-state={clip.state} aria-labelledby={headingId} className={RUN_CARD}>
+      <div className="flex min-w-0 flex-col gap-0.5">
+        {/* The first line, and at its right the clip's length. */}
+        <div className="flex items-baseline gap-3">
+          <h3 id={headingId} className="line-clamp-2 min-w-0 flex-1 text-section break-words">
+            {clip.firstLine}
+          </h3>
+          {clip.seconds > 0 && (
+            <span data-clip-length className="ml-auto shrink-0 text-sm text-fg-muted tabular-nums">
+              {lengthWords(clip.seconds)}
+            </span>
+          )}
+        </div>
+        <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-meta">
+          <span className="min-w-0 break-words">{`${clip.voiceLabel}${VOICE.clip.joiner}${clip.modelName}`}</span>
+          {clip.state === "stopped" && (
+            <span className="rounded-full bg-bg-muted px-2 py-px text-xs font-medium text-fg-muted">
+              {clip.piecesDone > 0 ? VOICE.clip.stopped(clip.piecesDone, clip.piecesTotal) : VOICE.clip.stoppedEarly}
+            </span>
+          )}
+        </p>
+      </div>
+
+      {clip.notes.length > 0 && (
+        <div className="flex flex-col gap-0.5">
+          {clip.notes.map((note) => (
+            <p key={note} className="flex items-start gap-1.5 text-xs text-warning">
+              <Info size={13} aria-hidden className="mt-px shrink-0" />
+              <span className="min-w-0 break-words">{note}</span>
+            </p>
+          ))}
+        </div>
+      )}
+
+      {working && (
+        <>
+          <div
+            role="progressbar"
+            aria-label={VOICE.clip.progress}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pct ?? undefined}
+            className="h-1 w-full overflow-hidden rounded-full bg-bg-muted"
+          >
+            <div className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out" style={{ width: `${pct ?? 0}%` }} />
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <p className="min-w-0 flex-1 tabular-nums">{status}</p>
+            <button type="button" className={CARD_BUTTON} disabled={busy} onClick={cancel}>
+              {VOICE.clip.cancel}
+            </button>
+          </div>
+        </>
+      )}
+
+      {hasSound && <Player clip={clip} describedBy={headingId} />}
+
+      {error && (
+        <div role="alert" className="flex gap-2.5 rounded-xl border border-danger/25 bg-danger/[0.06] p-3">
+          <CircleAlert size={16} aria-hidden className="mt-0.5 shrink-0 text-danger" />
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <p className="text-sm font-medium break-words">{error.message}</p>
+            {error.nextStep && <p className="text-sm break-words text-fg-muted">{error.nextStep}</p>}
+            {detailsOpen && error.details && (
+              <pre className="mt-1 max-h-40 overflow-y-auto rounded-md border border-border bg-surface p-2 text-xs break-words whitespace-pre-wrap text-fg-muted">
+                {error.details}
+              </pre>
+            )}
+            {error.details && (
+              <div className="flex">
+                <button
+                  type="button"
+                  className={`${GHOST_BUTTON} -ml-2 aria-expanded:text-fg`}
+                  aria-expanded={detailsOpen}
+                  onClick={() => setDetailsOpen((open) => !open)}
+                >
+                  {VOICE.clip.details}
+                  <ChevronDown size={14} aria-hidden className={clsx("transition-transform", detailsOpen && "rotate-180")} />
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {!working && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {hasSound && (
+            <button type="button" className={CARD_ACTION} disabled={busy} onClick={saveAs}>
+              <ArrowDownToLine size={14} aria-hidden />
+              {VOICE.clip.saveAs}
+            </button>
+          )}
+          <button type="button" className={CARD_ACTION} onClick={copy}>
+            {copied ? <Check size={14} aria-hidden className="text-success" /> : <Copy size={14} aria-hidden />}
+            {copied ? VOICE.clip.copied : VOICE.clip.copyText}
+          </button>
+          <button type="button" className={CARD_ACTION} onClick={makeAgain}>
+            <RotateCcw size={14} aria-hidden />
+            {VOICE.clip.makeAgain}
+          </button>
+          <button type="button" className={CARD_ACTION} disabled={busy} onClick={remove}>
+            <Trash2 size={14} aria-hidden />
+            {VOICE.clip.delete}
+          </button>
+        </div>
+      )}
+
+      {said && (
+        <p role="status" className="flex flex-col gap-0.5 text-xs text-fg-muted">
+          {said}
+        </p>
+      )}
+      {failure && (
+        <div className="text-xs" role="alert">
+          <p className="text-danger">{failure.message}</p>
+          {failure.nextStep && <p className="text-fg-muted">{failure.nextStep}</p>}
+        </div>
+      )}
+    </article>
+  );
+}

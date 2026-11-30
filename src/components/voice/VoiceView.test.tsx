@@ -1,6 +1,7 @@
 // Voice's view (0.3.0 Task W1, design 6.1): the top bar, the processor note under it, the first
-// run ("Get a voice model" with the suggested models) while no model is installed, the layout
-// with its stand-ins once one is, Get models as a full view, and the banner every failure goes to.
+// run ("Get a voice model" with the suggested models) while no model is installed, the clips and
+// the composer once one is (Task W2: Composer.test.tsx and the files beside it test those), Get
+// models as a full view, and the banner every failure goes to.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import type { DownloadGroup, ErrorInfo } from "../../lib/types";
@@ -231,6 +232,7 @@ describe("a suggested model's download", () => {
     await flush();
     expect(screen.queryByRole("heading", { name: "Get a voice model" })).toBeNull();
     expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    expect(screen.getByRole("button", { name: "Model: Kokoro 82M" })).toBeTruthy();
     expect(screen.getByRole("textbox", { name: "Text to speak" })).toBeTruthy();
   });
 
@@ -259,6 +261,7 @@ describe("a suggested model's download", () => {
       window.removeEventListener("app:focus-voice-text", focused);
     }
     expect(useVoice.getState()).toMatchObject({ modelId: QWEN.id, getModelsOpen: false });
+    expect(screen.getByRole("button", { name: "Model: Qwen3-TTS 1.7B Base" })).toBeTruthy();
   });
 });
 

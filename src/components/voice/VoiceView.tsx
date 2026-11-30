@@ -5,19 +5,27 @@ import { VOICE } from "../../lib/words";
 import { useStudio } from "../../store/studio";
 import { followVoice, isFirstRun, useVoice } from "../../store/voice";
 import { ErrorBanner } from "../ErrorBanner";
-import { RUN_CARD } from "../studio/styles";
 import { FOCUS_RING } from "../ui/styles";
-import { FirstRun, NothingMade } from "./EmptyStates";
+import { Clips } from "./Clips";
+import { Composer } from "./Composer";
+import { FirstRun } from "./EmptyStates";
 import { SuggestedModels } from "./SuggestedModels";
 import { ProcessorNote, TopBar } from "./TopBar";
 import type { VoiceEngineStatus } from "./types";
 
 // Voice's view (0.3.0 Task W1, design 6.1). It mirrors Studio's (studio/StudioView.tsx): the top
 // bar (TopBar.tsx) with, under it, the line that says why Voice runs on the processor; then the
-// page, which scrolls: the banner every failure goes to, and the clips, newest first, or, while
-// no model is chosen, "Get a voice model" with the suggested models (EmptyStates.tsx); and at
-// its foot the text box. While Get models is open it is a full view: it takes the whole page
-// under the top bar, without the clips or the text box, and opens at its top.
+// page, which scrolls: the banner every failure goes to, and the clips, newest first
+// (Clips.tsx), or, on the first run, "Get a voice model" with the suggested models
+// (EmptyStates.tsx); and at its foot the composer (Composer.tsx). While Get models is open it is
+// a full view: it takes the whole page under the top bar, without the clips or the composer,
+// and opens at its top.
+//
+// The first run (Task W2): it shows while no model is chosen and none is installed, by the
+// store's one rule (`isFirstRun`); the composer is there exactly when it is not, so the first
+// run has no text box and nothing to press but the models' own buttons. A model that finishes
+// installing is chosen by the store as it reads the models, whether Voice is shown then (the
+// composer takes the first run's place, with the cursor in its text box) or shown again later.
 //
 // Opening Voice reads what is saved (`load`), and showing it again, or closing Settings over it,
 // reads the models, voices, preferences and engine again (`reread`); a first read that failed is
@@ -25,21 +33,12 @@ import type { VoiceEngineStatus } from "./types";
 // follows its events and the app's downloads (`followVoice`) for as long as the app runs (App
 // keeps this view mounted), so a model that finishes while the chat is shown is listed at once.
 //
-// The first run (Task W2): it shows while no model is chosen and none is installed, by the
-// store's one rule (`isFirstRun`); the text box is there exactly when it is not, so the first
-// run has nothing to type in and nothing to press but the models' own buttons. A model that
-// finishes installing is chosen by the store as it reads the models, whether Voice is shown
-// then (the text box takes the first run's place, with the cursor in it) or shown again later.
-//
-// Two parts are still Task W1's stand-ins, each a component of its own below: the clips (a
-// plain list of what was made, or "Nothing made yet.") and the composer (only the text box,
-// which keeps what is typed).
-
 export function VoiceView() {
   const shown = useStudio((s) => s.view === "voice");
   const loaded = useVoice((s) => s.loaded);
   const firstRun = useVoice(isFirstRun);
   const getModelsOpen = useVoice((s) => s.getModelsOpen);
+  const startedClip = useVoice((s) => s.startedClip);
   const scroller = useRef<HTMLElement>(null);
 
   // What is saved, each time Voice is shown (App keeps it mounted while the chat or Studio is
@@ -60,14 +59,15 @@ export function VoiceView() {
   useEffect(() => followVoice(), []);
 
   // Get models opens at its top, whatever the clips' scroll was, and so do the clips after it.
+  // A clip Create just started is the newest: its card is brought into sight at the top.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el) el.scrollTop = 0;
-  }, [getModelsOpen]);
+  }, [getModelsOpen, startedClip]);
 
   // The first run over while it was on screen (its model finished installing and was chosen):
-  // the buttons that had focus went with it, so the cursor goes to the text box, unless focus
-  // is somewhere else by now.
+  // the buttons that had focus went with it, so the cursor goes to the composer's text box,
+  // unless focus is somewhere else by now.
   const onFirstRun = useRef(false);
   useEffect(() => {
     const was = onFirstRun.current;
@@ -108,7 +108,7 @@ export function VoiceView() {
           )}
         </main>
         {/* Only once a model is chosen: the first run has no text box. Get models is a full
-            view: no text box under it. */}
+            view: no composer under it. */}
         {loaded && !getModelsOpen && !firstRun && (
           <div className="shrink-0 px-4 pt-1 pb-3">
             <Composer />
@@ -184,61 +184,5 @@ function GetModelsView() {
         <SuggestedModels />
       </section>
     </section>
-  );
-}
-
-/** The clips, newest first. Task W1 lists what was made by its first line, voice and model, or
- *  says nothing was; Task W2 gives each clip its card, with its player and its actions. */
-function Clips() {
-  const clips = useVoice((s) => s.clips);
-  return (
-    <section
-      aria-label={VOICE.clips.title}
-      data-voice-clips
-      // With no clip, the card sits in the middle of the page, narrower, as Studio's does.
-      className={clips.length === 0 ? "mx-auto my-auto w-full max-w-2xl" : "flex flex-col gap-3"}
-    >
-      {clips.length === 0 ? (
-        <NothingMade />
-      ) : (
-        clips.map((clip) => (
-          <article key={clip.id} data-voice-clip={clip.id} className={RUN_CARD}>
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <h3 className="truncate text-[15px] leading-snug font-semibold">{clip.firstLine}</h3>
-              <p className="truncate text-meta">
-                {clip.voiceLabel} · {clip.modelName}
-              </p>
-            </div>
-          </article>
-        ))
-      )}
-    </section>
-  );
-}
-
-/** The composer. Task W1 has the text box alone, which keeps what is typed and takes the cursor
- *  when Voice is opened by its key (`app:focus-voice-text`); Task W2 adds the character count,
- *  the voice picker, the model chip and Create. */
-function Composer() {
-  const text = useVoice((s) => s.text);
-  const setText = useVoice((s) => s.setText);
-  const box = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    const focus = () => box.current?.focus();
-    window.addEventListener("app:focus-voice-text", focus);
-    return () => window.removeEventListener("app:focus-voice-text", focus);
-  }, []);
-  return (
-    <div data-voice-composer className="composer flex flex-col gap-2 rounded-2xl p-2.5">
-      <textarea
-        ref={box}
-        aria-label={VOICE.composer.text}
-        placeholder={VOICE.composer.placeholder}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        rows={2}
-        className="field-sizing-content max-h-60 min-h-14 w-full resize-none bg-transparent px-1.5 py-1 text-[15px] leading-relaxed outline-none placeholder:text-fg-muted"
-      />
-    </div>
   );
 }

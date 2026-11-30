@@ -1,0 +1,244 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Slider } from "radix-ui";
+import { ChevronDown, CircleAlert, Loader2, Pause, Play, RotateCcw } from "lucide-react";
+import { VOICE } from "../../lib/words";
+import { playbackEnded, playbackStarted, useVoice } from "../../store/voice";
+import { PANEL_BUTTON } from "../studio/styles";
+import { clock } from "../studio/Working";
+import { MenuButton, MenuRadio } from "../ui/MenuButton";
+import { FOCUS_RING } from "../ui/styles";
+import type { VoiceClip } from "./types";
+import { useClipUrl } from "./useClipUrl";
+
+// A clip's player (0.3.0 Task W2, design 6.1 and 6.5): a plain `<audio>` on a `blob:` URL read
+// by the clip's id (useClipUrl.ts), driven through its element and drawn by the app, so it
+// matches Studio's look in every webview (it never has `controls`): a round play and pause
+// button, a seek bar that is a real slider (the arrow keys, Home and End), the time, and the
+// speed (0.75× to 1.5×, kept for the session in the store, for every clip). The sound is read
+// when Play is first pressed (or the bar first moved), not when the card is drawn. Only one
+// clip plays at a time: a sound that starts pauses the one playing (the store's
+// `playbackStarted`). A clip whose sound cannot be read, or that the webview cannot play, says
+// why in the player's place with *Try again*. When the card goes the sound stops and its URL
+// is let go.
+
+/** The speeds offered (design 6.1). */
+const SPEEDS = [0.75, 1, 1.25, 1.5] as const;
+
+/** A length on a clock, to the nearest second: "0:07", "1:02". */
+export function lengthWords(seconds: number): string {
+  return clock(Math.round(Math.max(0, seconds)) * 1000);
+}
+
+/** How far an arrow key moves through a clip of `total` seconds. */
+function stepOf(total: number): number {
+  return total <= 10 ? 0.5 : total <= 120 ? 1 : 5;
+}
+
+/** The player of `clip`. `describedBy` is what its buttons act on (the card's heading). */
+export function Player(props: { clip: VoiceClip; describedBy?: string }) {
+  const { clip } = props;
+  const speed = useVoice((s) => s.speed);
+  const setSpeed = useVoice((s) => s.setSpeed);
+  const audio = useRef<HTMLAudioElement>(null);
+  // Whether the sound was asked for: on the first Play, or the first move of the bar.
+  const [wanted, setWanted] = useState(false);
+  const { url, error, retry } = useClipUrl(clip.id, wanted);
+  const [playing, setPlaying] = useState(false);
+  const [time, setTime] = useState(0);
+  // The sound's own length, once the webview has read it; the clip's record until then.
+  const [length, setLength] = useState<number | null>(null);
+  // The webview could not play what was read.
+  const [broken, setBroken] = useState(false);
+  // What waits for the sound to be read: Play was pressed; the bar was moved to a time.
+  const playWhenRead = useRef(false);
+  const seekWhenRead = useRef<number | null>(null);
+
+  const total = Math.max(length ?? clip.seconds, 0.1);
+  const loading = wanted && url === null && error === null;
+  const problem = error ?? (broken ? { message: VOICE.player.cantPlay, nextStep: "" } : null);
+
+  /** What pauses this player, for the one sound that plays at a time. */
+  const pause = useCallback(() => audio.current?.pause(), []);
+
+  /** Plays from where it is, at the speed chosen. A play the webview refuses for want of a
+   *  press leaves the player ready, to be pressed again; any other refusal is said. */
+  const play = useCallback(
+    (el: HTMLAudioElement) => {
+      el.playbackRate = speed;
+      el.play().catch((e: unknown) => {
+        const name = e instanceof DOMException ? e.name : "";
+        if (name === "AbortError") return;
+        console.warn("Voice: a clip could not be played", e);
+        if (name !== "NotAllowedError") setBroken(true);
+      });
+    },
+    [speed],
+  );
+
+  // Once the sound is read: Play, pressed before, plays it.
+  useEffect(() => {
+    const el = audio.current;
+    if (url === null || !el || !playWhenRead.current) return;
+    playWhenRead.current = false;
+    play(el);
+  }, [url, play]);
+
+  // The speed chosen, on any card, is this sound's too.
+  useEffect(() => {
+    const el = audio.current;
+    if (!el) return;
+    el.defaultPlaybackRate = speed;
+    el.playbackRate = speed;
+  }, [speed, url]);
+
+  // When the card goes, the sound stops. (A layout effect: the element is still held.)
+  useLayoutEffect(() => {
+    const el = audio.current;
+    return () => {
+      el?.pause();
+      playbackEnded(pause);
+    };
+  }, [pause]);
+
+  const toggle = () => {
+    const el = audio.current;
+    if (!el) return;
+    if (url === null) {
+      // Read it first; it plays once read. Pressed again meanwhile, it is still that one ask.
+      playWhenRead.current = true;
+      setWanted(true);
+    } else if (el.paused) play(el);
+    else el.pause();
+  };
+
+  const seek = (to: number) => {
+    setTime(to);
+    const el = audio.current;
+    if (url === null || length === null || !el) {
+      // Not read yet: it waits at that time once read.
+      seekWhenRead.current = to;
+      setWanted(true);
+    } else el.currentTime = to;
+  };
+
+  /** Try again: reads the sound afresh, and plays it when it was Play that failed. */
+  const again = () => {
+    if (broken) playWhenRead.current = true;
+    setBroken(false);
+    setLength(null);
+    retry();
+  };
+
+  const shownNow = time >= total ? Math.round(total) : Math.floor(time);
+  const now = clock(shownNow * 1000);
+  const whole = lengthWords(total);
+  const label = loading ? VOICE.player.loading : playing ? VOICE.player.pause : VOICE.player.play;
+
+  return (
+    <div role="group" aria-label={VOICE.player.name} data-voice-player className="flex min-w-0 flex-col">
+      {/* The app draws the player: no `controls`. */}
+      <audio
+        ref={audio}
+        src={url ?? undefined}
+        preload="auto"
+        onPlay={() => {
+          playbackStarted(pause);
+          setPlaying(true);
+        }}
+        onPause={() => {
+          playbackEnded(pause);
+          setPlaying(false);
+        }}
+        onEnded={() => {
+          playbackEnded(pause);
+          setPlaying(false);
+        }}
+        onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
+        onLoadedMetadata={(e) => {
+          const el = e.currentTarget;
+          if (Number.isFinite(el.duration) && el.duration > 0) setLength(el.duration);
+          el.playbackRate = speed;
+          if (seekWhenRead.current !== null) {
+            el.currentTime = seekWhenRead.current;
+            seekWhenRead.current = null;
+          }
+        }}
+        onError={() => {
+          if (url !== null) setBroken(true);
+        }}
+      />
+      {problem ? (
+        <div role="alert" className="flex gap-2.5 rounded-xl border border-danger/25 bg-danger/[0.06] p-3">
+          <CircleAlert size={16} aria-hidden className="mt-0.5 shrink-0 text-danger" />
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <p className="text-sm font-medium break-words">{problem.message}</p>
+            {problem.nextStep && <p className="text-sm break-words text-fg-muted">{problem.nextStep}</p>}
+            <div className="mt-1.5 flex">
+              <button type="button" className={PANEL_BUTTON} aria-describedby={props.describedBy} onClick={again}>
+                <RotateCcw size={14} aria-hidden />
+                {VOICE.player.tryAgain}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex min-w-0 items-center gap-3">
+          <button
+            type="button"
+            aria-label={label}
+            aria-busy={loading || undefined}
+            aria-describedby={props.describedBy}
+            onClick={toggle}
+            className={`grid size-9 shrink-0 place-items-center rounded-full bg-accent text-accent-fg shadow-soft transition-transform hover:brightness-110 active:scale-95 ${FOCUS_RING}`}
+          >
+            {loading ? (
+              <Loader2 size={16} aria-hidden className="animate-spin" />
+            ) : playing ? (
+              <Pause size={16} aria-hidden fill="currentColor" />
+            ) : (
+              <Play size={16} aria-hidden fill="currentColor" className="ml-0.5" />
+            )}
+          </button>
+          <Slider.Root
+            min={0}
+            max={total}
+            step={stepOf(total)}
+            value={[Math.min(time, total)]}
+            onValueChange={(v) => seek(v[0] ?? 0)}
+            className="relative flex h-5 min-w-16 flex-1 touch-none items-center select-none"
+          >
+            <Slider.Track className="relative h-1.5 grow rounded-full bg-border-strong/60">
+              <Slider.Range className="absolute h-full rounded-full bg-accent" />
+            </Slider.Track>
+            <Slider.Thumb
+              aria-label={VOICE.player.position}
+              aria-valuetext={VOICE.player.at(now, whole)}
+              className={`block size-3.5 rounded-full border-2 border-accent bg-surface shadow-soft ${FOCUS_RING}`}
+            />
+          </Slider.Root>
+          <span data-player-time className="shrink-0 text-sm text-fg-muted tabular-nums">
+            {VOICE.player.shown(now, whole)}
+          </span>
+          <MenuButton
+            label={VOICE.player.speed(VOICE.player.times(speed))}
+            align="end"
+            className={`inline-flex h-7 shrink-0 items-center gap-0.5 rounded-full bg-bg-muted/70 pr-1.5 pl-2.5 text-xs font-medium text-fg tabular-nums hover:bg-bg-muted data-[state=open]:bg-bg-muted ${FOCUS_RING}`}
+            contentClassName="min-w-24"
+            trigger={
+              <>
+                {VOICE.player.times(speed)}
+                <ChevronDown size={12} aria-hidden className="text-fg-muted" />
+              </>
+            }
+          >
+            <MenuRadio
+              value={String(speed)}
+              options={SPEEDS.map((s) => ({ value: String(s), label: VOICE.player.times(s) }))}
+              onChange={(v) => setSpeed(Number(v))}
+            />
+          </MenuButton>
+        </div>
+      )}
+    </div>
+  );
+}
