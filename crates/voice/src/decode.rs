@@ -562,7 +562,8 @@ impl Mixer {
 /// with 24,000 it is long: a whole second at 22,051 Hz. So where two of the shortest such
 /// stretches are longer than [`RESAMPLE_BLOCK`], sinc interpolation is used instead, which
 /// needs no such block. Either way the blocks are small whatever rate a file claims: under
-/// 4,096 samples in, and under six times that out.
+/// 4,096 samples in, and what goes with them at the new rate out, which from the lowest
+/// rate a file may have is six times as many.
 fn resampler(rate: u32) -> Result<Option<Box<dyn Resampler<f32>>>, DecodeError> {
     if rate == REFERENCE_RATE {
         return Ok(None);
@@ -897,23 +898,27 @@ mod tests {
         }
     }
 
-    /// The most samples of a file the rate change takes at a time, and the most it gives at
-    /// a time, whatever the file's rate is.
+    /// The most samples of a file the rate change takes at a time, whatever the file's rate
+    /// is, and the most it gives at a time: what goes with that many at the lowest rate a
+    /// file may have, which is six times as many at 24 kHz.
     const MOST_IN: usize = 2 * RESAMPLE_BLOCK;
-    const MOST_OUT: usize = 12 * RESAMPLE_BLOCK;
+    const MOST_OUT: usize = MOST_IN * RATE as usize / *SOURCE_RATES.start() as usize;
 
     /// The size of the blocks the rate change works in for a file of this rate: how many
-    /// samples it takes at a time and how many it gives.
+    /// samples it takes at a time and how many it gives. Nothing for a file whose rate
+    /// needs no change.
     fn blocks_at(rate: u32) -> (usize, usize) {
         let mixer = Mixer::new(rate, 1, None, &LIMITS, &mut Vec::new()).unwrap();
-        let resampler = mixer.resampler.as_ref().unwrap();
-        (resampler.input_frames_max(), resampler.output_frames_max())
+        mixer.resampler.as_ref().map_or((0, 0), |resampler| {
+            (resampler.input_frames_max(), resampler.output_frames_max())
+        })
     }
 
     #[test]
     fn a_rate_that_shares_no_factor_with_the_new_rate_is_changed_in_small_blocks_too() {
         // A header may claim any rate. These three share no factor with 24,000, so no short
-        // stretch of the file is a whole number of samples at both rates.
+        // stretch of the file is a whole number of samples at both rates: the shortest is a
+        // whole second.
         for rate in [4_001, 22_051, 383_999] {
             let (taken, given) = blocks_at(rate);
             assert!(taken <= MOST_IN, "{rate} Hz: {taken} samples at a time");
@@ -933,11 +938,24 @@ mod tests {
 
     #[test]
     fn sound_stays_in_its_place_at_a_rate_whose_blocks_could_be_an_odd_size() {
-        // 4,084 Hz shares 4 with 24,000 and 16,392 Hz shares 24, so their shortest whole
-        // stretches are 1,021 and 683 samples: odd numbers, and three of them make a block
-        // of an odd size, whose middle is no sample. The sound came back half a sample of
-        // the file late, which is three samples at 24 kHz for the first of these.
-        for rate in [4_084, 16_392] {
+        // The first two rates whose shortest stretch that is whole at both rates is an odd
+        // number of samples, and of which an odd number make up a block: at 24 kHz they are
+        // 4,004 Hz, with three stretches of 1,001 samples, and 4,008 Hz, with thirteen of
+        // 167. The middle of such a block is no sample, and the sound came back half a
+        // sample of the file late: three samples at the new rate.
+        let odd: Vec<u32> = SOURCE_RATES
+            .filter(|rate| {
+                let shared = (rate / common_factor(*rate, RATE)) as usize;
+                let odd_stretch = shared % 2 == 1 && 2 * shared <= RESAMPLE_BLOCK;
+                odd_stretch && RESAMPLE_BLOCK.div_ceil(shared) % 2 == 1
+            })
+            .take(2)
+            .collect();
+        assert_eq!(odd.len(), 2);
+        if RATE == 24_000 {
+            assert_eq!(odd, [4_004, 4_008]);
+        }
+        for rate in odd {
             let sound = from_bytes(&tone_wav(rate, 1, 1.5)).unwrap();
             assert_is_the_tone(&sound, 1.5, 0.5, &format!("{rate} Hz"));
             assert_is_in_place(&sound, 0.5, &format!("{rate} Hz"));
@@ -968,9 +986,11 @@ mod tests {
             assert!(taken <= MOST_IN, "{rate} Hz: {taken} samples at a time");
             assert!(given <= MOST_OUT, "{rate} Hz: {given} samples at a time");
         }
-        assert_eq!(blocks_at(6_138), (4_092, 16_000));
-        assert_eq!(blocks_at(4_084), (4_084, 24_000));
-        assert_eq!(blocks_at(44_100), (2_058, 1_120));
+        if RATE == 24_000 {
+            assert_eq!(blocks_at(6_138), (4_092, 16_000));
+            assert_eq!(blocks_at(4_084), (4_084, 24_000));
+            assert_eq!(blocks_at(44_100), (2_058, 1_120));
+        }
     }
 
     #[test]
@@ -1673,7 +1693,7 @@ mod tests {
         // learn that there is no more.
         let (sound, asked) = read_made_up(|piece| (piece < 30).then_some(PIECE));
         let sound = sound.unwrap();
-        assert_eq!(sound.seconds, 1.5);
+        assert_eq!(sound.samples.len(), 30 * PIECE);
         assert!(sound.samples.iter().all(|sample| *sample == 0.25));
         assert_eq!(asked, 31);
         // Nine empty pieces among the thirty, as real files have a few, change nothing.
@@ -1682,7 +1702,7 @@ mod tests {
             3..39 => Some(PIECE),
             _ => None,
         });
-        assert_eq!(sound.unwrap().seconds, 1.5);
+        assert_eq!(sound.unwrap().samples.len(), 30 * PIECE);
         assert_eq!(asked, 40);
         // The same pieces with too little sound: a whole file that is too short.
         let (sound, _) = read_made_up(|piece| (piece < 10).then_some(PIECE));
@@ -1696,7 +1716,7 @@ mod tests {
         // A second and a quarter of sound, then empty pieces without end: the sound is
         // kept, and the reader is asked for no piece after the last empty one it may give.
         let (sound, asked) = read_made_up(|piece| Some(if piece < 25 { PIECE } else { 0 }));
-        assert_eq!(sound.unwrap().seconds, 1.25);
+        assert_eq!(sound.unwrap().samples.len(), 25 * PIECE);
         assert_eq!(asked, 25 + LIMIT);
         // Half a second of sound first: too little, from a file that is not whole.
         let (sound, asked) = read_made_up(|piece| Some(if piece < 10 { PIECE } else { 0 }));
@@ -1712,7 +1732,7 @@ mod tests {
             100_029..200_028 => Some(0),
             _ => None,
         });
-        assert_eq!(sound.unwrap().seconds, 1.5);
+        assert_eq!(sound.unwrap().samples.len(), 30 * PIECE);
         assert_eq!(asked, 200_029);
         let (sound, _) = read_made_up(|piece| match piece {
             0..10 => Some(PIECE),

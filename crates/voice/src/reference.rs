@@ -1034,16 +1034,17 @@ mod tests {
 
     #[test]
     fn pick_takes_parts_from_several_files_in_the_order_of_the_files_and_of_time() {
+        // Three stretches, eight and a half seconds in all: less than a reference may be.
         let first = in_a_room(
-            [silence(1.0), speech(4.0, SPEECH, 1), silence(1.0)].concat(),
+            [silence(1.0), speech(3.0, SPEECH, 1), silence(1.0)].concat(),
             ROOM,
         );
         let second = in_a_room(
             [
                 silence(0.5),
-                speech(3.0, SPEECH, 2),
+                speech(2.5, SPEECH, 2),
                 silence(2.5),
-                speech(4.0, SPEECH, 3),
+                speech(3.0, SPEECH, 3),
                 silence(1.0),
             ]
             .concat(),
@@ -1052,7 +1053,7 @@ mod tests {
         let none = silence(3.0);
         let files = [first.as_slice(), none.as_slice(), second.as_slice()];
         let parts = pick(&files);
-        assert_parts(&parts, &[(0, 1.0, 5.0), (2, 0.5, 3.5), (2, 6.0, 10.0)]);
+        assert_parts(&parts, &[(0, 1.0, 4.0), (2, 0.5, 3.0), (2, 5.5, 8.5)]);
         assert_sound_parts(&files, &parts);
     }
 
