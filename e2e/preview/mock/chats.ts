@@ -3,8 +3,9 @@
 //
 // By chat (the sidebar's titles, mock/data.ts `CHATS`):
 //   7 "Refactor the download queue"   a short exchange (mock/data.ts `chatDetail`, as before)
-//   6 "Lisbon in March: 4-day plan"   several turns; a long reply with headings, lists, a table,
-//                                     a quote, a link and inline code; code blocks with a language
+//   6 "Lisbon in March: 4-day plan"   several turns; a long reply with headings, lists, a wide
+//                                     table and a small one with a column set to the right, a
+//                                     quote, a link and inline code; code blocks with a language
 //                                     and without; a reply by a model the list does not hold, and
 //                                     one stored before replies kept their model
 //   5 "Vulkan or ROCm on a 7600?"     tool calls (done, failed), a reply's thinking, a reply that
@@ -81,7 +82,14 @@ March is mild (about 12 to 18 °C) and quiet, so you can walk most of it. Buy a 
 
 ## What it costs
 
-A day of food, transport and one museum is about 55 €. The city's own guide has the opening hours: [visitlisboa.com](https://www.visitlisboa.com/en).`;
+| A day | Cost |
+| :-- | --: |
+| Food | 30 € |
+| Trams, buses and the ferry | 7 € |
+| One museum | 12 € |
+| Coffee and a custard tart | 6 € |
+
+That is about 55 € a day. The city's own guide has the opening hours: [visitlisboa.com](https://www.visitlisboa.com/en).`;
 
 const LISBON_DAY_3 = `Here is day 3 as plain text:
 
