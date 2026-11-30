@@ -13,6 +13,7 @@ members = [
     "crates/search",
     "crates/reverse",
     "crates/usage",
+    "crates/voice",
     "src-tauri",
 ]
 
@@ -38,6 +39,7 @@ browser = { path = "crates/browser" }
 search = { path = "crates/search" }
 reverse = { path = "crates/reverse" }
 usage = { path = "crates/usage" }
+voice = { path = "crates/voice" }
 
 # Shell. Pinned to the 2.x line: a 3.0 alpha is published and `cargo search` shows it.
 tauri = { version = "2.12", features = [] }

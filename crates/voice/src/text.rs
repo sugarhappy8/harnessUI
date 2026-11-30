@@ -1,0 +1,765 @@
+//! A clip's text cut into pieces, each spoken in one request (design 6.5).
+//!
+//! [`split`] reads the text line by line:
+//!
+//! - **Sentences.** A sentence ends at `.`, `!`, `?` or `…` when whitespace or the end of
+//!   the line follows the mark, and at every line break. So "3.14" and "example.com" stay
+//!   whole, and so does a sentence whose mark is inside quotes. The Arabic question mark
+//!   and the Hindi full stop end a sentence the same way. Chinese and Japanese put no space
+//!   after `。`, `！` and `？`, so those end a sentence wherever they are; another mark or a
+//!   closing quote right after one stays with its sentence. Short sentences are not merged:
+//!   each is its own piece.
+//! - **Paragraphs.** An empty line ends a paragraph: the piece before it has
+//!   [`Piece::ends_paragraph`] set.
+//! - **Long sentences.** A piece holds at most [`MAX_PIECE_CHARS`] characters. A longer
+//!   sentence is cut after its last comma or semicolon that fits, else at its last space
+//!   that fits, else at the limit.
+//! - **Nothing to say.** A piece with no letter and no digit ("***", "...") is left out.
+//! - **Voices.** A line that starts with one of the person's voice names and a colon
+//!   ("Mira: Where were you?") is spoken in that voice, without the name, to the end of
+//!   that line. The case of the name does not matter. A name is found the same way at the
+//!   start of a later sentence of a line ("She turned. Mira: Where were you?"), and
+//!   nowhere else.
+//! - **Unknown names.** A line shaped like `Name: words` whose name is no voice is spoken
+//!   as written, name included. The name is listed in [`Split::unknown_names`], so the
+//!   card can say "No voice called 'Bob'", but only when the text has a voice name too.
+//!
+//! An abbreviation ends a sentence like any other full stop before a space: "Dr. Smith" is
+//! two pieces.
+
+/// The most characters (`char`s) one piece holds.
+pub const MAX_PIECE_CHARS: usize = 300;
+
+/// The most characters a voice name holds (design 6.4).
+const MAX_NAME_CHARS: usize = 40;
+
+/// The full-width colon Chinese and Japanese use.
+const WIDE_COLON: char = '\u{ff1a}';
+
+/// The colons that may follow a name.
+const COLONS: [char; 2] = [':', WIDE_COLON];
+
+/// One piece of text, spoken in one request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Piece {
+    /// What is spoken.
+    pub text: String,
+    /// The voice of a "Name:" line, as an index into the names given to [`split`]. `None`
+    /// is the voice the person selected.
+    pub voice: Option<usize>,
+    /// An empty line follows this piece, so a paragraph ends here. The last piece of a text
+    /// has it set only when an empty line ends the text.
+    pub ends_paragraph: bool,
+}
+
+/// A text cut into pieces.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Split {
+    /// The pieces, in the order they are spoken. There are none when the text has nothing
+    /// to say.
+    pub pieces: Vec<Piece>,
+    /// The names of lines shaped like `Name: words` that match no voice, once each, as
+    /// first written and in the order they appear. Empty unless the text has a voice name.
+    pub unknown_names: Vec<String>,
+}
+
+/// Cuts `text` into the pieces to speak (the module's notes give the rules).
+///
+/// `names` are the person's voice names. It is empty when the model does not clone: "Name:"
+/// lines are then plain text and no name is unknown.
+pub fn split(text: &str, names: &[&str]) -> Split {
+    let mut pieces: Vec<Piece> = Vec::new();
+    let mut unknown_names: Vec<String> = Vec::new();
+    let mut any_voice = false;
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() {
+            if let Some(last) = pieces.last_mut() {
+                last.ends_paragraph = true;
+            }
+            continue;
+        }
+        if named(line, names).is_none()
+            && let Some(name) = line_name(line)
+            && !unknown_names.iter().any(|listed| same_name(listed, name))
+        {
+            unknown_names.push(name.to_owned());
+        }
+        any_voice |= speak_line(line, names, &mut pieces);
+    }
+    if !any_voice {
+        unknown_names.clear();
+    }
+    Split {
+        pieces,
+        unknown_names,
+    }
+}
+
+/// Adds the pieces of `line`, which is trimmed and not empty. True when a voice name was
+/// found in it.
+fn speak_line(line: &str, names: &[&str], pieces: &mut Vec<Piece>) -> bool {
+    let mut voice = None;
+    let mut rest = line;
+    while !rest.is_empty() {
+        // A name opens a sentence. What it says is not searched for another name.
+        if let Some((index, said)) = named(rest, names) {
+            voice = Some(index);
+            rest = said;
+        }
+        let (sentence, after) = first_sentence(rest);
+        cut(sentence, voice, pieces);
+        rest = after.trim_start();
+    }
+    voice.is_some()
+}
+
+/// The voice `text` starts with and what it says: the index of the first of `names` that
+/// `text` starts with, followed by a colon, and the text after the colon.
+fn named<'a>(text: &'a str, names: &[&str]) -> Option<(usize, &'a str)> {
+    names.iter().enumerate().find_map(|(index, name)| {
+        let said = after_name(text, name.trim())?;
+        Some((index, said.trim_start()))
+    })
+}
+
+/// What follows `name` and a colon at the start of `text`. The case of the name does not
+/// matter, and whitespace may come before the colon (as French writes it).
+fn after_name<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    if name.is_empty() {
+        return None;
+    }
+    let mut wanted = name.chars().flat_map(char::to_lowercase).peekable();
+    let mut rest = text.chars();
+    while wanted.peek().is_some() {
+        for c in rest.next()?.to_lowercase() {
+            if wanted.next() != Some(c) {
+                return None;
+            }
+        }
+    }
+    rest.as_str().trim_start().strip_prefix(COLONS)
+}
+
+/// Whether two names are the same, whatever their case.
+fn same_name(a: &str, b: &str) -> bool {
+    let lower = |name: &str| {
+        name.chars()
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    lower(a) == lower(b)
+}
+
+/// The name of a line shaped like `Name: words`: 1 to 40 characters that start with a
+/// letter, then a colon in the line's first sentence, then whitespace and words. The
+/// whitespace keeps "https://…" and "C:\…" from being names; a wide colon needs none.
+fn line_name(line: &str) -> Option<&str> {
+    let (sentence, _) = first_sentence(line);
+    let (name, said) = line.split_at(sentence.find(COLONS)?);
+    let name = name.trim_end();
+    let words = said.strip_prefix(WIDE_COLON).or_else(|| {
+        said.strip_prefix(':')
+            .filter(|words| words.starts_with(char::is_whitespace))
+    })?;
+    let shaped = name.chars().next()?.is_alphabetic()
+        && name.chars().count() <= MAX_NAME_CHARS
+        && !words.trim().is_empty();
+    shaped.then_some(name)
+}
+
+/// The first sentence of `text`, and what follows it.
+fn first_sentence(text: &str) -> (&str, &str) {
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        let next = chars.peek().map(|&(_, next)| next);
+        let ends = if is_wide_stop(c) {
+            next.is_none_or(|next| !(is_stop(next) || is_wide_stop(next) || closes(next)))
+        } else {
+            is_stop(c) && next.is_none_or(char::is_whitespace)
+        };
+        if ends {
+            return text.split_at(at + c.len_utf8());
+        }
+    }
+    (text, "")
+}
+
+/// A mark that ends a sentence when whitespace or the end of the line follows it. The last
+/// two are the Arabic question mark and the Hindi full stop.
+fn is_stop(c: char) -> bool {
+    matches!(c, '.' | '!' | '?' | '…' | '\u{61f}' | '\u{964}')
+}
+
+/// A mark that ends a sentence in Chinese and Japanese, which put no space after it: the
+/// ideographic full stop, its half-width form, and the full-width `!` and `?`.
+fn is_wide_stop(c: char) -> bool {
+    matches!(c, '\u{3002}' | '\u{ff61}' | '\u{ff01}' | '\u{ff1f}')
+}
+
+/// A closing quote or bracket, which stays with the sentence that a wide mark before it
+/// ends: `"`, `'`, `)`, the curly `”` and `’`, and the East Asian `」`, `』`, `）` and `》`.
+fn closes(c: char) -> bool {
+    matches!(
+        c,
+        '"' | '\''
+            | ')'
+            | '\u{201d}'
+            | '\u{2019}'
+            | '\u{300d}'
+            | '\u{300f}'
+            | '\u{ff09}'
+            | '\u{300b}'
+    )
+}
+
+/// Adds `sentence` as pieces of at most [`MAX_PIECE_CHARS`] characters, each in `voice`.
+fn cut(sentence: &str, voice: Option<usize>, pieces: &mut Vec<Piece>) {
+    let mut rest = sentence.trim();
+    while let Some(at) = cut_point(rest) {
+        let (head, tail) = rest.split_at(at);
+        push(head.trim_end(), voice, pieces);
+        rest = tail.trim_start();
+    }
+    push(rest, voice, pieces);
+}
+
+/// Adds one piece, unless it has no letter and no digit: there is nothing to say then.
+fn push(text: &str, voice: Option<usize>, pieces: &mut Vec<Piece>) {
+    if text.chars().any(char::is_alphanumeric) {
+        pieces.push(Piece {
+            text: text.to_owned(),
+            voice,
+            ends_paragraph: false,
+        });
+    }
+}
+
+/// Where to cut `text`, which is trimmed, when it is longer than a piece may be: after its
+/// last comma or semicolon that leaves a piece that fits, else at its last whitespace that
+/// does, else at the limit. `None` when all of it fits.
+fn cut_point(text: &str) -> Option<usize> {
+    // Where the first character past the limit starts.
+    let (limit, _) = text.char_indices().nth(MAX_PIECE_CHARS)?;
+    let (mut pause, mut space) = (None, None);
+    let mut chars = text.char_indices().take(MAX_PIECE_CHARS + 1).peekable();
+    while let Some((at, c)) = chars.next() {
+        if c.is_whitespace() {
+            // Also the character right past the limit: the piece before it just fits.
+            space = Some(at);
+        } else if at < limit && pauses(c, chars.peek().map(|&(_, next)| next)) {
+            pause = Some(at + c.len_utf8());
+        }
+    }
+    Some(pause.or(space).unwrap_or(limit))
+}
+
+/// Whether a long sentence may be cut after `c`: a comma or a semicolon with whitespace
+/// after it (so not inside "1,000"), or a wide one, which has none after it.
+fn pauses(c: char, next: Option<char>) -> bool {
+    match c {
+        // The last two are the Arabic comma and semicolon.
+        ',' | ';' | '\u{60c}' | '\u{61b}' => next.is_some_and(char::is_whitespace),
+        // The ideographic comma, and the full-width comma and semicolon.
+        '\u{3001}' | '\u{ff0c}' | '\u{ff1b}' => true,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn piece(text: &str, voice: Option<usize>, ends_paragraph: bool) -> Piece {
+        Piece {
+            text: text.to_owned(),
+            voice,
+            ends_paragraph,
+        }
+    }
+
+    /// The pieces' texts, for the tests where the voice and the paragraph are not the point.
+    fn texts(text: &str) -> Vec<String> {
+        split(text, &[])
+            .pieces
+            .into_iter()
+            .map(|p| p.text)
+            .collect()
+    }
+
+    /// `count` times `word`, with one space between them.
+    fn words(word: &str, count: usize) -> String {
+        vec![word; count].join(" ")
+    }
+
+    fn lengths(pieces: &[String]) -> Vec<usize> {
+        pieces.iter().map(|p| p.chars().count()).collect()
+    }
+
+    #[test]
+    fn the_plans_example() {
+        let split = split("Hi. Mira: Where were you?\nBob: Here.", &["Mira"]);
+        assert_eq!(
+            split.pieces,
+            [
+                piece("Hi.", None, false),
+                piece("Where were you?", Some(0), false),
+                piece("Bob: Here.", None, false),
+            ]
+        );
+        assert_eq!(split.unknown_names, ["Bob"]);
+    }
+
+    // ---- Sentences and paragraphs -------------------------------------------------------------
+
+    #[test]
+    fn a_sentence_ends_at_its_mark_before_whitespace_or_the_end() {
+        assert_eq!(
+            texts("One. Two! Three? Four… Five"),
+            ["One.", "Two!", "Three?", "Four…", "Five"]
+        );
+        // A mark with no whitespace after it is inside a number, a name or an address.
+        assert_eq!(
+            texts("It is 3.14 now.Really? See example.com/a?b=1!"),
+            ["It is 3.14 now.Really?", "See example.com/a?b=1!"]
+        );
+        // Marks in a row end one sentence, at the last of them.
+        assert_eq!(texts("Wait... what?! Yes."), ["Wait...", "what?!", "Yes."]);
+        // A mark inside quotes is followed by the quote, so the sentence goes on.
+        assert_eq!(
+            texts("\"Where were you?\" she asked. \"Here.\""),
+            ["\"Where were you?\" she asked.", "\"Here.\""]
+        );
+        // Tabs and other whitespace count.
+        assert_eq!(texts("One.\tTwo.\u{a0}Three."), ["One.", "Two.", "Three."]);
+    }
+
+    #[test]
+    fn short_neighbouring_sentences_are_not_merged() {
+        assert_eq!(texts("Hi. Yes. No."), ["Hi.", "Yes.", "No."]);
+    }
+
+    #[test]
+    fn a_line_break_ends_a_sentence() {
+        assert_eq!(
+            texts("One\nTwo\r\nThree,\n  four  \n"),
+            ["One", "Two", "Three,", "four"]
+        );
+    }
+
+    #[test]
+    fn an_empty_line_ends_a_paragraph() {
+        assert_eq!(
+            split("One. Two.\n\nThree.\n \t \n\nFour.\nFive.", &[]).pieces,
+            [
+                piece("One.", None, false),
+                piece("Two.", None, true),
+                piece("Three.", None, true),
+                piece("Four.", None, false),
+                piece("Five.", None, false),
+            ]
+        );
+        // Windows line endings.
+        assert_eq!(
+            split("One.\r\n\r\nTwo.\r\n", &[]).pieces,
+            [piece("One.", None, true), piece("Two.", None, false)]
+        );
+        // Empty lines before the first piece and after the last.
+        assert_eq!(
+            split("\n\nOne.\n\n", &[]).pieces,
+            [piece("One.", None, true)]
+        );
+    }
+
+    #[test]
+    fn whitespace_only_text_gives_no_pieces() {
+        for text in ["", " ", "\n", " \t\r\n\n \u{a0} "] {
+            assert_eq!(split(text, &[]), Split::default(), "{text:?}");
+            assert_eq!(split(text, &["Mira"]), Split::default(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_piece_with_nothing_to_say_is_left_out() {
+        assert_eq!(texts("One.\n***\nTwo. ... — !\n---"), ["One.", "Two."]);
+        assert_eq!(texts("..."), [""; 0]);
+        // The paragraph still ends at the last piece that is spoken.
+        assert_eq!(
+            split("One.\n* * *\n\nTwo.", &[]).pieces,
+            [piece("One.", None, true), piece("Two.", None, false)]
+        );
+        // Digits are spoken.
+        assert_eq!(texts("1. Stir.\n100%"), ["1.", "Stir.", "100%"]);
+    }
+
+    // ---- Long sentences -----------------------------------------------------------------------
+
+    #[test]
+    fn a_long_sentence_without_commas_is_cut_at_spaces() {
+        // 140 words of four letters: 700 characters with the full stop.
+        let sentence = format!("{}.", words("abcd", 140));
+        assert_eq!(sentence.chars().count(), 700);
+        let pieces = texts(&sentence);
+        assert_eq!(
+            pieces,
+            [
+                words("abcd", 60),
+                words("abcd", 60),
+                format!("{}.", words("abcd", 20)),
+            ]
+        );
+        assert_eq!(lengths(&pieces), [299, 299, 100]);
+    }
+
+    #[test]
+    fn a_piece_may_be_exactly_as_long_as_the_limit() {
+        // 43 words of six letters are 300 characters, and a space follows them.
+        let sentence = format!("{} and then some more.", words("abcdef", 43));
+        assert_eq!(
+            texts(&sentence),
+            [words("abcdef", 43), "and then some more.".to_owned()]
+        );
+        // A sentence of exactly the limit is one piece.
+        let sentence = format!("{}.", "a".repeat(MAX_PIECE_CHARS - 1));
+        assert_eq!(texts(&sentence), [sentence]);
+    }
+
+    #[test]
+    fn a_long_sentence_is_cut_at_its_last_comma_or_semicolon_before_the_limit() {
+        let (a, b, c, d) = (
+            "a".repeat(100),
+            "b".repeat(150),
+            "c".repeat(40),
+            "d".repeat(100),
+        );
+        // The comma is at 100, the semicolon at 252 and a space at 294: the semicolon wins,
+        // and stays with the words before it.
+        assert_eq!(
+            texts(&format!("{a}, {b}; {c} {d}.")),
+            [format!("{a}, {b};"), format!("{c} {d}.")]
+        );
+        // With the semicolon past the limit, the comma is where it is cut.
+        let b = "b".repeat(250);
+        assert_eq!(
+            texts(&format!("{a}, {b}; {c}.")),
+            [format!("{a},"), format!("{b}; {c}.")]
+        );
+    }
+
+    #[test]
+    fn a_comma_inside_a_number_is_not_a_place_to_cut() {
+        // 97 words of two letters are 290 characters; the number ends at 300.
+        let head = words("ab", 97);
+        let sentence = format!("{head} 1,000,000 and more words to pass the limit.");
+        assert_eq!(
+            texts(&sentence),
+            [
+                format!("{head} 1,000,000"),
+                "and more words to pass the limit.".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_word_longer_than_the_limit_is_cut_at_the_limit() {
+        assert_eq!(lengths(&texts(&"x".repeat(700))), [300, 300, 100]);
+        // Characters are counted, not bytes: each of these is three bytes.
+        let pieces = texts(&"语".repeat(700));
+        assert_eq!(lengths(&pieces), [300, 300, 100]);
+        assert_eq!(pieces.concat(), "语".repeat(700));
+        // A long word after short ones: the space before it is where it is cut.
+        let long = "y".repeat(400);
+        assert_eq!(
+            texts(&format!("See {long} now.")),
+            [
+                "See".to_owned(),
+                "y".repeat(300),
+                format!("{} now.", "y".repeat(100))
+            ]
+        );
+    }
+
+    #[test]
+    fn characters_are_counted_not_bytes() {
+        // One character each, two bytes each.
+        let exact = "\u{e9}".repeat(MAX_PIECE_CHARS);
+        assert_eq!(exact.len(), 600);
+        assert_eq!(texts(&exact), [exact.as_str()]);
+        assert_eq!(lengths(&texts(&format!("{exact}\u{e9}"))), [300, 1]);
+    }
+
+    #[test]
+    fn no_piece_is_longer_than_the_limit_or_empty() {
+        let text = format!(
+            "{}\n\nMira: {} {}\n{}",
+            "A short one. And, well, another; then more, ".repeat(40),
+            "word ".repeat(200),
+            "x".repeat(1000),
+            "Слово, ещё слово; и ещё. ".repeat(60),
+        );
+        let split = split(&text, &["Mira"]);
+        assert!(split.pieces.len() > 10);
+        for piece in &split.pieces {
+            let length = piece.text.chars().count();
+            assert!((1..=MAX_PIECE_CHARS).contains(&length), "{piece:?}");
+            assert_eq!(piece.text, piece.text.trim(), "{piece:?}");
+        }
+    }
+
+    // ---- Other writing systems ----------------------------------------------------------------
+
+    #[test]
+    fn text_in_other_alphabets_is_cut_the_same_way() {
+        assert_eq!(
+            texts("Привет. Как дела? Хорошо!"),
+            ["Привет.", "Как дела?", "Хорошо!"]
+        );
+        assert_eq!(
+            texts("Ça va ? Très bien… Et toi ?"),
+            ["Ça va ?", "Très bien…", "Et toi ?"]
+        );
+        // The Arabic question mark and the Hindi full stop.
+        assert_eq!(
+            texts("مرحبا. كيف حالك؟ بخير!"),
+            ["مرحبا.", "كيف حالك؟", "بخير!"]
+        );
+        assert_eq!(texts("नमस्ते। आप कैसे हैं?"), ["नमस्ते।", "आप कैसे हैं?"]);
+    }
+
+    #[test]
+    fn chinese_and_japanese_marks_end_a_sentence_with_no_space_after_them() {
+        assert_eq!(
+            texts("你好。你去哪儿了？我在这里！"),
+            ["你好。", "你去哪儿了？", "我在这里！"]
+        );
+        // Marks in a row, and a closing quote, stay with their sentence.
+        assert_eq!(texts("什么？！真的。"), ["什么？！", "真的。"]);
+        assert_eq!(
+            texts("彼は言った。「どこにいたの？」と。"),
+            ["彼は言った。", "「どこにいたの？」と。"]
+        );
+        // A long sentence is cut at the wide comma.
+        let (a, b) = ("语".repeat(200), "言".repeat(150));
+        assert_eq!(
+            texts(&format!("{a}，{b}。")),
+            [format!("{a}，"), format!("{b}。")]
+        );
+        // But not at one right past the limit: the piece would be 301 characters.
+        let a = "语".repeat(MAX_PIECE_CHARS);
+        assert_eq!(
+            texts(&format!("{a}，{b}。")),
+            [a.clone(), format!("，{b}。")]
+        );
+    }
+
+    // ---- Voices -------------------------------------------------------------------------------
+
+    #[test]
+    fn a_name_line_is_spoken_in_that_voice_without_the_name() {
+        let split = split("Bob: Hi.\nMira: Where were you?", &["Mira", "Bob"]);
+        assert_eq!(
+            split.pieces,
+            [
+                piece("Hi.", Some(1), false),
+                piece("Where were you?", Some(0), false),
+            ]
+        );
+        assert_eq!(split.unknown_names, [""; 0]);
+    }
+
+    #[test]
+    fn a_name_is_matched_whatever_its_case_and_the_space_around_it() {
+        for line in [
+            "mira: Hello there.",
+            "MIRA:Hello there.",
+            "   mIrA :   Hello there.  ",
+            "\tMira:\tHello there.\r",
+        ] {
+            assert_eq!(
+                split(line, &[" Mira "]).pieces,
+                [piece("Hello there.", Some(0), false)],
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_voice_holds_to_the_end_of_its_line_only() {
+        assert_eq!(
+            split("Mira: One. Two.\nThree.\n\nMira: Four.", &["Mira"]).pieces,
+            [
+                piece("One.", Some(0), false),
+                piece("Two.", Some(0), false),
+                piece("Three.", None, true),
+                piece("Four.", Some(0), false),
+            ]
+        );
+        // Every piece of a long line keeps the line's voice.
+        let line = format!("Mira: {}.", words("abcd", 140));
+        let split = split(&line, &["Mira"]);
+        assert_eq!(split.pieces.len(), 3);
+        assert!(split.pieces.iter().all(|p| p.voice == Some(0)));
+        assert_eq!(split.pieces[0].text, words("abcd", 60));
+    }
+
+    #[test]
+    fn a_name_line_with_nothing_after_the_colon_says_nothing() {
+        let split = split("Mira:\nHello.\nMira:   ", &["Mira"]);
+        assert_eq!(split.pieces, [piece("Hello.", None, false)]);
+        assert_eq!(split.unknown_names, [""; 0]);
+    }
+
+    #[test]
+    fn a_name_opens_a_line_or_a_sentence_and_nothing_else() {
+        // After a sentence on the same line, as in the plan's example.
+        assert_eq!(
+            split(
+                "She turned. Mira: Where were you? I waited.\nGone.",
+                &["Mira"]
+            )
+            .pieces,
+            [
+                piece("She turned.", None, false),
+                piece("Where were you?", Some(0), false),
+                piece("I waited.", Some(0), false),
+                piece("Gone.", None, false),
+            ]
+        );
+        // Two voices on one line.
+        assert_eq!(
+            split("Mira: Hi. Bob: Hello.", &["Mira", "Bob"]).pieces,
+            [
+                piece("Hi.", Some(0), false),
+                piece("Hello.", Some(1), false)
+            ]
+        );
+        // Inside a sentence the name is only a word.
+        assert_eq!(
+            split("I told Mira: go home.", &["Mira"]).pieces,
+            [piece("I told Mira: go home.", None, false)]
+        );
+        // What a voice says may itself start with a name.
+        assert_eq!(
+            split("Mira: Bob: that is what he wrote.", &["Mira", "Bob"]).pieces,
+            [piece("Bob: that is what he wrote.", Some(0), false)]
+        );
+    }
+
+    #[test]
+    fn a_name_needs_its_colon() {
+        let split = split(
+            "Mira went home.\nMiranda: Hi.\nMira B: Yo.\nMira: Hey.",
+            &["Mira", "Mira B"],
+        );
+        assert_eq!(
+            split.pieces,
+            [
+                piece("Mira went home.", None, false),
+                piece("Miranda: Hi.", None, false),
+                piece("Yo.", Some(1), false),
+                piece("Hey.", Some(0), false),
+            ]
+        );
+        assert_eq!(split.unknown_names, ["Miranda"]);
+    }
+
+    #[test]
+    fn a_name_may_hold_a_full_stop_or_letters_of_any_alphabet() {
+        assert_eq!(
+            split("Dr. Who: Run!", &["Dr. Who"]).pieces,
+            [piece("Run!", Some(0), false)]
+        );
+        assert_eq!(
+            split(
+                "\u{c9}LODIE : Bonjour.\nмира: Привет.\n米拉：你好。",
+                &["\u{c9}lodie", "Мира", "米拉"]
+            )
+            .pieces,
+            [
+                piece("Bonjour.", Some(0), false),
+                piece("Привет.", Some(1), false),
+                piece("你好。", Some(2), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn without_names_a_name_line_is_plain_text() {
+        let split = split("Mira: Hi.\nBob: Yo.", &[]);
+        assert_eq!(
+            split.pieces,
+            [
+                piece("Mira: Hi.", None, false),
+                piece("Bob: Yo.", None, false)
+            ]
+        );
+        assert_eq!(split.unknown_names, [""; 0]);
+        // An empty name is no name.
+        assert_eq!(
+            super::split(": Hi.", &["", "  "]).pieces,
+            [piece(": Hi.", None, false)]
+        );
+    }
+
+    // ---- Unknown names ------------------------------------------------------------------------
+
+    #[test]
+    fn unknown_names_are_listed_once_each_in_the_order_they_appear() {
+        let split = split(
+            "Mira: Hi.\nBob: Yo.\nAnna: Hey.\nBOB: Again.\nbob : And again.",
+            &["Mira"],
+        );
+        assert_eq!(split.unknown_names, ["Bob", "Anna"]);
+        // The line is spoken as written, name included, in the selected voice.
+        assert_eq!(
+            split.pieces,
+            [
+                piece("Hi.", Some(0), false),
+                piece("Bob: Yo.", None, false),
+                piece("Anna: Hey.", None, false),
+                piece("BOB: Again.", None, false),
+                piece("bob : And again.", None, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_names_are_listed_only_when_a_line_matched_a_voice() {
+        assert_eq!(
+            split("Bob: Yo.\nAnna: Hey.", &["Mira"]).unknown_names,
+            [""; 0]
+        );
+        assert_eq!(
+            split("Bob: Yo.\nAnna: Hey.\nMira: Hi.", &["Mira"]).unknown_names,
+            ["Bob", "Anna"]
+        );
+        // A name line that says nothing still shows the person uses name lines.
+        assert_eq!(split("Bob: Yo.\nMira:", &["Mira"]).unknown_names, ["Bob"]);
+    }
+
+    #[test]
+    fn only_a_line_shaped_like_a_name_and_words_gives_an_unknown_name() {
+        let forty = "a".repeat(40);
+        let text = [
+            "Mira: Hi.",
+            // Not names: a digit first, an address, a drive, no words, no space, too long,
+            // a colon in a later sentence, no name at all.
+            "12: noon",
+            "https://example.com is a site",
+            "C:\\Users\\me is a folder",
+            "Bob:",
+            "Bob:Here",
+            &format!("{forty}a: too long"),
+            "It is late. Carl: go home.",
+            ": nobody",
+            // Names: forty characters, more than one word, a wide colon.
+            &format!("{forty}: just fits"),
+            "Old Bob : hi",
+            "鲍勃：你好",
+        ]
+        .join("\n");
+        assert_eq!(
+            split(&text, &["Mira"]).unknown_names,
+            [forty.as_str(), "Old Bob", "鲍勃"]
+        );
+    }
+}
