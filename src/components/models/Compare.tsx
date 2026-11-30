@@ -975,17 +975,20 @@ function ColumnHead(props: {
       {problemText && (
         <div role="status" className="rounded-md border border-warning/40 bg-warning/10 px-2 py-1 text-xs">
           <p>{problemText}</p>
-          {c.problem !== "noFiles" && c.problem !== "notFound" && (
-            <button type="button" onClick={props.onRetry} className="mt-1 inline-flex items-center gap-1 underline">
-              <RefreshCw size={11} aria-hidden /> Try again
-            </button>
-          )}
-          {/* A gated model: the page the token goes on, one click away. */}
-          {c.problem === "gated" && (
-            <button type="button" onClick={OPEN_TOKEN_SETTINGS.onClick} className="mt-1 ml-3 underline">
-              {OPEN_TOKEN_SETTINGS.label}
-            </button>
-          )}
+          {/* One row for what can be done about it, so the two line up. */}
+          <div className="flex flex-wrap items-center gap-x-3">
+            {c.problem !== "noFiles" && c.problem !== "notFound" && (
+              <button type="button" onClick={props.onRetry} className="mt-1 inline-flex items-center gap-1 underline">
+                <RefreshCw size={11} aria-hidden /> Try again
+              </button>
+            )}
+            {/* A gated model: the page the token goes on, one click away. */}
+            {c.problem === "gated" && (
+              <button type="button" onClick={OPEN_TOKEN_SETTINGS.onClick} className="mt-1 underline">
+                {OPEN_TOKEN_SETTINGS.label}
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>
