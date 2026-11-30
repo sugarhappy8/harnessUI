@@ -9,6 +9,7 @@
 // store imports this module and this module reads the store only inside `reloadModel`
 // (never while the modules load), so the two can import each other.
 import { create } from "zustand";
+import { confirmBox } from "../lib/confirm";
 import * as ipc from "../lib/ipc";
 import type { RuntimeStatus } from "../lib/types";
 import { busyQuestion, TOO_LARGE_QUESTION, type WaitingChange } from "../lib/words";
@@ -55,7 +56,7 @@ export function ask(question: Omit<Question, "id">): Promise<string | null> {
   if (useQuestion.getState().hosts === 0) {
     // No host on screen (only before the first screen has rendered): ask the plain way.
     const last = question.choices[question.choices.length - 1];
-    return Promise.resolve(window.confirm(question.text) && last ? last.value : null);
+    return confirmBox(question.text).then((yes) => (yes && last ? last.value : null));
   }
   return new Promise((resolve) => {
     open = { id, resolve };

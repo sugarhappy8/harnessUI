@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Download, Trash2, X } from "lucide-react";
+import { confirmBox } from "../lib/confirm";
 import * as ipc from "../lib/ipc";
 import type { AgentBrowserProgress, BrowserSettings as Settings, BrowserStatus, ErrorInfo } from "../lib/types";
 import { formatBytes } from "../lib/format";
@@ -69,7 +70,7 @@ export function BrowserSettings() {
   }
 
   async function removeOwn(question: string) {
-    if (!window.confirm(question)) return;
+    if (!(await confirmBox(question))) return;
     try {
       await ipc.removeAgentBrowser();
       refresh();

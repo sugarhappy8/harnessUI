@@ -149,15 +149,15 @@ export function Welcome() {
           What should <span className="brand-text">{APP_NAME}</span> work on?
         </h1>
         <p className="max-w-md text-sm text-fg-muted">
-          Start a new chat or pick one from the list. The model runs on this computer. It asks before it changes
-          anything, unless you switch a chat to Allow all or Full access.
+          Start a new chat or pick one from the list. The model runs on this computer.
         </p>
       </div>
       <ModelCard onOpenModels={openModels} />
       <Ideas />
       <ul className="enter-fade flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-xs text-fg-muted">
         <li className="flex items-center gap-1.5">
-          <ShieldCheck size={13} aria-hidden /> Every action needs your approval
+          <ShieldCheck size={13} className="shrink-0" aria-hidden /> It asks before it changes anything, unless you
+          choose Allow all or Full access.
         </li>
         <li className="flex items-center gap-1.5">
           <WifiOff size={13} aria-hidden /> Works offline, no account

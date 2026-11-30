@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Boxes, Hand, Plus, Search, Settings, Sparkles, Trash2, Pencil } from "lucide-react";
 import { AlertDialog } from "radix-ui";
-import { turnChatId, useApp } from "../store/app";
+import { toErrorInfo, turnChatId, useApp } from "../store/app";
 import { runningCount, useStudio } from "../store/studio";
 import { APP_NAME } from "../lib/app";
 import { dayGroup } from "../lib/format";
@@ -9,6 +9,21 @@ import { STUDIO_NAV, backendWords, studioButtonLabel } from "../lib/words";
 import { BrandMark } from "./Brand";
 import { visiblePath } from "./FolderChip";
 import { UPDATE_BOX_SPACE } from "./UpdateBox";
+
+/** A chat row's Rename and Delete, over the end of the row. See-through until wanted, never
+ *  `display: none`, which takes a button out of the tab order: they show while the pointer is
+ *  over the row or focus is in it (on the chat or on either of them), so the keyboard reaches
+ *  them. Where nothing can hover (a touch screen) they are always shown. */
+const ROW_ACTIONS =
+  "absolute inset-y-0 right-0 flex items-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100";
+/** The room the chat's own button leaves for them, only while they show: at rest a title has
+ *  the whole row. */
+const ROW_ACTIONS_ROOM = "group-hover:pr-14 group-focus-within:pr-14 [@media(hover:none)]:pr-14";
+
+/** A chat's own button in the chat list `list`. */
+function rowButton(list: HTMLElement | null, chatId: number): HTMLElement | null {
+  return list?.querySelector<HTMLElement>(`[data-chat-row="${chatId}"]`) ?? null;
+}
 
 /** What is loaded right now, at the bottom of the list. Opens the model manager. */
 function RuntimeChip(props: { onOpenModels: () => void }) {
@@ -82,6 +97,7 @@ export function Sidebar(props: {
     newChat,
     renameChat,
     deleteChat,
+    showError,
   } = useApp();
   // [0.0.7 P6] Which chat's reply runs, and which chats wait for an approval: their cards are
   // drawn in their own chat only, so the list marks them.
@@ -97,6 +113,32 @@ export function Sidebar(props: {
   const [draft, setDraft] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  // What failed from this list (a chat opened, started, renamed or deleted) is said in the app's
+  // error notice, never dropped. The list is as it was: the chat keeps its title, or stays.
+  const fail = (e: unknown) => showError(toErrorInfo(e));
+
+  // Where the focus goes when a title's box or a deleted chat's row goes away, so that it never
+  // falls to the page (the next Tab would start again from the top of the window).
+  const listRef = useRef<HTMLUListElement>(null);
+  const newChatRef = useRef<HTMLButtonElement>(null);
+  // A rename started from the Rename button and ended with Enter or Esc gives the focus back to
+  // its chat. One started with a double click on the title is the mouse's, and one ended by a
+  // click elsewhere leaves the focus where that click put it.
+  const renameFromButton = useRef(false);
+  const backToRow = useRef<number | null>(null);
+  function endRename(chatId: number) {
+    if (renameFromButton.current) backToRow.current = chatId;
+    setEditing(null);
+  }
+  useEffect(() => {
+    if (editing !== null || backToRow.current === null) return;
+    rowButton(listRef.current, backToRow.current)?.focus();
+    backToRow.current = null;
+  }, [editing]);
+  // The Delete button that asked, and what has the focus after Delete in the question: a chat's
+  // id, or null for New chat. Undefined: Delete was not chosen there.
+  const deleteAsked = useRef<HTMLElement | null>(null);
+  const afterDelete = useRef<number | null | undefined>(undefined);
 
   useEffect(() => {
     function onFocusSearch() {
@@ -160,10 +202,11 @@ export function Sidebar(props: {
       </div>
       <div className="space-y-2 px-3">
         <button
+          ref={newChatRef}
           type="button"
           onClick={() => {
             showChat();
-            void newChat();
+            newChat().catch(fail);
           }}
           // In Studio the gradient is Create's alone (design 10.4, critique §2.5): New chat is a
           // quiet button there.
@@ -199,7 +242,7 @@ export function Sidebar(props: {
             {search ? "No chats match." : "No chats yet."}
           </p>
         )}
-        <ul className="space-y-0.5">
+        <ul ref={listRef} className="space-y-0.5">
           {chats.map((c, index) => {
             // The open chat is the current page only while the chat is shown: while Studio is,
             // the Studio button is.
@@ -225,8 +268,8 @@ export function Sidebar(props: {
                       onSubmit={(e) => {
                         e.preventDefault();
                         const title = draft.trim();
-                        if (title) void renameChat(c.id, title);
-                        setEditing(null);
+                        if (title) renameChat(c.id, title).catch(fail);
+                        endRename(c.id);
                       }}
                     >
                       <input
@@ -235,9 +278,13 @@ export function Sidebar(props: {
                         value={draft}
                         onChange={(e) => setDraft(e.target.value)}
                         onBlur={() => setEditing(null)}
-                        onKeyDown={(e) =>
-                          e.key === "Escape" && setEditing(null)
-                        }
+                        onKeyDown={(e) => {
+                          if (e.key !== "Escape") return;
+                          // Esc here cancels the rename only. Marked as taken, as a dialog's
+                          // is, so the window's Esc leaves the reply being written alone.
+                          e.preventDefault();
+                          endRename(c.id);
+                        }}
                         className="w-full rounded-md border border-accent bg-bg px-2 py-1.5 text-sm"
                       />
                     </form>
@@ -252,15 +299,17 @@ export function Sidebar(props: {
                     >
                       <button
                         type="button"
+                        data-chat-row={c.id}
                         onClick={() => {
                           showChat();
-                          void openChat(c.id);
+                          openChat(c.id).catch(fail);
                         }}
                         onDoubleClick={() => {
+                          renameFromButton.current = false;
                           setEditing(c.id);
                           setDraft(c.title);
                         }}
-                        className="min-w-0 flex-1 px-2.5 py-1.5 text-left"
+                        className={`min-w-0 flex-1 px-2.5 py-1.5 text-left ${ROW_ACTIONS_ROOM}`}
                         aria-current={current ? "page" : undefined}
                       >
                         <span className="flex items-center gap-1.5">
@@ -294,25 +343,32 @@ export function Sidebar(props: {
                           </span>
                         )}
                       </button>
-                      <button
-                        type="button"
-                        aria-label={`Rename ${c.title}`}
-                        className="hidden p-1 text-fg-muted group-hover:block hover:text-fg focus:block"
-                        onClick={() => {
-                          setEditing(c.id);
-                          setDraft(c.title);
-                        }}
-                      >
-                        <Pencil size={13} aria-hidden />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Delete ${c.title}`}
-                        className="hidden p-1 pr-2 text-fg-muted group-hover:block hover:text-danger focus:block"
-                        onClick={() => setConfirmDelete(c.id)}
-                      >
-                        <Trash2 size={13} aria-hidden />
-                      </button>
+                      <div className={ROW_ACTIONS}>
+                        <button
+                          type="button"
+                          aria-label={`Rename ${c.title}`}
+                          className="p-1 text-fg-muted hover:text-fg"
+                          onClick={() => {
+                            renameFromButton.current = true;
+                            setEditing(c.id);
+                            setDraft(c.title);
+                          }}
+                        >
+                          <Pencil size={13} aria-hidden />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${c.title}`}
+                          className="p-1 pr-2 text-fg-muted hover:text-danger"
+                          onClick={(e) => {
+                            deleteAsked.current = e.currentTarget;
+                            afterDelete.current = undefined;
+                            setConfirmDelete(c.id);
+                          }}
+                        >
+                          <Trash2 size={13} aria-hidden />
+                        </button>
+                      </div>
                     </div>
                   )}
                 </li>
@@ -330,7 +386,20 @@ export function Sidebar(props: {
       >
         <AlertDialog.Portal>
           <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
-          <AlertDialog.Content className="fixed top-1/2 left-1/2 w-96 -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-surface p-5 shadow-pop">
+          <AlertDialog.Content
+            className="fixed top-1/2 left-1/2 w-96 -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-surface p-5 shadow-pop"
+            // The question has no trigger of its own to give the focus back to. After Cancel
+            // it goes back to the Delete button that asked; after Delete, to the chat that
+            // followed the deleted one (else the one before it, else New chat).
+            onCloseAutoFocus={(e) => {
+              e.preventDefault();
+              const next = afterDelete.current;
+              afterDelete.current = undefined;
+              const to =
+                next === undefined ? deleteAsked.current : next === null ? null : rowButton(listRef.current, next);
+              (to ?? newChatRef.current)?.focus();
+            }}
+          >
             <AlertDialog.Title className="mb-2 font-semibold">
               Delete this chat?
             </AlertDialog.Title>
@@ -344,9 +413,12 @@ export function Sidebar(props: {
               </AlertDialog.Cancel>
               <AlertDialog.Action
                 className="rounded-md bg-danger px-3 py-1.5 text-sm text-white"
-                onClick={() =>
-                  confirmDelete !== null && void deleteChat(confirmDelete)
-                }
+                onClick={() => {
+                  if (confirmDelete === null) return;
+                  const at = chats.findIndex((c) => c.id === confirmDelete);
+                  afterDelete.current = (chats[at + 1] ?? chats[at - 1])?.id ?? null;
+                  deleteChat(confirmDelete).catch(fail);
+                }}
               >
                 Delete
               </AlertDialog.Action>

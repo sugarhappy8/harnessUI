@@ -265,6 +265,34 @@ describe("D3: changing what is loaded asks first when the model is busy", () => 
   });
 });
 
+// Before the first screen has rendered no QuestionHost is there, so the question is asked with
+// the plain box. In the app that box is tauri-plugin-dialog's: window.confirm returns a Promise
+// of the answer, not the answer.
+describe("a question with no host on screen", () => {
+  const QUESTION = {
+    text: "This model probably needs more memory than this computer has. Load it anyway?",
+    cancel: "Cancel",
+    choices: [{ label: "Load anyway", value: "load" }],
+    busy: false,
+  };
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("answers Cancel when the app's confirm box is answered Cancel", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockResolvedValue(false);
+    await expect(change.ask(QUESTION)).resolves.toBeNull();
+    expect(confirm).toHaveBeenCalledWith(QUESTION.text);
+    await expect(change.askTooLarge()).resolves.toBe(false);
+  });
+
+  it("answers the last choice, asked once, when the app's confirm box is answered OK", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockResolvedValue(true);
+    await expect(change.ask(QUESTION)).resolves.toBe("load");
+    expect(confirm).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("pickModel (store): the model's own settings, and D3 before a switch", () => {
   beforeEach(() => {
     vi.clearAllMocks();

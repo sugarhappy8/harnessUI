@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, FolderOpen, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { confirmBox } from "../lib/confirm";
 import * as ipc from "../lib/ipc";
 import type { ErrorInfo, SkillList } from "../lib/types";
 import { toErrorInfo } from "../store/app";
@@ -120,6 +121,10 @@ export function SkillsSettings() {
       .then(refresh)
       .catch((e) => setError(toErrorInfo(e)));
 
+  async function remove(name: string) {
+    if (await confirmBox(`Delete the skill ${name} and its folder?`)) act(() => ipc.deleteSkill(name));
+  }
+
   return (
     <div className="space-y-3">
       <h2 className="text-lg font-medium">Skills</h2>
@@ -227,9 +232,7 @@ export function SkillsSettings() {
                     type="button"
                     title="Delete"
                     aria-label={`Delete ${s.name}`}
-                    onClick={() => {
-                      if (window.confirm(`Delete the skill ${s.name} and its folder?`)) act(() => ipc.deleteSkill(s.name));
-                    }}
+                    onClick={() => void remove(s.name)}
                   >
                     <Trash2 size={14} aria-hidden />
                   </button>

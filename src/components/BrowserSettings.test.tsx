@@ -177,6 +177,30 @@ describe("BrowserSettings: the agent's own browser", () => {
     expect(screen.queryByText("A browser for the agent")).toBeNull();
   });
 
+  // In the app the box is tauri-plugin-dialog's: window.confirm returns a Promise of the
+  // answer, not the answer. Remove waits for it.
+  it("keeps the installed browser when the app's confirm box is answered Cancel", async () => {
+    statusNow = status({ own: own({ state: "installed", version: "157.0.8103.50" }) });
+    await show();
+    const confirm = vi.spyOn(window, "confirm").mockResolvedValue(false);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    });
+    expect(confirm).toHaveBeenCalledWith("Remove the agent's browser? You can download it again later.");
+    expect(ipcMock.removeAgentBrowser).not.toHaveBeenCalled();
+  });
+
+  it("removes the installed browser once when the app's confirm box is answered OK", async () => {
+    statusNow = status({ own: own({ state: "installed", version: "157.0.8103.50" }) });
+    await show();
+    const confirm = vi.spyOn(window, "confirm").mockResolvedValue(true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(ipcMock.removeAgentBrowser).toHaveBeenCalledTimes(1);
+  });
+
   it("continues or deletes a stopped download", async () => {
     statusNow = status({ own: own({ state: "partial", bytesDone: 50_000_000 }) });
     await show();

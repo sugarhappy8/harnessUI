@@ -294,6 +294,29 @@ describe("Models → Installed", () => {
     confirm.mockRestore();
   });
 
+  // In the app the box is tauri-plugin-dialog's: window.confirm returns a Promise of the
+  // answer, not the answer. Delete waits for it.
+  it("deletes nothing when the app's confirm box is answered Cancel", async () => {
+    useApp.setState({ runtime: readyOn(SMALL.path) });
+    const confirm = vi.spyOn(window, "confirm").mockResolvedValue(false);
+    await show();
+    await click(screen.getByRole("button", { name: "Delete small.gguf" }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(ipcMock.unloadModel).not.toHaveBeenCalled();
+    expect(ipcMock.deleteModel).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
+  it("deletes once when the app's confirm box is answered OK", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockResolvedValue(true);
+    await show();
+    await click(screen.getByRole("button", { name: "Delete small.gguf" }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(ipcMock.deleteModel).toHaveBeenCalledTimes(1);
+    expect(ipcMock.deleteModel).toHaveBeenCalledWith(1, true);
+    confirm.mockRestore();
+  });
+
   it("[0.0.7 P6] says when Delete left a model's files in place, and the model leaves the list", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     await show();

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { Check, FolderOpen, Plus, Settings2, Trash2 } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { confirmBox } from "../../lib/confirm";
 import * as ipc from "../../lib/ipc";
 import type { DiskUsage, ErrorInfo, InstalledModel, ModelLoadInfo, Verdict } from "../../lib/types";
 import { formatBytes } from "../../lib/format";
@@ -168,7 +169,7 @@ export function Installed(props: { onClose: () => void }) {
     const files = m.source === "download";
     const shown = visiblePath(m.fileName);
     const question = files ? deleteQuestion(m, shown) : `Remove ${shown} from the list? The file itself stays where it is.`;
-    if (!window.confirm(question)) return;
+    if (!(await confirmBox(question))) return;
     setNote(null);
     try {
       // The loaded model is unloaded first, the way Unload does it: when something uses it,

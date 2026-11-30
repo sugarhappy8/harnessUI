@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { RuntimeStatus } from "../lib/types";
 import type { Run } from "./studio/types";
 import { RUN } from "./studio/fixtures/models";
@@ -258,5 +258,273 @@ describe("the Studio button", () => {
     } finally {
       useApp.setState({ openChat: original.openChat, newChat: original.newChat });
     }
+  });
+});
+
+// [0.3.0 F6] Rename and Delete were `display: none` until the pointer was over their row, and a
+// button that is not drawn takes no focus: no key and no touch reached them. And a rename or a
+// delete that failed said nothing.
+describe("a chat's Rename and Delete", () => {
+  afterEach(cleanup);
+
+  const chats = [
+    { id: 1, title: "Install the toolchain", updatedAt: 0, snippet: null },
+    { id: 2, title: "Holiday plans", updatedAt: 0, snippet: null },
+  ];
+  const failure = {
+    code: "storage",
+    message: "The chat could not be changed.",
+    nextStep: "Try again.",
+    details: "disk I/O error",
+  };
+
+  function show(patch: Partial<ReturnType<typeof useApp.getState>> = {}) {
+    useStudio.setState({ view: "chat", live: {} });
+    useApp.setState({
+      runtime: null,
+      chats: chats as never,
+      activeChatId: 2,
+      search: "",
+      approvals: [],
+      generation: null,
+      runningTurn: null,
+      error: null,
+      ...patch,
+    });
+    render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
+  }
+
+  it("stay in the tab order, after their chat, and show while focus is in its row", () => {
+    show();
+    const open = screen.getByRole("button", { name: "Install the toolchain" });
+    const rename = screen.getByRole("button", { name: "Rename Install the toolchain" });
+    const remove = screen.getByRole("button", { name: "Delete Install the toolchain" });
+    // Never `display: none`: a button that is not drawn takes no focus.
+    for (const b of [rename, remove]) {
+      expect(b.tagName).toBe("BUTTON");
+      expect(b.getAttribute("tabindex")).not.toBe("-1");
+      expect(b.classList.contains("hidden"), "display: none").toBe(false);
+    }
+    // Both sit in one box at the end of the chat's row, see-through until they are wanted.
+    const actions = rename.parentElement as HTMLElement;
+    expect(remove.parentElement).toBe(actions);
+    expect(actions.parentElement).toBe(open.parentElement);
+    expect(actions.classList.contains("hidden"), "display: none").toBe(false);
+    expect(actions.classList.contains("opacity-0")).toBe(true);
+    // Shown on hover and while focus is in the row (on the chat or on either of them).
+    expect(actions.closest(".group")).toBe(open.closest("li"));
+    expect(actions.className).toContain("group-hover:opacity-100");
+    expect(actions.className).toContain("group-focus-within:opacity-100");
+    // Where nothing can hover (a touch screen) they are always shown.
+    expect(actions.className).toContain("[@media(hover:none)]:opacity-100");
+    // The chat's button leaves them room whenever they show, so they never cover its title.
+    for (const when of ["group-hover", "group-focus-within", "[@media(hover:none)]"]) {
+      expect(open.className.split(" ").some((c) => c.startsWith(`${when}:pr-`)), when).toBe(true);
+    }
+    // Tab goes from the chat to its Rename, to its Delete, then to the next chat.
+    const order = screen.getAllByRole("button");
+    const at = order.indexOf(open);
+    expect(order.slice(at, at + 4)).toEqual([
+      open,
+      rename,
+      remove,
+      screen.getByRole("button", { name: "Holiday plans" }),
+    ]);
+  });
+
+  it("a rename that fails shows the error and leaves the old title", async () => {
+    const renameChat = vi.fn(async () => {
+      throw failure;
+    });
+    const original = useApp.getState();
+    try {
+      show({ renameChat });
+      fireEvent.click(screen.getByRole("button", { name: "Rename Install the toolchain" }));
+      const title = screen.getByRole("textbox", { name: "Chat title" });
+      fireEvent.change(title, { target: { value: "Set up the compiler" } });
+      await act(async () => {
+        fireEvent.submit(title.closest("form") as HTMLFormElement);
+      });
+      expect(renameChat).toHaveBeenCalledWith(1, "Set up the compiler");
+      expect(useApp.getState().error).toEqual(failure);
+      expect(screen.getByRole("button", { name: "Install the toolchain" })).toBeTruthy();
+      expect(screen.queryByText("Set up the compiler")).toBeNull();
+    } finally {
+      useApp.setState({ renameChat: original.renameChat, error: null });
+    }
+  });
+
+  it("a delete that fails shows the error and keeps the chat in the list", async () => {
+    const deleteChat = vi.fn(async () => {
+      throw failure;
+    });
+    const original = useApp.getState();
+    try {
+      show({ deleteChat });
+      fireEvent.click(screen.getByRole("button", { name: "Delete Install the toolchain" }));
+      await act(async () => {
+        fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+      });
+      expect(deleteChat).toHaveBeenCalledWith(1);
+      expect(useApp.getState().error).toEqual(failure);
+      expect(screen.getByRole("button", { name: "Install the toolchain" })).toBeTruthy();
+    } finally {
+      useApp.setState({ deleteChat: original.deleteChat, error: null });
+    }
+  });
+
+  // [0.3.0 F6 fix round 1] The same for a click on a chat and for New chat.
+  it("a chat that cannot be opened, and a new chat that cannot be started, show the error", async () => {
+    const notStarted = { ...failure, message: "The chat could not be started." };
+    const openChat = vi.fn(async () => {
+      throw failure;
+    });
+    const newChat = vi.fn(async () => {
+      throw notStarted;
+    });
+    const original = useApp.getState();
+    try {
+      show({ openChat, newChat });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Install the toolchain" }));
+      });
+      expect(openChat).toHaveBeenCalledWith(1);
+      expect(useApp.getState().error).toEqual(failure);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+      });
+      expect(newChat).toHaveBeenCalledTimes(1);
+      expect(useApp.getState().error).toEqual(notStarted);
+    } finally {
+      useApp.setState({ openChat: original.openChat, newChat: original.newChat, error: null });
+    }
+  });
+});
+
+// [0.3.0 F6 fix round 1] Now that the keyboard reaches Rename and Delete, the focus must not fall
+// to the page when the edit box or the deleted chat's row goes away: the next Tab would start
+// again from the top of the window.
+describe("where the focus goes after a rename or a delete", () => {
+  const original = useApp.getState();
+  afterEach(() => {
+    cleanup();
+    useApp.setState({ renameChat: original.renameChat, deleteChat: original.deleteChat });
+  });
+
+  const three = [
+    { id: 1, title: "Install the toolchain", updatedAt: 0, snippet: null },
+    { id: 2, title: "Holiday plans", updatedAt: 0, snippet: null },
+    { id: 3, title: "Sourdough schedule", updatedAt: 0, snippet: null },
+  ];
+
+  /** The list with `chats`; a delete takes its chat out of the list, as the app's does. */
+  function show(chats = three) {
+    useStudio.setState({ view: "chat", live: {} });
+    useApp.setState({
+      runtime: null,
+      chats: chats as never,
+      activeChatId: null,
+      search: "",
+      approvals: [],
+      generation: null,
+      runningTurn: null,
+      error: null,
+      renameChat: vi.fn(async () => undefined),
+      deleteChat: vi.fn(async (id: number) => {
+        useApp.setState({ chats: useApp.getState().chats.filter((c) => c.id !== id) });
+      }),
+    });
+    render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
+  }
+
+  const row = (title: string) => screen.getByRole("button", { name: title });
+
+  /** A rename started from the chat's Rename button, as Enter on it does: the title's box. */
+  function startRename(title: string): HTMLElement {
+    fireEvent.click(screen.getByRole("button", { name: `Rename ${title}` }));
+    return screen.getByRole("textbox", { name: "Chat title" });
+  }
+
+  /** The question's box hands the focus on a moment after it closes. */
+  const closed = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+
+  /** Delete on the chat's row, then Delete in the question. */
+  async function deleteChat(title: string) {
+    fireEvent.click(screen.getByRole("button", { name: `Delete ${title}` }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    });
+    await closed();
+    expect(screen.queryByRole("button", { name: title })).toBeNull();
+  }
+
+  it("after a rename is saved, it is back on that chat", async () => {
+    show();
+    const box = startRename("Holiday plans");
+    expect(document.activeElement).toBe(box);
+    fireEvent.change(box, { target: { value: "Summer plans" } });
+    await act(async () => {
+      fireEvent.submit(box.closest("form") as HTMLFormElement);
+    });
+    expect(useApp.getState().renameChat).toHaveBeenCalledWith(2, "Summer plans");
+    expect(document.activeElement).toBe(row("Holiday plans"));
+  });
+
+  it("after a rename is cancelled with Escape, it is back on that chat", () => {
+    show();
+    const box = startRename("Holiday plans");
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Chat title" })).toBeNull();
+    expect(useApp.getState().renameChat).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(row("Holiday plans"));
+  });
+
+  it("stays where a click elsewhere put it, which also ends the rename", () => {
+    show();
+    startRename("Holiday plans");
+    const search = screen.getByRole("textbox", { name: "Search chats" });
+    // A click on another field moves the focus there, and the title's box loses it.
+    act(() => search.focus());
+    expect(screen.queryByRole("textbox", { name: "Chat title" })).toBeNull();
+    expect(document.activeElement).toBe(search);
+  });
+
+  it("is not moved after a rename started with a double click on the title", () => {
+    show();
+    fireEvent.doubleClick(row("Holiday plans"));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Chat title" }), { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Chat title" })).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("after a delete, it is on the chat that followed", async () => {
+    show();
+    await deleteChat("Holiday plans");
+    expect(useApp.getState().deleteChat).toHaveBeenCalledWith(2);
+    expect(document.activeElement).toBe(row("Sourdough schedule"));
+  });
+
+  it("after the last chat of the list is deleted, it is on the one before it", async () => {
+    show();
+    await deleteChat("Sourdough schedule");
+    expect(document.activeElement).toBe(row("Holiday plans"));
+  });
+
+  it("after the only chat is deleted, it is on New chat", async () => {
+    show([three[0]!]);
+    await deleteChat("Install the toolchain");
+    expect(screen.getByText("No chats yet.")).toBeTruthy();
+    expect(document.activeElement).toBe(row("New chat"));
+  });
+
+  it("after Cancel in the question, it is back on the Delete button that asked", async () => {
+    show();
+    const asked = screen.getByRole("button", { name: "Delete Holiday plans" });
+    fireEvent.click(asked);
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
+    await closed();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(useApp.getState().deleteChat).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(asked);
   });
 });

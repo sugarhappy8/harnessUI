@@ -440,7 +440,10 @@ export const useApp = create<AppState>((set, get) => {
 
     setSearch: (q) => {
       set({ search: q });
-      void get().refreshChats();
+      // A search that could not be read is said, never dropped: the list stays as it was.
+      get()
+        .refreshChats()
+        .catch((err: unknown) => set({ error: toErrorInfo(err) }));
     },
 
     refreshChats: async () => {
