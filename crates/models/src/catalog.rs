@@ -857,6 +857,9 @@ mod tests {
         let bundled = serde_json::to_value(Catalog::bundled()).unwrap();
         let raw: serde_json::Value = serde_json::from_str(BUNDLED).unwrap();
         assert_eq!(bundled["companions"], raw["companions"]);
+        // And its suggested voice models (0.3.0).
+        assert!(raw["voices"].is_object());
+        assert_eq!(bundled["voices"], raw["voices"]);
         assert_eq!(
             Catalog::parse(&bundled.to_string()).unwrap(),
             Catalog::bundled()
@@ -957,6 +960,15 @@ mod tests {
         for before in [TEST_CATALOG, GEN_CATALOG, COMPARE_CATALOG] {
             assert!(Catalog::parse(before).unwrap().voices.is_empty());
         }
+    }
+
+    /// Adding `voices` did not raise the bundled catalog's `sequence`: 0.3.0 reads the key
+    /// from its own bundled catalog, and no older build is pushed a catalog for it.
+    #[test]
+    fn the_bundled_catalog_has_voices_at_sequence_5() {
+        let c = Catalog::bundled();
+        assert_eq!(c.sequence, 5);
+        assert_eq!(c.voices.len(), 4);
     }
 
     /// What `f` returns, and every warning logged on this thread while it runs, one

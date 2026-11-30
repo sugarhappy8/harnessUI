@@ -1393,4 +1393,197 @@ mod tests {
         assert_eq!(studio, crate::gen_catalog::gen_catalog(&good, u32::MAX));
         assert!(!studio.entries.is_empty() && !studio.companions.files.is_empty());
     }
+
+    // ---- the bundled catalog -----------------------------------------------------------------
+
+    /// The four suggested models of the design (6.3), in its order, each with its pins as
+    /// Hugging Face listed them on 2026-11-30: repository, revision, and each file's name, size
+    /// and SHA-256.
+    #[test]
+    fn the_bundled_catalog_suggests_four_voice_models() {
+        let c = voice_catalog(&Catalog::bundled());
+        assert_eq!(c.hidden, []);
+        let pins: Vec<_> = c
+            .entries
+            .iter()
+            .map(|e| {
+                (
+                    e.id.as_str(),
+                    e.name.as_str(),
+                    e.family.as_str(),
+                    e.clones,
+                    e.repo.as_str(),
+                    e.revision.as_str(),
+                    (
+                        e.backbone.path.as_str(),
+                        e.backbone.size,
+                        e.backbone.sha256.as_str(),
+                    ),
+                    (
+                        e.mmproj.path.as_str(),
+                        e.mmproj.size,
+                        e.mmproj.sha256.as_str(),
+                    ),
+                    e.licence.id.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            pins,
+            [
+                (
+                    "kokoro-82m-f32",
+                    "Kokoro 82M",
+                    "kokoro",
+                    false,
+                    "ggml-org/Kokoro-82M-GGUF",
+                    "ed4a98eab16351c7d803ff011e88267a5b036666",
+                    (
+                        "Kokoro-82M-F32.gguf",
+                        61_774_240,
+                        "be19298184f1a2577eb20e4689f1e2b315cbf474c39e113f192991fef3c85c6e"
+                    ),
+                    (
+                        "mmproj-Kokoro-82M-F16.gguf",
+                        208_456_512,
+                        "071d20f53b7c5d64b08a24bff5dfb77c2ea0df843a7c6c2356998a735ec6929d"
+                    ),
+                    "apache-2.0"
+                ),
+                (
+                    "soprano-1.1-80m-q8",
+                    "Soprano 1.1 80M",
+                    "soprano",
+                    false,
+                    "ggml-org/Soprano-1.1-80M-GGUF",
+                    "29f9f7b1871033ff9f35aa08cc6c44d2f324809a",
+                    (
+                        "Soprano-1.1-80M-Q8_0.gguf",
+                        84_921_216,
+                        "749b45e4cfecdde096d15def0ad9311453dcaff2ad44685278281e1d0d48bb2a"
+                    ),
+                    (
+                        "mmproj-Soprano-1.1-80M-F16.gguf",
+                        60_821_216,
+                        "6ffe378cf5a89512bcd78d87f1b0bbcc95f76afdddaab44896bc11f144c08286"
+                    ),
+                    "apache-2.0"
+                ),
+                (
+                    "qwen3-tts-1.7b-base-q4km",
+                    "Qwen3-TTS 1.7B Base",
+                    "qwen3tts_gen",
+                    true,
+                    "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+                    "ca27d74bc954b73dadab5b71ca265d87fc861a7c",
+                    (
+                        "Qwen3-TTS-12Hz-1.7B-Base-Q4_K_M.gguf",
+                        1_035_965_280,
+                        "8d18c94acb2addd042f97da63c98be144eafa76d0d9495177eab65130cf85129"
+                    ),
+                    (
+                        "mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf",
+                        446_422_912,
+                        "6fd65188839bcd6ecc91b277ad471e22a0edfada4699a0fe82f1165c18cfcce2"
+                    ),
+                    "apache-2.0"
+                ),
+                (
+                    "chatterbox-turbo-q8",
+                    "Chatterbox Turbo",
+                    "chatterbox",
+                    true,
+                    "ggml-org/chatterbox-turbo-GGUF",
+                    "66f0393558d0ac1e0337e23a4d15f26e8eca0e12",
+                    (
+                        "chatterbox-turbo-Q8_0.gguf",
+                        481_791_712,
+                        "c3b93d3c65327ef5affbdf6c7975475782bb29bc70357c7e863e2d564cadf70f"
+                    ),
+                    (
+                        "mmproj-chatterbox-turbo-F16.gguf",
+                        555_371_392,
+                        "de86b2ead959ba7ffc487ac2ba278e99aed0ef3b5bd04f083352b36c9b86738f"
+                    ),
+                    "mit"
+                ),
+            ]
+        );
+    }
+
+    /// What the bundled entries say is what the app shows and downloads: every licence is
+    /// free for any use with its text bundled, every note is a short line, and the sizes are
+    /// the design's (270 MB, 146 MB, 1.5 GB, 1.0 GB).
+    #[test]
+    fn the_bundled_voice_entries_are_usable() {
+        let c = voice_catalog(&Catalog::bundled());
+        assert_eq!(c.entries.len(), 4);
+        let megabytes: Vec<u64> = c
+            .entries
+            .iter()
+            .map(|e| (e.total_bytes() + 500_000) / 1_000_000)
+            .collect();
+        assert_eq!(megabytes, [270, 146, 1482, 1037]);
+        for e in &c.entries {
+            let family = family(&e.family).unwrap();
+            assert_eq!((family.kind, family.name), (Speech, e.family_name.as_str()));
+            assert_eq!(e.licence.commercial_outputs, Commercial::Yes, "{}", e.id);
+            let text = BUNDLED_LICENCE_TEXTS
+                .iter()
+                .chain(VOICE_LICENCE_TEXTS)
+                .find(|(id, _)| *id == e.licence.id)
+                .unwrap_or_else(|| panic!("{}: no bundled text for {}", e.id, e.licence.id))
+                .1;
+            assert_eq!(e.licence.sha256, sha256_hex(text.as_bytes()), "{}", e.id);
+            assert!(
+                e.licence.url.starts_with("https://huggingface.co/")
+                    && e.licence.url.contains("/blob/"),
+                "{}: the publisher's page at a pinned revision",
+                e.id
+            );
+            for (what, line) in [
+                ("name", &e.name),
+                ("voicesNote", &e.voices_note),
+                ("languagesNote", &e.languages_note),
+                ("why", &e.why),
+            ] {
+                assert!(
+                    !line.trim().is_empty() && line.chars().count() <= 100,
+                    "{}: {what}",
+                    e.id
+                );
+                assert!(!line.chars().any(char::is_control), "{}: {what}", e.id);
+            }
+            assert!(!e.languages.is_empty(), "{}", e.id);
+            assert!(e.backbone.path != e.mmproj.path, "{}", e.id);
+        }
+    }
+
+    /// The pinned files, where they are on this computer (they are not in CI): each is the
+    /// size the catalog says, and each mmproj's own header agrees with the entry's family and
+    /// whether it clones. Skipped with a note where a file is absent or incomplete. (Their
+    /// SHA-256 are checked by hand with `sha256sum`; hashing 2.9 GB is not a unit test's job.)
+    #[test]
+    fn the_bundled_entries_match_the_real_files_if_available() {
+        for e in voice_catalog(&Catalog::bundled()).entries {
+            if real_file(&e.backbone.path, e.backbone.size).is_none() {
+                continue;
+            }
+            let Some(path) = real_file(&e.mmproj.path, e.mmproj.size) else {
+                continue;
+            };
+            let verdict = judge_mmproj(&read_file(&path).unwrap());
+            assert_eq!(
+                verdict,
+                VoiceVerdict::Works {
+                    family: e.family.clone(),
+                    family_name: e.family_name.clone(),
+                    clones: e.clones,
+                    tried: family(&e.family).unwrap().tried,
+                },
+                "{}",
+                e.id
+            );
+        }
+    }
 }
