@@ -164,6 +164,9 @@ describe("ModelPicker: the trigger looks like Studio's model chip (0.3.0)", () =
     expect(sized(show(`local:${A}`, { state: "ready", modelPath: A }).dot)).toEqual(["bg-success"]);
     cleanup();
     // Loading is not loaded yet; another chat's model, a failed load and no model are not either.
+    // The grey is the muted colour at three quarters: at least 3 to 1 against the chip in both
+    // themes (measured in the preview harness: 3.2 in light, 3.9 in dark), so the dot is in sight
+    // while it says "not loaded". At 40% it was 1.8 and 2.1.
     for (const runtime of [
       { state: "starting", modelPath: A },
       { state: "failed", modelPath: A },
@@ -171,7 +174,7 @@ describe("ModelPicker: the trigger looks like Studio's model chip (0.3.0)", () =
       { state: "stopped", modelPath: null },
       null,
     ] as const) {
-      expect(sized(show(`local:${A}`, runtime).dot), JSON.stringify(runtime)).toEqual(["bg-fg-muted/40"]);
+      expect(sized(show(`local:${A}`, runtime).dot), JSON.stringify(runtime)).toEqual(["bg-fg-muted/75"]);
       cleanup();
     }
   });

@@ -61,6 +61,8 @@ export function ModelPicker() {
   // [0.3.0 C4] The chip's dot, as on Studio's model chip: green while this chat's model is
   // loaded and ready on this computer, grey while it is not (also while it loads: the line
   // beside the chip says so), and the accent for an endpoint's model, which nothing here loads.
+  // The grey is the muted colour at three quarters, which stands 3 to 1 against the chip in
+  // both themes; any paler and the dot is hard to find in the dark theme.
   const localPath = current?.startsWith("local:") ? current.slice(6) : null;
   const dot =
     current === null
@@ -69,7 +71,7 @@ export function ModelPicker() {
         ? "bg-accent"
         : holdsModel(runtime, localPath) && runtime?.state === "ready"
           ? "bg-success"
-          : "bg-fg-muted/40";
+          : "bg-fg-muted/75";
 
   return (
     <DropdownMenu.Root onOpenChange={(o) => o && void refreshModelOptions()}>
