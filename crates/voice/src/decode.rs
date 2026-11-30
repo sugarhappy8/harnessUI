@@ -1,0 +1,1329 @@
+//! A person's recording read into sound the voice engine can be given (design 6.4).
+//!
+//! [`decode_file`] reads one MP3, WAV, FLAC, Ogg Vorbis or M4A (AAC) file and gives its sound
+//! back in one channel at [`REFERENCE_RATE`]. Symphonia reads the file and rubato changes
+//! the rate. It is the only function in this crate that opens a file.
+//!
+//! The file is a stranger's: it may be broken, or made to do harm. So:
+//!
+//! - **It is never trusted about its size.** A file over [`MAX_FILE_BYTES`] is turned away
+//!   before a byte of it is read, and no more is read than the size it had when it was
+//!   opened. Only a real file is opened, never a device or a pipe.
+//! - **Reading stops at [`MAX_SECONDS`] of sound.** A file whose header says it is longer is
+//!   turned away at once. One that does not say is read until its sound passes the limit,
+//!   and not to its end.
+//! - **Memory stays near the size of the answer.** The sound is brought to one channel and
+//!   to the new rate a small block at a time, so the most this holds is the answer itself:
+//!   30 minutes at 24 kHz are 43 million samples, about 170 MB.
+//! - **Bad samples do not get through.** A sample that is not a number becomes silence, and
+//!   one louder than full scale is cut to full scale.
+//! - **A broken stretch costs only itself.** A piece of the file that cannot be read is
+//!   stepped over, up to 64 of them (`MAX_BAD_PACKETS`); after that, or when the file ends
+//!   early, the sound read so far is kept. A file with something wrong in it and less than
+//!   [`MIN_SECONDS`] of sound is [`DecodeError::Unreadable`].
+//! - **Nothing here panics on a file.** The readers are other people's code, so a panic in
+//!   them is caught and counts as a broken file.
+//!
+//! This module logs nothing, and no error holds the file's name or where it is. Symphonia
+//! may write a line through the `log` crate about what it stepped over in a broken file:
+//! sizes and the names of parts of the format, never the file's name, where it is, or the
+//! words in its tags.
+
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::panic::{self, AssertUnwindSafe};
+use std::path::Path;
+
+use rubato::audioadapter_buffers::direct::InterleavedSlice;
+use rubato::{Fft, FixedSync, Indexing, Resampler};
+use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::errors::Error;
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, TrackType};
+use symphonia::core::io::{MediaSource, MediaSourceStream};
+use symphonia::core::meta::MetadataOptions;
+
+/// Samples a second of every sound this module gives back, and of the reference recording a
+/// voice is made from. It is the rate the cloning models take.
+pub const REFERENCE_RATE: u32 = 24_000;
+
+/// The largest file that is read: 500 MB.
+pub const MAX_FILE_BYTES: u64 = 500 * 1024 * 1024;
+
+/// The longest sound that is read, in seconds: 30 minutes.
+pub const MAX_SECONDS: f64 = 30.0 * 60.0;
+
+/// The shortest sound that is of use, in seconds.
+pub const MIN_SECONDS: f64 = 1.0;
+
+/// The most channels a file may have. They are averaged into one.
+const MAX_CHANNELS: usize = 8;
+
+/// The rates a file may have, in samples a second. Less than the lowest cannot carry a
+/// voice. No recorder goes above the highest, and the memory the rate change needs grows
+/// with the rate.
+const SOURCE_RATES: std::ops::RangeInclusive<u32> = 4_000..=384_000;
+
+/// How many pieces of a file may fail to be read before the rest of it is left out. Players
+/// step over a broken piece the same way; 64 of them are a second or two of sound.
+const MAX_BAD_PACKETS: u32 = 64;
+
+/// The most pieces that are taken from one file. 30 minutes of sound are well under a
+/// million pieces in every format read here, so this only stops a file made to keep the
+/// reader busy with pieces that hold nothing.
+const MAX_PACKETS: u64 = 20_000_000;
+
+/// About how many samples the rate change takes at a time. More makes its filter sharper;
+/// this many leaves a tone at 440 Hz as it was and takes out what 24 kHz cannot hold.
+const RESAMPLE_BLOCK: usize = 2_048;
+
+/// How much room is added when the answer outgrows what was set aside for it: one minute of
+/// sound. A `Vec` left to itself doubles, which near the end of a long file would ask for
+/// twice the file's room at once.
+const GROWTH: usize = REFERENCE_RATE as usize * 60;
+
+/// The sound of one file: one channel at [`REFERENCE_RATE`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Decoded {
+    /// The samples, each between -1.0 and 1.0.
+    pub samples: Vec<f32>,
+    /// How long the sound is: the number of samples over [`REFERENCE_RATE`].
+    pub seconds: f64,
+}
+
+/// Why a file gave no sound. It says nothing about which file: no name and no path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecodeError {
+    /// The file cannot be opened, it is not sound this app reads, or it is too broken to
+    /// give a second of sound.
+    Unreadable,
+    /// Less than [`MIN_SECONDS`] of sound.
+    TooShort,
+    /// More than [`MAX_SECONDS`] of sound.
+    TooLong,
+    /// More than [`MAX_FILE_BYTES`] on disk.
+    TooBig,
+}
+
+impl std::fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Unreadable => "the file could not be read as sound",
+            Self::TooShort => "the file holds less than one second of sound",
+            Self::TooLong => "the file holds more than 30 minutes of sound",
+            Self::TooBig => "the file is larger than 500 MB",
+        })
+    }
+}
+
+impl std::error::Error for DecodeError {}
+
+/// The two limits of a read. The tests read with smaller ones.
+struct Limits {
+    max_bytes: u64,
+    max_seconds: f64,
+}
+
+/// The limits [`decode_file`] keeps.
+const LIMITS: Limits = Limits {
+    max_bytes: MAX_FILE_BYTES,
+    max_seconds: MAX_SECONDS,
+};
+
+/// The sound of the file at `path`, in one channel at [`REFERENCE_RATE`].
+///
+/// The file may be MP3, WAV, FLAC, Ogg Vorbis or M4A (AAC). What it is is found from its
+/// bytes; its name only says where to look first. It may be at most [`MAX_FILE_BYTES`] on
+/// disk and hold [`MIN_SECONDS`] to [`MAX_SECONDS`] of sound.
+///
+/// This reads the whole file and can take seconds, so it must not run on a thread that
+/// other work waits for.
+pub fn decode_file(path: &Path) -> Result<Decoded, DecodeError> {
+    decode_file_within(path, &LIMITS)
+}
+
+/// [`decode_file`] with the limits given.
+fn decode_file_within(path: &Path, limits: &Limits) -> Result<Decoded, DecodeError> {
+    // Asked of the path first: opening a pipe would wait for its other end.
+    let is_file = |about: std::fs::Metadata| about.is_file().then_some(about);
+    std::fs::metadata(path)
+        .ok()
+        .and_then(is_file)
+        .ok_or(DecodeError::Unreadable)?;
+    let file = File::open(path).map_err(|_| DecodeError::Unreadable)?;
+    // Asked again of what was opened, which is the file that is read.
+    let length = file
+        .metadata()
+        .ok()
+        .and_then(is_file)
+        .ok_or(DecodeError::Unreadable)?
+        .len();
+    if length > limits.max_bytes {
+        return Err(DecodeError::TooBig);
+    }
+    let extension = path.extension().and_then(|extension| extension.to_str());
+    decode_source(Box::new(Capped { file, length }), extension, limits)
+}
+
+/// A file read no further than the length it had when it was opened, so one that grows
+/// while it is read does not go on for ever.
+struct Capped {
+    file: File,
+    length: u64,
+}
+
+impl Read for Capped {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.length.saturating_sub(self.file.stream_position()?);
+        let most = buffer
+            .len()
+            .min(usize::try_from(left).unwrap_or(usize::MAX));
+        self.file.read(&mut buffer[..most])
+    }
+}
+
+impl Seek for Capped {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.file.seek(to)
+    }
+}
+
+impl MediaSource for Capped {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.length)
+    }
+}
+
+/// The sound of `source`. `extension` is the ending of the file's name, when it has one.
+fn decode_source(
+    source: Box<dyn MediaSource>,
+    extension: Option<&str>,
+    limits: &Limits,
+) -> Result<Decoded, DecodeError> {
+    let mut samples = Vec::new();
+    // The sound read before a panic is in `samples` and is whole samples, so it is kept
+    // like the sound before any other broken stretch.
+    let read = panic::catch_unwind(AssertUnwindSafe(|| {
+        read_all(source, extension, limits, &mut samples)
+    }));
+    let whole = match read {
+        Ok(read) => read?,
+        Err(_) => false,
+    };
+    let seconds = samples.len() as f64 / f64::from(REFERENCE_RATE);
+    if seconds > limits.max_seconds {
+        return Err(DecodeError::TooLong);
+    }
+    if seconds < MIN_SECONDS {
+        return Err(if whole {
+            DecodeError::TooShort
+        } else {
+            DecodeError::Unreadable
+        });
+    }
+    Ok(Decoded { samples, seconds })
+}
+
+/// Reads the sound of `source` into `out`. `Ok(true)` when the file was read to its end and
+/// nothing in it was wrong; `Ok(false)` when a part of it could not be read, and `out`
+/// holds the rest.
+fn read_all(
+    source: Box<dyn MediaSource>,
+    extension: Option<&str>,
+    limits: &Limits,
+    out: &mut Vec<f32>,
+) -> Result<bool, DecodeError> {
+    let stream = MediaSourceStream::new(source, Default::default());
+    let mut hint = Hint::new();
+    if let Some(extension) = extension {
+        hint.with_extension(extension);
+    }
+    let mut format = symphonia::default::get_probe()
+        .probe(
+            &hint,
+            stream,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
+        .map_err(|_| DecodeError::Unreadable)?;
+    let track = format
+        .default_track(TrackType::Audio)
+        .ok_or(DecodeError::Unreadable)?;
+    let track_id = track.id;
+    let said_frames = track.num_frames;
+    let about = track
+        .codec_params
+        .as_ref()
+        .and_then(|about| about.audio())
+        .ok_or(DecodeError::Unreadable)?;
+    // What the file says of itself, before any of its sound is read.
+    if let Some(rate) = about.sample_rate {
+        if !SOURCE_RATES.contains(&rate) {
+            return Err(DecodeError::Unreadable);
+        }
+        if said_frames.is_some_and(|frames| frames as f64 / f64::from(rate) > limits.max_seconds) {
+            return Err(DecodeError::TooLong);
+        }
+    }
+    let mut decoder = symphonia::default::get_codecs()
+        .make_audio_decoder(about, &AudioDecoderOptions::default())
+        .map_err(|_| DecodeError::Unreadable)?;
+
+    let mut mixer: Option<Mixer> = None;
+    let mut interleaved = Vec::new();
+    let (mut packets, mut bad) = (0u64, 0u32);
+    let whole = loop {
+        packets += 1;
+        if packets > MAX_PACKETS {
+            break false;
+        }
+        let packet = match format.next_packet() {
+            Ok(Some(packet)) => packet,
+            Ok(None) => break true,
+            Err(_) => break false,
+        };
+        if packet.track_id != track_id {
+            continue;
+        }
+        let audio = match decoder.decode(&packet) {
+            Ok(audio) => audio,
+            // A piece that cannot be read: stepped over.
+            Err(Error::DecodeError(_) | Error::IoError(_)) if bad < MAX_BAD_PACKETS => {
+                bad += 1;
+                continue;
+            }
+            Err(_) => break false,
+        };
+        if audio.frames() == 0 {
+            continue;
+        }
+        let (rate, channels) = (audio.spec().rate(), audio.num_planes());
+        let mixer = match &mut mixer {
+            Some(mixer) => mixer,
+            None => {
+                let seconds = said_frames.map(|frames| frames as f64 / f64::from(rate));
+                mixer.insert(Mixer::new(rate, channels, seconds, limits, out)?)
+            }
+        };
+        // A file that changes its rate or its channels part of the way: the first part.
+        if rate != mixer.rate || channels != mixer.channels {
+            break false;
+        }
+        audio.copy_to_vec_interleaved(&mut interleaved);
+        mixer.take(&interleaved, out)?;
+        if mixer.seconds_taken() > limits.max_seconds {
+            return Err(DecodeError::TooLong);
+        }
+    };
+    let taken = mixer.as_ref().map_or(0, |mixer| mixer.taken);
+    if let Some(mixer) = mixer {
+        mixer.finish(out)?;
+    }
+    // A file that gives less sound than it says it has is broken, even when its reader
+    // stepped over the broken part without a word.
+    let all_there = said_frames.is_none_or(|said| taken >= said);
+    Ok(whole && bad == 0 && all_there)
+}
+
+/// A sample as this module gives it out: silence in place of what is not a number, and
+/// nothing louder than full scale.
+fn clean(sample: f32) -> f32 {
+    if sample.is_finite() {
+        sample.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// Adds `samples` to the end of `out`, each made [`clean`]. When `out` is full it grows by
+/// [`GROWTH`]; with no memory left for that the file is given up.
+fn append(out: &mut Vec<f32>, samples: &[f32]) -> Result<(), DecodeError> {
+    if out.capacity() - out.len() < samples.len() {
+        out.try_reserve_exact(samples.len().max(GROWTH))
+            .map_err(|_| DecodeError::Unreadable)?;
+    }
+    out.extend(samples.iter().copied().map(clean));
+    Ok(())
+}
+
+/// Brings a file's sound to one channel at [`REFERENCE_RATE`], a block at a time.
+struct Mixer {
+    /// The file's samples a second.
+    rate: u32,
+    /// The file's channels.
+    channels: usize,
+    /// Changes the rate. `None` when the file is at [`REFERENCE_RATE`] already.
+    resampler: Option<Fft<f32>>,
+    /// Sound in one channel at the file's rate that the resampler has not taken yet: less
+    /// than one of its blocks and one piece of the file.
+    waiting: Vec<f32>,
+    /// One block out of the resampler.
+    block: Vec<f32>,
+    /// How many samples at the start of the resampler's output are still to be dropped. It
+    /// gives everything back late by this many, with silence first.
+    late: usize,
+    /// How many samples of the file have been taken, in each channel.
+    taken: u64,
+}
+
+impl Mixer {
+    /// A mixer for sound of `rate` samples a second in `channels` channels. `seconds` is
+    /// how long the file says it is: room for that much, and never for more than the limit,
+    /// is set aside in `out` at once, so that `out` need not be moved as it grows.
+    fn new(
+        rate: u32,
+        channels: usize,
+        seconds: Option<f64>,
+        limits: &Limits,
+        out: &mut Vec<f32>,
+    ) -> Result<Self, DecodeError> {
+        if !SOURCE_RATES.contains(&rate) || !(1..=MAX_CHANNELS).contains(&channels) {
+            return Err(DecodeError::Unreadable);
+        }
+        let resampler = if rate == REFERENCE_RATE {
+            None
+        } else {
+            // Blocks of one size in and one size out, whatever the two rates are.
+            let resampler = Fft::<f32>::new(
+                rate as usize,
+                REFERENCE_RATE as usize,
+                RESAMPLE_BLOCK,
+                1,
+                FixedSync::Both,
+            )
+            .map_err(|_| DecodeError::Unreadable)?;
+            Some(resampler)
+        };
+        let (block, late) = resampler.as_ref().map_or((0, 0), |resampler| {
+            (resampler.output_frames_max(), resampler.output_delay())
+        });
+        if let Some(seconds) = seconds.filter(|seconds| seconds.is_finite()) {
+            // A second more than the file says: some hold a little more than they say, and
+            // the last block out of the resampler runs past the end before it is cut.
+            let room = (seconds.min(limits.max_seconds) + 1.0) * f64::from(REFERENCE_RATE);
+            // Not having the room now is no error: `append` asks again, for less.
+            let _ = out.try_reserve_exact(room.ceil() as usize + block);
+        }
+        Ok(Self {
+            rate,
+            channels,
+            resampler,
+            waiting: Vec::new(),
+            block: vec![0.0; block],
+            late,
+            taken: 0,
+        })
+    }
+
+    /// How much of the file's sound has been taken, in seconds.
+    fn seconds_taken(&self) -> f64 {
+        self.taken as f64 / f64::from(self.rate)
+    }
+
+    /// Takes sound from the file, `interleaved`: the first sample of every channel, then the
+    /// second of every channel. What is ready at the new rate is added to `out`.
+    fn take(&mut self, interleaved: &[f32], out: &mut Vec<f32>) -> Result<(), DecodeError> {
+        let frames = interleaved.chunks_exact(self.channels);
+        self.taken += frames.len() as u64;
+        let mixed = frames
+            .map(|frame| frame.iter().copied().map(clean).sum::<f32>() / self.channels as f32);
+        if self.resampler.is_none() {
+            let mixed: Vec<f32> = mixed.collect();
+            return append(out, &mixed);
+        }
+        self.waiting.extend(mixed);
+        self.resample(false, out)
+    }
+
+    /// Gives the resampler every whole block that is waiting and adds what comes out to
+    /// `out`. With `last`, what is left over goes in too, as a block that ends in silence.
+    fn resample(&mut self, last: bool, out: &mut Vec<f32>) -> Result<(), DecodeError> {
+        let Some(resampler) = &mut self.resampler else {
+            return Ok(());
+        };
+        let broken = |_| DecodeError::Unreadable;
+        let mut at = 0;
+        loop {
+            let wanted = resampler.input_frames_next();
+            let ready = (self.waiting.len() - at).min(wanted);
+            if ready < wanted && !last {
+                break;
+            }
+            let input =
+                InterleavedSlice::new(&self.waiting[at..at + ready], 1, ready).map_err(broken)?;
+            let room = self.block.len();
+            let mut output = InterleavedSlice::new_mut(&mut self.block, 1, room).map_err(broken)?;
+            let partly = Indexing::new().partial_len(ready);
+            let (_, made) = resampler
+                .process_into_buffer(&input, &mut output, Some(&partly))
+                .map_err(|_| DecodeError::Unreadable)?;
+            at += ready;
+            let dropped = self.late.min(made);
+            self.late -= dropped;
+            append(out, &self.block[dropped..made])?;
+            if last {
+                break;
+            }
+        }
+        self.waiting.drain(..at);
+        Ok(())
+    }
+
+    /// Adds the end of the sound to `out`: what is still waiting, and what the resampler
+    /// still holds back.
+    fn finish(mut self, out: &mut Vec<f32>) -> Result<(), DecodeError> {
+        if self.resampler.is_none() {
+            return Ok(());
+        }
+        // How long the sound is at the new rate, to the nearest sample.
+        let rate = u128::from(self.rate);
+        let wanted = (u128::from(self.taken) * u128::from(REFERENCE_RATE) + rate / 2) / rate;
+        let wanted = usize::try_from(wanted).map_err(|_| DecodeError::Unreadable)?;
+        // The resampler gives a whole block for each one it takes, so every turn adds to
+        // `out` once its late start is used up, and this ends.
+        while out.len() < wanted {
+            self.resample(true, out)?;
+        }
+        out.truncate(wanted);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Cursor, Read, Seek, SeekFrom};
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    // ---- Fixtures -----------------------------------------------------------------------------
+
+    // One and a half seconds of a 440 Hz tone at an eighth of full scale, made once with
+    // ffmpeg 6.1.1 (`-f lavfi -i sine=frequency=440:duration=1.5`), each with a title tag.
+
+    /// MPEG-2 Layer III, 22.05 kHz, one channel, 16 kbit/s, behind an ID3v2 tag
+    /// (`-ar 22050 -ac 1 -c:a libmp3lame -b:a 16k`).
+    const MP3: &[u8] = include_bytes!("../tests/fixtures/tone.mp3");
+    /// FLAC, 11.025 kHz, two channels, 16-bit (`-ar 11025 -ac 2 -c:a flac -sample_fmt s16
+    /// -compression_level 8`), its 8 KB padding block taken out afterwards. ffmpeg puts one
+    /// channel into two at 0.7071 of its height, so this tone is that much lower.
+    const FLAC: &[u8] = include_bytes!("../tests/fixtures/tone.flac");
+    /// Ogg Vorbis, 16 kHz, one channel (`-ar 16000 -ac 1 -c:a libvorbis -q:a 0`).
+    const OGG: &[u8] = include_bytes!("../tests/fixtures/tone.ogg");
+    /// AAC-LC in an MP4 file, 16 kHz, one channel (`-ar 16000 -ac 1 -c:a aac -b:a 16k`).
+    const M4A: &[u8] = include_bytes!("../tests/fixtures/tone.m4a");
+
+    /// The tone of the four files above: its pitch, its length and its height.
+    const FIXTURE_HZ: f64 = 440.0;
+    const FIXTURE_SECONDS: f64 = 1.5;
+    const FIXTURE_AMPLITUDE: f64 = 0.125;
+    /// The height of the tone in the FLAC file.
+    const FLAC_AMPLITUDE: f64 = FIXTURE_AMPLITUDE * std::f64::consts::FRAC_1_SQRT_2;
+
+    // ---- Made-up sound ------------------------------------------------------------------------
+
+    /// A tone in `channels` channels, the same in each, as one list: the first sample of
+    /// every channel, then the second of every channel.
+    fn tone(rate: u32, channels: u16, seconds: f64, hz: f64, amplitude: f32) -> Vec<f32> {
+        let frames = (f64::from(rate) * seconds).round() as usize;
+        let mut out = Vec::with_capacity(frames * usize::from(channels));
+        for n in 0..frames {
+            let angle = std::f64::consts::TAU * hz * n as f64 / f64::from(rate);
+            for _ in 0..channels {
+                out.push(amplitude * angle.sin() as f32);
+            }
+        }
+        out
+    }
+
+    /// How a WAV file holds one sample.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Depth {
+        /// 8-bit, where silence is 128.
+        U8,
+        I16,
+        I24,
+        /// 32-bit floating point.
+        F32,
+    }
+
+    impl Depth {
+        fn bits(self) -> u16 {
+            match self {
+                Self::U8 => 8,
+                Self::I16 => 16,
+                Self::I24 => 24,
+                Self::F32 => 32,
+            }
+        }
+    }
+
+    /// Samples as the bytes of a WAV file's sound.
+    fn encode(samples: &[f32], depth: Depth) -> Vec<u8> {
+        let mut out = Vec::with_capacity(samples.len() * usize::from(depth.bits() / 8));
+        for sample in samples {
+            match depth {
+                Depth::U8 => out.push((f64::from(*sample) * 127.0 + 128.0).round() as u8),
+                Depth::I16 => {
+                    let value = (f64::from(*sample) * 32_767.0).round() as i16;
+                    out.extend_from_slice(&value.to_le_bytes());
+                }
+                Depth::I24 => {
+                    let value = (f64::from(*sample) * 8_388_607.0).round() as i32;
+                    out.extend_from_slice(&value.to_le_bytes()[..3]);
+                }
+                Depth::F32 => out.extend_from_slice(&sample.to_le_bytes()),
+            }
+        }
+        out
+    }
+
+    /// A WAV file whose `data` chunk says it holds `claimed` bytes, whatever it holds.
+    fn wav_claiming(depth: Depth, channels: u16, rate: u32, data: &[u8], claimed: u32) -> Vec<u8> {
+        let block = channels.wrapping_mul(depth.bits() / 8);
+        let mut format = Vec::new();
+        // The format tag: 1 is PCM, 3 is floating point.
+        format.extend_from_slice(&(if depth == Depth::F32 { 3u16 } else { 1 }).to_le_bytes());
+        format.extend_from_slice(&channels.to_le_bytes());
+        format.extend_from_slice(&rate.to_le_bytes());
+        format.extend_from_slice(&rate.wrapping_mul(u32::from(block)).to_le_bytes());
+        format.extend_from_slice(&block.to_le_bytes());
+        format.extend_from_slice(&depth.bits().to_le_bytes());
+        if depth == Depth::F32 {
+            // No extra bytes after the format.
+            format.extend_from_slice(&0u16.to_le_bytes());
+        }
+        let mut out = b"RIFF".to_vec();
+        // The size of the whole file goes with the size of its sound, as a writer keeps
+        // them: both are the highest number when the length was not known.
+        let riff = (4 + 8 + format.len() as u32 + 8).saturating_add(claimed);
+        out.extend_from_slice(&riff.to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&(format.len() as u32).to_le_bytes());
+        out.extend_from_slice(&format);
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&claimed.to_le_bytes());
+        out.extend_from_slice(data);
+        out
+    }
+
+    /// A WAV file of `samples`.
+    fn wav(depth: Depth, channels: u16, rate: u32, samples: &[f32]) -> Vec<u8> {
+        let data = encode(samples, depth);
+        wav_claiming(depth, channels, rate, &data, data.len() as u32)
+    }
+
+    /// A 16-bit WAV file of a 440 Hz tone at half of full scale.
+    fn tone_wav(rate: u32, channels: u16, seconds: f64) -> Vec<u8> {
+        wav(
+            Depth::I16,
+            channels,
+            rate,
+            &tone(rate, channels, seconds, 440.0, 0.5),
+        )
+    }
+
+    // ---- Reading ------------------------------------------------------------------------------
+
+    /// The sound of `bytes`, read from memory with the real limits.
+    fn from_bytes(bytes: &[u8]) -> Result<Decoded, DecodeError> {
+        decode_source(Box::new(Cursor::new(bytes.to_vec())), None, &LIMITS)
+    }
+
+    /// `bytes` as a file called `name` in a folder of its own, which lives as long as the
+    /// first value does.
+    fn on_disk(name: &str, bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        (folder, path)
+    }
+
+    // ---- Measuring ----------------------------------------------------------------------------
+
+    /// The square of how much of `hz` is in `samples` (the Goertzel sum): for a pure tone of
+    /// height `a` over `n` samples it is `(a * n / 2)` squared.
+    fn power_at(samples: &[f32], hz: f64) -> f64 {
+        let turn = 2.0 * (std::f64::consts::TAU * hz / f64::from(REFERENCE_RATE)).cos();
+        let (mut one, mut two) = (0.0f64, 0.0f64);
+        for sample in samples {
+            let next = f64::from(*sample) + turn * one - two;
+            two = one;
+            one = next;
+        }
+        one * one + two * two - turn * one * two
+    }
+
+    /// The share of the sound's energy that is a tone of `hz`: 1.0 for that tone alone.
+    fn share_at(samples: &[f32], hz: f64) -> f64 {
+        let energy: f64 = samples.iter().map(|s| f64::from(*s).powi(2)).sum();
+        2.0 * power_at(samples, hz) / (samples.len() as f64 * energy)
+    }
+
+    /// The whole number of hertz between `low` and `high` that `samples` hold most of.
+    fn strongest(samples: &[f32], low: u32, high: u32) -> f64 {
+        (low..=high)
+            .map(f64::from)
+            .max_by(|a, b| power_at(samples, *a).total_cmp(&power_at(samples, *b)))
+            .unwrap()
+    }
+
+    fn rms(samples: &[f32]) -> f64 {
+        let energy: f64 = samples.iter().map(|s| f64::from(*s).powi(2)).sum();
+        (energy / samples.len() as f64).sqrt()
+    }
+
+    /// The root mean square of a tone of this height.
+    fn tone_rms(amplitude: f64) -> f64 {
+        amplitude / std::f64::consts::SQRT_2
+    }
+
+    /// Checks that `sound` is a 440 Hz tone of this length and height and next to nothing
+    /// else.
+    #[track_caller]
+    fn assert_is_the_tone(sound: &Decoded, seconds: f64, amplitude: f64, what: &str) {
+        let samples = &sound.samples;
+        assert_eq!(
+            sound.seconds,
+            samples.len() as f64 / f64::from(REFERENCE_RATE),
+            "{what}"
+        );
+        // Within two thousandths of a second.
+        let wanted = seconds * f64::from(REFERENCE_RATE);
+        assert!(
+            (samples.len() as f64 - wanted).abs() <= 48.0,
+            "{what}: {} samples, not {wanted}",
+            samples.len()
+        );
+        assert_eq!(strongest(samples, 420, 460), 440.0, "{what}");
+        assert!(share_at(samples, 440.0) > 0.99, "{what}");
+        let height = rms(samples) / tone_rms(amplitude);
+        assert!((0.97..=1.03).contains(&height), "{what}: {height}");
+        assert!(samples.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+    }
+
+    // ---- WAV ----------------------------------------------------------------------------------
+
+    #[test]
+    fn a_wav_file_at_the_reference_rate_comes_back_sample_for_sample() {
+        let original = tone(24_000, 1, 1.5, 440.0, 0.5);
+        let (_folder, path) = on_disk("mine.wav", &wav(Depth::I16, 1, 24_000, &original));
+        let sound = decode_file(&path).unwrap();
+        assert_eq!(sound.samples.len(), 36_000);
+        assert_eq!(sound.seconds, 1.5);
+        for (got, wanted) in sound.samples.iter().zip(&original) {
+            // One step of a 16-bit sample, and the two ways of scaling it.
+            assert!((got - wanted).abs() <= 1.0 / 16_384.0, "{got} {wanted}");
+        }
+    }
+
+    #[test]
+    fn stereo_at_44_1_khz_becomes_one_channel_at_24_khz_with_the_same_tone() {
+        let (_folder, path) = on_disk("mine.wav", &tone_wav(44_100, 2, 2.0));
+        let sound = decode_file(&path).unwrap();
+        // 88,200 samples at 44.1 kHz are 48,000 at 24 kHz: within a thousandth of a second.
+        assert!(
+            sound.samples.len().abs_diff(48_000) <= 24,
+            "{}",
+            sound.samples.len()
+        );
+        assert_eq!(sound.seconds, sound.samples.len() as f64 / 24_000.0);
+        assert_eq!(strongest(&sound.samples, 400, 480), 440.0);
+        assert!(share_at(&sound.samples, 440.0) > 0.999);
+        // The tone is where it was, sample for sample, so nothing was moved in time. The
+        // two ends, where the sound starts and stops at once, are left out.
+        for n in 1_200..46_800 {
+            let wanted = 0.5 * (std::f64::consts::TAU * 440.0 * n as f64 / 24_000.0).sin();
+            let got = f64::from(sound.samples[n]);
+            assert!((got - wanted).abs() < 0.005, "sample {n}: {got} {wanted}");
+        }
+    }
+
+    #[test]
+    fn sound_above_what_24_khz_can_hold_is_taken_out_not_folded_down() {
+        // 15 kHz would come back as 9 kHz if it were only thinned out.
+        let high = tone(44_100, 1, 1.5, 15_000.0, 0.5);
+        let sound = from_bytes(&wav(Depth::I16, 1, 44_100, &high)).unwrap();
+        assert!(rms(&sound.samples) < 0.005, "{}", rms(&sound.samples));
+    }
+
+    #[test]
+    fn the_channels_are_averaged_into_one() {
+        // A tone on the left and silence on the right: half the height.
+        let mut samples = tone(24_000, 2, 1.5, 440.0, 0.5);
+        samples.iter_mut().skip(1).step_by(2).for_each(|s| *s = 0.0);
+        let sound = from_bytes(&wav(Depth::I16, 2, 24_000, &samples)).unwrap();
+        assert_is_the_tone(&sound, 1.5, 0.25, "left only");
+
+        // The same tone upside down on the right: nothing is left.
+        let mut samples = tone(24_000, 2, 1.5, 440.0, 0.5);
+        samples.iter_mut().skip(1).step_by(2).for_each(|s| *s = -*s);
+        let sound = from_bytes(&wav(Depth::I16, 2, 24_000, &samples)).unwrap();
+        assert!(rms(&sound.samples) < 1e-4);
+
+        // Six channels, as a film's sound has.
+        let sound = from_bytes(&tone_wav(48_000, 6, 1.5)).unwrap();
+        assert_is_the_tone(&sound, 1.5, 0.5, "six channels");
+    }
+
+    /// Reads a WAV file of the 440 Hz tone and checks what comes back.
+    #[track_caller]
+    fn assert_reads_a_wav_file(depth: Depth, channels: u16, rate: u32) {
+        let samples = tone(rate, channels, 1.2, 440.0, 0.5);
+        let what = format!("{depth:?}, {channels} channels, {rate} Hz");
+        let sound = from_bytes(&wav(depth, channels, rate, &samples))
+            .unwrap_or_else(|error| panic!("{what}: {error}"));
+        assert_is_the_tone(&sound, 1.2, 0.5, &what);
+    }
+
+    #[test]
+    fn a_wav_file_at_every_usual_rate_is_read() {
+        for rate in [
+            8_000, 11_025, 12_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000, 88_200, 96_000,
+        ] {
+            assert_reads_a_wav_file(Depth::I16, 1, rate);
+            assert_reads_a_wav_file(Depth::I16, 2, rate);
+        }
+    }
+
+    #[test]
+    fn a_wav_file_of_every_sample_size_is_read() {
+        // How a sample is held and what the rate is do not touch each other, so each size
+        // is read at the lowest rate, the usual one and the highest.
+        for depth in [Depth::U8, Depth::I16, Depth::I24, Depth::F32] {
+            for rate in [8_000, 44_100, 96_000] {
+                assert_reads_a_wav_file(depth, 1, rate);
+                assert_reads_a_wav_file(depth, 2, rate);
+            }
+        }
+    }
+
+    #[test]
+    fn a_wav_file_that_does_not_say_how_long_it_is_is_read_to_its_end() {
+        // What a program writes when it cannot go back to fill the size in.
+        let data = encode(&tone(16_000, 1, 2.0, 440.0, 0.5), Depth::I16);
+        let file = wav_claiming(Depth::I16, 1, 16_000, &data, u32::MAX);
+        assert_is_the_tone(&from_bytes(&file).unwrap(), 2.0, 0.5, "no length");
+    }
+
+    // ---- MP3, FLAC, Ogg Vorbis and AAC ---------------------------------------------------------
+
+    /// Checks one of the four fixture files. `slack` is how far from one and a half seconds
+    /// the sound may be: a file may hold a little silence its encoder added.
+    #[track_caller]
+    fn assert_is_the_fixture_tone(name: &str, bytes: &[u8], slack: f64) {
+        let amplitude = if bytes == FLAC {
+            FLAC_AMPLITUDE
+        } else {
+            FIXTURE_AMPLITUDE
+        };
+        let (_folder, path) = on_disk(name, bytes);
+        let sound = decode_file(&path).unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(
+            (sound.seconds - FIXTURE_SECONDS).abs() <= slack,
+            "{name}: {} seconds",
+            sound.seconds
+        );
+        assert_eq!(sound.seconds, sound.samples.len() as f64 / 24_000.0);
+        assert_eq!(strongest(&sound.samples, 400, 480), FIXTURE_HZ, "{name}");
+        assert!(
+            share_at(&sound.samples, FIXTURE_HZ) > 0.9,
+            "{name}: {}",
+            share_at(&sound.samples, FIXTURE_HZ)
+        );
+        let height = rms(&sound.samples) / tone_rms(amplitude);
+        assert!((0.9..=1.1).contains(&height), "{name}: {height}");
+        assert!(
+            sound
+                .samples
+                .iter()
+                .all(|s| s.is_finite() && s.abs() <= 1.0)
+        );
+    }
+
+    #[test]
+    fn an_mp3_file_is_read() {
+        assert_is_the_fixture_tone("mine.mp3", MP3, 0.01);
+    }
+
+    #[test]
+    fn a_flac_file_is_read() {
+        assert_is_the_fixture_tone("mine.flac", FLAC, 0.01);
+    }
+
+    #[test]
+    fn an_ogg_vorbis_file_is_read() {
+        assert_is_the_fixture_tone("mine.ogg", OGG, 0.01);
+    }
+
+    #[test]
+    fn an_m4a_file_is_read() {
+        // AAC in an MP4 file comes with the silence its encoder put before and after.
+        assert_is_the_fixture_tone("mine.m4a", M4A, 0.15);
+    }
+
+    #[test]
+    fn the_name_of_a_file_does_not_decide_how_it_is_read() {
+        // A wrong ending, and no ending.
+        assert_is_the_fixture_tone("mine.wav", MP3, 0.01);
+        assert_is_the_fixture_tone("mine", FLAC, 0.01);
+        assert_is_the_fixture_tone("mine.mp3", OGG, 0.01);
+    }
+
+    #[test]
+    fn an_mp3_file_behind_a_large_tag_is_read() {
+        // An ID3v2 tag of 2 MB, as a file with a cover picture has: the ten-byte header (the
+        // size is four bytes of seven bits) and one padding of zeros.
+        let size: u32 = 2 * 1024 * 1024;
+        let mut file = b"ID3\x04\x00\x00".to_vec();
+        file.extend((0..4).rev().map(|n| ((size >> (7 * n)) & 0x7F) as u8));
+        file.resize(10 + size as usize, 0);
+        // The fixture's sound, without its own small tag.
+        let own_tag = 10
+            + MP3[6..10]
+                .iter()
+                .fold(0usize, |sum, b| (sum << 7) | usize::from(*b));
+        assert_eq!(&MP3[..3], b"ID3");
+        file.extend_from_slice(&MP3[own_tag..]);
+        assert_is_the_fixture_tone("mine.mp3", &file, 0.01);
+    }
+
+    // ---- The limits ---------------------------------------------------------------------------
+
+    #[test]
+    fn the_limits_are_500_mb_and_30_minutes_and_one_second() {
+        assert_eq!(MAX_FILE_BYTES, 524_288_000);
+        assert_eq!(MAX_SECONDS, 1_800.0);
+        assert_eq!(MIN_SECONDS, 1.0);
+        assert_eq!(REFERENCE_RATE, 24_000);
+        assert_eq!(LIMITS.max_bytes, MAX_FILE_BYTES);
+        assert_eq!(LIMITS.max_seconds, MAX_SECONDS);
+    }
+
+    #[test]
+    fn a_file_over_500_mb_is_too_big_and_is_not_read() {
+        // A real WAV header and nothing behind it but the size: the file has holes, so it
+        // takes next to no room on disk.
+        let (_folder, path) = on_disk("mine.wav", &tone_wav(24_000, 1, 2.0));
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(MAX_FILE_BYTES + 1).unwrap();
+        drop(file);
+        assert_eq!(decode_file(&path), Err(DecodeError::TooBig));
+    }
+
+    #[test]
+    fn a_file_of_exactly_the_size_limit_is_read() {
+        let limits = Limits {
+            max_bytes: tone_wav(24_000, 1, 2.0).len() as u64,
+            max_seconds: MAX_SECONDS,
+        };
+        let (_folder, path) = on_disk("mine.wav", &tone_wav(24_000, 1, 2.0));
+        assert_eq!(
+            decode_file_within(&path, &limits).unwrap().samples.len(),
+            48_000
+        );
+        let smaller = Limits {
+            max_bytes: limits.max_bytes - 1,
+            ..limits
+        };
+        assert_eq!(
+            decode_file_within(&path, &smaller),
+            Err(DecodeError::TooBig)
+        );
+    }
+
+    #[test]
+    fn less_than_one_second_is_too_short() {
+        assert_eq!(
+            from_bytes(&tone_wav(24_000, 1, 0.99)),
+            Err(DecodeError::TooShort)
+        );
+        assert_eq!(
+            from_bytes(&tone_wav(44_100, 2, 0.5)),
+            Err(DecodeError::TooShort)
+        );
+        // A WAV file with no sound in it at all.
+        assert_eq!(
+            from_bytes(&tone_wav(24_000, 1, 0.0)),
+            Err(DecodeError::TooShort)
+        );
+        assert_eq!(from_bytes(&tone_wav(24_000, 1, 1.0)).unwrap().seconds, 1.0);
+    }
+
+    #[test]
+    fn a_file_that_says_it_is_longer_than_30_minutes_is_too_long_before_it_is_read() {
+        // Two hours by its header (8 kHz, 8-bit, one channel), two seconds in truth.
+        let data = encode(&tone(8_000, 1, 2.0, 440.0, 0.5), Depth::U8);
+        let file = wav_claiming(Depth::U8, 1, 8_000, &data, 2 * 3_600 * 8_000);
+        let read_to = Arc::new(AtomicU64::new(0));
+        let source = Watched {
+            inner: Cursor::new(file),
+            read_to: read_to.clone(),
+            endless: false,
+        };
+        assert_eq!(
+            decode_source(Box::new(source), None, &LIMITS),
+            Err(DecodeError::TooLong)
+        );
+        // 30 minutes and one sample is too long; 30 minutes is not said to be.
+        let claim = |frames: u32| wav_claiming(Depth::U8, 1, 8_000, &data, frames);
+        assert_eq!(
+            from_bytes(&claim(1_800 * 8_000 + 1)),
+            Err(DecodeError::TooLong)
+        );
+        assert!(from_bytes(&claim(1_800 * 8_000)).is_ok());
+    }
+
+    /// A source that notes how far into it anything was read, and that can go on for ever:
+    /// with `endless`, the same bytes come again and again after its end.
+    struct Watched {
+        inner: Cursor<Vec<u8>>,
+        read_to: Arc<AtomicU64>,
+        endless: bool,
+    }
+
+    impl Read for Watched {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let mut count = self.inner.read(buffer)?;
+            if count == 0 && self.endless && !buffer.is_empty() {
+                // Back to where the sound starts, well after the header.
+                self.inner.set_position(1_024);
+                count = self.inner.read(buffer)?;
+            }
+            self.read_to.fetch_add(count as u64, Ordering::Relaxed);
+            Ok(count)
+        }
+    }
+
+    impl Seek for Watched {
+        fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(to)
+        }
+    }
+
+    impl MediaSource for Watched {
+        fn is_seekable(&self) -> bool {
+            !self.endless
+        }
+
+        fn byte_len(&self) -> Option<u64> {
+            (!self.endless).then(|| self.inner.get_ref().len() as u64)
+        }
+    }
+
+    #[test]
+    fn reading_stops_as_soon_as_the_sound_is_too_long() {
+        // A minute of sound that does not say how long it is, and a limit of two seconds.
+        let data = encode(&tone(16_000, 1, 60.0, 440.0, 0.5), Depth::I16);
+        let file = wav_claiming(Depth::I16, 1, 16_000, &data, u32::MAX);
+        let limits = Limits {
+            max_bytes: MAX_FILE_BYTES,
+            max_seconds: 2.0,
+        };
+        let read_to = Arc::new(AtomicU64::new(0));
+        let source = Watched {
+            inner: Cursor::new(file),
+            read_to: read_to.clone(),
+            endless: false,
+        };
+        assert_eq!(
+            decode_source(Box::new(source), None, &limits),
+            Err(DecodeError::TooLong)
+        );
+        // Two seconds are 64,000 bytes. Not the whole minute was read: no more than the two
+        // seconds and what the reader takes in ahead of itself.
+        let read = read_to.load(Ordering::Relaxed);
+        assert!(read < 64_000 + 4 * 65_536, "{read} bytes were read");
+
+        // Just under the limit is fine.
+        let data = encode(&tone(16_000, 1, 2.0, 440.0, 0.5), Depth::I16);
+        let file = wav_claiming(Depth::I16, 1, 16_000, &data, u32::MAX);
+        let source = Box::new(Cursor::new(file));
+        assert_eq!(decode_source(source, None, &limits).unwrap().seconds, 2.0);
+    }
+
+    #[test]
+    fn a_stream_that_never_ends_is_too_long_and_does_not_run_on() {
+        let data = encode(&tone(8_000, 1, 1.0, 440.0, 0.5), Depth::I16);
+        let file = wav_claiming(Depth::I16, 1, 8_000, &data, u32::MAX);
+        let limits = Limits {
+            max_bytes: MAX_FILE_BYTES,
+            max_seconds: 3.0,
+        };
+        let read_to = Arc::new(AtomicU64::new(0));
+        let source = Watched {
+            inner: Cursor::new(file),
+            read_to: read_to.clone(),
+            endless: true,
+        };
+        assert_eq!(
+            decode_source(Box::new(source), None, &limits),
+            Err(DecodeError::TooLong)
+        );
+        assert!(read_to.load(Ordering::Relaxed) < 48_000 + 4 * 65_536);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn something_that_is_not_a_file_is_not_read() {
+        // It never ends, and it has no size.
+        assert_eq!(
+            decode_file(Path::new("/dev/zero")),
+            Err(DecodeError::Unreadable)
+        );
+    }
+
+    // ---- Files that are not sound, or are broken -----------------------------------------------
+
+    #[test]
+    fn what_cannot_be_opened_or_is_not_sound_is_unreadable() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(
+            decode_file(&folder.path().join("missing.wav")),
+            Err(DecodeError::Unreadable)
+        );
+        // A folder.
+        assert_eq!(decode_file(folder.path()), Err(DecodeError::Unreadable));
+        for (name, bytes) in [
+            ("empty.wav", Vec::new()),
+            ("words.mp3", b"These are words, not sound.\n".repeat(400)),
+            ("zeros.flac", vec![0; 300_000]),
+            ("header.wav", tone_wav(24_000, 1, 2.0)[..40].to_vec()),
+            ("riff.wav", b"RIFF\x04\0\0\0WAVE".to_vec()),
+        ] {
+            let (_folder, path) = on_disk(name, &bytes);
+            assert_eq!(decode_file(&path), Err(DecodeError::Unreadable), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_wav_file_with_a_header_that_makes_no_sense_is_unreadable() {
+        let data = encode(&tone(24_000, 1, 2.0, 440.0, 0.5), Depth::I16);
+        let claimed = data.len() as u32;
+        for (what, channels, rate) in [
+            ("a rate of zero", 1, 0),
+            ("no channels", 0, 24_000),
+            ("nine channels", 9, 24_000),
+            ("65,535 channels", u16::MAX, 24_000),
+            ("a rate of one sample a second", 1, 1),
+            ("a rate of four thousand million", 1, u32::MAX),
+        ] {
+            let file = wav_claiming(Depth::I16, channels, rate, &data, claimed);
+            assert_eq!(from_bytes(&file), Err(DecodeError::Unreadable), "{what}");
+        }
+        // Eight channels is the most.
+        let sound = from_bytes(&tone_wav(24_000, 8, 1.5)).unwrap();
+        assert_is_the_tone(&sound, 1.5, 0.5, "eight channels");
+    }
+
+    #[test]
+    fn samples_that_are_not_numbers_become_silence_and_loud_ones_are_cut_to_full_scale() {
+        let mut samples = tone(24_000, 1, 1.5, 440.0, 0.5);
+        samples[100] = f32::NAN;
+        samples[200] = f32::INFINITY;
+        samples[300] = f32::NEG_INFINITY;
+        samples[400] = 7.5;
+        samples[500] = -1e30;
+        let sound = from_bytes(&wav(Depth::F32, 1, 24_000, &samples)).unwrap();
+        assert_eq!(sound.samples.len(), samples.len());
+        assert_eq!(
+            &sound.samples[98..103],
+            &[samples[98], samples[99], 0.0, samples[101], samples[102]]
+        );
+        assert_eq!(sound.samples[200], 0.0);
+        assert_eq!(sound.samples[300], 0.0);
+        assert_eq!(sound.samples[400], 1.0);
+        assert_eq!(sound.samples[500], -1.0);
+
+        // At another rate, where every sample is worked out from its neighbours, they still
+        // do not spread.
+        let mut samples = tone(48_000, 2, 1.5, 440.0, 0.5);
+        for n in (0..samples.len()).step_by(997) {
+            samples[n] = [f32::NAN, f32::INFINITY, -1e38, 1e38][n % 4];
+        }
+        let sound = from_bytes(&wav(Depth::F32, 2, 48_000, &samples)).unwrap();
+        assert_eq!(sound.samples.len(), 36_000);
+        assert!(
+            sound
+                .samples
+                .iter()
+                .all(|s| s.is_finite() && s.abs() <= 1.0)
+        );
+        assert_eq!(strongest(&sound.samples, 400, 480), 440.0);
+    }
+
+    #[test]
+    fn a_file_cut_short_keeps_the_sound_it_has() {
+        // The header says three seconds; half of them are there.
+        let whole = tone_wav(24_000, 1, 3.0);
+        let cut = &whole[..whole.len() - 72_000];
+        assert_is_the_tone(&from_bytes(cut).unwrap(), 1.5, 0.5, "WAV cut short");
+
+        // Compressed files with their last quarter missing: a little over a second is left.
+        for (name, bytes) in [("MP3", MP3), ("FLAC", FLAC)] {
+            let cut = &bytes[..bytes.len() * 3 / 4];
+            let sound = from_bytes(cut).unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert!(
+                (1.0..1.4).contains(&sound.seconds),
+                "{name}: {}",
+                sound.seconds
+            );
+            assert_eq!(strongest(&sound.samples, 400, 480), 440.0, "{name}");
+        }
+        // The Ogg file holds its sound in two pages, 0.99 seconds and the rest. Without the
+        // second page there is less than a second, from a file that is not whole.
+        assert_eq!(from_bytes(&OGG[..4_300]), Err(DecodeError::Unreadable));
+    }
+
+    #[test]
+    fn a_file_with_a_broken_stretch_keeps_the_sound_around_it() {
+        // An MP3 file with a twentieth of its sound overwritten: what is before and after is
+        // kept.
+        let mut broken = MP3.to_vec();
+        let middle = broken.len() / 2;
+        broken[middle..middle + 150].fill(0xA5);
+        let sound = from_bytes(&broken).unwrap();
+        assert!((1.2..=1.51).contains(&sound.seconds), "{}", sound.seconds);
+        assert!(
+            sound
+                .samples
+                .iter()
+                .all(|s| s.is_finite() && s.abs() <= 1.0)
+        );
+    }
+
+    #[test]
+    fn a_file_broken_from_the_start_is_unreadable_not_too_short() {
+        // A FLAC file whose sound is noise after the header: nothing can be read.
+        let mut broken = FLAC[..200].to_vec();
+        broken.extend((0..6_000u32).map(|n| (n.wrapping_mul(2_654_435_761) >> 24) as u8));
+        assert_eq!(from_bytes(&broken), Err(DecodeError::Unreadable));
+        // An MP3 file with only its first frames: some sound, an error, under one second.
+        let sound = from_bytes(&MP3[..MP3.len() / 3]);
+        assert!(
+            matches!(sound, Err(DecodeError::Unreadable | DecodeError::TooShort)),
+            "{sound:?}"
+        );
+    }
+
+    /// A number that is different each time, and the same on every run.
+    fn next(seed: &mut u64) -> u64 {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        *seed
+    }
+
+    #[test]
+    fn no_damage_to_a_file_makes_reading_panic_or_give_bad_samples() {
+        let wav = tone_wav(22_050, 2, 1.2);
+        let mut seed = 0x2545_F491_4F6C_DD1D;
+        for (name, bytes) in [
+            ("WAV", wav.as_slice()),
+            ("MP3", MP3),
+            ("FLAC", FLAC),
+            ("Ogg", OGG),
+            ("M4A", M4A),
+        ] {
+            for round in 0..20 {
+                let mut damaged = bytes.to_vec();
+                match round % 5 {
+                    // Cut short.
+                    0 => damaged.truncate(next(&mut seed) as usize % bytes.len()),
+                    // One byte of the header set as low or as high as it goes.
+                    4 => {
+                        let at = next(&mut seed) as usize % bytes.len().min(200);
+                        damaged[at] = [0, 0x7F, 0x80, 0xFF][next(&mut seed) as usize % 4];
+                    }
+                    // A few bytes changed, mostly near the start, where the header is.
+                    1 => {
+                        for _ in 0..4 {
+                            let at = next(&mut seed) as usize % bytes.len().min(600);
+                            damaged[at] = next(&mut seed) as u8;
+                        }
+                    }
+                    // A stretch overwritten with one byte.
+                    2 => {
+                        let at = next(&mut seed) as usize % bytes.len();
+                        let to = (at + 1 + next(&mut seed) as usize % 400).min(bytes.len());
+                        damaged[at..to].fill(next(&mut seed) as u8);
+                    }
+                    // A few bytes changed anywhere.
+                    _ => {
+                        for _ in 0..6 {
+                            let at = next(&mut seed) as usize % bytes.len();
+                            damaged[at] ^= 1 << (next(&mut seed) % 8);
+                        }
+                    }
+                }
+                match from_bytes(&damaged) {
+                    Ok(sound) => {
+                        assert!(sound.seconds >= MIN_SECONDS, "{name} {round}");
+                        assert!(sound.seconds <= MAX_SECONDS, "{name} {round}");
+                        assert_eq!(
+                            sound.seconds,
+                            sound.samples.len() as f64 / 24_000.0,
+                            "{name} {round}"
+                        );
+                        assert!(
+                            sound
+                                .samples
+                                .iter()
+                                .all(|s| s.is_finite() && s.abs() <= 1.0),
+                            "{name} {round}"
+                        );
+                    }
+                    Err(error) => assert_ne!(error, DecodeError::TooBig, "{name} {round}"),
+                }
+            }
+        }
+    }
+
+    // ---- The error ----------------------------------------------------------------------------
+
+    #[test]
+    fn an_error_says_what_is_wrong_in_plain_words_and_never_names_the_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("my-private-recording.wav");
+        let missing = decode_file(&path).unwrap_err();
+        std::fs::write(&path, tone_wav(24_000, 1, 0.5)).unwrap();
+        let short = decode_file(&path).unwrap_err();
+        assert_eq!(
+            (missing, short),
+            (DecodeError::Unreadable, DecodeError::TooShort)
+        );
+        for error in [
+            DecodeError::Unreadable,
+            DecodeError::TooShort,
+            DecodeError::TooLong,
+            DecodeError::TooBig,
+        ] {
+            let text = format!("{error} {error:?}");
+            assert!(!text.contains("my-private-recording"), "{text}");
+            assert!(!text.contains(std::path::MAIN_SEPARATOR), "{text}");
+        }
+        assert_eq!(
+            DecodeError::Unreadable.to_string(),
+            "the file could not be read as sound"
+        );
+        assert_eq!(
+            DecodeError::TooShort.to_string(),
+            "the file holds less than one second of sound"
+        );
+        assert_eq!(
+            DecodeError::TooLong.to_string(),
+            "the file holds more than 30 minutes of sound"
+        );
+        assert_eq!(
+            DecodeError::TooBig.to_string(),
+            "the file is larger than 500 MB"
+        );
+        // The error is one of four words and holds nothing else.
+        assert_eq!(std::mem::size_of::<DecodeError>(), 1);
+    }
+}

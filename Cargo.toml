@@ -142,6 +142,15 @@ objc2-core-graphics = { version = "0.3", default-features = false }
 objc2-app-kit = { version = "0.3", default-features = false }
 objc2-screen-capture-kit = { version = "0.3", default-features = false }
 
+# Voice: a person's recordings read into sound and brought to one rate (crates/voice,
+# docs/dev/0.3.0/voice-design.md 6.4). Symphonia with no default features, only the
+# readers Voice offers: MP3, WAV, FLAC, Ogg Vorbis, and AAC in an MP4 file (.m4a, what a
+# phone's voice recorder saves). The three tag readers add no package; without id3v2 an
+# MP3 file behind a large tag (a cover picture) is not found to be an MP3 file at all.
+# rubato with its default FFT resampler.
+symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "wav", "pcm", "flac", "ogg", "vorbis", "aac", "isomp4", "id3v2", "id3v1", "ape"] }
+rubato = "5.1"
+
 # Dev
 proptest = "1"
 

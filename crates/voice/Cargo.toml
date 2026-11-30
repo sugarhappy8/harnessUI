@@ -5,11 +5,21 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Voice's own code with no file or network access: a clip's text cut into the pieces the voice engine speaks, and WAV sound read, joined and written with its AI label."
+description = "Voice's own code with no network access: a clip's text cut into the pieces the voice engine speaks, WAV sound read, joined and written with its AI label, and a person's recordings read into sound."
 
 [lib]
 name = "voice"
 path = "src/lib.rs"
+
+[dependencies]
+# Reads MP3, WAV, FLAC, Ogg Vorbis and M4A files into samples.
+symphonia = { workspace = true }
+# Brings the sound to the one rate the voice engine is given.
+rubato = { workspace = true }
+
+[dev-dependencies]
+# The tests write the sound files they read into a folder of their own.
+tempfile = { workspace = true }
 
 [lints]
 workspace = true
