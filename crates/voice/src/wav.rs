@@ -231,13 +231,20 @@ impl Format {
     /// The samples in a `data` chunk's data, two channels averaged into one. Bytes at the
     /// end that are less than a whole sample, or a whole pair, are dropped.
     fn samples(&self, data: &[u8]) -> Vec<i16> {
-        let sample = |bytes: &[u8]| i16::from_le_bytes([bytes[0], bytes[1]]);
         if self.two_channels {
-            data.chunks_exact(4)
-                .map(|pair| sample(&pair[..2]).midpoint(sample(&pair[2..])))
+            data.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&[a, b, c, d]| {
+                    i16::from_le_bytes([a, b]).midpoint(i16::from_le_bytes([c, d]))
+                })
                 .collect()
         } else {
-            data.chunks_exact(2).map(sample).collect()
+            data.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&pair| i16::from_le_bytes(pair))
+                .collect()
         }
     }
 }
