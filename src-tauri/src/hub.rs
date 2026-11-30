@@ -21,6 +21,8 @@ use crate::state::AppState;
 
 mod compare;
 use compare::{Hub as _, LiveHub};
+// 0.3.0 (F7): what the runner makes of one file, from the file's own first bytes.
+pub(crate) mod file_check;
 // 0.0.7 (P2): which image file a load uses, ones that could not be read, downloading one.
 pub mod image_file;
 
@@ -1022,6 +1024,10 @@ pub struct InstalledModelDto {
     pub projector_path: Option<String>,
     pub summary: Option<serde_json::Value>,
     pub architecture_supported: Option<bool>,
+    /// 0.3.0 (F7): set with `architecture_supported == Some(false)` when no newer version
+    /// would change it (a speech or picture model, a file in an early layout): the row says
+    /// what the model's page says, not that a newer version may open it.
+    pub cant_open_why: Option<models::arch::Why>,
     /// The path the model loaded or loading now was loaded with, when it is this row's
     /// file under any spelling (a link, a mapped drive), so Delete asks before unloading it
     /// (0.0.6 item 8). Sent only then.
@@ -1062,10 +1068,25 @@ pub async fn list_installed_models(
     let models_dir = models_dir(&app).await;
     let in_use = InUse::of(&all);
     let gen_files = state.store.gen_model_files().await?;
+    // 0.3.0 (F7): what each file's own first bytes say about its kind and layout, read once
+    // in a session and off this thread; the list never waits for a slow disk.
+    let kinds = file_check::local_kinds(
+        all.iter().map(|m| m.path.clone()).collect(),
+        file_check::LIST_WAIT,
+    )
+    .await;
+    let dev = dev_engine();
     let mut out = Vec::new();
     for m in all {
-        let stored: StoredSummary =
+        let mut stored: StoredSummary =
             serde_json::from_value(m.gguf_summary.clone()).unwrap_or_default();
+        let file = kinds.get(&m.path);
+        let (architecture_supported, cant_open_why) =
+            installed_verdict(stored.architecture.as_deref(), file, dev);
+        // A row saved without its kind names the one its file gives, for the row's words.
+        if stored.architecture.is_none() {
+            stored.architecture = file.map(|kind| kind.name.clone());
+        }
         let preview = match m.source {
             ModelSource::Download => delete_preview(&m, &models_dir, |f| {
                 in_use.by_other_than(m.id, f) || used_elsewhere(&[], &gen_files, f)
@@ -1084,10 +1105,8 @@ pub async fn list_installed_models(
                 ModelSource::Import => "import".into(),
             },
             projector_path: image.path,
-            architecture_supported: stored
-                .architecture
-                .as_deref()
-                .map(models::arch::is_supported),
+            architecture_supported,
+            cant_open_why,
             summary: stored
                 .architecture
                 .is_some()
@@ -1106,6 +1125,36 @@ pub async fn list_installed_models(
     Ok(out)
 }
 
+/// What a row of Models → Installed says about whether the runner can open its file
+/// (`architecture_supported`, and why when no update would change it). `saved_kind` is the
+/// kind saved with the row when it was installed; `file` what the file's own first bytes say
+/// now (`file_check::local_kind`), when they were read.
+/// The file decides when it could be judged (an early layout is in no saved row, and a row
+/// saved before 0.0.6 has no kind); else the saved kind, where a speech or picture kind is
+/// not for chat whatever the runner knows. `None` first: nothing says what the file is, or a
+/// development engine (`dev_engine`) may know a kind the list lacks.
+fn installed_verdict(
+    saved_kind: Option<&str>,
+    file: Option<&file_check::Kind>,
+    dev_engine: bool,
+) -> (Option<bool>, Option<models::arch::Why>) {
+    if let Some(check) = file.and_then(|kind| kind.check(dev_engine)) {
+        return (Some(check.opens()), check.why());
+    }
+    let Some(kind) = saved_kind.map(str::trim) else {
+        return (None, None);
+    };
+    // Saved from the whole header at install: a file that names no kind ("unknown") cannot
+    // open, and no engine changes that.
+    let named = !kind.is_empty() && kind != "unknown";
+    match models::arch::not_for_chat(Some(kind), None) {
+        Some(why) => (Some(false), Some(why)),
+        None if models::arch::is_supported(kind) => (Some(true), None),
+        None if dev_engine && named => (None, None),
+        None => (Some(false), None),
+    }
+}
+
 /// Whether a development runtime directory is in use (`APP_DEV_LLAMA_DIR`): its engine may know
 /// more kinds than the list of the pinned build does.
 pub(crate) fn dev_engine() -> bool {
@@ -1116,36 +1165,36 @@ pub(crate) fn dev_engine() -> bool {
 /// nothing is downloaded for what the chat cannot open. `None`: it may be. The words are the
 /// page's (`CANT_OPEN` in `words.ts`), each with "Nothing was downloaded". With a development
 /// engine (`dev_engine`) a kind the list lacks is let through: that engine may know it.
+///
+/// The judge is `file_check`'s, the one an Installed row and the chat's model list ask too, so
+/// what they say of a file is what this click does. A header that names no kind is refused
+/// here: it was read at length, and nothing in it says what the file is.
 pub(crate) fn download_refusal(s: &ModelSummary, dev_engine: bool) -> Option<AppError> {
-    let kind = s.architecture.trim();
-    if kind.is_empty() || kind == "unknown" {
+    use file_check::FileCheck;
+    let Some(kind) = file_check::Kind::of_summary(s) else {
         return Some(AppError::new(
             "cant_open",
             "This file does not say what kind of model it is, so this version can't open it.",
             "Pick another file. Nothing was downloaded.",
             String::new(),
         ));
-    }
-    if models::arch::is_speech(kind) {
-        return Some(crate::studio::errors::speech_model());
-    }
-    if models::arch::is_diffusion(kind) {
-        return Some(crate::studio::errors::picture_model());
-    }
-    if s.older_layout {
-        let mut e = early_layout_refusal();
-        e.next_step.push_str(" Nothing was downloaded.");
-        return Some(e);
-    }
-    if !dev_engine && !models::arch::is_supported(kind) {
-        return Some(AppError::new(
+    };
+    match kind.check(dev_engine)? {
+        FileCheck::Opens => None,
+        FileCheck::Speech => Some(crate::studio::errors::speech_model()),
+        FileCheck::Picture => Some(crate::studio::errors::picture_model()),
+        FileCheck::Layout => {
+            let mut e = early_layout_refusal();
+            e.next_step.push_str(" Nothing was downloaded.");
+            Some(e)
+        }
+        FileCheck::UnknownKind => Some(AppError::new(
             "cant_open",
             "This version can't open this model yet.",
             "Check for updates, or pick another model. Nothing was downloaded.",
-            kind.to_string(),
-        ));
+            kind.name,
+        )),
     }
-    None
 }
 
 /// A file in an early layout (an early Inkling 2 upload): an update does not change it.
@@ -2289,6 +2338,76 @@ mod tests {
         assert_eq!(
             refusal(header_of("flux"), true).unwrap().code,
             "picture_model"
+        );
+    }
+
+    /// D6: an installed speech or picture file, or one in an early layout (installed before
+    /// the app refused them), read as fine on its Installed row: only the saved kind's name
+    /// was asked whether the runner knows it, and it knows "kokoro" and "inkling2". The row
+    /// is judged as the model's page and the load judge the file.
+    #[test]
+    fn an_installed_file_that_is_not_for_chat_says_so_on_its_row() {
+        use file_check::Kind;
+        use models::arch::Why;
+        let file = |w: models::gguf::testing::Writer| Kind::of_first_bytes(&w.build());
+        // From the kind saved with the row alone (the file was not read in time).
+        assert_eq!(
+            installed_verdict(Some("qwen3"), None, false),
+            (Some(true), None)
+        );
+        assert_eq!(
+            installed_verdict(Some("futurearch"), None, false),
+            (Some(false), None)
+        );
+        assert_eq!(
+            installed_verdict(Some("kokoro"), None, false),
+            (Some(false), Some(Why::Speech))
+        );
+        assert_eq!(
+            installed_verdict(Some("flux"), None, false),
+            (Some(false), Some(Why::Picture))
+        );
+        // A row saved without its kind: nothing to say. One whose file names none (read whole
+        // when it was installed) cannot open, as before, whatever the engine.
+        assert_eq!(installed_verdict(None, None, false), (None, None));
+        for dev_engine in [false, true] {
+            assert_eq!(
+                installed_verdict(Some("unknown"), None, dev_engine),
+                (Some(false), None)
+            );
+        }
+        // The file's own first bytes: an early layout is in no saved row.
+        let early = file(header_of("inkling2").u32("inkling2.num_loops", 2));
+        assert_eq!(
+            installed_verdict(Some("inkling2"), early.as_ref(), false),
+            (Some(false), Some(Why::Layout))
+        );
+        // They decide for a row saved without its kind too.
+        assert_eq!(
+            installed_verdict(None, file(header_of("kokoro")).as_ref(), false),
+            (Some(false), Some(Why::Speech))
+        );
+        assert_eq!(
+            installed_verdict(None, file(header_of("futurearch")).as_ref(), false),
+            (Some(false), None)
+        );
+        assert_eq!(
+            installed_verdict(None, file(header_of("qwen3")).as_ref(), false),
+            (Some(true), None)
+        );
+        // A development engine may open a kind the list lacks: the row claims nothing then,
+        // as the model's settings do. It never chats with a speech model.
+        assert_eq!(
+            installed_verdict(Some("futurearch"), None, true),
+            (None, None)
+        );
+        assert_eq!(
+            installed_verdict(None, file(header_of("futurearch")).as_ref(), true),
+            (Some(true), None)
+        );
+        assert_eq!(
+            installed_verdict(Some("kokoro"), None, true),
+            (Some(false), Some(Why::Speech))
         );
     }
 

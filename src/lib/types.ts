@@ -498,6 +498,9 @@ export interface InstalledModel {
   projectorPath: string | null;
   summary: ModelSummaryView | null;
   architectureSupported: boolean | null;
+  /** [0.3.0 F7] With `architectureSupported` false: why no update would change it (a speech or
+   *  picture model, a file in an early layout), so the row says what the model's page says. */
+  cantOpenWhy?: CantOpenWhy | null;
   /** [0.0.6 item 8] The path the model loaded now was loaded with, when it is this row's file
    *  under any spelling (a link, a mapped drive). Sent only then. */
   loadedAs?: string;

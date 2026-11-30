@@ -698,6 +698,41 @@ describe("Models → Installed: a model this version can't open yet", () => {
     expect(row.textContent).toContain("the “fu[U+202E]ture” kind of model");
   });
 
+  // D6: an installed speech or picture file, or one in an early layout (installed before the
+  // app refused them), read as fine on its row and failed when it was loaded. The row now says
+  // what the model's own page says, and promises no update: none would change it.
+  for (const [why, kind, words] of [
+    ["speech", "kokoro", "This is a speech or sound model. It can't chat, and nothing in this app uses it."],
+    ["picture", "flux", "This is a picture or video model. It can't chat. Add it in Studio → Get models."],
+    [
+      "layout",
+      "inkling2",
+      "This file is in an early layout. Its maker uploaded it before the format was final, so this version can't read it, and an update won't change that. Look for a newer upload of the same model.",
+    ],
+  ] as const) {
+    it(`says what its page says for a file that is not for an update to fix (${why})`, async () => {
+      const file: InstalledModel = {
+        ...FUTURE,
+        fileName: `${kind}.gguf`,
+        path: `/models/${kind}.gguf`,
+        summary: { ...FUTURE.summary!, architecture: kind },
+        cantOpenWhy: why,
+      };
+      ipcMock.listInstalledModels.mockResolvedValue([SMALL, file]);
+      const row = await rowOf(file);
+      expect(row.textContent).toContain(words);
+      // No update is promised, and none is offered.
+      expect(row.textContent).not.toMatch(/Can't open yet|A newer version may open it/);
+      expect(Array.from(row.querySelectorAll("button")).some((b) => b.textContent === "Check for updates")).toBe(false);
+      // No verdict, no image file offer, and Use is off with that line as its reason.
+      expect(row.textContent).not.toMatch(/Fits|Too large|image file/i);
+      const use = Array.from(row.querySelectorAll("button")).find((b) => b.textContent === "Use") as HTMLButtonElement;
+      expect(use.disabled).toBe(true);
+      expect(use.getAttribute("title")).toBe(words.slice(0, words.indexOf(".")));
+      expect(row.querySelector(`[id="${use.getAttribute("aria-describedby")}"]`)?.textContent).toBe(words);
+    });
+  }
+
   it("leaves a row whose kind nobody knows (null) as it was", async () => {
     const unknown = { ...FUTURE, architectureSupported: null, fileName: "maybe.gguf" };
     ipcMock.listInstalledModels.mockResolvedValue([unknown]);

@@ -274,8 +274,10 @@ function Row(props: {
 }) {
   const { model: m, info } = props;
   const compare = useAddToComparison({ installedPath: m.path });
-  // This version's model runner does not know the file's kind (the list is of the pinned build,
-  // judged from the file's own header): nothing that says it could run is shown with it.
+  // This version's model runner cannot open the file: it does not know its kind (the list is of
+  // the pinned build), or the file is a speech or picture model or in an early layout
+  // (`cantOpenWhy`). Judged from the file's own header; nothing that says it could run is shown
+  // with it.
   const cantOpen = m.architectureSupported === false;
   const whyId = useId();
   const verdict: Verdict | null = info && !cantOpen ? (info.tooLarge ? "red" : info.fit) : null;
@@ -305,7 +307,7 @@ function Row(props: {
           )}
           {m.source === "import" && <Badge>imported</Badge>}
         </div>
-        {cantOpen && <CantOpenLine id={whyId} architecture={m.summary?.architecture} />}
+        {cantOpen && <CantOpenLine id={whyId} architecture={m.summary?.architecture} why={m.cantOpenWhy} />}
         {!cantOpen && <ImageFileLine model={m} onChanged={props.onChanged} />}
         <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-fg-muted">
           {info && verdict && (
@@ -353,7 +355,7 @@ function Row(props: {
         type="button"
         onClick={props.onUse}
         disabled={cantOpen}
-        title={cantOpen ? CANT_OPEN.title : undefined}
+        title={cantOpen ? (m.cantOpenWhy ? CANT_OPEN[m.cantOpenWhy].title : CANT_OPEN.title) : undefined}
         aria-describedby={cantOpen ? whyId : undefined}
         className="rounded-md bg-accent px-3 py-1 text-xs text-accent-fg disabled:opacity-40"
       >
