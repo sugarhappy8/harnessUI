@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { render } from "@testing-library/react";
+import { render, within } from "@testing-library/react";
 import { Markdown } from "../components/Markdown";
 
 describe("Markdown safety", () => {
@@ -64,5 +64,58 @@ describe("Markdown code highlighting", () => {
     expect(container.querySelector("script")).toBeNull();
     expect(container.querySelector("img")).toBeNull();
     expect(container.textContent).toContain("<script>alert(1)</script>");
+  });
+});
+
+// [0.3.0 C2] How an answer's blocks are framed. What is pinned here is what a reader relies on:
+// the language a block was given (and no made-up word when it was given none), the button that
+// copies it, and that wide code and wide tables scroll inside their own frame, never the chat.
+describe("Markdown blocks (0.3.0 C2)", () => {
+  /** A code block's frame: the box that holds its header line and its `pre`. */
+  const frameOf = (container: HTMLElement) => container.querySelector("pre")!.parentElement as HTMLElement;
+
+  it("names the language the fence gave in the block's header line, beside Copy code", () => {
+    const { container } = render(<Markdown text={"```rust\nlet x = 1;\n```"} />);
+    const header = frameOf(container).firstElementChild as HTMLElement;
+    expect(header.nextElementSibling?.tagName).toBe("PRE");
+    expect(header.querySelector("[data-code-language]")?.textContent).toBe("rust");
+    expect(header.contains(within(container).getByRole("button", { name: "Copy code" }))).toBe(true);
+  });
+
+  it("names nothing when the fence gave no language, and still offers Copy code", () => {
+    const { container } = render(<Markdown text={"```\n[ ] 08:10 Train\n```"} />);
+    const header = frameOf(container).firstElementChild as HTMLElement;
+    expect(header.querySelector("[data-code-language]")).toBeNull();
+    // Only the button's words: no stand-in word such as "code" for a language nobody gave.
+    expect(header.textContent).toBe("Copy code");
+    expect(header.contains(within(container).getByRole("button", { name: "Copy code" }))).toBe(true);
+  });
+
+  it("scrolls a long line of code inside its block", () => {
+    const { container } = render(<Markdown text={"```\n" + "x".repeat(400) + "\n```"} />);
+    expect(container.querySelector("pre")!.className).toContain("overflow-x-auto");
+    // The frame cuts nothing off the page: the block's own scrolling takes the long line.
+    expect(frameOf(container).className).toContain("overflow-hidden");
+  });
+
+  it("puts a table in a frame of its own that scrolls sideways", () => {
+    const { container } = render(<Markdown text={"| a | b |\n| --- | --- |\n| 1 | 2 |"} />);
+    const table = container.querySelector("table")!;
+    const frame = table.parentElement as HTMLElement;
+    expect(frame.className).toContain("overflow-x-auto");
+    expect(frame.className).toContain("max-w-full");
+    // Cells keep their words whole, so a wide table scrolls instead of breaking words apart.
+    expect(table.className).toContain("wrap-normal");
+    expect(container.querySelectorAll("th")).toHaveLength(2);
+    expect(container.querySelectorAll("td")).toHaveLength(2);
+  });
+
+  it("draws every heading level as a heading, never as plain text", () => {
+    const { container } = render(<Markdown text={"# a\n\n## b\n\n### c\n\n#### d\n\n##### e\n\n###### f"} />);
+    const scale = ["text-view-title", "text-title", "text-section", "text-section", "text-section", "text-section"];
+    scale.forEach((size, i) => {
+      const heading = container.querySelector(`h${i + 1}`)!;
+      expect(heading.className.split(" "), `h${i + 1}`).toContain(size);
+    });
   });
 });

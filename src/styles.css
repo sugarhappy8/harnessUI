@@ -490,10 +490,14 @@ button:not(:disabled):active {
     0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
-/* Text of the conversation: a little larger and airier than the interface around it. */
+/* Text of the conversation: a little larger and airier than the interface around it. A word
+   too long for the column (an address, a hash) breaks where the line ends, so a message is
+   never wider than its column and nothing is cut off; a table keeps its words whole and
+   scrolls inside its own frame instead (`wrap-normal` in Markdown.tsx). */
 .chat-text {
   font-size: 15px;
   line-height: 1.65;
+  overflow-wrap: anywhere;
 }
 
 /* Code inside a block has the block's background, not the inline chip's. */
