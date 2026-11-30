@@ -421,6 +421,82 @@ describe("files dropped or pasted (0.3.0 F3)", () => {
   });
 });
 
+// [0.3.0 F3] A local model loaded without its picture file reads no pictures. The box took
+// them all the same, and the app refused the message after Send. The chat now tells the box
+// (`picturesReason`): it says so under the pictures and Send is off while one is attached.
+describe("a model that can't read pictures (0.3.0 F3)", () => {
+  afterEach(cleanup);
+
+  const REASON = "This model can't read pictures";
+  const picture = { mime: "image/png", fileName: "screenshot.png", data: "iVBORw0KGgoShot" };
+  const attach = () =>
+    act(() => {
+      window.dispatchEvent(new CustomEvent(COMPOSE_IMAGES_EVENT, { detail: [picture] }));
+    });
+  const sendButton = () => screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
+
+  function show(disabledReason: string | null = null) {
+    const onSend = vi.fn().mockResolvedValue(true);
+    render(
+      <Composer
+        busy={false}
+        disabledReason={disabledReason}
+        picturesReason={REASON}
+        chatId={3}
+        onSend={onSend}
+        onStop={() => undefined}
+      />,
+    );
+    return { onSend, box: screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement };
+  }
+
+  it("says so under the attached pictures and turns Send off, until they are removed", async () => {
+    const { box, onSend } = show();
+    type(box, "What is in this picture?");
+    // Nothing to say while no picture is attached.
+    expect(screen.queryByText(REASON)).toBeNull();
+    expect(sendButton().disabled).toBe(false);
+    attach();
+    expect(within(screen.getByRole("group", { name: "Attachments" })).getByText(REASON)).toBeTruthy();
+    expect(sendButton().disabled).toBe(true);
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    expect(onSend).not.toHaveBeenCalled();
+    // The text can still be changed, and the picture taken away.
+    type(box, "Never mind the picture.");
+    expect(box.value).toBe("Never mind the picture.");
+    fireEvent.click(screen.getByRole("button", { name: "Remove screenshot.png" }));
+    expect(screen.queryByText(REASON)).toBeNull();
+    expect(sendButton().disabled).toBe(false);
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    expect(onSend).toHaveBeenCalledWith("Never mind the picture.", [], [], []);
+  });
+
+  it("leaves files that are not pictures alone", async () => {
+    const { box, onSend } = show();
+    fireEvent.paste(box, { clipboardData: { files: [new File(["notes"], "notes.txt", { type: "text/plain" })] } });
+    await screen.findByText("notes.txt");
+    expect(screen.queryByText(REASON)).toBeNull();
+    expect(sendButton().disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(sendButton());
+    });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend.mock.calls[0]?.[2]).toHaveLength(1);
+  });
+
+  it("gives way to the reason the whole box is off: one reason shows at a time", () => {
+    const { box } = show("The model is still loading…");
+    attach();
+    expect(screen.queryByText(REASON)).toBeNull();
+    expect(box.placeholder).toBe("The model is still loading…");
+    expect(sendButton().disabled).toBe(true);
+  });
+});
+
 describe("mention text", () => {
   it("finds the @query before the caret", () => {
     expect(mentionQueryAt("see @src/li", 11)).toEqual({ start: 4, query: "src/li" });

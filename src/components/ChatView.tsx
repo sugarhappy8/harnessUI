@@ -1,7 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Brain, FileText, PanelRight, Settings2 } from "lucide-react";
 import * as ipc from "../lib/ipc";
-import { aboutWords, switchWaitingReason } from "../lib/words";
+import { aboutWords, COMPOSER_WORDS, switchWaitingReason } from "../lib/words";
 import { useApp, toErrorInfo, turnChatId } from "../store/app";
 import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
 import { MessageItem } from "./MessageItem";
@@ -322,6 +322,11 @@ export function ChatView() {
   // [0.0.7 P6] The app writes one reply at a time; the line above the box names the chat.
   if (disabledReason === null && elsewhere !== null)
     disabledReason = "You can send when the reply in the other chat is done";
+  // [0.3.0 F3] A local model loaded without its picture file reads no pictures, and the app
+  // refuses a message that has one. Known only once the model is ready, and about this chat
+  // only when the loaded model is its own (with no chat open, sending starts one on the loaded
+  // model). The message box says so under an attached picture, and only its Send is off.
+  const readsNoPictures = runtime?.state === "ready" && !runtime.vision && (detail ? loadedHere : true);
 
   // Context usage: the last known prompt + completion tokens against the context size.
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
@@ -686,6 +691,7 @@ export function ChatView() {
       <Composer
         busy={busyHere}
         disabledReason={disabledReason}
+        picturesReason={readsNoPictures ? COMPOSER_WORDS.cantReadPictures : null}
         chatId={detail?.chat.id ?? null}
         onSend={(t, images, documents, mentions) => send(t, undefined, images, documents, mentions)}
         onStop={() => void (detail ? stop(detail.chat.id) : undefined)}

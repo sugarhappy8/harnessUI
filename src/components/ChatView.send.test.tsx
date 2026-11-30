@@ -229,3 +229,73 @@ describe("a Stop the app could not do", () => {
     expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
   });
 });
+
+// [0.3.0 F3] A local model loaded without its picture file reads no pictures (the runtime's
+// `vision`). The chat says so under an attached picture and turns Send off, instead of letting
+// the app refuse the message after it was sent.
+describe("a picture attached for a model that can't read pictures", () => {
+  const REASON = "This model can't read pictures";
+  const B = "/models/b.gguf";
+  const picture = { mime: "image/png", fileName: "screenshot.png", data: "iVBORw0KGgoShot" };
+  const attach = () =>
+    act(() => {
+      window.dispatchEvent(new CustomEvent("app:compose-images", { detail: [picture] }));
+    });
+  const sendButton = () => screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
+
+  it("says so under the picture and turns Send off; the app is not asked", async () => {
+    show(chat(1, `local:${A}`), ready(A, { vision: false }));
+    type("What is in this picture?");
+    attach();
+    expect(screen.getByRole("img", { name: "screenshot.png" })).toBeTruthy();
+    expect(screen.getByText(REASON)).toBeTruthy();
+    expect(sendButton().disabled).toBe(true);
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+    });
+    expect(ipcMock.sendMessage).not.toHaveBeenCalled();
+    // Without the picture, the message goes.
+    fireEvent.click(screen.getByRole("button", { name: "Remove screenshot.png" }));
+    expect(screen.queryByText(REASON)).toBeNull();
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+    });
+    await waitFor(() => expect(ipcMock.sendMessage).toHaveBeenCalledTimes(1));
+  });
+
+  it("says so with no chat open too: the new chat would use the loaded model", () => {
+    show(null, ready(A, { vision: false }));
+    attach();
+    expect(screen.getByText(REASON)).toBeTruthy();
+    expect(sendButton().disabled).toBe(true);
+  });
+
+  it("says nothing for a model that reads pictures, or one on an endpoint", () => {
+    show(chat(1, `local:${A}`), ready(A, { vision: true }));
+    attach();
+    expect(screen.queryByText(REASON)).toBeNull();
+    expect(sendButton().disabled).toBe(false);
+    cleanup();
+    // The loaded local model reads none, but this chat's model is not that one.
+    show(chat(2, "remote:1:m"), ready(A, { vision: false }));
+    attach();
+    expect(screen.queryByText(REASON)).toBeNull();
+    expect(sendButton().disabled).toBe(false);
+  });
+
+  it("gives way to a model that is not loaded or still loading: one reason at a time", () => {
+    // Another model is loaded, without its picture file.
+    show(chat(1, `local:${B}`), ready(A, { vision: false }));
+    attach();
+    expect(screen.queryByText(REASON)).toBeNull();
+    expect(box().placeholder).toBe("b.gguf is not loaded. Choose Load at the top.");
+    expect(sendButton().disabled).toBe(true);
+    cleanup();
+    // The chat's own model is still loading: what it reads is not known yet.
+    show(chat(3, `local:${A}`), { ...ready(A, { vision: false }), state: "starting" });
+    attach();
+    expect(screen.queryByText(REASON)).toBeNull();
+    expect(box().placeholder).toBe("The model is still loading…");
+    expect(sendButton().disabled).toBe(true);
+  });
+});

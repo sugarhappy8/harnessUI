@@ -171,6 +171,11 @@ function messageOf(err: unknown): string {
 export function Composer(props: {
   busy: boolean;
   disabledReason: string | null;
+  /** [0.3.0 F3] Why a message with a picture cannot be sent (the chat's model reads none);
+   *  null when it can. Shown under the attached pictures, and only Send is off: the text can
+   *  still be changed and the pictures removed. `disabledReason` comes first: one reason shows
+   *  at a time. */
+  picturesReason?: string | null;
   /** The open chat; its approved folders are what `@` can mention. */
   chatId?: number | null;
   /** [0.3.0 F3] Sends the message and answers whether the app took it. The box keeps what
@@ -183,6 +188,7 @@ export function Composer(props: {
   const workingFolderName = useWorkingFolderName(chatId);
   const [draft, setDraft] = useState<Draft>(NOTHING);
   const { text, images, documents, chips } = draft;
+  const picturesOff = images.length > 0 && props.disabledReason === null ? (props.picturesReason ?? null) : null;
   const setText = useCallback<Dispatch<SetStateAction<string>>>(
     (value) => setDraft((d) => ({ ...d, text: typeof value === "function" ? value(d.text) : value })),
     [],
@@ -319,6 +325,7 @@ export function Composer(props: {
   async function submit() {
     const t = text.trim();
     if ((!t && images.length === 0 && documents.length === 0) || props.busy || props.disabledReason || sending) return;
+    if (picturesOff !== null) return;
     // Only chips whose `@name` is still in the text are sent.
     const mentions = chipsInText(chips, t).map((c) => c.input);
     const sent: Sent = { text, images, documents };
@@ -407,6 +414,7 @@ export function Composer(props: {
             <span className="text-xs text-warning">{COMPOSER_WORDS.tooManyFiles(MAX_DOCUMENTS)}</span>
           )}
           {draft.problem && <span className="text-xs text-danger">{draft.problem}</span>}
+          {picturesOff !== null && <span className="w-full text-xs text-warning">{picturesOff}</span>}
         </div>
       )}
       <div className="relative mx-auto max-w-3xl">
@@ -518,7 +526,12 @@ export function Composer(props: {
             <button
               type="button"
               onClick={() => void submit()}
-              disabled={(!text.trim() && images.length === 0 && documents.length === 0) || props.disabledReason !== null || sending}
+              disabled={
+                (!text.trim() && images.length === 0 && documents.length === 0) ||
+                props.disabledReason !== null ||
+                picturesOff !== null ||
+                sending
+              }
               className="btn-primary rounded-xl p-2.5"
               aria-label="Send"
               title="Send (Enter)"

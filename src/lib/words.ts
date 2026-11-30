@@ -1817,6 +1817,9 @@ export const COMPOSER_WORDS = {
   tooManyPictures: (max: number) => `${max} pictures at most in one message. The rest were not added.`,
   /** [0.3.0 F3] The same for files that are not pictures (PDFs, text files). */
   tooManyFiles: (max: number) => `${max} files at most in one message. The rest were not added.`,
+  /** [0.3.0 F3] Under the attached pictures, and why Send is off: the chat's local model was
+   *  loaded without its picture file, and the app refuses a message with a picture then. */
+  cantReadPictures: "This model can't read pictures",
 } as const;
 
 /** A result's name in Studio's gallery: "picture 2 of 4" among a run's results, "video" alone. */
