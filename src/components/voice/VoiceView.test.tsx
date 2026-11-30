@@ -1,6 +1,6 @@
 // Voice's view (0.3.0 Task W1, design 6.1): the top bar, the processor note under it, the first
-// run ("Get a voice model" with the suggested models) while no model is chosen, the layout with
-// its placeholders once one is, Get models as a full view, and the banner every failure goes to.
+// run ("Get a voice model" with the suggested models) while no model is installed, the layout
+// with its stand-ins once one is, Get models as a full view, and the banner every failure goes to.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import type { DownloadGroup, ErrorInfo } from "../../lib/types";
@@ -156,9 +156,11 @@ describe("with no model chosen", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("the text box is there, with nothing made yet left unsaid", async () => {
+  it("has no text box and no Create: there is nothing to speak with yet", async () => {
     await showVoice();
-    expect(screen.getByRole("textbox", { name: "Text to speak" })).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Text to speak" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Make a clip" })).toBeNull();
   });
 });
 
@@ -205,32 +207,58 @@ describe("a suggested model's download", () => {
     expect(kokoro.getByRole("button", { name: "Download" })).toBeTruthy();
   });
 
-  it("done, says Ready with Use it, and the first run stays until Use it is pressed", async () => {
+  it("done on the first run, its model is chosen: the composer takes the first run's place, with the cursor in the text box", async () => {
     await downloading();
     vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
     await act(async () => events.download!(download({ status: "done", bytesDone: 270_000_000 })));
     await flush();
-    await act(async () => heard.modelsChanged!());
-    await flush();
-    // Still the first run: nothing was chosen for the person.
+    expect(screen.queryByRole("heading", { name: "Get a voice model" })).toBeNull();
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    // The first model used becomes the default, so reading aloud in a chat has a model too.
+    expect(api.voiceSetPrefs).toHaveBeenCalledWith({ defaultModelId: KOKORO.id });
+    screen.getByText("Nothing made yet.");
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Text to speak" }));
+  });
+
+  it("back at Voice after a model finished installing meanwhile, that model is chosen and the first run is over", async () => {
+    await showVoice();
     expect(screen.getByRole("heading", { name: "Get a voice model" })).toBeTruthy();
-    const kokoro = within(card("Kokoro 82M"));
-    kokoro.getByText("Ready");
-    expect(kokoro.queryByRole("button", { name: "Download" })).toBeNull();
+    await act(async () => useStudio.getState().showChat());
+    // Its download ended while the chat was shown, and its event was missed.
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    await act(async () => useStudio.getState().showVoice());
+    await flush();
+    expect(screen.queryByRole("heading", { name: "Get a voice model" })).toBeNull();
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    expect(screen.getByRole("textbox", { name: "Text to speak" })).toBeTruthy();
+  });
+
+  it("done while another model is chosen, says Ready with Use it, which picks it and puts the cursor in the text box", async () => {
+    const group = download({ id: "voice-group-2", label: "Qwen3-TTS 1.7B Base", voiceModelId: QWEN.id });
+    ipc.listDownloads.mockResolvedValue([group]);
+    await showVoice({
+      models: models([KOKORO], { "qwen3-tts-1.7b-base": { downloadGroup: group.id } }),
+      prefs: { ...PREFS, defaultModelId: KOKORO.id },
+    });
+    await click(screen.getByRole("button", { name: "Get models" }));
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO, QWEN]));
+    await act(async () => events.download!({ ...group, status: "done", bytesDone: group.bytesTotal }));
+    await flush();
+    // Nothing was chosen for the person: Kokoro still speaks.
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    const qwen = within(card("Qwen3-TTS 1.7B Base"));
+    qwen.getByText("Ready");
     const focused = vi.fn();
     window.addEventListener("app:focus-voice-text", focused);
     try {
-      await click(kokoro.getByRole("button", { name: "Use it" }));
+      await click(qwen.getByRole("button", { name: "Use it" }));
       await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
       expect(focused).toHaveBeenCalledTimes(1);
     } finally {
       window.removeEventListener("app:focus-voice-text", focused);
     }
-    expect(useVoice.getState().modelId).toBe(KOKORO.id);
-    // The first model used becomes the default, so reading aloud in a chat has a model too.
-    expect(api.voiceSetPrefs).toHaveBeenCalledWith({ defaultModelId: KOKORO.id });
-    expect(screen.queryByRole("heading", { name: "Get a voice model" })).toBeNull();
-    screen.getByText("Nothing made yet.");
+    expect(useVoice.getState()).toMatchObject({ modelId: QWEN.id, getModelsOpen: false });
   });
 });
 

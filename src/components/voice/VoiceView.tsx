@@ -3,7 +3,7 @@ import { ArrowLeft } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import { VOICE } from "../../lib/words";
 import { useStudio } from "../../store/studio";
-import { followVoice, useVoice } from "../../store/voice";
+import { followVoice, isFirstRun, useVoice } from "../../store/voice";
 import { ErrorBanner } from "../ErrorBanner";
 import { RUN_CARD } from "../studio/styles";
 import { FOCUS_RING } from "../ui/styles";
@@ -25,14 +25,20 @@ import type { VoiceEngineStatus } from "./types";
 // follows its events and the app's downloads (`followVoice`) for as long as the app runs (App
 // keeps this view mounted), so a model that finishes while the chat is shown is listed at once.
 //
-// This task leaves two parts for Task W2, each a component of its own below: the clips (here a
-// plain list of what was made, or "Nothing made yet.") and the composer (here only the text
-// box, which keeps what is typed).
+// The first run (Task W2): it shows while no model is chosen and none is installed, by the
+// store's one rule (`isFirstRun`); the text box is there exactly when it is not, so the first
+// run has nothing to type in and nothing to press but the models' own buttons. A model that
+// finishes installing is chosen by the store as it reads the models, whether Voice is shown
+// then (the text box takes the first run's place, with the cursor in it) or shown again later.
+//
+// Two parts are still Task W1's stand-ins, each a component of its own below: the clips (a
+// plain list of what was made, or "Nothing made yet.") and the composer (only the text box,
+// which keeps what is typed).
 
 export function VoiceView() {
   const shown = useStudio((s) => s.view === "voice");
   const loaded = useVoice((s) => s.loaded);
-  const firstRun = useVoice((s) => s.modelId === null);
+  const firstRun = useVoice(isFirstRun);
   const getModelsOpen = useVoice((s) => s.getModelsOpen);
   const scroller = useRef<HTMLElement>(null);
 
@@ -58,6 +64,20 @@ export function VoiceView() {
     const el = scroller.current;
     if (el) el.scrollTop = 0;
   }, [getModelsOpen]);
+
+  // The first run over while it was on screen (its model finished installing and was chosen):
+  // the buttons that had focus went with it, so the cursor goes to the text box, unless focus
+  // is somewhere else by now.
+  const onFirstRun = useRef(false);
+  useEffect(() => {
+    const was = onFirstRun.current;
+    onFirstRun.current = loaded && shown && firstRun;
+    if (!was || firstRun || !shown) return;
+    const now = document.activeElement;
+    if (now === null || now === document.body) {
+      requestAnimationFrame(() => window.dispatchEvent(new Event("app:focus-voice-text")));
+    }
+  }, [loaded, shown, firstRun]);
 
   return (
     <div className="studio-page flex min-w-0 flex-1 flex-col" data-voice-view>
@@ -87,8 +107,9 @@ export function VoiceView() {
             </div>
           )}
         </main>
-        {/* Get models is a full view: no text box under it. */}
-        {loaded && !getModelsOpen && (
+        {/* Only once a model is chosen: the first run has no text box. Get models is a full
+            view: no text box under it. */}
+        {loaded && !getModelsOpen && !firstRun && (
           <div className="shrink-0 px-4 pt-1 pb-3">
             <Composer />
           </div>

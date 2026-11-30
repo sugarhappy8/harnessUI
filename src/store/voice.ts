@@ -8,6 +8,11 @@
 // Voice speaks with, the voice chosen and the text typed; whether Get models is open; and one
 // action for every command of the Voice contract (../components/voice/api.ts).
 //
+// Task W2, making clips: the first run's one rule (`isFirstRun`, and the model the store chooses
+// when one is installed and none chosen, whichever read found it); *Make again*; the playback
+// speed, kept for the session; and the one sound that plays at a time (`playbackStarted`,
+// `playbackEnded`, `stopAllPlayback`).
+//
 // Where a failure goes. An action rejects with what went wrong, and whoever called it shows it:
 // `fail` puts it on the section's banner (`error`), and a dialog may show it beside what was
 // pressed instead. What the store starts by itself (the models read again after an event, the
@@ -58,15 +63,21 @@ export interface VoiceState {
   error: ErrorInfo | null;
   /** Whether Get models is open (a full view, in place of the clips and the text box). */
   getModelsOpen: boolean;
-  /** The model Voice speaks with; `null` while none is chosen, which shows the first run. It
-   *  starts at the preferences' default model when that is installed, else at the first
-   *  installed one. A model that arrives while the first run is shown is not chosen for the
-   *  person: its card offers *Use it*. */
+  /** The model Voice speaks with; `null` only while none is installed, which shows the first
+   *  run (`isFirstRun`). Whenever the models are read with one installed and none chosen (or
+   *  the chosen one gone), one is chosen: the preferences' default model when it is installed,
+   *  else the first installed one. So a model that finishes installing ends the first run,
+   *  whether Voice was shown then or is shown again later. A model that arrives while another
+   *  is chosen changes nothing: its card offers *Use it*. */
   modelId: string | null;
   /** The voice chosen; it starts at the preferences' default voice. */
   voice: VoiceChoice;
   /** The text typed in the text box. */
   text: string;
+  /** How fast clips play: 0.75, 1, 1.25 or 1.5. Kept for the session, not in the preferences. */
+  speed: number;
+  /** The clip Create last started here; the view brings its card into sight. */
+  startedClip: string | null;
   /** The voice models' downloads that finished while Voice followed them, by download group id,
    *  newest first: their cards say "Ready" with *Use it* until the model is used. */
   doneDownloads: string[];
@@ -81,12 +92,18 @@ export interface VoiceState {
   fail(e: unknown): void;
   dismissError(): void;
   showGetModels(open: boolean): void;
-  /** *Use it*: installed model `id` is the one Voice speaks with, and Get models closes. While
-   *  the preferences have no default model that is installed, it becomes the default too, so
-   *  reading aloud in a chat has a model without a visit to Settings. */
+  /** *Use it*, and a model picked in the model sheet: installed model `id` is the one Voice
+   *  speaks with, and Get models closes. While the preferences have no default model that is
+   *  installed, it becomes the default too, so reading aloud in a chat has a model without a
+   *  visit to Settings. A built-in voice the model does not have gives way to its own voice. */
   pickModel(id: string): void;
   setVoice(voice: VoiceChoice): void;
   setText(text: string): void;
+  setSpeed(speed: number): void;
+  /** *Make again*: puts `clip`'s text, model and voice back in the composer, and starts nothing.
+   *  Says which of the two could be put back: a model that is gone leaves the one chosen, and a
+   *  voice that cannot be found leaves the model's own voice chosen. */
+  makeAgain(clip: VoiceClip): { model: boolean; voice: boolean };
   /** A clip's state from its event or a command's answer; of two copies of a clip, only the one
    *  with the higher `seq` is kept. */
   applyClip(clip: VoiceClip): void;
@@ -99,7 +116,8 @@ export interface VoiceState {
   /** Download on a suggested model's card: starts it, reads the downloads and the models again
    *  so the card shows it, and returns the download group's id. */
   downloadSuggested(catalogId: string): Promise<string>;
-  /** Loads a model once so its voices are known; it takes its place among the installed ones. */
+  /** Loads a model once so its voices are known; it takes its place among the installed ones.
+   *  Asked again while the answer is on its way, it is that same ask. */
   prepareModel(id: string): Promise<VoiceModel>;
   deleteModel(id: string): Promise<void>;
   refreshEngine(): Promise<void>;
@@ -116,7 +134,7 @@ export interface VoiceState {
   /** Deletes a voice; when it was the one chosen, the model's own voice is. */
   deleteVoice(id: string): Promise<void>;
   voiceReference(id: string): Promise<ArrayBuffer>;
-  /** Create: the new clip joins the clips at the top. */
+  /** Create: the new clip joins the clips at the top, and is `startedClip`. */
   startClip(text: string, modelId: string, voice: VoiceChoice): Promise<VoiceClip>;
   cancelClip(id: string): Promise<void>;
   /** *Show older*: the page of clips after the ones held; nothing when there is none. */
@@ -167,6 +185,47 @@ function startingModel(models: VoiceModels | null, prefs: VoicePrefs | null): st
   return models?.installed[0]?.id ?? null;
 }
 
+/** The first run's rule, in one place: "Get a voice model" shows while no model is chosen and
+ *  none is installed. With one installed and none chosen the store chooses one as it reads the
+ *  models (`modelId`), so the two never disagree: the composer is there exactly when a model
+ *  is chosen. */
+export function isFirstRun(s: Pick<VoiceState, "modelId" | "models">): boolean {
+  return s.modelId === null && (s.models?.installed.length ?? 0) === 0;
+}
+
+/** `voice` as it stands once `model` is the one chosen: a built-in voice the model is not known
+ *  to have gives way to the model's own voice. A voice of the person's stays (the composer
+ *  says when the model cannot use it). */
+function voiceFor(voice: VoiceChoice, model: VoiceModel | undefined): VoiceChoice {
+  if (voice.kind !== "builtIn") return voice;
+  return model?.voices?.includes(voice.name) ? voice : { kind: "default" };
+}
+
+/** The voice to start with: the preferences' default voice, unless it is a built-in voice the
+ *  chosen model is known not to have (a model never loaded is taken at the preferences' word). */
+function startingVoice(prefs: VoicePrefs, model: VoiceModel | undefined): VoiceChoice {
+  const voice = prefs.defaultVoice;
+  if (voice.kind !== "builtIn" || !model || model.voices === null) return voice;
+  return model.voices.includes(voice.name) ? voice : { kind: "default" };
+}
+
+/** The voice `clip`'s label names, among the person's voices and `model`'s built-in ones (the
+ *  model the composer then holds): "Mira", "af_heart", or the first of "Mira, Tom" that is
+ *  found. A clip made with its model's own voice is named by that voice or by the model.
+ *  `null` when it cannot be found ("voice deleted", or a voice renamed since). The clip
+ *  records the voice by its label only. */
+function voiceOfClip(clip: VoiceClip, voices: Voice[], model: VoiceModel | undefined): VoiceChoice | null {
+  const label = clip.voiceLabel;
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  for (const name of [label, ...label.split(",")]) {
+    const own = voices.find((v) => same(v.name, name));
+    if (own) return { kind: "own", voiceId: own.id };
+    const builtIn = model?.voices?.find((v) => same(v, name));
+    if (builtIn !== undefined) return { kind: "builtIn", name: builtIn };
+  }
+  return label.trim() === "" || same(label, clip.modelName) ? { kind: "default" } : null;
+}
+
 /** Whether `group` downloads a voice model: the backend says which (`voiceModelId`), or a
  *  suggested model names it as its download. */
 function isVoiceDownload(group: VoiceDownloadGroup, models: VoiceModels | null): boolean {
@@ -183,19 +242,60 @@ let modelsAsked = 0;
  *  runs the view's effect twice), it is that same read, never a second one beside it. */
 let loading: Promise<void> | null = null;
 
+/** Each model being loaded for its voices, by id, while the answer is on its way. */
+const preparing = new Map<string, Promise<VoiceModel>>();
+
+/** What pauses the one sound Voice plays now; `null` while nothing plays. */
+let playing: (() => void) | null = null;
+
+/** A sound starts: whatever played is paused first, so one sound plays at a time. `stop` is
+ *  what pauses this one. A clip's player calls it; reading aloud in a chat can too. */
+export function playbackStarted(stop: () => void): void {
+  const before = playing;
+  playing = stop;
+  if (before !== null && before !== stop) before();
+}
+
+/** That sound paused or ended by itself, or its player went: nothing is left to pause. */
+export function playbackEnded(stop: () => void): void {
+  if (playing === stop) playing = null;
+}
+
+/** Pauses whatever Voice plays now; nothing when nothing plays. For whoever else is about to
+ *  make sound (reading aloud in a chat). */
+export function stopAllPlayback(): void {
+  const stop = playing;
+  playing = null;
+  stop?.();
+}
+
 export const useVoice = create<VoiceState>()((set, get) => {
-  /** Reads the models; only the newest read asked is kept. `start` (the first read, and Voice
-   *  shown again) also chooses a model when none is; otherwise only a chosen model that is gone
-   *  is replaced. */
-  async function readModels(start: boolean, prefs?: VoicePrefs): Promise<void> {
+  /** While the preferences have no default model that is installed, model `id` becomes the
+   *  default, so reading aloud in a chat has a model without a visit to Settings. A save that
+   *  fails is said on the banner; the model is used all the same. */
+  function saveDefault(id: string, prefs: VoicePrefs | null, models: VoiceModels | null): void {
+    if (prefs !== null && !isInstalled(models, prefs.defaultModelId)) {
+      get().setPrefs({ defaultModelId: id }).catch(get().fail);
+    }
+  }
+
+  /** Reads the models; only the newest read asked is kept. The first run's rule (`isFirstRun`)
+   *  is kept here, for every read alike (the first, Voice shown again, an event, a download
+   *  that ended, a model deleted): the chosen model stays while it is installed; with none
+   *  chosen, or the chosen one gone, the starting model is chosen, and is the default while
+   *  there is none. */
+  async function readModels(): Promise<void> {
     const asked = ++modelsAsked;
     const models = await api.voiceModels();
     if (asked !== modelsAsked) return;
-    set((s) => {
-      const kept = isInstalled(models, s.modelId);
-      const modelId = kept ? s.modelId : start || s.modelId !== null ? startingModel(models, prefs ?? s.prefs) : null;
-      return { models, modelId };
-    });
+    const before = get().modelId;
+    const modelId = isInstalled(models, before) ? before : startingModel(models, get().prefs);
+    set((s) => ({
+      models,
+      modelId,
+      voice: modelId === before ? s.voice : voiceFor(s.voice, models.installed.find((m) => m.id === modelId)),
+    }));
+    if (modelId !== null && modelId !== before) saveDefault(modelId, get().prefs, models);
   }
 
   /** Reads the engine's status, unless its event said something newer meanwhile. */
@@ -213,12 +313,12 @@ export const useVoice = create<VoiceState>()((set, get) => {
       api.voiceClips(null),
       readEngine(),
     ]);
-    await readModels(true, prefs);
+    // The preferences first: the model to start on is theirs.
+    set({ voices, prefs });
+    await readModels();
     set((s) => ({
       loaded: true,
-      voices,
-      prefs,
-      voice: prefs.defaultVoice,
+      voice: startingVoice(prefs, s.models?.installed.find((m) => m.id === s.modelId)),
       // What `voice-clip` said while the page was on its way is newer.
       clips: withClips(s.clips, page.clips),
       next: page.next,
@@ -247,6 +347,8 @@ export const useVoice = create<VoiceState>()((set, get) => {
     modelId: null,
     voice: { kind: "default" },
     text: "",
+    speed: 1,
+    startedClip: null,
     doneDownloads: [],
 
     load: () => {
@@ -258,7 +360,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
     reread: async () => {
       const [voices, prefs] = await Promise.all([api.voiceVoices(), api.voicePrefs(), readEngine()]);
       set({ voices, prefs });
-      await readModels(true, prefs);
+      await readModels();
     },
     fail: (e) => set({ error: toErrorInfo(e) }),
     dismissError: () => set({ error: null }),
@@ -270,37 +372,57 @@ export const useVoice = create<VoiceState>()((set, get) => {
           .groups.filter((g: VoiceDownloadGroup) => g.voiceModelId === id)
           .map((g) => g.id),
       );
-      set((s) => ({ modelId: id, getModelsOpen: false, doneDownloads: s.doneDownloads.filter((g) => !its.has(g)) }));
-      const { prefs, models } = get();
-      if (prefs !== null && !isInstalled(models, prefs.defaultModelId)) {
-        get().setPrefs({ defaultModelId: id }).catch(get().fail);
-      }
+      set((s) => ({
+        modelId: id,
+        getModelsOpen: false,
+        doneDownloads: s.doneDownloads.filter((g) => !its.has(g)),
+        voice: voiceFor(s.voice, s.models?.installed.find((m) => m.id === id)),
+      }));
+      saveDefault(id, get().prefs, get().models);
     },
     setVoice: (voice) => set({ voice }),
     setText: (text) => set({ text }),
+    setSpeed: (speed) => set({ speed }),
+    makeAgain: (clip) => {
+      const s = get();
+      const installed = s.models?.installed ?? [];
+      const theirs = installed.find((m) => m.id === clip.modelId);
+      if (theirs && theirs.id !== s.modelId) s.pickModel(theirs.id);
+      const voice = voiceOfClip(clip, s.voices, theirs ?? installed.find((m) => m.id === get().modelId));
+      set({ text: clip.text, voice: voice ?? { kind: "default" } });
+      return { model: theirs !== undefined, voice: voice !== null };
+    },
     applyClip: (clip) => set((s) => ({ clips: withClips(s.clips, [clip]) })),
     applyEngine: (engine) => {
       engineHeard += 1;
       set({ engine });
     },
 
-    refreshModels: () => readModels(false),
+    refreshModels: () => readModels(),
     downloadSuggested: async (catalogId) => {
       const group = await api.voiceDownloadSuggested(catalogId);
       await readDownloads();
-      await readModels(false).catch((e: unknown) => console.warn("Voice: the models could not be read again", e));
+      await readModels().catch((e: unknown) => console.warn("Voice: the models could not be read again", e));
       return group;
     },
-    prepareModel: async (id) => {
-      const model = await api.voiceModelPrepare(id);
-      set((s) => ({
-        models: s.models && { ...s.models, installed: s.models.installed.map((m) => (m.id === model.id ? model : m)) },
-      }));
-      return model;
+    prepareModel: (id) => {
+      const asked = preparing.get(id);
+      if (asked) return asked;
+      const answer = api
+        .voiceModelPrepare(id)
+        .then((model) => {
+          set((s) => ({
+            models: s.models && { ...s.models, installed: s.models.installed.map((m) => (m.id === model.id ? model : m)) },
+          }));
+          return model;
+        })
+        .finally(() => preparing.delete(id));
+      preparing.set(id, answer);
+      return answer;
     },
     deleteModel: async (id) => {
       await api.voiceModelDelete(id);
-      await readModels(false);
+      await readModels();
     },
     refreshEngine: () => readEngine(),
     stopEngine: () => api.voiceEngineStop(),
@@ -331,6 +453,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
     startClip: async (text, modelId, voice) => {
       const clip = await api.voiceClipStart(text, modelId, voice);
       get().applyClip(clip);
+      set({ startedClip: clip.id });
       return clip;
     },
     cancelClip: (id) => api.voiceClipCancel(id),
@@ -358,7 +481,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
     inspectFiles: (paths) => api.voiceInspectFiles(paths),
     addFiles: async (backbone, mmproj, mode) => {
       const model = await api.voiceAddFiles(backbone, mmproj, mode);
-      await readModels(false).catch((e: unknown) => console.warn("Voice: the models could not be read again", e));
+      await readModels().catch((e: unknown) => console.warn("Voice: the models could not be read again", e));
       return model;
     },
   };

@@ -1,6 +1,7 @@
 // Voice's store (0.3.0 Task W1): what Voice has saved, read when it is first shown; the three
 // Voice events and the app's downloads, followed; the model Voice speaks with; and where a
-// failure goes (the section's banner, never nowhere).
+// failure goes (the section's banner, never nowhere). Task W2: the first run's one rule, Make
+// again, the playback speed, and the one sound that plays at a time.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DownloadGroup, ErrorInfo } from "../lib/types";
 import type { VoiceClip, VoiceEngineStatus, VoiceModels } from "../components/voice/types";
@@ -17,7 +18,9 @@ const api = await import("../components/voice/api");
 const { CLIPS, clip, download, ENGINE, KOKORO, models, PREFS, QWEN, VOICES } = await import(
   "../components/voice/testing/fixtures"
 );
-const { followVoice, processorNote, useVoice } = await import("./voice");
+const { followVoice, isFirstRun, playbackEnded, playbackStarted, processorNote, stopAllPlayback, useVoice } = await import(
+  "./voice"
+);
 const { useDownloads } = await import("./downloads");
 
 const INITIAL = useVoice.getState();
@@ -40,6 +43,7 @@ function saved(patch: { models?: VoiceModels; clips?: VoiceClip[]; next?: string
   vi.mocked(api.voicePrefs).mockResolvedValue(PREFS);
   vi.mocked(api.voiceEngineStatus).mockResolvedValue(patch.engine ?? ENGINE);
   vi.mocked(api.voiceClips).mockResolvedValue({ clips: patch.clips ?? [], next: patch.next ?? null });
+  vi.mocked(api.voiceSetPrefs).mockImplementation(async (change) => ({ ...PREFS, ...change }));
 }
 
 /** The handlers the store gave the three Voice events and `download-progress`, once it follows. */
@@ -78,6 +82,8 @@ beforeEach(() => {
 describe("what Voice has saved", () => {
   it("is read in five reads when Voice is first shown: models, voices, preferences, the engine, the newest clips", async () => {
     saved({ models: models([KOKORO]), clips: CLIPS, next: "older" });
+    const prefs = { ...PREFS, defaultModelId: KOKORO.id };
+    vi.mocked(api.voicePrefs).mockResolvedValue(prefs);
     expect(useVoice.getState().loaded).toBe(false);
     await useVoice.getState().load();
     expect(api.voiceModels).toHaveBeenCalledTimes(1);
@@ -90,7 +96,7 @@ describe("what Voice has saved", () => {
     expect(s.loaded).toBe(true);
     expect(s.models?.installed).toEqual([KOKORO]);
     expect(s.voices).toEqual(VOICES);
-    expect(s.prefs).toEqual(PREFS);
+    expect(s.prefs).toEqual(prefs);
     expect(s.engine).toEqual(ENGINE);
     expect(s.clips.map((c) => c.id)).toEqual(["clip-4", "clip-3", "clip-2", "clip-1"]);
     expect(s.next).toBe("older");
@@ -121,14 +127,15 @@ describe("what Voice has saved", () => {
   });
 
   it("read again, takes the models, voices, preferences and the engine, and leaves the clips", async () => {
-    saved({ clips: [clip()] });
+    saved({ models: models([KOKORO]), clips: [clip()] });
+    vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, defaultModelId: KOKORO.id });
     await useVoice.getState().load();
     vi.clearAllMocks();
-    saved({ models: models([KOKORO]) });
-    vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, readAloud: true });
+    saved({ models: models([KOKORO, QWEN]) });
+    vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, defaultModelId: KOKORO.id, readAloud: true });
     await useVoice.getState().reread();
     expect(api.voiceClips).not.toHaveBeenCalled();
-    expect(useVoice.getState().models?.installed).toEqual([KOKORO]);
+    expect(useVoice.getState().models?.installed).toEqual([KOKORO, QWEN]);
     expect(useVoice.getState().prefs?.readAloud).toBe(true);
     expect(useVoice.getState().clips).toHaveLength(1);
   });
@@ -172,31 +179,62 @@ describe("the model Voice speaks with", () => {
     expect(useVoice.getState().voice).toEqual({ kind: "builtIn", name: "af_bella" });
   });
 
-  it("Use it picks a model, closes Get models, and makes it the default while there is none", async () => {
+  it("a default voice the starting model is known not to have gives way to the model's own; one it has stays", async () => {
+    saved({ models: models([KOKORO]) });
+    const prefs = { ...PREFS, defaultModelId: KOKORO.id };
+    vi.mocked(api.voicePrefs).mockResolvedValue({ ...prefs, defaultVoice: { kind: "builtIn", name: "Vivian" } });
+    await useVoice.getState().load();
+    expect(useVoice.getState().voice).toEqual({ kind: "default" });
+    useVoice.setState(INITIAL, true);
+    vi.mocked(api.voicePrefs).mockResolvedValue({ ...prefs, defaultVoice: { kind: "builtIn", name: "bm_george" } });
+    await useVoice.getState().load();
+    expect(useVoice.getState().voice).toEqual({ kind: "builtIn", name: "bm_george" });
+  });
+
+  it("the model chosen for the person becomes the default while there is none, so reading aloud has a model too", async () => {
     saved({ models: models([KOKORO, QWEN]) });
     await useVoice.getState().load();
-    vi.mocked(api.voiceSetPrefs).mockResolvedValue({ ...PREFS, defaultModelId: QWEN.id });
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    expect(api.voiceSetPrefs).toHaveBeenCalledExactlyOnceWith({ defaultModelId: KOKORO.id });
+    await flush();
+    expect(useVoice.getState().prefs?.defaultModelId).toBe(KOKORO.id);
+  });
+
+  it("Use it picks a model and closes Get models, and leaves a default that is installed alone", async () => {
+    saved({ models: models([KOKORO, QWEN]) });
+    vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, defaultModelId: KOKORO.id });
+    await useVoice.getState().load();
     useVoice.getState().showGetModels(true);
     useVoice.getState().pickModel(QWEN.id);
     expect(useVoice.getState()).toMatchObject({ modelId: QWEN.id, getModelsOpen: false });
-    expect(api.voiceSetPrefs).toHaveBeenCalledWith({ defaultModelId: QWEN.id });
-    await flush();
-    expect(useVoice.getState().prefs?.defaultModelId).toBe(QWEN.id);
-    // With a default that is installed, picking another model leaves the default alone.
-    vi.mocked(api.voiceSetPrefs).mockClear();
-    useVoice.getState().pickModel(KOKORO.id);
-    expect(useVoice.getState().modelId).toBe(KOKORO.id);
     expect(api.voiceSetPrefs).not.toHaveBeenCalled();
   });
 
-  it("a default that could not be saved is said on the banner, and the model is used all the same", async () => {
-    saved({ models: models([KOKORO]) });
+  it("a default that could not be saved is said on the banner, the model is used all the same, and Use it saves it", async () => {
+    saved({ models: models([KOKORO, QWEN]) });
+    vi.mocked(api.voiceSetPrefs).mockRejectedValueOnce(REFUSED);
     await useVoice.getState().load();
-    vi.mocked(api.voiceSetPrefs).mockRejectedValue(REFUSED);
-    useVoice.getState().pickModel(KOKORO.id);
     await flush();
     expect(useVoice.getState().modelId).toBe(KOKORO.id);
     expect(useVoice.getState().error).toEqual(REFUSED);
+    useVoice.getState().pickModel(QWEN.id);
+    expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ defaultModelId: QWEN.id });
+    await flush();
+    expect(useVoice.getState().prefs?.defaultModelId).toBe(QWEN.id);
+  });
+
+  it("a built-in voice the newly picked model does not have gives way to the model's own voice; one it has stays", async () => {
+    saved({ models: models([KOKORO, { ...QWEN, voices: ["Vivian"], defaultVoice: "Vivian" }]) });
+    await useVoice.getState().load();
+    useVoice.getState().setVoice({ kind: "builtIn", name: "af_bella" });
+    useVoice.getState().pickModel(KOKORO.id);
+    expect(useVoice.getState().voice).toEqual({ kind: "builtIn", name: "af_bella" });
+    useVoice.getState().pickModel(QWEN.id);
+    expect(useVoice.getState().voice).toEqual({ kind: "default" });
+    // A voice of the person's own stays chosen: the composer says when the model cannot use it.
+    useVoice.getState().setVoice({ kind: "own", voiceId: "voice-mira" });
+    useVoice.getState().pickModel(KOKORO.id);
+    expect(useVoice.getState().voice).toEqual({ kind: "own", voiceId: "voice-mira" });
   });
 
   it("a model that was deleted is no longer the one used: the next installed one is, or none", async () => {
@@ -211,6 +249,39 @@ describe("the model Voice speaks with", () => {
     vi.mocked(api.voiceModels).mockResolvedValue(models());
     await useVoice.getState().deleteModel(QWEN.id);
     expect(useVoice.getState().modelId).toBeNull();
+  });
+});
+
+describe("the first run", () => {
+  it("is shown while no model is chosen and none is installed", async () => {
+    await useVoice.getState().load();
+    expect(useVoice.getState()).toMatchObject({ loaded: true, modelId: null });
+    expect(isFirstRun(useVoice.getState())).toBe(true);
+  });
+
+  it("is over once a model is installed: back at Voice after one finished installing meanwhile, it is chosen", async () => {
+    await useVoice.getState().load();
+    expect(isFirstRun(useVoice.getState())).toBe(true);
+    // Its download ended while the chat was shown; Voice shown again reads what is there now.
+    saved({ models: models([KOKORO]) });
+    await useVoice.getState().reread();
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    expect(isFirstRun(useVoice.getState())).toBe(false);
+  });
+
+  it("never shows with a model installed, whichever read found it, and is back when the last model is deleted", async () => {
+    saved({ models: models([KOKORO]) });
+    await useVoice.getState().load();
+    expect(isFirstRun(useVoice.getState())).toBe(false);
+    vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
+    vi.mocked(api.voiceModels).mockResolvedValue(models());
+    await useVoice.getState().deleteModel(KOKORO.id);
+    expect(isFirstRun(useVoice.getState())).toBe(true);
+    // Read again by any of its ways (here: after a download), one installed and none chosen is chosen.
+    vi.mocked(api.voiceModels).mockResolvedValue(models([QWEN]));
+    await useVoice.getState().refreshModels();
+    expect(useVoice.getState().modelId).toBe(QWEN.id);
+    expect(isFirstRun(useVoice.getState())).toBe(false);
   });
 });
 
@@ -299,16 +370,29 @@ describe("following the backend", () => {
     stop();
   });
 
-  it("a model that arrives while the first run is shown is not picked by itself: Use it picks it", async () => {
+  it("a model that arrives while none is chosen is chosen, and the first run is over", async () => {
     await useVoice.getState().load();
+    expect(isFirstRun(useVoice.getState())).toBe(true);
     const stop = followVoice();
     await flush();
     vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
     heard.modelsChanged!();
     await flush();
-    expect(useVoice.getState().modelId).toBeNull();
-    // Shown again later (back from the chat), Voice starts on the model that is there now.
-    await useVoice.getState().reread();
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    expect(isFirstRun(useVoice.getState())).toBe(false);
+    // As with Use it, it becomes the default while there is none.
+    expect(api.voiceSetPrefs).toHaveBeenCalledExactlyOnceWith({ defaultModelId: KOKORO.id });
+    stop();
+  });
+
+  it("a model that arrives while another is chosen changes nothing: Use it picks it", async () => {
+    saved({ models: models([KOKORO]) });
+    await useVoice.getState().load();
+    const stop = followVoice();
+    await flush();
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO, QWEN]));
+    heard.modelsChanged!();
+    await flush();
     expect(useVoice.getState().modelId).toBe(KOKORO.id);
     stop();
   });
@@ -502,5 +586,116 @@ describe("the processor note", () => {
     expect(processorNote({ ...ENGINE, state: "stopped", note: "chatFillsCard" })).toBeNull();
     // A reason a newer backend adds has no words here: no line, never a code.
     expect(processorNote({ ...ENGINE, state: "ready", note: "somethingNew" as never })).toBeNull();
+  });
+});
+
+describe("making a clip", () => {
+  it("Create's new clip joins the clips at the top, and is the one the view shows", async () => {
+    saved({ models: models([KOKORO]), clips: [clip({ id: "a" })] });
+    await useVoice.getState().load();
+    expect(useVoice.getState().startedClip).toBeNull();
+    vi.mocked(api.voiceClipStart).mockResolvedValue(clip({ id: "new", seq: 1, state: "working", createdAt: "2026-11-30T11:00:00Z" }));
+    await useVoice.getState().startClip("Hello.", KOKORO.id, { kind: "default" });
+    expect(useVoice.getState().clips.map((c) => c.id)).toEqual(["new", "a"]);
+    expect(useVoice.getState().startedClip).toBe("new");
+  });
+
+  it("a model's voices are asked for once while the answer is on its way", async () => {
+    saved({ models: models([QWEN]) });
+    await useVoice.getState().load();
+    let answer: (m: typeof QWEN) => void = () => undefined;
+    vi.mocked(api.voiceModelPrepare).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    const first = useVoice.getState().prepareModel(QWEN.id);
+    const second = useVoice.getState().prepareModel(QWEN.id);
+    expect(api.voiceModelPrepare).toHaveBeenCalledTimes(1);
+    answer({ ...QWEN, voices: [], defaultVoice: null });
+    await Promise.all([first, second]);
+    expect(useVoice.getState().models?.installed[0]?.voices).toEqual([]);
+    // Once answered, a later ask is a new one.
+    void useVoice.getState().prepareModel(QWEN.id);
+    expect(api.voiceModelPrepare).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Make again", () => {
+  const QWEN_READY = { ...QWEN, voices: [], defaultVoice: null };
+
+  it("puts the clip's text, model and voice back in the composer, and starts nothing", async () => {
+    saved({ models: models([KOKORO, QWEN_READY]) });
+    await useVoice.getState().load();
+    useVoice.getState().setText("Something else.");
+    const made = clip({ text: "Mira: Where were you?", modelId: QWEN.id, modelName: QWEN.name, voiceLabel: "Mira" });
+    expect(useVoice.getState().makeAgain(made)).toEqual({ model: true, voice: true });
+    expect(useVoice.getState()).toMatchObject({
+      text: "Mira: Where were you?",
+      modelId: QWEN.id,
+      voice: { kind: "own", voiceId: "voice-mira" },
+    });
+    expect(api.voiceClipStart).not.toHaveBeenCalled();
+  });
+
+  it("finds a built-in voice of the clip's model by its name, and the first of several voices of the person's", async () => {
+    saved({ models: models([KOKORO, QWEN_READY]) });
+    await useVoice.getState().load();
+    useVoice.getState().pickModel(QWEN.id);
+    expect(useVoice.getState().makeAgain(clip({ voiceLabel: "bm_george" }))).toEqual({ model: true, voice: true });
+    expect(useVoice.getState()).toMatchObject({ modelId: KOKORO.id, voice: { kind: "builtIn", name: "bm_george" } });
+    const two = clip({ modelId: QWEN.id, modelName: QWEN.name, voiceLabel: "Tom, Mira" });
+    expect(useVoice.getState().makeAgain(two)).toEqual({ model: true, voice: true });
+    expect(useVoice.getState()).toMatchObject({ modelId: QWEN.id, voice: { kind: "own", voiceId: "voice-tom" } });
+  });
+
+  it("says which of the model and the voice could not be put back: a model that is gone leaves the one chosen, a voice that is gone the model's own", async () => {
+    saved({ models: models([KOKORO]) });
+    await useVoice.getState().load();
+    useVoice.getState().setVoice({ kind: "builtIn", name: "af_bella" });
+    const gone = clip({ text: "Old words.", modelId: null, modelName: "A deleted model", voiceLabel: "voice deleted" });
+    expect(useVoice.getState().makeAgain(gone)).toEqual({ model: false, voice: false });
+    expect(useVoice.getState()).toMatchObject({ text: "Old words.", modelId: KOKORO.id, voice: { kind: "default" } });
+    // A clip made with the model's own voice is named by the model, and is put back as that.
+    const own = clip({ voiceLabel: KOKORO.name });
+    expect(useVoice.getState().makeAgain(own)).toEqual({ model: true, voice: true });
+    expect(useVoice.getState().voice).toEqual({ kind: "default" });
+  });
+});
+
+describe("the playback speed", () => {
+  it("starts at 1 and is kept for the session, not in the preferences", async () => {
+    await useVoice.getState().load();
+    expect(useVoice.getState().speed).toBe(1);
+    useVoice.getState().setSpeed(1.25);
+    expect(useVoice.getState().speed).toBe(1.25);
+    expect(api.voiceSetPrefs).not.toHaveBeenCalled();
+  });
+});
+
+describe("one sound at a time", () => {
+  it("a sound that starts pauses the one playing, and stopAllPlayback pauses whatever plays", () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    playbackStarted(first);
+    expect(first).not.toHaveBeenCalled();
+    playbackStarted(second);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
+    stopAllPlayback();
+    expect(second).toHaveBeenCalledTimes(1);
+    // With nothing playing, it does nothing.
+    stopAllPlayback();
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it("a sound that ended by itself is not paused later, and the same sound started again is not paused", () => {
+    const first = vi.fn();
+    playbackStarted(first);
+    playbackEnded(first);
+    stopAllPlayback();
+    expect(first).not.toHaveBeenCalled();
+    playbackStarted(first);
+    playbackStarted(first);
+    expect(first).not.toHaveBeenCalled();
+    stopAllPlayback();
+    expect(first).toHaveBeenCalledTimes(1);
   });
 });
