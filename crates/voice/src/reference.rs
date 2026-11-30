@@ -48,11 +48,29 @@
 use crate::decode::{REFERENCE_RATE, clean};
 
 /// The longest reference recording, in seconds, not counting the gaps between its parts.
-/// It is the design's number (6.4), and is to follow what the cloning models are found to
-/// take.
-pub const MAX_REFERENCE_SECONDS: f64 = 20.0;
+///
+/// Every request pays for the reference again: the model takes it in before it speaks, and
+/// that takes longer the longer the reference is. In the check of cloning on the real
+/// engine (design 5.1) it was about half a second for each second of reference on a busy
+/// machine, and past about 10 seconds a longer reference made the voice no more like the
+/// speaker. So it is 15 seconds, and not the 20 the design first gave.
+pub const MAX_REFERENCE_SECONDS: f64 = 15.0;
 
-/// How much speech a person's files must hold in all, in seconds, to make a voice.
+/// The shortest reference recording a voice is made from, in seconds: the app refuses to
+/// make a voice from less.
+///
+/// In the check of cloning on the real engine (design 5.1), one cloning model (Chatterbox
+/// Turbo) did not stop when its reference was 1 or 3 seconds long: it ran on until it had
+/// made as much sound as it may. With 5 seconds and more it worked. [`pick`] and [`build`]
+/// still give what there is when that is less. The app's commands are where a voice is
+/// refused, and they measure what [`build`] gave.
+pub const MIN_REFERENCE_SECONDS: f64 = 5.0;
+
+/// How much speech a person's files should hold in all, in seconds. With less, the screen
+/// says that more speech would make a better voice, and still lets the person go on.
+///
+/// In the same check, a reference made the voice more like the speaker up to about 10
+/// seconds, so files with less speech than that cannot give the best voice.
 pub const MIN_SPEECH_SECONDS: f64 = 10.0;
 
 /// The silence between two parts of a reference recording, in seconds.
@@ -64,6 +82,12 @@ pub const MIN_PART_SECONDS: f64 = 1.0;
 /// The most parts a reference recording has: as many of the shortest as fill the longest.
 /// [`pick`] never gives more, and [`build`] uses no more.
 pub const MAX_PARTS: usize = (MAX_REFERENCE_SECONDS / MIN_PART_SECONDS) as usize;
+
+// The shortest part is no longer than the shortest reference, and that is no longer than
+// the longest.
+const _: () = assert!(
+    MIN_PART_SECONDS <= MIN_REFERENCE_SECONDS && MIN_REFERENCE_SECONDS <= MAX_REFERENCE_SECONDS
+);
 
 /// The most points [`peaks`] gives: more than any screen is wide.
 pub const MAX_PEAK_POINTS: usize = 8_192;
@@ -185,9 +209,9 @@ pub fn speech_seconds(samples: &[f32]) -> f64 {
 /// they are chosen.
 ///
 /// Fewer, longer parts are preferred to many short ones, and parts may come from more than
-/// one file. With less speech than [`MIN_SPEECH_SECONDS`] in the files, the parts are what
-/// speech there is. Clipped speech is given only when no file has clean speech. With no
-/// speech of a second or more, the list is empty.
+/// one file. With little speech in the files, less even than [`MIN_REFERENCE_SECONDS`], the
+/// parts are what speech there is. Clipped speech is given only when no file has clean
+/// speech. With no speech of a second or more, the list is empty.
 pub fn pick(files: &[&[f32]]) -> Vec<Part> {
     let heard: Vec<Heard> = files.iter().map(|samples| Heard::of(samples)).collect();
     [false, true]
@@ -209,6 +233,8 @@ pub fn pick(files: &[&[f32]]) -> Vec<Part> {
 /// - It is never longer than [`MAX_REFERENCE_SECONDS`] and its gaps. The part that passes
 ///   that length is cut there and the parts after it are left out. No more than
 ///   [`MAX_PARTS`] parts are used, so there are fewer gaps than that.
+/// - It may be shorter than [`MIN_REFERENCE_SECONDS`]: this gives what the parts hold, and
+///   the caller measures it.
 ///
 /// A part of a file that is not in `files`, one whose start or end is not a number, and one
 /// that ends at or before its start are skipped. A part that starts before its file or ends
@@ -738,12 +764,15 @@ mod tests {
     }
 
     #[test]
-    fn the_numbers_are_the_ones_the_design_gives() {
-        assert_eq!(MAX_REFERENCE_SECONDS, 20.0);
+    fn the_numbers_are_the_ones_that_were_decided() {
+        // The two lengths of a reference are from the check of cloning on the real engine
+        // (design 5.1); the rest are the design's (6.4).
+        assert_eq!(MAX_REFERENCE_SECONDS, 15.0);
+        assert_eq!(MIN_REFERENCE_SECONDS, 5.0);
         assert_eq!(MIN_SPEECH_SECONDS, 10.0);
         assert_eq!(GAP_SECONDS, 0.2);
         assert_eq!(MIN_PART_SECONDS, 1.0);
-        assert_eq!(MAX_PARTS, 20);
+        assert_eq!(MAX_PARTS, 15);
     }
 
     // ---- peaks --------------------------------------------------------------------------------
@@ -952,7 +981,7 @@ mod tests {
     #[test]
     fn pick_prefers_one_long_stretch_to_many_short_ones() {
         // Ten stretches of two seconds, then one that is two seconds short of the longest
-        // reference (eighteen seconds).
+        // reference.
         let mut pieces = vec![silence(1.0)];
         for seed in 0..10 {
             pieces.push(speech(2.0, SPEECH, 10 + seed));
@@ -972,8 +1001,8 @@ mod tests {
 
     #[test]
     fn pick_prefers_clear_speech_to_speech_in_a_noisy_room() {
-        // Three quarters of the longest reference (fifteen seconds) in a noisy room, and
-        // as much in a quiet one.
+        // Three quarters of the longest reference in a noisy room, and as much in a quiet
+        // one.
         let each = 0.75 * MOST;
         let noisy = in_a_room(
             [silence(2.0), speech(each, SPEECH, 1), silence(2.0)].concat(),
@@ -1028,7 +1057,10 @@ mod tests {
             [silence(1.0), speech(3.0, SPEECH, 1), silence(1.0)].concat(),
             ROOM,
         );
+        // Less than the screen asks for, and less than a voice can be made from: it is the
+        // app's commands that say so.
         assert!(speech_seconds(&sound) < MIN_SPEECH_SECONDS);
+        assert!(speech_seconds(&sound) < MIN_REFERENCE_SECONDS);
         assert_parts(&pick(&[sound.as_slice()]), &[(0, 1.0, 4.0)]);
     }
 
@@ -1299,15 +1331,15 @@ mod tests {
 
     #[test]
     fn build_is_never_longer_than_the_longest_reference_and_its_gaps() {
-        // Speech three times as long as the longest reference (a minute).
+        // Speech three times as long as the longest reference.
         let sound = speech(3.0 * MOST, SPEECH, 1);
         let files = [sound.as_slice()];
         let gap = samples_in(GAP_SECONDS);
-        // All of it as one part: its first twenty seconds.
+        // All of it as one part: as much of its start as the longest reference.
         let built = build(&files, &[part(0.0, 3.0 * MOST)]);
         assert_eq!(built.len(), samples_in(MOST));
-        // Three quarters of the longest (fifteen seconds) and as much again: the second
-        // part is cut at a quarter (five seconds).
+        // Three quarters of the longest and as much again: the second part is cut at a
+        // quarter.
         let two = [part(0.0, 0.75 * MOST), part(1.5 * MOST, 2.25 * MOST)];
         let built = build(&files, &two);
         assert_eq!(built.len(), samples_in(MOST) + gap);
