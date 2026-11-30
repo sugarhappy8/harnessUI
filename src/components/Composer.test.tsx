@@ -363,6 +363,64 @@ describe("a send the app refuses (0.3.0 F3)", () => {
   });
 });
 
+// [0.3.0 F3] Files other than pictures: more than 8 in one drop were cut to 8 without a word
+// (pictures had a notice), and one file that could not be read threw away every other file
+// of the same drop or paste.
+describe("files dropped or pasted (0.3.0 F3)", () => {
+  afterEach(cleanup);
+
+  const text = (n: number) => new File([`notes ${n}`], `notes-${n}.txt`, { type: "text/plain" });
+  const png = (name: string) => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], name, { type: "image/png" });
+  const attachments = () => screen.getByRole("group", { name: "Attachments" });
+  const fileNames = () =>
+    within(attachments())
+      .getAllByRole("button", { name: /^Remove notes-/ })
+      .map((b) => b.getAttribute("aria-label")?.replace("Remove ", ""));
+  const FILES_NOTICE = "8 files at most in one message. The rest were not added.";
+
+  it("pasting 9 files attaches 8 and says the rest were not added", async () => {
+    const { box } = setup();
+    fireEvent.paste(box, { clipboardData: { files: [1, 2, 3, 4, 5, 6, 7, 8, 9].map(text) } });
+    await screen.findByText(FILES_NOTICE);
+    expect(fileNames()).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `notes-${n}.txt`));
+    // Pictures have their own limit and their own notice.
+    expect(screen.queryByText(/8 pictures at most/)).toBeNull();
+  });
+
+  it("removing an attached file takes the notice away, and 8 files are not too many", async () => {
+    const { box } = setup();
+    fireEvent.paste(box, { clipboardData: { files: [1, 2, 3, 4, 5, 6, 7, 8].map(text) } });
+    await screen.findByText("notes-8.txt");
+    expect(screen.queryByText(FILES_NOTICE)).toBeNull();
+    fireEvent.paste(box, { clipboardData: { files: [text(9)] } });
+    await screen.findByText(FILES_NOTICE);
+    fireEvent.click(screen.getByRole("button", { name: "Remove notes-3.txt" }));
+    expect(screen.queryByText(FILES_NOTICE)).toBeNull();
+    expect(fileNames()).toEqual([1, 2, 4, 5, 6, 7, 8].map((n) => `notes-${n}.txt`));
+  });
+
+  it("one file that cannot be read does not throw away the others", async () => {
+    const { box } = setup();
+    // A Windows bitmap is a picture the box does not take.
+    const bitmap = new File([new Uint8Array([0x42, 0x4d])], "old-scan.bmp", { type: "image/bmp" });
+    fireEvent.paste(box, { clipboardData: { files: [png("photo.png"), bitmap, text(1)] } });
+    await screen.findByText("old-scan.bmp is not a PNG, JPEG, GIF or WebP image.");
+    expect(within(attachments()).getByRole("img").getAttribute("alt")).toBe("photo.png");
+    expect(fileNames()).toEqual(["notes-1.txt"]);
+  });
+
+  it("says why for each file that cannot be read", async () => {
+    const { box } = setup();
+    const bitmap = new File([new Uint8Array([0x42, 0x4d])], "old-scan.bmp", { type: "image/bmp" });
+    const tiff = new File([new Uint8Array([0x49, 0x49])], "fax.tiff", { type: "image/tiff" });
+    fireEvent.paste(box, { clipboardData: { files: [bitmap, text(1), tiff] } });
+    await screen.findByText(
+      "old-scan.bmp is not a PNG, JPEG, GIF or WebP image. fax.tiff is not a PNG, JPEG, GIF or WebP image.",
+    );
+    expect(fileNames()).toEqual(["notes-1.txt"]);
+  });
+});
+
 describe("mention text", () => {
   it("finds the @query before the caret", () => {
     expect(mentionQueryAt("see @src/li", 11)).toEqual({ start: 4, query: "src/li" });

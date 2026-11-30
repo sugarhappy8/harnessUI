@@ -28,6 +28,8 @@ const INDEXING_RETRY_MS = 400;
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 const MAX_IMAGES = 8;
+/** Files that are not pictures in one message at most (the app refuses more). */
+const MAX_DOCUMENTS = 8;
 const MAX_DOCUMENT_BYTES = 32 * 1024 * 1024;
 /** Text-like files and PDFs the composer accepts besides images. */
 const DOCUMENT_EXTENSIONS = [
@@ -80,18 +82,45 @@ interface Draft {
   /** The last pictures added went past `MAX_IMAGES` (some were left out). */
   cut: boolean;
   documents: DocumentInput[];
+  /** [0.3.0 F3] The last files added went past `MAX_DOCUMENTS` (some were left out). */
+  filesCut: boolean;
   /** The mentions chosen so far. */
   chips: MentionChip[];
   /** Why a file or a mention was not taken. */
   problem: string | null;
 }
 
-const NOTHING: Draft = { text: "", images: [], cut: false, documents: [], chips: [], problem: null };
+const NOTHING: Draft = {
+  text: "",
+  images: [],
+  cut: false,
+  documents: [],
+  filesCut: false,
+  chips: [],
+  problem: null,
+};
 
 /** `old` with `more` after its pictures, up to `MAX_IMAGES`. */
 function withPictures(old: Draft, more: ImageInput[]): Draft {
   const all = [...old.images, ...more];
   return { ...old, images: all.slice(0, MAX_IMAGES), cut: all.length > MAX_IMAGES };
+}
+
+/** [0.3.0 F3] `old` with `more` after its files, up to `MAX_DOCUMENTS`. */
+function withDocuments(old: Draft, more: DocumentInput[]): Draft {
+  const all = [...old.documents, ...more];
+  return { ...old, documents: all.slice(0, MAX_DOCUMENTS), filesCut: all.length > MAX_DOCUMENTS };
+}
+
+/** The files that were read, and why each of the others was not. */
+function readOnes<T>(results: PromiseSettledResult<T>[]): { read: T[]; failed: string[] } {
+  const read: T[] = [];
+  const failed: string[] = [];
+  for (const r of results) {
+    if (r.status === "fulfilled") read.push(r.value);
+    else failed.push(messageOf(r.reason));
+  }
+  return { read, failed };
 }
 
 /** What a message took from the box when it was sent. */
@@ -113,6 +142,7 @@ function withoutSent(draft: Draft, sent: Sent): Draft {
     images: draft.images.filter((i) => !sent.images.includes(i)),
     cut: false,
     documents: draft.documents.filter((d) => !sent.documents.includes(d)),
+    filesCut: false,
     chips: chipsInText(draft.chips, text),
     problem: null,
   };
@@ -236,14 +266,19 @@ export function Composer(props: {
     const all = [...files];
     const imgs = all.filter((f) => f.type.startsWith("image/"));
     const docs = all.filter((f) => !f.type.startsWith("image/"));
-    try {
-      const read = await Promise.all(imgs.map(readImage));
-      if (read.length > 0) setDraft((d) => withPictures(d, read));
-      const readDocs = await Promise.all(docs.map(readDocument));
-      setDraft((d) => ({ ...d, documents: [...d.documents, ...readDocs].slice(0, MAX_IMAGES) }));
-    } catch (err) {
-      setDraft((d) => ({ ...d, problem: err instanceof Error ? err.message : String(err) }));
-    }
+    // [0.3.0 F3] Each file by itself: one that cannot be read says why, and the others are
+    // attached all the same.
+    const [pictures, others] = await Promise.all([
+      Promise.allSettled(imgs.map(readImage)).then(readOnes),
+      Promise.allSettled(docs.map(readDocument)).then(readOnes),
+    ]);
+    const failed = [...pictures.failed, ...others.failed];
+    setDraft((d) => {
+      let next = d;
+      if (pictures.read.length > 0) next = withPictures(next, pictures.read);
+      if (others.read.length > 0) next = withDocuments(next, others.read);
+      return failed.length > 0 ? { ...next, problem: failed.join(" ") } : next;
+    });
   }
 
   useEffect(() => {
@@ -328,7 +363,7 @@ export function Composer(props: {
         }
       }}
     >
-      {(images.length > 0 || documents.length > 0 || draft.problem || draft.cut) && (
+      {(images.length > 0 || documents.length > 0 || draft.problem || draft.cut || draft.filesCut) && (
         <div
           role="group"
           aria-label={COMPOSER_WORDS.attachments}
@@ -358,13 +393,19 @@ export function Composer(props: {
               <button
                 type="button"
                 aria-label={`Remove ${d.fileName}`}
-                onClick={() => setDraft((d) => ({ ...d, documents: d.documents.filter((_, j) => j !== i) }))}
+                // The "8 files at most" notice goes too, as for pictures.
+                onClick={() =>
+                  setDraft((d) => ({ ...d, documents: d.documents.filter((_, j) => j !== i), filesCut: false }))
+                }
               >
                 <X size={11} aria-hidden />
               </button>
             </span>
           ))}
           {draft.cut && <span className="text-xs text-warning">{COMPOSER_WORDS.tooManyPictures(MAX_IMAGES)}</span>}
+          {draft.filesCut && (
+            <span className="text-xs text-warning">{COMPOSER_WORDS.tooManyFiles(MAX_DOCUMENTS)}</span>
+          )}
           {draft.problem && <span className="text-xs text-danger">{draft.problem}</span>}
         </div>
       )}
