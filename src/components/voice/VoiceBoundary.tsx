@@ -1,0 +1,38 @@
+// Voice's error boundary (0.3.0 Task W1), as Studio has its own (studio/StudioBoundary.tsx).
+// What Voice shows lives in its store, which outlives the boundary: Try again draws the same
+// data, so a crash that comes from Get models would come back every time. This boundary gives a
+// way out: *Back to Voice* on its notice, and leaving Voice while the notice shows, both go back
+// to Voice's clips with Get models closed.
+import type { ReactNode } from "react";
+import { PanelBoundary } from "../CrashNotice";
+import type { ResetCause } from "../ErrorBoundary";
+import { useStudio } from "../../store/studio";
+import { useVoice } from "../../store/voice";
+import { CRASH } from "../../lib/words";
+
+/** Voice's clips again: Get models closed. (What Get models reads later, its search and the
+ *  repositories it opened, is dropped here too once it is kept in the store.) */
+export function backToVoiceHome(): void {
+  useVoice.setState({ getModelsOpen: false });
+}
+
+/** Voice inside its boundary, as App draws it. */
+export function VoiceBoundary(props: { children: ReactNode }) {
+  const view = useStudio((s) => s.view);
+  const getModelsOpen = useVoice((s) => s.getModelsOpen);
+  return (
+    <PanelBoundary
+      where="voice"
+      fill
+      resetKeys={[view, getModelsOpen]}
+      onReset={(cause: ResetCause) => {
+        // Try again keeps the place; anything else the person did while the notice showed
+        // (back to the chat, to Studio) starts Voice from its clips.
+        if (cause === "keys") backToVoiceHome();
+      }}
+      action={{ label: CRASH.backToVoice, run: backToVoiceHome }}
+    >
+      {props.children}
+    </PanelBoundary>
+  );
+}

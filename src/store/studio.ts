@@ -1,5 +1,5 @@
-// Studio's store (0.1.0): which view the main window shows, the chat or Studio (the chat
-// stays mounted, and its reply keeps running, while Studio is shown), Studio's tab, and the
+// Studio's store (0.1.0): which view the main window shows, the chat, Studio or (0.3.0) Voice
+// (the chat stays mounted, and its reply keeps running, while another is shown), Studio's tab, and the
 // runs as the backend reports them (`studio-progress`; `studio_live` once at start, as events
 // are not replayed). A video that finishes while the chat is shown raises a notice there.
 // Task B2: what Studio has saved (endpoints and their lists, local models, the gallery's first
@@ -139,12 +139,13 @@ export interface Draft {
 export type EmptyState = "getLocal" | "cloudBackup" | "addEndpoint" | null;
 
 export interface StudioState extends StudioRunState, StudioResultsState, StudioLocalState {
-  /** What the main window shows beside the chat list. */
-  view: "chat" | "studio";
+  /** What the main window shows beside the chat list: the chat, Studio, or Voice (0.3.0; what
+   *  Voice itself shows is in ./voice). */
+  view: "chat" | "studio" | "voice";
   tab: StudioTab;
   /** Each run the backend reported, by id, at its newest state. */
   live: Record<string, Run>;
-  /** The id of a video that finished while the chat was shown. */
+  /** The id of a video that finished while the chat (or Voice) was shown. */
   readyNotice: string | null;
   /** Opens Studio. Given `tab` (*Open in Studio*, a finished video's *Open*), on that tab's
    *  cards, closing Get models if it was left open; else as it was left, on the tab and
@@ -152,6 +153,8 @@ export interface StudioState extends StudioRunState, StudioResultsState, StudioL
   showStudio(tab?: StudioTab): void;
   /** Shows the chat; the viewer closes (it would stay over the chat). */
   showChat(): void;
+  /** Shows Voice; Studio's viewer closes, as it does for the chat. */
+  showVoice(): void;
   /** *Open in Studio* on a picture attached in a chat: `image` is kept as an added picture
    *  (`studio_add_ref`, with the checks of a picture dropped on the tray) and added to the
    *  Pictures tab's draft as the first of its model's picture roles with room, and Studio is
@@ -699,6 +702,7 @@ export const useStudio: UseBoundStore<StoreApi<StudioState>> = create<StudioStat
     showStudio: (tab) =>
       set((s) => ({ view: "studio", tab: tab ?? s.tab, readyNotice: null, ...(tab ? { localView: false } : {}) })),
     showChat: () => set({ view: "chat", viewer: null }),
+    showVoice: () => set({ view: "voice", viewer: null }),
     openInStudio: async (image) => {
       if (!get().loaded) await get().load();
       const before = get();
@@ -721,7 +725,8 @@ export const useStudio: UseBoundStore<StoreApi<StudioState>> = create<StudioStat
         return {
           live: { ...s.live, [run.id]: run },
           recentRuns: newestRuns([run, ...s.recentRuns]),
-          readyNotice: finished && s.view === "chat" ? run.id : s.readyNotice,
+          // Also while Voice is shown: the chat says it once the person is back there.
+          readyNotice: finished && s.view !== "studio" ? run.id : s.readyNotice,
         };
       });
       // A cloud run that just ended has settled what it cost.
