@@ -42,6 +42,7 @@ use models::sd::matching::{RecipeKind, in_scope_recipes, kind_of, recipes_for};
 use models::sd::{CannotRunReason, FileLabel, Verdict, verdict_of};
 use tauri::{AppHandle, Manager, State};
 
+use super::apart::{Listed, choice_names, file_name, tell_apart};
 use super::deps::{AppHardware, LocalHardware, with_device_free};
 use super::detect::DetectService;
 use super::engine_cmd::{self, EngineNeed};
@@ -552,6 +553,68 @@ pub async fn local_repo(deps: &LocalCmdDeps, repo: &str) -> AppResult<LocalRepoD
     Ok(repo_dto(deps, &read, card.ok().as_deref()).await)
 }
 
+/// Whether a repository's file with `label` is among the files its page lists under the main
+/// file's choices (the webview's `listed`, and its LoRAs): a LoRA, an extra part, a file
+/// Studio can't run, or one not read for the budget or a failed read. A file that works is a
+/// choice, or part of one; one that needs a token or the model's terms is not listed.
+fn listed_under_the_choices(label: &FileLabel) -> bool {
+    match label {
+        FileLabel::Lora { .. } | FileLabel::Extra { .. } | FileLabel::CannotRun { .. } => true,
+        FileLabel::NotRead { reason } => matches!(
+            reason,
+            models::sd::NotRead::Budget | models::sd::NotRead::Failed
+        ),
+        FileLabel::Works { .. } => false,
+    }
+}
+
+/// Gives each file of `views` the page lists under the main file's choices what tells it from
+/// another of them with the same file name ([`tell_apart`]).
+fn tell_listed_files_apart(views: &mut [RepoFileDto]) {
+    let rows: Vec<usize> = (0..views.len())
+        .filter(|&i| listed_under_the_choices(&views[i].label))
+        .collect();
+    let apart = tell_apart(
+        &rows
+            .iter()
+            .map(|&i| Listed {
+                name: file_name(&views[i].path),
+                format: views[i].quant.as_deref(),
+                path: &views[i].path,
+            })
+            .collect::<Vec<_>>(),
+    );
+    for (i, apart) in rows.into_iter().zip(apart) {
+        views[i].apart = apart;
+    }
+}
+
+/// Names each main file's choice ([`choice_names`]), and gives it what tells it from another
+/// choice of that name ([`tell_apart`]).
+fn name_choices(files: &mut [LocalFileChoiceDto]) {
+    let names = choice_names(
+        &files
+            .iter()
+            .map(|f| (f.file.as_str(), f.quant.as_str()))
+            .collect::<Vec<_>>(),
+    );
+    let apart = tell_apart(
+        &files
+            .iter()
+            .zip(&names)
+            .map(|(f, name)| Listed {
+                name,
+                format: Some(&f.quant),
+                path: &f.file,
+            })
+            .collect::<Vec<_>>(),
+    );
+    for ((file, name), apart) in files.iter_mut().zip(names).zip(apart) {
+        file.name = name;
+        file.apart = apart;
+    }
+}
+
 /// What a repository offers, from what reading it found (`read`) and its model card: every
 /// file's label; for each main file that works (an A14B pair's low-noise half in its
 /// high-noise half's plan, a diffusers folder once) the set-up plan with nothing chosen,
@@ -575,8 +638,10 @@ async fn repo_dto(deps: &LocalCmdDeps, read: &ReadRepo, card: Option<&str>) -> L
         size_bytes: size_of(path),
         quant: models::files::quant_label(path),
         label: label.clone(),
+        apart: None,
     };
-    let file_views: Vec<RepoFileDto> = reading.labels.iter().map(view).collect();
+    let mut file_views: Vec<RepoFileDto> = reading.labels.iter().map(view).collect();
+    tell_listed_files_apart(&mut file_views);
     let loras = file_views
         .iter()
         .filter(|f| matches!(f.label, FileLabel::Lora { .. }))
@@ -622,12 +687,15 @@ async fn repo_dto(deps: &LocalCmdDeps, read: &ReadRepo, card: Option<&str>) -> L
         };
         files.push(LocalFileChoiceDto {
             file: path.clone(),
+            name: String::new(),
             quant,
             label: label.clone(),
             plan,
             best: false,
+            apart: None,
         });
     }
+    name_choices(&mut files);
     files.sort_by(|a, b| {
         b.plan
             .total_bytes
@@ -3230,6 +3298,71 @@ pub(crate) mod tests {
                 recipe: None
             }
         );
+    }
+
+    /// Known item D15: files a repository's page lists under one name say what tells them
+    /// apart (`studio::apart`). Two main files of one name in folders of their own, beside one
+    /// named by a quantisation no other choice has; and among the files under them two
+    /// decoders of one name, beside a file whose name no other has.
+    #[tokio::test]
+    async fn files_listed_under_one_name_say_what_tells_them_apart() {
+        use crate::studio::apart::Apart;
+        let scratch = Scratch::new();
+        let kontext = Some("flux1-kontext");
+        let repo = TestRepo::new("someone/two-versions")
+            .file("turbo/kontext.gguf", 6_931_817_760.0, kontext)
+            .file("base/kontext.gguf", 6_931_817_760.0, kontext)
+            .file("flux1-kontext-dev-Q8_0.gguf", 12_708_163_776.0, kontext)
+            .file("turbo/vae/ae.safetensors", 335_304_388.0, None)
+            .file("base/vae/ae.safetensors", 335_304_388.0, None)
+            .file("old.ckpt", 4_265_380_512.0, None)
+            .plain("README.md");
+        let hub = hub(vec![repo]).await;
+        let r = local_repo(
+            &repo_deps(&hub, gpu(24, 64), &scratch),
+            "someone/two-versions",
+        )
+        .await
+        .unwrap();
+        let folder = |end: &str| Some(Apart::Folder(end.to_owned()));
+        // The choices, largest set-up first: one named by its quantisation, two by the file
+        // name they share, each of those with its folder.
+        assert_eq!(
+            r.files
+                .iter()
+                .map(|f| (f.file.as_str(), f.name.as_str(), f.apart.clone()))
+                .collect::<Vec<_>>(),
+            [
+                ("flux1-kontext-dev-Q8_0.gguf", "Q8_0", None),
+                ("base/kontext.gguf", "kontext.gguf", folder("base")),
+                ("turbo/kontext.gguf", "kontext.gguf", folder("turbo")),
+            ]
+        );
+        // The files under them: the two decoders say their folders, as far up as differs.
+        let apart = |path: &str| {
+            let view = r.file_views.iter().find(|v| v.path == path);
+            view.unwrap_or_else(|| panic!("{path} is not labelled"))
+                .apart
+                .clone()
+        };
+        assert_eq!(apart("turbo/vae/ae.safetensors"), folder("turbo/vae"));
+        assert_eq!(apart("base/vae/ae.safetensors"), folder("base/vae"));
+        assert_eq!(apart("old.ckpt"), None);
+        // A main file is a choice, not one of the files under them.
+        assert_eq!(apart("turbo/kontext.gguf"), None);
+        assert_eq!(apart("base/kontext.gguf"), None);
+        // The webview reads them as `name` and `apart`.
+        let sent = serde_json::to_value(&r).unwrap();
+        assert_eq!(sent["files"][1]["name"], "kontext.gguf");
+        assert_eq!(sent["files"][1]["apart"], json!({"folder": "base"}));
+        assert_eq!(sent["files"][0]["apart"], Value::Null);
+        let decoder = sent["fileViews"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["path"] == "base/vae/ae.safetensors")
+            .unwrap();
+        assert_eq!(decoder["apart"], json!({"folder": "base/vae"}));
     }
 
     #[tokio::test]

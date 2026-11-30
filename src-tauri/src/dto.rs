@@ -1509,6 +1509,10 @@ pub struct RepoFileDto {
     /// Its quantisation (`Q4_K_M`), when its name says.
     pub quant: Option<String>,
     pub label: FileLabel,
+    /// What tells it from another file the page lists under the same name, among the files
+    /// under the main file's choices (`studio::apart`); `None` when no other has its name,
+    /// and for a file not listed there.
+    pub apart: Option<crate::studio::apart::Apart>,
 }
 
 /// A main file of a searched repository that works in Studio, with its set-up plan.
@@ -1518,6 +1522,9 @@ pub struct LocalFileChoiceDto {
     /// Its path in the repository (`studio_setup_plan`'s and `studio_local_download`'s
     /// `{"search":{…,"file":…}}`); a diffusers folder's UNet file.
     pub file: String,
+    /// The name its choice shows: its quantisation or precision when no other choice has the
+    /// same (`Q4_K_M`), else its file's name (`studio::apart::choice_names`).
+    pub name: String,
     /// Its quantisation (`Q4_K_M`), when its name says; `fp16` or `fp32` for a diffusers
     /// folder.
     pub quant: String,
@@ -1526,6 +1533,9 @@ pub struct LocalFileChoiceDto {
     pub plan: SetupPlanDto,
     /// "Best for this computer": the largest whose fit word is `fits` or `afterUnload`.
     pub best: bool,
+    /// What tells it from another choice shown under the same name (`studio::apart`); `None`
+    /// when no other has its name.
+    pub apart: Option<crate::studio::apart::Apart>,
 }
 
 /// A searched repository at its latest commit, as Studio reads it (`studio_local_repo`).
@@ -1537,7 +1547,8 @@ pub struct LocalRepoDto {
     pub commit: String,
     /// The repository's owner.
     pub author: String,
-    /// The model card's first paragraph, made safe; `None` when the card was not read.
+    /// The model card's first paragraph in plain words, made safe (`studio::card`); `None`
+    /// when the card was not read or has nothing to read.
     pub summary: Option<String>,
     /// From its files' labels, or its name's hint while files that could change it are not
     /// read.
