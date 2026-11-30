@@ -1189,7 +1189,8 @@ async fn repo_item<P: Plans>(
         return f;
     };
     // The header of the repository's smallest file (the repository page reads the same
-    // one): the model's shape is the same in every file of the repository.
+    // one): the model's shape is the same in every file of the repository. What it says
+    // about the kind is one witness of three, as on the page.
     let Some(head_file) = smallest else {
         return f;
     };
@@ -1203,6 +1204,13 @@ async fn repo_item<P: Plans>(
             let mut ff = file_facts(&s, parameters, projector_bytes > 0, quant);
             (ff.tools, ff.thinking) =
                 super::template_flags(Some(&s), (d.template_tools, d.template_thinking));
+            // The kind is judged as the repository's page judges it, not by this one header:
+            // the smallest file is often a helper (a patch file that names no kind, a draft
+            // model), and a good repository then read "Not checked".
+            let judged = super::page_kind(Some(&s), &d);
+            ff.architecture = judged.name.as_deref().and_then(architecture_text);
+            ff.engine_knows = judged.supported;
+            ff.cant_open_why = judged.why;
             if head_file != file {
                 // Another file's quantisation is not this one's.
                 ff.quantization = f.quant.clone();
@@ -1213,11 +1221,7 @@ async fn repo_item<P: Plans>(
             f.problem.get_or_insert(problem_of(&err));
             // What the listing says about the files, when the header cannot be read.
             if let Some(g) = &d.gguf {
-                let judged = models::arch::page_architecture(
-                    None,
-                    g.architecture.as_deref(),
-                    d.info.pipeline_tag.as_deref(),
-                );
+                let judged = super::page_kind(None, &d);
                 f.file_facts = Some(FileFacts {
                     architecture: g.architecture.as_deref().and_then(architecture_text),
                     // A hint from the repository's first file: it may say "no", never "yes".

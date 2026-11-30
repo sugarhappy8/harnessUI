@@ -376,17 +376,7 @@ pub async fn hub_repo(
             has_checksum: v.files.iter().all(|f| f.sha256.is_some()),
         });
     }
-    // The page claims "this version can't open it" only on evidence that holds together: the
-    // smallest file's header and Hugging Face's listing (`arch::page_architecture`). A header
-    // with no kind is not read, and two that disagree claim nothing.
-    let judged = models::arch::page_architecture(
-        summary.as_ref().map(|s| s.architecture.as_str()),
-        detail.gguf.as_ref().and_then(|g| g.architecture.as_deref()),
-        detail.info.pipeline_tag.as_deref(),
-    )
-    // A file in an early layout of a kind the engine knows (an early Inkling 2 upload) still
-    // cannot load; no update brings it, and the name alone would have said it can.
-    .with_layout(summary.as_ref().is_some_and(|s| s.older_layout));
+    let judged = page_kind(summary.as_ref(), &detail);
     let (template_tools, template_thinking) = template_flags(
         summary.as_ref(),
         (detail.template_tools, detail.template_thinking),
@@ -412,6 +402,25 @@ pub async fn hub_repo(
         card,
         fit_context,
     })
+}
+
+/// What a repository's page says about the kind of its model, and so does its Compare column
+/// (one judge, so the two cannot disagree). The page claims "this version can't open it" only
+/// on evidence that holds together: `summary`, the header of the repository's smallest file
+/// (when it was read), Hugging Face's listing and the author's task
+/// (`arch::page_architecture`). A header with no kind is not read, and two that disagree claim
+/// nothing. A file in an early layout of a kind the engine knows (an early Inkling 2 upload)
+/// still cannot load; no update brings it, and the name alone would have said it can.
+pub(crate) fn page_kind(
+    summary: Option<&ModelSummary>,
+    detail: &models::hf::RepoDetail,
+) -> models::arch::PageArchitecture {
+    models::arch::page_architecture(
+        summary.map(|s| s.architecture.as_str()),
+        detail.gguf.as_ref().and_then(|g| g.architecture.as_deref()),
+        detail.info.pipeline_tag.as_deref(),
+    )
+    .with_layout(summary.is_some_and(|s| s.older_layout))
 }
 
 /// Whether the model's chat template knows tools and thinking (in that order), for the badges

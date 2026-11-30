@@ -1247,6 +1247,115 @@ async fn a_listing_alone_says_what_it_can() {
     assert_eq!(f.fit, None);
 }
 
+/// The fixture's listing with its kind (`gguf.architecture`) and the author's task
+/// (`pipeline_tag`) replaced; `None` leaves the field out.
+fn listing_naming(kind: Option<&str>, task: Option<&str>) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(FULL).unwrap();
+    match kind {
+        Some(kind) => v["gguf"]["architecture"] = kind.into(),
+        None => {
+            v["gguf"].as_object_mut().unwrap().remove("architecture");
+        }
+    }
+    match task {
+        Some(task) => v["pipeline_tag"] = task.into(),
+        None => {
+            v.as_object_mut().unwrap().remove("pipeline_tag");
+        }
+    }
+    v.to_string()
+}
+
+/// D4: the comparison read the header of the repository's smallest file and judged the column
+/// by it alone, so a good repository whose smallest file is a helper (a patch file that names
+/// no kind, a draft model) read "Not checked. This file does not say what kind of model it is."
+/// A column is judged as the repository's page judges it (`hub::page_kind`): the header, the
+/// listing's kind and the author's task, where a header with no kind is not read, one witness
+/// decides, two that agree decide and two that disagree claim nothing.
+#[tokio::test]
+async fn a_repository_is_judged_as_its_page_judges_it() {
+    const REPO: &str = "example-quants/Sample-7B-GGUF";
+    let k = known(Vec::new(), Vec::new());
+    let nameless = models::gguf::testing::Writer::new()
+        .u32("general.file_type", 15)
+        .build();
+    let early = models::gguf::testing::Writer::new()
+        .str("general.architecture", "inkling2")
+        .u32("inkling2.block_count", 48)
+        .u32("inkling2.num_loops", 2)
+        .build();
+    let picture = Some(models::arch::Why::Picture);
+    let layout = Some(models::arch::Why::Layout);
+    type Judged<'a> = (Option<&'a str>, Option<bool>, Option<models::arch::Why>);
+    // The smallest file's header, the listing's kind, the author's task, and what is judged.
+    type Case<'a> = (&'a [u8], Option<&'a str>, Option<&'a str>, Judged<'a>);
+    let cases: [Case; 7] = [
+        // A helper that names no kind is not read: the listing's kind decides.
+        (
+            &nameless,
+            Some("qwen35"),
+            Some("text-generation"),
+            (Some("qwen35"), Some(true), None),
+        ),
+        // The smallest file is a helper of another kind: two witnesses that disagree claim
+        // nothing, and the name the runner knows is shown.
+        (
+            &bytes_of("deepseek4_mtp_support"),
+            Some("deepseek4"),
+            None,
+            (Some("deepseek4"), None, None),
+        ),
+        // Both name a kind the runner has not learned.
+        (
+            &bytes_of("futurearch"),
+            Some("futurearch"),
+            None,
+            (Some("futurearch"), Some(false), None),
+        ),
+        // The header alone, where the listing names no kind.
+        (
+            &bytes_of("qwen3"),
+            None,
+            None,
+            (Some("qwen3"), Some(true), None),
+        ),
+        // Nothing names a kind: nothing is claimed (the click reads the file itself).
+        (&nameless, None, Some("text-generation"), (None, None, None)),
+        // The author's task speaks where nothing else was read: a picture model is not for chat.
+        (
+            &nameless,
+            None,
+            Some("text-to-image"),
+            (None, Some(false), picture),
+        ),
+        // An early layout of a kind the runner knows, said by the header.
+        (
+            &early,
+            Some("inkling2"),
+            None,
+            (Some("inkling2"), Some(false), layout),
+        ),
+    ];
+    for (head, kind, task, expected) in cases {
+        let hub = FakeHub::default()
+            .with_listing(&listing_naming(kind, task))
+            .with_head(REPO, summary(head));
+        let f = facts_for(&hub, &k, repo_item(REPO, "Sample-7B-Q8_0.gguf"), CTX).await;
+        let ff = f.file_facts.expect("the header's facts");
+        assert_eq!(
+            (
+                ff.architecture.as_deref(),
+                ff.engine_knows,
+                ff.cant_open_why
+            ),
+            expected,
+            "listing {kind:?}, task {task:?}"
+        );
+        // The estimate is the page's, from the same header, whatever the verdict on the kind.
+        assert!(f.fit.is_some());
+    }
+}
+
 /// D5: a header read from the first megabytes of a file can stop before the chat template
 /// (the tokenizer's lists come first), and then it says nothing about tools. The column said
 /// "no" for a model whose listing says it has them: the listing answers when the header could
