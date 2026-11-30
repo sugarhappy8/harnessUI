@@ -5,6 +5,7 @@
 // Face search results, chats, and a loaded chat model.
 import { LOCAL, LOCAL_RUN, MODELS, RUN } from "../../../src/components/studio/fixtures/models";
 import type {
+  Apart,
   Estimate,
   FileLabel,
   Gate,
@@ -495,11 +496,12 @@ function planOf(
   };
 }
 
-const view = (path: string, gb: number, quant: string | null, label: FileLabel): RepoFileView => ({
+const view = (path: string, gb: number, quant: string | null, label: FileLabel, apart: Apart | null = null): RepoFileView => ({
   path,
   sizeBytes: Math.round(gb * GIB),
   quant,
   label,
+  apart,
 });
 
 const Z_IMAGE_WORKS: FileLabel = {
@@ -561,7 +563,13 @@ const HITS: Record<SearchFilter, LocalSearchHit[]> = {
   ],
 };
 
+/** `?names=1`: the picture results start with a repository whose files share their names, to
+ *  show what tells them apart in its detail panel (0.3.0 Task F8). */
+const sameNames = new URLSearchParams(location.search).get("names") === "1";
+const SAME_NAMES = "someone/Z-Image-Turbo-two-versions";
+
 export function searchFor(filter: SearchFilter): LocalSearchPage {
+  if (sameNames && filter === "pictures") return { items: [hit(SAME_NAMES, 7_412, 38, Z_IMAGE_VERDICT), ...HITS.pictures] };
   return { items: HITS[filter] };
 }
 
@@ -603,7 +611,7 @@ function wanRepo(repo: string): LocalRepo {
       ],
       [APACHE],
     );
-    return { file: high, quant, label: label("high"), plan, best: i === 3 };
+    return { file: high, name: quant, quant, label: label("high"), plan, best: i === 3, apart: null };
   });
   return {
     repo,
@@ -638,6 +646,39 @@ export function repoFor(repo: string): LocalRepo {
     byHandRecipes: [],
   };
   if (repo.includes("Wan2.2")) return wanRepo(repo);
+  if (repo === SAME_NAMES) {
+    // Two versions of one model, each in a folder of its own with the same file names, and a
+    // GGUF file. Named and told apart as the backend does it (`studio::apart`): a choice by its
+    // quantisation when no other has it, else by its file's name; files of one name by the end
+    // of their folders.
+    const choices: [string, string, number, Apart | null][] = [
+      ["z_image_turbo-Q8_0.gguf", "Q8_0", 6.7, null],
+      ["turbo/z_image.safetensors", "", 12.3, { folder: "turbo" }],
+      ["base/z_image.safetensors", "", 12.3, { folder: "base" }],
+    ];
+    const fileViews = [
+      ...choices.map(([file, quant, gb]) => view(file, gb, quant || null, Z_IMAGE_WORKS)),
+      view("turbo/vae/ae.safetensors", 0.31, null, { extra: { role: "vae" } }, { folder: "turbo/vae" }),
+      view("base/vae/ae.safetensors", 0.31, null, { extra: { role: "vae" } }, { folder: "base/vae" }),
+      view("z_image_turbo_nf4.safetensors", 3.4, null, { cannotRun: { reason: "bnb4", version: "z-image" } }),
+    ];
+    return {
+      ...base,
+      summary: "Z-Image in two versions, Turbo and Base, each in a folder of its own.",
+      verdict: Z_IMAGE_VERDICT,
+      files: choices.map(([file, quant, gb, apart], i) => ({
+        file,
+        name: quant || file.split("/").pop()!,
+        quant,
+        label: Z_IMAGE_WORKS,
+        plan: zImagePlan(file, gb),
+        best: i === 0,
+        apart,
+      })),
+      fileViews,
+      readFiles: fileViews.length,
+    };
+  }
   if (repo.endsWith("-GGUF")) {
     const quants: [string, string, number][] = [
       ["z_image_turbo-Q4_K.gguf", "Q4_K", 3.6],
@@ -651,10 +692,12 @@ export function repoFor(repo: string): LocalRepo {
       verdict: Z_IMAGE_VERDICT,
       files: quants.map(([file, quant, gb], i) => ({
         file,
+        name: quant,
         quant,
         label: Z_IMAGE_WORKS,
         plan: zImagePlan(file, gb),
         best: i === 0,
+        apart: null,
       })),
       fileViews,
       readFiles: fileViews.length,
@@ -674,7 +717,7 @@ export function repoFor(repo: string): LocalRepo {
       ...base,
       summary: "SDXL 1.0 base: a general picture model, 1024 px.",
       verdict: { works: { version: "sdxl", kind: "picture" } },
-      files: [{ file, quant: "fp16", label, plan, best: true }],
+      files: [{ file, name: "fp16", quant: "fp16", label, plan, best: true, apart: null }],
       licence: OPENRAIL,
       licences: [OPENRAIL],
       fileViews: [view(file, 6.46, "fp16", label)],
