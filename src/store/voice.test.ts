@@ -1,0 +1,506 @@
+// Voice's store (0.3.0 Task W1): what Voice has saved, read when it is first shown; the three
+// Voice events and the app's downloads, followed; the model Voice speaks with; and where a
+// failure goes (the section's banner, never nowhere).
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { DownloadGroup, ErrorInfo } from "../lib/types";
+import type { VoiceClip, VoiceEngineStatus, VoiceModels } from "../components/voice/types";
+
+const ipc = vi.hoisted(() => ({
+  isTauri: () => true,
+  listDownloads: vi.fn<() => Promise<DownloadGroup[]>>(),
+  onDownloadProgress: vi.fn<(handler: (g: DownloadGroup) => void) => Promise<() => void>>(),
+}));
+vi.mock("../lib/ipc", () => ipc);
+vi.mock("../components/voice/api");
+
+const api = await import("../components/voice/api");
+const { CLIPS, clip, download, ENGINE, KOKORO, models, PREFS, QWEN, VOICES } = await import(
+  "../components/voice/testing/fixtures"
+);
+const { followVoice, processorNote, useVoice } = await import("./voice");
+const { useDownloads } = await import("./downloads");
+
+const INITIAL = useVoice.getState();
+
+const REFUSED: ErrorInfo = {
+  code: "download_no_space",
+  message: "There is not enough free space for this model.",
+  nextStep: "Free some space, then try again.",
+  details: "needs 270 MB, 120 MB free",
+};
+
+async function flush() {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+}
+
+/** What the backend answers to the five reads Voice makes when it is first shown. */
+function saved(patch: { models?: VoiceModels; clips?: VoiceClip[]; next?: string | null; engine?: VoiceEngineStatus } = {}) {
+  vi.mocked(api.voiceModels).mockResolvedValue(patch.models ?? models());
+  vi.mocked(api.voiceVoices).mockResolvedValue(VOICES);
+  vi.mocked(api.voicePrefs).mockResolvedValue(PREFS);
+  vi.mocked(api.voiceEngineStatus).mockResolvedValue(patch.engine ?? ENGINE);
+  vi.mocked(api.voiceClips).mockResolvedValue({ clips: patch.clips ?? [], next: patch.next ?? null });
+}
+
+/** The handlers the store gave the three Voice events and `download-progress`, once it follows. */
+const heard: {
+  engine?: (s: VoiceEngineStatus) => void;
+  clip?: (c: VoiceClip) => void;
+  modelsChanged?: () => void;
+  download?: (g: DownloadGroup) => void;
+} = {};
+const unlisten = { engine: vi.fn(), clip: vi.fn(), modelsChanged: vi.fn(), download: vi.fn() };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  useVoice.setState(INITIAL, true);
+  useDownloads.setState({ groups: [] });
+  saved();
+  ipc.listDownloads.mockResolvedValue([]);
+  ipc.onDownloadProgress.mockImplementation(async (handler) => {
+    heard.download = handler;
+    return unlisten.download;
+  });
+  vi.mocked(api.onVoiceEngine).mockImplementation(async (handler) => {
+    heard.engine = handler;
+    return unlisten.engine;
+  });
+  vi.mocked(api.onVoiceClip).mockImplementation(async (handler) => {
+    heard.clip = handler;
+    return unlisten.clip;
+  });
+  vi.mocked(api.onVoiceModelsChanged).mockImplementation(async (handler) => {
+    heard.modelsChanged = handler;
+    return unlisten.modelsChanged;
+  });
+});
+
+describe("what Voice has saved", () => {
+  it("is read in five reads when Voice is first shown: models, voices, preferences, the engine, the newest clips", async () => {
+    saved({ models: models([KOKORO]), clips: CLIPS, next: "older" });
+    expect(useVoice.getState().loaded).toBe(false);
+    await useVoice.getState().load();
+    expect(api.voiceModels).toHaveBeenCalledTimes(1);
+    expect(api.voiceVoices).toHaveBeenCalledTimes(1);
+    expect(api.voicePrefs).toHaveBeenCalledTimes(1);
+    expect(api.voiceEngineStatus).toHaveBeenCalledTimes(1);
+    expect(api.voiceClips).toHaveBeenCalledTimes(1);
+    expect(api.voiceClips).toHaveBeenCalledWith(null);
+    const s = useVoice.getState();
+    expect(s.loaded).toBe(true);
+    expect(s.models?.installed).toEqual([KOKORO]);
+    expect(s.voices).toEqual(VOICES);
+    expect(s.prefs).toEqual(PREFS);
+    expect(s.engine).toEqual(ENGINE);
+    expect(s.clips.map((c) => c.id)).toEqual(["clip-4", "clip-3", "clip-2", "clip-1"]);
+    expect(s.next).toBe("older");
+  });
+
+  it("a read that fails rejects and leaves Voice not read, so showing it again reads again", async () => {
+    vi.mocked(api.voicePrefs).mockRejectedValue(REFUSED);
+    await expect(useVoice.getState().load()).rejects.toBe(REFUSED);
+    expect(useVoice.getState().loaded).toBe(false);
+    vi.mocked(api.voicePrefs).mockResolvedValue(PREFS);
+    await useVoice.getState().load();
+    expect(useVoice.getState().loaded).toBe(true);
+  });
+
+  it("asked for twice at once (as React's development mode asks), is read once, and both wait for all of it", async () => {
+    saved({ models: models([KOKORO]) });
+    const first = useVoice.getState().load();
+    const second = useVoice.getState().load();
+    await first;
+    // Never marked read with the models still on their way: that would show the first run.
+    expect(useVoice.getState()).toMatchObject({ loaded: true, modelId: KOKORO.id });
+    await second;
+    expect(api.voiceModels).toHaveBeenCalledTimes(1);
+    expect(api.voiceClips).toHaveBeenCalledTimes(1);
+    // A later read, once that one ended, reads again.
+    await useVoice.getState().load();
+    expect(api.voiceModels).toHaveBeenCalledTimes(2);
+  });
+
+  it("read again, takes the models, voices, preferences and the engine, and leaves the clips", async () => {
+    saved({ clips: [clip()] });
+    await useVoice.getState().load();
+    vi.clearAllMocks();
+    saved({ models: models([KOKORO]) });
+    vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, readAloud: true });
+    await useVoice.getState().reread();
+    expect(api.voiceClips).not.toHaveBeenCalled();
+    expect(useVoice.getState().models?.installed).toEqual([KOKORO]);
+    expect(useVoice.getState().prefs?.readAloud).toBe(true);
+    expect(useVoice.getState().clips).toHaveLength(1);
+  });
+
+  it("Show older reads the page after the one held, with its cursor, and adds it below", async () => {
+    saved({ clips: [clip({ id: "b", createdAt: "2026-11-30T09:00:00Z" })], next: "cursor-1" });
+    await useVoice.getState().load();
+    vi.mocked(api.voiceClips).mockResolvedValue({ clips: [clip({ id: "a", createdAt: "2026-11-29T09:00:00Z" })], next: null });
+    await useVoice.getState().loadMoreClips();
+    expect(api.voiceClips).toHaveBeenLastCalledWith("cursor-1");
+    expect(useVoice.getState().clips.map((c) => c.id)).toEqual(["b", "a"]);
+    expect(useVoice.getState().next).toBeNull();
+    // With no older page, nothing is asked.
+    vi.mocked(api.voiceClips).mockClear();
+    await useVoice.getState().loadMoreClips();
+    expect(api.voiceClips).not.toHaveBeenCalled();
+  });
+});
+
+describe("the model Voice speaks with", () => {
+  it("is none while nothing is installed", async () => {
+    await useVoice.getState().load();
+    expect(useVoice.getState().modelId).toBeNull();
+  });
+
+  it("starts at the default model of the preferences when it is installed, else at the first installed", async () => {
+    saved({ models: models([KOKORO, QWEN]) });
+    vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, defaultModelId: QWEN.id });
+    await useVoice.getState().load();
+    expect(useVoice.getState().modelId).toBe(QWEN.id);
+
+    useVoice.setState(INITIAL, true);
+    vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, defaultModelId: "catalog:gone" });
+    await useVoice.getState().load();
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+  });
+
+  it("starts with the default voice of the preferences", async () => {
+    vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, defaultVoice: { kind: "builtIn", name: "af_bella" } });
+    await useVoice.getState().load();
+    expect(useVoice.getState().voice).toEqual({ kind: "builtIn", name: "af_bella" });
+  });
+
+  it("Use it picks a model, closes Get models, and makes it the default while there is none", async () => {
+    saved({ models: models([KOKORO, QWEN]) });
+    await useVoice.getState().load();
+    vi.mocked(api.voiceSetPrefs).mockResolvedValue({ ...PREFS, defaultModelId: QWEN.id });
+    useVoice.getState().showGetModels(true);
+    useVoice.getState().pickModel(QWEN.id);
+    expect(useVoice.getState()).toMatchObject({ modelId: QWEN.id, getModelsOpen: false });
+    expect(api.voiceSetPrefs).toHaveBeenCalledWith({ defaultModelId: QWEN.id });
+    await flush();
+    expect(useVoice.getState().prefs?.defaultModelId).toBe(QWEN.id);
+    // With a default that is installed, picking another model leaves the default alone.
+    vi.mocked(api.voiceSetPrefs).mockClear();
+    useVoice.getState().pickModel(KOKORO.id);
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    expect(api.voiceSetPrefs).not.toHaveBeenCalled();
+  });
+
+  it("a default that could not be saved is said on the banner, and the model is used all the same", async () => {
+    saved({ models: models([KOKORO]) });
+    await useVoice.getState().load();
+    vi.mocked(api.voiceSetPrefs).mockRejectedValue(REFUSED);
+    useVoice.getState().pickModel(KOKORO.id);
+    await flush();
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    expect(useVoice.getState().error).toEqual(REFUSED);
+  });
+
+  it("a model that was deleted is no longer the one used: the next installed one is, or none", async () => {
+    saved({ models: models([KOKORO, QWEN]) });
+    await useVoice.getState().load();
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
+    vi.mocked(api.voiceModels).mockResolvedValue(models([QWEN]));
+    await useVoice.getState().deleteModel(KOKORO.id);
+    expect(api.voiceModelDelete).toHaveBeenCalledWith(KOKORO.id);
+    expect(useVoice.getState().modelId).toBe(QWEN.id);
+    vi.mocked(api.voiceModels).mockResolvedValue(models());
+    await useVoice.getState().deleteModel(QWEN.id);
+    expect(useVoice.getState().modelId).toBeNull();
+  });
+});
+
+describe("following the backend", () => {
+  it("follows the three Voice events and the app's downloads, and stops each", async () => {
+    const stop = followVoice();
+    await flush();
+    expect(api.onVoiceEngine).toHaveBeenCalledTimes(1);
+    expect(api.onVoiceClip).toHaveBeenCalledTimes(1);
+    expect(api.onVoiceModelsChanged).toHaveBeenCalledTimes(1);
+    expect(ipc.onDownloadProgress).toHaveBeenCalledTimes(1);
+    // The downloads as they are now are read once listening has started.
+    expect(ipc.listDownloads).toHaveBeenCalledTimes(1);
+    stop();
+    for (const u of Object.values(unlisten)) expect(u).toHaveBeenCalledTimes(1);
+  });
+
+  it("voice-engine gives the engine's newest status", async () => {
+    await useVoice.getState().load();
+    const stop = followVoice();
+    await flush();
+    const ready: VoiceEngineStatus = { state: "ready", modelId: KOKORO.id, onProcessor: true, note: "chatFillsCard", error: null };
+    heard.engine!(ready);
+    expect(useVoice.getState().engine).toEqual(ready);
+    stop();
+  });
+
+  it("keeps what voice-engine said over an older answer of the read at start", async () => {
+    let answer: (s: VoiceEngineStatus) => void = () => undefined;
+    vi.mocked(api.voiceEngineStatus).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    const stop = followVoice();
+    const loading = useVoice.getState().load();
+    await flush();
+    const ready: VoiceEngineStatus = { state: "ready", modelId: KOKORO.id, onProcessor: false, note: null, error: null };
+    heard.engine!(ready);
+    answer(ENGINE);
+    await loading;
+    expect(useVoice.getState().engine).toEqual(ready);
+    stop();
+  });
+
+  it("voice-clip adds a new clip at the top and keeps only an update with a higher seq", async () => {
+    saved({ clips: [clip({ id: "a", seq: 4, createdAt: "2026-11-30T09:00:00Z" })] });
+    await useVoice.getState().load();
+    const stop = followVoice();
+    await flush();
+    heard.clip!(clip({ id: "b", seq: 1, state: "working", piecesDone: 0, piecesTotal: 3, createdAt: "2026-11-30T10:00:00Z" }));
+    expect(useVoice.getState().clips.map((c) => c.id)).toEqual(["b", "a"]);
+    heard.clip!(clip({ id: "b", seq: 3, state: "working", piecesDone: 2, piecesTotal: 3, createdAt: "2026-11-30T10:00:00Z" }));
+    expect(useVoice.getState().clips[0]).toMatchObject({ id: "b", piecesDone: 2 });
+    // An older copy that comes later, and the same copy twice, change nothing.
+    heard.clip!(clip({ id: "b", seq: 2, state: "working", piecesDone: 1, piecesTotal: 3, createdAt: "2026-11-30T10:00:00Z" }));
+    heard.clip!(clip({ id: "b", seq: 3, state: "failed", piecesDone: 0, piecesTotal: 3, createdAt: "2026-11-30T10:00:00Z" }));
+    expect(useVoice.getState().clips[0]).toMatchObject({ id: "b", state: "working", piecesDone: 2 });
+    heard.clip!(clip({ id: "b", seq: 4, state: "done", piecesDone: 3, piecesTotal: 3, createdAt: "2026-11-30T10:00:00Z" }));
+    expect(useVoice.getState().clips[0]).toMatchObject({ id: "b", state: "done" });
+    expect(useVoice.getState().clips).toHaveLength(2);
+    stop();
+  });
+
+  it("keeps a clip's newer state heard while the first page was on its way", async () => {
+    let answer: (page: { clips: VoiceClip[]; next: string | null }) => void = () => undefined;
+    vi.mocked(api.voiceClips).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    const stop = followVoice();
+    const loading = useVoice.getState().load();
+    await flush();
+    heard.clip!(clip({ id: "a", seq: 6, state: "done" }));
+    answer({ clips: [clip({ id: "a", seq: 5, state: "working" })], next: null });
+    await loading;
+    expect(useVoice.getState().clips).toHaveLength(1);
+    expect(useVoice.getState().clips[0]).toMatchObject({ id: "a", state: "done" });
+    stop();
+  });
+
+  it("voice-models-changed reads the models again", async () => {
+    await useVoice.getState().load();
+    const stop = followVoice();
+    await flush();
+    vi.mocked(api.voiceModels).mockClear();
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    heard.modelsChanged!();
+    await flush();
+    expect(api.voiceModels).toHaveBeenCalledTimes(1);
+    expect(useVoice.getState().models?.installed).toEqual([KOKORO]);
+    expect(useVoice.getState().models?.suggested[0]?.installedId).toBe(KOKORO.id);
+    stop();
+  });
+
+  it("a model that arrives while the first run is shown is not picked by itself: Use it picks it", async () => {
+    await useVoice.getState().load();
+    const stop = followVoice();
+    await flush();
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    heard.modelsChanged!();
+    await flush();
+    expect(useVoice.getState().modelId).toBeNull();
+    // Shown again later (back from the chat), Voice starts on the model that is there now.
+    await useVoice.getState().reread();
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    stop();
+  });
+
+  it("a models read that fails after an event is said on the banner", async () => {
+    await useVoice.getState().load();
+    const stop = followVoice();
+    await flush();
+    vi.mocked(api.voiceModels).mockRejectedValue(REFUSED);
+    heard.modelsChanged!();
+    await flush();
+    expect(useVoice.getState().error).toEqual(REFUSED);
+    stop();
+  });
+
+  it("download-progress keeps the app's download groups up, and a voice model's finished download reads the models again", async () => {
+    await useVoice.getState().load();
+    const stop = followVoice();
+    await flush();
+    vi.mocked(api.voiceModels).mockClear();
+    heard.download!(download());
+    expect(useDownloads.getState().groups.map((g) => g.id)).toEqual(["voice-group-1"]);
+    expect(useVoice.getState().doneDownloads).toEqual([]);
+    expect(api.voiceModels).not.toHaveBeenCalled();
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    heard.download!(download({ status: "done", bytesDone: 270_000_000 }));
+    await flush();
+    expect(useVoice.getState().doneDownloads).toEqual(["voice-group-1"]);
+    expect(api.voiceModels).toHaveBeenCalledTimes(1);
+    expect(useVoice.getState().models?.installed).toEqual([KOKORO]);
+    // Said twice, it is listed once.
+    heard.download!(download({ status: "done", bytesDone: 270_000_000 }));
+    expect(useVoice.getState().doneDownloads).toEqual(["voice-group-1"]);
+    stop();
+  });
+
+  it("a cancelled voice download reads the models again, so its card offers Download again", async () => {
+    saved({ models: models([], { "kokoro-82m": { downloadGroup: "voice-group-1" } }) });
+    await useVoice.getState().load();
+    const stop = followVoice();
+    await flush();
+    vi.mocked(api.voiceModels).mockClear();
+    vi.mocked(api.voiceModels).mockResolvedValue(models());
+    heard.download!(download({ status: "cancelled", voiceModelId: null }));
+    await flush();
+    expect(api.voiceModels).toHaveBeenCalledTimes(1);
+    expect(useVoice.getState().models?.suggested[0]?.downloadGroup).toBeNull();
+    stop();
+  });
+
+  it("a chat model's or a Studio model's download is not Voice's", async () => {
+    await useVoice.getState().load();
+    const stop = followVoice();
+    await flush();
+    vi.mocked(api.voiceModels).mockClear();
+    heard.download!(download({ id: "g-chat", status: "done", voiceModelId: null }));
+    heard.download!(download({ id: "g-studio", status: "done", voiceModelId: undefined, genModelId: "z-image-turbo-q4" }));
+    await flush();
+    expect(useVoice.getState().doneDownloads).toEqual([]);
+    expect(api.voiceModels).not.toHaveBeenCalled();
+    stop();
+  });
+});
+
+describe("downloading a suggested model", () => {
+  it("sends its catalog id, then reads the downloads and the models, and gives the download group", async () => {
+    await useVoice.getState().load();
+    vi.mocked(api.voiceDownloadSuggested).mockResolvedValue("voice-group-1");
+    ipc.listDownloads.mockResolvedValue([download()]);
+    vi.mocked(api.voiceModels).mockResolvedValue(models([], { "kokoro-82m": { downloadGroup: "voice-group-1" } }));
+    await expect(useVoice.getState().downloadSuggested("kokoro-82m")).resolves.toBe("voice-group-1");
+    expect(api.voiceDownloadSuggested).toHaveBeenCalledWith("kokoro-82m");
+    expect(useDownloads.getState().groups.map((g) => g.id)).toEqual(["voice-group-1"]);
+    expect(useVoice.getState().models?.suggested[0]?.downloadGroup).toBe("voice-group-1");
+  });
+
+  it("rejects with why it did not start, and fail puts that on the banner until it is dismissed", async () => {
+    await useVoice.getState().load();
+    vi.mocked(api.voiceDownloadSuggested).mockRejectedValue(REFUSED);
+    await useVoice.getState().downloadSuggested("kokoro-82m").catch(useVoice.getState().fail);
+    expect(useVoice.getState().error).toEqual(REFUSED);
+    useVoice.getState().dismissError();
+    expect(useVoice.getState().error).toBeNull();
+  });
+
+  it("fail turns anything thrown into the four parts the banner shows", () => {
+    useVoice.getState().fail(new Error("socket closed"));
+    const shown = useVoice.getState().error;
+    expect(shown?.message.length).toBeGreaterThan(0);
+    expect(shown?.nextStep.length).toBeGreaterThan(0);
+    expect(shown?.details).toContain("socket closed");
+  });
+});
+
+describe("an action for every command", () => {
+  it("each sends its command with what it was given", async () => {
+    saved({ models: models([KOKORO]), clips: [clip({ id: "a" })] });
+    await useVoice.getState().load();
+    const s = useVoice.getState();
+    vi.mocked(api.voiceModelPrepare).mockResolvedValue({ ...QWEN, voices: [], defaultVoice: null });
+    vi.mocked(api.voiceSetPrefs).mockResolvedValue({ ...PREFS, readAloud: true });
+    vi.mocked(api.voiceCreateVoice).mockResolvedValue({ ...VOICES[0]!, id: "voice-new", name: "Ana" });
+    vi.mocked(api.voiceRenameVoice).mockResolvedValue({ ...VOICES[0]!, name: "Mira B" });
+    vi.mocked(api.voiceClipStart).mockResolvedValue(clip({ id: "new", seq: 1, state: "working", createdAt: "2026-11-30T11:00:00Z" }));
+    vi.mocked(api.voiceAddFiles).mockResolvedValue(QWEN);
+    vi.mocked(api.voiceDownloadRepo).mockResolvedValue("voice-group-2");
+
+    await s.prepareModel(QWEN.id);
+    expect(api.voiceModelPrepare).toHaveBeenCalledWith(QWEN.id);
+    await s.stopEngine();
+    expect(api.voiceEngineStop).toHaveBeenCalledTimes(1);
+    await s.refreshEngine();
+    await s.refreshPrefs();
+    await s.refreshVoices();
+    await s.setPrefs({ readAloud: true });
+    expect(api.voiceSetPrefs).toHaveBeenCalledWith({ readAloud: true });
+    expect(useVoice.getState().prefs?.readAloud).toBe(true);
+    await s.consent();
+    expect(api.voiceConsent).toHaveBeenCalledTimes(1);
+    await s.analyzeReference(["/a.wav"]);
+    expect(api.voiceReferenceAnalyze).toHaveBeenCalledWith(["/a.wav"]);
+    await s.previewReference(["/a.wav"], [{ file: 0, start: 0, end: 5 }]);
+    expect(api.voiceReferencePreview).toHaveBeenCalledWith(["/a.wav"], [{ file: 0, start: 0, end: 5 }]);
+    const made = { name: "Ana", language: null, transcript: null, paths: ["/a.wav"], parts: [], consentVersion: 1 };
+    await s.createVoice(made);
+    expect(api.voiceCreateVoice).toHaveBeenCalledWith(made);
+    expect(useVoice.getState().voices.map((v) => v.name)).toContain("Ana");
+    await s.renameVoice("voice-mira", "Mira B");
+    expect(api.voiceRenameVoice).toHaveBeenCalledWith("voice-mira", "Mira B");
+    expect(useVoice.getState().voices.find((v) => v.id === "voice-mira")?.name).toBe("Mira B");
+    await s.voiceReference("voice-mira");
+    expect(api.voiceVoiceReference).toHaveBeenCalledWith("voice-mira");
+    await s.deleteVoice("voice-mira");
+    expect(api.voiceDeleteVoice).toHaveBeenCalledWith("voice-mira");
+    expect(useVoice.getState().voices.some((v) => v.id === "voice-mira")).toBe(false);
+    await s.startClip("Hello.", KOKORO.id, { kind: "default" });
+    expect(api.voiceClipStart).toHaveBeenCalledWith("Hello.", KOKORO.id, { kind: "default" });
+    expect(useVoice.getState().clips[0]?.id).toBe("new");
+    await s.cancelClip("new");
+    expect(api.voiceClipCancel).toHaveBeenCalledWith("new");
+    await s.clipBytes("a");
+    expect(api.voiceClipBytes).toHaveBeenCalledWith("a");
+    await s.saveClipAs("a", "/home/me/a.wav");
+    expect(api.voiceClipSaveAs).toHaveBeenCalledWith("a", "/home/me/a.wav");
+    await s.deleteClip("a");
+    expect(api.voiceClipDelete).toHaveBeenCalledWith("a");
+    expect(useVoice.getState().clips.some((c) => c.id === "a")).toBe(false);
+    await s.speak("req-1", "Hello.", null, null);
+    expect(api.voiceSpeak).toHaveBeenCalledWith("req-1", "Hello.", null, null);
+    await s.cancelSpeak(null);
+    expect(api.voiceSpeakCancel).toHaveBeenCalledWith(null);
+    await s.search("kokoro");
+    expect(api.voiceSearch).toHaveBeenCalledWith("kokoro");
+    await s.repo("ggml-org/Kokoro-82M-GGUF");
+    expect(api.voiceRepo).toHaveBeenCalledWith("ggml-org/Kokoro-82M-GGUF");
+    await expect(s.downloadRepo("o/r", "rev", "a.gguf", "mmproj-a.gguf")).resolves.toBe("voice-group-2");
+    expect(api.voiceDownloadRepo).toHaveBeenCalledWith("o/r", "rev", "a.gguf", "mmproj-a.gguf");
+    await s.inspectFiles(["/a.gguf"]);
+    expect(api.voiceInspectFiles).toHaveBeenCalledWith(["/a.gguf"]);
+    await s.addFiles("/a.gguf", "/mmproj-a.gguf", "copy");
+    expect(api.voiceAddFiles).toHaveBeenCalledWith("/a.gguf", "/mmproj-a.gguf", "copy");
+  });
+
+  it("a voice that was deleted is no longer the one chosen", async () => {
+    await useVoice.getState().load();
+    useVoice.getState().setVoice({ kind: "own", voiceId: "voice-mira" });
+    await useVoice.getState().deleteVoice("voice-mira");
+    expect(useVoice.getState().voice).toEqual({ kind: "default" });
+  });
+
+  it("a model prepared takes its place among the installed ones, with its voices", async () => {
+    saved({ models: models([QWEN]) });
+    await useVoice.getState().load();
+    vi.mocked(api.voiceModelPrepare).mockResolvedValue({ ...QWEN, voices: ["default"], defaultVoice: "default" });
+    await useVoice.getState().prepareModel(QWEN.id);
+    expect(useVoice.getState().models?.installed[0]?.voices).toEqual(["default"]);
+  });
+});
+
+describe("the processor note", () => {
+  it("is said only while the engine runs with a note", () => {
+    expect(processorNote(null)).toBeNull();
+    expect(processorNote(ENGINE)).toBeNull();
+    expect(processorNote({ ...ENGINE, state: "ready", onProcessor: true, note: "studioWorking" })).toBe(
+      "Voice runs on the processor while Studio is working.",
+    );
+    expect(processorNote({ ...ENGINE, state: "starting", onProcessor: true, note: "cardFailed" })).toBe(
+      "Voice could not start on the graphics card, so it runs on the processor.",
+    );
+    // Stopped, nothing runs anywhere: the line would not be true.
+    expect(processorNote({ ...ENGINE, state: "stopped", note: "chatFillsCard" })).toBeNull();
+    // A reason a newer backend adds has no words here: no line, never a code.
+    expect(processorNote({ ...ENGINE, state: "ready", note: "somethingNew" as never })).toBeNull();
+  });
+});

@@ -1,7 +1,7 @@
 // What the error boundaries show in place of what could not be drawn (0.2.1). The whole
 // window's notice (AppCrash, around the app in main.tsx), and a panel's smaller one
-// (PanelBoundary, around Studio, the chat, the workbench, a model's page in Get models, the
-// model sheet and each page of Settings), which keeps the sidebar and the rest working.
+// (PanelBoundary, around Studio, Voice, the chat, the workbench, a model's page in Get models,
+// the model sheet and each page of Settings), which keeps the sidebar and the rest working.
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { RotateCcw, TriangleAlert } from "lucide-react";
 import clsx from "clsx";
@@ -89,6 +89,7 @@ const COMPONENT: Record<CrashWhere, string> = {
   detail: "ModelDetail",
   sheet: "ModelSheet",
   settings: "SettingsDialog",
+  voice: "VoiceView",
 };
 
 /** A panel's own way out, shown next to Try again (Studio's *Back to Studio*). */
