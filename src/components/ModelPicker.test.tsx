@@ -148,6 +148,9 @@ describe("ModelPicker: the trigger looks like Studio's model chip (0.3.0)", () =
     }
     // No box of its own any more: the pill is the chip.
     expect(button.className).not.toMatch(/(^| )(border|rounded-lg|shadow-soft)( |$)/);
+    // A name cut short starts beside the dot all the same: a button centres its words, which put
+    // what was left of the cut line on both sides of the name.
+    expect(button.className.split(" ")).toContain("text-left");
     // The dot says nothing to a screen reader and adds nothing to the button's text.
     expect(button.textContent).toBe("a.gguf");
   });

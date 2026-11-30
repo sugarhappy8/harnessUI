@@ -84,8 +84,9 @@ export function ModelPicker() {
             // the header can count the name at that width and no more.
             // [0.3.0 C4] Studio's model chip: a soft pill as high as the header's buttons. The dot
             // took its room from the padding and the arrow (2.75rem around the name, as before),
-            // so the name keeps its 7rem.
-            "flex h-8 max-w-xs min-w-[9.75rem] items-center gap-1.5 rounded-full bg-bg-muted/70 pr-1 text-sm font-medium " +
+            // so the name keeps its 7rem. A name cut short starts beside the dot (`text-left`: a
+            // button centres its words, which left a gap of up to half a letter before the name).
+            "flex h-8 max-w-xs min-w-[9.75rem] items-center gap-1.5 rounded-full bg-bg-muted/70 pr-1 text-left text-sm font-medium " +
             "hover:bg-bg-muted aria-expanded:bg-bg-muted data-[state=open]:bg-bg-muted " +
             (dot ? "pl-2 " : "pl-3 ") +
             FOCUS_RING
