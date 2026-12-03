@@ -38,6 +38,11 @@ const { flush, showLocal } = await import("./testing/local");
 const { useStudio } = await import("../../store/studio");
 const { useDownloads } = await import("../../store/downloads");
 
+// [0.3.0 P1 item 14] The file's first test draws the whole Studio tree for the first time: 2.9 to
+// 4.6 s alone on a busy computer, against vitest's default of 5 s. A timeout of its own for this
+// file, as the middle cut's many-lists test has (commit 9bea589): a slow computer is not a fault.
+vi.setConfig({ testTimeout: 30_000 });
+
 Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.setPointerCapture ??= () => {};
 Element.prototype.releasePointerCapture ??= () => {};
