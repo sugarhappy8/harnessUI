@@ -157,6 +157,28 @@ describe("with no model chosen", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("a download that could not start, started again once the problem is fixed, takes its banner away (WW1 R2-03)", async () => {
+    await showVoice();
+    vi.mocked(api.voiceDownloadSuggested).mockRejectedValueOnce(NO_SPACE);
+    await click(within(card("Kokoro 82M")).getByRole("button", { name: "Download" }));
+    within(screen.getByRole("alert")).getByText("There is not enough free space for this model.");
+    vi.mocked(api.voiceDownloadSuggested).mockResolvedValue("voice-group-1");
+    ipc.listDownloads.mockResolvedValue([download()]);
+    vi.mocked(api.voiceModels).mockResolvedValue(models([], { "kokoro-82m": { downloadGroup: "voice-group-1" } }));
+    await click(within(card("Kokoro 82M")).getByRole("button", { name: "Download" }));
+    expect(within(card("Kokoro 82M")).getByRole("progressbar", { name: "Downloading Kokoro 82M" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a download started keeps a banner about something else (WW1 R2-03)", async () => {
+    await showVoice();
+    const other: ErrorInfo = { code: "voice_storage", message: "The clips could not be read.", nextStep: "", details: "" };
+    act(() => useVoice.getState().fail(other));
+    vi.mocked(api.voiceDownloadSuggested).mockResolvedValue("voice-group-1");
+    await click(within(card("Kokoro 82M")).getByRole("button", { name: "Download" }));
+    within(screen.getByRole("alert")).getByText("The clips could not be read.");
+  });
+
   it("opened by Read aloud in a chat with no voice model, says why over the first run and over Get models (0.3.0 W4)", async () => {
     useStudio.getState().showChat();
     useVoice.getState().explainGetModels("Get a voice model to read replies aloud.");

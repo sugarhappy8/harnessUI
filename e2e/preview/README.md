@@ -118,6 +118,8 @@ Making clips:
 
 - `&clips=12`: that many finished clips in place of the four; with `&page=5` they come five a
   page, so *Show older* shows (the backend's page is 30, the default here too).
+- `&voicedownload=full`: the first Download of a suggested voice model is refused for want of
+  disk space, in the backend's words; the next one starts.
 - `&prepare=hold`: a model picked or opened in the voice picker stays at "Getting this model's
   voices…" until the page calls `__preview.releaseVoicePrepare()`.
 - A clip made with *Create* is spoken piece by piece by itself, once no older clip is being made

@@ -170,6 +170,8 @@ const state = {
  *  unreadable until `failVoiceBytes(null)`. `&voicedelete=stuck` (Task WW1): deleting a voice
  *  deletes it but cannot remove its recording, as the backend says it. `?firstrun=voice`: the
  *  chat's first run shows, and the file it imports is a voice model, which is refused.
+ *  `&voicedownload=full`: the first Download of a suggested voice model is refused for want of
+ *  disk space; the next one starts.
  *
  *  Task W3, making a voice. *Choose files* in *Make a voice* answers two recordings, one of
  *  which cannot be read ("voice-memo.ogg"); `__preview.dropFiles(paths)` drops files on the
@@ -287,6 +289,8 @@ const voice = {
   heldSpeak: [] as { requestId: string; go: () => void; cancel: () => void }[],
   /** How `voice_repo` refuses every read from now on (`refuseVoiceRepo`); `null` reads. */
   repoRefused: null as "offline" | "token" | "terms" | null,
+  /** Whether `&voicedownload=full` refused its one download already. */
+  refusedOnce: false,
 };
 
 /** What the engine says when it stops under a clip. */
@@ -749,6 +753,17 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "voice_models":
       return voiceModels();
     case "voice_download_suggested": {
+      // `&voicedownload=full` (Task WW1): the first download is refused for want of disk space,
+      // in the backend's words (downloads.rs `no_room`); the next one starts.
+      if (voiceQuery.get("voicedownload") === "full" && !voice.refusedOnce) {
+        voice.refusedOnce = true;
+        throw {
+          code: "disk_full",
+          message: "Not enough disk space: this needs 1.3 GB and 0.4 GB is free on C:.",
+          nextStep: "Free some space, then try again.",
+          details: "",
+        };
+      }
       const entry = SUGGESTED.find((e) => e.catalogId === a.catalogId)!;
       const group = voiceDownload({
         id: `voice-group-${entry.catalogId}`,

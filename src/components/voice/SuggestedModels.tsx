@@ -2,7 +2,7 @@ import { useId, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { ArrowRight, AudioLines, CircleCheck, Download, Languages } from "lucide-react";
 import { formatBytes } from "../../lib/format";
-import type { DownloadGroup } from "../../lib/types";
+import type { DownloadGroup, ErrorInfo } from "../../lib/types";
 import { STUDIO_DOWNLOADS, VOICE } from "../../lib/words";
 import { useDownloads } from "../../store/downloads";
 import { useVoice } from "../../store/voice";
@@ -67,6 +67,9 @@ function Pill(props: { children: ReactNode; accent?: boolean }) {
 
 const ACTION = `${PRIMARY_BUTTON} inline-flex items-center gap-1.5 disabled:opacity-60 ${FOCUS_RING}`;
 
+/** What the banner was given when a suggested model's download last could not start. */
+let refusedStart: ErrorInfo | null = null;
+
 /** One suggested model. */
 function SuggestedCard(props: { model: SuggestedVoiceModel }) {
   const { model } = props;
@@ -78,13 +81,24 @@ function SuggestedCard(props: { model: SuggestedVoiceModel }) {
   // The model Voice speaks with now: *Use it* would do what has happened already.
   const inUse = useVoice((s) => installedId !== null && s.modelId === installedId);
 
-  /** Download: its progress then comes on this card; why it did not start goes to the banner. */
+  /** Download: its progress then comes on this card; why it did not start goes to the banner.
+   *  Task WW1 (R2-03): a download that starts takes away the banner a refused start put there
+   *  (the disk was full; space was freed), so the page never says both. Another banner stays. */
   function start() {
     const voice = useVoice.getState();
     setStarting(true);
     voice
       .downloadSuggested(model.catalogId)
-      .catch(voice.fail)
+      .then(
+        () => {
+          if (refusedStart !== null && useVoice.getState().error === refusedStart) voice.dismissError();
+          refusedStart = null;
+        },
+        (e: unknown) => {
+          voice.fail(e);
+          refusedStart = useVoice.getState().error;
+        },
+      )
       .finally(() => setStarting(false));
   }
 
