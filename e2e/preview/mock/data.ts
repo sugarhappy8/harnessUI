@@ -590,7 +590,20 @@ const HITS: Record<SearchFilter, LocalSearchHit[]> = {
 
 const SAME_NAMES = "someone/Z-Image-Turbo-two-versions";
 
+/** `?cut=1`: the picture results start with a repository whose four files' names differ in two
+ *  places far apart (`v1`/`v2`, then `fp16`/`fp8`), so a tile too narrow to show both and the
+ *  extension shows each name whole, clipped at the tile's edge (0.3.0 Task P1, item 13). */
+const longNames = params.get("cut") === "1";
+const LONG_NAMES = "someone/flux-dev-long-names";
+const LONG_NAME_FILES: [string, number][] = [
+  ["flux-dev-v1-trained-on-many-pictures-fp16.safetensors", 23.8],
+  ["flux-dev-v1-trained-on-many-pictures-fp8.safetensors", 11.9],
+  ["flux-dev-v2-trained-on-many-pictures-fp16.safetensors", 23.8],
+  ["flux-dev-v2-trained-on-many-pictures-fp8.safetensors", 11.9],
+];
+
 export function searchFor(filter: SearchFilter): LocalSearchPage {
+  if (longNames && filter === "pictures") return { items: [hit(LONG_NAMES, 3_120, 17, Z_IMAGE_VERDICT), ...HITS.pictures] };
   if (sameNames && filter === "pictures") return { items: [hit(SAME_NAMES, 7_412, 38, Z_IMAGE_VERDICT), ...HITS.pictures] };
   return { items: HITS[filter] };
 }
@@ -696,6 +709,25 @@ export function repoFor(repo: string): LocalRepo {
         plan: zImagePlan(file, gb),
         best: i === 0,
         apart,
+      })),
+      fileViews,
+      readFiles: fileViews.length,
+    };
+  }
+  if (repo === LONG_NAMES) {
+    const fileViews = LONG_NAME_FILES.map(([file, gb]) => view(file, gb, null, Z_IMAGE_WORKS));
+    return {
+      ...base,
+      summary: "One model in four files whose names differ only in their middles and near their ends.",
+      verdict: Z_IMAGE_VERDICT,
+      files: LONG_NAME_FILES.map(([file, gb], i) => ({
+        file,
+        name: file,
+        quant: "",
+        label: Z_IMAGE_WORKS,
+        plan: zImagePlan(file, gb),
+        best: i === 1,
+        apart: null,
       })),
       fileViews,
       readFiles: fileViews.length,
@@ -944,6 +976,11 @@ const LONG_MODEL_PATH = "/home/me/models/Qwen3-Coder-Next-32B-Instruct-abliterat
 /** The model each chat is on; any other chat is on the loaded one. */
 const CHAT_MODEL: Record<number, string> = { 6: OTHER_MODEL_PATH, 5: LONG_MODEL_PATH };
 
+/** `?wait=line`: the loaded model's restart waits for a reply to end, so every chat on a local
+ *  model shows the waiting line with its Cancel; `?wait=studio`: a load waits for a local Studio
+ *  job, so the header says Studio is using the graphics card (0.3.0 Task P1, item 12). */
+const wait = params.get("wait");
+
 export const RUNTIME: RuntimeStatus = {
   state: "ready",
   backend: "vulkan",
@@ -966,8 +1003,8 @@ export const RUNTIME: RuntimeStatus = {
   adjustments: [],
   ctxSource: "automatic",
   settingsChanged: false,
-  reloadWaiting: false,
-  waitingForStudio: false,
+  reloadWaiting: wait === "line",
+  waitingForStudio: wait === "studio",
   unloadedPath: null,
   placement: null,
 };
