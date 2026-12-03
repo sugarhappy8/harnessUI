@@ -1174,12 +1174,12 @@ fn the_facts_of_a_file_say_whether_the_model_runner_knows_its_kind() {
 
 /// A picture or speech model is not for chat whether or not the runner knows its kind (it knows
 /// kokoro, a speech model): the comparison says what it is instead of "this version can't open
-/// it yet", which promises an update that would change nothing.
+/// it yet", which promises an update that would change nothing. Kokoro is a voice model (0.3.0).
 #[test]
 fn the_facts_of_a_picture_or_speech_file_say_it_is_not_for_chat() {
     let facts = |arch: &str| file_facts(&summary(&bytes_of(arch)), None, false, None);
     for (arch, why) in [
-        ("kokoro", Some(models::arch::Why::Speech)),
+        ("kokoro", Some(models::arch::Why::Voice)),
         ("whisper", Some(models::arch::Why::Speech)),
         ("flux", Some(models::arch::Why::Picture)),
         ("qwen3", None),
@@ -1205,6 +1205,11 @@ fn the_facts_of_a_picture_or_speech_file_say_it_is_not_for_chat() {
         ..StoredSummary::default()
     };
     let saved = stored_file_facts(&stored("kokoro"), false).unwrap();
+    assert_eq!(
+        (saved.engine_knows, saved.cant_open_why),
+        (Some(false), Some(models::arch::Why::Voice))
+    );
+    let saved = stored_file_facts(&stored("whisper"), false).unwrap();
     assert_eq!(
         (saved.engine_knows, saved.cant_open_why),
         (Some(false), Some(models::arch::Why::Speech))

@@ -354,7 +354,7 @@ mod tests {
         let expected = vec![
             Some(FileCheck::Opens),
             Some(FileCheck::Layout),
-            Some(FileCheck::Speech),
+            Some(FileCheck::Voice),
             Some(FileCheck::UnknownKind),
             // Not known: the row says "Not checked yet", and the click reads the file.
             None,
@@ -559,8 +559,8 @@ mod tests {
         .await;
         assert_eq!(started.elapsed(), Duration::from_secs(4));
         let mut expected = vec![None; 10];
-        expected[1] = Some(FileCheck::Speech);
-        expected[9] = Some(FileCheck::Speech);
+        expected[1] = Some(FileCheck::Voice);
+        expected[9] = Some(FileCheck::Voice);
         assert_eq!(checks, expected);
         // Six reads at a time: files 0 and 2 to 6 were asked for and ran out of time; file 7's
         // turn came after the wait, so it was not asked for; 1, 8 and 9 were known.
@@ -700,7 +700,7 @@ mod tests {
         assert_eq!(
             checks.into_iter().collect::<Vec<_>>(),
             vec![
-                ("model-Q4_K_M.gguf".to_owned(), Some(FileCheck::Speech)),
+                ("model-Q4_K_M.gguf".to_owned(), Some(FileCheck::Voice)),
                 // Could not be read (offline): no verdict, the row says "Not checked yet".
                 ("model-Q6_K.gguf".to_owned(), None),
                 ("model-Q8_0.gguf".to_owned(), Some(FileCheck::Opens)),
@@ -960,6 +960,10 @@ mod tests {
         );
         assert_eq!(
             installed_verdict(Some("kokoro"), None, false),
+            (Some(false), Some(Why::Voice))
+        );
+        assert_eq!(
+            installed_verdict(Some("whisper"), None, false),
             (Some(false), Some(Why::Speech))
         );
         assert_eq!(
@@ -984,7 +988,7 @@ mod tests {
         // They decide for a row saved without its kind too.
         assert_eq!(
             installed_verdict(None, file(header_of("kokoro")).as_ref(), false),
-            (Some(false), Some(Why::Speech))
+            (Some(false), Some(Why::Voice))
         );
         assert_eq!(
             installed_verdict(None, file(header_of("futurearch")).as_ref(), false),
@@ -1006,7 +1010,7 @@ mod tests {
         );
         assert_eq!(
             installed_verdict(Some("kokoro"), None, true),
-            (Some(false), Some(Why::Speech))
+            (Some(false), Some(Why::Voice))
         );
     }
 

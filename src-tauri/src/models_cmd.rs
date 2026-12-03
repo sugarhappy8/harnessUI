@@ -223,6 +223,7 @@ async fn unknown_kind_refusal(
     Some(match kind.check(dev_engine || backend == Some("rocm"))? {
         FileCheck::Opens => return None,
         FileCheck::Speech => crate::studio::errors::speech_model(),
+        FileCheck::Voice => crate::studio::errors::voice_model(),
         FileCheck::Picture => crate::studio::errors::picture_model(),
         FileCheck::Layout => crate::hub::early_layout_refusal(),
         FileCheck::UnknownKind => {
@@ -998,6 +999,8 @@ mod tests {
         let k = kind(Some("qwen3"), false);
         assert_eq!((k.supported, k.why), (Some(true), None));
         let k = kind(Some("kokoro"), false);
+        assert_eq!((k.supported, k.why), (Some(false), Some(Why::Voice)));
+        let k = kind(Some("whisper"), false);
         assert_eq!((k.supported, k.why), (Some(false), Some(Why::Speech)));
         let k = kind(Some("flux"), false);
         assert_eq!((k.supported, k.why), (Some(false), Some(Why::Picture)));
@@ -1095,6 +1098,8 @@ mod tests {
         };
         for (backend, dev) in [(None, false), (Some("rocm"), false), (None, true)] {
             let e = refusal(header("kokoro"), backend, dev).await.unwrap();
+            assert_eq!(e.code, "voice_model", "{backend:?} {dev}");
+            let e = refusal(header("moshi"), backend, dev).await.unwrap();
             assert_eq!(e.code, "speech_model", "{backend:?} {dev}");
             let e = refusal(
                 header("inkling2").u32("inkling2.num_loops", 2),
@@ -1207,7 +1212,7 @@ mod tests {
             listed(&out),
             vec![
                 ("a-chat.gguf".to_owned(), false, None),
-                ("b-speech.gguf".to_owned(), true, Some(Why::Speech)),
+                ("b-speech.gguf".to_owned(), true, Some(Why::Voice)),
                 ("c-early.gguf".to_owned(), true, Some(Why::Layout)),
                 ("d-next.gguf".to_owned(), true, None),
                 // Not known from its first bytes: left as it was (the click says why).

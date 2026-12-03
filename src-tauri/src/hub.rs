@@ -1194,6 +1194,7 @@ pub(crate) fn download_refusal(s: &ModelSummary, dev_engine: bool) -> Option<App
     match kind.check(dev_engine)? {
         FileCheck::Opens => None,
         FileCheck::Speech => Some(crate::studio::errors::speech_model()),
+        FileCheck::Voice => Some(crate::studio::errors::voice_model()),
         FileCheck::Picture => Some(crate::studio::errors::picture_model()),
         FileCheck::Layout => {
             let mut e = early_layout_refusal();
@@ -1222,13 +1223,15 @@ pub(crate) fn early_layout_refusal() -> AppError {
 /// 0.1.0 Studio: why a file cannot join the chat list as a model: it is a picture or video
 /// model, by its architecture (when it names one) or its own tensor table (most such files
 /// name none), or a speech or sound model, by its architecture (the runner opens some of
-/// those, and the chat then fails on its first message).
+/// those, and the chat then fails on its first message); 0.3.0: one Voice runs says so.
 pub(crate) fn diffusion_import_refusal(
     arch: Option<&str>,
     shapes: &[models::TensorShape],
 ) -> Option<AppError> {
-    if arch.is_some_and(models::arch::is_speech) {
-        return Some(crate::studio::errors::speech_model());
+    match arch.and_then(models::arch::speech_why) {
+        Some(models::arch::Why::Voice) => return Some(crate::studio::errors::voice_model()),
+        Some(_) => return Some(crate::studio::errors::speech_model()),
+        None => {}
     }
     (arch.is_some_and(models::arch::is_diffusion)
         || models::gen_search::looks_like_diffusion(shapes))
@@ -2304,13 +2307,26 @@ mod tests {
     /// (Kokoro, Moshi): the chat would load it and fail on the first message.
     #[test]
     fn importing_a_speech_model_says_it_can_not_chat() {
-        for arch in ["kokoro", "whisper", "moshi"] {
+        for arch in ["whisper", "moshi", "qwen3-tts"] {
             let e = diffusion_import_refusal(Some(arch), &[]).unwrap();
             assert_eq!(e.code, "speech_model", "{arch}");
             assert_eq!(e.message, "This is a speech or sound model.");
             assert_eq!(
                 e.next_step,
                 "It can't chat, and nothing in this app uses it."
+            );
+        }
+    }
+
+    /// 0.3.0 Voice: a speech model of a family Voice runs says where it goes instead.
+    #[test]
+    fn importing_a_voice_model_says_get_it_in_voice() {
+        for arch in ["kokoro", "tiny-voca", "qwen3tts", "pockettts"] {
+            let e = diffusion_import_refusal(Some(arch), &[]).unwrap();
+            assert_eq!(
+                (e.code.as_str(), e.message.as_str(), e.next_step.as_str()),
+                ("voice_model", "This is a voice model.", "Get it in Voice."),
+                "{arch}"
             );
         }
     }
@@ -2359,6 +2375,10 @@ mod tests {
         // Not for chat: the same words as the page's box and the import's refusal.
         assert_eq!(
             refusal(header_of("kokoro"), false).unwrap().code,
+            "voice_model"
+        );
+        assert_eq!(
+            refusal(header_of("whisper"), false).unwrap().code,
             "speech_model"
         );
         assert_eq!(
