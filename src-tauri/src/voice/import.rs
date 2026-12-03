@@ -39,9 +39,23 @@ use crate::studio::import::{
 /// The most files beside a picked one whose headers are read to find its other half.
 const SIBLINGS_MOST: usize = 64;
 
-/// The most names ending in `.gguf` beside a picked file that are looked at, so a folder of
-/// thousands is never read whole (Task VB).
+/// The most names ending in `.gguf` beside a picked file that are looked at further (their
+/// size, then some headers), so of a folder of thousands only its list of names is read whole
+/// (Task VB; Task FW2 takes them after putting them in order).
 const SIBLINGS_SEEN: usize = 256;
+
+/// Every header read while the tests run (Task FW2): the file, and whether its whole header
+/// was read (a speech part's verdict) or only its first bytes (what it is).
+#[cfg(test)]
+static HEADER_READS: std::sync::Mutex<Vec<(PathBuf, bool)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn note_read(path: &Path, whole: bool) {
+    HEADER_READS
+        .lock()
+        .unwrap()
+        .push((path.to_path_buf(), whole));
+}
 
 // ---- commands ----------------------------------------------------------------------------------
 
@@ -121,6 +135,8 @@ enum Kind {
 /// its first keys).
 fn kind_of(path: &Path) -> Kind {
     use std::io::Read;
+    #[cfg(test)]
+    note_read(path, false);
     let mut first = Vec::new();
     let read =
         std::fs::File::open(path).and_then(|f| f.take(BACKBONE_PREFIX).read_to_end(&mut first));
@@ -142,6 +158,8 @@ fn kind_of(path: &Path) -> Kind {
 /// The verdict of an mmproj alone, read from its whole header (`voice::judge_mmproj`); a
 /// header that does not read could not be read.
 fn mmproj_verdict(path: &Path) -> VoiceVerdict {
+    #[cfg(test)]
+    note_read(path, true);
     models::gguf::read_file(path).map_or(
         VoiceVerdict::CantRun {
             reason: CantRun::NotRead,
@@ -169,8 +187,10 @@ impl Found {
     }
 }
 
-/// The other names ending in `.gguf` in `file`'s folder, the first [`SIBLINGS_SEEN`] the folder
-/// lists: nothing more is asked of the folder, and no other file's size.
+/// The other names ending in `.gguf` in `file`'s folder, at most [`SIBLINGS_SEEN`]: those whose
+/// name is `file`'s ([`name_stem`]) first, then by name. Only the folder's list of names is
+/// read, whatever order it gives them in, so a file's own other half is never left out of a big
+/// folder; no file's size or header is read here (Task FW2).
 fn gguf_beside(file: &Path) -> Vec<PathBuf> {
     let Some(folder) = file.parent() else {
         return Vec::new();
@@ -178,25 +198,29 @@ fn gguf_beside(file: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
-    entries
+    let stem = name_stem(file);
+    let mut names: Vec<(bool, PathBuf)> = entries
         .flatten()
         .map(|e| e.path())
         .filter(|path| is_gguf(path) && path != file)
-        .take(SIBLINGS_SEEN)
-        .collect()
+        .map(|path| (name_stem(&path) != stem, path))
+        .collect();
+    names.sort();
+    names.truncate(SIBLINGS_SEEN);
+    names.into_iter().map(|(_, path)| path).collect()
 }
 
 /// The other `.gguf` files in `file`'s folder (of those [`gguf_beside`] gives, at most
-/// [`SIBLINGS_MOST`], by name), each with its size and kind.
+/// [`SIBLINGS_MOST`], in its order), each with its size and kind. A link is followed: a model
+/// file linked from elsewhere counts as the file it points at.
 fn siblings(file: &Path) -> Vec<Found> {
     let mut paths: Vec<(PathBuf, u64)> = gguf_beside(file)
         .into_iter()
         .filter_map(|path| {
-            let meta = std::fs::symlink_metadata(&path).ok()?;
+            let meta = std::fs::metadata(&path).ok()?;
             meta.is_file().then_some((path, meta.len()))
         })
         .collect();
-    paths.sort();
     paths.truncate(SIBLINGS_MOST);
     paths
         .into_iter()
@@ -236,7 +260,7 @@ fn other_half(picked: &Found) -> Option<Found> {
                 (tier, not_its_own(f))
             };
             let ranks: Vec<(u8, bool)> = mmprojs.iter_mut().map(rank).collect();
-            // The first of the best: the files are in name order.
+            // The first of the best: the files are in name order, the picked file's name first.
             let best = ranks.iter().enumerate().min_by_key(|(_, r)| **r)?.0;
             Some(mmprojs.swap_remove(best))
         }

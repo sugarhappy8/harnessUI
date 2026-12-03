@@ -213,6 +213,85 @@ fn the_look_beside_a_picked_file_stops_after_256_model_files() {
     assert_eq!(siblings(&picked).len(), SIBLINGS_MOST);
 }
 
+/// 0.3.0 (Task FW2): in a folder of more than 256 model files, a picked file's own other half
+/// is found even when its name sorts after all the others, whatever order the folder lists
+/// them in: the names that share the picked file's name come first, before any cap.
+#[tokio::test]
+async fn a_big_folder_still_gives_a_file_its_own_other_half() {
+    let t = T::new();
+    for i in 0..300 {
+        t.mine(&format!("big/A{i:03}.gguf"), b"", 0);
+    }
+    let b = t.mine("big/Zebra-Q8_0.gguf", &backbone("kokoro"), 3_000);
+    // Its name sorts last of all.
+    let m = t.mine("big/mmproj-Zebra-F16.gguf", &speech("kokoro"), 1_000);
+    let found = t.inspect(&[&b]).await.unwrap();
+    assert_eq!(
+        found.mmproj,
+        shown(&m),
+        "the model file finds its speech part"
+    );
+    assert_eq!(found.verdict, kokoro_works());
+    let found = t.inspect(&[&m]).await.unwrap();
+    assert_eq!(
+        found.backbone,
+        shown(&b),
+        "the speech part finds its model file"
+    );
+}
+
+/// 0.3.0 (Task FW2): a model file beside the picked one that is a link to a file elsewhere is
+/// still found, as it was before Task VB.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_linked_file_beside_a_picked_one_is_found() {
+    let t = T::new();
+    let b = t.mine("linked/Kokoro-82M-F32.gguf", &backbone("kokoro"), 6_000);
+    let real = t.mine(
+        "elsewhere/mmproj-Kokoro-82M-F16.gguf",
+        &speech("kokoro"),
+        2_000,
+    );
+    let link = b.parent().unwrap().join("mmproj-Kokoro-82M-F16.gguf");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let found = t.inspect(&[&b]).await.unwrap();
+    assert_eq!(found.mmproj, shown(&link));
+    assert_eq!(found.verdict, kokoro_works());
+    assert_eq!(found.size_bytes, 8_000, "the linked file's own size");
+}
+
+/// The times the file at `path` had its header read since the test began: its first bytes, to
+/// tell what it is, and a speech part's whole header, for its verdict.
+fn header_reads(path: &Path) -> (usize, usize) {
+    let reads = HEADER_READS.lock().unwrap();
+    let count = |whole: bool| reads.iter().filter(|r| r.0 == path && r.1 == whole).count();
+    (count(false), count(true))
+}
+
+/// 0.3.0 (Task FW2): the speech part that is kept has its header read once to tell what it
+/// is and once for its verdict, however it was found: picked alone, found beside a model file,
+/// picked with its model file, or picked with another speech part.
+#[tokio::test]
+async fn the_chosen_speech_part_has_its_header_read_once() {
+    let t = T::new();
+    let b = t.mine("once/Kokoro-82M-F32.gguf", &backbone("kokoro"), 6_000);
+    let m = t.mine("once/mmproj-Kokoro-82M-F16.gguf", &speech("kokoro"), 2_000);
+    let pictures = t.mine("once/mmproj-pictures.gguf", &vision(), 1_000);
+    let mut before = header_reads(&m);
+    let picks: [&[&Path]; 4] = [&[&b], &[&m], &[&b, &m], &[&pictures, &m]];
+    for paths in picks {
+        let found = t.inspect(paths).await.unwrap();
+        assert_eq!(found.mmproj, shown(&m), "{paths:?}");
+        let after = header_reads(&m);
+        assert_eq!(
+            (after.0 - before.0, after.1 - before.1),
+            (1, 1),
+            "read once to tell what it is and once for its verdict: {paths:?}"
+        );
+        before = after;
+    }
+}
+
 /// A model file alone has no speech part; a speech part alone has no model file to go with it;
 /// a speech part that makes songs says so.
 #[tokio::test]
