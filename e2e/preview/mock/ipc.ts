@@ -149,7 +149,10 @@ const state = {
  *  none of its own, and cloning, never loaded yet; Soprano: one voice and no cloning), two voices
  *  the person made (`&voices=0`: none), and a clip in every state (working, done, stopped,
  *  failed). `&model=qwen3-tts-1.7b-base`: that suggested model is the preferences' default, so
- *  Voice opens on it without it ever having been loaded (else Kokoro is).
+ *  Voice opens on it without it ever having been loaded (else Kokoro is). `&kokoro=54`: Kokoro
+ *  has its real 54 voices, as the engine lists them, for the voice picker with a long list.
+ *  `&kokoro=unloaded`: Kokoro was never loaded, so its voices are not known yet (Make again
+ *  keeps a clip's built-in voice by its name meanwhile); picked in the voice picker, it loads.
  *
  *  Task W2, making clips. `&clips=12`: that many finished clips in place of the four (with
  *  `&page=5` they come five a page, so *Show older* shows; the backend's page is 30, the
@@ -186,10 +189,30 @@ const state = {
  *  runs on the processor while Studio is working, so its note shows. */
 const voiceQuery = new URLSearchParams(location.search);
 const voiceFlag = voiceQuery.get("voice");
+/** Kokoro's voices as the real engine lists them (`&kokoro=54`). */
+const KOKORO_VOICES = [
+  "af_alloy", "af_aoede", "af_bella", "af_heart", "af_jessica", "af_kore", "af_nicole", "af_nova", "af_river", "af_sarah",
+  "af_sky", "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx", "am_puck", "am_santa",
+  "bf_alice", "bf_emma", "bf_isabella", "bf_lily", "bm_daniel", "bm_fable", "bm_george", "bm_lewis", "jf_alpha",
+  "jf_gongitsune", "jf_nezumi", "jf_tebukuro", "jm_kumo", "zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi", "zm_yunjian",
+  "zm_yunxi", "zm_yunxia", "zm_yunyang", "ef_dora", "em_alex", "em_santa", "ff_siwis", "hf_alpha", "hf_beta", "hm_omega",
+  "hm_psi", "if_sara", "im_nicola", "pf_dora", "pm_alex", "pm_santa",
+];
+const kokoroFlag = voiceQuery.get("kokoro");
+/** Kokoro once loaded: the fixture's seven voices, or its real 54. */
+const KOKORO_LOADED: VoiceModel = kokoroFlag === "54" ? { ...KOKORO, voices: KOKORO_VOICES } : KOKORO;
+/** Kokoro as installed: loaded, or never loaded yet (`&kokoro=unloaded`). */
+const kokoroInstalled: VoiceModel = kokoroFlag === "unloaded" ? { ...KOKORO, voices: null, defaultVoice: null } : KOKORO_LOADED;
 const voiceInstalled: VoiceModel[] =
-  voiceFlag === "none" ? [] : voiceFlag === "model" ? [KOKORO] : voiceFlag === "clones" ? [CHATTERBOX] : [KOKORO, CHATTERBOX, QWEN, SOPRANO];
+  voiceFlag === "none"
+    ? []
+    : voiceFlag === "model"
+      ? [kokoroInstalled]
+      : voiceFlag === "clones"
+        ? [CHATTERBOX]
+        : [kokoroInstalled, CHATTERBOX, QWEN, SOPRANO];
 /** Each model as it is once loaded: its own voices are known then. */
-const VOICE_LOADED: VoiceModel[] = [KOKORO, CHATTERBOX, QWEN_READY, SOPRANO];
+const VOICE_LOADED: VoiceModel[] = [KOKORO_LOADED, CHATTERBOX, QWEN_READY, SOPRANO];
 /** How many clips `voice_clips` answers at a time: 30, as the backend's. */
 const voicePage = Math.max(1, Number(voiceQuery.get("page")) || 30);
 
