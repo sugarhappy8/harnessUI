@@ -193,7 +193,7 @@ fn siblings(file: &Path) -> Vec<Found> {
         .into_iter()
         .filter_map(|path| {
             let meta = std::fs::symlink_metadata(&path).ok()?;
-            meta.is_file().then(|| (path, meta.len()))
+            meta.is_file().then_some((path, meta.len()))
         })
         .collect();
     paths.sort();
