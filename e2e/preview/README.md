@@ -22,6 +22,7 @@ never committed: they go to `.cache/preview/` (ignored).
 | `mock/ipc.ts` | The mocked backend: one `case` per Tauri command. Unknown commands answer `null`, are logged once (`[preview] unhandled command ...`) and collected in `window.__preview.unhandled`. |
 | `mock/data.ts` | The records, built from `src/components/studio/fixtures/models.ts`: its cloud models, installed models (a generic SDXL model, an untested one, one that needs set-up) and a LoRA; plus an SDXL inpainting model, a second and a third LoRA (one of an unknown model type), Hugging Face hits and repositories (a supported one, an OpenRAIL one, a Lumina 2 one that cannot run, a Wan 2.2 A14B one with 15 quantisations, a LoRA one), set-up plans, finished runs, one local run in progress, chats and a loaded chat model. |
 | `mock/pictures.ts` | Sample pictures, drawn on a canvas per output id (PNG full size, JPEG thumbnails). |
+| `mock/chats.ts` | The chats, one per state of the chat screen (0.3.0), and the reply that is written piece by piece when a message is sent. |
 | `shoot.mjs` | The Playwright script: each screen from a fresh page, driven by clicks and typing; measures each screen. |
 | `pairs.mjs` | One HTML page with each screen's before and after, side by side, in both themes: first the five pairs design 10.5 names for the owner (main view `a`, model sheet `b`, Get models `c`, a result's detail panel `d2`, grid `g`), then every screen. |
 
@@ -43,6 +44,31 @@ Trusted Types policy as `main.tsx` does; serve the built page with the CSP of
 `src-tauri/tauri.conf.json` as a header to check a screen under the app's real rules (the dev
 server sends none). `window.__preview` exposes `useStudio`, `useApp`, `state` (the mock's
 data) and `emit(event, payload)` to send a backend event such as `studio-progress`.
+
+## The chat's states
+
+Each chat in the sidebar holds one state of the chat screen (`mock/chats.ts`): *Refactor the
+download queue* a short exchange · *Lisbon in March* several turns, a long reply with headings,
+lists, a wide table and a small one with a column set to the right, a quote, a link, inline code
+and code blocks with and without a language, a reply by a model the list no longer holds and one
+stored without its model · *Vulkan or ROCm on a 7600?* tool calls (done and failed), a reply's
+thinking and a reply that failed · *Regex for nginx access logs* what must not break the column
+(a 128-character word, a wide table, a long line of code, right-to-left and mixed text) ·
+*Summarise the release notes* messages with a picture, a document and a mention, and one with two
+versions · *Sourdough schedule* no message yet. With no chat opened the page shows the welcome
+screen.
+
+Sending a message (or *Regenerate*) stores it and writes a reply back in small pieces, about 40
+a second, as a local model does; *Stop* ends it. With `?hold=1` the reply stops part of the way
+and stays "being written", so the state can be shot.
+
+The message box's states: `@` in the box finds a few files and a function of a project folder.
+`?gap=1`: the app never answers whether a message's mentions can be read, so a message with a
+mention stays on its way (Send waits). `?refuse=1`: the app refuses every message, as it does when
+it cannot take one: the box keeps it and the line above says why. `?agent=run`: a reply first
+runs a command, whose output comes line by line (with `hold=1` it keeps running). `?agent=ask`: a
+reply first asks to write a file, with an approval card, and goes on once the card is answered.
+The local model of the mock reads no pictures, so a picture in the box shows why Send is off.
 
 ## Run it
 

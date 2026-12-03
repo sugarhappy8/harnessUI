@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Check, Pin } from "lucide-react";
 import { toErrorInfo, useApp } from "../../store/app";
+import { ICON_BUTTON } from "../studio/styles";
 import { pinMessage } from "./api";
 
 /** The "Pin" action on one of the user's own messages: pins its text for the open chat.
@@ -32,10 +33,11 @@ export function PinMessageButton(props: { messageId: number }) {
       title={label}
       disabled={busy}
       onClick={() => void pin()}
-      className="text-fg-muted hover:text-fg disabled:opacity-30"
+      // One of a message's small buttons: the same box as the others beside it (MessageItem.tsx).
+      className={`${ICON_BUTTON} disabled:pointer-events-none`}
       data-pin-message={props.messageId}
     >
-      {done ? <Check size={13} aria-hidden className="text-accent" /> : <Pin size={13} aria-hidden />}
+      {done ? <Check size={14} aria-hidden className="text-accent" /> : <Pin size={14} aria-hidden />}
     </button>
   );
 }

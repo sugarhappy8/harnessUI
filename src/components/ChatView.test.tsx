@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { ChatDetail, ErrorInfo, MessageDto, RuntimeStatus } from "../lib/types";
+import type { ChatDetail, ErrorInfo, MessageDto, ModelOption, RuntimeStatus, ToolCallDto } from "../lib/types";
 import { HEADER_CONTROL } from "./ui/styles";
 
 // The header's own components talk to the backend; the chat's layout is what is tested here.
@@ -449,5 +449,162 @@ describe("the chat's end while a reply runs", () => {
     act(() => useApp.setState({ generation: { ...generation, notes: ["The server reported a prompt of 50 tokens."] } }));
     expect(screen.getByText("The server reported a prompt of 50 tokens.")).toBeTruthy();
     expect(scrolled).toHaveBeenCalled();
+  });
+});
+
+// [0.3.0 C2] Above a reply, a small line says who wrote it: the app's mark and, when the stored
+// reply names its model, that model as the chat's list names it. Never the chat's model of now:
+// a chat can change models, and an older reply was written by the one it had then.
+describe("who wrote a reply (0.3.0 C2)", () => {
+  afterEach(() => {
+    cleanup();
+    useApp.setState({ modelOptions: [], generation: null });
+  });
+
+  const QWEN = "local:/models/Qwen3-8B-Q4_K_M.gguf";
+  const GEMMA = "local:C:\\models\\gemma-4-12b-it-Q4_K_M.gguf";
+  const OPUS = "remote:2:claude-opus-5-5";
+  const LISTED: ModelOption[] = [
+    { ref: QWEN, label: "Qwen3-8B-Q4_K_M.gguf", source: "local", contextLength: null },
+    { ref: OPUS, label: "Claude Opus 5.5 · Anthropic", source: "provider", contextLength: 200_000 },
+  ];
+
+  function reply(id: number, text: string, modelRef: string | null, calls: string[] = []): MessageDto {
+    const toolCalls: ToolCallDto[] = calls.map((name) => ({ id: `${name}-${id}`, name, arguments: {}, recovered: false }));
+    return { ...message(id, "assistant", text), modelRef, toolCalls };
+  }
+
+  const lines = () => [...document.querySelectorAll<HTMLElement>("[data-reply-author]")];
+  const rowOf = (id: number) => document.querySelector(`[data-message="${id}"]`)!.closest(".message-row") as HTMLElement;
+  /** The app's mark in a line: the brand mark at 18 px, not read aloud. */
+  const markOf = (line: HTMLElement) => line.querySelector<HTMLElement>(".brand-gradient[aria-hidden]");
+
+  it("names the model that wrote the reply, as the chat's list names it", () => {
+    useApp.setState({ modelOptions: LISTED });
+    show(detail(QWEN, null, [message(1, "user", "hi"), reply(2, "hello", QWEN), message(3, "user", "again"), reply(4, "yes", OPUS)]));
+    expect(lines().map((l) => l.textContent)).toEqual(["Qwen3-8B-Q4_K_M.gguf", "Claude Opus 5.5 · Anthropic"]);
+    // Each is the first thing in its reply's row, above the reply, with the mark.
+    expect(rowOf(2).firstElementChild).toBe(lines()[0]);
+    expect(rowOf(4).firstElementChild).toBe(lines()[1]);
+    for (const line of lines()) {
+      expect(markOf(line)?.style.width).toBe("18px");
+      expect(markOf(line)?.style.height).toBe("18px");
+    }
+    // My own messages have none.
+    expect(rowOf(1).querySelector("[data-reply-author]")).toBeNull();
+  });
+
+  it("names a model the list no longer holds by its file name, or by its id on an endpoint", () => {
+    show(
+      detail(QWEN, null, [
+        message(1, "user", "a"),
+        reply(2, "b", "local:/old models/Mistral-7B.Q5_K_M.gguf"),
+        message(3, "user", "c"),
+        reply(4, "d", GEMMA),
+        message(5, "user", "e"),
+        reply(6, "f", "remote:9:org/model:free"),
+      ]),
+    );
+    expect(lines().map((l) => l.textContent)).toEqual(["Mistral-7B.Q5_K_M.gguf", "gemma-4-12b-it-Q4_K_M.gguf", "org/model:free"]);
+  });
+
+  it("shows only the mark when the reply does not say which model wrote it", () => {
+    useApp.setState({ modelOptions: LISTED });
+    show(detail(QWEN, null, [message(1, "user", "hi"), reply(2, "hello", null)]));
+    expect(lines()).toHaveLength(1);
+    expect(markOf(lines()[0]!)).toBeTruthy();
+    expect(lines()[0]!.textContent).toBe("");
+    // Not the chat's model of now, as if it had written this reply.
+    expect(document.body.textContent).not.toContain("Qwen3");
+  });
+
+  it("keeps an older reply's own model after the chat changed to another", () => {
+    useApp.setState({ modelOptions: LISTED });
+    show(detail(OPUS, null, [message(1, "user", "hi"), reply(2, "hello", QWEN)]));
+    expect(lines().map((l) => l.textContent)).toEqual(["Qwen3-8B-Q4_K_M.gguf"]);
+    expect(document.body.textContent).not.toContain("Claude Opus");
+  });
+
+  it("says it once for a reply of several steps, above the first", () => {
+    show(
+      detail(QWEN, null, [
+        message(1, "user", "read it"),
+        reply(2, "I'll read it first.", QWEN, ["read_file"]),
+        reply(3, "", QWEN, ["run_command"]),
+        reply(4, "Done.", QWEN),
+        message(5, "user", "thanks"),
+        reply(6, "Any time.", QWEN),
+      ]),
+    );
+    expect(lines()).toHaveLength(2);
+    expect(rowOf(2).firstElementChild).toBe(lines()[0]);
+    expect(rowOf(4).querySelector("[data-reply-author]")).toBeNull();
+    expect(rowOf(6).firstElementChild).toBe(lines()[1]);
+  });
+
+  it("goes above a reply that starts with a tool call and no words", () => {
+    show(detail(QWEN, null, [message(1, "user", "read it"), reply(2, "", QWEN, ["read_file"]), reply(3, "Done.", QWEN)]));
+    expect(lines()).toHaveLength(1);
+    const row = lines()[0]!.closest(".message-row") as HTMLElement;
+    expect(row.firstElementChild).toBe(lines()[0]);
+    expect(row.textContent).toContain("read_file");
+    expect(row.querySelector("[data-message]")).toBeNull();
+  });
+
+  it("is said for a long chat whose shown part starts in the middle of a reply", () => {
+    // Only the latest 80 messages are drawn at first: here the first two are left out.
+    const steps = Array.from({ length: 81 }, (_, i) => reply(i + 2, `step ${i + 2}`, QWEN));
+    show(detail(QWEN, null, [message(1, "user", "go"), ...steps]));
+    expect(document.querySelector('[data-message="2"]')).toBeNull();
+    expect(lines()).toHaveLength(1);
+    expect(rowOf(3).firstElementChild).toBe(lines()[0]);
+  });
+
+  const writing = {
+    chatId: 1,
+    text: "It is the missing",
+    reasoning: "",
+    tools: [],
+    notes: [] as string[],
+    step: 1,
+    tokensPerSecond: null,
+    promptTokens: null,
+    completionTokens: null,
+    contextUsed: null,
+    nCtx: null,
+  };
+
+  it("the reply being written has the mark and no name: it is known when the reply is stored", () => {
+    useApp.setState({ modelOptions: LISTED });
+    useApp.setState({
+      activeChatId: 1,
+      detail: detail(QWEN, null, [message(1, "user", "what is wrong?")]),
+      generation: writing,
+      turnNotes: null,
+      error: null,
+      approvals: [],
+    });
+    render(<ChatView />);
+    expect(lines()).toHaveLength(1);
+    expect(markOf(lines()[0]!)).toBeTruthy();
+    expect(lines()[0]!.textContent).toBe("");
+    // Above the words being written.
+    expect(lines()[0]!.parentElement!.textContent).toContain("It is the missing");
+    expect(lines()[0]!.parentElement!.firstElementChild).toBe(lines()[0]);
+  });
+
+  it("a later step being written goes on under the reply's line, without a second one", () => {
+    useApp.setState({
+      activeChatId: 1,
+      detail: detail(QWEN, null, [message(1, "user", "read it"), reply(2, "I'll read it first.", QWEN, ["read_file"])]),
+      generation: writing,
+      turnNotes: null,
+      error: null,
+      approvals: [],
+    });
+    render(<ChatView />);
+    expect(lines()).toHaveLength(1);
+    expect(rowOf(2).firstElementChild).toBe(lines()[0]);
+    expect(screen.getByText("It is the missing")).toBeTruthy();
   });
 });

@@ -6,7 +6,6 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import type { Lora, Run, RunsFilter, SearchFilter, StudioPrefs } from "../../../src/components/studio/types";
 import {
   CHATS,
-  chatDetail,
   ENDPOINTS,
   estimateFor,
   INSTALLED_CHAT_MODELS,
@@ -27,6 +26,8 @@ import {
   zimageDownload,
 } from "./data";
 import { pictureBytes } from "./pictures";
+import { answerApproval, chatFor, resolveMentions, searchMentions, stopReply, writeReply } from "./chats";
+import type { MentionInput } from "../../../src/lib/types";
 import { compareFacts, INSTALLED_CANT_OPEN, repoViewFor, searchPage } from "./chatModels";
 import type {
   SuggestedVoiceModel,
@@ -657,11 +658,36 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return a.query ? CHATS.filter((c) => c.title.toLowerCase().includes(String(a.query).toLowerCase())) : CHATS;
     case "get_chat": {
       const id = Number(a.chatId ?? a.id);
-      return chatDetail(id, state.thinking[id] ?? false);
+      const detail = chatFor(id);
+      return { ...detail, chat: { ...detail.chat, thinking: state.thinking[id] ?? false } };
     }
     case "set_chat_thinking":
       state.thinking[Number(a.chatId)] = Boolean(a.on);
       return null;
+    // A message sent, or Regenerate: the reply is written piece by piece (mock/chats.ts).
+    case "send_message":
+      return writeReply(Number(a.chatId), String(a.text ?? ""), a.onEvent);
+    case "regenerate":
+      return writeReply(Number(a.chatId), null, a.onEvent);
+    case "stop_generation":
+      stopReply();
+      return null;
+    // The message box's `@` and the check of a message's mentions (mock/chats.ts).
+    case "search_mentions":
+      return searchMentions(String(a.query ?? ""));
+    case "resolve_mentions":
+      return resolveMentions((a.mentions ?? []) as MentionInput[]);
+    // An approval card's answer, to the reply that waits for it (`?agent=ask`).
+    case "resolve_approval":
+      answerApproval(String(a.decision));
+      return null;
+    // A picture attached to a message, as a `data:` URI.
+    case "get_attachment": {
+      const bytes = new Uint8Array(await pictureBytes(`attachment-${a.id}`, "fox", 640, 480, "image/jpeg"));
+      let binary = "";
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      return `data:image/jpeg;base64,${btoa(binary)}`;
+    }
     case "runtime_status":
       return RUNTIME;
     case "list_model_options":

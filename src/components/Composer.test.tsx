@@ -718,6 +718,101 @@ describe("what is written belongs to its chat (0.3.0 F3)", () => {
   });
 });
 
+// [0.3.0 C3] Between Enter and the message in the chat (its mentions are checked, or the app has
+// not said yet whether it takes it), Send waits: it is off and says it is busy, with no new words.
+describe("Send while a message is on its way (0.3.0 C3)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.searchMentions.mockImplementation(async (_chat, query) => ({
+      hits: [ADD, NOTES].filter((h) => h.label.includes(query)),
+      indexing: false,
+      files: 2,
+      folders: 1,
+    }));
+  });
+  afterEach(cleanup);
+
+  const sendButton = () => screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
+
+  it("waits, busy and off, until the app takes the message, then is ready again", async () => {
+    const { box, onSend } = setup();
+    let answer: (taken: boolean) => void = () => undefined;
+    onSend.mockImplementation(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    type(box, "How long does the dough rest?");
+    expect(sendButton().getAttribute("aria-busy")).toBeNull();
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    expect(sendButton().getAttribute("aria-busy")).toBe("true");
+    expect(sendButton().disabled).toBe(true);
+    await act(async () => {
+      answer(true);
+    });
+    expect(sendButton().getAttribute("aria-busy")).toBeNull();
+    expect(box.value).toBe("");
+  });
+
+  it("waits while the mentions are checked, and stops waiting when the app refuses the message", async () => {
+    const { box, onSend } = setup();
+    let checked: (checks: MentionCheck[]) => void = () => undefined;
+    ipcMock.resolveMentions.mockImplementation(() => new Promise<MentionCheck[]>((resolve) => (checked = resolve)));
+    onSend.mockResolvedValue(false);
+    type(box, "explain @ad");
+    fireEvent.click(await screen.findByRole("option"));
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    expect(sendButton().getAttribute("aria-busy")).toBe("true");
+    expect(sendButton().disabled).toBe(true);
+    await act(async () => {
+      checked([ok("/w/calc.py")]);
+    });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    // Refused: the message stays in the box, and Send can be pressed again.
+    expect(sendButton().getAttribute("aria-busy")).toBeNull();
+    expect(sendButton().disabled).toBe(false);
+    expect(box.value).toBe("explain @calc.py#add ");
+  });
+});
+
+// [0.3.0 C3] The box is one card in two rows, as Studio's: what is attached and the text, then
+// Attach files at the left and Send at the right. It reads (and tabs) in the order it is seen.
+describe("the message box's order (0.3.0 C3)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.searchMentions.mockImplementation(async (_chat, query) => ({
+      hits: [ADD, NOTES].filter((h) => h.label.includes(query)),
+      indexing: false,
+      files: 2,
+      folders: 1,
+    }));
+  });
+  afterEach(cleanup);
+
+  it("reads what is attached and mentioned, then the text, then Attach files, then Send", async () => {
+    const { box } = setup();
+    type(box, "explain @ad");
+    fireEvent.click(await screen.findByRole("option"));
+    fireEvent.paste(box, { clipboardData: { files: [new File(["notes"], "notes.md", { type: "text/markdown" })] } });
+    await screen.findByText("notes.md");
+    const order = [
+      screen.getByRole("group", { name: "Attachments" }),
+      screen.getByRole("list", { name: "Mentions" }),
+      box,
+      screen.getByRole("button", { name: "Attach files" }),
+      screen.getByRole("button", { name: "Send" }),
+    ];
+    for (let i = 1; i < order.length; i++) {
+      const before = order[i - 1]!;
+      const after = order[i]!;
+      expect(
+        before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING,
+        `${before.getAttribute("aria-label") ?? before.tagName} before ${after.getAttribute("aria-label") ?? after.tagName}`,
+      ).toBeTruthy();
+    }
+  });
+});
+
 describe("mention text", () => {
   it("finds the @query before the caret", () => {
     expect(mentionQueryAt("see @src/li", 11)).toEqual({ start: 4, query: "src/li" });

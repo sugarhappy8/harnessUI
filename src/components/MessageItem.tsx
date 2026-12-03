@@ -10,6 +10,30 @@ import { useCitations } from "./sources/useCitations";
 import { ErrorBanner } from "./ErrorBanner";
 import { getAttachment, isTauri } from "../lib/ipc";
 import { PinMessageButton } from "./context/PinMessageButton";
+import { BOX, ICON_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
+import { FOCUS_RING } from "./ui/styles";
+import { ATTACHMENT_CHIP, CHIP_REMOVE, PICTURE_REMOVE } from "./chatStyles";
+
+// How a message is drawn (0.3.0 Task C2), on the section's grey page with Studio's look. The
+// person's message is a bubble at the right, at most 80% of the column, with its pictures, files
+// and mentions above it and its small buttons beside it, where they take no room of their own
+// between the message and the reply; its edit box is a card with Studio's field and buttons. A
+// reply is plain text at the chat's size, unframed, with its small buttons under it; the line
+// that says who wrote it is drawn by the chat (ChatView.tsx), once for a reply of several steps.
+
+/** A message's small buttons, in sight. */
+const ACTIONS_SHOWN = "flex items-center gap-0.5";
+
+/** A message's small buttons, out of the way until wanted. See-through, never `display: none`,
+ *  which takes a button out of the tab order: they show while the pointer is over the message or
+ *  focus is anywhere in it (the message is the `group`), so the keyboard reaches them. Where
+ *  nothing can hover (a touch screen) they are always shown. What is not an action (the versions
+ *  and their count, Stopped, the speed) is outside this box and always in sight. */
+const ACTIONS = `${ACTIONS_SHOWN} opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100`;
+
+/** One of a message's small buttons. Off (the first or last version, a reply being written), it
+ *  does not answer the pointer. */
+const ACTION = `${ICON_BUTTON} disabled:pointer-events-none`;
 
 /** A `data:` URI's picture as the backend takes one, named `fileName`; `null` for a URI that
  *  is not base64. */
@@ -39,27 +63,33 @@ function AttachedImage(props: { id: number; small?: boolean; studio?: OpenInStud
       alive = false;
     };
   }, [props.id]);
-  if (!src) return <div className={(props.small ? "h-16 w-16" : "h-24 w-24") + " rounded-md bg-bg-muted"} aria-label="Image" />;
+  if (!src) return <div className={(props.small ? "size-16" : "size-24") + " rounded-xl bg-bg-muted"} aria-label="Image" />;
   if (props.small) {
-    return <img src={src} alt="Attached image" className="h-16 w-16 rounded-md border border-border object-cover" />;
+    return <img src={src} alt="Attached image" className="size-16 rounded-xl border border-border object-cover" />;
   }
+  // Never wider than the message's own width, however narrow the chat is.
   const picture = (
-    <img src={src} alt="Attached image" className="max-h-48 max-w-xs rounded-md border border-border object-contain" />
+    <img
+      src={src}
+      alt="Attached image"
+      className="max-h-48 max-w-[min(20rem,100%)] rounded-xl border border-border object-contain shadow-soft"
+    />
   );
   const studio = props.studio;
   if (!studio) return picture;
   return (
-    <div className="relative">
+    <div className="relative flex max-w-full justify-end">
       {picture}
+      {/* Over the picture, as a result's actions are in Studio. */}
       <button
         type="button"
         aria-label={studio.label}
         title={studio.label}
         disabled={studio.busy}
         onClick={() => studio.open(src)}
-        className="absolute right-1 bottom-1 rounded-md bg-black/55 p-1 text-white opacity-80 hover:bg-black/70 hover:opacity-100 disabled:opacity-40"
+        className={`absolute right-1.5 bottom-1.5 grid size-7 place-items-center rounded-lg bg-black/55 text-white backdrop-blur-sm hover:bg-black/75 disabled:opacity-40 ${FOCUS_RING}`}
       >
-        <Sparkles size={13} aria-hidden />
+        <Sparkles size={14} aria-hidden />
       </button>
     </div>
   );
@@ -83,13 +113,13 @@ function BranchSwitcher(props: { message: MessageDto; onSwitch: (id: number) => 
   const prev = index > 0 ? ids[index - 1] : undefined;
   const next = index < ids.length - 1 ? ids[index + 1] : undefined;
   return (
-    <span className="inline-flex items-center gap-1 text-xs text-fg-muted">
+    <span className="inline-flex items-center gap-0.5 text-meta tabular-nums">
       <button
         type="button"
         aria-label="Previous version"
         disabled={prev === undefined || props.busy}
         onClick={() => prev !== undefined && props.onSwitch(prev)}
-        className="disabled:opacity-30"
+        className={ACTION}
       >
         <ChevronLeft size={14} aria-hidden />
       </button>
@@ -99,7 +129,7 @@ function BranchSwitcher(props: { message: MessageDto; onSwitch: (id: number) => 
         aria-label="Next version"
         disabled={next === undefined || props.busy}
         onClick={() => next !== undefined && props.onSwitch(next)}
-        className="disabled:opacity-30"
+        className={ACTION}
       >
         <ChevronRight size={14} aria-hidden />
       </button>
@@ -164,10 +194,15 @@ export const MessageItem = memo(function MessageItem(props: Props) {
 
   if (m.role === "user") {
     return (
-      <div className="group enter flex flex-col items-end">
+      // The message at the right; beside it, at its last line, its versions and then its small
+      // buttons, each further from it than the one before. In the page they come after the
+      // message in that order, which is the order the keyboard reaches them in. Where the column
+      // is too narrow for both, they go under the message instead of squeezing it.
+      <div className="group enter flex flex-row-reverse flex-wrap items-end gap-1">
         {editing ? (
           <form
-            className="w-full max-w-[85%]"
+            // A card, as Studio's: the message's attachments, its text in a field, then the buttons.
+            className="flex w-full max-w-[80%] min-w-0 flex-col gap-3 rounded-2xl border border-border bg-surface p-4 shadow-soft"
             onSubmit={(e) => {
               e.preventDefault();
               // [0.0.7 P6a review] A box opened before a reply started stays open: it sends once
@@ -180,7 +215,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
             }}
           >
             {kept.length > 0 && (
-              <div aria-label="Attachments" className="mb-1.5 flex flex-wrap items-center justify-end gap-2">
+              <div aria-label="Attachments" className="flex flex-wrap items-center justify-end gap-2">
                 {images.map(
                   (id, i) =>
                     kept.includes(id) && (
@@ -190,7 +225,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
                           type="button"
                           aria-label={`Remove image ${i + 1}`}
                           onClick={() => setKept((old) => old.filter((k) => k !== id))}
-                          className="absolute -top-1.5 -right-1.5 rounded-full bg-bg p-0.5 shadow"
+                          className={PICTURE_REMOVE}
                         >
                           <X size={12} aria-hidden />
                         </button>
@@ -200,12 +235,14 @@ export const MessageItem = memo(function MessageItem(props: Props) {
                 {documents.map(
                   (d) =>
                     kept.includes(d.id) && (
-                      <span key={d.id} className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs">
-                        <FileText size={12} aria-hidden /> {d.name}
+                      <span key={d.id} className={ATTACHMENT_CHIP}>
+                        <FileText size={12} className="shrink-0 text-fg-muted" aria-hidden />
+                        <span className="truncate">{d.name}</span>
                         <button
                           type="button"
                           aria-label={`Remove ${d.name}`}
                           onClick={() => setKept((old) => old.filter((k) => k !== d.id))}
+                          className={CHIP_REMOVE}
                         >
                           <X size={11} aria-hidden />
                         </button>
@@ -215,16 +252,14 @@ export const MessageItem = memo(function MessageItem(props: Props) {
                 {mentions.map(
                   (mention) =>
                     kept.includes(mention.attachmentId) && (
-                      <span
-                        key={mention.attachmentId}
-                        className="flex items-center gap-1 rounded-md border border-border bg-bg-subtle px-2 py-0.5 font-mono text-xs"
-                      >
-                        <AtSign size={11} className="text-accent" aria-hidden />
-                        {mention.label}
+                      <span key={mention.attachmentId} className={`${ATTACHMENT_CHIP} font-mono`}>
+                        <AtSign size={11} className="shrink-0 text-accent" aria-hidden />
+                        <span className="truncate">{mention.label}</span>
                         <button
                           type="button"
                           aria-label={`Remove mention ${mention.label}`}
                           onClick={() => setKept((old) => old.filter((k) => k !== mention.attachmentId))}
+                          className={CHIP_REMOVE}
                         >
                           <X size={11} aria-hidden />
                         </button>
@@ -235,26 +270,29 @@ export const MessageItem = memo(function MessageItem(props: Props) {
             )}
             <textarea
               aria-label="Edit message"
+              // Right-to-left text reads from the right, as in the bubble.
+              dir="auto"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               rows={Math.min(10, draft.split("\n").length + 1)}
-              className="w-full rounded-lg border border-accent bg-bg p-3"
+              // Studio's field, with the chat's own text size (`chat-text`).
+              className={`${BOX} chat-text w-full`}
             />
-            <div className="mt-1 flex justify-end gap-2 text-sm">
-              <button type="button" onClick={() => setEditing(false)} className="px-2 py-1">
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setEditing(false)} className={SECONDARY_BUTTON}>
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={props.busy || (!draft.trim() && kept.length === 0)}
-                className="rounded-md bg-accent px-3 py-1 text-accent-fg disabled:opacity-50"
+                className={PRIMARY_BUTTON}
               >
                 Send
               </button>
             </div>
           </form>
         ) : (
-          <div className="flex max-w-[85%] flex-col items-end gap-2">
+          <div className="flex max-w-[80%] min-w-0 flex-col items-end gap-2">
             {(m.imageIds ?? []).length > 0 && (
               <div className="flex flex-wrap justify-end gap-2">
                 {m.imageIds.map((id, i) => (
@@ -277,72 +315,87 @@ export const MessageItem = memo(function MessageItem(props: Props) {
               </div>
             )}
             {(m.documents ?? []).length > 0 && (
-              <div className="flex flex-wrap justify-end gap-1">
+              <div className="flex max-w-full flex-wrap justify-end gap-1.5">
                 {m.documents.map((d) => (
-                  <span key={d.id} className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs">
-                    <FileText size={12} aria-hidden /> {d.name}
+                  <span key={d.id} className={ATTACHMENT_CHIP}>
+                    <FileText size={12} className="shrink-0 text-fg-muted" aria-hidden />
+                    <span className="truncate">{d.name}</span>
                   </span>
                 ))}
               </div>
             )}
             {(m.mentions ?? []).length > 0 && (
-              <ul aria-label="Mentions" className="flex flex-wrap justify-end gap-1">
+              <ul aria-label="Mentions" className="flex max-w-full flex-wrap justify-end gap-1.5">
                 {(m.mentions ?? []).map((mention) => (
                   <li
                     key={mention.attachmentId}
-                    className="flex items-center gap-1 rounded-md border border-border bg-bg-subtle px-2 py-0.5 font-mono text-xs"
+                    className={`${ATTACHMENT_CHIP} font-mono`}
                     title={
                       mention.kind === "file"
                         ? `${mention.path}${mention.truncated ? " (first part sent)" : ""}`
                         : `${mention.kind}, lines ${mention.startLine}-${mention.endLine} of ${mention.path}`
                     }
                   >
-                    <AtSign size={11} className="text-accent" aria-hidden />
-                    {mention.label}
+                    <AtSign size={11} className="shrink-0 text-accent" aria-hidden />
+                    <span className="truncate">{mention.label}</span>
                   </li>
                 ))}
               </ul>
             )}
             {m.text && (
-              <div className="chat-text rounded-2xl rounded-br-md border border-accent/20 bg-accent/10 px-3.5 py-2 whitespace-pre-wrap">
+              // Its direction from its own first letters: Arabic or Hebrew reads from the right.
+              <div
+                dir="auto"
+                className="chat-text max-w-full rounded-2xl rounded-br-md border border-accent/25 bg-accent/10 px-4 py-2.5 shadow-soft whitespace-pre-wrap"
+              >
                 {m.text}
               </div>
             )}
           </div>
         )}
-        <div className="mt-1 flex items-center gap-2 opacity-70 group-hover:opacity-100">
+        <div className="mb-2.5 flex shrink-0 flex-row-reverse items-center gap-1">
           <BranchSwitcher message={m} onSwitch={props.onSwitchBranch} busy={props.busy} />
           {!editing && (
-            <button
-              type="button"
-              aria-label="Edit and resend"
-              title="Edit and resend"
-              disabled={props.busy}
-              onClick={() => {
-                setDraft(m.text);
-                setKept([...images, ...documents.map((d) => d.id), ...mentions.map((x) => x.attachmentId)]);
-                setEditing(true);
-              }}
-              className="text-fg-muted hover:text-fg disabled:opacity-30"
-            >
-              <Pencil size={13} aria-hidden />
-            </button>
+            <div className={ACTIONS}>
+              <button
+                type="button"
+                aria-label="Edit and resend"
+                title="Edit and resend"
+                disabled={props.busy}
+                onClick={() => {
+                  setDraft(m.text);
+                  setKept([...images, ...documents.map((d) => d.id), ...mentions.map((x) => x.attachmentId)]);
+                  setEditing(true);
+                }}
+                className={ACTION}
+              >
+                <Pencil size={14} aria-hidden />
+              </button>
+              {/* [0.0.4 pinned] Pins this message's stored text for the chat. */}
+              {m.text && <PinMessageButton messageId={m.id} />}
+            </div>
           )}
-          {/* [0.0.4 pinned] Pins this message's stored text for the chat. */}
-          {!editing && m.text && <PinMessageButton messageId={m.id} />}
         </div>
       </div>
     );
   }
 
   if (m.role !== "assistant") return null;
+  const canRegenerate = props.isLastAssistant && !props.busy;
 
   return (
     <div className="group enter">
       {m.reasoning && (
-        <details className="mb-2 rounded-lg border border-border bg-bg-subtle px-3 py-2 text-sm">
-          <summary className="cursor-pointer text-fg-muted select-none">Thinking</summary>
-          <div className="mt-1 whitespace-pre-wrap text-fg-muted">{m.reasoning}</div>
+        // The model's thinking, kept with its reply: a quiet card that opens. The same look as
+        // the thinking of a reply being written (ChatView.tsx).
+        <details className="group/thinking mb-2 rounded-xl border border-border bg-surface text-sm">
+          <summary
+            className={`flex cursor-pointer list-none items-center gap-1.5 rounded-xl px-3 py-1.5 text-fg-muted select-none hover:text-fg [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}
+          >
+            <ChevronRight size={14} className="shrink-0 transition-transform group-open/thinking:rotate-90" aria-hidden />
+            Thinking
+          </summary>
+          <div className="border-t border-border px-3 py-2 wrap-anywhere whitespace-pre-wrap text-fg-muted">{m.reasoning}</div>
         </details>
       )}
       <div className="chat-text">
@@ -359,26 +412,35 @@ export const MessageItem = memo(function MessageItem(props: Props) {
           <ErrorBanner error={m.error} />
         </div>
       )}
-      <div className="mt-1 flex items-center gap-3 text-xs text-fg-muted opacity-70 group-hover:opacity-100">
+      <div className="mt-1 flex items-center gap-2 text-meta">
         <BranchSwitcher message={m} onSwitch={props.onSwitchBranch} busy={props.busy} />
         {m.status === "stopped" && <span>Stopped</span>}
         {m.tokensPerSecond !== null && m.status !== "streaming" && (
-          <span title="Generation speed">{m.tokensPerSecond.toFixed(1)} tokens/s</span>
+          <span title="Generation speed" className="tabular-nums">
+            {m.tokensPerSecond.toFixed(1)} tokens/s
+          </span>
         )}
-        {m.text && (
-          <button type="button" aria-label="Copy message" onClick={() => void copy()}>
-            {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
-          </button>
-        )}
-        {props.isLastAssistant && !props.busy && (
-          <button
-            type="button"
-            aria-label="Regenerate"
-            title="Regenerate"
-            onClick={() => props.onRegenerate(m.id)}
-          >
-            <RotateCcw size={13} aria-hidden />
-          </button>
+        {(m.text || canRegenerate) && (
+          // The newest reply's buttons stay in sight: it is the one a person copies or asks for
+          // again, and after a reply that failed, Regenerate is the way to try again.
+          <div className={props.isLastAssistant ? ACTIONS_SHOWN : ACTIONS}>
+            {m.text && (
+              <button type="button" aria-label="Copy message" onClick={() => void copy()} className={ACTION}>
+                {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+              </button>
+            )}
+            {canRegenerate && (
+              <button
+                type="button"
+                aria-label="Regenerate"
+                title="Regenerate"
+                onClick={() => props.onRegenerate(m.id)}
+                className={ACTION}
+              >
+                <RotateCcw size={14} aria-hidden />
+              </button>
+            )}
+          </div>
         )}
       </div>
     </div>
