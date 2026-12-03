@@ -394,6 +394,21 @@ pub(crate) async fn add(
     mmproj: &Path,
     mode: ImportMode,
 ) -> AppResult<VoiceModel> {
+    add_with(store, models_dir, backbone, mmproj, mode, place).await
+}
+
+/// How one file of the model ends up ([`place`]; a test's can stop between the two files).
+type PlaceFn = fn(&Path, &Path, u64, ImportMode) -> AppResult<Placed>;
+
+/// [`add`] with each file placed by `place`.
+async fn add_with(
+    store: &store::Store,
+    models_dir: &Path,
+    backbone: &Path,
+    mmproj: &Path,
+    mode: ImportMode,
+    place: PlaceFn,
+) -> AppResult<VoiceModel> {
     let (backbone, backbone_size) = checked_file(backbone)?;
     let (mmproj, mmproj_size) = checked_file(mmproj)?;
     if backbone == mmproj {
@@ -404,20 +419,39 @@ pub(crate) async fn add(
         return Err(errors::cant_run(reason));
     }
     let dir = models_dir.to_path_buf();
-    let (b, m) = tokio::task::spawn_blocking(move || {
-        let b = place(&dir, &backbone, backbone_size, mode)?;
-        let m = place(&dir, &mmproj, mmproj_size, mode);
-        Ok::<_, AppError>((b, m))
-    })
-    .await
-    .map_err(|e| errors::import_failed(format!("reading the files stopped: {e}")))??;
-    let m = match m {
-        Ok(m) => m,
-        Err(e) => {
-            if !b.local {
-                remove_unused_copy(store, models_dir, &b.path).await;
+    // The copies this call places, kept outside the task: a task that stops (a panic) cannot
+    // hand them back.
+    let placed = Arc::new(std::sync::Mutex::new(Vec::<PathBuf>::new()));
+    let record = Arc::clone(&placed);
+    let joined = tokio::task::spawn_blocking(move || {
+        let one = |src: &Path, size: u64| {
+            let p = place(&dir, src, size, mode)?;
+            if !p.local {
+                record
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(p.path.clone());
             }
-            return Err(e);
+            Ok::<_, AppError>(p)
+        };
+        Ok::<_, AppError>((one(&backbone, backbone_size)?, one(&mmproj, mmproj_size)?))
+    })
+    .await;
+    let (b, m) = match joined {
+        Ok(Ok(both)) => both,
+        failed => {
+            let copies = std::mem::take(
+                &mut *placed
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+            for copy in &copies {
+                remove_unused_copy(store, models_dir, copy).await;
+            }
+            return Err(match failed {
+                Ok(Err(e)) => e,
+                _ => errors::import_failed("reading the files stopped"),
+            });
         }
     };
     let copies: Vec<PathBuf> = [&b, &m]

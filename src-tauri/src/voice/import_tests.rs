@@ -386,6 +386,43 @@ async fn a_pair_voice_cant_run_is_refused_before_a_copy() {
     assert_eq!(e.code, "voice_cant_run");
 }
 
+/// 0.3.0 (Task VB): when the copying stops after the first copy (its task fails), the copy
+/// this call placed under `@imported` is removed: none is left that no model uses.
+#[tokio::test]
+async fn a_copy_is_not_left_when_the_copying_stops_halfway() {
+    fn first_then_stop(
+        models_dir: &Path,
+        src: &Path,
+        size: u64,
+        mode: ImportMode,
+    ) -> AppResult<Placed> {
+        if src
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("mmproj"))
+        {
+            panic!("the copying stopped");
+        }
+        place(models_dir, src, size, mode)
+    }
+    let t = T::new();
+    let b = t.mine("Kokoro-82M-F32.gguf", &backbone("kokoro"), 600);
+    let m = t.mine("mmproj-Kokoro-82M-F16.gguf", &speech("kokoro"), 200);
+    let e = add_with(
+        &t.store,
+        &t.models,
+        &b,
+        &m,
+        ImportMode::Copy,
+        first_then_stop,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.code, "voice_import_failed");
+    assert!(!t.models.join("@imported").exists(), "no copy is left");
+    assert!(t.store.voice_models().await.unwrap().is_empty());
+    assert!(b.exists() && m.exists(), "the person's files stay");
+}
+
 /// The same pair added again is the same model: its row is replaced, not doubled.
 #[tokio::test]
 async fn the_same_pair_added_again_is_one_model() {
