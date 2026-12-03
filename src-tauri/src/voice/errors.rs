@@ -478,6 +478,39 @@ pub fn cant_run(reason: models::voice::CantRun) -> AppError {
     )
 }
 
+// ---- models from Hugging Face (V9) ------------------------------
+
+/// A searched model's download named a version that is not a pinned commit.
+pub fn version_not_pinned() -> AppError {
+    AppError::new(
+        "bad_request",
+        "This model's version could not be read.",
+        "Open the model again.",
+        "the revision is not a 40-hex commit",
+    )
+}
+
+/// A searched model's download named files that are not a backbone and an mmproj of the
+/// repository at that revision.
+pub fn pair_not_in_model() -> AppError {
+    AppError::new(
+        "voice_pair_not_found",
+        "Those files are not part of this model.",
+        "Open the model again.",
+        "the backbone or the mmproj is not in the repository's listing at that revision",
+    )
+}
+
+/// A searched model's file has no SHA-256 in the listing, so its download could not be checked.
+pub fn no_checksum() -> AppError {
+    AppError::new(
+        "voice_no_checksum",
+        "This model's files can't be checked after they download.",
+        "Pick another voice model.",
+        "a file of the pair has no SHA-256 in the repository's listing",
+    )
+}
+
 /// What a clip's card notes under its heading, one sentence each.
 pub mod notes {
     /// A piece of the clip ended at the most frames it was allowed: its end may be missing.
@@ -554,6 +587,9 @@ mod tests {
             cant_run(CantRun::LiveOnly),
             cant_run(CantRun::NoBackbone),
             cant_run(CantRun::NotRead),
+            version_not_pinned(),
+            pair_not_in_model(),
+            no_checksum(),
         ];
         for e in &errors {
             for sentence in [&e.message, &e.next_step] {

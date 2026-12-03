@@ -43,7 +43,8 @@ pub const MODELS_CHANGED: &str = "voice-models-changed";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceGroup {
-    /// The installed model's id: `catalog:<catalog id>`.
+    /// The installed model's id: `catalog:<catalog id>`, or `repo:<sha16>` for a searched
+    /// model (`search::repo_model_id`).
     pub voice_model_id: String,
     /// The signed catalog's entry; `None` for a searched model.
     pub catalog_id: Option<String>,
@@ -233,26 +234,6 @@ pub(crate) fn plan_download(
     models_dir: &Path,
     used: &[UsedFile],
 ) -> AppResult<PlannedDownload> {
-    let mut files = Vec::with_capacity(2);
-    for part in [&entry.backbone, &entry.mmproj] {
-        let dest = crate::hub::download_destination(
-            models_dir,
-            &entry.repo,
-            &part.path,
-            &entry.revision,
-            Some(&part.sha256),
-            used,
-        )
-        .map_err(crate::hub::hf_error)?;
-        let spec = FileSpec {
-            repo: entry.repo.clone(),
-            commit: entry.revision.clone(),
-            path: part.path.clone(),
-            size: part.size,
-            sha256: Some(part.sha256.clone()),
-        };
-        files.push((spec, dest));
-    }
     let part = |p: &models::voice::VoicePart| VoiceGroupPart {
         path: p.path.clone(),
         size: p.size,
@@ -270,10 +251,44 @@ pub(crate) fn plan_download(
         mmproj: part(&entry.mmproj),
         licence_json: Some(serde_json::to_string(&entry.licence).map_err(AppError::internal)?),
     };
+    plan_group(voice, models_dir, used)
+}
+
+/// The download of `voice`'s two files into `models_dir`, each pinned to its size and SHA-256
+/// at its revision and placed as a chat download is (`hub::download_destination`, which gives
+/// a file of another revision that an installed model uses (`used`) a place of its own). Its
+/// metadata names no chat model and no catalog entry of the chat's, so finishing it adds only
+/// the voice model ([`GroupMeta::voice`]). A suggested model's ([`plan_download`]) and a
+/// searched one's (`search::plan_repo_download`).
+pub(crate) fn plan_group(
+    voice: VoiceGroup,
+    models_dir: &Path,
+    used: &[UsedFile],
+) -> AppResult<PlannedDownload> {
+    let mut files = Vec::with_capacity(2);
+    for part in [&voice.backbone, &voice.mmproj] {
+        let dest = crate::hub::download_destination(
+            models_dir,
+            &voice.repo,
+            &part.path,
+            &voice.revision,
+            Some(&part.sha256),
+            used,
+        )
+        .map_err(crate::hub::hf_error)?;
+        let spec = FileSpec {
+            repo: voice.repo.clone(),
+            commit: voice.revision.clone(),
+            path: part.path.clone(),
+            size: part.size,
+            sha256: Some(part.sha256.clone()),
+        };
+        files.push((spec, dest));
+    }
     let meta = GroupMeta {
-        repo: entry.repo.clone(),
-        commit: entry.revision.clone(),
-        label: entry.name.clone(),
+        repo: voice.repo.clone(),
+        commit: voice.revision.clone(),
+        label: voice.name.clone(),
         model_files: Vec::new(),
         projector: None,
         catalog_id: None,
@@ -317,7 +332,7 @@ fn verdict_on_disk(backbone: &Path, mmproj: &Path) -> VoiceVerdict {
 /// How a file at `path` is recorded on a voice model's row: relative to `models_dir` (with
 /// `/`), so the row follows the models folder; as it is when it is elsewhere (the folder
 /// changed while it downloaded), which [`file_path`] reads the same.
-fn recorded_path(models_dir: &Path, path: &Path) -> String {
+pub(crate) fn recorded_path(models_dir: &Path, path: &Path) -> String {
     match path.strip_prefix(models_dir) {
         Ok(relative) => relative
             .components()
@@ -341,53 +356,74 @@ pub(crate) async fn register(
     backbone: &Path,
     mmproj: &Path,
 ) -> AppResult<AppResult<VoiceModelRow>> {
-    let (b, m) = (backbone.to_path_buf(), mmproj.to_path_buf());
-    let verdict = tokio::task::spawn_blocking(move || verdict_on_disk(&b, &m))
-        .await
-        .map_err(|e| AppError::internal(format!("the voice model's check stopped: {e}")))?;
-    let (family, clones, tried) = match verdict {
-        VoiceVerdict::Works {
-            family,
-            clones,
-            tried,
-            ..
-        } => (family, clones, tried),
-        VoiceVerdict::CantRun { reason, .. } => return Ok(Err(errors::cant_run(reason))),
-    };
+    let verdict = verdict_of_files(backbone, mmproj).await?;
     let file = |path: &Path, part: &VoiceGroupPart| VoiceFile {
         path: recorded_path(models_dir, path),
         size: part.size,
         sha256: part.sha256.clone(),
         local: false,
     };
-    let (backbone, mmproj) = (file(backbone, &voice.backbone), file(mmproj, &voice.mmproj));
-    let old = store.voice_model(&voice.voice_model_id).await?;
-    let same_files = old
-        .as_ref()
-        .is_some_and(|o| o.backbone == backbone && o.mmproj == mmproj);
-    let (voices, default_voice) = match &old {
-        Some(old) if same_files => (old.voices.clone(), old.default_voice.clone()),
-        _ => (None, None),
-    };
     let row = VoiceModelRow {
         id: voice.voice_model_id.clone(),
         catalog_id: voice.catalog_id.clone(),
         name: voice.name.clone(),
-        family,
-        clones,
-        tried,
-        voices,
-        default_voice,
+        family: String::new(),
+        clones: false,
+        tried: false,
+        voices: None,
+        default_voice: None,
         languages: voice.languages.clone(),
         size_bytes: voice.backbone.size.saturating_add(voice.mmproj.size),
         source: voice.source,
         repo: Some(voice.repo.clone()),
         revision: Some(voice.revision.clone()),
-        backbone,
-        mmproj,
+        backbone: file(backbone, &voice.backbone),
+        mmproj: file(mmproj, &voice.mmproj),
         licence_json: voice.licence_json.clone(),
-        added_at: format!("{:.3}", jiff::Timestamp::now()),
+        added_at: String::new(),
     };
+    save_checked(store, models_dir, verdict, row).await
+}
+
+/// The verdict of the two files at `backbone` and `mmproj`, read from disk off the async
+/// threads ([`verdict_on_disk`]).
+pub(crate) async fn verdict_of_files(backbone: &Path, mmproj: &Path) -> AppResult<VoiceVerdict> {
+    let (b, m) = (backbone.to_path_buf(), mmproj.to_path_buf());
+    tokio::task::spawn_blocking(move || verdict_on_disk(&b, &m))
+        .await
+        .map_err(|e| AppError::internal(format!("the voice model's check stopped: {e}")))
+}
+
+/// Saves `row` as an installed voice model when `verdict` (its two files' own, read from disk)
+/// says Voice can run it: its family, whether it clones and whether it was tried come from the
+/// verdict, and it is added now. The refusal is the inner error (`voice_cant_run`), and nothing
+/// is saved or removed. A row of the same id is replaced, keeping the voices read at its first
+/// load when its files are the same; the files only the replaced row used go
+/// ([`remove_unused`]: never a file the person brought).
+pub(crate) async fn save_checked(
+    store: &store::Store,
+    models_dir: &Path,
+    verdict: VoiceVerdict,
+    mut row: VoiceModelRow,
+) -> AppResult<AppResult<VoiceModelRow>> {
+    match verdict {
+        VoiceVerdict::Works {
+            family,
+            clones,
+            tried,
+            ..
+        } => (row.family, row.clones, row.tried) = (family, clones, tried),
+        VoiceVerdict::CantRun { reason, .. } => return Ok(Err(errors::cant_run(reason))),
+    }
+    let old = store.voice_model(&row.id).await?;
+    let same_files = old
+        .as_ref()
+        .is_some_and(|o| o.backbone == row.backbone && o.mmproj == row.mmproj);
+    (row.voices, row.default_voice) = match &old {
+        Some(old) if same_files => (old.voices.clone(), old.default_voice.clone()),
+        _ => (None, None),
+    };
+    row.added_at = format!("{:.3}", jiff::Timestamp::now());
     store.insert_voice_model(row.clone()).await?;
     if let Some(old) = old.filter(|_| !same_files)
         && let Err(e) = remove_unused(store, models_dir, &old).await
@@ -520,7 +556,10 @@ pub(crate) async fn voice_files_used(
 /// The files every installed model uses (chat, Studio, LoRAs and voice), each with its SHA-256
 /// when one is recorded: where a voice download's file may not be renamed over another
 /// revision's.
-async fn files_in_use(store: &store::Store, models_dir: &Path) -> AppResult<Vec<UsedFile>> {
+pub(crate) async fn files_in_use(
+    store: &store::Store,
+    models_dir: &Path,
+) -> AppResult<Vec<UsedFile>> {
     let mut used = crate::hub::chat_files_used(&store.list_models().await?);
     used.extend(crate::hub::gen_files_used(
         &store.list_gen_models().await?,

@@ -292,6 +292,9 @@
     "allow-voice-models",
     "allow-voice-download-suggested",
     "allow-voice-model-prepare",
-    "allow-voice-model-delete"
+    "allow-voice-model-delete",
+    "allow-voice-search",
+    "allow-voice-repo",
+    "allow-voice-download-repo"
   ]
 }

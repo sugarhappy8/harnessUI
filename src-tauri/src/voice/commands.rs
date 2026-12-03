@@ -225,6 +225,9 @@ pub(crate) mod tests {
         "voice_download_suggested",
         "voice_model_prepare",
         "voice_model_delete",
+        "voice_search",
+        "voice_repo",
+        "voice_download_repo",
     ];
 
     /// The modules Voice's commands live in, each with its source. A task that puts commands
@@ -233,6 +236,7 @@ pub(crate) mod tests {
         ("commands", include_str!("commands.rs")),
         ("voices", include_str!("voices.rs")),
         ("models", include_str!("models.rs")),
+        ("search", include_str!("search.rs")),
     ];
 
     /// The names of the `#[tauri::command]` functions in `source`'s product code.

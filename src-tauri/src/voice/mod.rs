@@ -13,6 +13,8 @@
 //! - [`commands`]: the commands, each for the main window alone.
 //! - [`models`]: the voice models: the installed list and the catalog's suggestions, a
 //!   suggested model's download, its first load and its delete.
+//! - [`search`]: voice models on Hugging Face: the search, a repository's page with its pairs
+//!   of files, and their download.
 //! - [`voices`]: making a voice from a person's recordings, and the person's voices: their
 //!   list, rename, delete and reference recording.
 //!
@@ -27,6 +29,7 @@ pub mod engine;
 pub mod errors;
 pub mod models;
 pub mod prefs;
+pub mod search;
 pub mod speak;
 pub mod voices;
 

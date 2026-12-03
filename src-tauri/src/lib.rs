@@ -390,6 +390,9 @@ pub fn run() {
             voice::models::voice_download_suggested,
             voice::models::voice_model_prepare,
             voice::models::voice_model_delete,
+            voice::search::voice_search,
+            voice::search::voice_repo,
+            voice::search::voice_download_repo,
         ])
         .setup(|app| {
             let handle = app.handle().clone();

@@ -402,6 +402,66 @@ pub struct VoiceModels {
     pub suggested: Vec<SuggestedVoiceModel>,
 }
 
+/// A repository a voice search found, as `voice_search` lists it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceSearchResult {
+    /// `owner/name` on Hugging Face.
+    pub repo: String,
+    pub downloads: u64,
+    pub likes: u64,
+    /// When it last changed, as Hugging Face says (ISO 8601).
+    pub updated: Option<String>,
+    /// The licence's id as its tags name it.
+    pub licence: Option<String>,
+    pub gated: bool,
+    /// From its smallest mmproj's first bytes; `None` when they were not read (not yet, or not
+    /// in time).
+    pub verdict: Option<models::voice::VoiceVerdict>,
+}
+
+/// How a pair of files fits this computer's memory (`search::fit`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PairFit {
+    Comfortable,
+    Tight,
+    TooBig,
+    /// The computer did not say how much memory it has.
+    Unknown,
+}
+
+/// One backbone with one mmproj of a repository, as `voice_repo` lists them.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoicePair {
+    /// Paths inside the repository.
+    pub backbone: String,
+    pub mmproj: String,
+    pub size_bytes: u64,
+    /// The backbone's quantization (`Q4_K_M`), and the mmproj's when the repository has more
+    /// than one speech part.
+    pub label: String,
+    pub fit: PairFit,
+}
+
+/// A repository's page in *Get models*, as `voice_repo` answers it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceRepoDetail {
+    pub repo: String,
+    /// The 40-hex commit its files are listed at; a download pins it.
+    pub revision: String,
+    pub verdict: models::voice::VoiceVerdict,
+    pub pairs: Vec<VoicePair>,
+    /// The pair picked for this computer (an index into `pairs`); `None` when there is none.
+    pub chosen: Option<usize>,
+    pub licence: Option<crate::dto::LicenceDto>,
+    pub gated: bool,
+    /// The installed [`VoiceModel`] made from this repository, when there is one.
+    pub installed_id: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -750,6 +810,81 @@ mod tests {
             value["suggested"][0]["licence"]["plainWords"],
             "Free for any use."
         );
+    }
+
+    #[test]
+    fn the_search_shapes_are_the_contracts() {
+        use models::voice::{CantRun, VoiceVerdict};
+        let keys = |v: &serde_json::Value| -> Vec<String> {
+            let mut keys: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+            keys.sort();
+            keys
+        };
+        let result = serde_json::to_value(VoiceSearchResult {
+            repo: "ggml-org/Kokoro-82M-GGUF".into(),
+            downloads: 12,
+            likes: 3,
+            updated: None,
+            licence: Some("apache-2.0".into()),
+            gated: false,
+            verdict: None,
+        })
+        .unwrap();
+        assert_eq!(
+            result,
+            json!({"repo": "ggml-org/Kokoro-82M-GGUF", "downloads": 12, "likes": 3,
+                   "updated": null, "licence": "apache-2.0", "gated": false, "verdict": null})
+        );
+        let pair = VoicePair {
+            backbone: "Kokoro-82M-F32.gguf".into(),
+            mmproj: "mmproj-Kokoro-82M-F16.gguf".into(),
+            size_bytes: 270,
+            label: "F32".into(),
+            fit: PairFit::TooBig,
+        };
+        let detail = serde_json::to_value(VoiceRepoDetail {
+            repo: "o/r".into(),
+            revision: "a".repeat(40),
+            verdict: VoiceVerdict::CantRun {
+                reason: CantRun::NotRead,
+                projector: None,
+            },
+            pairs: vec![pair],
+            chosen: Some(0),
+            licence: None,
+            gated: true,
+            installed_id: None,
+        })
+        .unwrap();
+        assert_eq!(
+            keys(&detail),
+            [
+                "chosen",
+                "gated",
+                "installedId",
+                "licence",
+                "pairs",
+                "repo",
+                "revision",
+                "verdict"
+            ]
+        );
+        assert_eq!(
+            detail["pairs"][0],
+            json!({"backbone": "Kokoro-82M-F32.gguf", "mmproj": "mmproj-Kokoro-82M-F16.gguf",
+                   "sizeBytes": 270, "label": "F32", "fit": "tooBig"})
+        );
+        assert_eq!(
+            detail["verdict"],
+            json!({"kind": "cantRun", "reason": "notRead", "projector": null})
+        );
+        for (fit, word) in [
+            (PairFit::Comfortable, "comfortable"),
+            (PairFit::Tight, "tight"),
+            (PairFit::Unknown, "unknown"),
+        ] {
+            assert_eq!(serde_json::to_value(fit).unwrap(), word);
+        }
     }
 
     /// A voice's name, a file's name and the paths of a person's recordings never show in a

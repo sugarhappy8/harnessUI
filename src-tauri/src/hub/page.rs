@@ -11,7 +11,7 @@ use super::{compare, file_check};
 
 /// How long the checks of a page's files (`hub_file_checks`) wait for the files' first bytes,
 /// all of them together. A file not read by then says "Not checked yet" on its row.
-pub(super) const FILE_CHECK_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
+pub(crate) const FILE_CHECK_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
 /// How many files of a page are read at a time.
 const FILE_CHECKS_AT_ONCE: usize = 6;
 /// The most files of one page that are read (two requests each): a repository with more
@@ -30,7 +30,7 @@ const RATE_LIMIT_MOST: std::time::Duration = std::time::Duration::from_secs(600)
 pub(crate) struct RateLimit(std::sync::Mutex<Option<tokio::time::Instant>>);
 
 /// The one rate limit of the app's Hugging Face requests.
-pub(super) static RATE_LIMIT: RateLimit = RateLimit::new();
+pub(crate) static RATE_LIMIT: RateLimit = RateLimit::new();
 
 impl RateLimit {
     pub(crate) const fn new() -> Self {
@@ -52,7 +52,7 @@ impl RateLimit {
     }
 
     /// Whether the per-file reads still wait at `now`.
-    fn limits(&self, now: tokio::time::Instant) -> bool {
+    pub(crate) fn limits(&self, now: tokio::time::Instant) -> bool {
         self.0
             .lock()
             .ok()
@@ -61,7 +61,7 @@ impl RateLimit {
     }
 
     /// `result`, after noting the rate limit it may hold.
-    pub(super) fn noted<T>(&self, result: Result<T, HfError>) -> Result<T, HfError> {
+    pub(crate) fn noted<T>(&self, result: Result<T, HfError>) -> Result<T, HfError> {
         if let Err(HfError::RateLimited(secs)) = &result {
             self.note(*secs, tokio::time::Instant::now());
         }

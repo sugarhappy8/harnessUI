@@ -20,12 +20,15 @@ use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
 mod compare;
-use compare::{Hub as _, LiveHub};
+// 0.3.0 (V9): Voice's search reads its files through the same session cache.
+pub(crate) use compare::{Hub, LiveHub, is_commit, remember_up_to};
 // 0.3.0 (F7): what the runner makes of one file, from the file's own first bytes.
 pub(crate) mod file_check;
 // 0.3.0 (F7): what a repository's page says of its model and its files before a click.
 mod page;
-use page::{FILE_CHECK_WAIT, RATE_LIMIT, installed_verdict, known_checks, page_checks};
+use page::{installed_verdict, known_checks, page_checks};
+// 0.3.0 (V9): and under the same remembered rate limit and wait.
+pub(crate) use page::{FILE_CHECK_WAIT, RATE_LIMIT, RateLimit};
 pub(crate) use page::{page_kind, template_flags};
 // 0.0.7 (P2): which image file a load uses, ones that could not be read, downloading one.
 pub mod image_file;
