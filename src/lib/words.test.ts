@@ -1705,6 +1705,76 @@ describe("Make a voice's words (0.3.0)", () => {
     ];
     for (const text of all) plain(text);
   });
+
+  it("words Get models' search, its verdicts, a model's page and Add a model file in the design's words (Task W5)", async () => {
+    const { VOICE } = await import("./words");
+    const { search, verdict, result, detail, add } = VOICE;
+    expect(search).toEqual({
+      label: "Search Hugging Face for voice models",
+      placeholder: "Search Hugging Face: Kokoro, Chatterbox, or a repo name",
+      search: "Search",
+      sends: "Searching sends your words to huggingface.co.",
+      results: "Found on Hugging Face",
+      searching: "Searching…",
+      none: "Hugging Face found no voice models for that.",
+      tryAgain: "Try again",
+    });
+    // The verdict's words, exactly as design 6.3 and the brief list them.
+    expect(verdict.works).toBe("Works in Voice");
+    expect(verdict.clones).toBe("Clones voices");
+    expect(verdict.builtIn).toBe("Built-in voices");
+    expect(verdict.oneVoice).toBe("One voice");
+    expect(verdict.joiner).toBe(" · ");
+    expect(verdict.untried).toBe("Should work in Voice · not tried yet");
+    expect(verdict.cantRun).toBe("Can't run in Voice");
+    expect(verdict.notChecked).toBe("Not checked yet");
+    expect(verdict.reasons).toEqual({
+      noSpeechPart: "It has no speech part.",
+      newerEngine: "It is made for a newer version of the voice engine.",
+      songs: "It makes songs, not speech.",
+      liveOnly: "It works only in live conversation.",
+      noBackbone: "It has no model file to go with its speech part.",
+      notRead: "Its files could not be read.",
+    });
+    expect(verdict.untriedTip).toBe("The voice engine lists this kind of model, but this app has not run one yet. If it fails, the engine's own words are shown.");
+    expect(verdict.notCheckedTip).toBe("Its files have not been read yet. Open it to read them.");
+    expect(result.licence("apache-2.0")).toBe("Licence: apache-2.0");
+    expect(result.noLicence).toBe("No licence named");
+    expect(detail.files).toBe("Files");
+    expect(detail.filesNote).toBe("A model file and its speech part, downloaded together.");
+    expect(detail.model).toBe("Model file");
+    expect(detail.speech).toBe("Speech part");
+    expect(detail.fit).toEqual({
+      comfortable: "Fits",
+      tight: "Fits, but only just",
+      tooBig: "May not fit",
+      unknown: "Fit not known",
+    });
+    expect(detail.tooBig).toBe("This model may not fit this computer. It may fail or be very slow.");
+    expect(detail.noPairs).toBe("This repository has no model file and speech part to download together.");
+    expect(add.title).toBe("Add a model file");
+    expect(add.choose).toBe("Choose a voice model's two .gguf files: the model file and its speech part. One is enough when the other is beside it.");
+    expect(add.fileType).toBe("Voice model");
+    expect(add.tooMany).toBe("Choose one or two files: the model file and its speech part.");
+    expect(add.reading).toBe("Reading the files…");
+    expect(add.found).toBe("What was found");
+    expect(add.notFound).toBe("Not found");
+    expect(add.copy).toBe("Copy into the models folder");
+    expect(add.inPlace).toBe("Use it where it is");
+    expect(add.mode).toBe("How to add it");
+    expect(add.adding).toBe("Adding…");
+    expect(add.chooseOther).toBe("Choose other files");
+    const all = [
+      ...Object.values(search),
+      verdict.works, verdict.clones, verdict.builtIn, verdict.oneVoice, verdict.untried, verdict.cantRun, verdict.notChecked,
+      verdict.untriedTip, verdict.notCheckedTip, ...Object.values(verdict.reasons),
+      result.licence("mit"), result.noLicence,
+      detail.files, detail.filesNote, detail.model, detail.speech, ...Object.values(detail.fit), detail.tooBig, detail.noPairs,
+      add.title, add.choose, add.fileType, add.tooMany, add.reading, add.found, add.notFound, add.copy, add.inPlace, add.mode,
+      add.adding, add.chooseOther,
+    ];
+    for (const text of all) plain(text);
+  });
 });
 
 describe("the message box's words (0.3.0 F3)", () => {

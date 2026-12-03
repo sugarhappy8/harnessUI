@@ -19,6 +19,11 @@
 // (`cloningModel`), its two dialogs (*Make a voice* and the person's voices, one open at a time),
 // and *Use this voice* (`chooseOwnVoice`).
 //
+// Task W5, getting models: the repository whose page Get models' detail panel shows (`detail`),
+// the pages read this session (`repos`, the newest read kept), why the page shown could not be
+// read (`detailError`, said in the panel), which model a repository's finished download
+// installed, and whether *Add a model file* is open.
+//
 // Where a failure goes. An action rejects with what went wrong, and whoever called it shows it:
 // `fail` puts it on the section's banner (`error`), and a dialog may show it beside what was
 // pressed instead. What the store starts by itself (the models read again after an event, the
@@ -94,6 +99,16 @@ export interface VoiceState {
   makeVoiceOpen: boolean;
   /** Whether the person's voices are open (the voice picker's *Manage voices*). */
   voicesOpen: boolean;
+  /** The repository whose page Get models' detail panel shows (Task W5); `null` while none is. */
+  detail: string | null;
+  /** The repositories' pages read this session, by repository: one opened again shows at once
+   *  as it was read, while it is read again. */
+  repos: Record<string, VoiceRepoDetail>;
+  /** Why the page shown could not be read, by its latest read; `null` while it was, or is on its
+   *  way. Said in the panel, never on the section's banner. */
+  detailError: ErrorInfo | null;
+  /** Whether *Add a model file* is open. */
+  addFilesOpen: boolean;
 
   /** Reads everything Voice has saved, in five reads; rejects, with nothing marked read, when
    *  one fails (the view asks again the next time Voice is shown, or on *Try again*). */
@@ -121,6 +136,17 @@ export interface VoiceState {
   showMakeVoice(open: boolean): void;
   /** Opens or closes the person's voices; opening them closes *Make a voice*. */
   showVoices(open: boolean): void;
+  /** Opens repository `repo`'s page in Get models' detail panel: what was read of it this
+   *  session shows at once, and it is read again (`refreshRepo`). */
+  openRepo(repo: string): Promise<void>;
+  /** Reads repository `repo`'s page again. Only the newest read asked is kept (an older answer
+   *  never takes a newer one's place); one that fails is said in the panel while the page is
+   *  shown (`detailError`), and the page read before stays. Never rejects. */
+  refreshRepo(repo: string): Promise<void>;
+  /** Closes the detail panel. */
+  closeRepo(): void;
+  /** Opens or closes *Add a model file*. */
+  showAddFiles(open: boolean): void;
   /** *Use this voice*: voice `voiceId` of the person's is the one chosen. When the chosen model
    *  cannot clone, a model that does is chosen with it (`cloningModel`); with none installed the
    *  model stays, and the composer says why it cannot use the voice. */
@@ -350,6 +376,9 @@ function isVoiceDownload(group: VoiceDownloadGroup, models: VoiceModels | null):
 let engineHeard = 0;
 let modelsAsked = 0;
 
+/** Counts the repositories' pages asked for, so only the newest read asked is kept. */
+let repoAsked = 0;
+
 /** The first read while it is on its way: asked for again meanwhile (React's development mode
  *  runs the view's effect twice), it is that same read, never a second one beside it. */
 let loading: Promise<void> | null = null;
@@ -474,6 +503,10 @@ export const useVoice = create<VoiceState>()((set, get) => {
     doneDownloads: [],
     makeVoiceOpen: false,
     voicesOpen: false,
+    detail: null,
+    repos: {},
+    detailError: null,
+    addFilesOpen: false,
 
     load: () => {
       loading ??= readAll().finally(() => {
@@ -488,7 +521,8 @@ export const useVoice = create<VoiceState>()((set, get) => {
     },
     fail: (e) => set({ error: toErrorInfo(e) }),
     dismissError: () => set({ error: null }),
-    showGetModels: (open) => set({ getModelsOpen: open }),
+    // Closed, Get models takes its detail panel with it.
+    showGetModels: (open) => set(open ? { getModelsOpen: true } : { getModelsOpen: false, detail: null, detailError: null }),
     pickModel: (id) => {
       const its = new Set(
         useDownloads
@@ -499,6 +533,8 @@ export const useVoice = create<VoiceState>()((set, get) => {
       set((s) => ({
         modelId: id,
         getModelsOpen: false,
+        detail: null,
+        detailError: null,
         doneDownloads: s.doneDownloads.filter((g) => !its.has(g)),
         voice: voiceFor(s.voice, s.models?.installed.find((m) => m.id === id)),
       }));
@@ -513,6 +549,25 @@ export const useVoice = create<VoiceState>()((set, get) => {
     setSpeed: (speed) => set({ speed }),
     showMakeVoice: (open) => set(open ? { makeVoiceOpen: true, voicesOpen: false } : { makeVoiceOpen: false }),
     showVoices: (open) => set(open ? { voicesOpen: true, makeVoiceOpen: false } : { voicesOpen: false }),
+    openRepo: (repo) => {
+      set({ detail: repo, detailError: null });
+      return get().refreshRepo(repo);
+    },
+    refreshRepo: async (repo) => {
+      const asked = ++repoAsked;
+      try {
+        const page = await api.voiceRepo(repo);
+        if (asked !== repoAsked) return;
+        set((s) => ({ repos: { ...s.repos, [repo]: page }, detailError: s.detail === repo ? null : s.detailError }));
+      } catch (e: unknown) {
+        if (asked !== repoAsked) return;
+        // Said where the page is shown; a page no longer shown has no one waiting for it.
+        if (get().detail === repo) set({ detailError: toErrorInfo(e) });
+        else console.warn("Voice: a repository's page could not be read", e);
+      }
+    },
+    closeRepo: () => set({ detail: null, detailError: null }),
+    showAddFiles: (open) => set({ addFilesOpen: open }),
     chooseOwnVoice: (voiceId) => {
       const s = get();
       const chosen = s.models?.installed.find((m) => m.id === s.modelId);
@@ -635,7 +690,8 @@ export const useVoice = create<VoiceState>()((set, get) => {
 /** Follows Voice's backend: `voice-engine`, `voice-clip` and `voice-models-changed` (which reads
  *  the models again), and the app's downloads through the store Studio follows them with
  *  (./downloads): each `download-progress` keeps the download groups up, which a suggested
- *  model's card reads, and a voice model's download that is done joins `doneDownloads`; done or
+ *  model's card reads, and a voice model's download that is done joins `doneDownloads` (and, for
+ *  a repository whose page was read, marks the page's pair installed: Task W5); done or
  *  cancelled, the models are read again. VoiceView starts it as Voice first opens and keeps it
  *  while the app runs (App keeps Voice mounted), whatever is shown. Returns the function that
  *  stops following; outside the app it follows nothing. */
@@ -669,6 +725,12 @@ export function followVoice(): () => void {
       if (!isVoiceDownload(group, s.models)) return;
       if (group.status === "done" && !s.doneDownloads.includes(group.id)) {
         useVoice.setState({ doneDownloads: [group.id, ...s.doneDownloads] });
+      }
+      // A repository's page read before says which model its download installed.
+      const page = s.repos[group.repo];
+      const installed = (group as VoiceDownloadGroup).voiceModelId;
+      if (group.status === "done" && installed != null && page !== undefined) {
+        useVoice.setState({ repos: { ...s.repos, [group.repo]: { ...page, installedId: installed } } });
       }
       again();
     }),

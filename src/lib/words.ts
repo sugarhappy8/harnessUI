@@ -19,7 +19,7 @@ import type {
   SearchFilter,
   Verdict as StudioVerdict,
 } from "../components/studio/types";
-import type { ProcessorNote } from "../components/voice/types";
+import type { CantRunReason, ProcessorNote, VoicePair } from "../components/voice/types";
 import { APP_NAME } from "./app";
 import { formatBytes, formatCount, formatEta } from "./format";
 import type {
@@ -2968,7 +2968,8 @@ export const VOICE_NAV = {
  *  Task W1: the section's shell and its first run. A download's own words (how far it got,
  *  Pause, Resume, Cancel, "Ready", *Use it*) are `STUDIO_DOWNLOADS`', as Voice shows a download
  *  the way Studio does. Task W2: the composer, the voice picker, the model chip and its sheet,
- *  a clip's card and its player. */
+ *  a clip's card and its player. Task W5: Get models' search, the verdict's words, a model's
+ *  page and *Add a model file*. */
 export const VOICE = {
   /** Why Voice runs on the processor although this computer has a graphics card (design 6.2):
    *  one line under Voice's top bar, while the voice engine runs. */
@@ -3239,6 +3240,88 @@ export const VOICE = {
     delete: "Delete",
     confirmDelete: (name: string) =>
       `Delete ${name}? Its recording is removed from this computer. Clips made with it stay, marked "voice deleted".`,
+  },
+  /** Get models' search (Task W5, design 6.3), as Studio's: it asks only on Search or Enter. Why
+   *  it could not ask (Hugging Face limiting requests, or not reached) is the backend's words. */
+  search: {
+    label: "Search Hugging Face for voice models",
+    placeholder: "Search Hugging Face: Kokoro, Chatterbox, or a repo name",
+    search: GET_MODELS.search,
+    sends: GET_MODELS.searchSends,
+    results: GET_MODELS.results,
+    searching: GET_MODELS.searching,
+    none: "Hugging Face found no voice models for that.",
+    tryAgain: GET_MODELS.retry,
+  },
+  /** The verdict on a voice model, read from its two files' headers (design 6.3): "Works in
+   *  Voice" with what it does, joined by `joiner`; a family the engine lists but this app has not
+   *  run; one that cannot run, with its reason; and a result whose files are not read yet. */
+  verdict: {
+    works: "Works in Voice",
+    joiner: " · ",
+    clones: "Clones voices",
+    builtIn: "Built-in voices",
+    oneVoice: "One voice",
+    untried: "Should work in Voice · not tried yet",
+    untriedTip:
+      "The voice engine lists this kind of model, but this app has not run one yet. If it fails, the engine's own words are shown.",
+    cantRun: "Can't run in Voice",
+    notChecked: "Not checked yet",
+    notCheckedTip: "Its files have not been read yet. Open it to read them.",
+    reasons: {
+      noSpeechPart: "It has no speech part.",
+      newerEngine: "It is made for a newer version of the voice engine.",
+      songs: "It makes songs, not speech.",
+      liveOnly: "It works only in live conversation.",
+      noBackbone: "It has no model file to go with its speech part.",
+      notRead: "Its files could not be read.",
+    } satisfies Record<CantRunReason, string>,
+  },
+  /** A Hugging Face result's licence, as the repository names it. */
+  result: {
+    licence: (id: string) => `Licence: ${id}`,
+    noLicence: "No licence named",
+  },
+  /** A model's page (Task W5): its pairs of files (a model file and its speech part), each with
+   *  its size and fit here, and a warning for one that may not fit (a warning, never a refusal). */
+  detail: {
+    files: "Files",
+    filesNote: "A model file and its speech part, downloaded together.",
+    model: "Model file",
+    speech: "Speech part",
+    fit: {
+      comfortable: LOCAL_FIT_WORDS.fits,
+      tight: "Fits, but only just",
+      tooBig: LOCAL_FIT_WORDS.notHere,
+      unknown: "Fit not known",
+    } satisfies Record<VoicePair["fit"], string>,
+    tooBig: "This model may not fit this computer. It may fail or be very slow.",
+    noPairs: "This repository has no model file and speech part to download together.",
+    tryAgain: GET_MODELS.retry,
+  },
+  /** *Add a model file* (Task W5): a voice model's two files from disk, picked together or one
+   *  found beside the other, with the same verdict; outside the models folder, copied or used
+   *  where they are. */
+  add: {
+    title: IMPORT.title,
+    choose: "Choose a voice model's two .gguf files: the model file and its speech part. One is enough when the other is beside it.",
+    /** The file chooser's filter. */
+    fileType: "Voice model",
+    tooMany: "Choose one or two files: the model file and its speech part.",
+    reading: "Reading the files…",
+    found: "What was found",
+    notFound: "Not found",
+    mode: IMPORT.mode,
+    copy: "Copy into the models folder",
+    inPlace: IMPORT.inPlace,
+    add: IMPORT.add,
+    adding: "Adding…",
+    copying: IMPORT.copying,
+    done: IMPORT.done,
+    finish: IMPORT.finish,
+    cancel: IMPORT.cancel,
+    chooseOther: "Choose other files",
+    useIt: STUDIO_DOWNLOADS.useIt,
   },
   /** A sound's own button (the reference, a voice, the sample): Stop while it plays, and why it
    *  could not be played. */

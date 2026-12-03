@@ -6,6 +6,8 @@
 // (Kokoro), one voice named "default" and cloning (Chatterbox Turbo), no voice of its own and
 // cloning (Qwen3-TTS, once loaded), one voice and no cloning (Soprano).
 // Task W3 adds what reading a person's recordings answers (`analysis`) and the consent statement.
+// Task W5 adds what a Hugging Face search finds (`RESULTS`: one of each verdict), a repository's
+// page (`repoDetail`) and what reading a person's model files finds (`inspection`).
 import type { DownloadGroup } from "../../../lib/types";
 import type { Licence } from "../../studio/types";
 import type {
@@ -16,9 +18,12 @@ import type {
   VoiceClip,
   VoiceDownloadGroup,
   VoiceEngineStatus,
+  VoiceFilesInspection,
   VoiceModel,
   VoiceModels,
   VoicePrefs,
+  VoiceRepoDetail,
+  VoiceSearchResult,
 } from "../types";
 
 export const APACHE: Licence = {
@@ -337,3 +342,116 @@ export const CONSENT: Consent = {
   text: "This is my voice, or I have the speaker's permission to clone it. I won't use it to pretend to be someone or to deceive people.",
   warning: "Cloning a public figure, or anyone who has not agreed, is not allowed.",
 };
+
+/** What a Hugging Face search finds (Task W5): a model that clones, one with built-in voices, one
+ *  with one voice, a family the engine lists but this app has not run, one that makes songs, a
+ *  gated one, and one whose files are still being read. */
+export const RESULTS: VoiceSearchResult[] = [
+  {
+    repo: "ggml-org/chatterbox-turbo-GGUF",
+    downloads: 48_210,
+    likes: 312,
+    updated: "2026-11-20T10:00:00Z",
+    licence: "mit",
+    gated: false,
+    verdict: { kind: "works", family: "chatterbox", familyName: "Chatterbox", clones: true, tried: true },
+  },
+  {
+    repo: "ggml-org/tiny-voca-GGUF",
+    downloads: 2_140,
+    likes: 41,
+    updated: "2026-10-30T10:00:00Z",
+    licence: "apache-2.0",
+    gated: false,
+    verdict: { kind: "works", family: "tiny_voca", familyName: "Tiny Voca", clones: false, tried: true },
+  },
+  {
+    repo: "ggml-org/Soprano-1.1-80M-GGUF",
+    downloads: 9_800,
+    likes: 120,
+    updated: "2026-11-02T10:00:00Z",
+    licence: "apache-2.0",
+    gated: false,
+    verdict: { kind: "works", family: "soprano", familyName: "Soprano", clones: false, tried: true },
+  },
+  {
+    repo: "ggml-org/ZONOS3-Mini-GGUF",
+    downloads: 1_020,
+    likes: 33,
+    updated: "2026-11-25T10:00:00Z",
+    licence: "apache-2.0",
+    gated: false,
+    verdict: { kind: "works", family: "zonos3_gen", familyName: "ZONOS3", clones: true, tried: false },
+  },
+  {
+    repo: "ggml-org/YuE2-GGUF",
+    downloads: 640,
+    likes: 18,
+    updated: "2026-09-14T10:00:00Z",
+    licence: null,
+    gated: false,
+    verdict: { kind: "cantRun", reason: "songs", projector: "yue2_gen" },
+  },
+  {
+    repo: "someone/voice-experiments-GGUF",
+    downloads: 75,
+    likes: 2,
+    updated: null,
+    licence: null,
+    gated: true,
+    verdict: null,
+  },
+  {
+    repo: "someone/new-voice-GGUF",
+    downloads: 12,
+    likes: 1,
+    updated: null,
+    licence: "other",
+    gated: false,
+    verdict: null,
+  },
+];
+
+/** A repository's page (`voice_repo`): Chatterbox Turbo, two pairs of files, the smaller chosen. */
+export function repoDetail(patch: Partial<VoiceRepoDetail> = {}): VoiceRepoDetail {
+  return {
+    repo: "ggml-org/chatterbox-turbo-GGUF",
+    revision: "3f1c0de2a9b84e7f6a5d4c3b2a1908f7e6d5c4b3",
+    verdict: { kind: "works", family: "chatterbox", familyName: "Chatterbox", clones: true, tried: true },
+    pairs: [
+      {
+        backbone: "chatterbox-turbo-Q4_K_M.gguf",
+        mmproj: "mmproj-chatterbox-turbo-F16.gguf",
+        sizeBytes: 640_000_000,
+        label: "Q4_K_M",
+        fit: "comfortable",
+      },
+      {
+        backbone: "chatterbox-turbo-Q8_0.gguf",
+        mmproj: "mmproj-chatterbox-turbo-F16.gguf",
+        sizeBytes: 1_000_000_000,
+        label: "Q8_0",
+        fit: "tight",
+      },
+    ],
+    chosen: 0,
+    licence: MIT,
+    gated: false,
+    installedId: null,
+    ...patch,
+  };
+}
+
+/** What reading a person's model files finds (`voice_inspect_files`): Kokoro's two files, side by
+ *  side in the Downloads folder, outside the models folder. */
+export function inspection(patch: Partial<VoiceFilesInspection> = {}): VoiceFilesInspection {
+  return {
+    backbone: "/home/me/Downloads/kokoro/Kokoro-82M-F32.gguf",
+    mmproj: "/home/me/Downloads/kokoro/mmproj-Kokoro-82M-F16.gguf",
+    verdict: { kind: "works", family: "kokoro", familyName: "Kokoro", clones: false, tried: true },
+    name: "Kokoro 82M F32",
+    sizeBytes: 270_000_000,
+    insideModels: false,
+    ...patch,
+  };
+}
