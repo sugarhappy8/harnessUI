@@ -17,7 +17,7 @@
 // away is not read on.
 import { create } from "zustand";
 import * as ipc from "../lib/ipc";
-import { MAX_SPEAK_CHARS, readySentences, sentences, speechText } from "../lib/speech";
+import { MAX_SPEAK_CHARS, readySentenceList, sentenceList, speechText, type Sentence } from "../lib/speech";
 import type { ErrorInfo } from "../lib/types";
 import { READ_ALOUD } from "../lib/words";
 import { REPLY_DISCARDED, REPLY_STOP, toErrorInfo, useApp, type Generation } from "./app";
@@ -64,7 +64,7 @@ interface Session {
    *  to its end under the reply being written's row (its Stop reading), and a failure, under no
    *  reply on screen, only leaves its code in the log. */
   unstored: boolean;
-  queue: string[];
+  queue: Sentence[];
   /** More sentences may come (the reply is still being written). */
   open: boolean;
   pieces: number;
@@ -154,7 +154,7 @@ export function openVoiceForModel(): void {
 
 function read(key: number, text: string): void {
   if (session) end(session);
-  const parts = sentences(speechText(text));
+  const parts = sentenceList(speechText(text));
   if (parts.length === 0) {
     useReadAloud.setState((s) => ({ failed: { ...s.failed, [String(key)]: failure(READ_ALOUD.nothing, "read_aloud_nothing") } }));
     return;
@@ -169,7 +169,7 @@ function read(key: number, text: string): void {
   begin(key, parts, false);
 }
 
-function begin(key: ReadKey, queue: string[], open: boolean): void {
+function begin(key: ReadKey, queue: Sentence[], open: boolean): void {
   if (session) end(session);
   const s: Session = {
     key,
@@ -237,8 +237,13 @@ async function ask(s: Session): Promise<ArrayBuffer | null> {
   }
   if (s.over || s.queue.length === 0) return null;
   const budget = s.pieces === 0 ? 0 : Math.min(MAX_SPEAK_CHARS, SECOND_PIECE * 2 ** (s.pieces - 1));
-  let piece = s.queue.shift()!;
-  while (s.queue.length > 0 && piece.length + 1 + s.queue[0]!.length <= budget) piece += "\n" + s.queue.shift()!;
+  // The sentences of one line with a space between them and the lines with a line break, so the
+  // engine, which cuts at each line break, cuts only where the reply does (Task WW1).
+  let piece = s.queue.shift()!.text;
+  while (s.queue.length > 0 && piece.length + 1 + s.queue[0]!.text.length <= budget) {
+    const next = s.queue.shift()!;
+    piece += (next.startsLine ? "\n" : " ") + next.text;
+  }
   s.pieces++;
   const id = `read-aloud-${++asked}`;
   s.asking = id;
@@ -329,7 +334,7 @@ function failed(s: Session, e: unknown): void {
 
 /** Queues the sentences of the reply being written not queued yet; the reading starts with the
  *  first. */
-function queueLive(ready: string[]): void {
+function queueLive(ready: Sentence[]): void {
   const f = following;
   if (f === null) return;
   const fresh = ready.slice(f.queued);
@@ -349,13 +354,13 @@ function followText(text: string): void {
   if (text.startsWith(f.text)) {
     const added = text.slice(f.text.length);
     f.text = text;
-    if (/\S|\n/.test(added)) queueLive(readySentences(text, false));
+    if (/\S|\n/.test(added)) queueLive(readySentenceList(text, false));
     return;
   }
-  queueLive(readySentences(f.text, true));
+  queueLive(readySentenceList(f.text, true));
   f.text = text;
   f.queued = 0;
-  if (text) queueLive(readySentences(text, false));
+  if (text) queueLive(readySentenceList(text, false));
 }
 
 /** The reply was written to its end: its last sentences are read, and the reading goes on under
@@ -365,7 +370,7 @@ function followText(text: string): void {
  *  chat keeps with its Stop reading. */
 function turnEnded(): void {
   if (following === null) return;
-  queueLive(readySentences(following.text, true));
+  queueLive(readySentenceList(following.text, true));
   const after = following.after;
   following = null;
   const last = storedAfter(after);

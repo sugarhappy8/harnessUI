@@ -39,8 +39,9 @@ interface Asked {
 }
 let asked: Asked[] = [];
 const said = () => asked.map((a) => a.text);
-/** Each sentence asked for, in order, whatever the pieces it went in. */
-const sentencesSaid = () => asked.flatMap((a) => a.text.split("\n"));
+/** Each sentence asked for, in order, whatever the pieces it went in: the sentences of one line
+ *  go in a piece with a space between them, the lines with a line break. */
+const sentencesSaid = () => asked.flatMap((a) => a.text.split(/\n|(?<=[.!?…]) (?=\S)/u));
 
 // The sound jsdom lacks: an `<audio>` that plays when asked and ends when the test says, and the
 // `blob:` addresses made for each sound and let go.
@@ -210,6 +211,17 @@ describe("reading a reply aloud", () => {
     expect(asked.length).toBeGreaterThan(2);
     for (const a of asked) expect(a.text.length).toBeLessThanOrEqual(2000);
     expect(sentencesSaid().join(" ")).toBe(long);
+  });
+
+  it("puts a space between the sentences of one paragraph and a line break between lines, so the engine cuts only where the reply does (Task WW1)", async () => {
+    useReadAloud.getState().play(5, "Dr. Smith said hi. The U.S. Army agreed. They met at noon.\n\nThen they left.");
+    await flush();
+    for (let i = 0; asked[i]; i++) {
+      asked[i]!.answer();
+      await flush();
+      await ended();
+    }
+    expect(said()).toEqual(["Dr. Smith said hi.", "The U.S. Army agreed. They met at noon.\nThen they left."]);
   });
 
   it("plays at the read-aloud speed of Settings → Voice, and follows a change while it reads", async () => {
