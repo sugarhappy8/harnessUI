@@ -131,7 +131,7 @@ useVoice.subscribe((now, before) => {
 
 /** Opens Voice, which says that reading aloud needs a voice model (design 6.6). */
 export function openVoiceForModel(): void {
-  useVoice.setState({ getModelsWhy: READ_ALOUD.noModel });
+  useVoice.getState().explainGetModels(READ_ALOUD.noModel);
   window.dispatchEvent(new CustomEvent("app:open-voice"));
 }
 

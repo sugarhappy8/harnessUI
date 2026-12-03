@@ -158,12 +158,34 @@ describe("with no model chosen", () => {
   });
 
   it("opened by Read aloud in a chat with no voice model, says why over the first run and over Get models (0.3.0 W4)", async () => {
-    useVoice.setState({ getModelsWhy: "Get a voice model to read replies aloud." });
+    useStudio.getState().showChat();
+    useVoice.getState().explainGetModels("Get a voice model to read replies aloud.");
     await showVoice({ models: models([]) });
     const firstRun = screen.getByRole("heading", { name: "Get a voice model" }).closest("section")!;
     within(firstRun).getByText("Get a voice model to read replies aloud.");
     await click(screen.getByRole("button", { name: "Get models" }));
     within(screen.getByRole("region", { name: "Get models" })).getByText("Get a voice model to read replies aloud.");
+  });
+
+  it("lets go of why Read aloud opened it once Voice is left: opened again, it says nothing of reading aloud (0.3.0 VP2)", async () => {
+    useStudio.getState().showChat();
+    useVoice.getState().explainGetModels("Get a voice model to read replies aloud.");
+    await showVoice({ models: models([]) });
+    screen.getByText("Get a voice model to read replies aloud.");
+    await act(async () => useStudio.getState().showChat());
+    await act(async () => useStudio.getState().showVoice());
+    await flush();
+    expect(screen.queryByText("Get a voice model to read replies aloud.")).toBeNull();
+  });
+
+  it("opened by anything but Read aloud, says nothing of reading aloud, even with a reason left from before (0.3.0 VP2)", async () => {
+    useStudio.getState().showChat();
+    // Left from before (asked while Voice was shown, never let go): not this opening's reason.
+    useVoice.setState({ getModelsWhy: "Get a voice model to read replies aloud." });
+    await showVoice({ models: models([]) });
+    expect(screen.queryByText("Get a voice model to read replies aloud.")).toBeNull();
+    await click(screen.getByRole("button", { name: "Get models" }));
+    expect(screen.queryByText("Get a voice model to read replies aloud.")).toBeNull();
   });
 
   it("says nothing of reading aloud once a model is chosen, nor when opened for itself", async () => {
