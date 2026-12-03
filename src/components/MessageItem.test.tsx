@@ -586,3 +586,58 @@ describe("a message's actions (0.3.0 C2)", () => {
     expect(screen.getByRole("textbox", { name: "Edit message" }).getAttribute("dir")).toBe("auto");
   });
 });
+
+// [0.3.0 P1 items 3 and 4] The version arrows when they are off, and the keyboard's way through
+// my message's buttons.
+describe("my message's buttons (0.3.0 P1)", () => {
+  afterEach(cleanup);
+
+  async function mine(busy: boolean, siblingIds = [10, 12]) {
+    await act(async () => {
+      render(
+        <MessageItem
+          message={user({ siblingIds, imageIds: [], documents: [], mentions: [] })}
+          isLastAssistant={false}
+          busy={busy}
+          onRegenerate={() => undefined}
+          onEditResend={async () => true}
+          onSwitchBranch={() => undefined}
+        />,
+      );
+    });
+  }
+
+  it("draws an arrow that is off clearly fainter than one that works", async () => {
+    // The last of two versions: Next is off, Previous works.
+    await mine(false);
+    const previous = screen.getByRole("button", { name: "Previous version" }) as HTMLButtonElement;
+    const next = screen.getByRole("button", { name: "Next version" }) as HTMLButtonElement;
+    expect(previous.disabled).toBe(false);
+    expect(next.disabled).toBe(true);
+    // Was `disabled:opacity-60` (ICON_BUTTON's), too close to a working arrow; now 30 %.
+    for (const arrow of [previous, next]) {
+      expect(arrow.classList.contains("disabled:opacity-30")).toBe(true);
+      expect(arrow.classList.contains("disabled:opacity-60")).toBe(false);
+    }
+  });
+
+  it("turns both arrows off while a reply is written, with the same faint look", async () => {
+    await mine(true, [10, 12, 14]);
+    for (const name of ["Previous version", "Next version"]) {
+      const arrow = screen.getByRole("button", { name }) as HTMLButtonElement;
+      expect(arrow.disabled).toBe(true);
+      expect(arrow.classList.contains("disabled:opacity-30")).toBe(true);
+    }
+  });
+
+  it("is reached by Tab in the order it is drawn: Edit, Pin, then the versions", async () => {
+    await mine(false, [12, 14]);
+    const names = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
+    expect(names).toEqual(["Edit and resend", "Pin for this chat", "Previous version", "Next version"]);
+    // The row that holds them is not drawn reversed, so the screen's order is the document's.
+    const row = screen.getByRole("button", { name: "Previous version" }).closest(".group > div:last-child") as HTMLElement;
+    expect(row.contains(screen.getByRole("button", { name: "Edit and resend" }))).toBe(true);
+    expect(row.classList.contains("flex-row-reverse")).toBe(false);
+    expect(row.classList.contains("flex")).toBe(true);
+  });
+});
