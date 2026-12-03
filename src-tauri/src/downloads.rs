@@ -6304,7 +6304,12 @@ mod tests {
 
         let free = free_is(Some(needs + SPACE_MARGIN_BYTES - 1));
         let err = manager
-            .record_on(&store, &on_d(&free, dir.path()), &planned.meta, &planned.files)
+            .record_on(
+                &store,
+                &on_d(&free, dir.path()),
+                &planned.meta,
+                &planned.files,
+            )
             .await
             .unwrap_err();
         assert_eq!(
@@ -6322,7 +6327,12 @@ mod tests {
         let free = free_is(Some(needs + SPACE_MARGIN_BYTES));
         let group = new_group(
             manager
-                .record_on(&store, &on_d(&free, dir.path()), &planned.meta, &planned.files)
+                .record_on(
+                    &store,
+                    &on_d(&free, dir.path()),
+                    &planned.meta,
+                    &planned.files,
+                )
                 .await
                 .unwrap(),
         );
@@ -6336,7 +6346,14 @@ mod tests {
                 dto.gen_model_id,
                 dto.lora_id
             ),
-            (Some("catalog:kokoro-82m-f32"), "Kokoro 82M", 2, None, None, None)
+            (
+                Some("catalog:kokoro-82m-f32"),
+                "Kokoro 82M",
+                2,
+                None,
+                None,
+                None
+            )
         );
         assert_eq!(
             voice_downloads(&store).await.unwrap(),
@@ -6352,7 +6369,10 @@ mod tests {
     fn a_chat_download_never_joins_a_voice_models_download() {
         let planned = kokoro_download(Path::new("/models"));
         let dests: Vec<&Path> = planned.files.iter().map(|(_, d)| d.as_path()).collect();
-        let rows: Vec<store::Download> = dests.iter().map(|d| row("v", d, 1, S::Downloading)).collect();
+        let rows: Vec<store::Download> = dests
+            .iter()
+            .map(|d| row("v", d, 1, S::Downloading))
+            .collect();
         let metas = [("v", planned.meta.clone())];
         assert_eq!(
             plan(&group_meta(None), &dests, &rows, &metas, &["v"]),
