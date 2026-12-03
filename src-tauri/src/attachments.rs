@@ -843,29 +843,65 @@ async fn save_image(
             bytes_path: path.display().to_string(),
             extracted_text: None,
         })
-        .await
-        .inspect_err(|_| forget_written(&path, written))?;
+        .await;
+    let id = match id {
+        Ok(id) => id,
+        Err(e) => {
+            forget_written(store, &path, written).await;
+            return Err(e.into());
+        }
+    };
     Ok(serde_json::json!({ "type": "image", "attachment_id": id.0 }))
 }
 
 /// Writes `bytes` to `path` (under another name first, then given its own) unless a file is
 /// there already: another attachment's, of the same bytes. Returns whether it wrote it.
 fn write_new(path: &std::path::Path, bytes: &[u8]) -> AppResult<bool> {
+    write_new_with(path, bytes, |from, to| std::fs::rename(from, to))
+}
+
+/// [`write_new`], given how the file under another name is given its own (a test makes
+/// that fail). 0.3.0 (Task VB): when the write or the rename fails, the file under the other
+/// name is removed; a file another send of the same bytes gave the name first is kept, and
+/// this call did not write it.
+fn write_new_with(
+    path: &std::path::Path,
+    bytes: &[u8],
+    rename: fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
+) -> AppResult<bool> {
     if path.exists() {
         return Ok(false);
     }
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes).map_err(|e| AppError::internal(e.to_string()))?;
-    std::fs::rename(&tmp, path).map_err(|e| AppError::internal(e.to_string()))?;
+    if let Err(e) = std::fs::write(&tmp, bytes).and_then(|()| rename(&tmp, path)) {
+        let _ = std::fs::remove_file(&tmp);
+        if path.is_file() {
+            return Ok(false);
+        }
+        return Err(AppError::internal(e.to_string()));
+    }
     Ok(true)
 }
 
 /// Task FW1: deletes the file at `path` when this call `written` it ([`write_new`]) and its
 /// row was not inserted, so no file is left that no attachment points at. A file another
-/// attachment uses stays.
-fn forget_written(path: &std::path::Path, written: bool) {
-    if written {
-        let _ = std::fs::remove_file(path);
+/// attachment uses stays. 0.3.0 (Task VB): so does a file this call wrote that a row points
+/// at: another send of the same bytes, at the same time, found it in place and recorded it.
+async fn forget_written(store: &store::Store, path: &std::path::Path, written: bool) {
+    if !written {
+        return;
+    }
+    match store
+        .attachment_file_in_use(&path.display().to_string())
+        .await
+    {
+        Ok(false) => {
+            let _ = std::fs::remove_file(path);
+        }
+        Ok(true) => {}
+        Err(e) => {
+            tracing::warn!(error = %e, "a send's file stays: whether it is in use is not known")
+        }
     }
 }
 
@@ -1229,10 +1265,7 @@ async fn save_document(
     let is_pdf = bytes.starts_with(b"%PDF-");
     let ext = if is_pdf { "pdf" } else { "txt" };
     let path = dir.join(format!("{sha}.{ext}"));
-    let written = !path.exists();
-    if written {
-        std::fs::write(&path, &bytes).map_err(|e| AppError::internal(e.to_string()))?;
-    }
+    let written = write_new(&path, &bytes)?;
     // The file is in place (a PDF is read from it): its text, cut to its share, and its row.
     let saved: AppResult<serde_json::Value> = async {
         let (mime, text) = if is_pdf {
@@ -1302,8 +1335,8 @@ async fn save_document(
         Ok(part)
     }
     .await;
-    if saved.is_err() && written {
-        let _ = std::fs::remove_file(&path);
+    if saved.is_err() {
+        forget_written(store, &path, written).await;
     }
     saved
 }
@@ -1337,9 +1370,14 @@ pub async fn save_text_in(
             bytes_path: path.display().to_string(),
             extracted_text: Some(text.to_string()),
         })
-        .await
-        .inspect_err(|_| forget_written(&path, written))?;
-    Ok(id.0)
+        .await;
+    match id {
+        Ok(id) => Ok(id.0),
+        Err(e) => {
+            forget_written(store, &path, written).await;
+            Err(e.into())
+        }
+    }
 }
 
 /// The documents referenced by a message's content: (attachment id, file name). Mentions
@@ -3010,6 +3048,76 @@ pub(crate) mod tests {
         let got = save_text_in(&store, &dir, store::ChatId(999), "calc.py#add", "def add").await;
         assert!(got.is_err(), "no row for a chat that is gone");
         assert_eq!(files_in(&dir), Vec::<String>::new());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 0.3.0 (Task VB): two sends of the same bytes at once. This one wrote the file but
+    /// cannot record it; the other found the file in place and recorded it first. The file
+    /// stays, because a row points at it; a file this send wrote that no row points at goes.
+    #[tokio::test]
+    async fn a_file_this_send_wrote_stays_when_another_sends_row_points_at_it() {
+        let (store, chat, dir) = sending("written-shared").await;
+        let shared = dir.join(format!("{}.txt", "ab".repeat(32)));
+        assert!(
+            write_new(&shared, b"def add").unwrap(),
+            "this send wrote it"
+        );
+        store
+            .insert_attachment(store::NewAttachment {
+                chat_id: chat,
+                sha256: "ab".repeat(32),
+                mime: "text/plain".into(),
+                file_name: "calc.py#add".into(),
+                size_bytes: 7,
+                bytes_path: shared.display().to_string(),
+                extracted_text: Some("def add".into()),
+            })
+            .await
+            .unwrap();
+        let alone = dir.join(format!("{}.txt", "cd".repeat(32)));
+        assert!(write_new(&alone, b"def sub").unwrap());
+
+        forget_written(&store, &shared, true).await;
+        forget_written(&store, &alone, true).await;
+
+        assert_eq!(
+            files_in(&dir),
+            [format!("{}.txt", "ab".repeat(32))],
+            "the file the other send's row points at stays; the one no row points at goes"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 0.3.0 (Task VB): a file that cannot be given its own name leaves no file under the
+    /// other name behind, and the send is refused.
+    #[tokio::test]
+    async fn a_failed_rename_leaves_no_tmp_file() {
+        let (_store, _chat, dir) = sending("rename-fails").await;
+        let path = dir.join(format!("{}.png", "ef".repeat(32)));
+        let got = write_new_with(&path, b"picture", |_, _| {
+            Err(std::io::Error::other("the disk said no"))
+        });
+        assert_eq!(got.expect_err("not written").code, "internal");
+        assert_eq!(files_in(&dir), Vec::<String>::new(), "no .tmp is left");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 0.3.0 (Task VB): when the rename fails because another send of the same bytes gave the
+    /// file its name first, the file is there: this send did not write it, and no `.tmp` is
+    /// left.
+    #[tokio::test]
+    async fn a_rename_beaten_by_another_send_keeps_its_file_and_no_tmp() {
+        let (_store, _chat, dir) = sending("rename-beaten").await;
+        let path = dir.join(format!("{}.png", "ef".repeat(32)));
+        let got = write_new_with(&path, b"picture", |_, to| {
+            std::fs::write(to, b"picture")?;
+            Err(std::io::Error::other("the other send was first"))
+        });
+        assert!(
+            !got.expect("the file is there"),
+            "this send did not write it"
+        );
+        assert_eq!(files_in(&dir), [format!("{}.png", "ef".repeat(32))]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
