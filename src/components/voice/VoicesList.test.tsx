@@ -194,6 +194,38 @@ describe("deleting a voice", () => {
     expect(within(row("Tom")).getByRole("alert").textContent).toContain("The voices could not be saved.");
   });
 
+  it("a voice deleted whose recording could not be removed leaves the list, and what the backend said stays in sight (WW1 R2-34)", async () => {
+    const stuck: ErrorInfo = {
+      code: "storage",
+      message: "The voice is deleted, but its recording could not be removed.",
+      nextStep: "You can remove it from the voices folder inside the Voice folder yourself.",
+      details: "",
+    };
+    await openVoices();
+    vi.mocked(api.voiceDeleteVoice).mockRejectedValueOnce(stuck);
+    vi.mocked(api.voiceVoices).mockResolvedValue(VOICES.filter((v) => v.name !== "Mira"));
+    await click(within(row("Mira")).getByRole("button", { name: "Delete" }));
+    expect(rows().map((r) => r.querySelector("[data-voice-name]")?.textContent)).toEqual(["Tom"]);
+    const said = within(voicesDialog()).getByRole("alert");
+    within(said).getByText("The voice is deleted, but its recording could not be removed.");
+    within(said).getByText("You can remove it from the voices folder inside the Voice folder yourself.");
+    // It is not a voice to pick any more.
+    expect(useVoice.getState().voices.map((v) => v.name)).toEqual(["Tom"]);
+    // Put away by hand, or by the next delete.
+    await click(within(said).getByRole("button", { name: "Dismiss" }));
+    expect(within(voicesDialog()).queryByRole("alert")).toBeNull();
+  });
+
+  it("the message stays in sight when the voice deleted that way was the last one (WW1 R2-34)", async () => {
+    const stuck: ErrorInfo = { code: "storage", message: "The voice is deleted, but its recording could not be removed.", nextStep: "", details: "" };
+    await openVoices({ voices: VOICES.filter((v) => v.name === "Tom") });
+    vi.mocked(api.voiceDeleteVoice).mockRejectedValueOnce(stuck);
+    vi.mocked(api.voiceVoices).mockResolvedValue([]);
+    await click(within(row("Tom")).getByRole("button", { name: "Delete" }));
+    expect(within(voicesDialog()).getByText("No voices yet.")).toBeTruthy();
+    within(within(voicesDialog()).getByRole("alert")).getByText("The voice is deleted, but its recording could not be removed.");
+  });
+
   it("says when no voice is left, and Make a voice opens that dialog in the list's place", async () => {
     await openVoices();
     await click(within(row("Mira")).getByRole("button", { name: "Delete" }));

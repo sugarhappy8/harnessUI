@@ -784,6 +784,38 @@ describe("an action for every command", () => {
     expect(useVoice.getState().error?.message).toBe("The clips could not be read.");
   });
 
+  // Task WW1 (R2-34): the backend deletes the voice's row first and only then removes its
+  // recording; refused there, the voice is gone though the call failed.
+  it("a voice deleted whose recording could not be removed leaves the lists and the clips are read again; the refusal is passed on (WW1 R2-34)", async () => {
+    const mira = clip({ id: "c1", seq: 1, voiceLabel: "Mira" });
+    saved({ clips: [mira] });
+    await useVoice.getState().load();
+    useVoice.getState().setVoice({ kind: "own", voiceId: "voice-mira" });
+    const stuck: ErrorInfo = {
+      code: "storage",
+      message: "The voice is deleted, but its recording could not be removed.",
+      nextStep: "You can remove it from the voices folder inside the Voice folder yourself.",
+      details: "",
+    };
+    vi.mocked(api.voiceDeleteVoice).mockRejectedValueOnce(stuck);
+    vi.mocked(api.voiceVoices).mockResolvedValue(VOICES.filter((v) => v.id !== "voice-mira"));
+    vi.mocked(api.voiceClips).mockResolvedValue({ clips: [{ ...mira, voiceLabel: "voice deleted" }], next: null });
+    await expect(useVoice.getState().deleteVoice("voice-mira")).rejects.toEqual(stuck);
+    expect(useVoice.getState().voices.map((v) => v.id)).not.toContain("voice-mira");
+    expect(useVoice.getState().voice).toEqual({ kind: "default" });
+    expect(useVoice.getState().clips[0]?.voiceLabel).toBe("voice deleted");
+  });
+
+  it("a voice the backend would not delete stays listed, and the refusal is passed on (WW1 R2-34)", async () => {
+    await useVoice.getState().load();
+    const refused: ErrorInfo = { code: "storage", message: "The voices could not be saved.", nextStep: "Try again.", details: "" };
+    vi.mocked(api.voiceDeleteVoice).mockRejectedValueOnce(refused);
+    vi.mocked(api.voiceClips).mockClear();
+    await expect(useVoice.getState().deleteVoice("voice-mira")).rejects.toEqual(refused);
+    expect(useVoice.getState().voices.map((v) => v.id)).toContain("voice-mira");
+    expect(api.voiceClips).not.toHaveBeenCalled();
+  });
+
   it("a model prepared takes its place among the installed ones, with its voices", async () => {
     saved({ models: models([QWEN]) });
     await useVoice.getState().load();

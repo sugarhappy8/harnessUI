@@ -558,6 +558,48 @@ export const useVoice = create<VoiceState>()((set, get) => {
     if (asked === engineHeard) set(withEngine(engine));
   }
 
+  /** What follows a voice's delete (`deleteVoice`), whatever the backend said; it never throws.
+   *  `deleted`: the backend said it was. After a refusal the voices are read again, to know
+   *  whether the voice is gone all the same (its recording could not be removed); a read that
+   *  fails leaves the list as it was. */
+  async function afterVoiceDelete(id: string, deleted: boolean): Promise<void> {
+    let gone = deleted;
+    if (!deleted) {
+      try {
+        const voices = await api.voiceVoices();
+        gone = !voices.some((v) => v.id === id);
+      } catch (e) {
+        console.warn("Voice: the voices could not be read again", e);
+      }
+    }
+    if (!gone) return;
+    set((s) => ({
+      voices: s.voices.filter((v) => v.id !== id),
+      voice: s.voice.kind === "own" && s.voice.voiceId === id ? { kind: "default" } : s.voice,
+    }));
+    // Task X1: the backend labels a clip spoken in a voice that is gone "voice deleted" as it
+    // reads it, so the clips held are read again, as many pages as hold them. The voice is
+    // deleted whatever this read does; a read that fails is said on the banner. Task FW2: only
+    // the clips held take what is read, and the place the person had in the list (`next`)
+    // stays, so the delete adds no clip and Show older reads on from where they were.
+    try {
+      const held = get().clips.length;
+      const read: VoiceClip[] = [];
+      let next: string | null = null;
+      do {
+        const page: VoiceClipsPage = await api.voiceClips(next);
+        read.push(...page.clips);
+        next = page.next;
+      } while (next !== null && read.length < held);
+      set((s) => {
+        const ids = new Set(s.clips.map((c) => c.id));
+        return { clips: withClips(s.clips, read.filter((c) => ids.has(c.id)), true) };
+      });
+    } catch (e) {
+      get().fail(e);
+    }
+  }
+
   /** The engine's status as it is set: a status out of the failed state lets the dismissed
    *  failure go, so the engine's next failure is said. */
   function withEngine(engine: VoiceEngineStatus): Pick<VoiceState, "engine" | "engineDismissed"> {
@@ -756,31 +798,17 @@ export const useVoice = create<VoiceState>()((set, get) => {
       return renamed;
     },
     deleteVoice: async (id) => {
-      await api.voiceDeleteVoice(id);
-      set((s) => ({
-        voices: s.voices.filter((v) => v.id !== id),
-        voice: s.voice.kind === "own" && s.voice.voiceId === id ? { kind: "default" } : s.voice,
-      }));
-      // Task X1: the backend labels a clip spoken in a voice that is gone "voice deleted" as it
-      // reads it, so the clips held are read again, as many pages as hold them. The voice is
-      // deleted whatever this read does; a read that fails is said on the banner. Task FW2: only
-      // the clips held take what is read, and the place the person had in the list (`next`)
-      // stays, so the delete adds no clip and Show older reads on from where they were.
+      // Task WW1 (R2-34): the backend deletes the voice's row first and only then removes its
+      // recording, so a refusal can come once the voice is gone ("The voice is deleted, but its
+      // recording could not be removed."). Whatever the call says, the voices are then set as
+      // they are (read again after a refusal), the voice leaves every list once it is gone, and
+      // the clips are read again; the refusal is passed on, for the list to say.
+      let deleted = false;
       try {
-        const held = get().clips.length;
-        const read: VoiceClip[] = [];
-        let next: string | null = null;
-        do {
-          const page: VoiceClipsPage = await api.voiceClips(next);
-          read.push(...page.clips);
-          next = page.next;
-        } while (next !== null && read.length < held);
-        set((s) => {
-          const ids = new Set(s.clips.map((c) => c.id));
-          return { clips: withClips(s.clips, read.filter((c) => ids.has(c.id)), true) };
-        });
-      } catch (e) {
-        get().fail(e);
+        await api.voiceDeleteVoice(id);
+        deleted = true;
+      } finally {
+        await afterVoiceDelete(id, deleted);
       }
     },
     voiceReference: (id) => api.voiceVoiceReference(id),
