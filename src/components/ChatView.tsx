@@ -401,18 +401,20 @@ export function ChatView() {
           "Off" in words, and System prompt in words from @5xl (a window from about 1,300 pixels
           with the sidebar open), as does "Thinking on" while there is no meter yet (from @7xl
           beside it, so the ready line keeps "Remembers about N words" at 1,440 pixels).
-          [0.3.0 C4 fix 1] A failed load's words can take three lines. In that state the name, the
-          meter's group (as high as the name, `min-h-8`) and the buttons keep to the top row's
-          32 pixels instead of the name being centred against those lines, and the failed lines
-          put their first line on that row's centre (RuntimeIndicator), so all sit on one line. */}
+          [0.3.0 C4 fix 1] A failed load's words, or a note under the ready line, can take two or
+          three lines. While the model's state has lines under its first line (RuntimeIndicator
+          marks it `data-lines-below`) the name, the meter's group (as high as the name, `min-h-8`)
+          and the buttons keep to the top row's 32 pixels instead of the name being centred against
+          those lines, and the state puts its first line on that row's centre, so all sit on one
+          line. */}
       <header className="glass @container z-10 flex flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-3 py-2">
         <div
           data-header-model
-          className="flex w-min min-w-0 grow flex-col @2xl:grid @2xl:grid-cols-[auto_min-content] @2xl:items-center @2xl:gap-x-1.5 @2xl:has-[[data-header-state=failed]]:items-start"
+          className="flex w-min min-w-0 grow flex-col @2xl:grid @2xl:grid-cols-[auto_min-content] @2xl:items-center @2xl:gap-x-1.5 @2xl:has-[[data-lines-below]]:items-start"
         >
           <div
             data-model-line
-            className="flex items-center gap-x-1.5 gap-y-1 has-[[data-header-state=failed]]:items-start @max-[22.25rem]:flex-wrap @2xl:col-start-1 @2xl:row-start-1"
+            className="flex items-center gap-x-1.5 gap-y-1 has-[[data-lines-below]]:items-start @max-[22.25rem]:flex-wrap @2xl:col-start-1 @2xl:row-start-1"
           >
             <ModelPicker />
             <CloudMark host={detail?.chat.cloudHost} />

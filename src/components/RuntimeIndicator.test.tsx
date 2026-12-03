@@ -542,10 +542,11 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
     }
   });
 
-  // [0.3.0 C4 fix 1] Beside the chip (32 pixels high, at the top of the header's row in this
-  // state: ChatView.test.tsx), "Didn't load · Model settings…" sits on the chip's centre line,
-  // level with the name and the buttons, and the reason runs under it: a first line 16 pixels
-  // high, 8 pixels down. Under 22.25rem the lines go under the chip and need no such room.
+  // [0.3.0 C4 fix 1] Beside the chip (32 pixels high, at the top of the header's row while the
+  // state has lines under its first line, `data-lines-below`: ChatView.test.tsx), "Didn't load ·
+  // Model settings…" sits on the chip's centre line, level with the name and the buttons, and the
+  // reason runs under it: a first line 16 pixels high, 8 pixels down. Under 22.25rem the lines go
+  // under the chip and need no such room.
   it("puts a failed load's first line on the chip's centre line and its reason under it", async () => {
     await show(
       status({
@@ -554,12 +555,30 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
       }),
     );
     const box = document.querySelector("[data-header-state='failed']") as HTMLElement;
+    expect(box.hasAttribute("data-lines-below")).toBe(true);
     expect(box.className.split(" ")).toContain("@min-[22.25rem]:pt-2");
     expect(box.className.split(" ")).not.toContain("pt-2");
     const first = box.querySelector("[data-failed-line]") as HTMLElement;
     expect(first.className.split(" ")).toContain("min-h-4");
     expect(first.textContent).toBe("Didn't load·Model settings…");
     expect(screen.getByRole("status").textContent).toBe("The model file could not be read.");
+  });
+
+  // [0.3.0 C4 fix 1] The same for the ready line with a note under it: the ready line (16 pixels
+  // high) sits 8 pixels down, on the chip's centre line, and the note runs under it. Without a
+  // note the line is one line, centred beside the chip as before.
+  it("puts the ready line on the chip's centre line when a note runs under it", async () => {
+    await show(status({ settingsChanged: true }));
+    const box = document.querySelector("[data-header-state='ready']") as HTMLElement;
+    expect(screen.getByRole("status").textContent).toContain("Settings changed. Restart the model to use them.");
+    expect(box.hasAttribute("data-lines-below")).toBe(true);
+    expect(box.className.split(" ")).toContain("@min-[22.25rem]:pt-2");
+    expect((box.querySelector("[data-ready-line]") as HTMLElement).className.split(" ")).toContain("h-4");
+    cleanup();
+    await show(status());
+    const plain = document.querySelector("[data-header-state='ready']") as HTMLElement;
+    expect(plain.hasAttribute("data-lines-below")).toBe(false);
+    expect(plain.className).not.toMatch(/pt-2/);
   });
 
   it("offers Model settings… after a failed load, and Load after Unload", async () => {

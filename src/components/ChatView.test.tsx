@@ -290,18 +290,19 @@ describe("the header (header-layout)", () => {
     expect(panel.getAttribute("aria-pressed")).toBe("false");
   });
 
-  // [0.3.0 C4 fix 1] A failed load's words take three lines in a crowded header, and the model's
-  // name was centred against them, half a line below the buttons. In that state the name, the
-  // meter beside it and the buttons all keep to the top row's 32 pixels (the failed lines put
-  // their first line on that row's centre: RuntimeIndicator.test.tsx).
-  it("keeps the name, the meter and the buttons on one line while a failed load's words run under it", () => {
+  // [0.3.0 C4 fix 1] A failed load's words (or a note under the ready line) take two or three
+  // lines in a crowded header, and the model's name was centred against them, half a line below
+  // the buttons. While the model's state has lines under its first line (`data-lines-below`), the
+  // name, the meter beside it and the buttons all keep to the top row's 32 pixels, and the state
+  // puts its first line on that row's centre (RuntimeIndicator.test.tsx).
+  it("keeps the name, the meter and the buttons on one line while the state's lines run under it", () => {
     useApp.setState({ runtime: READY });
     const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
     show(detail("local:/models/a.gguf", null, [message(1, "user", "hi"), answered]));
     const classes = (selector: string) => (document.querySelector(selector) as HTMLElement).className.split(" ");
     expect(classes("[data-model-line]")).toContain("items-center");
-    expect(classes("[data-model-line]")).toContain("has-[[data-header-state=failed]]:items-start");
-    expect(classes("[data-header-model]")).toContain("@2xl:has-[[data-header-state=failed]]:items-start");
+    expect(classes("[data-model-line]")).toContain("has-[[data-lines-below]]:items-start");
+    expect(classes("[data-header-model]")).toContain("@2xl:has-[[data-lines-below]]:items-start");
     // The meter's group is as high as that row, so it stays on the row's centre at the top.
     expect(classes("[data-model-status]")).toContain("@2xl:min-h-8");
     expect(classes("[data-header-controls]")).toContain("self-start");

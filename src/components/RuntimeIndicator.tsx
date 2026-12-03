@@ -341,9 +341,12 @@ function Status() {
     return (
       <div
         data-header-state="ready"
+        // [0.3.0 C4 fix 1] With a line under it (a note, the waiting line, Studio's wait), the
+        // ready line goes on the chip's centre line as a failed load's first line does (below).
+        data-lines-below={top || waitingLine || studioWait ? true : undefined}
         className={
           "@container/ready enter-fade flex flex-1 flex-col justify-center gap-0.5 text-xs leading-tight " +
-          (top || waitingLine || studioWait ? "min-w-[12rem]" : "min-w-[6.25rem] @md:min-w-[9.5rem]")
+          (top || waitingLine || studioWait ? "min-w-[12rem] @min-[22.25rem]:pt-2" : "min-w-[6.25rem] @md:min-w-[9.5rem]")
         }
       >
         <div
@@ -458,13 +461,14 @@ function Status() {
     // cannot be seen: "Didn't load · Model settings…" on the first line (the line asks the header
     // for that much, `min-w`), and "Try again" after the reason on the second, the way a note's
     // action follows its words. The reason shows in two lines at most; its tooltip has it whole.
-    // [0.3.0 C4 fix 1] Beside the chip, which keeps to the top of the header's row in this state
-    // (ChatView), the first line is 16 pixels high and 8 pixels down: on the chip's centre line,
-    // level with the name and the buttons, with the reason under it. Under 22.25rem these lines
-    // go under the chip and need no such room.
+    // [0.3.0 C4 fix 1] Lines under the first line (`data-lines-below`): the chip keeps to the top
+    // of the header's row (ChatView), and the first line is 16 pixels high and 8 pixels down, on
+    // the chip's centre line, level with the name and the buttons, with the reason under it.
+    // Under 22.25rem these lines go under the chip and need no such room.
     return (
       <div
         data-header-state="failed"
+        data-lines-below
         className="flex min-w-[10.5rem] flex-1 flex-col justify-center gap-0.5 text-xs leading-tight @min-[22.25rem]:pt-2"
       >
         <span data-failed-line className="flex min-h-4 min-w-0 items-center gap-x-1.5 whitespace-nowrap">
