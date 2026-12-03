@@ -252,7 +252,9 @@ pub(crate) async fn prepare_import(
         &choice,
     )?;
     ready_to_fetch(&first, plan_deps.hf)?;
-    let used = deps.installed_files.except(&first.entry.id);
+    let used = deps
+        .installed_files
+        .except(&first.entry.id, &deps.models_dir);
     let fetched = plan_download(
         first.entry,
         Some(&first.plan),

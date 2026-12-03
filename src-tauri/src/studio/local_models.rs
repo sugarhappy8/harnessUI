@@ -138,6 +138,8 @@ pub struct InstalledFiles {
     pub gen_models: Vec<store::GenModel>,
     /// 0.2.0 (Task S10): the LoRAs.
     pub loras: Vec<store::GenLora>,
+    /// 0.3.0 (Task VB): both files of every voice model, as their rows record them.
+    pub voice: Vec<store::VoiceFile>,
 }
 
 impl InstalledFiles {
@@ -147,14 +149,23 @@ impl InstalledFiles {
             chat: chat_files_used(&store.list_models().await?),
             gen_models: store.list_gen_models().await?,
             loras: store.list_gen_loras().await?,
+            voice: store.voice_model_files().await?,
         })
     }
 
     /// The files models other than picture or video model `id` (the one being downloaded,
-    /// perhaps again) and the LoRAs use.
-    pub fn except(&self, id: &str) -> Vec<UsedFile> {
+    /// perhaps again), the LoRAs and (0.3.0) the voice models in `models_dir` use.
+    pub fn except(&self, id: &str, models_dir: &Path) -> Vec<UsedFile> {
         let mut used = self.chat.clone();
         used.extend(gen_files_used(&self.gen_models, &self.loras, Some(id)));
+        used.extend(self.voice.iter().map(|f| {
+            UsedFile {
+                path: crate::voice::engine::file_path(models_dir, f)
+                    .display()
+                    .to_string(),
+                sha256: Some(f.sha256.clone()),
+            }
+        }));
         used
     }
 }
@@ -164,9 +175,9 @@ impl InstalledFiles {
 /// (`local`), or with the set-up plan `setup` that made `entry` (its parts are the plan's
 /// files, in its order) a file the plan takes from this computer, is used where it is. Each
 /// lands at `<models>/<owner>/<repo>/<path>` unless a file there that another installed model
-/// uses (`used`: chat models, and picture and video models other than this one) is another
-/// revision's (`hub::download_destination`: the part then has a place of its own, never
-/// renamed over that file); a diffusers folder's parts land together under the engine's names
+/// uses (`used`: chat models, picture and video models other than this one, and voice models)
+/// is another revision's (`hub::download_destination`: the part then has a place of its own,
+/// never renamed over that file); a diffusers folder's parts land together under the engine's names
 /// ([`folder_place`]). A place that already has its part's pinned size counts as here. With
 /// every licence to show, and what the Studio engine needs (`engine`,
 /// `engine_cmd::engine_need`): its pack comes too, with its licence; an engine that is neither
@@ -895,7 +906,7 @@ pub(crate) fn prepared_download(
     origin: store::GenSource,
 ) -> AppResult<PreparedDownload> {
     // The files the other installed models use, which no part is renamed over.
-    let used = deps.plan.installed.except(&entry.id);
+    let used = deps.plan.installed.except(&entry.id, deps.models_dir);
     let plan = plan_download(
         entry,
         setup,
@@ -3151,6 +3162,62 @@ pub(crate) mod tests {
             (Some("z-image-turbo"), false)
         );
         assert!(generator.parts.iter().all(|p| p.present.is_none()));
+    }
+
+    /// 0.3.0 (Task VB): a part whose place holds a file a voice model uses under another
+    /// SHA-256 goes to a place of its own, `@<commit>`, never renamed over the voice model's
+    /// file, as it does beside a chat or Studio model's file.
+    #[tokio::test]
+    async fn a_part_never_lands_over_a_voice_models_file_of_another_revision() {
+        let t = harness(Vec::new()).await;
+        let entry_id = "z-image-turbo-q4";
+        let e = bundled().entries.remove(entry_id).unwrap();
+        let part = e.parts.iter().find(|p| p.local.is_none()).unwrap().clone();
+        let usual = dest(t.models(), &part);
+        write(&usual, 10);
+        let file = |path: String| store::VoiceFile {
+            path,
+            size: 10,
+            sha256: "f".repeat(64),
+            local: false,
+        };
+        let inside = usual
+            .strip_prefix(t.models())
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        t.store()
+            .insert_voice_model(crate::voice::models::tests::row(
+                "catalog:kokoro-82m-f32",
+                file(inside),
+                file("elsewhere/mmproj-k.gguf".into()),
+            ))
+            .await
+            .unwrap();
+
+        let g = t
+            .start(
+                LocalSource::Catalog {
+                    entry_id: entry_id.into(),
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        let row = t
+            .rows(&g)
+            .await
+            .into_iter()
+            .find(|r| r.repo == part.repo && r.file == part.path)
+            .unwrap();
+        let (owner, name) = part.repo.split_once('/').unwrap();
+        let tag: String = part.revision.chars().take(12).collect();
+        let mut own = t.models().join(owner).join(name).join(format!("@{tag}"));
+        for segment in part.path.split('/') {
+            own.push(segment);
+        }
+        assert_eq!(PathBuf::from(&row.dest_path), own);
+        assert!(usual.is_file(), "the voice model's file stays where it is");
     }
 
     /// A diffusers folder's files land together under the engine's names: a plain folder at its
