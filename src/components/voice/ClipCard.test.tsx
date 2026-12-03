@@ -278,6 +278,27 @@ describe("a finished clip", () => {
     expect(stopped.getByRole("button", { name: "Copied" })).toBeTruthy();
   });
 
+  it("a card that goes while it says Copied leaves no timer behind", async () => {
+    await withClips();
+    vi.mocked(clipboard.writeText).mockResolvedValue(undefined);
+    vi.mocked(api.voiceClipDelete).mockResolvedValue(undefined);
+    const set = vi.spyOn(window, "setTimeout");
+    const clear = vi.spyOn(window, "clearTimeout");
+    try {
+      await click(within(card(DONE.firstLine)).getByRole("button", { name: "Copy text" }));
+      expect(within(card(DONE.firstLine)).getByRole("button", { name: "Copied" })).toBeTruthy();
+      const at = set.mock.calls.findIndex((call) => call[1] === 1500);
+      expect(at).toBeGreaterThanOrEqual(0);
+      const timer = set.mock.results[at]!.value as number;
+      await click(within(card(DONE.firstLine)).getByRole("button", { name: "Delete" }));
+      expect(screen.queryByRole("article", { name: DONE.firstLine })).toBeNull();
+      expect(clear).toHaveBeenCalledWith(timer);
+    } finally {
+      set.mockRestore();
+      clear.mockRestore();
+    }
+  });
+
   it("a copy the clipboard refuses is said on the card", async () => {
     await withClips();
     vi.mocked(clipboard.writeText).mockRejectedValue(new Error("no clipboard"));
