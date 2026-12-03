@@ -3333,6 +3333,13 @@ export const VOICE = {
   tryAgain: GET_MODELS.retry,
 } as const;
 
+/** Read aloud in chat (Task W4, design 6.6): what a reply is read as. */
+export const READ_ALOUD = {
+  /** Read in place of a block that makes no sense spoken (design 6.6: "plain text"). */
+  codeBlock: "Code block.",
+  table: "Table.",
+} as const;
+
 /** The shared controls in `src/components/ui`. */
 export const UI = {
   close: "Close",
