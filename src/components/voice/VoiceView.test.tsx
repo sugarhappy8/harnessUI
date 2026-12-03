@@ -172,7 +172,7 @@ describe("with no model chosen", () => {
 
   it("a download started keeps a banner about something else (WW1 R2-03)", async () => {
     await showVoice();
-    const other: ErrorInfo = { code: "voice_storage", message: "The clips could not be read.", nextStep: "", details: "" };
+    const other: ErrorInfo = { code: "internal", message: "The clips could not be read.", nextStep: "", details: "" };
     act(() => useVoice.getState().fail(other));
     vi.mocked(api.voiceDownloadSuggested).mockResolvedValue("voice-group-1");
     await click(within(card("Kokoro 82M")).getByRole("button", { name: "Download" }));
