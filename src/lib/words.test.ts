@@ -1629,7 +1629,7 @@ describe("Make a voice's words (0.3.0)", () => {
     expect(m.noFiles).toBe("Add an audio file first.");
     expect(m.tooLittleSpeech).toBe("The files need at least 5 seconds of speech in all.");
     // The ruling's hint between 5 and 10 seconds of speech, word for word.
-    expect(m.moreSpeech).toBe("More speech makes a better voice. 1 to 2 minutes of clear speech is best.");
+    expect(m.moreSpeech).toBe("More speech makes a better voice.");
     expect(m.tryAgain).toBe("Try again");
     // 2. Choose the clip.
     expect(m.chooseIntro).toBe(

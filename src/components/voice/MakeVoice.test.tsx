@@ -249,7 +249,9 @@ describe("Make a voice: 1 Add audio", () => {
     vi.mocked(api.voiceReferenceAnalyze).mockImplementation(async (paths) => analysis(paths, 7));
     await click(within(row("voice-memo.ogg")).getByRole("button", { name: "Remove" }));
     expect((button("Next") as HTMLButtonElement).disabled).toBe(false);
-    expect(inDialog().getByText("More speech makes a better voice. 1 to 2 minutes of clear speech is best.")).toBeTruthy();
+    expect(inDialog().getByText("More speech makes a better voice.")).toBeTruthy();
+    // The advice on how much is said once, not again in the hint.
+    expect(inDialog().getAllByText(/1 to 2 minutes/)).toHaveLength(1);
 
     vi.mocked(api.voiceReferenceAnalyze).mockImplementation(async (paths) => analysis(paths, 95));
     await click(button("Choose files"));

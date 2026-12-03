@@ -3178,7 +3178,8 @@ export const VOICE = {
     /** Why Next is off; and between 5 and 10 seconds of speech, a quiet hint (Next is on). */
     noFiles: "Add an audio file first.",
     tooLittleSpeech: "The files need at least 5 seconds of speech in all.",
-    moreSpeech: "More speech makes a better voice. 1 to 2 minutes of clear speech is best.",
+    /** Short: the advice above already says how much is best. */
+    moreSpeech: "More speech makes a better voice.",
     tryAgain: GET_MODELS.retry,
     // 2. Choose the clip: the waveforms, their parts, and the total against the limit.
     chooseIntro:
