@@ -1802,10 +1802,9 @@ fn the_idle_stop_counts_on_a_monotonic_clock() {
         (0..MINUTE_MS).contains(&first),
         "the clock counts from when it was made, not from 1970: {first}"
     );
-    std::thread::sleep(Duration::from_millis(2));
     let second = clock.now_ms();
     assert!(
-        second >= first,
+        (first..MINUTE_MS).contains(&second),
         "the clock never goes back: {first} then {second}"
     );
 }
