@@ -4,7 +4,7 @@ import { Pause, Play, X } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type { DownloadGroup, ErrorInfo } from "../../lib/types";
 import { formatBytes } from "../../lib/format";
-import { DOWNLOAD_KIND_WORDS, LOCAL_MODELS, downloadProgressWords } from "../../lib/words";
+import { DOWNLOAD_KIND_WORDS, DOWNLOAD_VOICE_KIND, LOCAL_MODELS, downloadProgressWords } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
@@ -14,7 +14,7 @@ import { Badge } from "./Badge";
 import { tokenAction } from "./gated";
 
 /** Models → Downloads: progress, pause, resume and cancel; a picture or video model's
- *  download (0.1.0 Studio) says which it is. */
+ *  download (0.1.0 Studio) says which it is, and so does a voice model's (0.3.0). */
 export function Downloads() {
   const [groups, setGroups] = useState<DownloadGroup[]>([]);
   const [error, setError] = useState<ErrorInfo | null>(null);
@@ -46,9 +46,11 @@ export function Downloads() {
     };
   }, []);
 
-  // 0.3.0: two picture or video models' downloads of one name each say what tells them apart.
+  // 0.3.0: two picture or video models' downloads of one name each say what tells them apart,
+  // by the model each adds (a voice model's too: one model downloaded twice is one model).
   const apart = useMemo(
-    () => modelsApart(groups.map((g) => ({ name: `${g.repo} · ${g.label}`, id: g.genModelId ?? g.loraId }))),
+    () =>
+      modelsApart(groups.map((g) => ({ name: `${g.repo} · ${g.label}`, id: g.genModelId ?? g.loraId ?? g.voiceModelId }))),
     [groups],
   );
 
@@ -83,6 +85,8 @@ export function Downloads() {
                     </p>
                     {/* 0.1.0 Studio: a picture or video model's download says so. */}
                     {g.generatorKind && <Badge>{DOWNLOAD_KIND_WORDS[g.generatorKind]}</Badge>}
+                    {/* 0.3.0 Voice: so does a voice model's. */}
+                    {g.voiceModelId && <Badge>{DOWNLOAD_VOICE_KIND}</Badge>}
                   </div>
                   {said && <ApartWords apart={apartWords(said)} className="block text-xs break-words" />}
                   {/* 0.1.0 Studio: a picture or video model's row in Get models says it too. */}

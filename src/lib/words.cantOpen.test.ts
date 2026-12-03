@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { article, CANT_OPEN, cantOpenCardTip, updateLine } from "./words";
+import { article, CANT_OPEN, cantOpenCardTip, cantOpenReason, refusedFileWords, updateLine } from "./words";
 import type { UpdateStatus } from "./types";
 import { APP_NAME } from "./app";
 
@@ -90,6 +90,22 @@ describe("the words for a model this version can't open yet", () => {
       "Could not reach github.com. Click Check for updates to try again.",
     );
     expect(CANT_OPEN.readyHint).toBe("Close this window and use the update box.");
+  });
+
+  // 0.3.0 Voice (design 6.3): a speech model of a family Voice runs says where it goes; every
+  // other speech or sound model keeps "nothing in this app uses it" (the backend's `speech_why`
+  // decides which a kind gets, one test row per kind).
+  it("sends a voice model to Voice, and keeps the old sentence for the speech models Voice can't run", () => {
+    expect(`${CANT_OPEN.voice.title}. ${CANT_OPEN.voice.body}`).toBe("This is a voice model. Get it in Voice.");
+    expect(CANT_OPEN.voice.short).toBe("Not for chat");
+    expect(CANT_OPEN.openVoice).toBe("Open Voice");
+    expect(`${CANT_OPEN.speech.title}. ${CANT_OPEN.speech.body}`).toBe(
+      "This is a speech or sound model. It can't chat, and nothing in this app uses it.",
+    );
+    // The header, the picker and a file's row say the same as the page's box.
+    expect(cantOpenReason("voice")).toBe("This is a voice model");
+    expect(refusedFileWords("voice")).toMatchObject({ short: "Not for chat", title: "This is a voice model" });
+    expect(CANT_OPEN.compareWhy.voice).toBe("Not checked. It is not a chat model.");
   });
 
   it("has no jargon, no exclamation mark and no raw identifier on screen", () => {
