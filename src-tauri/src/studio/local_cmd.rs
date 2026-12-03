@@ -43,7 +43,7 @@ use models::sd::{CannotRunReason, FileLabel, Verdict, verdict_of};
 use tauri::{AppHandle, Manager, State};
 
 use super::apart::{
-    Installed, Listed, ModelApart, Place, choice_names, file_name, tell_apart, tell_installed_apart,
+    Installed, Listed, Place, choice_names, file_name, tell_apart, tell_installed_apart,
 };
 use super::deps::{AppHardware, LocalHardware, with_device_free};
 use super::detect::DetectService;
@@ -1260,6 +1260,7 @@ pub(crate) mod tests {
     use crate::dto::{EngineStatusDto, LocalEntryDto, RunDto};
     use crate::dto::{SlotFile, SlotOverride};
     use crate::error::AppResult;
+    use crate::studio::apart::ModelApart;
     use crate::studio::deps::{
         Clock, Endpoint, ForeignFetch, LocalHardware, ProviderSource, StudioSink,
     };
