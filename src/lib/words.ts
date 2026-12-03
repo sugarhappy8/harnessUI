@@ -3204,10 +3204,13 @@ export const VOICE = {
     play: "Play the reference",
     // 3. Name and confirm.
     name: "Name",
-    /** Under the name, always: its rules. Then, as the person types, the rule it breaks. */
+    /** Under the name, always: its rules. As the person types, the rule it breaks is said
+     *  beside Save. */
     nameRules: 'Used in "Name:" lines. 1 to 40 characters, no colon.',
     nameTaken: (name: string) => `You already have a voice called ${name}.`,
     nameColon: "A name can't have a colon in it.",
+    /** Asked when the dialog is closed with parts picked or a name typed. */
+    confirmClose: "Close without making the voice? The parts you picked and the name are not kept.",
     nameLong: (n: number) => `At most 40 characters. This has ${n}.`,
     /** Why Save is off: no name; the statement not shown (it could not be read); no tick. */
     needName: "Name the voice first.",

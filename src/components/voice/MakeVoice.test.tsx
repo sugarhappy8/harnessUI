@@ -185,6 +185,66 @@ describe("Make a voice: its steps", () => {
   });
 });
 
+describe("Make a voice: closing it", () => {
+  let confirm: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  });
+  afterEach(() => confirm.mockRestore());
+
+  it("closes at once with X on Add audio with nothing picked", async () => {
+    await openMakeVoice();
+    await click(button("Close"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("asks before X drops the parts picked, and stays on Cancel", async () => {
+    await toChoose();
+    await key(inDialog().getByRole("slider", { name: "End of part 2" }), "ArrowLeft");
+    await click(button("Close"));
+    expect(confirm).toHaveBeenCalledExactlyOnceWith("Close without making the voice? The parts you picked and the name are not kept.");
+    expect(stepNow()).toBe("2Choose the clip");
+    expect(inDialog().getByText("9.1 of 15 seconds picked")).toBeTruthy();
+    // Escape asks the same.
+    await act(async () => {
+      fireEvent.keyDown(makeVoice(), { key: "Escape" });
+    });
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(makeVoice()).toBeTruthy();
+    confirm.mockReturnValue(true);
+    await click(button("Close"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.voiceCreateVoice).not.toHaveBeenCalled();
+  });
+
+  it("asks before X drops the name on Name and confirm", async () => {
+    await toConfirm();
+    await type(inDialog().getByRole("textbox", { name: "Name" }), "Ada");
+    await click(button("Close"));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect((inDialog().getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Ada");
+    confirm.mockReturnValue(true);
+    await click(button("Close"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("asks when the person went back to Add audio after picking, and closes at once once the voice is made", async () => {
+    await toChoose();
+    await click(button("Back"));
+    await click(button("Close"));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(makeVoice()).toBeTruthy();
+    await click(button("Next"));
+    await click(button("Next"));
+    await save();
+    expect(inDialog().getByText("Ada is ready.")).toBeTruthy();
+    await click(button("Close"));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
 describe("Make a voice: 1 Add audio", () => {
   it("says which files it reads and what makes the best voice", async () => {
     await openMakeVoice();
@@ -259,6 +319,39 @@ describe("Make a voice: 1 Add audio", () => {
     expect(inDialog().queryByText(/More speech makes a better voice/)).toBeNull();
   });
 
+  it("reads the files again as the list changes, and keeps the parts the person changed in the files still on it", async () => {
+    await toChoose();
+    await key(inDialog().getByRole("slider", { name: "End of part 2" }), "ArrowLeft");
+    expect(inDialog().getByText("9.1 of 15 seconds picked")).toBeTruthy();
+    await click(button("Back"));
+    // The file before it goes: the one changed is now the first on the list.
+    await click(within(row("voice-memo.ogg")).getByRole("button", { name: "Remove" }));
+    expect(api.voiceReferenceAnalyze).toHaveBeenLastCalledWith([READING]);
+    await click(button("Next"));
+    expect(inDialog().getAllByRole("slider", { name: /^Part \d$/ }).map((s) => s.getAttribute("aria-valuetext"))).toEqual([
+      "0:02.4 to 0:06.1",
+      "0:08.0 to 0:13.4",
+    ]);
+    expect(inDialog().getByText("9.1 of 15 seconds picked")).toBeTruthy();
+    // A file added takes the picks the backend makes for it; the changed one keeps its parts.
+    await click(button("Back"));
+    vi.mocked(api.voiceReferenceAnalyze).mockImplementation(async (paths) => ({
+      ...analysis(paths),
+      picked: [
+        { file: 0, start: 1, end: 3 },
+        { file: 1, start: 4, end: 9 },
+      ],
+    }));
+    await act(async () => dropped?.(["/home/me/Recordings/mira-second.wav"]));
+    await flush();
+    await click(button("Next"));
+    expect(inDialog().getAllByRole("slider", { name: /^Part \d$/ }).map((s) => s.getAttribute("aria-valuetext"))).toEqual([
+      "0:02.4 to 0:06.1",
+      "0:08.0 to 0:13.4",
+      "0:04.0 to 0:09.0",
+    ]);
+  });
+
   it("says why the files could not be read, with Try again", async () => {
     await openMakeVoice();
     vi.mocked(api.voiceReferenceAnalyze).mockRejectedValueOnce({ code: "voice_io", message: "The files could not be opened.", nextStep: "", details: "" });
@@ -285,6 +378,15 @@ describe("Make a voice: 2 Choose the clip", () => {
     expect((button("Next") as HTMLButtonElement).disabled).toBe(false);
     // Drawn on a canvas.
     expect(canvas.last().length).toBeGreaterThan(0);
+  });
+
+  it("keeps the total and Play the reference in sight beside the dialog's foot, never in the part that scrolls", async () => {
+    await toChoose();
+    const body = makeVoice().querySelector("[data-make-voice-body]")!;
+    expect(body).toBeTruthy();
+    expect(body.contains(inDialog().getByRole("heading", { name: "mira-reading.wav" }))).toBe(true);
+    expect(body.contains(inDialog().getByText("9.2 of 15 seconds picked"))).toBe(false);
+    expect(body.contains(button("Play the reference"))).toBe(false);
   });
 
   it("keeps Next and Play off with why above 15 seconds and below 5", async () => {
@@ -354,6 +456,26 @@ describe("Make a voice: 3 Name and confirm", () => {
     expect(inDialog().queryByText(/At most 40 characters/)).toBeNull();
   });
 
+  it("says the rule a name breaks beside Save, where it stays in sight however short the window", async () => {
+    await toConfirm();
+    const name = inDialog().getByRole("textbox", { name: "Name" });
+    await type(name, "mira");
+    const said = inDialog().getByText("You already have a voice called Mira.");
+    expect(said.parentElement).toBe(button("Save").parentElement);
+    expect(makeVoice().querySelector("[data-make-voice-body]")!.contains(said)).toBe(false);
+    expect(why(button("Save"))).toBe("You already have a voice called Mira.");
+    // The box says it too, with its rules.
+    expect(why(name)).toBe('Used in "Name:" lines. 1 to 40 characters, no colon. You already have a voice called Mira.');
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("refuses the full-width colon in a name, as the backend does", async () => {
+    await toConfirm();
+    await type(inDialog().getByRole("textbox", { name: "Name" }), "米拉：");
+    expect(inDialog().getByText("A name can't have a colon in it.")).toBeTruthy();
+    expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("keeps Save off until the voice is named and the box under the backend's statement is ticked", async () => {
     await toConfirm();
     expect(api.voiceConsent).toHaveBeenCalled();
@@ -392,6 +514,21 @@ describe("Make a voice: 3 Name and confirm", () => {
     await click(screen.getByRole("option", { name: "English" }));
     await save();
     expect(vi.mocked(api.voiceCreateVoice).mock.calls[0]![0].language).toBe("en");
+  });
+
+  it("lets go of a language the model the voice is tried with no longer lists", async () => {
+    await toConfirm({ models: models([QWEN_READY, CHATTERBOX]) });
+    const language = () => inDialog().getByRole("combobox", { name: "Language" });
+    await act(async () => {
+      fireEvent.pointerDown(language(), { button: 0, ctrlKey: false, pointerType: "mouse" });
+    });
+    await click(screen.getByRole("option", { name: "Chinese" }));
+    expect(language().textContent).toContain("Chinese");
+    // The voice is now tried with Chatterbox, which speaks English only.
+    act(() => useVoice.getState().pickModel(CHATTERBOX.id));
+    expect(language().textContent).toContain("Not set");
+    await save();
+    expect(vi.mocked(api.voiceCreateVoice).mock.calls[0]![0].language).toBeNull();
   });
 
   it("makes the voice from the files read and the parts picked, with the statement's version and no transcript", async () => {

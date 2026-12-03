@@ -1654,6 +1654,7 @@ describe("Make a voice's words (0.3.0)", () => {
     expect(m.nameRules).toBe('Used in "Name:" lines. 1 to 40 characters, no colon.');
     expect(m.nameTaken("Mira")).toBe("You already have a voice called Mira.");
     expect(m.nameColon).toBe("A name can't have a colon in it.");
+    expect(m.confirmClose).toBe("Close without making the voice? The parts you picked and the name are not kept.");
     expect(m.nameLong(41)).toBe("At most 40 characters. This has 41.");
     expect(m.needName).toBe("Name the voice first.");
     expect(m.language).toBe("Language");
@@ -1676,8 +1677,8 @@ describe("Make a voice's words (0.3.0)", () => {
       m.title, m.subtitle, ...Object.values(m.steps), m.stepsLabel, m.back, m.next, m.cancel, m.save, m.drop, m.choose,
       m.fileType, m.kinds, m.advice, m.files, m.reading, m.readingAll, m.notAudio, m.remove, m.speechFound(31.5),
       m.speechFound(150), m.noFiles, m.tooLittleSpeech, m.moreSpeech, m.tryAgain, m.chooseIntro, m.keys, m.part(1),
-      m.partStart(1), m.partEnd(1), m.removePart(1), m.span("0:01.0", "0:02.0"), m.addPart, m.picked("9.4"), m.tooLong,
-      m.tooShort, m.play, m.name, m.nameRules, m.nameTaken("Mira"), m.nameColon, m.nameLong(41), m.needName, m.language,
+      m.partStart(1), m.partEnd(1), m.removePart(1), m.span("0:01.0", "0:02.0"), m.addPart, m.partsFull, m.noRoom, m.picked("9.4"), m.tooLong,
+      m.tooShort, m.play, m.name, m.nameRules, m.nameTaken("Mira"), m.nameColon, m.confirmClose, m.nameLong(41), m.needName, m.language,
       m.notSet, m.consentLoading, m.needConsent, m.needTick, m.saving, m.made("Ada"), m.madeNote, m.sampleText,
       m.speaking("Chatterbox Turbo"), m.playSample, m.sampleFailed, m.needCloner, m.useIt, m.done,
     ];

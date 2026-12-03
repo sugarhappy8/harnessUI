@@ -20,6 +20,7 @@ import * as ipc from "../../lib/ipc";
 import { listenInEffect } from "../../lib/listen";
 import type { ErrorInfo } from "../../lib/types";
 import { UI, VOICE } from "../../lib/words";
+import { confirmBox } from "../../lib/confirm";
 import { toErrorInfo } from "../../store/app";
 import { cloningModel, nameProblem, useVoice } from "../../store/voice";
 import { GHOST_BUTTON, PANEL_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
@@ -37,20 +38,22 @@ import { Waveform } from "./Waveform";
 // 1. Add audio: files chosen in the app's file dialog (MP3, WAV, FLAC and OGG only: M4A is off in
 //    this version) or dropped on the window. Each is listed with its length, or why it can't be
 //    read (a dropped file of another kind is never sent), with Remove. All the files are read
-//    again whenever the list changes. Next waits until they hold at least 5 seconds of speech;
-//    under 10 a quiet hint asks for more.
+//    again whenever the list changes (a file whose parts the person changed keeps them). Next
+//    waits until they hold at least 5 seconds of speech; under 10 a quiet hint asks for more.
 // 2. Choose the clip: a waveform for each file read (Waveform.tsx), the clearest speech picked
-//    by the backend, the total against the 15-second limit, and *Play the reference* (what
-//    would be made, from the parts as they are). Next and Play are off above 15 seconds and
-//    below 5, with why.
+//    by the backend, and under them, out of the part that scrolls, the total against the
+//    15-second limit and *Play the reference* (what would be made, from the parts as they are).
+//    Next and Play are off above 15 seconds and below 5, with why.
 // 3. Name and confirm: the name's rules as it is typed, the language (those of the model the
 //    voice is tried with, or "Not set"), and the consent statement and its warning as the
 //    backend words them, with the tick. Save is off until the name is right and the box ticked.
+//    Why Next or Save is off is said beside it, in the foot that never scrolls away.
 //    There is no box for what the clip says: the voice is made without a transcript.
 // After Save the voice is made, and a sample is spoken with a model that clones (the store's
 // `cloningModel`); with none installed, the two suggested ones are offered with Download, and
 // the sample is spoken once one is. A sample that fails never undoes the voice, and says so.
-// Only the files that could be read are sent, with the parts renumbered to match.
+// Only the files that could be read are sent, with the parts renumbered to match. Closed with X
+// (or Escape) once there are picks or a name, it asks first (`confirmBox`).
 
 /** The kinds of file the app reads (the backend's decoders). */
 const KINDS = ["mp3", "wav", "flac", "ogg"];
@@ -93,6 +96,8 @@ export function MakeVoice() {
   const voices = useVoice((s) => s.voices);
   const cloner = useVoice((s) => cloningModel(s));
   const [step, setStep] = useState<1 | 2 | 3 | "done">(1);
+  // Whether Choose the clip was shown: from then on there are picks a close would drop.
+  const [picking, setPicking] = useState(false);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [readAttempt, setReadAttempt] = useState(0);
   const [read, setRead] = useState<{ key: string; analysis: ReferenceAnalysis | null; error: ErrorInfo | null } | null>(null);
@@ -115,7 +120,11 @@ export function MakeVoice() {
   const reasonId = useId();
   const nameId = useId();
   const rulesId = useId();
-  const nameProblemId = useId();
+  // The parts the person changed, by the file's path: kept as the files are read again (a file
+  // added or removed, *Try again*) while that file stays on the list.
+  const edited = useRef(new Map<string, { start: number; end: number }[]>());
+  // A close being asked about, so a second X or Escape meanwhile asks nothing more.
+  const asking = useRef(false);
 
   const close = useCallback(() => useVoice.getState().showMakeVoice(false), []);
 
@@ -127,7 +136,8 @@ export function MakeVoice() {
   const analysis = current?.analysis ?? null;
 
   // The files are read again whenever the list changes (and on *Try again*); only the answer
-  // for the list as it is now is kept, and its picks replace the parts.
+  // for the list as it is now is kept. Its picks replace the parts, but for the files whose
+  // parts the person changed: those keep theirs.
   useEffect(() => {
     if (readKey === null) return;
     let alive = true;
@@ -136,8 +146,17 @@ export function MakeVoice() {
       .analyzeReference(audioPaths)
       .then((found) => {
         if (!alive) return;
+        const changed = edited.current;
+        for (const path of [...changed.keys()]) if (!audioPaths.includes(path)) changed.delete(path);
+        const kept = found.files.filter((f) => f.error === null && changed.has(audioPaths[f.index]!));
+        const keptFiles = new Set(kept.map((f) => f.index));
         setRead({ key: readKey, analysis: found, error: null });
-        setParts(found.picked);
+        setParts(
+          [
+            ...found.picked.filter((p) => !keptFiles.has(p.file)),
+            ...kept.flatMap((f) => changed.get(audioPaths[f.index]!)!.map((p) => ({ file: f.index, ...p }))),
+          ].sort((a, b) => a.file - b.file || a.start - b.start),
+        );
       })
       .catch((e: unknown) => {
         if (alive) setRead({ key: readKey, analysis: null, error: toErrorInfo(e) });
@@ -231,6 +250,8 @@ export function MakeVoice() {
           ? VOICE.make.nameLong(problem.length)
           : VOICE.make.nameTaken(problem.name);
   const languages = cloner?.languages ?? [];
+  // A language chosen for one model is no choice for a model that does not list it.
+  const chosenLanguage = language !== null && languages.includes(language) ? language : null;
   const saveReason =
     problem?.kind === "empty"
       ? VOICE.make.needName
@@ -253,7 +274,7 @@ export function MakeVoice() {
     setSaveError(null);
     useVoice
       .getState()
-      .createVoice({ name: name.trim(), language, transcript: null, paths: sent.paths, parts: sent.parts, consentVersion: c.version })
+      .createVoice({ name: name.trim(), language: chosenLanguage, transcript: null, paths: sent.paths, parts: sent.parts, consentVersion: c.version })
       .then((voice) => {
         setMade(voice);
         setStep("done");
@@ -308,14 +329,29 @@ export function MakeVoice() {
 
   // ---- the dialog ----
   const busy = saving;
+  // Why Next or Save is off, said beside it in the dialog's foot, which never scrolls away.
   const reason = step === 1 ? addReason : step === 2 ? chooseReason : step === 3 ? saveReason : null;
-  // The rule a name breaks is said once, under the name's box; Save points at it there.
-  const nameReason = step === 3 && problemWords !== null;
-  const reasonTarget = nameReason ? nameProblemId : reasonId;
+  /** X, Escape or a click outside: at once while there is nothing to drop (Add audio before
+   *  any picks, or the voice made); else only once the person says so. */
+  const requestClose = () => {
+    if (busy || asking.current) return;
+    const dropping = step === 2 || step === 3 || (step === 1 && picking);
+    if (!dropping) {
+      close();
+      return;
+    }
+    asking.current = true;
+    void confirmBox(VOICE.make.confirmClose).then((yes) => {
+      asking.current = false;
+      if (yes) close();
+    });
+  };
   const forward = () => {
     if (reason !== null) return;
-    if (step === 1) setStep(2);
-    else if (step === 2) {
+    if (step === 1) {
+      setStep(2);
+      setPicking(true);
+    } else if (step === 2) {
       setStep(3);
       requestAnimationFrame(() => nameBox.current?.focus());
     } else if (step === 3) save();
@@ -338,7 +374,7 @@ export function MakeVoice() {
   }, [usable, parts]);
 
   return (
-    <Dialog.Root open onOpenChange={(o) => !o && !busy && close()}>
+    <Dialog.Root open onOpenChange={(o) => !o && requestClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
         <Dialog.Content
@@ -360,13 +396,15 @@ export function MakeVoice() {
               <Dialog.Title className="text-title">{VOICE.make.title}</Dialog.Title>
               <p className="text-sm text-fg-muted">{VOICE.make.subtitle}</p>
             </div>
-            <Dialog.Close
+            <button
+              type="button"
               aria-label={UI.close}
               disabled={busy}
+              onClick={requestClose}
               className={`rounded-lg p-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg disabled:opacity-60 ${FOCUS_RING}`}
             >
               <X size={16} aria-hidden />
-            </Dialog.Close>
+            </button>
           </div>
 
           {step !== "done" && (
@@ -393,7 +431,7 @@ export function MakeVoice() {
             </ol>
           )}
 
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto border-t border-border px-5 py-4">
+          <div data-make-voice-body className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto border-t border-border px-5 py-4">
             {step === 1 && (
               <>
                 <div className="flex flex-col items-center gap-2.5 rounded-xl border-2 border-dashed border-border-strong/80 bg-bg-subtle/60 px-4 py-5 text-center">
@@ -457,35 +495,15 @@ export function MakeVoice() {
                       parts={mine}
                       firstNumber={firstNumbers[i] ?? 1}
                       canAdd={parts.length < MAX_PARTS}
-                      onChange={(next) =>
+                      onChange={(next) => {
+                        edited.current.set(audioPaths[file.index]!, next.map((p) => ({ start: p.start, end: p.end })));
                         setParts((all) =>
                           [...all.filter((p) => p.file !== file.index), ...next].sort((a, b) => a.file - b.file || a.start - b.start),
-                        )
-                      }
+                        );
+                      }}
                     />
                   );
                 })}
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                  <div className="flex min-w-48 flex-1 flex-col gap-1.5">
-                    <p className="text-sm font-medium tabular-nums">{VOICE.make.picked(total.toFixed(1))}</p>
-                    <div aria-hidden className="relative h-1.5 overflow-hidden rounded-full bg-border-strong/60">
-                      <div
-                        className={clsx(
-                          "h-full rounded-full transition-[width] duration-200",
-                          chooseReason === null ? "bg-accent" : total > MOST ? "bg-danger" : "bg-warning",
-                        )}
-                        style={{ width: `${Math.min(1, total / MOST) * 100}%` }}
-                      />
-                    </div>
-                  </div>
-                  <SoundButton
-                    read={readReference}
-                    source={referenceKey}
-                    label={VOICE.make.play}
-                    disabled={chooseReason !== null}
-                    describedBy={chooseReason !== null ? reasonId : undefined}
-                  />
-                </div>
               </>
             )}
 
@@ -503,7 +521,7 @@ export function MakeVoice() {
                     autoComplete="off"
                     spellCheck={false}
                     aria-invalid={problemWords !== null || undefined}
-                    aria-describedby={problemWords !== null ? `${rulesId} ${nameProblemId}` : rulesId}
+                    aria-describedby={problemWords !== null ? `${rulesId} ${reasonId}` : rulesId}
                     onChange={(e) => setName(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
@@ -520,17 +538,12 @@ export function MakeVoice() {
                   <p id={rulesId} className="text-xs text-fg-muted">
                     {VOICE.make.nameRules}
                   </p>
-                  {problemWords !== null && (
-                    <p id={nameProblemId} className="text-xs font-medium text-danger">
-                      {problemWords}
-                    </p>
-                  )}
                 </div>
                 {languages.length > 0 && (
                   <div className="max-w-64">
                     <SelectField
                       label={VOICE.make.language}
-                      value={language ?? NOT_SET}
+                      value={chosenLanguage ?? NOT_SET}
                       options={[
                         { value: NOT_SET, label: VOICE.make.notSet },
                         ...languages.map((code) => ({ value: code, label: languageName(code) })),
@@ -597,9 +610,38 @@ export function MakeVoice() {
             )}
           </div>
 
+          {step === 2 && (
+            // The total and *Play the reference* stay in sight under the waveforms, however
+            // short the window: never cut at the edge of the part that scrolls.
+            <div data-make-voice-total className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border px-5 py-3">
+              <div className="flex min-w-48 flex-1 flex-col gap-1.5">
+                <p className="text-sm font-medium tabular-nums">{VOICE.make.picked(total.toFixed(1))}</p>
+                <div aria-hidden className="relative h-1.5 overflow-hidden rounded-full bg-border-strong/60">
+                  <div
+                    className={clsx(
+                      "h-full rounded-full transition-[width] duration-200",
+                      chooseReason === null ? "bg-accent" : total > MOST ? "bg-danger" : "bg-warning",
+                    )}
+                    style={{ width: `${Math.min(1, total / MOST) * 100}%` }}
+                  />
+                </div>
+              </div>
+              <SoundButton
+                read={readReference}
+                source={referenceKey}
+                label={VOICE.make.play}
+                disabled={chooseReason !== null}
+                describedBy={chooseReason !== null ? reasonId : undefined}
+              />
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-3">
-            {reason && !nameReason && (
-              <p id={reasonId} className="mr-auto min-w-0 text-sm text-fg-muted">
+            {reason && (
+              <p
+                id={reasonId}
+                className={clsx("mr-auto min-w-0 text-sm", step === 3 && problemWords !== null ? "font-medium text-danger" : "text-fg-muted")}
+              >
                 {reason}
               </p>
             )}
@@ -630,7 +672,7 @@ export function MakeVoice() {
                   key="forward"
                   type="button"
                   disabled={reason !== null}
-                  aria-describedby={reason ? reasonTarget : undefined}
+                  aria-describedby={reason ? reasonId : undefined}
                   onClick={forward}
                   className={`btn-primary inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-medium disabled:opacity-60 ${FOCUS_RING}`}
                 >
