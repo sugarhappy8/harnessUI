@@ -209,7 +209,8 @@
         "mmproj": "string",
         "sizeBytes": "number",
         "label": "string",
-        "fit": "\"comfortable\" | \"tight\" | \"tooBig\" | \"unknown\""
+        "fit": "\"comfortable\" | \"tight\" | \"tooBig\" | \"unknown\"",
+        "installedId": "string | null"
       }
     },
     "VoiceRepoDetail": {
@@ -220,8 +221,7 @@
         "pairs": "VoicePair[]",
         "chosen": "number | null",
         "licence": "Licence | null",
-        "gated": "boolean",
-        "installedId": "string | null"
+        "gated": "boolean"
       }
     },
     "VoiceFilesInspection": {

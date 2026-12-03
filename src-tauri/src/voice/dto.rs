@@ -443,6 +443,9 @@ pub struct VoicePair {
     /// than one speech part.
     pub label: String,
     pub fit: PairFit,
+    /// The installed model made from exactly this pair, when there is one (Task WW1): another
+    /// pair of the repository installed leaves this one to download.
+    pub installed_id: Option<String>,
 }
 
 /// A repository's page in *Get models*, as `voice_repo` answers it.
@@ -458,8 +461,6 @@ pub struct VoiceRepoDetail {
     pub chosen: Option<usize>,
     pub licence: Option<crate::dto::LicenceDto>,
     pub gated: bool,
-    /// The installed [`VoiceModel`] made from this repository, when there is one.
-    pub installed_id: Option<String>,
 }
 
 /// What a person's own files are, as `voice_inspect_files` answers it. The paths and the name
@@ -869,6 +870,7 @@ mod tests {
             size_bytes: 270,
             label: "F32".into(),
             fit: PairFit::TooBig,
+            installed_id: Some("repo:0123456789abcdef".into()),
         };
         let detail = serde_json::to_value(VoiceRepoDetail {
             repo: "o/r".into(),
@@ -881,26 +883,19 @@ mod tests {
             chosen: Some(0),
             licence: None,
             gated: true,
-            installed_id: None,
         })
         .unwrap();
         assert_eq!(
             keys(&detail),
             [
-                "chosen",
-                "gated",
-                "installedId",
-                "licence",
-                "pairs",
-                "repo",
-                "revision",
-                "verdict"
+                "chosen", "gated", "licence", "pairs", "repo", "revision", "verdict"
             ]
         );
         assert_eq!(
             detail["pairs"][0],
             json!({"backbone": "Kokoro-82M-F32.gguf", "mmproj": "mmproj-Kokoro-82M-F16.gguf",
-                   "sizeBytes": 270, "label": "F32", "fit": "tooBig"})
+                   "sizeBytes": 270, "label": "F32", "fit": "tooBig",
+                   "installedId": "repo:0123456789abcdef"})
         );
         assert_eq!(
             detail["verdict"],

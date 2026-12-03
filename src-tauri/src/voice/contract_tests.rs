@@ -290,13 +290,14 @@ fn failure() -> AppError {
     )
 }
 
-fn pair(fit: PairFit) -> VoicePair {
+fn pair(fit: PairFit, installed: Option<&str>) -> VoicePair {
     VoicePair {
         backbone: "Kokoro-82M-F32.gguf".into(),
         mmproj: "mmproj-Kokoro-82M-F16.gguf".into(),
         size_bytes: 270_000_000,
         label: "F32".into(),
         fit,
+        installed_id: installed.map(str::to_owned),
     }
 }
 
@@ -515,8 +516,12 @@ fn samples() -> Vec<(&'static str, Value)> {
         TooBig,
         Unknown
     }) {
-        out.push(("VoicePair", v(&pair(fit))));
+        out.push(("VoicePair", v(&pair(fit, None))));
     }
+    out.push((
+        "VoicePair",
+        v(&pair(PairFit::Comfortable, Some("repo:0123456789abcdef"))),
+    ));
     for (chosen, licence, installed) in [
         (Some(0), Some(licence()), Some("repo:0123456789abcdef")),
         (None, None, None),
@@ -527,11 +532,10 @@ fn samples() -> Vec<(&'static str, Value)> {
                 repo: "ggml-org/Kokoro-82M-GGUF".into(),
                 revision: "0123456789abcdef0123456789abcdef01234567".into(),
                 verdict: works(),
-                pairs: vec![pair(PairFit::Comfortable)],
+                pairs: vec![pair(PairFit::Comfortable, installed)],
                 chosen,
                 licence,
                 gated: true,
-                installed_id: installed.map(str::to_owned),
             }),
         ));
     }

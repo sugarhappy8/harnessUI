@@ -627,7 +627,7 @@ async fn a_page_lists_the_pairs_and_picks_one_for_this_computer() {
     assert_eq!(detail.chosen, Some(0));
     let licence = detail.licence.unwrap();
     assert_eq!(licence.id, "apache-2.0");
-    assert_eq!(detail.installed_id, None);
+    assert!(detail.pairs.iter().all(|p| p.installed_id.is_none()));
     // Every mmproj was read, each by its own header.
     assert_eq!(hf.reads(), 2);
 }
@@ -762,9 +762,11 @@ async fn a_page_says_why_voice_cant_run_it() {
     );
 }
 
-/// A model installed from the repository is the page's: the picked pair's when it is installed.
+/// Each pair names the model installed from exactly it (Task WW1, R2-14): a model from the
+/// repository made of other files names no pair, and a pair installed that is not the one
+/// picked names its own model while the others name none, so they keep Download.
 #[tokio::test]
-async fn a_page_names_the_model_installed_from_it() {
+async fn each_pair_names_the_model_installed_from_exactly_it() {
     let hf = Hf::new(vec![qwen()]).await;
     let page = Page::new();
     let row = |id: &str, repo: &str| VoiceModelRow {
@@ -808,7 +810,30 @@ async fn a_page_names_the_model_installed_from_it() {
         .open(&hf, "o/Qwen3-TTS-GGUF", Some(16 * GB))
         .await
         .unwrap();
-    assert_eq!(detail.installed_id.as_deref(), Some("repo:older"));
+    let installed = |detail: &VoiceRepoDetail| -> Vec<Option<String>> {
+        detail
+            .pairs
+            .iter()
+            .map(|p| p.installed_id.clone())
+            .collect()
+    };
+    assert_eq!(installed(&detail), [None, None, None]);
+    // The Q8_0 pair installed, while the page picks Q4_K_M.
+    let other = repo_model_id(
+        "o/Qwen3-TTS-GGUF",
+        "qwen3-tts-Q8_0.gguf",
+        "mmproj-qwen3-tts-F16.gguf",
+    );
+    page.store
+        .insert_voice_model(row(&other, "o/Qwen3-TTS-GGUF"))
+        .await
+        .unwrap();
+    let detail = page
+        .open(&hf, "o/Qwen3-TTS-GGUF", Some(16 * GB))
+        .await
+        .unwrap();
+    assert_eq!(detail.chosen, Some(0));
+    assert_eq!(installed(&detail), [None, Some(other.clone()), None]);
     let picked = repo_model_id(
         "o/Qwen3-TTS-GGUF",
         "qwen3-tts-Q4_K_M.gguf",
@@ -821,7 +846,7 @@ async fn a_page_names_the_model_installed_from_it() {
         .open(&hf, "o/Qwen3-TTS-GGUF", Some(16 * GB))
         .await
         .unwrap();
-    assert_eq!(detail.installed_id.as_deref(), Some(picked.as_str()));
+    assert_eq!(installed(&detail), [Some(picked), Some(other), None]);
 }
 
 // ---- download ----------------------------------------------------------------------------------

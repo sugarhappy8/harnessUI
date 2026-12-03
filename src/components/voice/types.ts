@@ -184,6 +184,9 @@ export interface VoicePair {
   sizeBytes: number;
   label: string;
   fit: "comfortable" | "tight" | "tooBig" | "unknown";
+  /** The installed model made from exactly this pair, when there is one (Task WW1): another
+   *  pair of the repository installed leaves this one to download. */
+  installedId: string | null;
 }
 
 export interface VoiceRepoDetail {
@@ -194,7 +197,6 @@ export interface VoiceRepoDetail {
   chosen: number | null;
   licence: Licence | null;
   gated: boolean;
-  installedId: string | null;
 }
 
 export interface VoiceFilesInspection {

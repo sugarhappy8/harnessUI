@@ -185,14 +185,16 @@ function RepoPage(props: { page: VoiceRepoDetail; tokenSaved: boolean | null; to
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<ErrorInfo | null>(null);
   const { group, usable } = useRepoDownload(page.repo);
-  const installedId = page.installedId;
+  const index = picked ?? page.chosen ?? 0;
+  const pair = page.pairs[index] ?? page.pairs[0] ?? null;
+  // Task WW1 (R2-14): the model installed from the pair chosen, only that pair's: another pair
+  // of the repository installed leaves this one its Download.
+  const installedId = pair?.installedId ?? null;
   // Installed while the models list still holds it: a model deleted since the page was read is
   // not (its Download is offered again).
   const listed = useVoice((s) => installedId !== null && (s.models?.installed.some((m) => m.id === installedId) ?? false));
   // And not the model Voice speaks with now (*Use it* would do what has happened).
   const installedHere = useVoice((s) => listed && installedId !== s.modelId);
-  const index = picked ?? page.chosen ?? 0;
-  const pair = page.pairs[index] ?? page.pairs[0] ?? null;
   const works = page.verdict.kind === "works";
   const unread = page.verdict.kind === "cantRun" && page.verdict.reason === "notRead";
   // A gated repository whose files could not be read: for want of a token, or (with one saved)

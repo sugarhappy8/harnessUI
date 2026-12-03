@@ -490,6 +490,31 @@ const HF_ERRORS = {
  *  the repository (one for Soprano, a pair that may not fit for ZONOS3), none for one that
  *  cannot run. */
 function voiceRepoFor(repo: string): VoiceRepoDetail {
+  const page = voiceRepoPage(repo);
+  // Each pair names the model installed from exactly it (Task WW1), as the backend's do.
+  return {
+    ...page,
+    pairs: page.pairs.map((p) => {
+      const id = voicePairModelId(repo, p.backbone, p.mmproj);
+      return { ...p, installedId: voice.installed.some((m) => m.id === id) ? id : null };
+    }),
+  };
+}
+
+/** The installed model's id a repository's pair becomes: "repo:" and 16 hex made from the
+ *  repository and the two files, so each pair has its own, as the backend's `repo_model_id`. */
+function voicePairModelId(repo: string, backbone: string, mmproj: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x01000193;
+  for (const c of `${repo.toLowerCase()}\n${backbone}\n${mmproj}`) {
+    a = Math.imul(a ^ c.charCodeAt(0), 0x01000193) >>> 0;
+    b = Math.imul(b ^ c.charCodeAt(0), 0x5bd1e995) >>> 0;
+  }
+  return `repo:${a.toString(16).padStart(8, "0")}${b.toString(16).padStart(8, "0")}`;
+}
+
+/** A repository's page before the installed models are named on its pairs. */
+function voiceRepoPage(repo: string): VoiceRepoDetail {
   if (repo === voiceRepoDetail().repo) return voiceRepoDetail();
   const hit = VOICE_SEARCH.find((r) => r.repo === repo);
   const name = repo.split("/").pop()?.replace(/-GGUF$/, "") ?? repo;
@@ -501,6 +526,7 @@ function voiceRepoFor(repo: string): VoiceRepoDetail {
     sizeBytes,
     label,
     fit,
+    installedId: null,
   });
   const pairs =
     verdict.kind !== "works"
@@ -518,7 +544,6 @@ function voiceRepoFor(repo: string): VoiceRepoDetail {
     chosen: pairs.length > 0 ? 0 : null,
     licence: hit?.licence ? APACHE : null,
     gated: hit?.gated ?? false,
-    installedId: null,
   };
 }
 
@@ -962,7 +987,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         bytesTotal: pair?.sizeBytes ?? 1_180_000_000,
         status: "downloading",
         bytesPerSecond: 48_000_000,
-        voiceModelId: "repo:0123456789abcdef",
+        voiceModelId: voicePairModelId(repo, pair?.backbone ?? "", pair?.mmproj ?? ""),
         voiceBackbone: pair?.backbone ?? null,
         voiceMmproj: pair?.mmproj ?? null,
       });

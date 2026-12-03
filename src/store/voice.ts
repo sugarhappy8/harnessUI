@@ -539,12 +539,21 @@ export const useVoice = create<VoiceState>()((set, get) => {
   function forget(gone: readonly string[]): void {
     if (gone.length === 0) return;
     const drop = new Set(gone.flatMap((id) => [...downloadsOf(id)]));
+    // A pair names the model installed from it (Task WW1); one gone names none.
+    const named = (page: VoiceRepoDetail) => page.pairs.some((p) => p.installedId !== null && gone.includes(p.installedId));
     set((s) => {
       const pages = Object.entries(s.repos);
-      const stale = pages.some(([, page]) => page.installedId !== null && gone.includes(page.installedId));
+      const stale = pages.some(([, page]) => named(page));
       return {
         repos: stale
-          ? Object.fromEntries(pages.map(([repo, page]) => [repo, page.installedId !== null && gone.includes(page.installedId) ? { ...page, installedId: null } : page]))
+          ? Object.fromEntries(
+              pages.map(([repo, page]) => [
+                repo,
+                named(page)
+                  ? { ...page, pairs: page.pairs.map((p) => (p.installedId !== null && gone.includes(p.installedId) ? { ...p, installedId: null } : p)) }
+                  : page,
+              ]),
+            )
           : s.repos,
         doneDownloads: drop.size === 0 ? s.doneDownloads : s.doneDownloads.filter((g) => !drop.has(g)),
       };
@@ -900,10 +909,13 @@ export function followVoice(): () => void {
       if (group.status === "done" && !s.doneDownloads.includes(group.id) && (installed == null || installed !== s.modelId)) {
         useVoice.setState({ doneDownloads: [group.id, ...s.doneDownloads] });
       }
-      // A repository's page read before says which model its download installed.
+      // A repository's page read before says which model its download installed, on the pair
+      // it downloaded (Task WW1: the group names its two files).
       const page = s.repos[group.repo];
+      const { voiceBackbone, voiceMmproj } = group as VoiceDownloadGroup;
       if (group.status === "done" && installed != null && page !== undefined) {
-        useVoice.setState({ repos: { ...s.repos, [group.repo]: { ...page, installedId: installed } } });
+        const pairs = page.pairs.map((p) => (p.backbone === voiceBackbone && p.mmproj === voiceMmproj ? { ...p, installedId: installed } : p));
+        useVoice.setState({ repos: { ...s.repos, [group.repo]: { ...page, pairs } } });
       }
       again();
     }),

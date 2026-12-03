@@ -1160,7 +1160,7 @@ describe("Get models: a repository's page, its download, and adding files (Task 
     expect(useVoice.getState()).toMatchObject({ detail: null, getModelsOpen: false });
   });
 
-  it("a repository's download that is done says, on its page, which model it installed", async () => {
+  it("a repository's download that is done says, on its page, which model it installed, on the pair it downloaded only (Task WW1)", async () => {
     await useVoice.getState().load();
     const stop = followVoice();
     await flush();
@@ -1171,9 +1171,18 @@ describe("Get models: a repository's page, its download, and adding files (Task 
       useVoice.getState().downloadRepo(REPO, repoDetail().revision, "chatterbox-turbo-Q4_K_M.gguf", "mmproj-chatterbox-turbo-F16.gguf"),
     ).resolves.toBe("voice-group-chatterbox");
     expect(ipc.listDownloads).toHaveBeenCalled();
-    heard.download!(download({ id: "voice-group-chatterbox", repo: REPO, status: "done", voiceModelId: "repo:0123456789abcdef" }));
+    heard.download!(
+      download({
+        id: "voice-group-chatterbox",
+        repo: REPO,
+        status: "done",
+        voiceModelId: "repo:0123456789abcdef",
+        voiceBackbone: "chatterbox-turbo-Q4_K_M.gguf",
+        voiceMmproj: "mmproj-chatterbox-turbo-F16.gguf",
+      }),
+    );
     await flush();
-    expect(useVoice.getState().repos[REPO]?.installedId).toBe("repo:0123456789abcdef");
+    expect(useVoice.getState().repos[REPO]?.pairs.map((p) => p.installedId)).toEqual(["repo:0123456789abcdef", null]);
     expect(useVoice.getState().doneDownloads).toEqual(["voice-group-chatterbox"]);
     stop();
   });
@@ -1186,17 +1195,24 @@ describe("Get models: a repository's page, its download, and adding files (Task 
     await flush();
     vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail());
     await useVoice.getState().openRepo(REPO);
-    const done = download({ id: "voice-group-chatterbox", repo: REPO, status: "done", voiceModelId: DOWNLOADED.id });
+    const done = download({
+      id: "voice-group-chatterbox",
+      repo: REPO,
+      status: "done",
+      voiceModelId: DOWNLOADED.id,
+      voiceBackbone: "chatterbox-turbo-Q8_0.gguf",
+      voiceMmproj: "mmproj-chatterbox-turbo-F16.gguf",
+    });
     useDownloads.setState({ groups: [done] });
     vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO, DOWNLOADED]));
     heard.download!(done);
     await flush();
-    expect(useVoice.getState().repos[REPO]?.installedId).toBe(DOWNLOADED.id);
+    expect(useVoice.getState().repos[REPO]?.pairs.map((p) => p.installedId)).toEqual([null, DOWNLOADED.id]);
     expect(useVoice.getState().doneDownloads).toEqual(["voice-group-chatterbox"]);
     vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
     vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
     await useVoice.getState().deleteModel(DOWNLOADED.id);
-    expect(useVoice.getState().repos[REPO]?.installedId).toBeNull();
+    expect(useVoice.getState().repos[REPO]?.pairs.map((p) => p.installedId)).toEqual([null, null]);
     expect(useVoice.getState().doneDownloads).toEqual([]);
     stop();
   });
@@ -1205,11 +1221,12 @@ describe("Get models: a repository's page, its download, and adding files (Task 
     const DOWNLOADED = { ...CHATTERBOX, id: "repo:0123456789abcdef", source: "search" as const };
     saved({ models: models([KOKORO, DOWNLOADED]) });
     await useVoice.getState().load();
-    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail({ installedId: DOWNLOADED.id }));
+    const detail = repoDetail();
+    vi.mocked(api.voiceRepo).mockResolvedValue({ ...detail, pairs: detail.pairs.map((p, i) => (i === 0 ? { ...p, installedId: DOWNLOADED.id } : p)) });
     await useVoice.getState().openRepo(REPO);
     vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
     await useVoice.getState().refreshModels();
-    expect(useVoice.getState().repos[REPO]?.installedId).toBeNull();
+    expect(useVoice.getState().repos[REPO]?.pairs.map((p) => p.installedId)).toEqual([null, null]);
   });
 
   it("opens and closes Add a model file", () => {
