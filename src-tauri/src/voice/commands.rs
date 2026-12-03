@@ -64,13 +64,19 @@ pub async fn voice_set_prefs(
     set_prefs(&state.store, &engine, patch).await
 }
 
+/// Held by [`set_prefs`] from the load to the engine's update, so a change asked while another
+/// is being saved is made on top of it rather than over it.
+static PREFS_CHANGE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The saved preferences with `patch` applied: checked, saved, and told to the engine, so how
-/// long it stays loaded and where it runs change without a restart of the app.
+/// long it stays loaded and where it runs change without a restart of the app. One change at a
+/// time: two quick ones are made one after the other.
 pub(crate) async fn set_prefs(
     store: &store::Store,
     engine: &VoiceEngine,
     patch: VoicePrefsPatch,
 ) -> AppResult<VoicePrefs> {
+    let _one_at_a_time = PREFS_CHANGE.lock().await;
     let next = prefs::load(store)
         .await
         .apply(patch)
@@ -364,5 +370,33 @@ pub(crate) mod tests {
         assert_eq!(engine.status().state, EngineState::Stopped);
         // And its next start is on the processor.
         assert!(engine.ensure(&kokoro()).await.unwrap().on_processor);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn two_quick_changes_both_stay_and_the_engine_uses_both() {
+        let store = store::Store::open_in_memory().unwrap();
+        let fake = Fake::new();
+        let engine = fake.engine();
+        engine.ensure(&kokoro()).await.unwrap();
+
+        // Two switches flicked one after the other: the second is asked before the first is
+        // saved.
+        let (first, second) = tokio::join!(
+            set_prefs(&store, &engine, patch(json!({"keepLoadedMinutes": 1}))),
+            set_prefs(&store, &engine, patch(json!({"readAloud": true}))),
+        );
+        let both = VoicePrefs {
+            keep_loaded_minutes: 1,
+            read_aloud: true,
+            ..VoicePrefs::default()
+        };
+        assert_eq!(first.unwrap().keep_loaded_minutes, 1);
+        assert_eq!(second.unwrap(), both, "the second is made on top of the first");
+        assert_eq!(prefs::load(&store).await, both);
+
+        // The engine has both too: it stops after the one minute.
+        fake.pass(60_000);
+        next_check().await;
+        assert_eq!(engine.status().state, EngineState::Stopped);
     }
 }
