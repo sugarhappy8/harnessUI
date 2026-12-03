@@ -455,11 +455,14 @@ function Status() {
     // same way every time: no Try again. The reason is the sentence of the model's own page
     // when the file's kind is the cause, and the way out is another model.
     const dead = cantOpen !== null || !retryCanWork(runtime.loadFailure);
+    const unreadable = !cantOpen && runtime.loadFailure?.code === "model_file_invalid";
     const pageWords = cantOpen
       ? cantOpenReason(cantOpen.cantOpenWhy)
       : runtime.loadFailure?.code === "unknown_architecture"
         ? CANT_OPEN.title
-        : null;
+        : unreadable
+          ? CANT_OPEN.unreadable
+          : null;
     // Why, as visible text: the error, else what the load had to change before it gave up.
     const why =
       pageWords ||
@@ -487,7 +490,12 @@ function Status() {
         {(why || runtime.modelPath) && (
           <span className="flex max-w-[34rem] min-w-0 items-start gap-1.5 text-[11px] text-fg-muted">
             {why && (
-              <span className="line-clamp-2 min-w-0 wrap-anywhere" role="status" title={why}>
+              <span
+                className="line-clamp-2 min-w-0 wrap-anywhere"
+                role="status"
+                // The short words stand for the failure's own long sentence: that is the tooltip.
+                title={(unreadable && runtime.error?.message) || why}
+              >
                 {why}
               </span>
             )}

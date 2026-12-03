@@ -596,11 +596,17 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
       expect(screen.getByRole("button", { name: "Choose another model" })).toBeTruthy();
     });
 
-    it("offers no second try for a file that could not be read, and keeps the failure's own words", async () => {
+    // Fix round 1: the failure's own sentence is long, and the header cut it at two lines
+    // ("… not a GGU…"). The header says it in the page's short words, which fit, and keeps the
+    // whole sentence as the tooltip (the error banner and Model settings… have it too).
+    it("offers no second try for a file that could not be read, in short words that fit", async () => {
       options({});
-      const words = "The model file couldn't be read. It may be incomplete or damaged.";
+      const words =
+        "The model file couldn't be read. It may be incomplete or damaged, not a GGUF model, or made in an early or unusual layout.";
       await show(failedWith("model_file_invalid", words));
-      expect(screen.getByRole("status").textContent).toBe(words);
+      const reason = screen.getByRole("status");
+      expect(reason.textContent).toBe("Can't be read");
+      expect(reason.getAttribute("title")).toBe(words);
       expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
       expect(screen.getByRole("button", { name: "Choose another model" })).toBeTruthy();
     });

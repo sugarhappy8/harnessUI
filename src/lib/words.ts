@@ -324,6 +324,10 @@ export function article(word: string): "a" | "an" {
   return "fhlmnrsx".includes(first) ? "an" : "a";
 }
 
+/** A file the model runner cannot read, in the fewest words: where Download would be on its
+ *  row, and in the chat header after a load of such a file. */
+const CANT_BE_READ = "Can't be read";
+
 /**
  * A model whose kind this version of the app cannot open yet: the model runner it comes with
  * (the pinned llama-server) does not know the model's architecture, and only a newer version
@@ -378,8 +382,12 @@ export const CANT_OPEN = {
   layout: {
     title: "This file is in an early layout",
     body: "Its maker uploaded it before the format was final, so this version can't read it, and an update won't change that. Look for a newer upload of the same model.",
-    short: "Can't be read",
+    short: CANT_BE_READ,
   },
+  /** The chat header after a load of a file the runner could not read, whatever the cause (cut
+   *  short, damaged, a layout it does not know): the page's short words. The failure's own
+   *  sentence is too long for the header, and stays as the tooltip. */
+  unreadable: CANT_BE_READ,
   /** Compare's "Will it fit on this computer?" for a picture, video, speech or early-layout file. */
   compareWhy: {
     picture: "Not checked. It is not a chat model.",
