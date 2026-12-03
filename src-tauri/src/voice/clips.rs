@@ -49,7 +49,9 @@ use tokio_util::sync::CancellationToken;
 use voice::text::Piece;
 use voice::wav::{self, Pcm};
 
-use super::dto::{VoiceChoice, VoiceClip, VoiceClipState, VoiceClipsPage};
+use super::dto::{
+    VoiceChoice, VoiceClip, VoiceClipDeleted, VoiceClipSound, VoiceClipState, VoiceClipsPage,
+};
 use super::engine::{VoiceEngine, longest_seconds};
 use super::errors::{self, notes};
 use super::prefs;
@@ -458,6 +460,18 @@ fn write_clip_with(
         let _ = std::fs::remove_file(&partial);
     }
     placed
+}
+
+/// Removes a deleted clip's sound file at `path`: removed, not there, or not removed.
+fn remove_sound(path: &Path) -> VoiceClipSound {
+    match std::fs::remove_file(path) {
+        Ok(()) => VoiceClipSound::Removed,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => VoiceClipSound::NotFound,
+        Err(e) => {
+            tracing::warn!("a clip's file could not be removed: {}", e.kind());
+            VoiceClipSound::NotRemoved
+        }
+    }
 }
 
 /// Removes `path`; a file that is not there is no error.
@@ -1129,9 +1143,12 @@ impl Clips {
         })
     }
 
-    /// Deletes clip `id`: its row and the file the app made for it. One being made, or
-    /// waiting its turn, is stopped first. A clip that does not exist is no error.
-    pub async fn delete(&self, id: &str) -> AppResult<()> {
+    /// Deletes clip `id`: its row and the file the app made for it, and says what became of
+    /// that file. One being made, or waiting its turn, is stopped first. A clip that does not
+    /// exist is no error. The row keeps its file relative to the Voice folder, so a clip made
+    /// before the folder was changed has its file in the earlier folder: that file is left
+    /// there and the answer says it was not found, never that it was removed (Task RW1).
+    pub async fn delete(&self, id: &str) -> AppResult<VoiceClipDeleted> {
         let waiting = {
             let mut queue = self.queue();
             if let Some((running, cancel)) = &queue.running
@@ -1144,21 +1161,34 @@ impl Clips {
         };
         drop(waiting);
         let Some(row) = self.deps.store.delete_voice_clip(id).await? else {
-            return Ok(());
+            return Ok(VoiceClipDeleted {
+                sound: VoiceClipSound::NoSound,
+            });
         };
         tracing::info!(clip = %id, "a clip was deleted");
         let folder = self.folder().await;
-        let files: Vec<PathBuf> = row
+        // A row that names a file outside `clips/` has nothing the app would remove.
+        let file = row
             .file
             .as_deref()
-            .and_then(|relative| within(&folder, relative))
-            .into_iter()
-            .chain(safe_id(id).then(|| partial_file(&folder, id)))
-            .collect();
-        tokio::task::spawn_blocking(move || files.iter().for_each(|f| remove_if_there(f)))
-            .await
-            .map_err(AppError::internal)?;
-        Ok(())
+            .map(|relative| within(&folder, relative));
+        let partial = safe_id(id).then(|| partial_file(&folder, id));
+        let sound = tokio::task::spawn_blocking(move || {
+            if let Some(partial) = partial {
+                remove_if_there(&partial);
+            }
+            match file {
+                None => VoiceClipSound::NoSound,
+                Some(None) => VoiceClipSound::NotFound,
+                Some(Some(path)) => remove_sound(&path),
+            }
+        })
+        .await
+        .map_err(AppError::internal)?;
+        if sound != VoiceClipSound::Removed && sound != VoiceClipSound::NoSound {
+            tracing::info!(clip = %id, sound = ?sound, "a deleted clip's sound file was not removed");
+        }
+        Ok(VoiceClipDeleted { sound })
     }
 
     /// The path of clip `id`'s file, once it has one.

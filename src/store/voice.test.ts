@@ -665,6 +665,7 @@ describe("an action for every command", () => {
     expect(api.voiceClipBytes).toHaveBeenCalledWith("a");
     await s.saveClipAs("a", "/home/me/a.wav");
     expect(api.voiceClipSaveAs).toHaveBeenCalledWith("a", "/home/me/a.wav");
+    vi.mocked(api.voiceClipDelete).mockResolvedValue({ sound: "removed" });
     await s.deleteClip("a");
     expect(api.voiceClipDelete).toHaveBeenCalledWith("a");
     expect(useVoice.getState().clips.some((c) => c.id === "a")).toBe(false);

@@ -281,7 +281,7 @@ describe("a finished clip", () => {
   it("a card that goes while it says Copied leaves no timer behind", async () => {
     await withClips();
     vi.mocked(clipboard.writeText).mockResolvedValue(undefined);
-    vi.mocked(api.voiceClipDelete).mockResolvedValue(undefined);
+    vi.mocked(api.voiceClipDelete).mockResolvedValue({ sound: "removed" });
     const set = vi.spyOn(window, "setTimeout");
     const clear = vi.spyOn(window, "clearTimeout");
     try {
@@ -356,13 +356,34 @@ describe("a finished clip", () => {
     expect(within(card(DONE.firstLine)).queryByRole("status")).toBeNull();
   });
 
+  it("Delete says when the clip's sound file was not in the Voice folder, or could not be removed (Task RW1)", async () => {
+    await withClips();
+    confirm.mockReturnValue(true);
+    const clips = screen.getByRole("region", { name: "Clips" });
+    /** The note the clips show after a delete: a status, read out. */
+    const note = () => within(clips).queryByText(/^The clip was deleted/)?.closest("[role=status]")?.textContent ?? null;
+    vi.mocked(api.voiceClipDelete).mockResolvedValue({ sound: "notFound" });
+    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Delete" }));
+    expect(screen.queryByRole("article", { name: DONE.firstLine })).toBeNull();
+    expect(note()).toBe(
+      "The clip was deleted. Its sound file was not in the Voice folder: a clip made in an earlier Voice folder keeps its sound file there.",
+    );
+    // The next delete says what it did, and a removed sound says nothing.
+    vi.mocked(api.voiceClipDelete).mockResolvedValue({ sound: "notRemoved" });
+    await click(within(clips).getAllByRole("button", { name: "Delete" })[0]!);
+    expect(note()).toBe("The clip was deleted, but its sound file could not be removed from the Voice folder.");
+    vi.mocked(api.voiceClipDelete).mockResolvedValue({ sound: "removed" });
+    await click(within(clips).getAllByRole("button", { name: "Delete" })[0]!);
+    expect(note()).toBeNull();
+  });
+
   it("Delete asks first, and deletes only on OK; the card then goes", async () => {
     await withClips();
-    vi.mocked(api.voiceClipDelete).mockResolvedValue(undefined);
+    vi.mocked(api.voiceClipDelete).mockResolvedValue({ sound: "removed" });
     confirm.mockReturnValue(false);
     await click(within(card(DONE.firstLine)).getByRole("button", { name: "Delete" }));
     expect(confirm).toHaveBeenCalledExactlyOnceWith(
-      "Delete this clip? Its sound is removed from this computer. A copy you saved elsewhere stays.",
+      "Delete this clip? Its sound file is removed from the Voice folder. A clip made in an earlier Voice folder keeps its sound file there, and a copy you saved elsewhere stays.",
     );
     expect(api.voiceClipDelete).not.toHaveBeenCalled();
     confirm.mockReturnValue(true);

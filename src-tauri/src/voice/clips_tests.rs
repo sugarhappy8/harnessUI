@@ -17,7 +17,7 @@ use voice::wav::{self, Pcm};
 use super::*;
 use crate::error::{AppError, AppResult};
 use crate::studio::test_support::Scratch;
-use crate::voice::dto::{VoiceChoice, VoiceClip, VoiceClipState};
+use crate::voice::dto::{VoiceChoice, VoiceClip, VoiceClipSound, VoiceClipState};
 use crate::voice::errors::{self, notes};
 
 /// The fake engine's samples a second.
@@ -1318,12 +1318,71 @@ async fn deleting_a_clip_removes_its_row_and_its_file() {
     let file = s.file(&started.id).await;
     assert!(file.exists());
 
-    s.clips.delete(&started.id).await.unwrap();
+    let deleted = s.clips.delete(&started.id).await.unwrap();
+    assert_eq!(deleted.sound, VoiceClipSound::Removed);
     assert!(s.row(&started.id).await.is_none());
     assert!(!file.exists());
     // Gone already, or never there: nothing to do.
-    s.clips.delete(&started.id).await.unwrap();
-    s.clips.delete("no-such-clip").await.unwrap();
+    let again = s.clips.delete(&started.id).await.unwrap();
+    assert_eq!(again.sound, VoiceClipSound::NoSound);
+    let never = s.clips.delete("no-such-clip").await.unwrap();
+    assert_eq!(never.sound, VoiceClipSound::NoSound);
+}
+
+/// Task RW1: the row keeps the clip's file relative to the Voice folder, so a clip made before
+/// the folder was changed has its sound in the earlier folder. Deleting it removes its row,
+/// leaves that file where it is, and says so: nothing claims a removal that did not happen.
+#[tokio::test]
+async fn deleting_a_clip_made_in_an_earlier_voice_folder_says_its_sound_file_stayed_there() {
+    let mut s = setup().await;
+    let started = s.start("Hello.", "kokoro", VoiceChoice::Default).await;
+    s.until_ended(&started.id).await;
+    let file = s.file(&started.id).await;
+    let elsewhere = s.scratch.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let mut prefs = prefs::load(&s.store).await;
+    prefs.folder = Some(elsewhere.to_string_lossy().into_owned());
+    prefs::save(&s.store, &prefs).await.unwrap();
+
+    let deleted = s.clips.delete(&started.id).await.unwrap();
+    assert_eq!(deleted.sound, VoiceClipSound::NotFound);
+    assert!(
+        s.row(&started.id).await.is_none(),
+        "the row goes all the same"
+    );
+    assert!(file.exists(), "the earlier folder is not touched");
+}
+
+#[tokio::test]
+async fn deleting_a_clip_that_kept_no_sound_says_there_was_none() {
+    let s = setup().await;
+    let failed = clip_row(
+        "kept-nothing",
+        "2026-12-02T07:00:00.000Z",
+        ClipState::Failed,
+    );
+    s.store.insert_voice_clip(failed).await.unwrap();
+    let deleted = s.clips.delete("kept-nothing").await.unwrap();
+    assert_eq!(deleted.sound, VoiceClipSound::NoSound);
+    assert!(s.row("kept-nothing").await.is_none());
+}
+
+#[tokio::test]
+async fn deleting_a_clip_whose_sound_file_cannot_be_removed_says_so() {
+    let s = setup().await;
+    let row = VoiceClipRow {
+        file: Some("clips/2026-12/stuck.wav".into()),
+        ..clip_row("stuck", "2026-12-02T07:00:00.000Z", ClipState::Done)
+    };
+    s.store.insert_voice_clip(row).await.unwrap();
+    // Not a file that can be removed: a folder in its place.
+    let in_place = s.folder().join("clips").join("2026-12").join("stuck.wav");
+    std::fs::create_dir_all(&in_place).unwrap();
+
+    let deleted = s.clips.delete("stuck").await.unwrap();
+    assert_eq!(deleted.sound, VoiceClipSound::NotRemoved);
+    assert!(s.row("stuck").await.is_none());
+    assert!(in_place.exists());
 }
 
 #[tokio::test]

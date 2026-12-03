@@ -17,9 +17,9 @@ use crate::studio::import::ImportMode;
 use crate::voice::commands::tests::{VOICE_COMMAND_MODULES, VOICE_COMMANDS};
 use crate::voice::dto::{
     EngineState, NewVoice, PairFit, ProcessorNote, ReferenceAnalysis, ReferenceFile, ReferencePart,
-    SuggestedVoiceModel, Voice, VoiceChoice, VoiceClip, VoiceClipState, VoiceClipsPage,
-    VoiceEngineStatus, VoiceFilesInspection, VoiceModel, VoiceModels, VoicePair, VoiceRepoDetail,
-    VoiceSearchResult,
+    SuggestedVoiceModel, Voice, VoiceChoice, VoiceClip, VoiceClipDeleted, VoiceClipSound,
+    VoiceClipState, VoiceClipsPage, VoiceEngineStatus, VoiceFilesInspection, VoiceModel,
+    VoiceModels, VoicePair, VoiceRepoDetail, VoiceSearchResult,
 };
 use crate::voice::prefs::{RunOn, VoicePrefs, VoicePrefsPatch};
 
@@ -402,6 +402,14 @@ fn samples() -> Vec<(&'static str, Value)> {
             next: None,
         }),
     ));
+    for sound in every!(VoiceClipSound {
+        Removed,
+        NoSound,
+        NotFound,
+        NotRemoved
+    }) {
+        out.push(("VoiceClipDeleted", v(&VoiceClipDeleted { sound })));
+    }
     for (run_on, choice) in every!(RunOn { Auto, Processor }).into_iter().zip(choices()) {
         out.push((
             "VoicePrefs",
@@ -680,6 +688,15 @@ fn every_enum_s_words_are_the_contract_s_both_ways() {
             Failed
         })),
         field("VoiceClip", "state")
+    );
+    assert_eq!(
+        serialised(&every!(VoiceClipSound {
+            Removed,
+            NoSound,
+            NotFound,
+            NotRemoved
+        })),
+        field("VoiceClipDeleted", "sound")
     );
     assert_eq!(
         serialised(&every!(RunOn { Auto, Processor })),

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use tauri::State;
 
 use super::clips::Clips;
-use super::dto::{VoiceChoice, VoiceClip, VoiceClipsPage, VoiceEngineStatus};
+use super::dto::{VoiceChoice, VoiceClip, VoiceClipDeleted, VoiceClipsPage, VoiceEngineStatus};
 use super::engine::VoiceEngine;
 use super::prefs::{self, VoicePrefs, VoicePrefsPatch};
 use super::speak::Reading;
@@ -124,13 +124,13 @@ pub async fn voice_clips(
     clips.page(before.as_deref()).await
 }
 
-/// Deletes clip `id` and the file the app made for it.
+/// Deletes clip `id` and the file the app made for it, and says what became of that file.
 #[tauri::command]
 pub async fn voice_clip_delete(
     window: tauri::WebviewWindow,
     clips: State<'_, Arc<Clips>>,
     id: String,
-) -> AppResult<()> {
+) -> AppResult<VoiceClipDeleted> {
     only_main_window(window.label())?;
     clips.delete(&id).await
 }

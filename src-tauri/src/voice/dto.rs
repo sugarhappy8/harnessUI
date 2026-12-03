@@ -349,6 +349,30 @@ pub struct VoiceClipsPage {
     pub next: Option<String>,
 }
 
+/// What deleting a clip did with its sound file: the answer of `voice_clip_delete` (Task RW1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceClipDeleted {
+    /// Its sound file: removed, none kept, not in the Voice folder, or not removed.
+    pub sound: VoiceClipSound,
+}
+
+/// What became of a deleted clip's sound file: `"removed"`, `"noSound"`, `"notFound"` or
+/// `"notRemoved"`. The row keeps the file relative to the Voice folder, so a clip made before
+/// the folder was changed has its sound file in the earlier folder, where it stays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VoiceClipSound {
+    /// It was in the Voice folder and was removed.
+    Removed,
+    /// The clip kept no sound file (or there was no such clip).
+    NoSound,
+    /// It was not in the Voice folder: made in an earlier one, or removed already.
+    NotFound,
+    /// It is in the Voice folder and could not be removed.
+    NotRemoved,
+}
+
 /// An installed voice model, as `voice_models` lists it and `voice_model_prepare` answers it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

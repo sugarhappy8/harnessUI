@@ -3125,7 +3125,14 @@ export const VOICE = {
     /** Puts the clip's text, voice and model back in the composer; never starts it. */
     makeAgain: "Make again",
     delete: "Delete",
-    confirmDelete: "Delete this clip? Its sound is removed from this computer. A copy you saved elsewhere stays.",
+    /** The row keeps its file in the Voice folder, so a clip made before the folder was changed
+     *  keeps its file in the earlier one (Task RW1). */
+    confirmDelete:
+      "Delete this clip? Its sound file is removed from the Voice folder. A clip made in an earlier Voice folder keeps its sound file there, and a copy you saved elsewhere stays.",
+    /** Said under the clips after a delete whose sound file was not removed (Task RW1). */
+    soundNotFound:
+      "The clip was deleted. Its sound file was not in the Voice folder: a clip made in an earlier Voice folder keeps its sound file there.",
+    soundNotRemoved: "The clip was deleted, but its sound file could not be removed from the Voice folder.",
     details: STUDIO_CARD.details,
     /** On a failed clip the backend gave no reason for: it still says so, and what to do. */
     failed: "This clip could not be made.",
@@ -3429,9 +3436,10 @@ export const VOICE_SETTINGS = {
   defaultFolder: `${APP_NAME}/voice in your home folder`,
   changeFolder: STUDIO_SETTINGS.changeFolder,
   useDefault: "Use the default folder",
-  /** Said once the folder is changed: what was made before stays in the old folder (Task FW2). */
+  /** Said once the folder is changed: what was made before keeps its files in the old folder
+   *  (Task FW2), and deleting one there leaves its file (Task RW1). */
   folderChanged:
-    "New clips and voices go to the new folder. Those made before stay in the old one, and show again only when you change the folder back.",
+    "New clips and voices go to the new folder. Those made before keep their files in the old one: they work again only when you change the folder back, and deleting one leaves its file there.",
   yours: VOICE.voices.title,
   /** "No voices yet.", "1 voice", "2 voices". */
   count: (n: number) => (n === 0 ? VOICE.voices.none : n === 1 ? "1 voice" : `${n} voices`),

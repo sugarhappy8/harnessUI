@@ -1586,9 +1586,14 @@ describe("Voice's words (0.3.0)", () => {
     expect(c.noCopy).toBe("The text could not be copied.");
     expect(c.makeAgain).toBe("Make again");
     expect(c.delete).toBe("Delete");
+    // Task RW1: a clip made in an earlier Voice folder keeps its sound file there.
     expect(c.confirmDelete).toBe(
-      "Delete this clip? Its sound is removed from this computer. A copy you saved elsewhere stays.",
+      "Delete this clip? Its sound file is removed from the Voice folder. A clip made in an earlier Voice folder keeps its sound file there, and a copy you saved elsewhere stays.",
     );
+    expect(c.soundNotFound).toBe(
+      "The clip was deleted. Its sound file was not in the Voice folder: a clip made in an earlier Voice folder keeps its sound file there.",
+    );
+    expect(c.soundNotRemoved).toBe("The clip was deleted, but its sound file could not be removed from the Voice folder.");
     expect(c.details).toBe("Details");
     // A failed clip the backend gave no reason for: it still says so.
     expect(c.failed).toBe("This clip could not be made.");
@@ -1860,9 +1865,10 @@ describe("Read aloud's and Settings → Voice's words (0.3.0 W4)", () => {
     expect(v.runOn).toBe("Run voice on");
     expect(v.runOnChoice).toEqual({ auto: "Automatic", processor: "Processor only" });
     expect(v.defaultFolder).toBe("harnessUI/voice in your home folder");
-    // Task FW2: what was made before stays in the old folder, found again only from there.
+    // Task FW2: what was made before stays in the old folder, found again only from there; and
+    // Task RW1: deleting one leaves its file there.
     expect(v.folderChanged).toBe(
-      "New clips and voices go to the new folder. Those made before stay in the old one, and show again only when you change the folder back.",
+      "New clips and voices go to the new folder. Those made before keep their files in the old one: they work again only when you change the folder back, and deleting one leaves its file there.",
     );
     expect(v.changeFolder).toBe("Change…");
     expect(v.manage).toBe("Manage voices");

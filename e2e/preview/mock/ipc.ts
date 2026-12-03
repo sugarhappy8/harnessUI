@@ -847,7 +847,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     }
     case "voice_clip_delete":
       voice.clips = voice.clips.filter((c) => c.id !== a.id);
-      return null;
+      return { sound: "removed" };
     case "voice_clip_bytes":
       // A real WAV (16-bit mono), as long as the clip, so the player can be heard and seen to play.
       if (voice.unreadable.has(String(a.id))) {

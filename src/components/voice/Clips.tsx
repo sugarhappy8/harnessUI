@@ -12,12 +12,15 @@ import { NothingMade } from "./EmptyStates";
 // was deleted: the page never says nothing was made while older clips exist). A page that
 // cannot be read is said on the section's banner, and the button stays to be pressed again.
 // A clip cancelled before any piece was made has no card: the backend forgot it (`forgotten`).
+// A delete that left the clip's sound file is said over the cards, since its card is gone: a
+// clip made in an earlier Voice folder keeps its file there (Task RW1).
 
 /** The clips, newest first, with *Show older* while there are older ones. */
 export function Clips() {
   const held = useVoice((s) => s.clips);
   const clips = useMemo(() => held.filter((c) => !forgotten(c)), [held]);
   const more = useVoice((s) => s.next !== null);
+  const deletedSound = useVoice((s) => s.deletedSound);
   // The older page on its way: the button waits, so each page is read once however fast it is
   // pressed (the ref: two presses before the button is drawn again).
   const [reading, setReading] = useState(false);
@@ -45,6 +48,11 @@ export function Clips() {
       // With no clip, the card sits in the middle of the page, narrower, as Studio's does.
       className={none ? "mx-auto my-auto w-full max-w-2xl" : "flex flex-col gap-3"}
     >
+      {deletedSound !== null && (
+        <p role="status" data-clip-deleted={deletedSound} className="text-xs text-fg-muted">
+          {deletedSound === "notFound" ? VOICE.clip.soundNotFound : VOICE.clip.soundNotRemoved}
+        </p>
+      )}
       {none ? <NothingMade /> : clips.map((clip) => <ClipCard key={clip.id} clip={clip} />)}
       {more && (
         <button type="button" className={`${CARD_BUTTON} self-center`} disabled={reading} onClick={showOlder}>

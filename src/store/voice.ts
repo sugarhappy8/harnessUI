@@ -38,6 +38,7 @@ import type {
   Voice,
   VoiceChoice,
   VoiceClip,
+  VoiceClipDeleted,
   VoiceClipsPage,
   VoiceDownloadGroup,
   VoiceEngineStatus,
@@ -91,6 +92,11 @@ export interface VoiceState {
   speed: number;
   /** The clip Create last started here; the view brings its card into sight. */
   startedClip: string | null;
+  /** What the latest clip delete did with a sound file it did not remove (Task RW1): not in the
+   *  Voice folder (a clip made in an earlier one keeps its file there), or not removable; `null`
+   *  once it was removed, or there was none, and again when a clip is started. Said under the
+   *  clips, since the clip's card is gone. */
+  deletedSound: Extract<VoiceClipDeleted["sound"], "notFound" | "notRemoved"> | null;
   /** The models being loaded once so their voices are known (`prepareModel`), by id, for as
    *  long as that takes: the voice picker and Create say so meanwhile. */
   gettingVoices: string[];
@@ -202,6 +208,7 @@ export interface VoiceState {
   cancelClip(id: string): Promise<void>;
   /** *Show older*: the page of clips after the ones held; nothing when there is none. */
   loadMoreClips(): Promise<void>;
+  /** Deletes a clip; what became of a sound file it did not remove is `deletedSound`. */
   deleteClip(id: string): Promise<void>;
   clipBytes(id: string): Promise<ArrayBuffer>;
   saveClipAs(id: string, path: string): Promise<void>;
@@ -580,6 +587,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
     text: "",
     speed: 1,
     startedClip: null,
+    deletedSound: null,
     gettingVoices: [],
     doneDownloads: [],
     makeVoiceOpen: false,
@@ -757,7 +765,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
     startClip: async (text, modelId, voice) => {
       const clip = await api.voiceClipStart(text, modelId, voice);
       get().applyClip(clip);
-      set({ startedClip: clip.id });
+      set({ startedClip: clip.id, deletedSound: null });
       return clip;
     },
     cancelClip: (id) => api.voiceClipCancel(id),
@@ -768,8 +776,9 @@ export const useVoice = create<VoiceState>()((set, get) => {
       set((s) => ({ clips: withClips(s.clips, page.clips), next: page.next }));
     },
     deleteClip: async (id) => {
-      await api.voiceClipDelete(id);
-      set((s) => ({ clips: s.clips.filter((c) => c.id !== id) }));
+      const { sound } = await api.voiceClipDelete(id);
+      const kept = sound === "notFound" || sound === "notRemoved" ? sound : null;
+      set((s) => ({ clips: s.clips.filter((c) => c.id !== id), deletedSound: kept }));
     },
     clipBytes: (id) => api.voiceClipBytes(id),
     saveClipAs: (id, path) => api.voiceClipSaveAs(id, path),
