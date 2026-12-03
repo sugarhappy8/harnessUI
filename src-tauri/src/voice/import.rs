@@ -44,19 +44,6 @@ const SIBLINGS_MOST: usize = 64;
 /// (Task VB; Task FW2 takes them after putting them in order).
 const SIBLINGS_SEEN: usize = 256;
 
-/// Every header read while the tests run (Task FW2): the file, and whether its whole header
-/// was read (a speech part's verdict) or only its first bytes (what it is).
-#[cfg(test)]
-static HEADER_READS: std::sync::Mutex<Vec<(PathBuf, bool)>> = std::sync::Mutex::new(Vec::new());
-
-#[cfg(test)]
-fn note_read(path: &Path, whole: bool) {
-    HEADER_READS
-        .lock()
-        .unwrap()
-        .push((path.to_path_buf(), whole));
-}
-
 // ---- commands ----------------------------------------------------------------------------------
 
 /// What the one or two files at `paths` are: the model file and the speech part (with one
@@ -585,6 +572,20 @@ fn place(models_dir: &Path, src: &Path, size: u64, mode: ImportMode) -> AppResul
         "studio_import_changed" => errors::import_changed(),
         _ => errors::import_failed(e.details),
     })
+}
+
+/// Every header read while the tests run (Task FW2; kept below the commands, which the
+/// contract test reads up to the first test-only item): the file, and whether its whole header
+/// was read (a speech part's verdict) or only its first bytes (what it is).
+#[cfg(test)]
+static HEADER_READS: std::sync::Mutex<Vec<(PathBuf, bool)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn note_read(path: &Path, whole: bool) {
+    HEADER_READS
+        .lock()
+        .unwrap()
+        .push((path.to_path_buf(), whole));
 }
 
 #[cfg(test)]
