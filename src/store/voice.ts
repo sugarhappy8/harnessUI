@@ -332,9 +332,10 @@ function voiceOfClip(clip: VoiceClip, voices: Voice[], model: VoiceModel | undef
 export const NAME_MAX = 40;
 
 /** What is wrong with `name` as a voice's name; `null` when nothing is. A name is 1 to
- *  `NAME_MAX` characters once the spaces around it are left out, has no colon (it is used in
- *  "Name:" lines), and is no other voice's in any case. `except` is the voice being renamed:
- *  its own name is not taken. An emoji counts as one character. */
+ *  `NAME_MAX` characters once the spaces around it are left out, has no colon, `:` or the
+ *  full-width `：` (it is used in "Name:" lines, and the backend refuses both), and is no
+ *  other voice's in any case. `except` is the voice being renamed: its own name is not taken.
+ *  An emoji counts as one character. */
 export function nameProblem(
   name: string,
   voices: readonly Voice[],
@@ -347,7 +348,7 @@ export function nameProblem(
   | null {
   const trimmed = name.trim();
   if (trimmed === "") return { kind: "empty" };
-  if (trimmed.includes(":")) return { kind: "colon" };
+  if (/[:\uFF1A]/.test(trimmed)) return { kind: "colon" };
   const length = [...trimmed].length;
   if (length > NAME_MAX) return { kind: "long", length };
   const lower = trimmed.toLowerCase();

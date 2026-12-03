@@ -849,6 +849,9 @@ describe("making a voice (Task W3)", () => {
     // Spaces around it are not part of the name.
     expect(nameProblem("  Ada  ", VOICES)).toBeNull();
     expect(nameProblem("Bob: the builder", VOICES)).toEqual({ kind: "colon" });
+    // The full-width colon is refused as the backend refuses it.
+    expect(nameProblem("米拉：", VOICES)).toEqual({ kind: "colon" });
+    expect(nameProblem("Bob\uFF1Athe builder", VOICES)).toEqual({ kind: "colon" });
     expect(nameProblem("a".repeat(40), VOICES)).toBeNull();
     expect(nameProblem("a".repeat(41), VOICES)).toEqual({ kind: "long", length: 41 });
     // A character is counted as a person counts it: an emoji is one.
