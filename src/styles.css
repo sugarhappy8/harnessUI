@@ -19,8 +19,10 @@
   --accent: #4f56d9;
   --accent-2: #9a4fe0;
   --accent-fg: #ffffff;
-  --danger: #c0262d;
-  --warning: #a15c00;
+  /* [0.3.0 P1] Darker than 0.2's #c0262d and #a15c00, hue kept: their words reach 4.5:1 on their
+     own 10 % and 20 % grounds (Allow all, Full access) over the page, the grey and white. */
+  --danger: #a92128;
+  --warning: #864c00;
   --success: #1c7c3c;
   --focus: #4f56d9;
   --shadow-color: 230 25% 20%;
@@ -78,6 +80,10 @@
   --shadow-lg: 0 18px 48px hsl(var(--shadow-color) / 0.3), 0 4px 12px hsl(var(--shadow-color) / 0.16);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  /* [0.3.0 P1] The focus ring's colour (FOCUS_RING in components/ui/styles.ts): each theme's
+     focus colour at 80 %, 3:1 or more over white, the page and the grey in both themes (the
+     accent at 40 % was 1.8:1 in light, 2.1:1 in dark). */
+  --focus-ring: color-mix(in srgb, var(--focus) 80%, transparent);
 }
 
 @theme inline {
@@ -95,6 +101,7 @@
   --color-danger: var(--danger);
   --color-warning: var(--warning);
   --color-success: var(--success);
+  --color-focus-ring: var(--focus-ring);
   --shadow-soft: var(--shadow-sm);
   --shadow-float: var(--shadow-md);
   --shadow-pop: var(--shadow-lg);
@@ -441,6 +448,14 @@ button:not(:disabled):active {
   color: var(--accent-fg);
   box-shadow: 0 1px 2px hsl(var(--shadow-color) / 0.2);
   cursor: progress;
+}
+
+/* [0.3.0 P1] Its focus mark, in light and dark. Its own shadow above covers FOCUS_RING's ring (a
+   box-shadow in the utilities layer), and FOCUS_RING's `outline-hidden` takes away the base
+   outline: unlayered, this outline beats both, outside the shadow. */
+.btn-primary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 /* Behind a chat and behind the first-run card: a very faint glow of the accent at the top, so

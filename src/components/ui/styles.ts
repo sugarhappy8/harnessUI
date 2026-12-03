@@ -1,13 +1,15 @@
 // The class strings the shared controls draw with. Every control that can take focus uses
 // FOCUS_RING, so the app has one focus look (design 10.4).
 
-/** The one focus ring: a soft 2 px ring in the accent, no outline. A utility, so it also
- *  beats the base `:focus-visible` outline in `styles.css`. The ring is a box-shadow, which
- *  forced colors (Windows High Contrast) remove, so a focused control also takes
- *  `outline-hidden`: no outline in normal themes, a transparent one there that forced colors
- *  draw. Only on focus, so a control at rest shows none. */
+/** The one focus ring: a 2 px ring in the ring's colour (`--focus-ring` in styles.css, the
+ *  theme's focus colour at 80 %, 3:1 against white and the grey since 0.3.0 P1), no outline.
+ *  A utility, so it also beats the base `:focus-visible` outline in `styles.css` (a primary
+ *  button, whose shadow covers the ring, keeps an outline of its own there). The ring is a
+ *  box-shadow, which forced colors (Windows High Contrast) remove, so a focused control also
+ *  takes `outline-hidden`: no outline in normal themes, a transparent one there that forced
+ *  colors draw. Only on focus, so a control at rest shows none. */
 export const FOCUS_RING =
-  "outline-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/40";
+  "outline-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring";
 
 /** [0.3.0 C4] The box every control of the chat's header shares (Thinking, Tools, the folder
  *  chip, the approval mode, System prompt, Panel): 32 pixels high like the model chip beside

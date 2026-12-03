@@ -42,7 +42,7 @@ export function ModelSearch(props: {
           e.preventDefault();
           ask();
         }}
-        className="flex h-14 items-center gap-3 rounded-2xl border border-border bg-surface pr-2 pl-4 shadow-soft focus-within:border-border-strong focus-within:ring-2 focus-within:ring-accent/40"
+        className="flex h-14 items-center gap-3 rounded-2xl border border-border bg-surface pr-2 pl-4 shadow-soft focus-within:border-border-strong focus-within:ring-2 focus-within:ring-focus-ring"
       >
         <Search size={20} aria-hidden className="shrink-0 text-fg-muted" />
         <input

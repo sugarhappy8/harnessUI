@@ -512,7 +512,7 @@ export function ResultCard(props: { hit: LocalSearchHit; onOpen(): void }) {
               e.currentTarget.focus();
               props.onOpen();
             }}
-            className="max-w-full truncate text-left underline-offset-2 outline-none before:absolute before:inset-0 before:rounded-2xl hover:underline focus-visible:before:ring-2 focus-visible:before:ring-accent/40"
+            className="max-w-full truncate text-left underline-offset-2 outline-none before:absolute before:inset-0 before:rounded-2xl hover:underline focus-visible:before:ring-2 focus-visible:before:ring-focus-ring"
           >
             <bdi dir="ltr">{name}</bdi>
           </button>

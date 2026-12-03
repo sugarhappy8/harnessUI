@@ -305,7 +305,7 @@ function SheetBody(props: {
       className={clsx("@container flex min-h-0 flex-col", sheet ? "-m-4 h-[calc(100%+2rem)]" : "flex-auto")}
     >
       <div className="flex flex-col gap-2.5 border-b border-border px-3 pt-3 pb-2.5">
-        <label className="flex h-10 items-center gap-2 rounded-xl border border-border bg-bg px-3 focus-within:border-border-strong focus-within:ring-2 focus-within:ring-accent/40">
+        <label className="flex h-10 items-center gap-2 rounded-xl border border-border bg-bg px-3 focus-within:border-border-strong focus-within:ring-2 focus-within:ring-focus-ring">
           <Search size={16} aria-hidden className="shrink-0 text-fg-muted" />
           <input
             ref={searchRef}
