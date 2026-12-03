@@ -113,7 +113,7 @@
         "licences": [
           {
             "id": "unknown",
-            "name": "unknown",
+            "name": "No licence stated",
             "url": "https://huggingface.co/ChrisColeTech/qwen-image-edit-uncensored-GGUF/tree/e457782c5687631f44e457134d7bbbb7daf6f072",
             "sha256": "2f72b2e9d9e209901e40377f05e11a92afee5324751e10057d5a7f852d88a93e",
             "badge": "red",
@@ -245,7 +245,7 @@
         "licences": [
           {
             "id": "unknown",
-            "name": "unknown",
+            "name": "No licence stated",
             "url": "https://huggingface.co/ChrisColeTech/qwen-image-edit-uncensored-GGUF/tree/e457782c5687631f44e457134d7bbbb7daf6f072",
             "sha256": "2f72b2e9d9e209901e40377f05e11a92afee5324751e10057d5a7f852d88a93e",
             "badge": "red",
@@ -377,7 +377,7 @@
         "licences": [
           {
             "id": "unknown",
-            "name": "unknown",
+            "name": "No licence stated",
             "url": "https://huggingface.co/ChrisColeTech/qwen-image-edit-uncensored-GGUF/tree/e457782c5687631f44e457134d7bbbb7daf6f072",
             "sha256": "2f72b2e9d9e209901e40377f05e11a92afee5324751e10057d5a7f852d88a93e",
             "badge": "red",
@@ -494,7 +494,7 @@
   ],
   "licence": {
     "id": "unknown",
-    "name": "unknown",
+    "name": "No licence stated",
     "url": "https://huggingface.co/ChrisColeTech/qwen-image-edit-uncensored-GGUF/tree/e457782c5687631f44e457134d7bbbb7daf6f072",
     "sha256": "2f72b2e9d9e209901e40377f05e11a92afee5324751e10057d5a7f852d88a93e",
     "badge": "red",
@@ -506,7 +506,7 @@
   "licences": [
     {
       "id": "unknown",
-      "name": "unknown",
+      "name": "No licence stated",
       "url": "https://huggingface.co/ChrisColeTech/qwen-image-edit-uncensored-GGUF/tree/e457782c5687631f44e457134d7bbbb7daf6f072",
       "sha256": "2f72b2e9d9e209901e40377f05e11a92afee5324751e10057d5a7f852d88a93e",
       "badge": "red",

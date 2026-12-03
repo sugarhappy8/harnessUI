@@ -364,6 +364,19 @@ const KNOWN_LABELS: &[KnownLabel] = &[
 
 const CHECK_THE_LICENCE: &str = "Check the licence before you use what you make.";
 
+/// What a licence is called when its repository's label is `other`, or one harnessUI does
+/// not know. The label itself is uploader text and is never shown as a name: it stays the
+/// licence's id.
+const OWN_LICENCE: &str = "The repository's own licence";
+
+/// What a licence is called when its repository states none: no label, or the label
+/// `unknown`, which is how Hugging Face writes that.
+const NO_LICENCE_STATED: &str = "No licence stated";
+
+/// The label Hugging Face gives a repository whose licence is not stated; also the id of
+/// the licence of a repository with no label at all.
+const UNSTATED: &str = "unknown";
+
 /// What a known label allows for what you make, in plain words.
 fn plain_words(commercial: Commercial) -> &'static str {
     match commercial {
@@ -442,21 +455,13 @@ fn label_of(detail: &RepoDetail) -> Option<String> {
 /// upstream licence and the repository's own label. No label, or the same one, is the
 /// upstream licence; a known stricter label (a non-commercial one) is that licence; a known
 /// looser one (MIT) is the upstream licence; `other` or a label harnessUI does not know is
-/// "Check the licence" (red). A label that is not the upstream licence is told in a
-/// sentence.
+/// "Check the licence" (red), named as [`repo_licence`] names it. A label that is not the
+/// upstream licence is told in a sentence.
 pub fn searched_licence(detail: &RepoDetail, record: &FamilyRecord) -> SearchedLicence {
     let Some(upstream) = record.licenses.get(&record.upstream_license) else {
         // A record without its own licence, which gen_catalog never lets through.
-        let licence = label_licence(
-            detail,
-            "unknown",
-            "Unknown licence",
-            Commercial::Unclear,
-            CHECK_THE_LICENCE,
-            tree_url(detail),
-        );
         return SearchedLicence {
-            licence,
+            licence: unstated_licence(detail, tree_url(detail)),
             label_mismatch: None,
         };
     };
@@ -490,29 +495,26 @@ pub fn searched_licence(detail: &RepoDetail, record: &FamilyRecord) -> SearchedL
             )),
         };
     }
-    // Uploader text: made safe before it is kept or shown.
+    // Uploader text: made safe before it is kept, as the licence's id only. Neither the
+    // licence's name nor the sentence shows it.
     let id = uploader_text(&label, 64);
-    let (name, sentence) = if label == "other" {
-        (
-            "The repository's own licence".to_string(),
-            format!("The repository has its own licence; {family} is {upstream_words}."),
-        )
+    let (name, says) = if label == UNSTATED {
+        (NO_LICENCE_STATED, "states no licence")
     } else {
-        (
-            id.clone(),
-            format!("The repository says {id}; {family} is {upstream_words}."),
-        )
+        (OWN_LICENCE, "has its own licence")
     };
     SearchedLicence {
         licence: label_licence(
             detail,
             &id,
-            &name,
+            name,
             Commercial::Unclear,
             CHECK_THE_LICENCE,
             tree_url(detail),
         ),
-        label_mismatch: Some(sentence),
+        label_mismatch: Some(format!(
+            "The repository {says}; {family} is {upstream_words}."
+        )),
     }
 }
 
@@ -522,9 +524,10 @@ const LICENCE_FILES: [&str; 3] = ["LICENSE", "LICENSE.md", "LICENSE.txt"];
 /// The licence a generic model's file is under (design 11a): its repository's label, read
 /// through the labels harnessUI knows (the OpenRAIL ones amber "Commercial use allowed, with
 /// use rules"). `other` or a label harnessUI does not know, and no label at all, are "Check
-/// the licence" (red). Its link is the licence text where the publisher ships one at the
-/// repository's top (`LICENSE`, `LICENSE.md` or `LICENSE.txt`, at the pinned commit), else
-/// the repository's page at that commit.
+/// the licence" (red): named "The repository's own licence", with the label as the id only,
+/// and "No licence stated" for no label or the label `unknown`. Its link is the licence
+/// text where the publisher ships one at the repository's top (`LICENSE`, `LICENSE.md` or
+/// `LICENSE.txt`, at the pinned commit), else the repository's page at that commit.
 pub fn repo_licence(detail: &RepoDetail) -> GenLicence {
     let url = detail
         .files
@@ -549,18 +552,14 @@ pub fn repo_licence(detail: &RepoDetail) -> GenLicence {
                 plain_words(known.commercial),
                 url,
             ),
+            None if label == UNSTATED => unstated_licence(detail, url),
             None => {
-                // Uploader text: made safe before it is kept or shown.
+                // Uploader text: made safe before it is kept, and never the licence's name.
                 let id = uploader_text(&label, 64);
-                let name = if label == "other" {
-                    "The repository's own licence".to_string()
-                } else {
-                    id.clone()
-                };
                 label_licence(
                     detail,
                     &id,
-                    &name,
+                    OWN_LICENCE,
                     Commercial::Unclear,
                     CHECK_THE_LICENCE,
                     url,
@@ -575,8 +574,8 @@ pub fn repo_licence(detail: &RepoDetail) -> GenLicence {
 fn unstated_licence(detail: &RepoDetail, url: String) -> GenLicence {
     label_licence(
         detail,
-        "unknown",
-        "Unknown licence",
+        UNSTATED,
+        NO_LICENCE_STATED,
         Commercial::Unclear,
         CHECK_THE_LICENCE,
         url,
@@ -584,7 +583,9 @@ fn unstated_licence(detail: &RepoDetail, url: String) -> GenLicence {
 }
 
 /// "Check the licence" (red) for a file of repository `repo` at `revision` whose listing
-/// could not be read, so its label is not known (ruling S4-licence-ref).
+/// could not be read, so its label is not known (ruling S4-licence-ref). It is the licence
+/// of a repository that states none, words and all: a saved model keeps only the id
+/// `unknown` for both, and its licences read back as its plan named them.
 pub fn unread_licence(repo: &str, revision: &str) -> GenLicence {
     let detail = RepoDetail {
         id: repo.to_string(),
@@ -926,7 +927,7 @@ mod tests {
             other.label_mismatch.as_deref(),
             Some("The repository has its own licence; Z-Image Turbo is Apache 2.0.")
         );
-        // An unknown label is uploader text: shown made safe, and red.
+        // An unknown label is uploader text: kept made safe as the id, not shown, and red.
         let odd = searched_licence(
             &relabelled("repo-z-image-turbo-gguf.json", Some("my\u{202E}licence")),
             rec,
@@ -1041,7 +1042,7 @@ mod tests {
         // A licence file in a folder is not the repo's.
         let deep = repo_licence(&detail_labelled("mit", &["docs/LICENSE.md"]));
         assert!(deep.url.contains("/tree/"), "{}", deep.url);
-        // No label, or one harnessUI does not know (shown made safe): check the licence.
+        // No label, or one harnessUI does not know (kept made safe): check the licence.
         let none = RepoDetail {
             license: None,
             ..detail_labelled("x", &[])
@@ -1074,6 +1075,105 @@ mod tests {
         assert_eq!(
             unread.url,
             format!("https://huggingface.co/someone/other/tree/{COMMIT}")
+        );
+    }
+
+    /// 0.3.0 (known item D15: a page read "Diffusion model · qwen-research"): a label
+    /// harnessUI does not know is never shown as it comes. It stays the licence's id, and
+    /// the licence is named in the words the label `other` has; a repository that states no
+    /// licence, or labels it `unknown`, says so. What each allows is as it was.
+    #[test]
+    fn a_label_harnessui_does_not_know_is_named_in_words_never_as_it_comes() {
+        let own = repo_licence(&detail_labelled("qwen-research", &[]));
+        assert_eq!(
+            (own.id.as_str(), own.name.as_str()),
+            ("qwen-research", "The repository's own licence")
+        );
+        let other = repo_licence(&detail_labelled("other", &[]));
+        assert_eq!(
+            (other.id.as_str(), other.name.as_str()),
+            ("other", "The repository's own licence")
+        );
+        // Uploader text is kept made safe, as the id only.
+        let odd = repo_licence(&detail_labelled("my\u{202E}licence", &[]));
+        assert_eq!(
+            (odd.id.as_str(), odd.name.as_str()),
+            ("my[U+202E]licence", "The repository's own licence")
+        );
+        // No label, and the label `unknown` in any case: no licence stated, one licence.
+        let none = RepoDetail {
+            license: None,
+            ..detail_labelled("x", &[])
+        };
+        let stated_none = [
+            repo_licence(&none),
+            repo_licence(&detail_labelled("unknown", &[])),
+            repo_licence(&detail_labelled("Unknown", &[])),
+        ];
+        for l in &stated_none {
+            assert_eq!(
+                (l.id.as_str(), l.name.as_str()),
+                ("unknown", "No licence stated")
+            );
+            assert_eq!(l, &stated_none[0]);
+        }
+        // Each of them is still "Check the licence", red.
+        for l in [&own, &other, &odd, &stated_none[0]] {
+            assert_eq!(
+                (l.badge(), l.commercial_outputs, l.plain_words.as_str()),
+                (
+                    Badge::Red,
+                    Commercial::Unclear,
+                    "Check the licence before you use what you make."
+                ),
+                "{}",
+                l.id
+            );
+        }
+        // A family's file in a repository with such a label is named the same way.
+        let rec = &families()[&GenFamily::ZImageTurbo];
+        let named = |label: &str| {
+            let l = searched_licence(
+                &relabelled("repo-z-image-turbo-gguf.json", Some(label)),
+                rec,
+            );
+            (l.licence.id, l.licence.name)
+        };
+        assert_eq!(
+            named("qwen-research"),
+            (
+                "qwen-research".to_owned(),
+                "The repository's own licence".to_owned()
+            )
+        );
+        assert_eq!(
+            named("unknown"),
+            ("unknown".to_owned(), "No licence stated".to_owned())
+        );
+        // The sentence beside it says the same in words, without the label.
+        let says = |label: &str| {
+            searched_licence(
+                &relabelled("repo-z-image-turbo-gguf.json", Some(label)),
+                rec,
+            )
+            .label_mismatch
+        };
+        assert_eq!(
+            says("qwen-research").as_deref(),
+            Some("The repository has its own licence; Z-Image Turbo is Apache 2.0.")
+        );
+        assert_eq!(says("qwen-research"), says("other"));
+        assert_eq!(
+            says("unknown").as_deref(),
+            Some("The repository states no licence; Z-Image Turbo is Apache 2.0.")
+        );
+        // A listing that could not be read has the id `unknown` too, and a saved model
+        // keeps only the id: it reads the same words.
+        assert_eq!(unread_licence("someone/model", COMMIT), repo_licence(&none));
+        // A label harnessUI knows keeps its own name.
+        assert_eq!(
+            repo_licence(&detail_labelled("MIT", &[])).name,
+            "MIT License"
         );
     }
 
