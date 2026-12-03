@@ -103,10 +103,12 @@ export function ReadAloudNote(props: { readKey: ReadKey; onRetry: () => void }) 
 }
 
 /** Under the reply being written, while it is read aloud (*Read replies aloud*): its button,
- *  getting ready or Stop reading, with its words beside it; and what is said about it. */
-export function LiveReadAloud() {
+ *  getting ready or Stop reading, with its words beside it; and what is said about it. Task FW1:
+ *  given `ended` (the chat draws it so once the reply ended with nothing stored for it), only its
+ *  button, while what was queued of it is read: a failure is not said under a reply that is gone. */
+export function LiveReadAloud(props: { ended?: boolean }) {
   const state = useReadAloud((s) => readState(s, LIVE));
-  if (state === "idle") return null;
+  if (state === "idle" || (props.ended && state === "error")) return null;
   return (
     // Kept a little further from the message box below it (0.3.0 VP2: at 720x480 the row sat
     // close on top of it).

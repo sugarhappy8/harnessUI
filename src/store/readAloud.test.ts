@@ -368,7 +368,9 @@ describe("Read replies aloud: the reply being written", () => {
     expect(readState(useReadAloud.getState(), 5)).toBe("idle");
   });
 
-  it("a reply that ends with nothing stored: what was queued is read to its end, then the reading ends, no longer under the reply being written (0.3.0 VP2)", async () => {
+  // Task FW1 (Task VP2's review): its last queued sentences had no Stop: the reading left the
+  // reply being written and went under no button.
+  it("a reply that ends with nothing stored: what was queued is read to its end under the reply being written's Stop reading, then the reading ends", async () => {
     useVoice.setState({ prefs: { ...PREFS, readAloud: true } });
     unfollow = followReplies();
     await send();
@@ -381,21 +383,56 @@ describe("Read replies aloud: the reply being written", () => {
     emit({ type: "finished", status: "complete", message: null });
     await flush();
     expect(useApp.getState().generation).toBeNull();
-    expect(useReadAloud.getState().reading).not.toBe(LIVE);
-    expect(readState(useReadAloud.getState(), LIVE)).toBe("idle");
-    // The sentences already queued are still read...
+    // The sentences already queued are still read, under the reply being written's button...
+    expect(readState(useReadAloud.getState(), LIVE)).toBe("playing");
     asked[1]!.answer();
     await flush();
     await ended();
+    expect(readState(useReadAloud.getState(), LIVE)).toBe("playing");
     asked[2]!.answer();
     await flush();
     await ended();
     expect(sentencesSaid()).toEqual(["One sentence here.", "Two sentences here.", "Three"]);
     await ended();
-    // ...and then it is over: nothing is asked or played any more.
+    // ...and then it is over: nothing is asked or played any more, and the button goes.
     expect(useReadAloud.getState().reading).toBeNull();
+    expect(readState(useReadAloud.getState(), LIVE)).toBe("idle");
     expect(asked).toHaveLength(3);
     expect(audio().paused).toBe(true);
+  });
+
+  it("a reply that ends with nothing stored: its Stop reading stops what is left of the queue", async () => {
+    useVoice.setState({ prefs: { ...PREFS, readAloud: true } });
+    unfollow = followReplies();
+    await send();
+    emit({ type: "content", text: "One sentence here. Two sentences here. Three" });
+    await flush();
+    asked[0]!.answer();
+    await flush();
+    emit({ type: "finished", status: "complete", message: null });
+    await flush();
+    useReadAloud.getState().stop();
+    await flush();
+    expect(api.voiceSpeakCancel).toHaveBeenCalledWith(asked[1]!.id);
+    expect(readState(useReadAloud.getState(), LIVE)).toBe("idle");
+    expect(asked).toHaveLength(2);
+  });
+
+  it("a reply that ends with nothing stored: a failure of what is left is not said under a reply that is gone", async () => {
+    useVoice.setState({ prefs: { ...PREFS, readAloud: true } });
+    unfollow = followReplies();
+    await send();
+    emit({ type: "content", text: "One sentence here. Two sentences here. Three" });
+    await flush();
+    asked[0]!.answer();
+    await flush();
+    emit({ type: "finished", status: "complete", message: null });
+    await flush();
+    asked[1]!.refuse(ENGINE_STOPPED);
+    await flush();
+    await ended();
+    expect(useReadAloud.getState().reading).toBeNull();
+    expect(readState(useReadAloud.getState(), LIVE)).toBe("idle");
   });
 
   it("a reply that ends with nothing stored never moves its reading onto an older reply (0.3.0 VP2)", async () => {
@@ -411,7 +448,8 @@ describe("Read replies aloud: the reply being written", () => {
     emit({ type: "finished", status: "complete", message: null });
     await flush();
     expect(readState(useReadAloud.getState(), 3)).toBe("idle");
-    expect(readState(useReadAloud.getState(), LIVE)).toBe("idle");
+    // It stays the reply being written's while what was queued is read (Task FW1).
+    expect(readState(useReadAloud.getState(), LIVE)).toBe("playing");
   });
 
   it("drops an attempt the app threw away, and reads the one that replaced it", async () => {

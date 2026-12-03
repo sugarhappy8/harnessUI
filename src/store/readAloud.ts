@@ -11,8 +11,10 @@
 // With *Read replies aloud* on (Settings → Voice), the reply being written in the open chat is
 // read as its sentences arrive (`followReplies`, which the chat starts): only whole ones, the
 // rest once the reply ends, under the key `LIVE` until the reply is stored, then under the stored
-// reply's id, whose own button stops it. A new send, Stop, another chat, or leaving the chat
-// stops the reading; an attempt the app throws away is not read on.
+// reply's id, whose own button stops it (Task FW1: a reply that ends with nothing stored stays
+// under `LIVE`, whose row the chat keeps with its Stop reading, until what was queued is read). A
+// new send, Stop, another chat, or leaving the chat stops the reading; an attempt the app throws
+// away is not read on.
 import { create } from "zustand";
 import * as ipc from "../lib/ipc";
 import { MAX_SPEAK_CHARS, readySentences, sentences, speechText } from "../lib/speech";
@@ -56,9 +58,12 @@ const SECOND_PIECE = 400;
 
 /** One reading: the sentences still to ask for, and what is on its way. */
 interface Session {
-  /** What it reads; `null` once no reply on screen shows it (a reply being written that ended
-   *  with nothing stored: what was queued is read to its end, under no button). */
-  key: ReadKey | null;
+  /** What it reads. */
+  key: ReadKey;
+  /** Task FW1: the reply being written ended with nothing stored for it: what was queued is read
+   *  to its end under the reply being written's row (its Stop reading), and a failure, under no
+   *  reply on screen, only leaves its code in the log. */
+  unstored: boolean;
   queue: string[];
   /** More sentences may come (the reply is still being written). */
   open: boolean;
@@ -160,6 +165,7 @@ function begin(key: ReadKey, queue: string[], open: boolean): void {
   if (session) end(session);
   const s: Session = {
     key,
+    unstored: false,
     queue: [...queue],
     open,
     pieces: 0,
@@ -288,11 +294,11 @@ function end(s: Session, error?: ErrorInfo): void {
   const current = session === s;
   if (current) session = null;
   // A failure is said under its reply; with none on screen, only its code is kept, in the log.
-  if (error && s.key === null) console.warn("Read aloud: a reading under no reply failed", error.code);
+  if (error && s.unstored) console.warn("Read aloud: a reading under no reply failed", error.code);
   const key = s.key;
   useReadAloud.setState((st) => ({
     ...(current ? { reading: null, playing: false } : {}),
-    ...(error && key !== null ? { failed: { ...st.failed, [String(key)]: error } } : {}),
+    ...(error && !s.unstored ? { failed: { ...st.failed, [String(key)]: error } } : {}),
   }));
 }
 
@@ -304,7 +310,7 @@ function failed(s: Session, e: unknown): void {
   if (error.code === "voice_no_model") {
     // Pressed by the person: Voice opens and says why. While a reply is written, it is said
     // under the reply instead, with Open Voice: the chat does not change under the person.
-    if (s.key === LIVE || s.key === null) return end(s, failure(READ_ALOUD.noModel, error.code));
+    if (s.key === LIVE) return end(s, failure(READ_ALOUD.noModel, error.code));
     end(s);
     return openVoiceForModel();
   }
@@ -347,7 +353,8 @@ function followText(text: string): void {
 /** The reply was written to its end: its last sentences are read, and the reading goes on under
  *  the stored reply's id (its button stops it); a failure moves there too. With no stored reply
  *  for it (never an older one: 0.3.0 VP2), what was queued is read to its end, then the reading
- *  ends; it is no longer the reply being written's. */
+ *  ends; Task FW1: meanwhile it stays the reply being written's, whose row (`LiveReadAloud`) the
+ *  chat keeps with its Stop reading. */
 function turnEnded(): void {
   if (following === null) return;
   queueLive(readySentences(following.text, true));
@@ -360,9 +367,10 @@ function turnEnded(): void {
   if (s) {
     s.open = false;
     s.wake?.();
-    const key = last ? last.id : null;
-    s.key = key;
-    useReadAloud.setState((st) => ({ reading: st.reading === LIVE ? key : st.reading }));
+    if (last) {
+      s.key = last.id;
+      useReadAloud.setState((st) => ({ reading: st.reading === LIVE ? last.id : st.reading }));
+    } else s.unstored = true;
   }
   const failedLive = useReadAloud.getState().failed[LIVE];
   if (failedLive && last) {
