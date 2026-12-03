@@ -1860,6 +1860,10 @@ describe("Read aloud's and Settings → Voice's words (0.3.0 W4)", () => {
     expect(v.runOn).toBe("Run voice on");
     expect(v.runOnChoice).toEqual({ auto: "Automatic", processor: "Processor only" });
     expect(v.defaultFolder).toBe("harnessUI/voice in your home folder");
+    // Task FW2: what was made before stays in the old folder, found again only from there.
+    expect(v.folderChanged).toBe(
+      "New clips and voices go to the new folder. Those made before stay in the old one, and show again only when you change the folder back.",
+    );
     expect(v.changeFolder).toBe("Change…");
     expect(v.manage).toBe("Manage voices");
     expect(v.make).toBe("Make a voice from your audio");

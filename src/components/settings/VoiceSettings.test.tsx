@@ -205,14 +205,16 @@ describe("Settings → Voice", () => {
     expect(screen.queryByText("Voice runs on the processor while Studio is working.")).toBeNull();
   });
 
-  it("changes the folder for new clips and voices, says those made stay where they are, and goes back to the default", async () => {
+  it("changes the folder for new clips and voices, says those made before show again only from the old folder, and goes back to the default", async () => {
     await shown();
     dialog.open.mockResolvedValue("/home/me/Voice clips");
     await click(screen.getByRole("button", { name: "Change…" }));
     expect(dialog.open).toHaveBeenCalledWith({ directory: true, multiple: false });
     expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ folder: "/home/me/Voice clips" });
     screen.getByText("/home/me/Voice clips");
-    screen.getByText("New clips and voices go to the new folder; those made already stay where they are.");
+    screen.getByText(
+      "New clips and voices go to the new folder. Those made before stay in the old one, and show again only when you change the folder back.",
+    );
     await click(screen.getByRole("button", { name: "Use the default folder" }));
     expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ folder: null });
     screen.getByText("harnessUI/voice in your home folder");

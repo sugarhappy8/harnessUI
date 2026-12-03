@@ -1166,6 +1166,11 @@ async fn bytes_gives_the_clip_s_sound_and_a_missing_file_says_so() {
     let missing = s.clips.bytes(&done.id).await.unwrap_err();
     assert_eq!(missing.code, "voice_clip_missing");
     assert_eq!(missing.message, "This clip's sound file could not be read.");
+    // Task FW2: a clip made before the Voice folder changed stays in the old one.
+    assert_eq!(
+        missing.next_step,
+        "If you changed the Voice folder in Settings, change it back. Or make the clip again."
+    );
     assert_eq!(
         s.clips.bytes("no-such-clip").await.unwrap_err().code,
         "not_found"

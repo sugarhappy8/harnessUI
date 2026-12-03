@@ -404,12 +404,13 @@ pub fn sound_unreadable(details: impl Into<String>) -> AppError {
     )
 }
 
-/// A clip's sound file is missing or cannot be read.
+/// A clip's sound file is missing or cannot be read: often a clip made before the Voice
+/// folder changed, which stays in the old one (Task FW2).
 pub fn clip_missing() -> AppError {
     AppError::new(
         "voice_clip_missing",
         "This clip's sound file could not be read.",
-        "Try again, or make the clip again.",
+        "If you changed the Voice folder in Settings, change it back. Or make the clip again.",
         "the clip's file is missing or cannot be read",
     )
 }

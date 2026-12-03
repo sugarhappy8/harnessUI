@@ -3429,7 +3429,9 @@ export const VOICE_SETTINGS = {
   defaultFolder: `${APP_NAME}/voice in your home folder`,
   changeFolder: STUDIO_SETTINGS.changeFolder,
   useDefault: "Use the default folder",
-  folderChanged: "New clips and voices go to the new folder; those made already stay where they are.",
+  /** Said once the folder is changed: what was made before stays in the old folder (Task FW2). */
+  folderChanged:
+    "New clips and voices go to the new folder. Those made before stay in the old one, and show again only when you change the folder back.",
   yours: VOICE.voices.title,
   /** "No voices yet.", "1 voice", "2 voices". */
   count: (n: number) => (n === 0 ? VOICE.voices.none : n === 1 ? "1 voice" : `${n} voices`),
