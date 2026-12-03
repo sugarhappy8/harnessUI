@@ -3,6 +3,7 @@
 // promises settle, and Voice shown. vi.mock works per test file, so each file mocks
 // "../../lib/ipc", "./api" and "../studio/api" itself before it imports this module.
 // Task W2 adds a menu opened as a pointer opens it, and the sound jsdom lacks (`fakeSound`).
+// Task W3 adds the canvas jsdom lacks (`fakeCanvas`), for the waveforms of *Make a voice*.
 import { act, fireEvent, render } from "@testing-library/react";
 import { vi } from "vitest";
 import type { DownloadGroup } from "../../../lib/types";
@@ -174,6 +175,42 @@ export function fakeSound() {
       URL.createObjectURL = original.create;
       URL.revokeObjectURL = original.revoke;
       for (const spy of [paused, play, pause, load]) spy.mockRestore();
+    },
+  };
+}
+
+/** One bar a waveform drew: where (in the canvas's own pixels) and in which colour. */
+export interface Drawn {
+  x: number;
+  width: number;
+  colour: string;
+}
+
+/** The canvas jsdom lacks (Task W3): a 2D context that keeps each bar drawn (`fillRect`) with
+ *  the colour it was drawn in. `drawings` holds one list of bars per time the canvas was
+ *  cleared and drawn again, the newest last; `restore` puts jsdom back. */
+export function fakeCanvas() {
+  const drawings: Drawn[][] = [];
+  const original = HTMLCanvasElement.prototype.getContext;
+  const context = {
+    fillStyle: "" as string,
+    setTransform: vi.fn(),
+    scale: vi.fn(),
+    clearRect: vi.fn(() => {
+      drawings.push([]);
+    }),
+    fillRect: vi.fn((x: number, _y: number, width: number) => {
+      if (drawings.length === 0) drawings.push([]);
+      drawings[drawings.length - 1]!.push({ x, width, colour: String(context.fillStyle) });
+    }),
+  };
+  HTMLCanvasElement.prototype.getContext = vi.fn(() => context) as unknown as typeof original;
+  return {
+    drawings,
+    /** The bars of the newest drawing. */
+    last: (): Drawn[] => drawings[drawings.length - 1] ?? [],
+    restore() {
+      HTMLCanvasElement.prototype.getContext = original;
     },
   };
 }
