@@ -1049,6 +1049,35 @@ async fn the_download_reuses_the_pages_listing() {
     assert_eq!(hf.reads(), reads);
 }
 
+/// 0.3.0 (Task VB): a gated repository's download is refused as the Models screens refuse
+/// one, before anything starts: without a token (401) it needs one, and with a token whose
+/// account has not accepted the terms (403) it needs the terms accepted.
+#[tokio::test]
+async fn a_gated_download_needs_a_token_or_the_terms_first() {
+    for (status, code) in [(401, "hf_needs_token"), (403, "hf_needs_terms")] {
+        let url = models::sd::testing::serve(move |_, _| refusal(status)).await;
+        let d = Downloads::new();
+        let commit = "d".repeat(40);
+        let e = plan_repo_download(
+            &HfClient::for_test(&url),
+            &RateLimit::new(),
+            &d.models,
+            &[],
+            &pick(
+                "o/Gated-TTS-GGUF",
+                &commit,
+                "tts-Q8_0.gguf",
+                "mmproj-tts-F16.gguf",
+            ),
+        )
+        .await
+        .err()
+        .unwrap();
+        assert_eq!(e.code, code, "{status}");
+        assert_eq!(std::fs::read_dir(&d.models).unwrap().count(), 0);
+    }
+}
+
 #[test]
 fn names_and_ids() {
     assert_eq!(
