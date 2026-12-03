@@ -1458,6 +1458,9 @@ describe("Voice's words (0.3.0)", () => {
     expect(VOICE.firstRun).toEqual({
       title: "Get a voice model",
       intro: "A voice model speaks your text on this computer: free, and nothing is sent.",
+      // Task WW1: the strip over the clips once the last model is deleted.
+      clipsStay: "Your clips stay here. To make new ones, get a voice model.",
+      choose: "Choose a model",
     });
     expect(VOICE.getModels).toEqual({
       title: "Get models",
