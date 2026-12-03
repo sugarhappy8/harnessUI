@@ -28,6 +28,7 @@ import {
   MODEL_SHEET,
   REGIONAL_USE,
   revenueLimit,
+  SAME_NAME,
   SETUP,
   STUDIO_DOWNLOADS,
   STUDIO_TIME,
@@ -40,6 +41,7 @@ import { canPick, useStudio } from "../../store/studio";
 import { visiblePath } from "../FolderChip";
 import { Tip } from "../ui/Tip";
 import { FOCUS_RING } from "../ui/styles";
+import { ApartWords } from "./ApartWords";
 import { BrowserLink, modelPage } from "./BrowserLink";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { DownloadState, pickNewModelAndFocus, useModelDownload, useShownDownload } from "./DownloadState";
@@ -618,22 +620,30 @@ function DeleteButton(props: {
   );
 }
 
-/** A model on this computer: its name, type, size and fit, then *Repair* (when this version can
- *  run it; else why it cannot) and *Delete*. While it downloads again, how far that got in place
- *  of *Repair*. */
-export function InstalledCard(props: { row: InstalledLocal; onError: (e: unknown) => void }) {
+/** A model on this computer: its name (with what tells it from another installed model of that
+ *  name, `apart`, muted under it), type, size and fit, then *Repair* (when this version can run
+ *  it; else why it cannot) and *Delete*. While it downloads again, how far that got in place of
+ *  *Repair*. */
+export function InstalledCard(props: { row: InstalledLocal; apart?: string | null; onError: (e: unknown) => void }) {
   const { row } = props;
   const deleteLocal = useStudio((s) => s.deleteLocal);
   const download = useModelDownload(row.id);
-  // A name from a search can hold any character: shown with invisible ones as codes.
-  const name = visiblePath(row.name);
+  // A name from a search can hold any character: shown with invisible ones as codes. With what
+  // tells it apart, it names the card, its question and its download's buttons.
+  const shownName = visiblePath(row.name);
+  const name = SAME_NAME.named(shownName, props.apart);
   const usable = row.model.usable;
   const type = typeLabel(row);
   return (
     <article aria-label={name} data-installed-card={row.id} className={MODEL_CARD}>
       <div className="min-w-0">
-        <h3 className="truncate text-[15px] leading-snug font-semibold">
-          <bdi dir="ltr">{name}</bdi>
+        <h3 className="text-[15px] leading-snug font-semibold">
+          {/* Two lines for a long name, so that its end shows: names of one repository differ
+              there ("… (BF16)", "… (Q8_0)"). */}
+          <span className="line-clamp-2 break-words">
+            <bdi dir="ltr">{shownName}</bdi>
+          </span>
+          {props.apart && <ApartWords apart={props.apart} className="block text-xs font-normal break-words" />}
         </h3>
         <p className="text-meta">{type ?? MODEL_SHEET.needsSetup}</p>
       </div>

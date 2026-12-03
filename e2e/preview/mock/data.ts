@@ -5,6 +5,7 @@
 // Face search results, chats, and a loaded chat model.
 import { LOCAL, LOCAL_RUN, MODELS, RUN } from "../../../src/components/studio/fixtures/models";
 import type {
+  Apart,
   Estimate,
   FileLabel,
   Gate,
@@ -184,6 +185,30 @@ const GRAIN_LORA: Lora = {
   missing: false,
 };
 
+/** `?names=1`: the picture results start with a repository whose files share their names, to
+ *  show what tells them apart in its detail panel (0.3.0 Task F8); and two files of one
+ *  repository are installed, which get one model name, and two more download, to show what tells
+ *  them apart on Get models' cards, in the model sheet and in the downloads lists (fix round 1). */
+const sameNames = params.get("names") === "1";
+const QWEN_REPO = "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized";
+
+/** A file of the reported repository installed as the backend names it (`setup_plan::plan_file`). */
+function qwenInstalled(path: string, name: string): InstalledLocal {
+  const base = LOCAL.installed[0]!;
+  const id = `hf:${QWEN_REPO}:${path}`;
+  return { ...base, id, name, source: "search", model: { ...base.model, id, displayName: name } };
+}
+
+const SAME_NAMED_INSTALLED: InstalledLocal[] = sameNames
+  ? [
+      qwenInstalled("qwen-image-2.1-step90000-BF16.gguf", "Qwen-Image-2.1-Uncensored-Omni-Quantized (BF16)"),
+      qwenInstalled(
+        "qwen-image-2.1-step90000-BF16/diffusion_pytorch_model.safetensors",
+        "Qwen-Image-2.1-Uncensored-Omni-Quantized (BF16)",
+      ),
+    ]
+  : [];
+
 export const LOCAL_MODELS: LocalModels = {
   ...LOCAL,
   noticeAccepted,
@@ -193,6 +218,7 @@ export const LOCAL_MODELS: LocalModels = {
       m.kind === "video" ? { ...m, fit: { ...m.fit, eta: { lowMs: 330_000, highMs: 400_000, measured: true, leftMs: null } } } : m,
     ),
     SDXL_INPAINT,
+    ...SAME_NAMED_INSTALLED,
   ],
   loras: [...LOCAL.loras, ANIME_LORA, GRAIN_LORA],
 };
@@ -495,11 +521,12 @@ function planOf(
   };
 }
 
-const view = (path: string, gb: number, quant: string | null, label: FileLabel): RepoFileView => ({
+const view = (path: string, gb: number, quant: string | null, label: FileLabel, apart: Apart | null = null): RepoFileView => ({
   path,
   sizeBytes: Math.round(gb * GIB),
   quant,
   label,
+  apart,
 });
 
 const Z_IMAGE_WORKS: FileLabel = {
@@ -561,7 +588,10 @@ const HITS: Record<SearchFilter, LocalSearchHit[]> = {
   ],
 };
 
+const SAME_NAMES = "someone/Z-Image-Turbo-two-versions";
+
 export function searchFor(filter: SearchFilter): LocalSearchPage {
+  if (sameNames && filter === "pictures") return { items: [hit(SAME_NAMES, 7_412, 38, Z_IMAGE_VERDICT), ...HITS.pictures] };
   return { items: HITS[filter] };
 }
 
@@ -603,7 +633,7 @@ function wanRepo(repo: string): LocalRepo {
       ],
       [APACHE],
     );
-    return { file: high, quant, label: label("high"), plan, best: i === 3 };
+    return { file: high, name: quant, quant, label: label("high"), plan, best: i === 3, apart: null };
   });
   return {
     repo,
@@ -638,6 +668,39 @@ export function repoFor(repo: string): LocalRepo {
     byHandRecipes: [],
   };
   if (repo.includes("Wan2.2")) return wanRepo(repo);
+  if (repo === SAME_NAMES) {
+    // Two versions of one model, each in a folder of its own with the same file names, and a
+    // GGUF file. Named and told apart as the backend does it (`studio::apart`): a choice by its
+    // quantisation when no other has it, else by its file's name; files of one name by the end
+    // of their folders.
+    const choices: [string, string, number, Apart | null][] = [
+      ["z_image_turbo-Q8_0.gguf", "Q8_0", 6.7, null],
+      ["turbo/z_image.safetensors", "", 12.3, { folder: "turbo" }],
+      ["base/z_image.safetensors", "", 12.3, { folder: "base" }],
+    ];
+    const fileViews = [
+      ...choices.map(([file, quant, gb]) => view(file, gb, quant || null, Z_IMAGE_WORKS)),
+      view("turbo/vae/ae.safetensors", 0.31, null, { extra: { role: "vae" } }, { folder: "turbo/vae" }),
+      view("base/vae/ae.safetensors", 0.31, null, { extra: { role: "vae" } }, { folder: "base/vae" }),
+      view("z_image_turbo_nf4.safetensors", 3.4, null, { cannotRun: { reason: "bnb4", version: "z-image" } }),
+    ];
+    return {
+      ...base,
+      summary: "Z-Image in two versions, Turbo and Base, each in a folder of its own.",
+      verdict: Z_IMAGE_VERDICT,
+      files: choices.map(([file, quant, gb, apart], i) => ({
+        file,
+        name: quant || file.split("/").pop()!,
+        quant,
+        label: Z_IMAGE_WORKS,
+        plan: zImagePlan(file, gb),
+        best: i === 0,
+        apart,
+      })),
+      fileViews,
+      readFiles: fileViews.length,
+    };
+  }
   if (repo.endsWith("-GGUF")) {
     const quants: [string, string, number][] = [
       ["z_image_turbo-Q4_K.gguf", "Q4_K", 3.6],
@@ -651,10 +714,12 @@ export function repoFor(repo: string): LocalRepo {
       verdict: Z_IMAGE_VERDICT,
       files: quants.map(([file, quant, gb], i) => ({
         file,
+        name: quant,
         quant,
         label: Z_IMAGE_WORKS,
         plan: zImagePlan(file, gb),
         best: i === 0,
+        apart: null,
       })),
       fileViews,
       readFiles: fileViews.length,
@@ -674,7 +739,7 @@ export function repoFor(repo: string): LocalRepo {
       ...base,
       summary: "SDXL 1.0 base: a general picture model, 1024 px.",
       verdict: { works: { version: "sdxl", kind: "picture" } },
-      files: [{ file, quant: "fp16", label, plan, best: true }],
+      files: [{ file, name: "fp16", quant: "fp16", label, plan, best: true, apart: null }],
       licence: OPENRAIL,
       licences: [OPENRAIL],
       fileViews: [view(file, 6.46, "fp16", label)],
@@ -839,6 +904,24 @@ export function zimageDownload(): DownloadGroup {
     generatorKind: "image",
     genModelId: "z-image-turbo-q4",
   };
+}
+
+/** `?names=1`: two files of the reported repository downloading, which get one model name. */
+export function sameNamedDownloads(): DownloadGroup[] {
+  if (!sameNames) return [];
+  const label = "Qwen-Image-2.1-Uncensored-Omni-Quantized";
+  return [
+    ["group-fp8", "qwen-image-2.1-step90000-FP8-comfy.safetensors", 0.42],
+    ["group-int8", "qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors", 0.17],
+  ].map(([id, path, done]) => ({
+    ...zimageDownload(),
+    id: id as string,
+    repo: QWEN_REPO,
+    label,
+    bytesTotal: 20 * GIB,
+    bytesDone: Math.round((done as number) * 20 * GIB),
+    genModelId: `hf:${QWEN_REPO}:${path as string}`,
+  }));
 }
 
 // ---- the chat side ---------------------------------------------------------------------------------

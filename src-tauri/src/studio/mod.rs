@@ -30,6 +30,10 @@
 //!   models and the recommended list, each with its fit, licences and parts), Hugging Face
 //!   search and a repository's files, a fit at a size, download, delete and the note about
 //!   local models.
+//! - [`card`]: a model card's summary, as a repository's page shows it: its first paragraph
+//!   in plain words, never its markup.
+//! - [`apart`]: the name a repository's page lists each file under, and what tells two files
+//!   of one name apart.
 //! - [`import`]: adding a model file from this computer, copied into the models folder or used
 //!   where it is, and set up as a download is.
 //! - [`setup_plan`]: a searched file's, a file on this computer's or an installed model's
@@ -53,6 +57,8 @@
 //!   local job works.
 
 pub mod actions;
+pub mod apart;
+mod card;
 pub mod catalog;
 pub mod commands;
 pub mod deps;

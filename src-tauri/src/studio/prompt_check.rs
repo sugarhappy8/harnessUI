@@ -551,9 +551,25 @@ mod tests {
     /// build on a slow machine). Square brackets cost about what round ones do: on a
     /// processor with a slow path for subnormal floats, a plain `*=` made them about ten
     /// times slower (`times` in `runtime::sd::prompt_view`).
+    ///
+    /// A clock also counts the time the machine gives to other work (the other tests of the
+    /// run, other builds), which is not the check's cost: a read that took over a second is
+    /// made again, up to three times, and the fastest counts.
     #[test]
     fn the_worst_bracket_nesting_at_the_longest_local_prompt_is_read_in_time() {
         use std::time::{Duration, Instant};
+        let fastest_read = |prompt: &String| {
+            let mut fastest = Duration::MAX;
+            for _ in 0..3 {
+                let started = Instant::now();
+                assert!(!refuses(prompt));
+                fastest = fastest.min(started.elapsed());
+                if fastest < Duration::from_secs(1) {
+                    break;
+                }
+            }
+            fastest
+        };
         let half = LOCAL_PROMPT_MAX_CHARS / 2;
         let quarter = LOCAL_PROMPT_MAX_CHARS / 4;
         let worst = [
@@ -572,9 +588,7 @@ mod tests {
             .iter()
             .map(|prompt| {
                 assert_eq!(prompt.chars().count(), LOCAL_PROMPT_MAX_CHARS);
-                let started = Instant::now();
-                assert!(!refuses(prompt));
-                started.elapsed()
+                fastest_read(prompt)
             })
             .collect();
         for (prompt, took) in worst.iter().zip(&took) {

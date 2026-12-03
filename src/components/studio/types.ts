@@ -860,23 +860,38 @@ export interface LocalSearchPage {
   items: LocalSearchHit[];
 }
 
+/** What a file shown under a name another file on its page has says beside that name (the
+ *  backend's `studio::apart`): its quantisation or precision ("BF16") when each of them has its
+ *  own, else the end of its folder in the repository ("fp8", "v2/unet"; "" for a file at the
+ *  top). */
+export type Apart = { format: string } | { folder: string };
+
 /** A file of a repository with what Studio found it is. */
 export interface RepoFileView {
   path: string;
   sizeBytes: number;
   quant: string | null;
   label: FileLabel;
+  /** What tells it from another file its page shows under its name, a main file's choice or
+   *  another of the repository's other files; `null` when none has. */
+  apart: Apart | null;
 }
 
 /** A main file of a searched repository that works in Studio, with its set-up plan. */
 export interface LocalFileChoice {
   file: string;
+  /** The name its choice shows: its quantisation or precision when no other choice has the
+   *  same ("Q4_K_M"), else its file's name. */
+  name: string;
   /** "Q4_K_M", or "fp16"/"fp32" for a diffusers folder; "" when its name says none. */
   quant: string;
   label: FileLabel;
   plan: SetupPlan;
   /** "Best for this computer". */
   best: boolean;
+  /** What tells it from another file its page shows under its name, another choice or one of
+   *  the repository's other files; `null` when none has. */
+  apart: Apart | null;
 }
 
 /** A searched repository at its latest commit, as Studio reads it. */

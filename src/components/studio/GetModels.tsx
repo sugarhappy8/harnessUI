@@ -11,6 +11,7 @@ import { EngineLine } from "./EngineLine";
 import { CatalogCard, InstalledCard, LoraCard, ResultCard, useTokenSaved } from "./ModelCard";
 import { ModelDetail } from "./ModelDetail";
 import { ModelSearch } from "./ModelSearch";
+import { apartWords, installedApart } from "./sameName";
 import { LocalNotice } from "./LocalNotice";
 import { MODEL_GRID, SECONDARY_BUTTON } from "./styles";
 import type {
@@ -381,6 +382,8 @@ function Results(props: { hits: LocalSearchHit[]; empty: string; onOpen(repo: st
 function OnThisComputer(props: { local: LocalModels; kind: MediaKind | null; onError(e: unknown): void }) {
   const { local, kind } = props;
   const models = kind === null ? [] : local.installed.filter((m) => m.kind === kind);
+  // Two installed models of one name each say what tells them apart.
+  const apart = installedApart(local.installed);
   const empty = models.length === 0 && local.loras.length === 0;
   return (
     <Section title={GET_MODELS.here} icon={HardDrive}>
@@ -388,9 +391,10 @@ function OnThisComputer(props: { local: LocalModels; kind: MediaKind | null; onE
         <Quiet>{kind === null ? GET_MODELS.noLorasHere : GET_MODELS.nothingHere}</Quiet>
       ) : (
         <div className={MODEL_GRID}>
-          {models.map((row) => (
-            <InstalledCard key={row.id} row={row} onError={props.onError} />
-          ))}
+          {models.map((row) => {
+            const said = apart.get(row.id);
+            return <InstalledCard key={row.id} row={row} apart={said ? apartWords(said) : null} onError={props.onError} />;
+          })}
           {local.loras.map((lora) => (
             <LoraCard key={lora.id} lora={lora} onError={props.onError} />
           ))}

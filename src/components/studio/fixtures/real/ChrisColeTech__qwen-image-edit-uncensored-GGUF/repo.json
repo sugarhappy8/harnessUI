@@ -2,7 +2,7 @@
   "repo": "ChrisColeTech/qwen-image-edit-uncensored-GGUF",
   "commit": "e457782c5687631f44e457134d7bbbb7daf6f072",
   "author": "ChrisColeTech",
-  "summary": "A pre-merged, quantized build of **Qwen-Image-Edit-2511** with two fine-tunes baked into the weights:",
+  "summary": "A pre-merged, quantized build of Qwen-Image-Edit-2511 with two fine-tunes baked into the weights:",
   "verdict": {
     "works": {
       "version": "qwen-image",
@@ -113,7 +113,7 @@
         "licences": [
           {
             "id": "unknown",
-            "name": "unknown",
+            "name": "No licence stated",
             "url": "https://huggingface.co/ChrisColeTech/qwen-image-edit-uncensored-GGUF/tree/e457782c5687631f44e457134d7bbbb7daf6f072",
             "sha256": "2f72b2e9d9e209901e40377f05e11a92afee5324751e10057d5a7f852d88a93e",
             "badge": "red",
@@ -139,7 +139,9 @@
         "needsEngine": false,
         "untested": false
       },
-      "best": false
+      "best": false,
+      "name": "Q8_0",
+      "apart": null
     },
     {
       "file": "split/diffusion_models/qwen-image-edit-2511-uncensored-Q6_K.gguf",
@@ -243,7 +245,7 @@
         "licences": [
           {
             "id": "unknown",
-            "name": "unknown",
+            "name": "No licence stated",
             "url": "https://huggingface.co/ChrisColeTech/qwen-image-edit-uncensored-GGUF/tree/e457782c5687631f44e457134d7bbbb7daf6f072",
             "sha256": "2f72b2e9d9e209901e40377f05e11a92afee5324751e10057d5a7f852d88a93e",
             "badge": "red",
@@ -269,7 +271,9 @@
         "needsEngine": false,
         "untested": false
       },
-      "best": false
+      "best": false,
+      "name": "Q6_K",
+      "apart": null
     },
     {
       "file": "split/diffusion_models/qwen-image-edit-2511-uncensored-Q4_K_M.gguf",
@@ -373,7 +377,7 @@
         "licences": [
           {
             "id": "unknown",
-            "name": "unknown",
+            "name": "No licence stated",
             "url": "https://huggingface.co/ChrisColeTech/qwen-image-edit-uncensored-GGUF/tree/e457782c5687631f44e457134d7bbbb7daf6f072",
             "sha256": "2f72b2e9d9e209901e40377f05e11a92afee5324751e10057d5a7f852d88a93e",
             "badge": "red",
@@ -399,7 +403,9 @@
         "needsEngine": false,
         "untested": false
       },
-      "best": true
+      "best": true,
+      "name": "Q4_K_M",
+      "apart": null
     }
   ],
   "loras": [],
@@ -417,7 +423,8 @@
           "parameters": 20430401088,
           "folder": false
         }
-      }
+      },
+      "apart": null
     },
     {
       "path": "split/diffusion_models/qwen-image-edit-2511-uncensored-Q6_K.gguf",
@@ -432,7 +439,8 @@
           "parameters": 20430401088,
           "folder": false
         }
-      }
+      },
+      "apart": null
     },
     {
       "path": "split/diffusion_models/qwen-image-edit-2511-uncensored-Q8_0.gguf",
@@ -447,7 +455,8 @@
           "parameters": 20430401088,
           "folder": false
         }
-      }
+      },
+      "apart": null
     },
     {
       "path": "split/text_encoders/Qwen2.5-VL-7B-Instruct-mmproj-f16.gguf",
@@ -457,7 +466,8 @@
         "extra": {
           "role": "llm-vision"
         }
-      }
+      },
+      "apart": null
     },
     {
       "path": "split/text_encoders/Qwen2.5-VL-7B-Instruct-q4_0.gguf",
@@ -467,7 +477,8 @@
         "extra": {
           "role": "llm"
         }
-      }
+      },
+      "apart": null
     },
     {
       "path": "split/vae/qwen_image_vae.safetensors",
@@ -477,12 +488,13 @@
         "extra": {
           "role": "vae"
         }
-      }
+      },
+      "apart": null
     }
   ],
   "licence": {
     "id": "unknown",
-    "name": "unknown",
+    "name": "No licence stated",
     "url": "https://huggingface.co/ChrisColeTech/qwen-image-edit-uncensored-GGUF/tree/e457782c5687631f44e457134d7bbbb7daf6f072",
     "sha256": "2f72b2e9d9e209901e40377f05e11a92afee5324751e10057d5a7f852d88a93e",
     "badge": "red",
@@ -494,7 +506,7 @@
   "licences": [
     {
       "id": "unknown",
-      "name": "unknown",
+      "name": "No licence stated",
       "url": "https://huggingface.co/ChrisColeTech/qwen-image-edit-uncensored-GGUF/tree/e457782c5687631f44e457134d7bbbb7daf6f072",
       "sha256": "2f72b2e9d9e209901e40377f05e11a92afee5324751e10057d5a7f852d88a93e",
       "badge": "red",

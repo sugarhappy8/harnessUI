@@ -2673,7 +2673,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             entry.licenses[&entry.parts[0].license].name,
-            "Unknown licence"
+            "No licence stated"
         );
     }
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Pause, Play, X } from "lucide-react";
 import * as ipc from "../../lib/ipc";
@@ -8,6 +8,8 @@ import { DOWNLOAD_KIND_WORDS, LOCAL_MODELS, downloadProgressWords } from "../../
 import { toErrorInfo } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
+import { ApartWords } from "../studio/ApartWords";
+import { apartWords, modelsApart } from "../studio/sameName";
 import { Badge } from "./Badge";
 import { tokenAction } from "./gated";
 
@@ -44,6 +46,12 @@ export function Downloads() {
     };
   }, []);
 
+  // 0.3.0: two picture or video models' downloads of one name each say what tells them apart.
+  const apart = useMemo(
+    () => modelsApart(groups.map((g) => ({ name: `${g.repo} · ${g.label}`, id: g.genModelId ?? g.loraId }))),
+    [groups],
+  );
+
   async function act(f: () => Promise<void>) {
     try {
       await f();
@@ -57,8 +65,9 @@ export function Downloads() {
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
       {groups.length === 0 && <p className="text-sm text-fg-muted">No downloads.</p>}
       <ul className="space-y-2">
-        {groups.map((g) => {
+        {groups.map((g, i) => {
           const savedPath = g.savedFile?.path;
+          const said = apart[i];
           const toSettings = tokenAction(g.error);
           const pct = g.bytesTotal > 0 ? Math.min(100, (g.bytesDone / g.bytesTotal) * 100) : 0;
           return (
@@ -75,6 +84,7 @@ export function Downloads() {
                     {/* 0.1.0 Studio: a picture or video model's download says so. */}
                     {g.generatorKind && <Badge>{DOWNLOAD_KIND_WORDS[g.generatorKind]}</Badge>}
                   </div>
+                  {said && <ApartWords apart={apartWords(said)} className="block text-xs break-words" />}
                   {/* 0.1.0 Studio: a picture or video model's row in Get models says it too. */}
                   <p className="text-xs text-fg-muted">{downloadProgressWords(g, formatBytes)}</p>
                 </div>

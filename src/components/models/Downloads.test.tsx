@@ -41,6 +41,36 @@ describe("Models → Downloads", () => {
     expect(new XMLSerializer().serializeToString(document.body)).not.toContain("\u202E");
   });
 
+  // 0.3.0 (known item D15, fix round 1): two files of one repository get one model name.
+  it("two downloads of one name each say what tells them apart under it; one of its own says nothing more", async () => {
+    const repo = "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized";
+    const base: Omit<DownloadGroup, "id"> = {
+      repo,
+      label: "Qwen-Image-2.1-Uncensored-Omni-Quantized (BF16)",
+      fileCount: 3,
+      bytesDone: 0,
+      bytesTotal: 1_000_000_000,
+      status: "queued",
+      error: null,
+      bytesPerSecond: null,
+      unverified: false,
+      generatorKind: "image",
+    };
+    ipcMock.listDownloads.mockResolvedValue([
+      { ...base, id: "a", genModelId: `hf:${repo}:qwen-image-2.1-step90000-BF16.gguf` },
+      { ...base, id: "b", genModelId: `hf:${repo}:qwen-image-2.1-step90000-BF16/diffusion_pytorch_model.safetensors` },
+      { ...base, id: "c", label: "Qwen-Image-2.1-Uncensored-Omni-Quantized (Q4_0)", genModelId: `hf:${repo}:qwen-image-2.1-step90000-Q4_0.gguf` },
+    ]);
+    await act(async () => {
+      render(<Downloads />);
+    });
+    const rows = screen.getAllByRole("listitem");
+    const said = within(rows[0]!).getByText("Top folder");
+    expect(said.closest("[data-apart]")!.className).toContain("text-fg-muted");
+    within(rows[1]!).getByText("Folder: qwen-image-2.1-step90000-BF16");
+    expect(rows[2]!.querySelector("[data-apart]")).toBeNull();
+  });
+
   it("[0.0.7 P6b] says when it is checking a file, with no time left to wait", async () => {
     ipcMock.listDownloads.mockResolvedValue([
       {

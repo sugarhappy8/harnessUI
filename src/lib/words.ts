@@ -2737,6 +2737,25 @@ export const MODEL_DETAIL = {
   duty: (obligation: string) => `The licence asks you to ${SETTING_WORDS.midSentence(obligation)}`,
   /** While a new plan is asked for, after a change of model type or a file chosen. */
   planning: "Updating the files…",
+  /** Beside a file's name when another file in the list has the same name: the folder that
+   *  tells them apart ("Folder: fp8"), or that it is in none. */
+  folder: (folder: string) => `Folder: ${folder}`,
+  topFolder: "Top folder",
+} as const;
+
+/** Beside a model's name when another model in its list has the same name (0.3.0, known item
+ *  D15): Get models' cards, the model sheet and the downloads lists. A model from a Hugging Face
+ *  search is named after its repository, so two files of one repository can share a name. What
+ *  tells them apart is their folder (as `MODEL_DETAIL` says it), else their file's name, else
+ *  their repository. */
+export const SAME_NAME = {
+  folder: MODEL_DETAIL.folder,
+  topFolder: MODEL_DETAIL.topFolder,
+  file: (name: string) => `File: ${name}`,
+  from: (repo: string) => `From ${repo}`,
+  /** The name with what tells it apart, as a screen reader reads it and a button or a question
+   *  names it: "Qwen-Image (BF16) (Top folder)". */
+  named: (name: string, apart: string | null | undefined) => (apart ? `${name} (${apart})` : name),
 } as const;
 
 /** Studio's downloads (Task U7, design 10.3): a model's or a LoRA's download on its card, in the
