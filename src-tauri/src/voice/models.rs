@@ -148,9 +148,10 @@ pub async fn voice_model_delete(
 ) -> AppResult<()> {
     only_main_window(window.label())?;
     let models_dir = crate::hub::models_dir(&app).await;
-    delete(&state.store, &engine, &models_dir, &id).await?;
-    let _ = app.emit_to(crate::MAIN_WINDOW, MODELS_CHANGED, ());
-    Ok(())
+    let changed = || {
+        let _ = app.emit_to(crate::MAIN_WINDOW, MODELS_CHANGED, ());
+    };
+    delete(&state.store, engine.inner(), &models_dir, &id, changed).await
 }
 
 // ---- the list ----------------------------------------------------------------------------------
@@ -475,29 +476,56 @@ pub(crate) async fn prepare(
 
 // ---- delete -----------------------------------------------------------------------------------
 
-/// Deletes voice model `id`: the engine is stopped first when it holds the model, then its row
-/// goes, then each of its files that no chat, Studio or other voice model uses, that no
-/// download not finished yet writes, that is inside the models folder, and that the person did
-/// not bring (`local`), with the folders that leaves empty ([`remove_unused`]). Clips made with
-/// it stay. A model that is not installed is nothing to do.
+/// Deletes voice model `id`: its row goes first, so a request that comes now finds no model
+/// and cannot load it again; then the engine is stopped when it holds the model (a request
+/// that waits for it ends as cancelled); then `changed` is called (the command tells the
+/// webview the list changed); then each of its files goes that no chat, Studio or other voice
+/// model uses, that no download not finished yet writes, that is inside the models folder, and
+/// that the person did not bring (`local`), with the folders that leaves empty
+/// ([`remove_unused`]). A clean-up that fails is logged by its kind and the delete still
+/// answers, as the row is gone. Clips made with it stay. A model that is not installed is
+/// nothing to do (`changed` is still called, so a list read before shows it gone).
 pub(crate) async fn delete(
     store: &store::Store,
-    engine: &VoiceEngine,
+    engine: &dyn HoldsModels,
     models_dir: &Path,
     id: &str,
+    changed: impl FnOnce(),
 ) -> AppResult<()> {
-    if store.voice_model(id).await?.is_none() {
-        return Ok(());
-    }
-    if engine.stop_if_holding(id).await {
-        tracing::info!(model = %id, "the voice engine stopped: its model is being deleted");
-    }
     let Some(gone) = store.delete_voice_model(id).await? else {
+        changed();
         return Ok(());
     };
-    remove_unused(store, models_dir, &gone).await?;
+    if engine.stop_if_holding(id).await {
+        tracing::info!(model = %id, "the voice engine stopped: its model was deleted");
+    }
+    changed();
+    if let Err(e) = remove_unused(store, models_dir, &gone).await {
+        tracing::warn!(model = %id, code = %e.code, "a deleted voice model's files stay for now");
+    }
     tracing::info!(model = %id, "voice model deleted");
     Ok(())
+}
+
+/// The voice engine as a voice model's delete uses it (the app's is [`VoiceEngine`]).
+#[async_trait::async_trait]
+pub(crate) trait HoldsModels: Send + Sync {
+    /// Stops the engine when it holds model `id`, or is loading it; whether it did.
+    async fn stop_if_holding(&self, id: &str) -> bool;
+}
+
+#[async_trait::async_trait]
+impl HoldsModels for VoiceEngine {
+    async fn stop_if_holding(&self, id: &str) -> bool {
+        VoiceEngine::stop_if_holding(self, id).await
+    }
+}
+
+#[async_trait::async_trait]
+impl<T: HoldsModels + ?Sized> HoldsModels for Arc<T> {
+    async fn stop_if_holding(&self, id: &str) -> bool {
+        (**self).stop_if_holding(id).await
+    }
 }
 
 /// Removes each file of `row` (no longer installed) that the app may remove: not one the person

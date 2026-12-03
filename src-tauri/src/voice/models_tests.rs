@@ -554,7 +554,7 @@ async fn deleting_a_model_stops_the_engine_that_holds_it_and_removes_the_files_n
         .unwrap();
     engine.ensure(&kokoro).await.unwrap();
 
-    delete(&t.store, &engine, &t.models, "catalog:kokoro")
+    delete(&t.store, &engine, &t.models, "catalog:kokoro", || {})
         .await
         .unwrap();
     assert!(
@@ -574,7 +574,7 @@ async fn deleting_a_model_stops_the_engine_that_holds_it_and_removes_the_files_n
     assert!(t.models.join(&stray.path).exists());
 
     // A model that is not installed (any more): nothing to do.
-    delete(&t.store, &engine, &t.models, "catalog:kokoro")
+    delete(&t.store, &engine, &t.models, "catalog:kokoro", || {})
         .await
         .unwrap();
 }
@@ -596,7 +596,7 @@ async fn deleting_a_model_leaves_an_engine_that_holds_another_one() {
     let held = t.store.voice_model("catalog:b").await.unwrap().unwrap();
     engine.ensure(&held).await.unwrap();
 
-    delete(&t.store, &engine, &t.models, "catalog:a")
+    delete(&t.store, &engine, &t.models, "catalog:a", || {})
         .await
         .unwrap();
     let status = engine.status();
@@ -619,7 +619,7 @@ async fn deleting_a_model_keeps_each_file_a_chat_studio_or_other_voice_model_use
         .await;
     t.chat_model(&full(&backbone)).await;
     t.studio_model(&full(&speech)).await;
-    delete(&t.store, &engine, &t.models, "catalog:kokoro")
+    delete(&t.store, &engine, &t.models, "catalog:kokoro", || {})
         .await
         .unwrap();
     assert!(
@@ -645,7 +645,7 @@ async fn deleting_a_model_keeps_each_file_a_chat_studio_or_other_voice_model_use
         ..speech.clone()
     };
     t.install("repo:other", other_backbone, shared).await;
-    delete(&t.store, &engine, &t.models, "catalog:kokoro")
+    delete(&t.store, &engine, &t.models, "catalog:kokoro", || {})
         .await
         .unwrap();
     assert!(!full(&backbone).exists());
@@ -668,9 +668,15 @@ async fn deleting_a_model_keeps_a_file_a_download_writes_and_a_file_the_person_b
     let speech = t.file(&format!("{FOLDER}/{}", e.mmproj.path));
     t.install("catalog:kokoro-82m-f32", backbone.clone(), speech.clone())
         .await;
-    delete(&t.store, &engine, &t.models, "catalog:kokoro-82m-f32")
-        .await
-        .unwrap();
+    delete(
+        &t.store,
+        &engine,
+        &t.models,
+        "catalog:kokoro-82m-f32",
+        || {},
+    )
+    .await
+    .unwrap();
     assert!(t.models.join(&backbone.path).exists());
     assert!(t.models.join(&speech.path).exists());
     assert_eq!(t.rows(&group).await.len(), 2);
@@ -701,9 +707,15 @@ async fn deleting_a_model_keeps_a_file_a_download_writes_and_a_file_the_person_b
         own_speech.clone(),
     )
     .await;
-    delete(&t.store, &engine, &t.models, "local:0123456789abcdef")
-        .await
-        .unwrap();
+    delete(
+        &t.store,
+        &engine,
+        &t.models,
+        "local:0123456789abcdef",
+        || {},
+    )
+    .await
+    .unwrap();
     assert!(Path::new(&own_backbone.path).exists());
     assert!(Path::new(&own_speech.path).exists());
     assert!(
@@ -713,6 +725,76 @@ async fn deleting_a_model_keeps_a_file_a_download_writes_and_a_file_the_person_b
             .unwrap()
             .is_none()
     );
+}
+
+/// 0.3.0 (Task VB): once the row is gone, a clean-up of its files that fails does not fail the
+/// delete: the list is told it changed and the call answers, so the model does not stay on the
+/// list while a second Delete finds nothing to do.
+#[tokio::test(start_paused = true)]
+async fn a_delete_whose_clean_up_fails_tells_the_list_and_succeeds() {
+    let t = T::new();
+    let backbone = t.file(&format!("{FOLDER}/Kokoro-82M-F32.gguf"));
+    let speech = t.file(&format!("{FOLDER}/mmproj-Kokoro-82M-F16.gguf"));
+    t.install("catalog:kokoro", backbone, speech).await;
+    // A download whose saved plan cannot be read: the clean-up's look at what downloads
+    // write fails.
+    let group = t.start(SOPRANO).await;
+    t.store
+        .set_setting(&format!("downloadGroup:{group}"), &42)
+        .await
+        .unwrap();
+    let engine = Fake::new().engine();
+    let told = std::sync::atomic::AtomicUsize::new(0);
+    let changed = || {
+        told.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    };
+
+    delete(&t.store, &engine, &t.models, "catalog:kokoro", changed)
+        .await
+        .unwrap();
+    assert_eq!(told.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(
+        t.store
+            .voice_model("catalog:kokoro")
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// An engine that holds every model and records, each time it is told to stop, whether the
+/// model's row was still installed then.
+struct RowAtStop {
+    store: Store,
+    rows: std::sync::Mutex<Vec<bool>>,
+}
+
+#[async_trait::async_trait]
+impl HoldsModels for RowAtStop {
+    async fn stop_if_holding(&self, id: &str) -> bool {
+        let there = self.store.voice_model(id).await.unwrap().is_some();
+        self.rows.lock().unwrap().push(there);
+        true
+    }
+}
+
+/// 0.3.0 (Task VB): the row goes before the engine holding the model is stopped, so a request
+/// that comes between the two finds no model and cannot load it again.
+#[tokio::test]
+async fn a_delete_removes_the_row_before_it_stops_the_engine() {
+    let t = T::new();
+    let backbone = t.file(&format!("{FOLDER}/Kokoro-82M-F32.gguf"));
+    let speech = t.file(&format!("{FOLDER}/mmproj-Kokoro-82M-F16.gguf"));
+    t.install("catalog:kokoro", backbone, speech).await;
+    let engine = RowAtStop {
+        store: t.store.clone(),
+        rows: std::sync::Mutex::new(Vec::new()),
+    };
+
+    delete(&t.store, &engine, &t.models, "catalog:kokoro", || {})
+        .await
+        .unwrap();
+    assert_eq!(*engine.rows.lock().unwrap(), [false]);
 }
 
 // ---- the files in use -------------------------------------------------------------------------

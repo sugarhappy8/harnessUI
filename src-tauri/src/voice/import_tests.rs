@@ -267,7 +267,7 @@ async fn copied_files_go_into_the_models_folder_and_their_delete_keeps_the_perso
         );
     }
     let engine = Fake::new().engine();
-    super::super::models::delete(&t.store, &engine, &t.models, &model.id)
+    super::super::models::delete(&t.store, &engine, &t.models, &model.id, || {})
         .await
         .unwrap();
     assert!(b.exists() && m.exists(), "the person's files stay");
@@ -288,7 +288,7 @@ async fn files_used_where_they_are_are_never_removed() {
     assert_eq!(row.backbone.path, b.display().to_string());
     assert!(!t.models.join("@imported").exists());
     let engine = Fake::new().engine();
-    super::super::models::delete(&t.store, &engine, &t.models, &model.id)
+    super::super::models::delete(&t.store, &engine, &t.models, &model.id, || {})
         .await
         .unwrap();
     assert!(b.exists() && m.exists());
@@ -309,7 +309,7 @@ async fn files_used_where_they_are_are_never_removed() {
     assert_eq!(row.backbone.path, "o/r/Soprano-Q8_0.gguf");
     assert!(row.backbone.local && row.mmproj.local);
     assert!(!t.models.join("@imported").exists());
-    super::super::models::delete(&t.store, &engine, &t.models, &model.id)
+    super::super::models::delete(&t.store, &engine, &t.models, &model.id, || {})
         .await
         .unwrap();
     assert!(ib.exists() && im.exists());
