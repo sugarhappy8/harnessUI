@@ -162,7 +162,10 @@ describe("with no model chosen", () => {
     useVoice.getState().explainGetModels("Get a voice model to read replies aloud.");
     await showVoice({ models: models([]) });
     const firstRun = screen.getByRole("heading", { name: "Get a voice model" }).closest("section")!;
-    within(firstRun).getByText("Get a voice model to read replies aloud.");
+    const why = within(firstRun).getByText("Get a voice model to read replies aloud.");
+    // Plain words, not the accent a link is drawn in (0.3.0 VP2): it is not something to press.
+    expect(why.className).not.toMatch(/text-accent/);
+    expect(why.className).toMatch(/\btext-fg\b/);
     await click(screen.getByRole("button", { name: "Get models" }));
     within(screen.getByRole("region", { name: "Get models" })).getByText("Get a voice model to read replies aloud.");
   });
