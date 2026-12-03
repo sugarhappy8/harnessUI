@@ -394,10 +394,15 @@ fn clip_file(id: &str, created_at: &str) -> String {
 }
 
 /// `relative` (a clip's file as the row keeps it) within `folder`; `None` for a path that
-/// would leave it.
+/// would leave it, or one that is not a sound file under `clips/` (a broken row could name a
+/// voice's reference recording), so the player, *Save as…* and delete never touch it.
 fn within(folder: &Path, relative: &str) -> Option<PathBuf> {
-    let mut path = folder.to_path_buf();
-    for part in relative.split('/') {
+    let mut parts = relative.split('/');
+    if parts.next() != Some(CLIPS_FOLDER) || !relative.ends_with(".wav") {
+        return None;
+    }
+    let mut path = folder.join(CLIPS_FOLDER);
+    for part in parts {
         if !safe_id(part) {
             return None;
         }

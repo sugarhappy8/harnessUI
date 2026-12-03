@@ -1062,6 +1062,47 @@ async fn bytes_gives_the_clip_s_sound_and_a_missing_file_says_so() {
 }
 
 #[tokio::test]
+async fn a_clip_row_that_names_a_file_outside_clips_answers_as_a_missing_clip() {
+    let s = setup().await;
+    // A broken row: its file is a voice's reference recording, and another names a file in
+    // the clips folder that is not a sound file.
+    let reference = reference_path(&s.folder(), "mira");
+    let odd = s.folder().join("clips").join("2026-12").join("notes.txt");
+    std::fs::create_dir_all(odd.parent().unwrap()).unwrap();
+    std::fs::write(&odd, b"not a clip").unwrap();
+    for (id, file) in [
+        ("odd-voice", "voices/mira/reference.wav"),
+        ("odd-text", "clips/2026-12/notes.txt"),
+    ] {
+        let row = VoiceClipRow {
+            file: Some(file.into()),
+            ..clip_row(id, "2026-12-02T07:00:00.000Z", ClipState::Done)
+        };
+        s.store.insert_voice_clip(row).await.unwrap();
+    }
+    let out = s.scratch.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+
+    for id in ["odd-voice", "odd-text"] {
+        let bytes = s.clips.bytes(id).await.unwrap_err();
+        assert_eq!(bytes.code, "voice_clip_missing", "{id}");
+        let saved = out.join(format!("{id}.wav"));
+        let save = s
+            .clips
+            .save_as(id, saved.to_str().unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(save.code, "voice_clip_missing", "{id}");
+        assert!(!saved.exists(), "nothing was copied for {id}");
+        s.clips.delete(id).await.unwrap();
+        assert!(s.row(id).await.is_none(), "{id}");
+    }
+    // Deleting the rows left the files they named alone.
+    assert_eq!(std::fs::read(&reference).unwrap(), reference_of("mira"));
+    assert_eq!(std::fs::read(&odd).unwrap(), b"not a clip");
+}
+
+#[tokio::test]
 async fn a_page_holds_thirty_clips_newest_first_and_says_where_the_next_begins() {
     let s = setup().await;
     for n in 0..31 {
