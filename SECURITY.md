@@ -785,6 +785,7 @@ aloud.
 - **The Voice folder belongs to one install.** Clips and voices are kept in the Voice folder,
   by default `harnessUI/voice` in your home folder (Settings → Voice can change it). At
   start-up the app removes a voice's reference that its own database has no voice for (left
-  when the app closed while saving a voice), once that reference was last written more than
-  10 minutes before. So point only one install at a Voice folder: two installs that share one
-  can remove each other's voices.
+  when the app closed while saving a voice), and a clip's sound file that its own database has
+  no clip for, once that file was last written more than 10 minutes before. So point only one
+  install at a Voice folder: two installs that share one can remove each other's voices and
+  clips.

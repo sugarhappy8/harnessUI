@@ -1153,6 +1153,65 @@ async fn at_start_up_files_left_in_partial_that_no_working_clip_owns_are_removed
     );
 }
 
+/// Marks the file at `path` as last changed `minutes` ago.
+fn age(path: &Path, minutes: u64) {
+    let then = std::time::SystemTime::now() - Duration::from_secs(minutes * 60);
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(then)
+        .unwrap();
+}
+
+/// Task RW1: a clip's file whose row is gone, or keeps no file (the app closed between the
+/// write and the record, or a delete could not remove it), is removed at start-up once it
+/// is ten minutes old: another install of the app sharing the Voice folder may be writing it.
+#[tokio::test]
+async fn at_start_up_clip_files_no_clip_owns_are_removed_once_ten_minutes_old() {
+    let s = setup().await;
+    let put = |relative: &str, minutes: Option<u64>| -> PathBuf {
+        let path = s.folder().join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"a clip").unwrap();
+        if let Some(minutes) = minutes {
+            age(&path, minutes);
+        }
+        path
+    };
+    let new_id = || uuid::Uuid::new_v4().to_string();
+
+    // A clip and its file: kept, however old.
+    let done_id = new_id();
+    let done_file = format!("clips/2026-11/{done_id}.wav");
+    let done = VoiceClipRow {
+        file: Some(done_file.clone()),
+        ..clip_row(&done_id, "2026-11-02T07:00:00.000Z", ClipState::Done)
+    };
+    s.store.insert_voice_clip(done).await.unwrap();
+    let kept = put(&done_file, Some(60));
+    // A clip that keeps no file, and a file left with its id: removed.
+    let failed_id = new_id();
+    let failed = clip_row(&failed_id, "2026-12-02T07:00:00.000Z", ClipState::Failed);
+    s.store.insert_voice_clip(failed).await.unwrap();
+    let left = put(&format!("clips/2026-12/{failed_id}.wav"), Some(11));
+    // A file whose clip is gone: removed.
+    let orphan = put(&format!("clips/2026-12/{}.wav", new_id()), Some(11));
+    // The same, changed in the last ten minutes: kept.
+    let fresh = put(&format!("clips/2026-12/{}.wav", new_id()), Some(9));
+    // Not files the app makes: kept.
+    let not_an_id = put("clips/2026-12/notes.wav", Some(60));
+    let not_in_a_month = put(&format!("clips/{}.wav", new_id()), Some(60));
+    let not_a_clip = put(&format!("clips/2026-12/{}.txt", new_id()), Some(60));
+
+    repair(&s.store, &s.folder()).await.unwrap();
+    assert!(!left.exists(), "a file its clip does not keep goes");
+    assert!(!orphan.exists(), "a file no clip owns goes");
+    for stays in [&kept, &fresh, &not_an_id, &not_in_a_month, &not_a_clip] {
+        assert!(stays.exists(), "{stays:?} stays");
+    }
+}
+
 #[test]
 fn a_clip_whose_write_fails_halfway_leaves_no_partial_file() {
     let scratch = Scratch::new();
@@ -1171,6 +1230,46 @@ fn a_clip_whose_write_fails_halfway_leaves_no_partial_file() {
     assert!(failed.is_err());
     assert!(!folder.join(".partial").join("c1.wav").exists());
     assert!(!folder.join("clips").join("2026-12").join("c1.wav").exists());
+}
+
+#[test]
+fn a_clip_s_file_is_synced_to_the_disk_before_it_is_given_its_name() {
+    let scratch = Scratch::new();
+    let folder = scratch.path().join("voice");
+    write_clip(&folder, "c2", "clips/2026-12/c2.wav", &sound(1, 0.5)).unwrap();
+    let partial = folder.join(".partial").join("c2.wav");
+    assert!(
+        crate::voice::voices::was_synced(&partial),
+        "a power cut after the rename never leaves a half-written clip"
+    );
+    assert!(
+        folder
+            .join("clips")
+            .join("2026-12")
+            .join("c2.wav")
+            .is_file()
+    );
+    assert!(!partial.exists());
+}
+
+/// Task RW1: the clip's file is written, then its row is told; when the database refuses
+/// that, the file goes, and the card says the sound was not saved (not working for ever).
+#[tokio::test]
+async fn a_clip_whose_end_cannot_be_recorded_keeps_no_file_and_says_it_was_not_saved() {
+    let mut s = setup().await;
+    s.clips
+        .refuse_final_record
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let started = s.start("One. Two.", "kokoro", VoiceChoice::Default).await;
+    let events = s.until_ended(&started.id).await;
+
+    let failed = events.last().unwrap();
+    assert_eq!(failed.state, VoiceClipState::Failed);
+    assert_eq!(failed.pieces_done, 0, "its card offers no sound");
+    assert_eq!(failed.error.as_ref().unwrap().code, "voice_clip_not_saved");
+    assert!(s.clip_files().is_empty(), "{:?}", s.clip_files());
+    let row = s.row(&started.id).await.unwrap();
+    assert_eq!((row.state, row.file), (ClipState::Failed, None));
 }
 
 #[tokio::test]

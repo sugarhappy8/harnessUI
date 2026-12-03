@@ -93,7 +93,8 @@ const PARTIAL_END: &str = ".part";
 /// Task FW1: how long after its reference (or a half-written one) was last written a folder
 /// no voice owns is left alone at start-up: a voice being made in another copy of the app has
 /// its reference written before its row is saved, so it looks like an orphan for a moment.
-const ORPHAN_QUIET: Duration = Duration::from_secs(10 * 60);
+/// Clip files no clip owns get the same grace (`super::clips::repair`, Task RW1).
+pub(super) const ORPHAN_QUIET: Duration = Duration::from_secs(10 * 60);
 
 /// What a voice was made from: the one kind there is in 0.3.0.
 const KIND_REFERENCE: &str = "reference";
@@ -658,10 +659,23 @@ fn write_reference_with(
 
 /// Writes `bytes` to a new file at `path` and waits until they are on the disk, so a power
 /// cut after the rename that follows never leaves an empty or half-written reference.
-fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(super) fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut file = std::fs::File::create(path)?;
     std::io::Write::write_all(&mut file, bytes)?;
-    file.sync_all()
+    file.sync_all()?;
+    #[cfg(test)]
+    SYNCED.lock().unwrap().push(path.to_path_buf());
+    Ok(())
+}
+
+/// The files [`write_synced`] waited for, in a test.
+#[cfg(test)]
+static SYNCED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether `path` was written by [`write_synced`], in a test.
+#[cfg(test)]
+pub(super) fn was_synced(path: &Path) -> bool {
+    SYNCED.lock().unwrap().iter().any(|p| p == path)
 }
 
 /// Waits until the names in folder `folder` are on the disk (the rename of a reference), where
@@ -817,7 +831,8 @@ fn written_lately(home: &Path, now: SystemTime) -> bool {
 }
 
 /// Whether `name` is a voice id as the app writes it: a UUID, lowercase, with its hyphens.
-fn is_voice_id(name: &str) -> bool {
+/// A clip's id is one too.
+pub(super) fn is_voice_id(name: &str) -> bool {
     uuid::Uuid::parse_str(name).is_ok_and(|id| id.hyphenated().to_string() == name)
 }
 

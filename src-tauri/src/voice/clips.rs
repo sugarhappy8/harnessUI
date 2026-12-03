@@ -28,7 +28,8 @@
 //!   [`GIVE_WAY_TRIES`] times. A piece cancelled by anything but the person (the engine
 //!   stopped, or it gave way once more) is such a failure, with that error.
 //! - **At start-up** ([`repair`]) a clip the app closed on is `failed`, with "The app closed
-//!   while this was being made."
+//!   while this was being made.", and a clip file no clip's row names is removed once it is
+//!   ten minutes old.
 //! - **Privacy.** The text, a voice's name and the Voice folder's path never reach a log
 //!   line or an error: clips are named by id.
 
@@ -429,11 +430,10 @@ fn partial_file(folder: &Path, id: &str) -> PathBuf {
     folder.join(PARTIAL_FOLDER).join(format!("{id}.wav"))
 }
 
-/// Writes `bytes` to `folder`'s `relative`, through `.partial/`.
+/// Writes `bytes` to `folder`'s `relative`, through `.partial/`: the file there is on the
+/// disk before it is given its name, so a power cut never leaves a half-written clip.
 fn write_clip(folder: &Path, id: &str, relative: &str, bytes: &[u8]) -> std::io::Result<()> {
-    write_clip_with(folder, id, relative, bytes, |path, bytes| {
-        std::fs::write(path, bytes)
-    })
+    write_clip_with(folder, id, relative, bytes, super::voices::write_synced)
 }
 
 /// [`write_clip`], with `write` writing the file in `.partial/` (a test fails it halfway).
@@ -586,6 +586,17 @@ struct Queue {
     draining: bool,
 }
 
+/// What became of the record of how a clip ended.
+#[derive(Debug, PartialEq, Eq)]
+enum Recorded {
+    /// Its row says so, and its card was told.
+    Kept,
+    /// It was deleted meanwhile.
+    Gone,
+    /// The database refused it: its row says what it said before.
+    Refused,
+}
+
 /// How a clip's making ended.
 enum Ended {
     Done,
@@ -597,6 +608,9 @@ enum Ended {
 pub struct Clips {
     deps: ClipDeps,
     queue: StdMutex<Queue>,
+    /// A test's database that refuses the record naming a clip's file.
+    #[cfg(test)]
+    refuse_final_record: std::sync::atomic::AtomicBool,
 }
 
 impl Clips {
@@ -605,6 +619,8 @@ impl Clips {
         Arc::new(Self {
             deps,
             queue: StdMutex::new(Queue::default()),
+            #[cfg(test)]
+            refuse_final_record: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -1003,7 +1019,7 @@ impl Clips {
                 return;
             }
         }
-        let kept = self
+        let recorded = self
             .record(
                 id,
                 state,
@@ -1015,14 +1031,30 @@ impl Clips {
                 &notes,
             )
             .await;
-        if !kept && let Some(path) = within(&folder, &relative) {
-            // Deleted while it was written.
+        if recorded == Recorded::Kept {
+            return;
+        }
+        // Deleted while it was written, or no row names the file: it goes (Task RW1).
+        if let Some(path) = within(&folder, &relative) {
             remove_if_there(&path);
+        }
+        if recorded == Recorded::Refused {
+            let failed = errors::clip_not_written("how the clip ended could not be recorded");
+            self.record(
+                id,
+                ClipState::Failed,
+                0,
+                rate,
+                0.0,
+                None,
+                Some(failed),
+                &notes,
+            )
+            .await;
         }
     }
 
-    /// Records how clip `id` ended and tells the webview. Returns whether the clip is still
-    /// there.
+    /// Records how clip `id` ended and tells the webview.
     #[allow(clippy::too_many_arguments)]
     async fn record(
         &self,
@@ -1034,9 +1066,18 @@ impl Clips {
         file: Option<String>,
         error: Option<AppError>,
         notes: &[String],
-    ) -> bool {
+    ) -> Recorded {
         // The card offers *Make again*: the error's next step says so (Task RW1).
         let error = error.map(errors::for_clip);
+        #[cfg(test)]
+        if file.is_some()
+            && self
+                .refuse_final_record
+                .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            tracing::warn!(clip = %id, "how a clip ended could not be recorded: refused");
+            return Recorded::Refused;
+        }
         let updated = self
             .deps
             .store
@@ -1054,12 +1095,12 @@ impl Clips {
         match updated {
             Ok(Some(row)) => {
                 self.tell(&row).await;
-                true
+                Recorded::Kept
             }
-            Ok(None) => false,
+            Ok(None) => Recorded::Gone,
             Err(e) => {
                 tracing::warn!(clip = %id, "how a clip ended could not be recorded: {e}");
-                true
+                Recorded::Refused
             }
         }
     }
@@ -1192,39 +1233,125 @@ fn copy_clip(from: &Path, dest: &Path, id: &str) -> AppResult<()> {
 /// becomes `failed` with [`errors::app_closed`], nothing kept (its pieces were not written).
 /// `.partial/` is swept of every clip file in it: no clip is being made yet, so no working
 /// clip owns one (the files the closed-on clips were written to go too, as do those a failed
-/// write could not remove). Returns how many clips there were.
+/// write could not remove). Then a clip file in `clips/` that no clip's row names (the app
+/// closed between writing it and recording it, or its row was deleted) is removed once it
+/// was last changed more than `ORPHAN_QUIET` before ([`sweep_clip_files`]). Returns how many
+/// clips there were.
 pub async fn repair(store: &Store, default_folder: &Path) -> AppResult<usize> {
     let working = store.working_voice_clips().await?;
     let folder = voice_folder(store, default_folder).await;
-    let swept = tokio::task::spawn_blocking(move || sweep_partial(&folder))
-        .await
-        .map_err(AppError::internal)?;
+    let swept = {
+        let folder = folder.clone();
+        tokio::task::spawn_blocking(move || sweep_partial(&folder))
+            .await
+            .map_err(AppError::internal)?
+    };
     if swept > 0 {
         tracing::info!(files = swept, "clip files left half written were removed");
     }
-    if working.is_empty() {
-        return Ok(0);
+    if !working.is_empty() {
+        let closed = json_of(&errors::app_closed());
+        for row in &working {
+            store
+                .update_voice_clip(
+                    &row.id,
+                    ClipState::Failed,
+                    0,
+                    row.rate,
+                    0.0,
+                    None,
+                    Some(closed.clone()),
+                    row.notes_json.clone(),
+                )
+                .await?;
+        }
+        tracing::info!(
+            clips = working.len(),
+            "clips the app closed on were marked as failed"
+        );
     }
-    let closed = json_of(&errors::app_closed());
-    for row in &working {
-        store
-            .update_voice_clip(
-                &row.id,
-                ClipState::Failed,
-                0,
-                row.rate,
-                0.0,
-                None,
-                Some(closed.clone()),
-                row.notes_json.clone(),
-            )
-            .await?;
+    let orphans = sweep_clip_files(store, &folder).await?;
+    if orphans > 0 {
+        tracing::info!(files = orphans, "clip files no clip owns were removed");
     }
-    tracing::info!(
-        clips = working.len(),
-        "clips the app closed on were marked as failed"
-    );
     Ok(working.len())
+}
+
+/// Removes the clip files in `folder`'s `clips/` that no clip's row names, among those last
+/// changed more than `ORPHAN_QUIET` before ([`quiet_clip_files`]): another install of the
+/// app sharing the Voice folder may be writing one just now. Returns how many were removed.
+async fn sweep_clip_files(store: &Store, folder: &Path) -> AppResult<usize> {
+    let clips = folder.join(CLIPS_FOLDER);
+    let quiet =
+        tokio::task::spawn_blocking(move || quiet_clip_files(&clips, std::time::SystemTime::now()))
+            .await
+            .map_err(AppError::internal)?;
+    let mut orphans = Vec::new();
+    for (id, relative, path) in quiet {
+        let row = store.voice_clip(&id).await?;
+        if row.and_then(|row| row.file).as_deref() != Some(relative.as_str()) {
+            orphans.push(path);
+        }
+    }
+    tokio::task::spawn_blocking(move || {
+        orphans
+            .iter()
+            .filter(|path| std::fs::remove_file(path).is_ok())
+            .count()
+    })
+    .await
+    .map_err(AppError::internal)
+}
+
+/// The clip files in `clips` as the app names them (`<month>/<id>.wav`, a file of its own in
+/// a folder of its own, its id a UUID as the app writes it), last changed more than
+/// `ORPHAN_QUIET` before `now`: each one's id, its path as a row keeps it, and where it is.
+/// A time that cannot be read, or one ahead of `now` (a clock put back), is not quiet.
+fn quiet_clip_files(clips: &Path, now: std::time::SystemTime) -> Vec<(String, String, PathBuf)> {
+    let Ok(months) = std::fs::read_dir(clips) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for month in months.flatten() {
+        let month_name = month.file_name();
+        let Some(month_name) = month_name.to_str().filter(|name| safe_id(name)) else {
+            continue;
+        };
+        // Never a link: only a folder of its own is looked into.
+        if !month.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let Ok(files) = std::fs::read_dir(month.path()) else {
+            continue;
+        };
+        for file in files.flatten() {
+            let name = file.file_name();
+            let Some(id) = name
+                .to_str()
+                .and_then(|name| name.strip_suffix(".wav"))
+                .filter(|id| super::voices::is_voice_id(id))
+            else {
+                continue;
+            };
+            if !file.file_type().is_ok_and(|kind| kind.is_file()) {
+                continue;
+            }
+            let quiet = file
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|changed| now.duration_since(changed).ok())
+                .is_some_and(|age| age >= super::voices::ORPHAN_QUIET);
+            if quiet {
+                found.push((
+                    id.to_owned(),
+                    format!("{CLIPS_FOLDER}/{month_name}/{id}.wav"),
+                    file.path(),
+                ));
+            }
+        }
+    }
+    found
 }
 
 /// Removes the clip files in `folder`'s `.partial/` (`<id>.wav`, as [`partial_file`] names
