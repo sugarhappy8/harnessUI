@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ApprovedFolder, CodingAppsStatus, ToolDto, ToolSelection } from "../lib/types";
+import { HEADER_CONTROL } from "./ui/styles";
 
 // Radix positions the popover with ResizeObserver, which jsdom does not have.
 globalThis.ResizeObserver ??= class {
@@ -897,6 +898,18 @@ describe("ToolsPanel: the header button (header-layout r2)", () => {
     const button = screen.getByTitle("Tools for this chat");
     expect(button.textContent).toBe(" Tools (0)");
     expect(button.querySelector("[data-tools-label]")).toBeNull();
+  });
+
+  // [0.3.0 C4 fix 1] One look for the whole header: the button is the header's quiet ghost button
+  // (the same height, radius, words, hover ground and focus ring as its neighbours), as wide as
+  // it was. Its words, title and panel are as they were.
+  it("is the header's quiet ghost button", async () => {
+    await act(async () => {
+      render(<ToolsPanel chatId={CHAT} nCtx={8192} />);
+    });
+    const button = screen.getByTitle("Tools for this chat");
+    for (const c of [...HEADER_CONTROL.split(" "), "px-2"]) expect(button.className.split(" "), c).toContain(c);
+    expect(button.className).not.toMatch(/(^| )(border|bg-surface|shadow-soft)( |$)/);
   });
 });
 

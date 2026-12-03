@@ -11,7 +11,7 @@ import { MenuButton, MenuRadio } from "./MenuButton";
 import { SlideOver } from "./SlideOver";
 import { UiProviders } from "./UiProviders";
 import { BOX } from "../studio/styles";
-import { FOCUS_RING } from "./styles";
+import { FOCUS_RING, HEADER_CONTROL, HEADER_CONTROL_BOX } from "./styles";
 
 // jsdom has none of what Radix Select, Slider and the menus measure and capture with.
 globalThis.ResizeObserver ??= class {
@@ -198,6 +198,29 @@ describe("shared controls", () => {
       screen.getByRole("button", { name: "Help" }).focus();
     });
     expect((await screen.findByRole("tooltip")).textContent).toContain("Why");
+  });
+
+  // [0.3.0 C4 fix 1] Every control of the chat's header (Thinking, Tools, the folder chip, the
+  // approval mode, System prompt, Panel) is one quiet ghost button: one height, one radius, one
+  // size and weight of words, muted words, one grey ground under the pointer, one focus ring, and
+  // the accent only while a toggle is pressed.
+  it("the chat header's controls share one quiet ghost look, pressed in the accent", () => {
+    const control = HEADER_CONTROL.split(" ");
+    for (const c of ["h-8", "rounded-lg", "text-sm", "text-fg-muted", "hover:bg-bg-muted", "hover:text-fg", ...FOCUS_RING.split(" ")]) {
+      expect(control, c).toContain(c);
+    }
+    for (const c of ["aria-pressed:border-accent/40", "aria-pressed:bg-accent/10", "aria-pressed:text-accent", "aria-pressed:shadow-none"]) {
+      expect(control, c).toContain(c);
+    }
+    // A ghost: no box of its own (a control that holds a state adds one), no weight of its own.
+    expect(HEADER_CONTROL).not.toMatch(/(^| )(border|border-border|bg-surface|shadow-soft|font-medium|font-semibold)( |$)/);
+    // Its box is the shared part: the same height, radius, words and ring, and no colour at all,
+    // so a warning or danger look laid on it (Allow all, Full access) never fights its words.
+    // Tailwind orders two colours of one kind by their names, not by where they are written:
+    // `text-fg-muted` would beat `text-danger`, and `hover:text-fg` `hover:text-danger`.
+    for (const c of HEADER_CONTROL_BOX.split(" ")) expect(control, c).toContain(c);
+    for (const c of ["h-8", "rounded-lg", "text-sm", ...FOCUS_RING.split(" ")]) expect(HEADER_CONTROL_BOX.split(" "), c).toContain(c);
+    expect(HEADER_CONTROL_BOX.split(" ").filter((c) => /^(hover:)?(text|bg|border)-(fg|bg|accent|surface|border|danger|warning)/.test(c))).toEqual([]);
   });
 
   it("Studio's text boxes carry the shared focus ring", () => {

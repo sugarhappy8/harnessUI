@@ -5,6 +5,7 @@ import * as ipc from "../lib/ipc";
 import type { ApprovalModeName } from "../lib/ipc";
 import { useApprovalMode, useChatMode } from "../lib/approvalMode";
 import { toErrorInfo, useApp } from "../store/app";
+import { HEADER_CONTROL, HEADER_CONTROL_BOX } from "./ui/styles";
 
 /** The three modes, safest first, as the header menu and Settings list them. */
 export const APPROVAL_MODES: readonly { mode: ApprovalModeName; label: string; description: string }[] = [
@@ -22,18 +23,21 @@ export function modeLabel(mode: ApprovalModeName): string {
 }
 
 /** How each mode looks: muted while it asks, the warning colour for Allow all and the
- *  danger colour for Full access, so a mode that asks less is never easy to miss. */
+ *  danger colour for Full access, so a mode that asks less is never easy to miss.
+ *  [0.3.0 C4] `button` is the ground and words a mode's header button lays on the header's box
+ *  (`HEADER_CONTROL_BOX`), at the header's one weight of words. Ask first has none of its own:
+ *  it is the header's quiet ghost button (`HEADER_CONTROL`), as Tools and the folder chip are. */
 export const MODE_LOOK: Record<ApprovalModeName, { icon: LucideIcon; text: string; button: string }> = {
-  ask: { icon: ShieldCheck, text: "text-fg-muted", button: "text-fg-muted hover:bg-bg-muted hover:text-fg" },
+  ask: { icon: ShieldCheck, text: "text-fg-muted", button: "" },
   allowAll: {
     icon: ShieldAlert,
     text: "text-warning",
-    button: "bg-warning/10 font-medium text-warning hover:bg-warning/20",
+    button: "bg-warning/10 text-warning hover:bg-warning/20",
   },
   fullAccess: {
     icon: ShieldOff,
     text: "text-danger",
-    button: "bg-danger/10 font-medium text-danger hover:bg-danger/20",
+    button: "bg-danger/10 text-danger hover:bg-danger/20",
   },
 };
 
@@ -125,9 +129,9 @@ export function ApprovalModeMenu(props: { chatId: number }) {
             type="button"
             aria-label={label}
             title={MODE_TITLE[mode]}
-            className={
-              "flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm whitespace-nowrap " + look.button
-            }
+            // [0.3.0 C4] Ask first is the header's quiet ghost button; Allow all and Full access lay
+            // their warning and danger grounds on the header's same box.
+            className={`${mode === "ask" ? HEADER_CONTROL : `${HEADER_CONTROL_BOX} ${look.button}`} px-2`}
           >
             <Icon size={15} aria-hidden />
             <span className={mode === "ask" ? "hidden @3xl:inline" : ""}>{label}</span>

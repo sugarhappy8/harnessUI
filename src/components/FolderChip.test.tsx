@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ApprovalModeName } from "../lib/ipc";
 import type { ApprovedFolder, ChatDetail, CodingAppsStatus, ToolDto, ToolSelection } from "../lib/types";
+import { HEADER_CONTROL, HEADER_CONTROL_BOX } from "./ui/styles";
 
 // Radix positions menus and popovers with ResizeObserver, which jsdom does not have.
 globalThis.ResizeObserver ??= class {
@@ -299,6 +300,8 @@ describe("FolderChip", () => {
     await show();
     expect(chip().textContent).toBe("harnessUI + 1 more");
     expect(chip().className).not.toContain("text-danger");
+    // [0.3.0 C4 fix 1] The header's quiet ghost button, as Tools and the approval mode beside it.
+    for (const c of [...HEADER_CONTROL.split(" "), "px-2"]) expect(chip().className.split(" "), c).toContain(c);
     const menu = await openMenu();
     expect(menu.textContent).not.toContain("Full access");
   });
@@ -310,6 +313,11 @@ describe("FolderChip", () => {
     await show();
     expect(chip().textContent).toBe("Whole computer");
     for (const c of MODE_LOOK.fullAccess.button.split(" ")) expect(chip().className).toContain(c);
+    // [0.3.0 C4 fix 1] Full access's danger look sits on the header's shared box (its height,
+    // radius, words and ring), level with its neighbours, and nothing of the quiet look is left
+    // to fight its colour (Tailwind would let the muted words beat the danger's).
+    for (const c of [...HEADER_CONTROL_BOX.split(" "), "px-2"]) expect(chip().className.split(" "), c).toContain(c);
+    for (const c of ["text-fg-muted", "hover:text-fg", "hover:bg-bg-muted"]) expect(chip().className.split(" "), c).not.toContain(c);
     const menu = await openMenu();
     const line = menu.querySelector("[data-full-access-line]") as HTMLElement;
     expect(line.textContent).toBe(fullAccessLine(HARNESS));

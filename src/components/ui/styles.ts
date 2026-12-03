@@ -9,6 +9,23 @@
 export const FOCUS_RING =
   "outline-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/40";
 
+/** [0.3.0 C4] The box every control of the chat's header shares (Thinking, Tools, the folder
+ *  chip, the approval mode, System prompt, Panel): 32 pixels high like the model chip beside
+ *  them, Studio's top-bar radius, the small words at one weight, the one focus ring. It has no
+ *  colour: the header's quiet look is `HEADER_CONTROL`, and a mode's warning or danger look
+ *  (Allow all, Full access) goes on this box instead of on that one, because Tailwind orders two
+ *  colours of one kind by their names, not by where they are written (`text-fg-muted` beats
+ *  `text-danger`, `hover:text-fg` beats `hover:text-danger`). Each control adds its padding. */
+export const HEADER_CONTROL_BOX = "flex h-8 shrink-0 items-center gap-1.5 rounded-lg text-sm whitespace-nowrap " + FOCUS_RING;
+
+/** [0.3.0 C4] A control of the chat's header, as Studio's top-bar toggles (studio/TopBar.tsx):
+ *  a quiet ghost button, muted words, a grey ground under the pointer. Only a control that holds
+ *  a state shows one: pressed (`aria-pressed`), a toggle takes the accent on its ground, its words
+ *  and its border if it has one, and no shadow. */
+export const HEADER_CONTROL =
+  `${HEADER_CONTROL_BOX} text-fg-muted hover:bg-bg-muted hover:text-fg ` +
+  "aria-pressed:border-accent/40 aria-pressed:bg-accent/10 aria-pressed:text-accent aria-pressed:shadow-none";
+
 /** A closed select, menu trigger or other field-like button. */
 export const FIELD =
   "inline-flex min-h-8 items-center justify-between gap-2 rounded-lg border border-border bg-surface px-2.5 py-1 text-sm " +
