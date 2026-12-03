@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import type { ErrorInfo } from "../../lib/types";
 import { VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
-import { useVoice, voiceProblem, voicesUnsure, voiceToUse } from "../../store/voice";
+import { CLIP_MAX_CHARS, useVoice, voiceProblem, voicesUnsure, voiceToUse } from "../../store/voice";
 import { ErrorBanner } from "../ErrorBanner";
 import { ModelChip } from "./ModelChip";
 import { chosenModel, VoicePicker } from "./VoicePicker";
@@ -30,7 +30,9 @@ import { chosenModel, VoicePicker } from "./VoicePicker";
 //   would), and makes the clip only if the model can speak with the voice chosen.
 // Ctrl+Enter (Cmd+Enter) creates; Enter alone is a new line, as this is a box for long text.
 // The text stays after Create, as Studio's prompt does, so the same words can be made again
-// with another voice. The design sets no limit on the text, so the count is a count only.
+// with another voice. One clip is made of at most `CLIP_MAX_CHARS` characters, counted as the
+// backend counts them; over that Create is off and says so (the backend would refuse it with
+// voice_text_too_long).
 //
 // The hint (design 6.5, "Character lines"): with two or more voices of the person's and a model
 // that clones, it says how a line is given to a voice. With a model that does not clone, once
@@ -141,7 +143,9 @@ export function Composer(props: { onMakeVoice?: () => void; onManageVoices?: () 
   const why =
     model === null
       ? VOICE.composer.noModel
-      : problem === "notCloning"
+      : count > CLIP_MAX_CHARS
+        ? VOICE.composer.tooLong(count)
+        : problem === "notCloning"
         ? VOICE.composer.notCloning
         : problem === "pickVoice"
           ? VOICE.composer.pickVoice

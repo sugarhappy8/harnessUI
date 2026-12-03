@@ -107,6 +107,19 @@ describe("the composer", () => {
 });
 
 describe("Create", () => {
+  it("is off with its reason said once the text is longer than the backend makes a clip of (20,000 characters)", async () => {
+    await showVoice({ models: models([KOKORO]) });
+    // An emoji is one character, as the backend counts them.
+    await type("😀".repeat(20_000));
+    expect(create().disabled).toBe(false);
+    await type("😀".repeat(20_001));
+    expect(create().disabled).toBe(true);
+    within(composer()).getByText("At most 20,000 characters. This has 20,001.");
+    expect(describedBy(create())).toContain("At most 20,000 characters. This has 20,001.");
+    await click(create());
+    expect(api.voiceClipStart).not.toHaveBeenCalled();
+  });
+
   it("is off with its reason said while nothing is typed, and on once there is text", async () => {
     await showVoice({ models: models([KOKORO]) });
     expect(create().disabled).toBe(true);

@@ -346,6 +346,16 @@ function voiceOfClip(clip: VoiceClip, voices: Voice[], model: VoiceModel | undef
 /** The longest a voice's name may be, in characters as a person counts them. */
 export const NAME_MAX = 40;
 
+/** The longest a clip's text may be, in characters as the backend counts them (one for each
+ *  code point: an emoji counts as one). Longer text is refused, so Create says so first. */
+export const CLIP_MAX_CHARS = 20_000;
+
+/** A made voice's reference (the backend's, in the Voice contract): at least 5 and at most 15
+ *  seconds of speech, in at most 15 parts. */
+export const REFERENCE_LEAST_SECONDS = 5;
+export const REFERENCE_MOST_SECONDS = 15;
+export const REFERENCE_MOST_PARTS = 15;
+
 /** What is wrong with `name` as a voice's name; `null` when nothing is. A name is 1 to
  *  `NAME_MAX` characters once the spaces around it are left out, has no colon, `:` or the
  *  full-width `：` (it is used in "Name:" lines, and the backend refuses both), and is no

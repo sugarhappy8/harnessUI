@@ -22,7 +22,14 @@ import type { ErrorInfo } from "../../lib/types";
 import { UI, VOICE } from "../../lib/words";
 import { confirmBox } from "../../lib/confirm";
 import { toErrorInfo } from "../../store/app";
-import { cloningModel, nameProblem, useVoice } from "../../store/voice";
+import {
+  REFERENCE_LEAST_SECONDS,
+  REFERENCE_MOST_PARTS,
+  REFERENCE_MOST_SECONDS,
+  cloningModel,
+  nameProblem,
+  useVoice,
+} from "../../store/voice";
 import { GHOST_BUTTON, PANEL_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
 import { SelectField } from "../ui/SelectField";
 import { FOCUS_RING } from "../ui/styles";
@@ -57,13 +64,14 @@ import { Waveform } from "./Waveform";
 
 /** The kinds of file the app reads (the backend's decoders). */
 const KINDS = ["mp3", "wav", "flac", "ogg"];
-/** The reference's limits, in seconds (the backend's): at most 15, at least 5. */
-const MOST = 15;
-const LEAST = 5;
+/** The reference's limits, in seconds (the backend's, in the Voice contract): at most 15, at
+ *  least 5. */
+const MOST = REFERENCE_MOST_SECONDS;
+const LEAST = REFERENCE_LEAST_SECONDS;
 /** Under this much speech in all the files, a quiet hint asks for more. */
 const GOOD_SPEECH = 10;
 /** The most parts the backend uses. */
-const MAX_PARTS = 15;
+const MAX_PARTS = REFERENCE_MOST_PARTS;
 /** A hair, so a total that adds up to 15.0 in tenths is not "above 15". */
 const HAIR = 1e-6;
 
