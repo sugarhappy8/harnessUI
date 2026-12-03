@@ -186,6 +186,32 @@ describe("a voice model's page", () => {
     expect(useVoice.getState()).toMatchObject({ modelId: DOWNLOADED.id, getModelsOpen: false, detail: null });
   });
 
+  it("a pair downloaded this session says Ready only on that pair: another pair picked keeps its Download (Task WW1)", async () => {
+    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail());
+    vi.mocked(api.voiceDownloadRepo).mockResolvedValue("voice-group-chatterbox");
+    const group = download({
+      id: "voice-group-chatterbox",
+      repo: REPO,
+      label: "chatterbox-turbo",
+      voiceModelId: DOWNLOADED.id,
+      voiceBackbone: "chatterbox-turbo-Q4_K_M.gguf",
+      voiceMmproj: "mmproj-chatterbox-turbo-F16.gguf",
+    });
+    const panel = await openPage();
+    ipc.listDownloads.mockResolvedValue([group]);
+    await click(foot().getByRole("button", { name: "Download" }));
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO, DOWNLOADED]));
+    await act(async () => events.download!({ ...group, status: "done", bytesDone: group.bytesTotal }));
+    await flush();
+    foot().getByText("Ready");
+    await click(panel.getByRole("radio", { name: /Q8_0/ }));
+    expect(foot().queryByText("Ready")).toBeNull();
+    expect(foot().queryByRole("button", { name: "Use it" })).toBeNull();
+    foot().getByRole("button", { name: "Download" });
+    await click(panel.getByRole("radio", { name: /Q4_K_M/ }));
+    foot().getByText("Ready");
+  });
+
   it("a download that does not start says why in the panel, and Download stays", async () => {
     vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail());
     vi.mocked(api.voiceDownloadRepo).mockRejectedValue({
