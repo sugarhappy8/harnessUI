@@ -308,14 +308,20 @@ const VOICE_READ_STOPPED = {
   nextStep: "Try again. If it keeps happening, try a smaller model.",
 };
 
-/** What the backend says to a piece read aloud with no voice model, and to one cancelled. */
+/** What the backend says to a piece read aloud with no voice model, and to one cancelled, in its
+ *  words (errors.rs `no_model`, `cancelled`; Task WW1). */
 const VOICE_NO_MODEL = {
   code: "voice_no_model",
-  message: "No voice model is installed.",
-  nextStep: "Get a voice model in Voice.",
-  details: "",
+  message: "There is no voice model to speak with.",
+  nextStep: "Get a voice model in Voice, or pick another one.",
+  details: "the voice model is not installed",
 };
-const VOICE_CANCELLED = { code: "voice_cancelled", message: "Stopped.", nextStep: "", details: "" };
+const VOICE_CANCELLED = {
+  code: "voice_cancelled",
+  message: "Speaking was stopped.",
+  nextStep: "Start it again when you want it.",
+  details: "the request was cancelled",
+};
 
 /** A suggested model as it is once installed: never loaded, so its voices are not known yet. */
 function voiceModelOf(entry: SuggestedVoiceModel): VoiceModel {
@@ -478,12 +484,13 @@ function unknownNames(text: string, model: VoiceModel | undefined): string[] {
 /** Hugging Face results for voice models: the fixture's (src/components/voice/testing/fixtures.ts). */
 const VOICE_SEARCH: VoiceSearchResult[] = VOICE_RESULTS;
 
-/** What Hugging Face says when it refuses or cannot be reached, in the backend's words. */
+/** What Hugging Face says when it refuses or cannot be reached, in the backend's words (hub.rs
+ *  `hf_error`, with models/src/hf.rs's details). */
 const HF_ERRORS = {
-  limited: { code: "hf_rate_limited", message: "Hugging Face is limiting requests from this network.", nextStep: "Wait a minute, then try again.", details: "429 Too Many Requests" },
-  offline: { code: "network", message: "Hugging Face could not be reached.", nextStep: "Check your connection. Everything else in the app works offline.", details: "dns error: failed to lookup address information" },
-  token: { code: "hf_needs_token", message: "This model is gated.", nextStep: "Add a Hugging Face token in Settings → Hugging Face.", details: "401 Unauthorized" },
-  terms: { code: "hf_needs_terms", message: "This model's terms are not accepted yet.", nextStep: "Accept them on its Hugging Face page.", details: "403 Forbidden" },
+  limited: { code: "hf_rate_limited", message: "Hugging Face is limiting requests from this network.", nextStep: "Wait a minute, then try again.", details: "Hugging Face is rate-limiting requests; try again in 60 seconds" },
+  offline: { code: "network", message: "Hugging Face could not be reached.", nextStep: "Check your connection. Everything else in the app works offline.", details: "could not reach Hugging Face: dns error: failed to lookup address information" },
+  token: { code: "hf_needs_token", message: "This model is gated.", nextStep: "Add a Hugging Face token in Settings → Hugging Face.", details: "this model is gated; add a Hugging Face token in Settings" },
+  terms: { code: "hf_needs_terms", message: "You have not accepted this model's terms.", nextStep: "Open the model page on Hugging Face and accept its terms.", details: "this model is gated; open its page on Hugging Face and accept its terms" },
 };
 
 /** A repository's page: the fixture's for Chatterbox Turbo; for the others, pairs named after
@@ -846,7 +853,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       const asked = String(a.voice?.name ?? "").trim().toLowerCase();
       if (voice.voices.some((v) => v.name.toLowerCase() === asked)) {
         // As the backend refuses it: without the name (a voice's name is never in an error).
-        throw { code: "voice_name_taken", message: "There is already a voice with that name.", nextStep: "Pick another name.", details: "" };
+        throw { code: "voice_name_taken", message: "You already have a voice with that name.", nextStep: "Pick another name.", details: "another voice has the same name" };
       }
       const made: Voice = {
         id: `voice-new-${++voice.made}`,
@@ -923,7 +930,12 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "voice_clip_bytes":
       // A real WAV (16-bit mono), as long as the clip, so the player can be heard and seen to play.
       if (voice.unreadable.has(String(a.id))) {
-        throw { code: "voice_clip_missing", message: "This clip's sound file could not be read.", nextStep: "Try again, or make the clip again.", details: "" };
+        throw {
+          code: "voice_clip_missing",
+          message: "This clip's sound file could not be read.",
+          nextStep: "If you changed the Voice folder in Settings, change it back. Or make the clip again.",
+          details: "the clip's file is missing or cannot be read",
+        };
       }
       return wavBytes(voice.clips.find((c) => c.id === a.id)?.seconds ?? 3);
     case "voice_clip_save_as":
