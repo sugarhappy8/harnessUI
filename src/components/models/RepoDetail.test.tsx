@@ -454,6 +454,47 @@ describe("the rows of a page fill in after it shows", () => {
     expect(ipcMock.hubFileChecks).toHaveBeenCalledTimes(1);
   });
 
+  // Task M1 (Task F7's minor): a row that said "Not checked yet" or "Can't be read" kept an empty
+  // line under its name, for a verdict that never comes, and stood 56 pixels high.
+  /** The lines of words a row shows on its left: its name, then a verdict (or the line kept for
+   *  it while the check of its file runs), then any note. */
+  const lines = (label: string) => (rowOf(label).firstElementChild as HTMLElement).children.length;
+
+  it("keeps a line under a row's name only while its check runs, or for its verdict", async () => {
+    const checks = later<Record<string, FileCheck | null>>();
+    ipcMock.hubFileChecks.mockReturnValue(checks.promise);
+    await open({ ...PAGE, variants: [...PAGE.variants, { ...row("Q2_K", null), hasChecksum: false }] });
+    // Checking: the line the verdict may take, so the row keeps its height when it comes.
+    for (const label of ["Q4_K_M", "Q5_K_M", "Q6_K"]) expect(lines(label), label).toBe(2);
+    expect(lines("Q8_0")).toBe(2);
+    expect(lines("Q2_K")).toBe(3);
+
+    await act(async () =>
+      checks.settle({ "alpha-Q4_K_M.gguf": "layout", "alpha-Q5_K_M.gguf": "opens", "alpha-Q6_K.gguf": null, "alpha-Q2_K.gguf": null }),
+    );
+    // Can't be read, and Not checked yet: no verdict will come, so no line for one.
+    expect(within(rowOf("Q4_K_M")).getByText("Can't be read")).toBeTruthy();
+    expect(lines("Q4_K_M")).toBe(1);
+    expect(within(rowOf("Q6_K")).getByText("Not checked yet")).toBeTruthy();
+    expect(lines("Q6_K")).toBe(1);
+    // A file that opens has its verdict on that line.
+    expect(rowOf("Q5_K_M").textContent).toContain("Fits");
+    expect(lines("Q5_K_M")).toBe(2);
+    // A note stays, right under the name.
+    expect(lines("Q2_K")).toBe(2);
+    expect((rowOf("Q2_K").firstElementChild as HTMLElement).children[1]?.textContent).toBe("No checksum is published for this file.");
+  });
+
+  it("keeps no line under a row's name once the checks fail", async () => {
+    ipcMock.hubFileChecks.mockRejectedValue({ code: "network", message: "Hugging Face could not be reached.", nextStep: "", details: "" });
+    await open(PAGE);
+    for (const label of ["Q4_K_M", "Q5_K_M", "Q6_K"]) {
+      expect(within(rowOf(label)).getByText("Not checked yet")).toBeTruthy();
+      expect(lines(label), label).toBe(1);
+    }
+    expect(lines("Q8_0")).toBe(2);
+  });
+
   it("lets Download on a row that is being checked read the file itself, as before", async () => {
     const checks = later<Record<string, FileCheck | null>>();
     ipcMock.hubFileChecks.mockReturnValue(checks.promise);
