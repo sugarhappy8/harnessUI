@@ -189,9 +189,10 @@ fn in_a_file_name(chars: &[char], from: usize, to: usize) -> bool {
     })
 }
 
-/// Whether underscores around `word` are part of a name, not emphasis: one word of letters,
-/// digits and underscores with an underscore inside it (`_my_var_`), or in a double
-/// underscore unless it is a capitalised word (`__init__`, `__VERSION__`; not `__Note__`).
+/// Underscores around one word of letters, digits and underscores are part of a name, not
+/// emphasis, when the word has an underscore inside it or the underscores are doubled and the
+/// word is not capitalised (`_my_var_`, `__init__`, `__important__` and `__VERSION__` stay;
+/// `__Note__` and `__not at all__` are bold).
 fn is_a_name(word: &[char], run: usize) -> bool {
     let capitalised = word.first().is_some_and(|c| c.is_uppercase())
         && word.get(1).is_some_and(|c| c.is_lowercase());
@@ -458,6 +459,25 @@ mod tests {
         assert_eq!(
             says("**Run** `__init__` from the _same_ folder as _vae.safetensors.").as_deref(),
             Some("Run __init__ from the same folder as _vae.safetensors.")
+        );
+    }
+
+    /// Task M1: the rule as it stands, pinned. One lowercase word between double
+    /// underscores is a name (`__important__` stays as written, like `__init__`); words with
+    /// spaces between them are bold; a capitalised word between double underscores is bold.
+    #[test]
+    fn double_underscores_follow_the_name_rule() {
+        for name in ["__init__", "__important__", "_my_var_"] {
+            let card = format!("Read {name} here.");
+            assert_eq!(says(&card), Some(card.clone()), "{name}");
+        }
+        assert_eq!(
+            says("It is __not at all__ hard.").as_deref(),
+            Some("It is not at all hard.")
+        );
+        assert_eq!(
+            says("__Note__ read the card.").as_deref(),
+            Some("Note read the card.")
         );
     }
 
