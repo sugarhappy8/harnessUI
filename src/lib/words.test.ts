@@ -1534,12 +1534,11 @@ describe("Voice's words (0.3.0)", () => {
     expect(m.confirmDelete("Kokoro 82M")).toBe(
       "Delete Kokoro 82M? The files the app downloaded or copied for it are removed. Clips made with it stay.",
     );
-    expect(m.getMore).toBe("Get more models");
     const all = [
       p.chip("Mira"), p.yours, p.cantUseYours, p.getting, p.gettingShort, p.pick, p.none, p.defaultVoice, p.oneVoice, p.noVoices, p.noVoicesYet,
       p.make, p.tryAgain,
       m.chip("Kokoro 82M"), m.choose, m.sheet, m.here, m.tag, m.clones, m.builtIn, m.oneVoice, m.voices(54), m.languages(10),
-      m.delete("Kokoro 82M"), m.confirmDelete("Kokoro 82M"), m.getMore,
+      m.delete("Kokoro 82M"), m.confirmDelete("Kokoro 82M"),
     ];
     for (const text of all) plain(text);
   });
@@ -1716,7 +1715,7 @@ describe("Make a voice's words (0.3.0)", () => {
     const { search, verdict, result, detail, add } = VOICE;
     expect(search).toEqual({
       label: "Search Hugging Face for voice models",
-      placeholder: "Search Hugging Face: Kokoro, Chatterbox, or a repo name",
+      placeholder: "Search voice models",
       search: "Search",
       sends: "Searching sends your words to huggingface.co.",
       results: "Found on Hugging Face",
@@ -1745,6 +1744,8 @@ describe("Make a voice's words (0.3.0)", () => {
     expect(verdict.notCheckedTip).toBe("Its files have not been read yet. Open it to read them.");
     expect(result.licence("apache-2.0")).toBe("Licence: apache-2.0");
     expect(result.noLicence).toBe("No licence named");
+    expect(result.gated).toBe("Gated");
+    expect(detail.gatedBody).toBe("Its files are shown once Hugging Face lets this app read them.");
     expect(detail.files).toBe("Files");
     expect(detail.filesNote).toBe("A model file and its speech part, downloaded together.");
     expect(detail.model).toBe("Model file");
@@ -1773,7 +1774,7 @@ describe("Make a voice's words (0.3.0)", () => {
       ...Object.values(search),
       verdict.works, verdict.clones, verdict.builtIn, verdict.oneVoice, verdict.untried, verdict.cantRun, verdict.notChecked,
       verdict.untriedTip, verdict.notCheckedTip, ...Object.values(verdict.reasons),
-      result.licence("mit"), result.noLicence,
+      result.licence("mit"), result.noLicence, result.gated, detail.gatedBody,
       detail.files, detail.filesNote, detail.model, detail.speech, ...Object.values(detail.fit), detail.tooBig, detail.noPairs,
       add.title, add.choose, add.fileType, add.tooMany, add.reading, add.found, add.notFound, add.copy, add.inPlace, add.mode,
       add.adding, add.chooseOther,

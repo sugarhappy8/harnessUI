@@ -240,7 +240,45 @@ describe("Get models' search", () => {
     await openGetModels();
     vi.mocked(api.voiceSearch).mockResolvedValue(RESULTS);
     await search("voice");
-    expect(card("someone/voice-experiments-GGUF").queryByRole("button", { name: "Open Settings" })).toBeNull();
+    const gated = card("someone/voice-experiments-GGUF");
+    expect(gated.queryByRole("button", { name: "Open Settings" })).toBeNull();
+    expect(gated.queryByText("Gated")).toBeNull();
+  });
+
+  it("while whether a token is saved is not known, a gated result says Gated with nothing to press, then the full line once known (0.3.0 VP2)", async () => {
+    const status = held<{ saved: boolean; account: string | null }>();
+    ipc.hubTokenStatus.mockReturnValue(status.promise);
+    await openGetModels();
+    vi.mocked(api.voiceSearch).mockResolvedValue(RESULTS);
+    await search("voice");
+    const gated = card("someone/voice-experiments-GGUF");
+    const pill = gated.getByText("Gated").closest<HTMLElement>("[data-voice-gated]")!;
+    expect(pill.closest("button, a")).toBeNull();
+    expect(pill.querySelector("button, a")).toBeNull();
+    expect(gated.queryByText(/Hugging Face token/)).toBeNull();
+    expect(gated.queryByRole("button", { name: "Open Settings" })).toBeNull();
+    // A result that is not gated says neither.
+    expect(card("ggml-org/chatterbox-turbo-GGUF").queryByText("Gated")).toBeNull();
+    await act(async () => status.give({ saved: false, account: null }));
+    await flush();
+    gated.getByText("This model is gated. Add a Hugging Face token in Settings → Hugging Face first.");
+    gated.getByRole("button", { name: "Open Settings" });
+    expect(gated.queryByText("Gated")).toBeNull();
+  });
+
+  it("a result that cannot run says why as its page's foot does: the slash in red, never Studio's amber warning (0.3.0 VP2)", async () => {
+    await openGetModels();
+    vi.mocked(api.voiceSearch).mockResolvedValue(RESULTS);
+    await search("voice");
+    const reason = card("ggml-org/YuE2-GGUF").getByText("It makes songs, not speech.").closest<HTMLElement>("[data-voice-cant-run]");
+    expect(reason).not.toBeNull();
+    expect(reason!.querySelector("svg.lucide-circle-slash.text-danger")).not.toBeNull();
+    expect(reason!.className).not.toMatch(/text-warning/);
+  });
+
+  it("names its search in words that fit a narrow window (0.3.0 VP2)", async () => {
+    await openGetModels();
+    expect(screen.getByRole("searchbox", { name: "Search Hugging Face for voice models" }).getAttribute("placeholder")).toBe("Search voice models");
   });
 
   it("Add a model file opens the app's file chooser", async () => {
