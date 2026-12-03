@@ -565,7 +565,7 @@ function hit(
   };
 }
 
-const Z_IMAGE_VERDICT: Verdict = { works: { version: "z-image", kind: "picture" } };
+const Z_IMAGE_VERDICT: Verdict = { works: { version: "z-image", kind: "picture", recipe: "z-image" } };
 
 /** What a search finds, by filter. */
 const HITS: Record<SearchFilter, LocalSearchHit[]> = {
@@ -573,14 +573,14 @@ const HITS: Record<SearchFilter, LocalSearchHit[]> = {
     hit("leejet/Z-Image-Turbo-GGUF", 48_213, 312, Z_IMAGE_VERDICT),
     hit("jayn7/Z-Image-Turbo-GGUF", 21_904, 96, Z_IMAGE_VERDICT),
     hit("Tongyi-MAI/Z-Image-Turbo", 402_117, 2_841, { cannotRun: { reason: "sharded", version: "z-image" } }),
-    hit("stabilityai/stable-diffusion-xl-base-1.0", 1_912_440, 6_804, { works: { version: "sdxl", kind: "picture" } }, "openrail++"),
+    hit("stabilityai/stable-diffusion-xl-base-1.0", 1_912_440, 6_804, { works: { version: "sdxl", kind: "picture", recipe: "sdxl-checkpoint" } }, "openrail++"),
     hit("Alpha-VLLM/Lumina-Image-2.0", 88_031, 541, { cannotRun: { reason: "lumina2", version: null } }),
     hit("unsloth/Z-Image-Turbo-GGUF", 9_377, 41, "unknown", "apache-2.0", false),
     hit("Comfy-Org/z_image_turbo", 156_220, 488, "unknown", "apache-2.0", false),
   ],
   video: [
-    hit("QuantStack/Wan2.2-T2V-A14B-GGUF", 61_870, 233, { works: { version: "wan2", kind: "video" } }),
-    hit("QuantStack/Wan2.2-TI2V-5B-GGUF", 30_144, 118, { works: { version: "wan2.2-ti2v", kind: "video" } }),
+    hit("QuantStack/Wan2.2-T2V-A14B-GGUF", 61_870, 233, { works: { version: "wan2", kind: "video", recipe: "wan22-a14b" } }),
+    hit("QuantStack/Wan2.2-TI2V-5B-GGUF", 30_144, 118, { works: { version: "wan2.2-ti2v", kind: "video", recipe: "wan22-ti2v-5b" } }),
   ],
   loras: [
     hit("someone/pixel-art-xl-lora", 12_208, 187, { lora: { base: "sdxl" } }, "other"),
@@ -654,7 +654,7 @@ function wanRepo(repo: string): LocalRepo {
     commit: COMMIT,
     author: "QuantStack",
     summary: "GGUF quantisations of Wan 2.2 A14B text-to-video: a high-noise and a low-noise model, run one after the other.",
-    verdict: { works: { version: "wan2", kind: "video" } },
+    verdict: { works: { version: "wan2", kind: "video", recipe: "wan22-a14b" } },
     files,
     loras: [],
     fileViews,
@@ -771,7 +771,7 @@ export function repoFor(repo: string): LocalRepo {
     return {
       ...base,
       summary: "SDXL 1.0 base: a general picture model, 1024 px.",
-      verdict: { works: { version: "sdxl", kind: "picture" } },
+      verdict: { works: { version: "sdxl", kind: "picture", recipe: "sdxl-checkpoint" } },
       files: [{ file, name: "fp16", quant: "fp16", label, plan, best: true, apart: null }],
       licence: OPENRAIL,
       licences: [OPENRAIL],

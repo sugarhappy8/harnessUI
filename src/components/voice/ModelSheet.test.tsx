@@ -1,7 +1,8 @@
 // The model chip and its sheet (0.3.0 Task W2): the chip in the composer's toolbar names the
 // model Voice speaks with and opens the sheet, which lists the installed voice models with what
 // each does and its size, a Delete on each (asked first, through the app's confirm box), and
-// *Get more models*. Picking one goes through the store's `pickModel`.
+// *Get more models*. Picking one goes through the store's `pickModel`. Task W5 adds *Add a model
+// file* to its foot, as Studio's sheet has it.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within, type BoundFunctions, type queries } from "@testing-library/react";
 import type { DownloadGroup, ErrorInfo } from "../../lib/types";
@@ -15,7 +16,8 @@ const ipc = vi.hoisted(() => ({
 vi.mock("../../lib/ipc", () => ipc);
 vi.mock("./api");
 vi.mock("../studio/api");
-vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
+const dialog = vi.hoisted(() => ({ save: vi.fn(), open: vi.fn() }));
+vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 
 const api = await import("./api");
@@ -212,6 +214,16 @@ describe("the model sheet", () => {
     await click(sheet.getByRole("button", { name: "Get more models" }));
     expect(screen.queryByRole("dialog", { name: "Voice models" })).toBeNull();
     expect(screen.getByRole("region", { name: "Get models" })).toBeTruthy();
+  });
+
+  it("Add a model file closes the sheet and opens the app's file chooser for a voice model's files (Task W5)", async () => {
+    dialog.open.mockResolvedValue(null);
+    await showVoice({ models: models([KOKORO]) });
+    const sheet = await openSheet();
+    await click(sheet.getByRole("button", { name: "Add a model file" }));
+    expect(screen.queryByRole("dialog", { name: "Voice models" })).toBeNull();
+    expect(dialog.open).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(dialog.open.mock.calls[0]![0])).toContain('"gguf"');
   });
 
   it("opens with focus on the model chosen; the arrow keys move through the models, and Esc closes it with focus back on the chip", async () => {

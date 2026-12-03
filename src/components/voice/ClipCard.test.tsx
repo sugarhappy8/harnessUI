@@ -278,6 +278,27 @@ describe("a finished clip", () => {
     expect(stopped.getByRole("button", { name: "Copied" })).toBeTruthy();
   });
 
+  it("a card that goes while it says Copied leaves no timer behind", async () => {
+    await withClips();
+    vi.mocked(clipboard.writeText).mockResolvedValue(undefined);
+    vi.mocked(api.voiceClipDelete).mockResolvedValue(undefined);
+    const set = vi.spyOn(window, "setTimeout");
+    const clear = vi.spyOn(window, "clearTimeout");
+    try {
+      await click(within(card(DONE.firstLine)).getByRole("button", { name: "Copy text" }));
+      expect(within(card(DONE.firstLine)).getByRole("button", { name: "Copied" })).toBeTruthy();
+      const at = set.mock.calls.findIndex((call) => call[1] === 1500);
+      expect(at).toBeGreaterThanOrEqual(0);
+      const timer = set.mock.results[at]!.value as number;
+      await click(within(card(DONE.firstLine)).getByRole("button", { name: "Delete" }));
+      expect(screen.queryByRole("article", { name: DONE.firstLine })).toBeNull();
+      expect(clear).toHaveBeenCalledWith(timer);
+    } finally {
+      set.mockRestore();
+      clear.mockRestore();
+    }
+  });
+
   it("a copy the clipboard refuses is said on the card", async () => {
     await withClips();
     vi.mocked(clipboard.writeText).mockRejectedValue(new Error("no clipboard"));
@@ -322,6 +343,17 @@ describe("a finished clip", () => {
     await click(screen.getByRole("button", { name: "Make again" }));
     screen.getByText("The model it was made with is no longer on this computer, so the model chosen was left as it is.");
     expect(screen.queryByText(/was not found/)).toBeNull();
+  });
+
+  it("Make again with a model whose voices are not known yet keeps the built-in voice by its name, and says nothing is missing", async () => {
+    const unloaded = { ...KOKORO, voices: null, defaultVoice: null };
+    await withClips({ models: models([unloaded, QWEN]) });
+    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Make again" }));
+    expect(box().value).toBe(DONE.text);
+    expect(useVoice.getState().voice).toEqual({ kind: "builtIn", name: "bm_george" });
+    expect(screen.getByRole("button", { name: /^Voice: / }).getAttribute("aria-label")).toBe("Voice: bm_george");
+    expect(within(card(DONE.firstLine)).queryByText(/was not found/)).toBeNull();
+    expect(within(card(DONE.firstLine)).queryByRole("status")).toBeNull();
   });
 
   it("Delete asks first, and deletes only on OK; the card then goes", async () => {

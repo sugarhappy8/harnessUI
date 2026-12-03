@@ -16,6 +16,8 @@ import type { ReferenceFile, ReferencePart } from "./types";
 // - by keyboard: the part and each of its ends is a slider; the arrow keys move it by a tenth
 //   of a second (a second with Shift), Home and End as far as it goes, Delete removes it;
 // - and each part has its own Remove button, under the waveform.
+// *Add a part* adds a short one in the widest stretch not picked; while it cannot (the parts at
+// the backend's limit, or no free second left in the file) it stays, off, with why beside it.
 // A part is at least a second long (as the backend picks them), stays inside its file, and
 // never overlaps another. The parts are numbered on from the files before this one.
 
@@ -113,6 +115,7 @@ export function Waveform(props: {
   const { file, parts, firstNumber, canAdd, onChange } = props;
   const nameId = useId();
   const keysId = useId();
+  const addWhyId = useId();
   const root = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -157,7 +160,8 @@ export function Waveform(props: {
     if (want === null) return;
     focusNext.current = null;
     const bodies = root.current?.querySelectorAll<HTMLElement>("[data-part-body]") ?? [];
-    const target = bodies[Math.min(want, bodies.length - 1)] ?? addButton.current ?? root.current;
+    const add = addButton.current !== null && !addButton.current.disabled ? addButton.current : null;
+    const target = bodies[Math.min(want, bodies.length - 1)] ?? add ?? root.current;
     target?.focus();
   }, [parts]);
 
@@ -182,6 +186,8 @@ export function Waveform(props: {
     null,
   );
   const addable = canAdd && widest !== null && widest.hi - widest.lo >= MIN_PART;
+  // Why *Add a part* is off: the parts are at the backend's limit, or no free second is left.
+  const addWhy = addable ? null : canAdd ? VOICE.make.noRoom : VOICE.make.partsFull;
 
   /** *Add a part*: a short part in the middle of the widest stretch not picked. */
   const addPart = () => {
@@ -304,90 +310,96 @@ export function Waveform(props: {
           {file.name}
         </h4>
         <span className="shrink-0 text-xs text-fg-muted tabular-nums">{lengthWords(file.seconds)}</span>
-        {addable && (
-          <button
-            ref={addButton}
-            type="button"
-            aria-describedby={nameId}
-            onClick={addPart}
-            className={`${GHOST_BUTTON} shrink-0 py-0.5 text-xs`}
-          >
-            <Plus size={13} aria-hidden />
-            {VOICE.make.addPart}
-          </button>
+        {addWhy !== null && (
+          <span id={addWhyId} className="shrink-0 text-xs text-fg-muted">
+            {addWhy}
+          </span>
         )}
+        <button
+          ref={addButton}
+          type="button"
+          disabled={!addable}
+          aria-describedby={addWhy !== null ? `${nameId} ${addWhyId}` : nameId}
+          onClick={addPart}
+          className={`${GHOST_BUTTON} shrink-0 py-0.5 text-xs disabled:opacity-50`}
+        >
+          <Plus size={13} aria-hidden />
+          {VOICE.make.addPart}
+        </button>
       </div>
       <p id={keysId} className="sr-only">
         {VOICE.make.keys}
       </p>
+      {/* The rounded ground holds the track a handle's half-width in from each side, so a part's
+          end handle at the file's start or end sits whole on it, never cut at the edge. */}
       <div
-        ref={track}
-        data-waveform-track
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={(e) => finish(e, true)}
         onPointerCancel={(e) => finish(e, false)}
-        className={`relative h-16 touch-none rounded-lg bg-surface select-none ${canAdd ? "cursor-crosshair" : ""}`}
+        className={`h-16 touch-none rounded-lg bg-surface px-1.5 select-none ${canAdd ? "cursor-crosshair" : ""}`}
       >
-        <canvas ref={canvas} aria-hidden className="absolute inset-0 size-full" />
-        {parts.map((part, i) => {
-          const n = firstNumber + i;
-          const { lo, hi } = room(parts, i, file.seconds);
-          const length = part.end - part.start;
-          return (
-            <div
-              key={i}
-              data-part={i}
-              className="absolute inset-y-0"
-              style={{ left: share(part.start), width: share(length) }}
-            >
+        <div ref={track} data-waveform-track className="relative size-full">
+          <canvas ref={canvas} aria-hidden className="absolute inset-0 size-full" />
+          {parts.map((part, i) => {
+            const n = firstNumber + i;
+            const { lo, hi } = room(parts, i, file.seconds);
+            const length = part.end - part.start;
+            return (
               <div
-                role="slider"
-                tabIndex={0}
-                data-part-body
-                aria-label={VOICE.make.part(n)}
-                aria-describedby={keysId}
-                aria-valuemin={round(lo)}
-                aria-valuemax={round(Math.max(lo, hi - length))}
-                aria-valuenow={round(part.start)}
-                aria-valuetext={VOICE.make.span(timeWords(part.start), timeWords(part.end))}
-                onKeyDown={(e) => onKey(e, i, "move")}
-                className={`absolute inset-0 cursor-grab overflow-hidden rounded-md border-2 border-accent/80 bg-accent/10 active:cursor-grabbing ${FOCUS_RING}`}
+                key={i}
+                data-part={i}
+                className="absolute inset-y-0"
+                style={{ left: share(part.start), width: share(length) }}
               >
-                <span aria-hidden className="block pt-0.5 pl-2.5 text-[10px] leading-4 font-semibold text-accent">
-                  {n}
-                </span>
-              </div>
-              {(["start", "end"] as const).map((which) => (
                 <div
-                  key={which}
                   role="slider"
                   tabIndex={0}
-                  data-part-end={which}
-                  aria-label={which === "start" ? VOICE.make.partStart(n) : VOICE.make.partEnd(n)}
+                  data-part-body
+                  aria-label={VOICE.make.part(n)}
                   aria-describedby={keysId}
-                  aria-valuemin={round(which === "start" ? lo : part.start + MIN_PART)}
-                  aria-valuemax={round(which === "start" ? Math.max(lo, part.end - MIN_PART) : hi)}
-                  aria-valuenow={round(which === "start" ? part.start : part.end)}
-                  aria-valuetext={timeWords(which === "start" ? part.start : part.end)}
-                  onKeyDown={(e) => onKey(e, i, which)}
-                  className={`absolute inset-y-0 z-10 flex w-3 cursor-ew-resize items-center justify-center rounded-sm ${
-                    which === "start" ? "-left-1.5" : "-right-1.5"
-                  } ${FOCUS_RING}`}
+                  aria-valuemin={round(lo)}
+                  aria-valuemax={round(Math.max(lo, hi - length))}
+                  aria-valuenow={round(part.start)}
+                  aria-valuetext={VOICE.make.span(timeWords(part.start), timeWords(part.end))}
+                  onKeyDown={(e) => onKey(e, i, "move")}
+                  className={`absolute inset-0 cursor-grab overflow-hidden rounded-md border-2 border-accent/80 bg-accent/10 active:cursor-grabbing ${FOCUS_RING}`}
                 >
-                  <span aria-hidden className="h-7 w-1 rounded-full bg-accent shadow-soft" />
+                  <span aria-hidden className="block pt-0.5 pl-2.5 text-[10px] leading-4 font-semibold text-accent">
+                    {n}
+                  </span>
                 </div>
-              ))}
-            </div>
-          );
-        })}
-        {draft && (
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-y-0 rounded-md border-2 border-dashed border-accent/70 bg-accent/10"
-            style={{ left: share(draft.start), width: share(draft.end - draft.start) }}
-          />
-        )}
+                {(["start", "end"] as const).map((which) => (
+                  <div
+                    key={which}
+                    role="slider"
+                    tabIndex={0}
+                    data-part-end={which}
+                    aria-label={which === "start" ? VOICE.make.partStart(n) : VOICE.make.partEnd(n)}
+                    aria-describedby={keysId}
+                    aria-valuemin={round(which === "start" ? lo : part.start + MIN_PART)}
+                    aria-valuemax={round(which === "start" ? Math.max(lo, part.end - MIN_PART) : hi)}
+                    aria-valuenow={round(which === "start" ? part.start : part.end)}
+                    aria-valuetext={timeWords(which === "start" ? part.start : part.end)}
+                    onKeyDown={(e) => onKey(e, i, which)}
+                    className={`absolute inset-y-0 z-10 flex w-3 cursor-ew-resize items-center justify-center rounded-sm ${
+                      which === "start" ? "-left-1.5" : "-right-1.5"
+                    } ${FOCUS_RING}`}
+                  >
+                    <span aria-hidden className="h-7 w-1 rounded-full bg-accent shadow-soft" />
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+          {draft && (
+            <div
+              aria-hidden
+              className="pointer-events-none absolute inset-y-0 rounded-md border-2 border-dashed border-accent/70 bg-accent/10"
+              style={{ left: share(draft.start), width: share(draft.end - draft.start) }}
+            />
+          )}
+        </div>
       </div>
       {parts.length > 0 && (
         <ul className="flex min-w-0 flex-wrap gap-1.5">

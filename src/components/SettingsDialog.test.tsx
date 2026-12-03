@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
 // The sections' own pages are not under test here: each is a stub, so only the dialog's
 // frame (its size, the section list and its scrolling) is rendered.
@@ -18,6 +18,17 @@ vi.mock("./settings/LocalModels", () => ({ LocalModels: () => <p>local models pa
 vi.mock("./settings/OtherApps", () => ({ OtherApps: () => <p>other apps page</p> }));
 vi.mock("./settings/Reverse", () => ({ Reverse: () => <p>reverse page</p> }));
 vi.mock("./settings/StudioSettings", () => ({ StudioSettings: () => <p>studio page</p> }));
+// Voice's page, with a voice's name box open as *Manage voices* opens it.
+vi.mock("./settings/VoiceSettings", () => ({
+  VoiceSettings: () => (
+    <div>
+      <p>voice page</p>
+      <div data-voice-rename>
+        <input aria-label="New name for Mira" />
+      </div>
+    </div>
+  ),
+}));
 
 const { SettingsDialog } = await import("./SettingsDialog");
 
@@ -28,6 +39,7 @@ const SECTIONS = [
   "Other apps",
   "Endpoints",
   "Studio",
+  "Voice",
   "Hugging Face",
   "MCP servers",
   "Skills",
@@ -59,7 +71,8 @@ describe("Settings: the section list stays inside the dialog and scrolls", () =>
     // edge. (The chat's header bar is drawn under every dialog: `#root` is its own stacking
     // layer in styles.css, checked by the settings-pages end-to-end scenario.)
     expect(classes(dialog)).toContain("max-h-[calc(100vh-9rem)]");
-    expect(classes(dialog)).toContain("h-[40rem]");
+    expect(classes(dialog)).toContain("h-[41rem]");
+    expect(classes(dialog)).not.toContain("h-[40rem]");
     expect(classes(dialog)).not.toContain("h-[34rem]");
   });
 
@@ -70,8 +83,9 @@ describe("Settings: the section list stays inside the dialog and scrolls", () =>
     // The list may shrink below its content's height (min-h-0) and then scrolls.
     expect(classes(list)).toContain("min-h-0");
     expect(classes(list)).toContain("overflow-y-auto");
-    // Every row fits the dialog at the default window size: 16 rows of 32 px, 2 px apart,
-    // inside the 40rem dialog under its title row (they would not fit 4 px apart).
+    // Every row fits the dialog at the default window size: 17 rows of 32 px, 2 px apart, and
+    // the list's 12 px padding (600 px), inside the 41rem dialog under its 49 px title row
+    // (607 px; the 40rem one leaves 591 px). 41rem is also what an 800 px window leaves.
     expect(classes(list)).toContain("gap-0.5");
     // Wide enough that "Reverse engineering" fits on one line in most fonts.
     expect(classes(list)).toContain("w-48");
@@ -92,6 +106,25 @@ describe("Settings: the section list stays inside the dialog and scrolls", () =>
     await open("studio", onOpenChange);
     await act(async () => {
       window.dispatchEvent(new CustomEvent("app:open-studio", { detail: "local" }));
+    });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("opens on Voice's page, after Studio", async () => {
+    const dialog = await open("voice");
+    expect(within(dialog).getByRole("tab", { name: "Voice" }).getAttribute("aria-selected")).toBe("true");
+    expect(within(dialog).getByText("voice page")).toBeTruthy();
+  });
+
+  it("Escape in a voice's name box on Voice's page leaves Settings open; elsewhere it closes Settings", async () => {
+    const onOpenChange = vi.fn();
+    const dialog = await open("voice", onOpenChange);
+    await act(async () => {
+      fireEvent.keyDown(within(dialog).getByRole("textbox", { name: "New name for Mira" }), { key: "Escape" });
+    });
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.keyDown(within(dialog).getByRole("tab", { name: "Voice" }), { key: "Escape" });
     });
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });

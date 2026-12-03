@@ -1,16 +1,15 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as ipc from "../../lib/ipc";
 import { VOICE } from "../../lib/words";
 import { useStudio } from "../../store/studio";
 import { followVoice, isFirstRun, useVoice, voicesUnsure } from "../../store/voice";
 import { ErrorBanner } from "../ErrorBanner";
-import { FOCUS_RING } from "../ui/styles";
+import { AddFiles } from "./AddFiles";
 import { Clips } from "./Clips";
 import { Composer } from "./Composer";
 import { FirstRun } from "./EmptyStates";
+import { GetModelsView } from "./GetModels";
 import { MakeVoice } from "./MakeVoice";
-import { SuggestedModels } from "./SuggestedModels";
 import { ProcessorNote, TopBar } from "./TopBar";
 import { chosenModel } from "./VoicePicker";
 import { VoicesDialog } from "./VoicesList";
@@ -45,6 +44,10 @@ import type { VoiceEngineStatus } from "./types";
 // Task W3: *Make a voice* (MakeVoice.tsx) and the person's voices (VoicesList.tsx) are dialogs
 // over the view, one at a time (the store's `makeVoiceOpen` and `voicesOpen`), opened from the
 // voice picker, from "Nothing made yet." with a model that clones, and from each other.
+//
+// Task W5: Get models (GetModels.tsx) searches Hugging Face and opens a model's page; *Add a
+// model file* (AddFiles.tsx) is a dialog over the view too (the store's `addFilesOpen`), opened
+// from Get models and from the model sheet's foot.
 
 export function VoiceView() {
   const shown = useStudio((s) => s.view === "voice");
@@ -54,6 +57,7 @@ export function VoiceView() {
   const startedClip = useVoice((s) => s.startedClip);
   const makeVoiceOpen = useVoice((s) => s.makeVoiceOpen);
   const voicesOpen = useVoice((s) => s.voicesOpen);
+  const addFilesOpen = useVoice((s) => s.addFilesOpen);
   // The chosen model, while what it would speak with cannot be told (the store's `voicesUnsure`).
   const unsure = useVoice((s) => {
     const model = chosenModel(s);
@@ -147,6 +151,7 @@ export function VoiceView() {
       </div>
       {makeVoiceOpen && <MakeVoice />}
       {voicesOpen && <VoicesDialog />}
+      {addFilesOpen && <AddFiles />}
     </div>
   );
 }
@@ -188,43 +193,4 @@ function Banner() {
     return <ErrorBanner error={engine.error} onDismiss={() => setPutAway(engine)} />;
   }
   return null;
-}
-
-/** Get models (Task W1: the suggested models; its search, a model's page and *Add a model file*
- *  join it in Task W5). Back puts focus on the top bar's *Get models*. */
-function GetModelsView() {
-  const titleId = useId();
-  const suggestedId = useId();
-  const showGetModels = useVoice((s) => s.showGetModels);
-  const back = () => {
-    document.querySelector<HTMLElement>("[data-voice-get-models-button]")?.focus();
-    showGetModels(false);
-  };
-  return (
-    <section aria-labelledby={titleId} data-voice-get-models className="mx-auto flex max-w-5xl flex-col gap-6 px-6 py-5 max-sm:px-4">
-      {/* Not a <header>: the top bar is Voice's one banner. */}
-      <div className="flex flex-col gap-3">
-        <button
-          type="button"
-          onClick={back}
-          className={`-ml-2 inline-flex h-8 items-center gap-1.5 self-start rounded-lg px-2 text-sm text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
-        >
-          <ArrowLeft size={16} aria-hidden />
-          {VOICE.getModels.back}
-        </button>
-        <div className="flex flex-col gap-1">
-          <h2 id={titleId} className="text-view-title">
-            {VOICE.getModels.title}
-          </h2>
-          <p className="text-sm text-fg-muted">{VOICE.getModels.subtitle}</p>
-        </div>
-      </div>
-      <section aria-labelledby={suggestedId} className="flex flex-col gap-3">
-        <h3 id={suggestedId} className="text-title">
-          {VOICE.getModels.suggested}
-        </h3>
-        <SuggestedModels />
-      </section>
-    </section>
-  );
 }

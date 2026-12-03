@@ -1,0 +1,190 @@
+import { useId } from "react";
+import clsx from "clsx";
+import { CircleSlash, Download, Heart, History } from "lucide-react";
+import type { DownloadGroup } from "../../lib/types";
+import { GET_MODELS, updatedWhen, VOICE } from "../../lib/words";
+import { useDownloads } from "../../store/downloads";
+import { useVoice } from "../../store/voice";
+import { visiblePath } from "../FolderChip";
+import { DownloadState, isRunning } from "../studio/DownloadState";
+import { GateLine, VERDICT_STYLE, type VerdictTone } from "../studio/ModelCard";
+import { CARD_OPEN_BUTTON, RESULT_CARD } from "../studio/styles";
+import { Tip } from "../ui/Tip";
+import { FOCUS_RING } from "../ui/styles";
+import { pickModelAndFocus } from "./SuggestedModels";
+import type { CantRunReason, VoiceDownloadGroup, VoiceSearchResult, VoiceVerdict } from "./types";
+
+// A Hugging Face result in Voice's Get models (0.3.0 Task W5, design 6.3), drawn as Studio's
+// result card is (studio/ModelCard.tsx: its card, heading button, figures and gate line, imported,
+// not copied): the verdict badge, the repository's name and author, why a model cannot run, its
+// downloads, likes and when it was updated, and its licence. The whole card opens the model's
+// page (ModelDetail.tsx). A gated repository, while no Hugging Face token is saved, says so with
+// *Open Settings* (Studio's gate line, which opens Settings on its Hugging Face page as Task F4's
+// buttons do). While its download runs, the card shows it, then "Ready" with *Use it*.
+//
+// Studio's own card and badge are not used as they are: they take Studio's verdict (a picture
+// model's kind, LoRAs, a hint from the name), which a voice model does not have. Their colours,
+// icons and class strings are.
+
+/** The families with one fixed voice (design 5): their verdict says "One voice". */
+const ONE_VOICE = new Set(["soprano"]);
+
+/** Why a model cannot run, in plain words. A reason this version does not know reads as the
+ *  files not read: never shown as a code. */
+export function reasonWords(reason: CantRunReason): string {
+  return (VOICE.verdict.reasons as Record<string, string>)[reason] ?? VOICE.verdict.reasons.notRead;
+}
+
+/** A verdict in the design's words (6.3): "Works in Voice · Clones voices", "Works in Voice ·
+ *  Built-in voices", "Works in Voice · One voice", "Should work in Voice · not tried yet",
+ *  "Can't run in Voice", and "Not checked yet" while its files are not read (`null`). */
+export function verdictWords(verdict: VoiceVerdict | null): string {
+  if (verdict === null) return VOICE.verdict.notChecked;
+  if (verdict.kind === "cantRun") return VOICE.verdict.cantRun;
+  if (!verdict.tried) return VOICE.verdict.untried;
+  const does = verdict.clones ? VOICE.verdict.clones : ONE_VOICE.has(verdict.family) ? VOICE.verdict.oneVoice : VOICE.verdict.builtIn;
+  return `${VOICE.verdict.works}${VOICE.verdict.joiner}${does}`;
+}
+
+/** The verdict as Studio's badge draws one: filled for what was read and run, lighter (dashed)
+ *  for a family not tried yet and for files not read yet, red for a model that cannot run (its
+ *  reason is its tooltip). */
+export function VerdictBadge(props: { verdict: VoiceVerdict | null }) {
+  const { verdict } = props;
+  const tone: VerdictTone = verdict === null ? "unknown" : verdict.kind === "cantRun" ? "cantRun" : "works";
+  const exact = verdict !== null && (verdict.kind === "cantRun" || verdict.tried);
+  const style = VERDICT_STYLE[tone];
+  const Icon = style.icon;
+  const tip =
+    verdict === null
+      ? VOICE.verdict.notCheckedTip
+      : verdict.kind === "cantRun"
+        ? reasonWords(verdict.reason)
+        : verdict.tried
+          ? null
+          : VOICE.verdict.untriedTip;
+  const badge = (
+    <span
+      data-voice-verdict={tone}
+      data-exact={exact}
+      tabIndex={tip === null ? undefined : 0}
+      // The design's words are never cut: on a narrow card the longest ("Should work in Voice ·
+      // not tried yet") goes onto a second line, and the pill's ends stay round.
+      className={clsx(
+        "inline-flex max-w-full items-start gap-1.5 rounded-[0.8125rem] border px-2.5 py-0.5 text-sm font-medium",
+        exact ? style.exact : ["border-dashed", style.hint],
+        tip !== null && FOCUS_RING,
+      )}
+    >
+      <Icon size={14} aria-hidden className="mt-[3px] shrink-0" />
+      <span className="min-w-0">{verdictWords(verdict)}</span>
+    </span>
+  );
+  return tip === null ? badge : <Tip content={tip}>{badge}</Tip>;
+}
+
+/** The download a repository's card and page show: the voice model download of its files that
+ *  runs, else one that finished while Voice followed it (`done`, until the model is used);
+ *  `null` otherwise. */
+export function repoDownload(groups: readonly VoiceDownloadGroup[], done: readonly string[], repo: string): DownloadGroup | null {
+  const mine = groups.filter((g) => g.repo === repo && g.voiceModelId != null);
+  return mine.find(isRunning) ?? mine.find((g) => g.status === "done" && done.includes(g.id)) ?? null;
+}
+
+/** The download `repo`'s card and page show, and the model *Use it* picks once it is listed as
+ *  installed (`null` before). */
+export function useRepoDownload(repo: string): { group: DownloadGroup | null; usable: string | null } {
+  const done = useVoice((s) => s.doneDownloads);
+  const group = useDownloads((s) => repoDownload(s.groups, done, repo));
+  const modelId = (group as VoiceDownloadGroup | null)?.voiceModelId ?? null;
+  const installed = useVoice((s) => modelId !== null && (s.models?.installed.some((m) => m.id === modelId) ?? false));
+  return { group, usable: installed ? modelId : null };
+}
+
+/** A Hugging Face result. `tokenSaved`: whether a Hugging Face token is saved (`null` while not
+ *  known). Its verdict is the page's once the page was read this session. */
+export function ResultCard(props: { result: VoiceSearchResult; tokenSaved: boolean | null; onOpen(): void }) {
+  const { result } = props;
+  const page = useVoice((s) => s.repos[result.repo] ?? null);
+  const { group, usable } = useRepoDownload(result.repo);
+  const reasonId = useId();
+  const verdict = page ? page.verdict : result.verdict;
+  // A name from Hugging Face can hold any character: shown with invisible ones as codes.
+  const repo = visiblePath(result.repo);
+  const slash = repo.indexOf("/");
+  const name = slash < 0 ? repo : repo.slice(slash + 1);
+  const author = slash < 0 ? "" : repo.slice(0, slash);
+  const updated = result.updated === null ? Number.NaN : Date.parse(result.updated);
+  const gated = (page?.gated ?? result.gated) && props.tokenSaved === false;
+  return (
+    <article aria-label={repo} data-voice-result-card className={RESULT_CARD}>
+      {/* Above the button's area, so its tooltip shows on hover too. */}
+      <div className="relative z-10 self-start">
+        <VerdictBadge verdict={verdict} />
+      </div>
+      <div className="min-w-0">
+        <h3 className="text-[15px] leading-snug font-semibold">
+          {/* The whole card opens the result: the button's area covers it. */}
+          <button
+            type="button"
+            aria-label={repo}
+            aria-describedby={verdict?.kind === "cantRun" ? reasonId : undefined}
+            onClick={(e) => {
+              // Focused first (WebKit does not focus a pressed button), so focus returns here
+              // as the page closes.
+              e.currentTarget.focus();
+              props.onOpen();
+            }}
+            className={CARD_OPEN_BUTTON}
+          >
+            <bdi dir="ltr">{name}</bdi>
+          </button>
+        </h3>
+        {author !== "" && (
+          <p className="truncate text-sm text-fg-muted">
+            <bdi dir="ltr">{author}</bdi>
+          </p>
+        )}
+      </div>
+      {verdict?.kind === "cantRun" && (
+        <p id={reasonId} className="flex items-start gap-1.5 text-sm text-fg-muted">
+          <CircleSlash size={14} aria-hidden className="mt-0.5 shrink-0 text-danger" />
+          {reasonWords(verdict.reason)}
+        </p>
+      )}
+      <p className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-fg-muted">
+        <span className="inline-flex items-center gap-1">
+          <Download size={12} aria-hidden />
+          {GET_MODELS.downloads(result.downloads)}
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <Heart size={12} aria-hidden />
+          {GET_MODELS.likes(result.likes)}
+        </span>
+        {Number.isFinite(updated) && (
+          <span className="inline-flex items-center gap-1">
+            <History size={12} aria-hidden />
+            {GET_MODELS.updated(updatedWhen(updated))}
+          </span>
+        )}
+      </p>
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <span
+          data-voice-licence={result.licence === null ? "none" : "named"}
+          className="inline-flex max-w-full items-center rounded-full border border-border px-2 py-0.5 text-xs text-fg-muted"
+        >
+          <span className="truncate">
+            <bdi dir="ltr">{result.licence === null ? VOICE.result.noLicence : VOICE.result.licence(visiblePath(result.licence))}</bdi>
+          </span>
+        </span>
+      </div>
+      {gated && !group && <GateLine problem="hf_needs_token" repo={result.repo} />}
+      {group && (
+        // Above the heading button's area, so its buttons can be pressed.
+        <div className="relative z-10 border-t border-border pt-2.5">
+          <DownloadState group={group} name={name} onUse={usable !== null ? () => pickModelAndFocus(usable) : undefined} />
+        </div>
+      )}
+    </article>
+  );
+}

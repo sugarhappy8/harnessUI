@@ -1445,6 +1445,7 @@ describe("Voice's words (0.3.0)", () => {
     expect(VOICE.card.from("ggml-org/Kokoro-82M-GGUF")).toBe("ggml-org/Kokoro-82M-GGUF on Hugging Face");
     expect(VOICE.card.download).toBe("Download");
     expect(VOICE.card.installed).toBe("Installed");
+    expect(VOICE.card.inUse).toBe("In use");
     expect(VOICE.clips).toEqual({ title: "Clips", none: "Nothing made yet.", showOlder: "Show older" });
     expect(VOICE.composer.text).toBe("Text to speak");
     expect(VOICE.composer.placeholder).toBe("Type what the voice should say…");
@@ -1455,6 +1456,7 @@ describe("Voice's words (0.3.0)", () => {
       VOICE.card.from("ggml-org/Kokoro-82M-GGUF"),
       VOICE.card.download,
       VOICE.card.installed,
+      VOICE.card.inUse,
       ...Object.values(VOICE.clips),
       VOICE.composer.text,
       VOICE.composer.placeholder,
@@ -1627,7 +1629,7 @@ describe("Make a voice's words (0.3.0)", () => {
     expect(m.noFiles).toBe("Add an audio file first.");
     expect(m.tooLittleSpeech).toBe("The files need at least 5 seconds of speech in all.");
     // The ruling's hint between 5 and 10 seconds of speech, word for word.
-    expect(m.moreSpeech).toBe("More speech makes a better voice. 1 to 2 minutes of clear speech is best.");
+    expect(m.moreSpeech).toBe("More speech makes a better voice.");
     expect(m.tryAgain).toBe("Try again");
     // 2. Choose the clip.
     expect(m.chooseIntro).toBe(
@@ -1640,6 +1642,8 @@ describe("Make a voice's words (0.3.0)", () => {
     expect(m.removePart(2)).toBe("Remove part 2");
     expect(m.span("0:03.2", "0:12.6")).toBe("0:03.2 to 0:12.6");
     expect(m.addPart).toBe("Add a part");
+    expect(m.partsFull).toBe("At most 15 parts.");
+    expect(m.noRoom).toBe("No free second left for another part.");
     expect(m.picked("9.4")).toBe("9.4 of 15 seconds picked");
     // The ruling's limits: at most 15 seconds, at least 5.
     expect(m.tooLong).toBe("Pick at most 15 seconds of speech.");
@@ -1650,6 +1654,7 @@ describe("Make a voice's words (0.3.0)", () => {
     expect(m.nameRules).toBe('Used in "Name:" lines. 1 to 40 characters, no colon.');
     expect(m.nameTaken("Mira")).toBe("You already have a voice called Mira.");
     expect(m.nameColon).toBe("A name can't have a colon in it.");
+    expect(m.confirmClose).toBe("Close without making the voice? The parts you picked and the name are not kept.");
     expect(m.nameLong(41)).toBe("At most 40 characters. This has 41.");
     expect(m.needName).toBe("Name the voice first.");
     expect(m.language).toBe("Language");
@@ -1672,8 +1677,8 @@ describe("Make a voice's words (0.3.0)", () => {
       m.title, m.subtitle, ...Object.values(m.steps), m.stepsLabel, m.back, m.next, m.cancel, m.save, m.drop, m.choose,
       m.fileType, m.kinds, m.advice, m.files, m.reading, m.readingAll, m.notAudio, m.remove, m.speechFound(31.5),
       m.speechFound(150), m.noFiles, m.tooLittleSpeech, m.moreSpeech, m.tryAgain, m.chooseIntro, m.keys, m.part(1),
-      m.partStart(1), m.partEnd(1), m.removePart(1), m.span("0:01.0", "0:02.0"), m.addPart, m.picked("9.4"), m.tooLong,
-      m.tooShort, m.play, m.name, m.nameRules, m.nameTaken("Mira"), m.nameColon, m.nameLong(41), m.needName, m.language,
+      m.partStart(1), m.partEnd(1), m.removePart(1), m.span("0:01.0", "0:02.0"), m.addPart, m.partsFull, m.noRoom, m.picked("9.4"), m.tooLong,
+      m.tooShort, m.play, m.name, m.nameRules, m.nameTaken("Mira"), m.nameColon, m.confirmClose, m.nameLong(41), m.needName, m.language,
       m.notSet, m.consentLoading, m.needConsent, m.needTick, m.saving, m.made("Ada"), m.madeNote, m.sampleText,
       m.speaking("Chatterbox Turbo"), m.playSample, m.sampleFailed, m.needCloner, m.useIt, m.done,
     ];
@@ -1705,6 +1710,76 @@ describe("Make a voice's words (0.3.0)", () => {
     ];
     for (const text of all) plain(text);
   });
+
+  it("words Get models' search, its verdicts, a model's page and Add a model file in the design's words (Task W5)", async () => {
+    const { VOICE } = await import("./words");
+    const { search, verdict, result, detail, add } = VOICE;
+    expect(search).toEqual({
+      label: "Search Hugging Face for voice models",
+      placeholder: "Search Hugging Face: Kokoro, Chatterbox, or a repo name",
+      search: "Search",
+      sends: "Searching sends your words to huggingface.co.",
+      results: "Found on Hugging Face",
+      searching: "Searching…",
+      none: "Hugging Face found no voice models for that.",
+      tryAgain: "Try again",
+    });
+    // The verdict's words, exactly as design 6.3 and the brief list them.
+    expect(verdict.works).toBe("Works in Voice");
+    expect(verdict.clones).toBe("Clones voices");
+    expect(verdict.builtIn).toBe("Built-in voices");
+    expect(verdict.oneVoice).toBe("One voice");
+    expect(verdict.joiner).toBe(" · ");
+    expect(verdict.untried).toBe("Should work in Voice · not tried yet");
+    expect(verdict.cantRun).toBe("Can't run in Voice");
+    expect(verdict.notChecked).toBe("Not checked yet");
+    expect(verdict.reasons).toEqual({
+      noSpeechPart: "It has no speech part.",
+      newerEngine: "It is made for a newer version of the voice engine.",
+      songs: "It makes songs, not speech.",
+      liveOnly: "It works only in live conversation.",
+      noBackbone: "It has no model file to go with its speech part.",
+      notRead: "Its files could not be read.",
+    });
+    expect(verdict.untriedTip).toBe("The voice engine lists this kind of model, but this app has not run one yet. If it fails, the engine's own words are shown.");
+    expect(verdict.notCheckedTip).toBe("Its files have not been read yet. Open it to read them.");
+    expect(result.licence("apache-2.0")).toBe("Licence: apache-2.0");
+    expect(result.noLicence).toBe("No licence named");
+    expect(detail.files).toBe("Files");
+    expect(detail.filesNote).toBe("A model file and its speech part, downloaded together.");
+    expect(detail.model).toBe("Model file");
+    expect(detail.speech).toBe("Speech part");
+    expect(detail.fit).toEqual({
+      comfortable: "Fits",
+      tight: "Fits, but only just",
+      tooBig: "May not fit",
+      unknown: "Fit not known",
+    });
+    expect(detail.tooBig).toBe("This model may not fit this computer. It may fail or be very slow.");
+    expect(detail.noPairs).toBe("This repository has no model file and speech part to download together.");
+    expect(add.title).toBe("Add a model file");
+    expect(add.choose).toBe("Choose a voice model's two .gguf files: the model file and its speech part. One is enough when the other is beside it.");
+    expect(add.fileType).toBe("Voice model");
+    expect(add.tooMany).toBe("Choose one or two files: the model file and its speech part.");
+    expect(add.reading).toBe("Reading the files…");
+    expect(add.found).toBe("What was found");
+    expect(add.notFound).toBe("Not found");
+    expect(add.copy).toBe("Copy into the models folder");
+    expect(add.inPlace).toBe("Use it where it is");
+    expect(add.mode).toBe("How to add it");
+    expect(add.adding).toBe("Adding…");
+    expect(add.chooseOther).toBe("Choose other files");
+    const all = [
+      ...Object.values(search),
+      verdict.works, verdict.clones, verdict.builtIn, verdict.oneVoice, verdict.untried, verdict.cantRun, verdict.notChecked,
+      verdict.untriedTip, verdict.notCheckedTip, ...Object.values(verdict.reasons),
+      result.licence("mit"), result.noLicence,
+      detail.files, detail.filesNote, detail.model, detail.speech, ...Object.values(detail.fit), detail.tooBig, detail.noPairs,
+      add.title, add.choose, add.fileType, add.tooMany, add.reading, add.found, add.notFound, add.copy, add.inPlace, add.mode,
+      add.adding, add.chooseOther,
+    ];
+    for (const text of all) plain(text);
+  });
 });
 
 describe("the message box's words (0.3.0 F3)", () => {
@@ -1727,5 +1802,46 @@ describe("the message box's words (0.3.0 F3)", () => {
     const { COMPOSER_WORDS } = await import("./words");
     expect(COMPOSER_WORDS.cantReadPictures).toBe("This model can't read pictures");
     plain(COMPOSER_WORDS.cantReadPictures);
+  });
+});
+
+// 0.3.0 Task W4: Read aloud in the chat (design 6.6) and Settings → Voice (design 6.7). The
+// button's three names, the line Voice shows when it is opened for a model, and the page's
+// controls are pinned word for word.
+describe("Read aloud's and Settings → Voice's words (0.3.0 W4)", () => {
+  it("names the button in each state and says why a reply cannot be read", async () => {
+    const { READ_ALOUD } = await import("./words");
+    expect(READ_ALOUD.read).toBe("Read aloud");
+    expect(READ_ALOUD.starting).toBe("Getting the voice ready…");
+    expect(READ_ALOUD.stop).toBe("Stop reading");
+    expect(READ_ALOUD.noModel).toBe("Get a voice model to read replies aloud.");
+    expect(READ_ALOUD.openVoice).toBe("Open Voice");
+    expect(READ_ALOUD.nothing).toBe("This reply has no words to read aloud.");
+    expect(READ_ALOUD.tryAgain).toBe("Try again");
+    expect(READ_ALOUD.codeBlock).toBe("Code block.");
+    expect(READ_ALOUD.table).toBe("Table.");
+    for (const text of Object.values(READ_ALOUD)) plain(text);
+  });
+
+  it("names Settings → Voice's controls in design 6.7's words", async () => {
+    const { VOICE_SETTINGS: v } = await import("./words");
+    expect(v.model).toBe("Default voice model");
+    expect(v.voice).toBe("Default voice");
+    expect(v.readAloud).toBe("Read replies aloud");
+    expect(v.speed).toBe("Read-aloud speed");
+    expect([0.75, 1, 1.25, 1.5].map(v.times)).toEqual(["0.75×", "1×", "1.25×", "1.5×"]);
+    expect(v.keepLoaded).toBe("Keep the voice engine loaded");
+    expect([1, 5, 30, 60, 0].map(v.minutes)).toEqual(["1 minute", "5 minutes", "30 minutes", "1 hour", "Until the app quits"]);
+    expect(v.runOn).toBe("Run voice on");
+    expect(v.runOnChoice).toEqual({ auto: "Automatic", processor: "Processor only" });
+    expect(v.defaultFolder).toBe("harnessUI/voice in your home folder");
+    expect(v.changeFolder).toBe("Change…");
+    expect(v.manage).toBe("Manage voices");
+    expect(v.make).toBe("Make a voice from your audio");
+    expect([0, 1, 2].map(v.count)).toEqual(["No voices yet.", "1 voice", "2 voices"]);
+    const all = Object.values(v).flatMap((w) =>
+      typeof w === "string" ? [w] : typeof w === "function" ? [w(2)] : Object.values(w),
+    );
+    for (const text of all) plain(text);
   });
 });

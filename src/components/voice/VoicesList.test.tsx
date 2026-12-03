@@ -125,6 +125,11 @@ describe("renaming a voice", () => {
     expect(api.voiceRenameVoice).not.toHaveBeenCalled();
     await type(box, "Mira: reading");
     expect(within(voicesDialog()).getByText("A name can't have a colon in it.")).toBeTruthy();
+    // The full-width colon too, as the backend refuses it.
+    await type(box, "米拉：朗读");
+    expect(within(voicesDialog()).getByText("A name can't have a colon in it.")).toBeTruthy();
+    await key(box, "Enter");
+    expect(api.voiceRenameVoice).not.toHaveBeenCalled();
     // Its own name in another case is no other voice's.
     await type(box, "MIRA");
     expect(within(voicesDialog()).queryByText(/already have a voice/)).toBeNull();

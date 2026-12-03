@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { Popover } from "radix-ui";
-import { Check, Download, Monitor, Trash2 } from "lucide-react";
+import { Check, Monitor, Trash2 } from "lucide-react";
 import { clsx } from "clsx";
 import { confirmBox } from "../../lib/confirm";
 import { formatBytes } from "../../lib/format";
@@ -9,6 +9,7 @@ import { VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { useVoice } from "../../store/voice";
 import { ErrorBanner } from "../ErrorBanner";
+import { SheetFooter } from "../studio/ModelSheet";
 import { ICON_BUTTON } from "../studio/styles";
 import { FOCUS_RING } from "../ui/styles";
 import type { VoiceModel } from "./types";
@@ -18,7 +19,8 @@ import type { VoiceModel } from "./types";
 // voice models on this computer, each on one line: its name, what it does (in the verdict's
 // words of design 6.3: "Clones voices", "7 voices", "One voice", or "Built-in voices" for a
 // model never loaded) with its languages, its size, and its Delete, which asks first through the
-// app's confirm box. Its foot has *Get more models* (Task W5 adds *Add a model file* beside it).
+// app's confirm box. Its foot is Studio's: *Add a model file* (Task W5: AddFiles.tsx, over Voice)
+// and *Get more models*.
 // Picking a model goes through the store's `pickModel`, which also loads one whose voices are
 // not known yet, as design 6.2 says choosing it does. The sheet opens with focus on the
 // model chosen; the arrow keys move through the models, Enter picks, Esc closes it, and focus
@@ -148,6 +150,12 @@ function SheetBody(props: { onClose(): void; onHandOff(): void }) {
     useVoice.getState().showGetModels(true);
     requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-voice-get-models-button]")?.focus());
   };
+  // The dialog opens over Voice; focus goes back to the chip once it closes.
+  const addFile = () => {
+    props.onHandOff();
+    props.onClose();
+    useVoice.getState().showAddFiles(true);
+  };
 
   // Up and Down move through the models (from a row's Delete, as from the row).
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -219,16 +227,7 @@ function SheetBody(props: { onClose(): void; onHandOff(): void }) {
           </ul>
         </section>
       </div>
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border bg-bg-subtle/60 px-3 py-2.5">
-        <button
-          type="button"
-          onClick={getMore}
-          className={`btn-primary inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-medium ${FOCUS_RING}`}
-        >
-          <Download size={15} aria-hidden />
-          {VOICE.models.getMore}
-        </button>
-      </div>
+      <SheetFooter onAddFile={addFile} onGetMore={getMore} />
     </div>
   );
 }

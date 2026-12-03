@@ -63,9 +63,16 @@ export function namedLine(text: string, names: readonly string[]): string | null
 }
 
 /** The voice of `names` whose name starts a line of `text`, looked for once typing has rested;
- *  `null` while there is none, and always while not `wanted` (the text is then never read). */
+ *  `null` while there is none, and always while not `wanted` (the text is then never read).
+ *  What was found is let go as it stops being wanted, so a model that does not clone, chosen
+ *  again, never shows a line found in text that has changed since. */
 function useNamedLine(text: string, names: readonly string[], wanted: boolean): string | null {
   const [found, setFound] = useState<string | null>(null);
+  const [wasWanted, setWasWanted] = useState(wanted);
+  if (wanted !== wasWanted) {
+    setWasWanted(wanted);
+    if (!wanted) setFound(null);
+  }
   const key = names.join("\n");
   useEffect(() => {
     if (!wanted) return;
