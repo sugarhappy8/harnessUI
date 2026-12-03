@@ -443,16 +443,46 @@ export function MakeVoice() {
           <div data-make-voice-body className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto border-t border-border px-5 py-4">
             {step === 1 && (
               <>
-                <div className="flex flex-col items-center gap-2.5 rounded-xl border-2 border-dashed border-border-strong/80 bg-bg-subtle/60 px-4 py-5 text-center">
-                  <span className="grid size-10 place-items-center rounded-xl bg-accent/10 text-accent">
-                    <Upload size={20} aria-hidden />
+                {/* Task FW2: once files are listed, the place to drop more is one row, so the
+                    list shows below it in a short window (720x480) too. */}
+                <div
+                  data-make-voice-drop
+                  className={clsx(
+                    "rounded-xl border-2 border-dashed border-border-strong/80 bg-bg-subtle/60",
+                    entries.length === 0
+                      ? "flex flex-col items-center gap-2.5 px-4 py-5 text-center"
+                      : "flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5",
+                  )}
+                >
+                  <span
+                    className={clsx(
+                      "grid shrink-0 place-items-center rounded-xl bg-accent/10 text-accent",
+                      entries.length === 0 ? "size-10" : "size-8",
+                    )}
+                  >
+                    <Upload size={entries.length === 0 ? 20 : 16} aria-hidden />
                   </span>
-                  <p className="text-sm font-medium">{VOICE.make.drop}</p>
-                  <button ref={chooseButton} type="button" className={PANEL_BUTTON} onClick={() => void chooseFiles()}>
-                    <FolderOpen size={14} aria-hidden />
-                    {VOICE.make.choose}
-                  </button>
-                  <p className="text-xs text-fg-muted">{VOICE.make.kinds}</p>
+                  {entries.length === 0 ? (
+                    <>
+                      <p className="text-sm font-medium">{VOICE.make.drop}</p>
+                      <button ref={chooseButton} type="button" className={PANEL_BUTTON} onClick={() => void chooseFiles()}>
+                        <FolderOpen size={14} aria-hidden />
+                        {VOICE.make.choose}
+                      </button>
+                      <p className="text-xs text-fg-muted">{VOICE.make.kinds}</p>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex min-w-48 flex-1 flex-col gap-0.5">
+                        <p className="text-sm font-medium">{VOICE.make.drop}</p>
+                        <p className="text-xs text-fg-muted">{VOICE.make.kinds}</p>
+                      </div>
+                      <button ref={chooseButton} type="button" className={PANEL_BUTTON} onClick={() => void chooseFiles()}>
+                        <FolderOpen size={14} aria-hidden />
+                        {VOICE.make.choose}
+                      </button>
+                    </>
+                  )}
                 </div>
                 <p className="flex items-start gap-2 text-sm text-fg-muted">
                   <Lightbulb size={15} aria-hidden className="mt-0.5 shrink-0 text-accent" />

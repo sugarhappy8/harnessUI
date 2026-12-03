@@ -45,7 +45,9 @@ const tabClass =
  * section), it scrolls so the chosen section's row is in view, centred. In a short window the
  * list shows only part of itself, and a link elsewhere (the notice's Permissions link, the
  * Tools panel's Browser link) opens Settings on a section further down. Layout offsets, not
- * screen rectangles, because the dialog is scaled while it opens. */
+ * screen rectangles, because the dialog is scaled while it opens. A row scrolled into view
+ * another way (clicked, or reached with the arrow keys) keeps the list's own room above and
+ * below it (`scroll-py-3`, Task FW2), so its focus ring never meets the header's line. */
 function showChosenSection(list: HTMLDivElement | null) {
   const tab = list?.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
   if (!list || !tab) return;
@@ -722,7 +724,7 @@ export function SettingsDialog(props: {
           </div>
           <Dialog.Description className="sr-only">App settings</Dialog.Description>
           <Tabs.Root key={props.initialTab ?? "general"} defaultValue={props.initialTab ?? "general"} orientation="vertical" className="flex min-h-0 flex-1">
-            <Tabs.List ref={showChosenSection} className="flex min-h-0 w-48 flex-col gap-0.5 overflow-y-auto border-r border-border p-3" aria-label="Settings sections">
+            <Tabs.List ref={showChosenSection} className="flex min-h-0 w-48 flex-col gap-0.5 overflow-y-auto scroll-py-3 border-r border-border p-3" aria-label="Settings sections">
               <Tabs.Trigger value="general" className={tabClass}>General</Tabs.Trigger>
               <Tabs.Trigger value="runtime" className={tabClass}>Local models</Tabs.Trigger>
               <Tabs.Trigger value="reverse" className={tabClass}>Reverse engineering</Tabs.Trigger>
