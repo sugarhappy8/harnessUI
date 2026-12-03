@@ -189,6 +189,7 @@ dependencies = [
  "url",
  "usage",
  "uuid",
+ "voice",
  "windows 0.62.2",
 ]
 

@@ -73,6 +73,9 @@ bytes = { workspace = true }
 toml = { workspace = true, features = ["display"] }
 # 0.0.6 item 6: the usage line's readers (crates/usage, WP10c).
 usage = { workspace = true }
+# 0.3.0 Voice: a clip's text cut into pieces, and WAV sound read, joined and labelled
+# (crates/voice). The clips and voices of the next Voice tasks use it.
+voice = { workspace = true }
 
 [dev-dependencies]
 # Tests only: `HfClient::for_test`, so a Hub client can talk plain HTTP to a server on this
