@@ -35,7 +35,8 @@ import { chosenModel, voiceName, voiceWords } from "./VoicePicker";
 // model left there is no composer, and no Make again: Task WW1) and
 // *Delete* (asked first, through the app's confirm box). Each button says which clip it acts
 // on (the card's heading, read out with its name). An action that fails is said on the card
-// with its next step, never only on the section's banner.
+// with its next step, never only on the section's banner. Task WW1 (R1-3): once a clip is
+// deleted, focus goes to the next card's Delete, else the card before's, else the text box.
 
 /** A finished card's action: quiet, its icon and words (as a run card's). */
 const CARD_ACTION = `${GHOST_BUTTON} first:-ml-2`;
@@ -81,10 +82,43 @@ export function fileNameOf(firstLine: string): string {
   return `${name || VOICE.clip.fileName}.wav`;
 }
 
+/** Where focus goes once the clip of `card` is deleted (Task WW1, R1-3): the card after it,
+ *  else the one before it (its Delete, else its first button), as their clip ids; with neither
+ *  left, the composer's text box. Worked out before the delete: the card is gone after it. */
+function neighbours(card: HTMLElement | null): string[] {
+  const ids: string[] = [];
+  for (const way of ["nextElementSibling", "previousElementSibling"] as const) {
+    let at = card?.[way] ?? null;
+    while (at !== null && !at.hasAttribute("data-voice-clip")) at = at[way];
+    const id = at?.getAttribute("data-voice-clip");
+    if (id) ids.push(id);
+  }
+  return ids;
+}
+
+/** Focus to the first of the cards `ids` still drawn, else to the composer's text box, else
+ *  (no composer: no model left) to the top bar's Get models. */
+function focusAfterDelete(ids: string[]) {
+  const cards = Array.from(document.querySelectorAll<HTMLElement>("[data-voice-clip]"));
+  for (const id of ids) {
+    const card = cards.find((c) => c.getAttribute("data-voice-clip") === id);
+    if (!card) continue;
+    const target = card.querySelector<HTMLElement>("[data-clip-delete]") ?? card.querySelector<HTMLElement>("button:not(:disabled)");
+    if (target) {
+      target.focus();
+      return;
+    }
+  }
+  window.dispatchEvent(new Event("app:focus-voice-text"));
+  const now = document.activeElement;
+  if (now === null || now === document.body) document.querySelector<HTMLElement>("[data-voice-get-models-button]")?.focus();
+}
+
 /** One clip's card. */
 export function ClipCard(props: { clip: VoiceClip }) {
   const { clip } = props;
   const headingId = useId();
+  const cardRef = useRef<HTMLElement>(null);
   // While the engine starts, a clip's first piece is not being spoken yet.
   const engineStarting = useVoice((s) => s.engine?.state === "starting");
   // Make again fills the composer, which is not there with no model left (Task WW1).
@@ -167,7 +201,10 @@ export function ClipCard(props: { clip: VoiceClip }) {
   };
   const remove = () =>
     perform(async () => {
-      if (await confirmBox(VOICE.clip.confirmDelete)) await store().deleteClip(clip.id);
+      if (!(await confirmBox(VOICE.clip.confirmDelete))) return;
+      const next = neighbours(cardRef.current);
+      await store().deleteClip(clip.id);
+      requestAnimationFrame(() => focusAfterDelete(next));
     });
 
   const working = clip.state === "working";
@@ -190,7 +227,7 @@ export function ClipCard(props: { clip: VoiceClip }) {
       : null;
 
   return (
-    <article data-voice-clip={clip.id} data-state={clip.state} aria-labelledby={headingId} className={RUN_CARD}>
+    <article ref={cardRef} data-voice-clip={clip.id} data-state={clip.state} aria-labelledby={headingId} className={RUN_CARD}>
       <div className="flex min-w-0 flex-col gap-0.5">
         {/* The first line, and at its right the clip's length. */}
         <div className="flex items-baseline gap-3">
@@ -307,7 +344,7 @@ export function ClipCard(props: { clip: VoiceClip }) {
               {VOICE.clip.makeAgain}
             </button>
           )}
-          <button type="button" className={CARD_ACTION} aria-describedby={headingId} disabled={busy} onClick={remove}>
+          <button type="button" data-clip-delete className={CARD_ACTION} aria-describedby={headingId} disabled={busy} onClick={remove}>
             <Trash2 size={14} aria-hidden />
             {VOICE.clip.delete}
           </button>

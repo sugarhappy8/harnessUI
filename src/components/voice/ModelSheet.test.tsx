@@ -208,6 +208,31 @@ describe("the model sheet", () => {
     expect(screen.queryByRole("dialog", { name: "Voice models" })).toBeNull();
   });
 
+  it("after a delete, focus goes to the next model, else the one before (WW1 R2-04)", async () => {
+    await showVoice({ models: models([KOKORO, QWEN, SOPRANO]) });
+    vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO, SOPRANO]));
+    let sheet = await openSheet();
+    await click(sheet.getByRole("button", { name: "Delete Qwen3-TTS 1.7B Base" }));
+    await wait(20);
+    sheet = within(screen.getByRole("dialog", { name: "Voice models" }));
+    expect(document.activeElement).toBe(sheet.getByRole("button", { name: /^Soprano 1.1 80M/ }));
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    await click(sheet.getByRole("button", { name: "Delete Soprano 1.1 80M" }));
+    await wait(20);
+    expect(document.activeElement).toBe(sheet.getByRole("button", { name: /^Kokoro 82M/ }));
+  });
+
+  it("after the last model is deleted the sheet goes with the composer, and focus goes to Get models (WW1 R2-04)", async () => {
+    await showVoice({ models: models([KOKORO]) });
+    vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
+    vi.mocked(api.voiceModels).mockResolvedValue(models());
+    await click((await openSheet()).getByRole("button", { name: "Delete Kokoro 82M" }));
+    await wait(20);
+    expect(screen.queryByRole("dialog", { name: "Voice models" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Get models" }));
+  });
+
   it("Get more models closes the sheet and opens Get models", async () => {
     await showVoice({ models: models([KOKORO]) });
     const sheet = await openSheet();

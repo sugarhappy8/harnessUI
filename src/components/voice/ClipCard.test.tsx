@@ -21,7 +21,7 @@ const api = await import("./api");
 const dialog = await import("@tauri-apps/plugin-dialog");
 const clipboard = await import("@tauri-apps/plugin-clipboard-manager");
 const { clip, CLIPS, ENGINE, KOKORO, models, PREFS, QWEN, QWEN_READY } = await import("./testing/fixtures");
-const { click, downloadListener, fakeSound, flush, heard, showVoice } = await import("./testing/voice");
+const { click, downloadListener, fakeSound, flush, heard, showVoice, wait } = await import("./testing/voice");
 const { useStudio } = await import("../../store/studio");
 const { useVoice } = await import("../../store/voice");
 const { useDownloads } = await import("../../store/downloads");
@@ -370,6 +370,32 @@ describe("a finished clip", () => {
     expect(api.voiceClipDelete).toHaveBeenCalledExactlyOnceWith(DONE.id);
     expect(screen.queryByRole("article", { name: DONE.firstLine })).toBeNull();
     expect(screen.getAllByRole("article")).toHaveLength(3);
+  });
+
+  it("after a delete, focus goes to the next card's Delete, else the one before, else the text box (WW1 R1-3)", async () => {
+    await withClips();
+    vi.mocked(api.voiceClipDelete).mockResolvedValue(undefined);
+    const del = (firstLine: string) => within(card(firstLine)).getByRole("button", { name: "Delete" });
+    // The next card.
+    del(DONE.firstLine).focus();
+    await click(del(DONE.firstLine));
+    await wait(20);
+    expect(document.activeElement).toBe(del(STOPPED.firstLine));
+    // The last card: the one before it (here the working clip, whose only button is Cancel).
+    await click(del(FAILED.firstLine));
+    await wait(20);
+    expect(document.activeElement).toBe(del(STOPPED.firstLine));
+    await click(del(STOPPED.firstLine));
+    await wait(20);
+    expect(document.activeElement).toBe(within(card(WORKING.firstLine)).getByRole("button", { name: "Cancel" }));
+  });
+
+  it("after the only clip is deleted, focus goes to the composer's text box (WW1 R1-3)", async () => {
+    await withClips({ clips: [DONE] });
+    vi.mocked(api.voiceClipDelete).mockResolvedValue(undefined);
+    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Delete" }));
+    await wait(20);
+    expect(document.activeElement).toBe(box());
   });
 
   it("a delete that fails is said on the card, which stays", async () => {
