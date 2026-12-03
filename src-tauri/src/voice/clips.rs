@@ -457,8 +457,11 @@ pub fn first_line(text: &str) -> String {
 /// A clip as the webview reads it. `voices` are the ids of the person's voices now: a clip
 /// spoken in one that is gone is labelled [`VOICE_DELETED`].
 ///
-/// Its `seq` follows from the row, so a page read and an event agree: the pieces made, plus
-/// one while it is working and two once it ended. Each piece and the end make it higher.
+/// Its `seq` follows from the row, so a page read and an event agree. While it is working it
+/// is the pieces made plus one, so each piece makes it higher. Once it ended it is the pieces
+/// asked for plus two, higher than any piece's, whatever was kept: a clip whose file could not
+/// be written, or that a fault stopped, keeps nothing and says `piecesDone` 0, so its card
+/// offers no sound.
 pub fn clip_dto(row: &VoiceClipRow, voices: &HashSet<String>) -> VoiceClip {
     let used: Vec<String> = serde_json::from_str(&row.voice_ids_json).unwrap_or_default();
     let voice_label = if used.iter().any(|id| !voices.contains(id)) {
@@ -466,10 +469,14 @@ pub fn clip_dto(row: &VoiceClipRow, voices: &HashSet<String>) -> VoiceClip {
     } else {
         row.voice_label.clone()
     };
-    let working = row.state == ClipState::Working;
+    let seq = if row.state == ClipState::Working {
+        u64::from(row.pieces_done) + 1
+    } else {
+        u64::from(row.pieces_total.max(row.pieces_done)) + 2
+    };
     VoiceClip {
         id: row.id.clone(),
-        seq: u64::from(row.pieces_done) + if working { 1 } else { 2 },
+        seq,
         text: row.text.clone(),
         first_line: first_line(&row.text),
         model_id: row.model_id.clone(),

@@ -725,6 +725,52 @@ async fn a_failure_at_the_third_piece_keeps_two_as_a_failed_clip_with_the_error(
     );
 }
 
+/// Each event of clip `started` is newer than the one before it, so the card keeps every one.
+fn each_newer(started: &VoiceClip, events: &[VoiceClip]) {
+    let mut seq = started.seq;
+    for event in events {
+        assert!(event.seq > seq, "seq {} after {seq}", event.seq);
+        seq = event.seq;
+    }
+}
+
+#[tokio::test]
+async fn a_clip_whose_file_cannot_be_written_fails_and_its_card_takes_the_failure() {
+    let mut s = setup().await;
+    // Where the clips go is a file, so the clip's file cannot be made (as with a full disk).
+    std::fs::write(s.folder().join("clips"), b"not a folder").unwrap();
+    let started = s
+        .start("One. Two. Three.", "kokoro", VoiceChoice::Default)
+        .await;
+    let events = s.until_ended(&started.id).await;
+
+    // Nothing was kept, so the card offers no sound to play.
+    let shape: Vec<(VoiceClipState, u32)> =
+        events.iter().map(|c| (c.state, c.pieces_done)).collect();
+    use VoiceClipState::{Failed, Working};
+    assert_eq!(
+        shape,
+        [(Working, 1), (Working, 2), (Working, 3), (Failed, 0)]
+    );
+    each_newer(&started, &events);
+    let failed = events.last().unwrap();
+    assert_eq!(
+        failed.error.as_ref().map(|e| e.code.as_str()),
+        Some("voice_clip_not_saved")
+    );
+    assert_eq!(failed.seconds, 0.0);
+    // A page read later says the same as the last event.
+    let page = s.clips.page(None).await.unwrap();
+    assert_eq!(
+        (page.clips[0].state, page.clips[0].seq),
+        (Failed, failed.seq)
+    );
+    assert_eq!(s.row(&started.id).await.unwrap().file, None);
+    let missing = s.clips.bytes(&started.id).await.unwrap_err();
+    assert_eq!(missing.code, "voice_clip_missing");
+    assert!(s.clip_files().is_empty(), "{:?}", s.clip_files());
+}
+
 #[tokio::test]
 async fn a_voice_whose_recording_is_missing_fails_the_clip_before_speaking() {
     let mut s = setup().await;
@@ -828,6 +874,42 @@ async fn a_fault_while_a_clip_is_made_fails_it_and_the_next_is_still_made() {
         .await;
     let events = s.until_ended(&next.id).await;
     assert_eq!(events.last().unwrap().state, VoiceClipState::Done);
+}
+
+#[tokio::test]
+async fn a_fault_after_two_pieces_fails_the_clip_and_its_card_takes_the_failure() {
+    let mut s = setup().await;
+    s.speaker.answer([
+        Answer::Sound(PIECE_SECONDS),
+        Answer::Sound(PIECE_SECONDS),
+        Answer::Panic,
+    ]);
+    let started = s
+        .start(
+            "One. Two. Three. Four. Five.",
+            "kokoro",
+            VoiceChoice::Default,
+        )
+        .await;
+    let events = s.until_ended(&started.id).await;
+
+    // The two pieces went with the fault: nothing was kept, so no sound is offered.
+    let shape: Vec<(VoiceClipState, u32)> =
+        events.iter().map(|c| (c.state, c.pieces_done)).collect();
+    use VoiceClipState::{Failed, Working};
+    assert_eq!(shape, [(Working, 1), (Working, 2), (Failed, 0)]);
+    each_newer(&started, &events);
+    let failed = events.last().unwrap();
+    assert_eq!(
+        failed.error.as_ref().map(|e| e.code.as_str()),
+        Some("internal")
+    );
+    let page = s.clips.page(None).await.unwrap();
+    assert_eq!(
+        (page.clips[0].state, page.clips[0].seq),
+        (Failed, failed.seq)
+    );
+    assert_eq!(s.row(&started.id).await.unwrap().file, None);
 }
 
 // ---- start-up, save as, delete, bytes, pages -----------------------------------------------
