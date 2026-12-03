@@ -49,10 +49,13 @@ import {
   CLIPS as VOICE_CLIPS,
   download as voiceDownload,
   ENGINE as VOICE_ENGINE,
+  inspection as voiceInspection,
   KOKORO,
   PREFS as VOICE_PREFS,
   QWEN,
   QWEN_READY,
+  repoDetail as voiceRepoDetail,
+  RESULTS as VOICE_RESULTS,
   SOPRANO,
   SUGGESTED,
   VOICES,
@@ -160,7 +163,19 @@ const state = {
  *  which cannot be read ("voice-memo.ogg"); `__preview.dropFiles(paths)` drops files on the
  *  window. Reading them takes a moment and finds 74 seconds of speech (`&speech=7`: that many,
  *  for the hint under 10, or under 5 to keep Next off). A name the person already has is
- *  refused, as the backend refuses it. `&sample=fail`: the sample after Save cannot be spoken. */
+ *  refused, as the backend refuses it. `&sample=fail`: the sample after Save cannot be spoken.
+ *
+ *  Task W5, Get models. Any search answers the fixture's results (those whose name holds the
+ *  words, else all): a model that clones, one with built-in voices, one with one voice, one not
+ *  tried yet, one that makes songs, a gated one, and one whose files are not read yet (its page
+ *  takes a few seconds to read). `&search=limited`: Hugging Face limits requests;
+ *  `&search=offline`: it cannot be reached; `&search=empty`: it finds nothing; `&search=slow`: the
+ *  answer takes four seconds. The gated repository's page is refused for want of a token unless
+ *  `&hftoken=1` (a token is saved), when it reads. A repository's download moves by itself, and
+ *  `__preview.finishVoiceRepoDownload(repo)` finishes it. *Add a model file* answers a voice
+ *  model's two files (`&addfiles=one`: the model file alone, its speech part found beside it;
+ *  `&addfiles=cant`: a file with no speech part; `&addfiles=inside`: two files already in the
+ *  models folder; `&addfiles=many`: three files). */
 const voiceQuery = new URLSearchParams(location.search);
 const voiceFlag = voiceQuery.get("voice");
 const voiceInstalled: VoiceModel[] =
@@ -374,36 +389,87 @@ function unknownNames(text: string, model: VoiceModel | undefined): string[] {
   return [...new Set(names.filter((n) => !known.has(n.toLowerCase())))].map((n) => `No voice called '${n}'`);
 }
 
-/** Hugging Face results for voice models: one that clones, one with built-in voices, one not
- *  tried yet, one that makes songs, and one not read yet. */
-const VOICE_SEARCH: VoiceSearchResult[] = [
-  { repo: "ggml-org/chatterbox-GGUF", downloads: 18_400, likes: 212, updated: "2026-11-12T09:00:00Z", licence: "mit", gated: false, verdict: { kind: "works", family: "chatterbox", familyName: "Chatterbox", clones: true, tried: true } },
-  { repo: "ggml-org/tiny-voca-GGUF", downloads: 9_100, likes: 64, updated: "2026-10-30T09:00:00Z", licence: "apache-2.0", gated: false, verdict: { kind: "works", family: "tiny_voca", familyName: "Tiny Voca", clones: false, tried: true } },
-  { repo: "ggml-org/ZONOS3-Mini-GGUF", downloads: 6_300, likes: 51, updated: "2026-11-20T09:00:00Z", licence: "apache-2.0", gated: false, verdict: { kind: "works", family: "zonos3_gen", familyName: "ZONOS3", clones: true, tried: false } },
-  { repo: "ggml-org/YuE2-GGUF", downloads: 4_800, likes: 93, updated: "2026-11-02T09:00:00Z", licence: "apache-2.0", gated: false, verdict: { kind: "cantRun", reason: "songs", projector: "yue2_gen" } },
-  { repo: "someone/voice-experiments-GGUF", downloads: 120, likes: 2, updated: null, licence: null, gated: true, verdict: null },
-];
+/** Hugging Face results for voice models: the fixture's (src/components/voice/testing/fixtures.ts). */
+const VOICE_SEARCH: VoiceSearchResult[] = VOICE_RESULTS;
 
-/** A repository's page: two pairs of files, the smaller chosen. */
+/** What Hugging Face says when it refuses or cannot be reached, in the backend's words. */
+const HF_ERRORS = {
+  limited: { code: "hf_rate_limited", message: "Hugging Face is limiting requests from this network.", nextStep: "Wait a minute, then try again.", details: "429 Too Many Requests" },
+  offline: { code: "network", message: "Hugging Face could not be reached.", nextStep: "Check your connection. Everything else in the app works offline.", details: "dns error: failed to lookup address information" },
+  token: { code: "hf_needs_token", message: "This model is gated.", nextStep: "Add a Hugging Face token in Settings → Hugging Face.", details: "401 Unauthorized" },
+};
+
+/** A repository's page: the fixture's for Chatterbox Turbo; for the others, pairs named after
+ *  the repository (one for Soprano, a pair that may not fit for ZONOS3), none for one that
+ *  cannot run. */
 function voiceRepoFor(repo: string): VoiceRepoDetail {
+  if (repo === voiceRepoDetail().repo) return voiceRepoDetail();
   const hit = VOICE_SEARCH.find((r) => r.repo === repo);
   const name = repo.split("/").pop()?.replace(/-GGUF$/, "") ?? repo;
+  // A repository not read before (and the gated one, once a token is saved) reads as one not tried.
+  const verdict = hit?.verdict ?? (hit ? { kind: "works" as const, family: "orpheus", familyName: "Orpheus", clones: false, tried: false } : { kind: "cantRun" as const, reason: "notRead" as const, projector: null });
+  const pair = (label: string, sizeBytes: number, fit: VoiceRepoDetail["pairs"][number]["fit"]) => ({
+    backbone: `${name}-${label}.gguf`,
+    mmproj: `mmproj-${name}-F16.gguf`,
+    sizeBytes,
+    label,
+    fit,
+  });
+  const pairs =
+    verdict.kind !== "works"
+      ? []
+      : repo.includes("Soprano")
+        ? [pair("Q8_0", 96_000_000, "comfortable")]
+        : repo.includes("ZONOS3")
+          ? [pair("Q4_K_M", 2_900_000_000, "tight"), pair("Q8_0", 5_400_000_000, "tooBig")]
+          : [pair("Q4_K_M", 1_180_000_000, "comfortable"), pair("Q8_0", 2_240_000_000, "tight")];
   return {
     repo,
     revision: "0123456789abcdef0123456789abcdef01234567",
-    verdict: hit?.verdict ?? { kind: "cantRun", reason: "notRead", projector: null },
-    pairs:
-      hit?.verdict?.kind === "works"
-        ? [
-            { backbone: `${name}-Q4_K_M.gguf`, mmproj: `mmproj-${name}-Q8_0.gguf`, sizeBytes: 1_180_000_000, label: "Q4_K_M", fit: "comfortable" },
-            { backbone: `${name}-Q8_0.gguf`, mmproj: `mmproj-${name}-F16.gguf`, sizeBytes: 2_240_000_000, label: "Q8_0", fit: "tight" },
-          ]
-        : [],
-    chosen: hit?.verdict?.kind === "works" ? 0 : null,
+    verdict,
+    pairs,
+    chosen: pairs.length > 0 ? 0 : null,
     licence: hit?.licence ? APACHE : null,
     gated: hit?.gated ?? false,
     installedId: null,
   };
+}
+
+/** The download of each repository that downloads, as it moves (by itself, a tenth a second). */
+const voiceRepoDownloads: Record<string, ReturnType<typeof setInterval>> = {};
+
+/** A repository's download finished: the group is done, the model it makes is installed, and
+ *  `voice-models-changed` follows. Called as the download reaches its end, or from the page
+ *  (`window.__preview.finishVoiceRepoDownload("ggml-org/chatterbox-turbo-GGUF")`). */
+function finishVoiceRepoDownload(repo: string) {
+  clearInterval(voiceRepoDownloads[repo]);
+  delete voiceRepoDownloads[repo];
+  const groupId = `voice-group-${repo}`;
+  const group = state.downloads.find((g) => g.id === groupId) as (ReturnType<typeof voiceDownload> & { voiceModelId?: string }) | undefined;
+  if (!group) return;
+  const name = repo.split("/").pop()?.replace(/-GGUF$/, "") ?? repo;
+  const model: VoiceModel = { ...CHATTERBOX, id: group.voiceModelId ?? "repo:0123456789abcdef", name, voices: null, defaultVoice: null, source: "search" };
+  voice.installed = [...voice.installed.filter((m) => m.id !== model.id), model];
+  state.downloads = state.downloads.map((g) => (g.id === groupId ? { ...g, status: "done", bytesDone: g.bytesTotal, bytesPerSecond: null } : g));
+  const done = state.downloads.find((g) => g.id === groupId);
+  if (done) void emit("download-progress", done);
+  void emit("voice-models-changed", null);
+}
+
+/** The files *Add a model file* answers (`&addfiles=`), as the app's file chooser would. */
+function voiceFilesChosen(): string[] {
+  const { backbone, mmproj } = voiceInspection();
+  switch (voiceQuery.get("addfiles")) {
+    case "one":
+    case "cant":
+      return [backbone!];
+    case "inside":
+      return ["/home/me/models/voice/Kokoro-82M-F32.gguf", "/home/me/models/voice/mmproj-Kokoro-82M-F16.gguf"];
+    case "many":
+      return [backbone!, mmproj!, "/home/me/Downloads/kokoro/voices.gguf"];
+    default:
+      return [backbone!, mmproj!];
+  }
 }
 
 const unhandled = new Set<string>();
@@ -561,6 +627,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       if (JSON.stringify(a.options?.filters ?? []).includes('"wav"')) {
         return ["/home/me/Recordings/mira-reading.wav", "/home/me/Recordings/voice-memo.ogg"];
       }
+      // Voice's *Add a model file* asks for a voice model's .gguf files (Task W5).
+      if (JSON.stringify(a.options?.filters ?? []).includes('"Voice model"')) return voiceFilesChosen();
       return "/home/me/Downloads/my model.safetensors";
     case "studio_local_fit": {
       // A clip's time grows with its size and length (a picture's with its size).
@@ -727,49 +795,77 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return wavBytes(Math.max(1, String(a.text ?? "").length / 15));
     case "voice_speak_cancel":
       return null;
-    case "voice_search":
-      await new Promise((r) => setTimeout(r, 150));
-      return VOICE_SEARCH;
-    case "voice_repo":
-      await new Promise((r) => setTimeout(r, 150));
-      return voiceRepoFor(String(a.repo));
+    case "voice_search": {
+      const how = voiceQuery.get("search");
+      await new Promise((r) => setTimeout(r, how === "slow" ? 4000 : 350));
+      if (how === "limited") throw HF_ERRORS.limited;
+      if (how === "offline") throw HF_ERRORS.offline;
+      if (how === "empty") return [];
+      const words = String(a.text ?? "").toLowerCase();
+      const named = VOICE_SEARCH.filter((r) => r.repo.toLowerCase().includes(words));
+      return named.length > 0 ? named : VOICE_SEARCH;
+    }
+    case "voice_repo": {
+      const repo = String(a.repo);
+      const hit = VOICE_SEARCH.find((r) => r.repo === repo);
+      // A repository whose files were not read yet takes a while.
+      await new Promise((r) => setTimeout(r, hit && hit.verdict === null && !hit.gated ? 3000 : 500));
+      if (hit?.gated && voiceQuery.get("hftoken") !== "1") throw HF_ERRORS.token;
+      return voiceRepoFor(repo);
+    }
+    case "hub_token_status":
+      return voiceQuery.get("hftoken") === "1" ? { saved: true, account: "me" } : { saved: false, account: null };
     case "voice_download_repo": {
-      const pair = voiceRepoFor(String(a.repo)).pairs.find((p) => p.backbone === a.backbone);
+      const repo = String(a.repo);
+      const pair = voiceRepoFor(repo).pairs.find((p) => p.backbone === a.backbone);
       const group = voiceDownload({
-        id: `voice-group-${String(a.repo)}`,
-        repo: String(a.repo),
-        label: String(a.repo).split("/").pop() ?? String(a.repo),
+        id: `voice-group-${repo}`,
+        repo,
+        label: pair?.backbone.replace(/\.gguf$/, "") ?? repo.split("/").pop() ?? repo,
         bytesDone: 0,
         bytesTotal: pair?.sizeBytes ?? 1_180_000_000,
-        status: "queued",
-        bytesPerSecond: null,
+        status: "downloading",
+        bytesPerSecond: 48_000_000,
         voiceModelId: "repo:0123456789abcdef",
       });
       state.downloads = [group, ...state.downloads.filter((g) => g.id !== group.id)];
       void emit("download-progress", group);
+      // It moves by itself: a twentieth of it every half a second.
+      clearInterval(voiceRepoDownloads[repo]);
+      voiceRepoDownloads[repo] = setInterval(() => {
+        const now = state.downloads.find((g) => g.id === group.id);
+        if (!now || now.status === "cancelled") return clearInterval(voiceRepoDownloads[repo]);
+        if (now.status === "paused") return;
+        const bytesDone = Math.min(now.bytesTotal, now.bytesDone + now.bytesTotal / 20);
+        if (bytesDone >= now.bytesTotal) return finishVoiceRepoDownload(repo);
+        state.downloads = state.downloads.map((g) => (g.id === group.id ? { ...g, bytesDone } : g));
+        void emit("download-progress", state.downloads.find((g) => g.id === group.id));
+      }, 500);
       return group.id;
     }
     case "voice_inspect_files": {
+      await new Promise((r) => setTimeout(r, 600));
       const paths = (a.paths ?? []) as string[];
-      const mmproj = paths.find((p) => /mmproj/i.test(p)) ?? null;
+      const found = voiceInspection();
+      let mmproj = paths.find((p) => /mmproj/i.test(p)) ?? null;
       const backbone = paths.find((p) => p !== mmproj) ?? null;
+      // With one file, the backend looks beside it for the other half.
+      if (paths.length === 1 && backbone !== null && voiceQuery.get("addfiles") !== "cant") mmproj = found.mmproj;
       return {
+        ...found,
         backbone,
         mmproj,
-        verdict:
-          backbone && mmproj
-            ? { kind: "works", family: "kokoro", familyName: "Kokoro", clones: false, tried: true }
-            : { kind: "cantRun", reason: mmproj ? "noBackbone" : "noSpeechPart", projector: null },
-        name: (backbone ?? mmproj ?? "").split(/[\\/]/).pop()?.replace(/\.gguf$/, "") ?? "",
-        sizeBytes: 270_000_000,
-        insideModels: false,
+        verdict: backbone && mmproj ? found.verdict : { kind: "cantRun", reason: mmproj ? "noBackbone" : "noSpeechPart", projector: null },
+        name: (backbone ?? mmproj ?? "").split(/[\\/]/).pop()?.replace(/\.gguf$/, "").replace(/[-_]/g, " ") ?? "",
+        insideModels: paths.every((p) => p.startsWith("/home/me/models/")),
       };
     }
     case "voice_add_files": {
+      await new Promise((r) => setTimeout(r, a.mode === "copy" ? 1200 : 400));
       const added: VoiceModel = {
         ...KOKORO,
         id: "local:fedcba9876543210",
-        name: String(a.backbone).split(/[\\/]/).pop()?.replace(/\.gguf$/, "") ?? "My voice model",
+        name: String(a.backbone).split(/[\\/]/).pop()?.replace(/\.gguf$/, "").replace(/[-_]/g, " ") ?? "My voice model",
         voices: null,
         defaultVoice: null,
         source: "import",
@@ -946,6 +1042,8 @@ export function installMocks() {
     /** Voice's records (the mock's own; `?voice=none` and `?voice=model` choose the state). */
     voice,
     finishVoiceDownload,
+    /** Get models (Task W5): a repository's download finished at once. */
+    finishVoiceRepoDownload,
     /** Making clips (Task W2): a working clip's next piece, its failure, a clip whose sound
      *  cannot be read (`null` clears them), and a held model load let go. */
     stepVoiceClip,
