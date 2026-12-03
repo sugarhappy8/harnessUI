@@ -61,3 +61,31 @@ it("another chat draws the tab again, and opening the panel elsewhere is not swa
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByText("context")).toBeTruthy();
 });
+
+// [0.3.0 C4] The panel in Studio's look: on the surface, like Studio's side panel, with its tabs
+// as Studio's segmented control. The roles and names are as they were.
+it("draws the panel on the surface and its tabs as a segmented control, with Close beside it", () => {
+  broken.sources = false;
+  render(<Workbench />);
+  const aside = screen.getByRole("complementary", { name: "Workbench" });
+  const classes = (e: Element) => (e as HTMLElement).className.split(" ");
+  for (const c of ["border-l", "border-border", "bg-surface"]) expect(classes(aside), c).toContain(c);
+  expect(classes(aside)).not.toContain("bg-bg-subtle");
+  const list = within(aside).getByRole("tablist", { name: "Workbench tabs" });
+  for (const c of ["flex", "gap-0.5", "rounded-lg", "bg-bg-muted", "p-0.5", "text-fg-muted"]) expect(classes(list), c).toContain(c);
+  // The list holds the four tabs and nothing else; Close comes after it.
+  const tabs = within(list).getAllByRole("tab");
+  expect([...list.children]).toEqual(tabs);
+  expect(tabs.map((t) => t.textContent)).toEqual(["Artifacts", "Task", "Sources", "Context"]);
+  const close = within(aside).getByRole("button", { name: "Close the panel" });
+  expect(list.contains(close)).toBe(false);
+  expect(within(aside).getAllByRole("button").at(-1)).toBe(close);
+  expect(within(aside).getAllByRole("tab").concat(close)).toEqual([...aside.querySelectorAll("button")].slice(0, 5));
+  // The tab shown is the raised one, by `aria-selected`; every tab takes the one focus ring.
+  expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "false", "true", "false"]);
+  for (const t of tabs) {
+    for (const c of ["rounded-md", "aria-selected:bg-surface", "aria-selected:font-medium", "aria-selected:shadow-soft", "focus-visible:ring-2"]) {
+      expect(classes(t), c).toContain(c);
+    }
+  }
+});

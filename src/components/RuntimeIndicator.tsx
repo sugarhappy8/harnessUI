@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { DropdownMenu } from "radix-ui";
-import { RotateCcw, Settings2, PowerOff } from "lucide-react";
+import { Ellipsis, RotateCcw, Settings2, PowerOff } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import type { LoadStage, ModelBusy, RuntimeStatus, ShareStatus } from "../lib/types";
 import {
@@ -29,6 +29,7 @@ import {
 import { useStudio } from "../store/studio";
 import { visiblePath } from "./FolderChip";
 import { ModelSettingsHost, openModelSettings, QuestionHost } from "./ModelSettings";
+import { FOCUS_RING } from "./ui/styles";
 
 /** What a note's one button does ([0.0.7 P2] "installed": Models → Installed, for the image file). */
 export type NoteAction = "reload" | "apply" | "settings" | "installed";
@@ -139,6 +140,14 @@ const MENU_ITEM =
 /** The Model menu's button (the state's own words) and its list, wherever the menu is. */
 const MENU_BUTTON =
   "flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded hover:text-fg hover:underline focus-visible:underline";
+/** [0.3.0 C4] The Model menu's button in a chat whose own model is not loaded: a menu button at
+ *  every width. The app's "more" mark (three dots, as Studio's menu) before the state's words, in
+ *  a box 24 pixels high and at least as wide for the pointer, with a ground under the pointer
+ *  and the one focus ring. In the narrowest header the words go and the mark stays, 24 by 24. */
+const MORE_BUTTON =
+  "flex h-6 max-w-full min-w-6 items-center gap-1 overflow-hidden rounded-md px-1 hover:bg-bg-muted hover:text-fg " +
+  "@max-xl:size-6 @max-xl:justify-center @max-xl:px-0 " +
+  FOCUS_RING;
 const MENU_LIST = "z-50 max-w-sm min-w-64 rounded-xl border border-border bg-surface p-1.5 shadow-pop";
 
 /**
@@ -266,9 +275,9 @@ function Status() {
     const pct = mine && runtime.progress !== null ? Math.round(runtime.progress * 100) : null;
     const stage = mine && runtime.loadStage ? ` · ${loadStageWords(runtime.loadStage)}` : "";
     const end = pct !== null ? ` ${pct}%` : "…";
-    // [0.0.6 header-layout] The bar first, where the ready line's dot will be, then the words
-    // on a row one line high: what does not fit moves onto its hidden second line whole (the
-    // percentage, which the bar also shows, then the stage), so "Loading model" is never cut.
+    // [0.0.6 header-layout] The bar first, then the words on a row one line high: what does not
+    // fit moves onto its hidden second line whole (the percentage, which the bar also shows,
+    // then the stage), so "Loading model" is never cut.
     // The whole line is the tooltip. The line asks the header for the bar and "Loading model…"
     // only (`min-w`, a size container), and takes what the row has left.
     return (
@@ -332,9 +341,12 @@ function Status() {
     return (
       <div
         data-header-state="ready"
+        // [0.3.0 C4 fix 1] With a line under it (a note, the waiting line, Studio's wait), the
+        // ready line goes on the chip's centre line as a failed load's first line does (below).
+        data-lines-below={top || waitingLine || studioWait ? true : undefined}
         className={
           "@container/ready enter-fade flex flex-1 flex-col justify-center gap-0.5 text-xs leading-tight " +
-          (top || waitingLine || studioWait ? "min-w-[12rem]" : "min-w-[6.25rem] @md:min-w-[9.5rem]")
+          (top || waitingLine || studioWait ? "min-w-[12rem] @min-[22.25rem]:pt-2" : "min-w-[6.25rem] @md:min-w-[9.5rem]")
         }
       >
         <div
@@ -351,7 +363,8 @@ function Status() {
                   .join("\n")}
                 className={MENU_BUTTON}
               >
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" aria-hidden />
+                {/* [0.3.0 C4] No dot of its own: the model chip beside the line has the green dot
+                    while its model is ready, and two side by side said one thing twice. */}
                 {parts ? (
                   <>
                     <span className="hidden h-4 min-w-0 flex-wrap items-center overflow-hidden leading-4 @min-[13.5rem]/ready:flex">
@@ -448,12 +461,17 @@ function Status() {
     // cannot be seen: "Didn't load · Model settings…" on the first line (the line asks the header
     // for that much, `min-w`), and "Try again" after the reason on the second, the way a note's
     // action follows its words. The reason shows in two lines at most; its tooltip has it whole.
+    // [0.3.0 C4 fix 1] Lines under the first line (`data-lines-below`): the chip keeps to the top
+    // of the header's row (ChatView), and the first line is 16 pixels high and 8 pixels down, on
+    // the chip's centre line, level with the name and the buttons, with the reason under it.
+    // Under 22.25rem these lines go under the chip and need no such room.
     return (
       <div
         data-header-state="failed"
-        className="flex min-w-[10.5rem] flex-1 flex-col justify-center gap-0.5 text-xs leading-tight"
+        data-lines-below
+        className="flex min-w-[10.5rem] flex-1 flex-col justify-center gap-0.5 text-xs leading-tight @min-[22.25rem]:pt-2"
       >
-        <span data-failed-line className="flex min-w-0 items-center gap-x-1.5 whitespace-nowrap">
+        <span data-failed-line className="flex min-h-4 min-w-0 items-center gap-x-1.5 whitespace-nowrap">
           <span className="shrink-0 text-danger">Didn't load</span>
           <span aria-hidden className="text-fg-muted">
             ·
@@ -497,21 +515,19 @@ function Status() {
   const stateWords = unloaded ? "Unloaded to free memory" : "Not loaded";
   const words = <span className="truncate @max-xl:hidden">{stateWords}</span>;
   const notLoaded = (
-    <span className="flex min-w-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-muted" title={stateWords}>
+    // [0.3.0 C4] Never squeezed (`shrink-0`): the model's name beside it gives way first, so
+    // the menu's button keeps its box and Load stays inside the header.
+    <span className="flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-muted" title={stateWords}>
       {runtime.state === "ready" ? (
         // Another chat's model is loaded and ready: its memory can be freed from here, as from
-        // its own chat. The state's words are the Model menu's button, as on the ready line.
-        // In the narrowest header the words go and its mark stays, in a box a pointer can hit,
-        // so the menu can be reached at every width. Reload and Model settings… are that
-        // model's, and stay in a chat on it.
+        // its own chat. The state's words are the Model menu's button, as on the ready line,
+        // after the "more" mark that says it opens a menu. In the narrowest header the words go
+        // and the mark stays, in a box a pointer can hit, so the menu can be reached at every
+        // width. Reload and Model settings… are that model's, and stay in a chat on it.
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
-            <button
-              type="button"
-              aria-label="Model menu"
-              className={MENU_BUTTON + " @max-xl:size-4 @max-xl:justify-center @max-xl:hover:bg-bg-muted"}
-            >
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-border-strong" aria-hidden />
+            <button type="button" aria-label="Model menu" className={MORE_BUTTON}>
+              <Ellipsis size={14} className="shrink-0" aria-hidden />
               {words}
             </button>
           </DropdownMenu.Trigger>

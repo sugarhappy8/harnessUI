@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { RuntimeStatus } from "../lib/types";
 
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -95,6 +96,100 @@ describe("ModelPicker: a gear on each local model", () => {
       fireEvent.click(screen.getByRole("menuitem", { name: "b.gguf" }));
     });
     expect(pickModel).toHaveBeenCalledWith("local:/models/b.gguf");
+  });
+});
+
+// [0.3.0 C4] The trigger is Studio's model chip: a soft pill, 32 pixels high, with a dot that
+// says whether the chat's model is loaded. The dot is always there for a chosen model and one
+// size, so the chip does not change width as the model loads.
+describe("ModelPicker: the trigger looks like Studio's model chip (0.3.0)", () => {
+  const A = "/models/a.gguf";
+  function show(modelRef: string | null, runtime: Partial<RuntimeStatus> | null) {
+    useApp.setState({
+      runtime: runtime as RuntimeStatus | null,
+      pickModel: async () => undefined,
+      refreshModelOptions: async () => undefined,
+      modelOptions: [
+        { ref: `local:${A}`, label: "a.gguf", source: "local", contextLength: null },
+        { ref: "provider:1:x", label: "x", source: "provider", contextLength: null },
+      ],
+      detail:
+        modelRef === null
+          ? null
+          : {
+              chat: {
+                id: 1,
+                title: "t",
+                modelRef,
+                systemPrompt: null,
+                leafMessageId: null,
+                createdAt: 0,
+                updatedAt: 0,
+                thinking: false,
+                workingFolder: null,
+              },
+              messages: [],
+              summary: null,
+            },
+    });
+    render(<ModelPicker />);
+    const button = screen.getByRole("button", { name: "Model for this chat" });
+    return { button, dot: button.querySelector("[data-model-dot]") as HTMLElement | null };
+  }
+  afterEach(() => {
+    cleanup();
+    useApp.setState({ runtime: null, detail: null });
+  });
+
+  it("is a soft pill as high as the header's buttons, with the one focus ring", () => {
+    const { button } = show(`local:${A}`, { state: "ready", modelPath: A });
+    for (const c of ["h-8", "rounded-full", "bg-bg-muted/70", "hover:bg-bg-muted", "min-w-[9.75rem]", "focus-visible:ring-2"]) {
+      expect(button.className.split(" "), c).toContain(c);
+    }
+    // The pill is the chip, not a box: no corner radius of a box, no surface, no shadow.
+    expect(button.className).not.toMatch(/(^| )(rounded-lg|bg-surface|shadow-soft)( |$)/);
+    // [0.3.0 C4 fix 1] Its edge: a hairline in the border colour, so the soft pill reads on
+    // today's page and on Studio's grey (its ground alone stood about 1.06 to 1 on the grey), in
+    // both themes; the surface with the soft shadow added nothing in the dark theme.
+    for (const c of ["border", "border-border"]) expect(button.className.split(" "), c).toContain(c);
+    // A name cut short starts beside the dot all the same: a button centres its words, which put
+    // what was left of the cut line on both sides of the name.
+    expect(button.className.split(" ")).toContain("text-left");
+    // The dot says nothing to a screen reader and adds nothing to the button's text.
+    expect(button.textContent).toBe("a.gguf");
+  });
+
+  it("has a green dot while the chat's model is loaded and ready, a grey one while it is not", () => {
+    const sized = (dot: HTMLElement | null) => {
+      expect(dot?.getAttribute("aria-hidden")).toBe("true");
+      for (const c of ["size-2", "shrink-0", "rounded-full"]) expect(dot?.className.split(" "), c).toContain(c);
+      return dot?.className.split(" ").filter((c) => c.startsWith("bg-"));
+    };
+    expect(sized(show(`local:${A}`, { state: "ready", modelPath: A }).dot)).toEqual(["bg-success"]);
+    cleanup();
+    // Loading is not loaded yet; another chat's model, a failed load and no model are not either.
+    // The grey is the muted colour at three quarters: at least 3 to 1 against the chip in both
+    // themes (measured in the preview harness: 3.2 in light, 3.9 in dark), so the dot is in sight
+    // while it says "not loaded". At 40% it was 1.8 and 2.1.
+    for (const runtime of [
+      { state: "starting", modelPath: A },
+      { state: "failed", modelPath: A },
+      { state: "ready", modelPath: "/models/b.gguf" },
+      { state: "stopped", modelPath: null },
+      null,
+    ] as const) {
+      expect(sized(show(`local:${A}`, runtime).dot), JSON.stringify(runtime)).toEqual(["bg-fg-muted/75"]);
+      cleanup();
+    }
+  });
+
+  it("has the accent's dot for an endpoint's model, which nothing here loads, and none before a model is chosen", () => {
+    const remote = show("provider:1:x", { state: "ready", modelPath: A });
+    expect(remote.dot?.className.split(" ").filter((c) => c.startsWith("bg-"))).toEqual(["bg-accent"]);
+    cleanup();
+    const none = show(null, { state: "ready", modelPath: A });
+    expect(none.dot).toBeNull();
+    expect(none.button.textContent).toBe("Choose a model");
   });
 });
 

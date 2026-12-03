@@ -479,6 +479,21 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
     expect(button.title.split("\n")[0]).toBe("Remembers about 24,000 words (Automatic)");
   });
 
+  // [0.3.0 C4 fix 1] The model chip beside the line has the one green dot while its model is
+  // ready (it says the model's state in every state), so the ready line has none of its own: two
+  // green dots side by side said one thing twice. Its words are exactly as they were.
+  it("says the model is ready in words alone, beside the chip's own dot", async () => {
+    await show(status());
+    const button = screen.getByRole("button", { name: "Model menu" });
+    const line = button.closest("[data-ready-line]") as HTMLElement;
+    expect(line.querySelector(".rounded-full")).toBeNull();
+    expect(line.querySelector(".bg-success")).toBeNull();
+    // The menu's button starts with the words, as the line's first thing.
+    expect(button.firstElementChild?.querySelector("[data-ready='remembers']")).not.toBeNull();
+    expect(button.textContent).toBe("Remembers about 24,000 words (Automatic)About 24,000 words24,000 words");
+    expect(line.textContent).toBe("Remembers about 24,000 words (Automatic)About 24,000 words24,000 words·Change");
+  });
+
   it("keeps 'Loading model' whole and drops the stage whole when the header is crowded (header-layout)", async () => {
     await show(status({ state: "starting", progress: 0.45, loadStage: { kind: "readingModel" } }));
     const line = document.querySelector("[data-loading-line]") as HTMLElement;
@@ -525,6 +540,45 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
       expect(b.tabIndex).toBe(0);
       expect(b.closest(".overflow-hidden")).toBeNull();
     }
+  });
+
+  // [0.3.0 C4 fix 1] Beside the chip (32 pixels high, at the top of the header's row while the
+  // state has lines under its first line, `data-lines-below`: ChatView.test.tsx), "Didn't load ·
+  // Model settings…" sits on the chip's centre line, level with the name and the buttons, and the
+  // reason runs under it: a first line 16 pixels high, 8 pixels down. Under 22.25rem the lines go
+  // under the chip and need no such room.
+  it("puts a failed load's first line on the chip's centre line and its reason under it", async () => {
+    await show(
+      status({
+        state: "failed",
+        error: { code: "load_failed", message: "The model file could not be read.", nextStep: "", details: "" },
+      }),
+    );
+    const box = document.querySelector("[data-header-state='failed']") as HTMLElement;
+    expect(box.hasAttribute("data-lines-below")).toBe(true);
+    expect(box.className.split(" ")).toContain("@min-[22.25rem]:pt-2");
+    expect(box.className.split(" ")).not.toContain("pt-2");
+    const first = box.querySelector("[data-failed-line]") as HTMLElement;
+    expect(first.className.split(" ")).toContain("min-h-4");
+    expect(first.textContent).toBe("Didn't load·Model settings…");
+    expect(screen.getByRole("status").textContent).toBe("The model file could not be read.");
+  });
+
+  // [0.3.0 C4 fix 1] The same for the ready line with a note under it: the ready line (16 pixels
+  // high) sits 8 pixels down, on the chip's centre line, and the note runs under it. Without a
+  // note the line is one line, centred beside the chip as before.
+  it("puts the ready line on the chip's centre line when a note runs under it", async () => {
+    await show(status({ settingsChanged: true }));
+    const box = document.querySelector("[data-header-state='ready']") as HTMLElement;
+    expect(screen.getByRole("status").textContent).toContain("Settings changed. Restart the model to use them.");
+    expect(box.hasAttribute("data-lines-below")).toBe(true);
+    expect(box.className.split(" ")).toContain("@min-[22.25rem]:pt-2");
+    expect((box.querySelector("[data-ready-line]") as HTMLElement).className.split(" ")).toContain("h-4");
+    cleanup();
+    await show(status());
+    const plain = document.querySelector("[data-header-state='ready']") as HTMLElement;
+    expect(plain.hasAttribute("data-lines-below")).toBe(false);
+    expect(plain.className).not.toMatch(/pt-2/);
   });
 
   it("offers Model settings… after a failed load, and Load after Unload", async () => {
@@ -904,11 +958,22 @@ describe("RuntimeIndicator: freeing the loaded model's memory from a chat on ano
     expect(words.className).toContain("@max-xl:hidden");
     // (No class that hides the button at some width; `overflow-hidden` clips, it does not hide.)
     expect(menu.className.split(" ").filter((c) => c === "hidden" || c.endsWith(":hidden"))).toEqual([]);
-    // Alone there, the mark gets a box a pointer can hit (jsdom has no layout: 16 by 16 pixels
-    // in the browser, measured in the preview harness), and says it can be pressed.
-    for (const c of ["@max-xl:size-4", "@max-xl:justify-center", "@max-xl:hover:bg-bg-muted"]) {
-      expect(menu.className.split(" ")).toContain(c);
+    // [0.3.0 C4] A menu button at every width: the app's "more" mark (three dots, as Studio's
+    // menu) before the words, in a box a pointer can hit (jsdom has no layout: 24 pixels high
+    // and at least as wide in the browser, measured in the preview harness; 24 by 24 alone in
+    // the narrowest header), which says it can be pressed, and takes the one focus ring.
+    for (const c of ["h-6", "min-w-6", "hover:bg-bg-muted", "focus-visible:ring-2", "@max-xl:size-6", "@max-xl:justify-center"]) {
+      expect(menu.className.split(" "), c).toContain(c);
     }
+    const mark = menu.firstElementChild as Element;
+    expect(mark.tagName.toLowerCase()).toBe("svg");
+    expect(mark.classList.contains("lucide-ellipsis")).toBe(true);
+    expect(mark.getAttribute("aria-hidden")).toBe("true");
+    expect([...mark.classList].filter((c) => c === "hidden" || c.endsWith(":hidden"))).toEqual([]);
+    expect(mark.nextElementSibling).toBe(words);
+    // The grey dot it replaces is gone: the model's own dot is on its name now.
+    expect(menu.querySelector(".rounded-full")).toBeNull();
+    expect(menu.getAttribute("aria-label")).toBe("Model menu");
     expect(load.className).not.toContain("hidden");
     expect((load.previousElementSibling as HTMLElement).className).toContain("@max-xl:hidden");
   });

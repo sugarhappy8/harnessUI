@@ -853,6 +853,13 @@ export const CHATS: ChatSummary[] = [
 ];
 
 const MODEL_PATH = "/home/me/models/Qwen3-8B-Q4_K_M.gguf";
+/** A second model on this computer, never the loaded one: a chat on it says "Not loaded · Load"
+ *  with the Model menu of the model that is loaded (chat 6). */
+const OTHER_MODEL_PATH = "/home/me/models/gemma-4-12b-it-Q4_K_M.gguf";
+/** A model with a long file name, for the header's model chip at its narrowest (chat 5). */
+const LONG_MODEL_PATH = "/home/me/models/Qwen3-Coder-Next-32B-Instruct-abliterated-uncensored-Q5_K_M.gguf";
+/** The model each chat is on; any other chat is on the loaded one. */
+const CHAT_MODEL: Record<number, string> = { 6: OTHER_MODEL_PATH, 5: LONG_MODEL_PATH };
 
 export const RUNTIME: RuntimeStatus = {
   state: "ready",
@@ -884,18 +891,22 @@ export const RUNTIME: RuntimeStatus = {
 
 export const MODEL_OPTIONS: ModelOption[] = [
   { ref: `local:${MODEL_PATH}`, label: "Qwen3-8B-Q4_K_M.gguf", source: "local", contextLength: 40960, recent: true },
-  { ref: "local:/home/me/models/gemma-4-12b-it-Q4_K_M.gguf", label: "gemma-4-12b-it-Q4_K_M.gguf", source: "local", contextLength: 131072, recent: true },
+  { ref: `local:${OTHER_MODEL_PATH}`, label: "gemma-4-12b-it-Q4_K_M.gguf", source: "local", contextLength: 131072, recent: true },
+  { ref: `local:${LONG_MODEL_PATH}`, label: "Qwen3-Coder-Next-32B-Instruct-abliterated-uncensored-Q5_K_M.gguf", source: "local", contextLength: 262144 },
   { ref: "provider:2:anthropic/claude-sonnet-4.5", label: "anthropic/claude-sonnet-4.5", source: "provider", contextLength: 200000 },
   { ref: "provider:2:openai/gpt-5.1", label: "openai/gpt-5.1", source: "provider", contextLength: 400000 },
 ];
 
-export function chatDetail(id: number): ChatDetail {
+/** A chat as `get_chat` answers it. `thinking`: what the header's Thinking button last set for
+ *  this chat (`set_chat_thinking`), so the button can be shown pressed. */
+export function chatDetail(id: number, thinking = false): ChatDetail {
   const summary = CHATS.find((c) => c.id === id) ?? CHATS[0]!;
   const t = summary.updatedAt;
+  const modelRef = `local:${CHAT_MODEL[summary.id] ?? MODEL_PATH}`;
   const base = {
     reasoning: null,
     status: "complete" as const,
-    modelRef: `local:${MODEL_PATH}`,
+    modelRef,
     promptTokens: null,
     completionTokens: null,
     tokensPerSecond: null,
@@ -909,12 +920,12 @@ export function chatDetail(id: number): ChatDetail {
     chat: {
       id: summary.id,
       title: summary.title,
-      modelRef: `local:${MODEL_PATH}`,
+      modelRef,
       systemPrompt: null,
       leafMessageId: 102,
       createdAt: t - minutes(10),
       updatedAt: t,
-      thinking: false,
+      thinking,
       workingFolder: null,
     },
     messages: [
@@ -939,6 +950,8 @@ export function chatDetail(id: number): ChatDetail {
           "3. The UI listens to one event stream, so it never polls.\n\n" +
           "```rust\nlet (tx, rx) = mpsc::channel(32);\nfor _ in 0..workers { spawn(worker(rx.clone(), tx.clone())); }\n```\n\n" +
           "That keeps cancellation simple: the scheduler drops a job, and its worker stops at the next chunk.",
+        // What the request used, so the header shows its meter of how much the model remembers.
+        promptTokens: 1250,
         completionTokens: 182,
         tokensPerSecond: 40.6,
         createdAt: t - minutes(8),

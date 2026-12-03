@@ -7,6 +7,7 @@ import type { ApprovedFolder, CodingAppsStatus, ToolDto } from "../lib/types";
 import { useApp, toErrorInfo } from "../store/app";
 import { useChatMode } from "../lib/approvalMode";
 import { visiblePath } from "./FolderChip";
+import { HEADER_CONTROL } from "./ui/styles";
 
 const SERVER_LABEL: Record<string, string> = {
   files: "Files",
@@ -341,7 +342,8 @@ export function ToolsPanel(props: {
       <Popover.Trigger asChild>
         <button
           type="button"
-          className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm whitespace-nowrap text-fg-muted hover:bg-bg-muted hover:text-fg"
+          // [0.3.0 C4] The header's quiet ghost button, as wide and high as before.
+          className={`${HEADER_CONTROL} px-2`}
           title="Tools for this chat"
         >
           <Wrench size={15} aria-hidden />{" "}

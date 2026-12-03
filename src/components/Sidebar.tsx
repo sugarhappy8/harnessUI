@@ -9,6 +9,25 @@ import { STUDIO_NAV, VOICE_NAV, backendWords, studioButtonLabel } from "../lib/w
 import { BrandMark } from "./Brand";
 import { visiblePath } from "./FolderChip";
 import { UPDATE_BOX_SPACE } from "./UpdateBox";
+import { ICON_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
+import { FOCUS_RING } from "./ui/styles";
+
+/** [0.3.0 C4] A button of the sidebar's top row (Models, Studio, Settings, and any section added
+ *  beside them): Studio's small icon button. The section that is shown (`aria-current="page"`)
+ *  takes the accent on its ground and icon, as a pressed toggle of Studio's top bar does, so it
+ *  never looks like a button the pointer is merely over. One string for all of them: a new
+ *  section's button takes it as it is and sets `aria-current`. */
+export const SECTION_BUTTON = `relative ${ICON_BUTTON} aria-[current=page]:bg-accent/10 aria-[current=page]:text-accent`;
+
+/** [0.3.0 C4] The open chat's row: a card on the list. In a dark theme the surface is almost
+ *  the list's own ground, and a chat under the pointer would be brighter than the open one, so
+ *  there the row keeps the muted ground it had. Dark is the theme chosen in Settings, or the
+ *  system's unless light is chosen: the two rules of styles.css, written out whole because the
+ *  stylesheet is built from the class names it finds in this file. */
+const CURRENT_ROW =
+  "bg-surface shadow-soft ring-1 ring-border " +
+  "[:root[data-theme=dark]_&]:bg-bg-muted " +
+  "[@media(prefers-color-scheme:dark)]:[:root:not([data-theme=light])_&]:bg-bg-muted";
 
 /** A chat row's Rename and Delete, over the end of the row. See-through until wanted, never
  *  `display: none`, which takes a button out of the tab order: they show while the pointer is
@@ -164,7 +183,7 @@ export function Sidebar(props: {
         <div className="flex gap-0.5">
           <button
             type="button"
-            className="rounded-md p-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg"
+            className={SECTION_BUTTON}
             aria-label="Models"
             title="Models (Ctrl+M)"
             onClick={props.onOpenModels}
@@ -173,10 +192,7 @@ export function Sidebar(props: {
           </button>
           <button
             type="button"
-            className={
-              "relative rounded-md p-1.5 hover:bg-bg-muted hover:text-fg " +
-              (studioShown ? "bg-bg-muted text-fg" : "text-fg-muted")
-            }
+            className={SECTION_BUTTON}
             aria-label={studioButtonLabel(working)}
             aria-current={studioShown ? "page" : undefined}
             title={STUDIO_NAV.title}
@@ -194,10 +210,7 @@ export function Sidebar(props: {
           </button>
           <button
             type="button"
-            className={
-              "rounded-md p-1.5 hover:bg-bg-muted hover:text-fg " +
-              (voiceShown ? "bg-bg-muted text-fg" : "text-fg-muted")
-            }
+            className={SECTION_BUTTON}
             aria-label={VOICE_NAV.name}
             aria-current={voiceShown ? "page" : undefined}
             title={VOICE_NAV.title}
@@ -207,7 +220,7 @@ export function Sidebar(props: {
           </button>
           <button
             type="button"
-            className="rounded-md p-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg"
+            className={SECTION_BUTTON}
             aria-label="Settings"
             title="Settings (Ctrl+,)"
             onClick={props.onOpenSettings}
@@ -273,7 +286,7 @@ export function Sidebar(props: {
                 {heading && (
                   <li
                     aria-hidden
-                    className="px-2 pt-3 pb-1 text-[11px] font-medium tracking-wide text-fg-muted uppercase first:pt-1"
+                    className="px-2.5 pt-3 pb-1 text-meta font-medium first:pt-1"
                   >
                     {group}
                   </li>
@@ -308,8 +321,10 @@ export function Sidebar(props: {
                     <div
                       className={
                         "relative flex items-center rounded-lg transition-colors duration-150 " +
+                        // [0.3.0 C4] The open chat is a card on the list (the surface, a soft
+                        // shadow and a hairline), with its accent bar.
                         (current
-                          ? "bg-bg-muted before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[3px] before:rounded-full before:bg-accent"
+                          ? `${CURRENT_ROW} before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[3px] before:rounded-full before:bg-accent`
                           : "hover:bg-bg-muted/70")
                       }
                     >
@@ -363,7 +378,7 @@ export function Sidebar(props: {
                         <button
                           type="button"
                           aria-label={`Rename ${c.title}`}
-                          className="p-1 text-fg-muted hover:text-fg"
+                          className={ICON_BUTTON}
                           onClick={() => {
                             renameFromButton.current = true;
                             setEditing(c.id);
@@ -375,14 +390,16 @@ export function Sidebar(props: {
                         <button
                           type="button"
                           aria-label={`Delete ${c.title}`}
-                          className="p-1 pr-2 text-fg-muted hover:text-danger"
+                          // Its icon takes the danger colour under the pointer (a colour on
+                          // the button itself would lose to the icon button's own).
+                          className={`group/delete ${ICON_BUTTON}`}
                           onClick={(e) => {
                             deleteAsked.current = e.currentTarget;
                             afterDelete.current = undefined;
                             setConfirmDelete(c.id);
                           }}
                         >
-                          <Trash2 size={13} aria-hidden />
+                          <Trash2 size={13} aria-hidden className="group-hover/delete:text-danger" />
                         </button>
                       </div>
                     </div>
@@ -403,7 +420,7 @@ export function Sidebar(props: {
         <AlertDialog.Portal>
           <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
           <AlertDialog.Content
-            className="fixed top-1/2 left-1/2 w-96 -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-surface p-5 shadow-pop"
+            className="fixed top-1/2 left-1/2 w-96 max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 text-sm shadow-pop"
             // The question has no trigger of its own to give the focus back to. After Cancel
             // it goes back to the Delete button that asked; after Delete, to the chat that
             // followed the deleted one (else the one before it, else New chat).
@@ -416,19 +433,19 @@ export function Sidebar(props: {
               (to ?? newChatRef.current)?.focus();
             }}
           >
-            <AlertDialog.Title className="mb-2 font-semibold">
+            <AlertDialog.Title className="mb-2 text-base font-semibold">
               Delete this chat?
             </AlertDialog.Title>
-            <AlertDialog.Description className="mb-4 text-sm text-fg-muted">
+            <AlertDialog.Description className="mb-4 text-fg-muted">
               Its messages are removed from this computer. This cannot be
               undone.
             </AlertDialog.Description>
             <div className="flex justify-end gap-2">
-              <AlertDialog.Cancel className="rounded-md border border-border px-3 py-1.5 text-sm">
+              <AlertDialog.Cancel className={SECONDARY_BUTTON}>
                 Cancel
               </AlertDialog.Cancel>
               <AlertDialog.Action
-                className="rounded-md bg-danger px-3 py-1.5 text-sm text-white"
+                className={`rounded-lg bg-danger px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 ${FOCUS_RING}`}
                 onClick={() => {
                   if (confirmDelete === null) return;
                   const at = chats.findIndex((c) => c.id === confirmDelete);

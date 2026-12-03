@@ -15,6 +15,7 @@ import * as ipc from "../lib/ipc";
 import type { ApprovedFolder } from "../lib/types";
 import { useChatMode, type ApprovalModeName } from "../lib/approvalMode";
 import { MODE_LOOK } from "./AllowAllButton";
+import { HEADER_CONTROL, HEADER_CONTROL_BOX } from "./ui/styles";
 import { toErrorInfo, useApp } from "../store/app";
 
 /** The chip when the chat has no folder (the file tools have nowhere to work). */
@@ -250,10 +251,9 @@ export function FolderChip(props: { chatId: number; workingFolder: string | null
           aria-label={text ? `Folders for this chat: ${text}` : "Folders for this chat"}
           title={title}
           data-folder-chip
-          className={
-            "flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm whitespace-nowrap " +
-            (full ? MODE_LOOK.fullAccess.button : "text-fg-muted hover:bg-bg-muted hover:text-fg")
-          }
+          // [0.3.0 C4] The header's quiet ghost button; in Full access, the header's same box in
+          // the danger colour (`HEADER_CONTROL_BOX`: no quiet colour under it to fight the danger's).
+          className={`${full ? `${HEADER_CONTROL_BOX} ${MODE_LOOK.fullAccess.button}` : HEADER_CONTROL} px-2`}
         >
           <Icon size={15} className="shrink-0" aria-hidden />
           {/* [0.0.6 header-layout] "Whole computer" and "No folder · Choose" show in words at

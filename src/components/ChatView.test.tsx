@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ChatDetail, ErrorInfo, MessageDto, RuntimeStatus } from "../lib/types";
+import { HEADER_CONTROL } from "./ui/styles";
 
 // The header's own components talk to the backend; the chat's layout is what is tested here.
 vi.mock("../lib/ipc", () => ({ isTauri: () => false }));
@@ -221,13 +222,14 @@ describe("the header (header-layout)", () => {
     const model = header.querySelector("[data-header-model]") as HTMLElement;
     const controls = header.querySelector("[data-header-controls]") as HTMLElement;
     expect([...header.children]).toEqual([model, controls]);
-    // The model's group asks for its parts at their shortest and takes the rest of the row; the
-    // buttons keep their width, right-aligned, and wrap among themselves only when a row of
-    // their own is too narrow.
+    // The model's group asks for its parts at their shortest and takes the rest of the row, so
+    // the buttons beside it sit at the row's right end; they keep their width and wrap among
+    // themselves only when a row of their own is too narrow.
     for (const c of ["w-min", "grow", "min-w-0"]) expect(model.className.split(" ")).toContain(c);
-    for (const c of ["ml-auto", "flex-wrap", "max-w-full", "justify-end"]) {
-      expect(controls.className.split(" ")).toContain(c);
-    }
+    for (const c of ["flex-wrap", "max-w-full"]) expect(controls.className.split(" ")).toContain(c);
+    // [0.3.0 C4 fix 1] On rows of their own (a narrow window) they start at the left edge, in line
+    // with the model's name, not right-aligned with a ragged left edge.
+    for (const c of ["ml-auto", "justify-end"]) expect(controls.className.split(" ")).not.toContain(c);
     // The meter and Thinking go with the model; the folder chip, System prompt and Panel with
     // the buttons.
     expect(model.contains(document.querySelector("[title^='How much it can remember']"))).toBe(true);
@@ -239,6 +241,71 @@ describe("the header (header-layout)", () => {
     // icon, with the name as its accessible name and tooltip.
     const prompt = screen.getByRole("button", { name: "System prompt" }).querySelector("span") as HTMLElement;
     expect(prompt.className).toBe("hidden @5xl:inline");
+  });
+
+  // [0.3.0 C4] The header's own buttons share the header's one look (fix 1: one system, quiet
+  // ghost buttons, and only a control that holds a state shows it): the same height, radius,
+  // words, hover ground and focus ring as Tools, the folder chip and the approval mode. Thinking,
+  // the one toggle with a word, keeps its box while it is off; System prompt and Panel are bare
+  // icons; pressed, Thinking and Panel take the accent. The look only: every name, tooltip and
+  // pressed state is as it was.
+  it("draws Thinking, System prompt and Panel in the header's one ghost look, only Thinking boxed, pressed in the accent", () => {
+    useApp.setState({ runtime: READY, workbench: { open: true, tab: "artifacts" } });
+    const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
+    show(detail("local:/models/a.gguf", null, [message(1, "user", "hi"), answered]));
+    const thinking = screen.getByRole("button", { name: "Thinking on" });
+    const prompt = screen.getByRole("button", { name: "System prompt" });
+    const panel = screen.getByRole("button", { name: "Panel" });
+    const classes = (e: Element) => e.className.split(" ");
+    const pressed = ["aria-pressed:border-accent/40", "aria-pressed:bg-accent/10", "aria-pressed:text-accent", "aria-pressed:shadow-none"];
+    for (const b of [thinking, prompt, panel]) {
+      for (const c of HEADER_CONTROL.split(" ")) expect(classes(b), `${b.title}: ${c}`).toContain(c);
+      // Never a colour of its own for "on": the pressed state alone gives the accent.
+      expect(b.className).not.toMatch(/(^| )text-accent( |$)/);
+      for (const c of pressed) expect(classes(b), `${b.title}: ${c}`).toContain(c);
+    }
+    // Thinking keeps its box while off: the border, the surface and the soft shadow; pressed,
+    // the accent's border and ground and no shadow.
+    for (const c of ["border", "border-border", "bg-surface", "shadow-soft", "hover:border-border-strong"]) {
+      expect(classes(thinking), c).toContain(c);
+    }
+    // System prompt holds no state: no border, ground or shadow of its own at all.
+    expect(prompt.className).not.toMatch(/(^| )(border|border-border|bg-surface|shadow-soft)( |$)/);
+    // Panel is bare until pressed: an invisible border at rest, so the accent's border it takes
+    // while the panel is open does not move its icon.
+    for (const c of ["border", "border-transparent"]) expect(classes(panel), c).toContain(c);
+    expect(panel.className).not.toMatch(/(^| )(border-border|bg-surface|shadow-soft)( |$)/);
+    expect(thinking.getAttribute("aria-pressed")).toBe("true");
+    expect(panel.getAttribute("aria-pressed")).toBe("true");
+    // System prompt opens a dialog: it is not a toggle.
+    expect(prompt.hasAttribute("aria-pressed")).toBe(false);
+    expect(thinking.title).toBe("Thinking is on: slower, often better answers");
+    expect(prompt.title).toBe("System prompt");
+    expect(panel.title).toBe("Artifacts, task, sources and context beside the chat");
+    // The buttons' group starts level with the model's name, not half-way down its two rows.
+    const controls = document.querySelector("[data-header-controls]") as HTMLElement;
+    expect(controls.className.split(" ")).toContain("self-start");
+    expect([...controls.querySelectorAll("button")].slice(-2)).toEqual([prompt, panel]);
+    act(() => useApp.setState({ workbench: { open: false, tab: "artifacts" } }));
+    expect(panel.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  // [0.3.0 C4 fix 1] A failed load's words (or a note under the ready line) take two or three
+  // lines in a crowded header, and the model's name was centred against them, half a line below
+  // the buttons. While the model's state has lines under its first line (`data-lines-below`), the
+  // name, the meter beside it and the buttons all keep to the top row's 32 pixels, and the state
+  // puts its first line on that row's centre (RuntimeIndicator.test.tsx).
+  it("keeps the name, the meter and the buttons on one line while the state's lines run under it", () => {
+    useApp.setState({ runtime: READY });
+    const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
+    show(detail("local:/models/a.gguf", null, [message(1, "user", "hi"), answered]));
+    const classes = (selector: string) => (document.querySelector(selector) as HTMLElement).className.split(" ");
+    expect(classes("[data-model-line]")).toContain("items-center");
+    expect(classes("[data-model-line]")).toContain("has-[[data-lines-below]]:items-start");
+    expect(classes("[data-header-model]")).toContain("@2xl:has-[[data-lines-below]]:items-start");
+    // The meter's group is as high as that row, so it stays on the row's centre at the top.
+    expect(classes("[data-model-status]")).toContain("@2xl:min-h-8");
+    expect(classes("[data-header-controls]")).toContain("self-start");
   });
 
   it("says whether Thinking is on in words at every width, never by its colour alone (header-layout r2)", () => {

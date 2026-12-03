@@ -86,6 +86,9 @@ const nothingFits = new URLSearchParams(location.search).get("fits") === "0";
  *  installed or fits, so the Video tab says "No video models on this computer yet" (U9 fix
  *  round 1). */
 const picturesOnly = new URLSearchParams(location.search).get("pictures") === "1";
+/** `?approval=fullAccess` (or `allowAll`): every chat starts in that approval mode, so the chat
+ *  header shows "Whole computer" and "Full access" in words, its widest buttons. */
+const approval = new URLSearchParams(location.search).get("approval") ?? "ask";
 const uninstalled = LOCAL_MODELS.recommended.map((e) => ({ ...e, installed: false }));
 
 const state = {
@@ -112,6 +115,10 @@ const state = {
   runs: empty ? [] : RUNS.map((r) => ({ ...r })),
   live: empty ? [] : [liveRun()],
   downloads: [] as ReturnType<typeof zimageDownload>[],
+  /** Thinking as the chat header's button last set it, by chat. */
+  thinking: {} as Record<number, boolean>,
+  /** The approval mode the chat header's menu last set, by chat. */
+  approval: {} as Record<number, string>,
 };
 
 // ---- Voice (0.3.0) -----------------------------------------------------------------------------
@@ -647,8 +654,13 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return { done: true, hardware: { target: "gpu", gpuName: "Radeon RX 7600", gpuFreeBytes: 7e9, ramTotalBytes: 34359738368, ramAvailableBytes: 2e10, usableBytes: 7e9, backend: "vulkan", intelMac: false }, pick: null, suggestions: [], catalogSequence: 1, refreshDisabledReason: null };
     case "list_chats":
       return a.query ? CHATS.filter((c) => c.title.toLowerCase().includes(String(a.query).toLowerCase())) : CHATS;
-    case "get_chat":
-      return chatDetail(Number(a.chatId ?? a.id));
+    case "get_chat": {
+      const id = Number(a.chatId ?? a.id);
+      return chatDetail(id, state.thinking[id] ?? false);
+    }
+    case "set_chat_thinking":
+      state.thinking[Number(a.chatId)] = Boolean(a.on);
+      return null;
     case "runtime_status":
       return RUNTIME;
     case "list_model_options":
@@ -706,8 +718,12 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "list_audit":
       return [];
     case "get_chat_approval_mode":
+      return state.approval[Number(a.chatId)] ?? approval;
+    case "set_chat_approval_mode":
+      state.approval[Number(a.chatId)] = String(a.mode);
+      return a.mode;
     case "get_default_approval_mode":
-      return "ask";
+      return approval;
     case "update_status":
       return { checking: false, checked: true, downloading: null, available: null, ready: null, error: null, configured: true, autoCheck: true, currentVersion: "0.1.2" };
     case "stop_hotkey_status":
@@ -724,6 +740,26 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return { state: "proven" };
     case "list_sources":
       return [];
+    // The panel beside the chat, one answer per tab: no artifacts and no task yet, no pinned
+    // instructions, and what the next request would hold.
+    case "list_artifacts":
+      return [];
+    case "get_task":
+      return null;
+    case "list_pins":
+      return { pins: [], max: 20, maxChars: 1000 };
+    case "inspect_context":
+      return {
+        model: "Qwen3-8B-Q4_K_M.gguf",
+        totals: { tokens: 1432, exact: true, nCtx: 16384, budget: 14336, trigger: 12288, tools: null, pinned: { used: 0, allowed: 1638 } },
+        sections: [
+          { id: "system", title: "System prompt", detail: "The app's own instructions", tokens: 212, text: "You are a helpful assistant." },
+          { id: "messages", title: "Messages", detail: "2 messages", tokens: 1220, text: "user: The download queue in our app is one big loop…" },
+        ],
+        nextDrop: "Nothing is left out yet.",
+        refusal: null,
+        notes: [],
+      };
     // Read by the chat screen; nothing on the screens taken depends on them.
     case "share_status":
     case "git_info":

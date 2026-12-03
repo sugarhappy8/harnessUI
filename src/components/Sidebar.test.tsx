@@ -7,7 +7,8 @@ import { RUN } from "./studio/fixtures/models";
 vi.mock("../lib/ipc", () => ({ isTauri: () => false }));
 vi.mock("./studio/api");
 
-const { Sidebar } = await import("./Sidebar");
+const { Sidebar, SECTION_BUTTON } = await import("./Sidebar");
+const { ICON_BUTTON, SECONDARY_BUTTON } = await import("./studio/styles");
 const { useApp } = await import("../store/app");
 const { useStudio } = await import("../store/studio");
 
@@ -608,5 +609,105 @@ describe("the Voice button", () => {
     } finally {
       useApp.setState({ openChat: original.openChat, newChat: original.newChat });
     }
+  });
+});
+
+// [0.3.0 C4] The sidebar in Studio's look: the open chat is a card on the list, the top row's
+// buttons are Studio's small icon buttons with one shared look, and the delete question's
+// buttons are Studio's. The look only: names, order and what each button does are as they were.
+describe("the sidebar's look, as Studio's (0.3.0)", () => {
+  afterEach(cleanup);
+
+  const chats = [
+    { id: 1, title: "Install the toolchain", updatedAt: 0, snippet: null },
+    { id: 2, title: "Holiday plans", updatedAt: 0, snippet: null },
+  ];
+
+  function show(view: "chat" | "studio" = "chat") {
+    useStudio.setState({ view, live: {} });
+    useApp.setState({
+      runtime: null,
+      chats: chats as never,
+      activeChatId: 2,
+      search: "",
+      approvals: [],
+      generation: null,
+      runningTurn: null,
+      error: null,
+    });
+    render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
+  }
+  const classes = (e: Element | null) => (e as HTMLElement).className.split(" ");
+
+  it("draws Models, Studio, Voice and Settings with one shared look, the section shown in the accent", () => {
+    show("studio");
+    // Studio's small icon button, and the accent while `aria-current="page"` (as a pressed
+    // toggle of Studio's top bar), which hover's grey does not look like.
+    for (const c of [...ICON_BUTTON.split(" "), "relative", "aria-[current=page]:bg-accent/10", "aria-[current=page]:text-accent"]) {
+      expect(SECTION_BUTTON.split(" "), c).toContain(c);
+    }
+    for (const name of ["Models", "Studio", "Voice", "Settings"]) {
+      expect(screen.getByRole("button", { name }).className, name).toBe(SECTION_BUTTON);
+    }
+    expect(screen.getByRole("button", { name: "Studio" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("button", { name: "Settings" }).hasAttribute("aria-current")).toBe(false);
+  });
+
+  it("draws the open chat as a card on the list, with its accent bar, and no other chat", () => {
+    show();
+    const open = screen.getByRole("button", { name: "Holiday plans" }).parentElement;
+    const other = screen.getByRole("button", { name: "Install the toolchain" }).parentElement;
+    for (const c of ["bg-surface", "shadow-soft", "before:bg-accent"]) {
+      expect(classes(open), c).toContain(c);
+      expect(classes(other), c).not.toContain(c);
+    }
+    expect(classes(open)).not.toContain("bg-bg-muted");
+    // In a dark theme the surface is almost the list's own ground, and a chat under the pointer
+    // would be brighter than the open one: there the open chat keeps the muted ground it had.
+    // Dark is the theme chosen in Settings, or the system's unless light is chosen (the two
+    // rules of styles.css; jsdom has no stylesheet, the preview harness measures the colours).
+    for (const c of [
+      "[:root[data-theme=dark]_&]:bg-bg-muted",
+      "[@media(prefers-color-scheme:dark)]:[:root:not([data-theme=light])_&]:bg-bg-muted",
+    ]) {
+      expect(classes(open), c).toContain(c);
+      expect(classes(other), c).not.toContain(c);
+    }
+  });
+
+  it("writes the day headings as meta text, not as small capitals", () => {
+    show();
+    const heading = document.querySelector("nav li[aria-hidden]");
+    expect(heading?.textContent).toBeTruthy();
+    expect(classes(heading)).toContain("text-meta");
+    expect((heading as HTMLElement).className).not.toMatch(/uppercase|text-\[11px\]/);
+  });
+
+  it("draws a chat's Rename and Delete as icon buttons that fit the room their row leaves", () => {
+    show();
+    const rename = screen.getByRole("button", { name: "Rename Holiday plans" });
+    const remove = screen.getByRole("button", { name: "Delete Holiday plans" });
+    for (const b of [rename, remove]) for (const c of ICON_BUTTON.split(" ")) expect(classes(b), c).toContain(c);
+    // Two buttons of 1.75rem: the 3.5rem the chat's own button leaves while they show.
+    expect(classes(rename)).toContain("size-7");
+    expect(classes(screen.getByRole("button", { name: "Holiday plans" }))).toContain("group-hover:pr-14");
+    // Delete's icon takes the danger colour under the pointer. On the icon, by the button's own
+    // group: a colour on the button would lose to the icon button's hover colour.
+    expect(classes(remove)).toContain("group/delete");
+    expect(remove.querySelector("svg")?.classList.contains("group-hover/delete:text-danger")).toBe(true);
+    expect(rename.querySelector("svg")?.classList.contains("group-hover/delete:text-danger")).toBe(false);
+  });
+
+  it("asks before a delete with Studio's buttons", () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Delete Holiday plans" }));
+    const question = screen.getByRole("alertdialog", { name: "Delete this chat?" });
+    expect(within(question).getByRole("button", { name: "Cancel" }).className).toBe(SECONDARY_BUTTON);
+    const remove = within(question).getByRole("button", { name: "Delete" });
+    for (const c of ["rounded-lg", "bg-danger", "text-white", "font-medium", "focus-visible:ring-2"]) {
+      expect(classes(remove), c).toContain(c);
+    }
+    // Cancel first, then Delete, as before.
+    expect(within(question).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cancel", "Delete"]);
   });
 });
