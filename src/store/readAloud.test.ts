@@ -531,4 +531,35 @@ describe("Read replies aloud: the reply being written", () => {
     expect(readState(useReadAloud.getState(), LIVE)).toBe("loading");
     expect(said()).toEqual(["One sentence here.", "One sentence here."]);
   });
+
+  // Task WW1 (R2-11): the failure was dropped once the reply was stored, so a person who looked
+  // away while it was written never learnt why nothing was read.
+  it("moves a failure while the reply is written to the stored reply once it ends, with its words", async () => {
+    useVoice.setState({ prefs: { ...PREFS, readAloud: true } });
+    stored = chat(1, [message(3, "assistant", "An older reply.")]);
+    useApp.setState({ detail: stored });
+    unfollow = followReplies();
+    await send();
+    emit({ type: "content", text: "One sentence here. Two" });
+    await flush();
+    asked[0]!.refuse(ENGINE_STOPPED);
+    await flush();
+    expect(readState(useReadAloud.getState(), LIVE)).toBe("error");
+    emit({ type: "content", text: " sentences here." });
+    stored = chat(1, [
+      message(3, "assistant", "An older reply."),
+      message(4, "user", "Plan a day in Lisbon"),
+      message(5, "assistant", "One sentence here. Two sentences here."),
+    ]);
+    emit({ type: "messageSaved", messageId: 5, role: "assistant" });
+    emit({ type: "finished", status: "complete", message: null });
+    await flush();
+    expect(useApp.getState().generation).toBeNull();
+    // Under the stored reply, not under the reply being written (gone) nor an older one.
+    expect(readState(useReadAloud.getState(), LIVE)).toBe("idle");
+    expect(readState(useReadAloud.getState(), 3)).toBe("idle");
+    expect(readState(useReadAloud.getState(), 5)).toBe("error");
+    expect(useReadAloud.getState().failed["5"]).toEqual(ENGINE_STOPPED);
+    expect(asked).toHaveLength(1);
+  });
 });
