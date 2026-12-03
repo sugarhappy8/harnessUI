@@ -819,6 +819,51 @@ async fn a_voices_reference_is_the_wav_that_was_saved() {
     assert_private(&err, &["Mira", &text(bench.folder.path())]);
 }
 
+// ---- Task FW1: a Voice folder that cannot sync a folder ------------------------------------
+
+/// A Voice folder on a network share or a FUSE drive refuses to sync a folder. The reference
+/// was synced and renamed by then, so the voice is saved all the same: the reference is
+/// whole, under its own name, and nothing half written is left.
+#[test]
+fn a_folder_that_cannot_be_synced_still_keeps_the_written_reference() {
+    let dir = Scratch::new();
+    let home = dir
+        .path()
+        .join("voices")
+        .join(uuid::Uuid::new_v4().to_string());
+    let bytes = wav_of(speech(6.0));
+    let written = write_reference_with(&home, &bytes, |_| {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "this folder cannot be synced",
+        ))
+    });
+    assert!(written.is_ok(), "{written:?}");
+    assert_eq!(std::fs::read(home.join(REFERENCE_FILE)).unwrap(), bytes);
+    let names: Vec<String> = std::fs::read_dir(&home)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, [REFERENCE_FILE]);
+}
+
+/// The file's own sync is still required: a reference that could not be written whole is a
+/// failure, and nothing of it is left.
+#[test]
+fn a_reference_that_cannot_be_written_is_a_failure_and_leaves_nothing() {
+    let dir = Scratch::new();
+    let home = dir
+        .path()
+        .join("voices")
+        .join(uuid::Uuid::new_v4().to_string());
+    // Something that is not a folder where the voice's folder goes.
+    std::fs::create_dir_all(home.parent().unwrap()).unwrap();
+    std::fs::write(&home, b"not a folder").unwrap();
+    let written = write_reference_with(&home, &wav_of(speech(6.0)), |_| Ok(()));
+    assert!(written.is_err());
+    assert_eq!(std::fs::read(&home).unwrap(), b"not a folder");
+}
+
 // ---- Task M1: the decode turn and folders no voice owns ------------------------------------
 
 /// A read dropped while its file is decoded (the dialog closed) keeps its turn until the

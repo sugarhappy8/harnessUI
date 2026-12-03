@@ -616,19 +616,37 @@ pub(crate) async fn create(store: &store::Store, folder: &Path, new: NewVoice) -
 /// Writes `bytes` as the reference in the voice's folder `home`, which it makes: under
 /// another name first, then given its own, so a reference is never half written.
 fn write_reference(home: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_reference_with(home, bytes, sync_folder)
+}
+
+/// [`write_reference`], with `sync` to wait for the folder's names to be on the disk. The
+/// reference itself is synced before its rename, and that is required. The folder's sync is
+/// done where it can be: a network share or a FUSE drive refuses it, and the reference is
+/// whole by then, so its failure is logged by its kind alone and the reference kept.
+fn write_reference_with(
+    home: &Path,
+    bytes: &[u8],
+    sync: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     std::fs::create_dir_all(home)?;
     let partial = home.join(format!(
         "{PARTIAL_START}{}{PARTIAL_END}",
         uuid::Uuid::new_v4().simple()
     ));
     let written = write_synced(&partial, bytes)
-        .and_then(|()| std::fs::rename(&partial, home.join(REFERENCE_FILE)))
-        .and_then(|()| sync_folder(home));
+        .and_then(|()| std::fs::rename(&partial, home.join(REFERENCE_FILE)));
     if written.is_err() {
         let _ = std::fs::remove_file(&partial);
         let _ = std::fs::remove_dir(home);
+        return written;
     }
-    written
+    if let Err(e) = sync(home) {
+        tracing::warn!(
+            kind = ?e.kind(),
+            "the Voice folder could not be synced; the reference is written"
+        );
+    }
+    Ok(())
 }
 
 /// Writes `bytes` to a new file at `path` and waits until they are on the disk, so a power
