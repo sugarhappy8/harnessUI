@@ -242,3 +242,7 @@ studio_loras
 studio_lora_download
 studio_lora_import
 studio_lora_delete
+voice_engine_status
+voice_engine_stop
+voice_prefs
+voice_set_prefs
