@@ -220,9 +220,13 @@ function RepoPage(props: { page: VoiceRepoDetail; tokenSaved: boolean | null }) 
     instead = <Why>{VOICE.detail.noPairs}</Why>;
   }
 
+  // A model that cannot run, with no files to choose and no licence named, has nothing between
+  // its summary and its foot (0.3.0 VP2): the foot follows the summary, as a gated page's line does.
+  const body = page.pairs.length > 0 || page.licence !== null || page.verdict.kind !== "cantRun";
+
   return (
-    // It fills the panel, so its foot sits at the bottom of a short page.
-    <div className="flex flex-1 flex-col gap-6">
+    // With a body, it fills the panel, so its foot sits at the bottom of a short page.
+    <div className={clsx("flex flex-col gap-6", body && "flex-1")}>
       <Summary
         badge={<VerdictBadge verdict={page.verdict} />}
         by={slash < 0 ? "" : visiblePath(page.repo.slice(0, slash))}
