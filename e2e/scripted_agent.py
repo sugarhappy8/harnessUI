@@ -732,8 +732,16 @@ def p_folders(c, notes):
     Fake.queue.append({"content": "listed"})
     s.execute("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));")
     time.sleep(0.3)
+
+    def tool_results():
+        return len([m for m in messages(s, chat) if m["role"] == "tool"])
+
+    # Waits for the turn's card or its tool result, not for "idle": before the turn has started
+    # there is no Stop either, and on a busy machine the chat was read before the reply (the box
+    # already empty, the message taken).
+    results = tool_results()
     send(s, "list")
-    s.wait_for(lambda: "Allow once" in s.page_text() or idle(s), 30, "card or done")
+    s.wait_for(lambda: "Allow once" in s.page_text() or tool_results() > results, 30, "card or done")
     card = s.page_text()
     if "Allow once" in card:
         assert other in card, card[-500:]
@@ -748,8 +756,9 @@ def p_folders(c, notes):
     s.invoke("remove_approved_folder", {"id": fid})
     Fake.queue.append({"tool_calls": [{"name": "list_dir", "arguments": {"path": "."}}]})
     Fake.queue.append({"content": "listed again"})
+    results = tool_results()
     send(s, "list again")
-    s.wait_for(lambda: "Allow once" in s.page_text() or idle(s), 30, "card or done")
+    s.wait_for(lambda: "Allow once" in s.page_text() or tool_results() > results, 30, "card or done")
     if "Allow once" in s.page_text():
         time.sleep(0.9)
         s.click_button("Allow once")
