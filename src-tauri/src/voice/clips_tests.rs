@@ -1139,6 +1139,18 @@ async fn bytes_gives_the_clip_s_sound_and_a_missing_file_says_so() {
 }
 
 #[tokio::test]
+async fn a_text_of_exactly_twenty_thousand_characters_makes_a_clip() {
+    let mut s = setup().await;
+    s.speaker.answer([Answer::UntilCancelled]);
+    let longest: String = "Ça été. ".chars().cycle().take(MAX_CLIP_CHARS).collect();
+    let started = s.start(&longest, "kokoro", VoiceChoice::Default).await;
+    assert_eq!(started.state, VoiceClipState::Working);
+    s.speaker.until_asked(1).await;
+    s.clips.cancel(&started.id).await.unwrap();
+    s.until_ended(&started.id).await;
+}
+
+#[tokio::test]
 async fn a_clip_row_that_names_a_file_outside_clips_answers_as_a_missing_clip() {
     let s = setup().await;
     // A broken row: its file is a voice's reference recording, and another names a file in
@@ -1279,6 +1291,22 @@ async fn each_refusal_says_why_and_records_nothing() {
     let needs = refused("Hello.", "qwen", VoiceChoice::Default).await;
     assert_eq!(needs.message, "This model has no voices of its own.");
     assert_eq!(needs.next_step, "Pick a voice made from your audio.");
+    // A clip's text is at most 20,000 characters (not bytes: each "é" is two).
+    let too_long: String = "Ça été. ".chars().cycle().take(MAX_CLIP_CHARS + 1).collect();
+    let long = refused(&too_long, "kokoro", VoiceChoice::Default).await;
+    assert_eq!(
+        (
+            long.code.as_str(),
+            long.message.as_str(),
+            long.next_step.as_str()
+        ),
+        (
+            "voice_text_too_long",
+            "This text is too long for one clip.",
+            "Split it into clips of up to 20,000 characters."
+        )
+    );
+    assert_eq!(MAX_CLIP_CHARS, 20_000);
 
     assert!(s.clips.page(None).await.unwrap().clips.is_empty());
     assert!(s.speaker.asked().is_empty());

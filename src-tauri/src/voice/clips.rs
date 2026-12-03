@@ -83,6 +83,9 @@ const GIVE_WAY_TRIES: usize = 3;
 /// The largest clip the player gets whole: 256 MiB, 93 minutes at 24 kHz.
 pub const PLAY_CAP: u64 = 256 * 1024 * 1024;
 
+/// The most characters one clip's text may have; more is refused before anything starts.
+pub const MAX_CLIP_CHARS: usize = 20_000;
+
 /// Under the Voice folder: the clips, the voices, and what is being written.
 const CLIPS_FOLDER: &str = "clips";
 const VOICES_FOLDER: &str = "voices";
@@ -623,6 +626,9 @@ impl Clips {
         let store = &self.deps.store;
         if text.trim().is_empty() {
             return Err(errors::text_empty());
+        }
+        if text.chars().count() > MAX_CLIP_CHARS {
+            return Err(errors::text_too_long());
         }
         let model = store
             .voice_model(model_id)

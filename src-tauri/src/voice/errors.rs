@@ -290,6 +290,16 @@ pub fn text_empty() -> AppError {
     )
 }
 
+/// A clip was asked for with more than [`super::clips::MAX_CLIP_CHARS`] characters.
+pub fn text_too_long() -> AppError {
+    AppError::new(
+        "voice_text_too_long",
+        "This text is too long for one clip.",
+        "Split it into clips of up to 20,000 characters.",
+        "the text is longer than 20,000 characters",
+    )
+}
+
 /// Read aloud was asked for more than [`super::speak::MAX_READ_CHARS`] characters at once.
 pub fn too_long_to_read() -> AppError {
     AppError::new(
@@ -498,6 +508,7 @@ mod tests {
             reference_missing(),
             reference_not_removed("Permission denied (os error 13)"),
             text_empty(),
+            text_too_long(),
             too_long_to_read(),
             no_model(),
             not_cloning(),
@@ -583,6 +594,7 @@ mod tests {
         assert_eq!(cancelled(why::GAVE_WAY).code, "voice_cancelled");
         assert_eq!(folder_not_full_path().code, "bad_request");
         assert_eq!(text_empty().code, "voice_text_empty");
+        assert_eq!(text_too_long().code, "voice_text_too_long");
         assert_eq!(no_model().code, "voice_no_model");
         assert_eq!(not_cloning().code, "voice_not_cloning");
         assert_eq!(needs_voice().code, "voice_needs_voice");
