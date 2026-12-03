@@ -1,0 +1,820 @@
+//! Tests of making a voice: the recordings read, the reference made and refused, the voice
+//! saved with its consent and without a path, and its name, rename and delete.
+
+use std::f64::consts::TAU;
+use std::path::Path;
+
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use voice::decode::{MAX_FILE_BYTES, REFERENCE_RATE};
+use voice::reference::{CONSENT_TEXT, CONSENT_VERSION, CONSENT_WARNING};
+use voice::wav::{self, Pcm};
+
+use super::*;
+use crate::studio::test_support::Scratch;
+use crate::voice::errors;
+
+/// Samples a second, as a count.
+const RATE: usize = REFERENCE_RATE as usize;
+
+/// A tone standing in for speech: `seconds` of 220 Hz at a third of full scale.
+fn tone(seconds: f64) -> Vec<i16> {
+    let n = (seconds * RATE as f64).round() as usize;
+    (0..n)
+        .map(|i| ((i as f64 * 220.0 * TAU / RATE as f64).sin() * 0.33 * 32_767.0) as i16)
+        .collect()
+}
+
+/// `seconds` of silence.
+fn hush(seconds: f64) -> Vec<i16> {
+    vec![0; (seconds * RATE as f64).round() as usize]
+}
+
+/// Sound holding `speech` seconds of speech: bursts of up to two seconds with half a second
+/// of silence before, between and after them.
+fn speech(speech: f64) -> Vec<i16> {
+    let mut out = hush(0.5);
+    let mut left = speech;
+    while left > 1e-9 {
+        let burst = left.min(2.0);
+        out.extend(tone(burst));
+        out.extend(hush(0.5));
+        left -= burst;
+    }
+    out
+}
+
+/// A WAV file of `samples` at 24 kHz.
+fn wav_of(samples: Vec<i16>) -> Vec<u8> {
+    wav::write(&Pcm {
+        rate: REFERENCE_RATE,
+        samples,
+    })
+}
+
+/// A 16-bit PCM WAV file of `channels` channels, whose header says its sound is `claimed`
+/// bytes long.
+fn raw_wav(channels: u16, rate: u32, data: &[u8], claimed: u32) -> Vec<u8> {
+    let block = channels * 2;
+    let mut out = b"RIFF".to_vec();
+    out.extend(36u32.saturating_add(claimed).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    out.extend(1u16.to_le_bytes());
+    out.extend(channels.to_le_bytes());
+    out.extend(rate.to_le_bytes());
+    out.extend((rate * u32::from(block)).to_le_bytes());
+    out.extend(block.to_le_bytes());
+    out.extend(16u16.to_le_bytes());
+    out.extend(b"data");
+    out.extend(claimed.to_le_bytes());
+    out.extend_from_slice(data);
+    out
+}
+
+/// Two channels, each the other upside down: mixed into one, they are silence.
+fn cancelling_wav(seconds: f64) -> Vec<u8> {
+    let mut data = Vec::new();
+    for sample in tone(seconds) {
+        data.extend(sample.to_le_bytes());
+        data.extend(sample.wrapping_neg().to_le_bytes());
+    }
+    raw_wav(2, REFERENCE_RATE, &data, data.len() as u32)
+}
+
+/// An M4A file's first boxes: the kind of file no decoder is built in for.
+fn m4a() -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend(20u32.to_be_bytes());
+    out.extend(b"ftypM4A ");
+    out.extend(0u32.to_be_bytes());
+    out.extend(b"M4A ");
+    out.extend(1_008u32.to_be_bytes());
+    out.extend(b"mdat");
+    out.extend([7u8; 1_000]);
+    out
+}
+
+fn text(path: &Path) -> String {
+    path.to_str().unwrap().to_owned()
+}
+
+fn part(file: usize, start: f64, end: f64) -> ReferencePart {
+    ReferencePart { file, start, end }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Nothing of the person's is in the error: none of `private` in its words or its details.
+fn assert_private(err: &AppError, private: &[&str]) {
+    for shown in [&err.message, &err.next_step, &err.details] {
+        for word in private {
+            assert!(!shown.contains(word), "{shown:?} holds {word:?}");
+        }
+    }
+}
+
+/// What a test makes voices from: a folder of recordings, the Voice folder and a store.
+struct Bench {
+    recordings: Scratch,
+    folder: Scratch,
+    store: store::Store,
+}
+
+impl Bench {
+    fn new() -> Self {
+        Self {
+            recordings: Scratch::new(),
+            folder: Scratch::new(),
+            store: store::Store::open_in_memory().unwrap(),
+        }
+    }
+
+    /// A new voice called `name`, from a recording of six seconds of speech, with the
+    /// consent of this version.
+    fn new_voice(&self, name: &str) -> NewVoice {
+        let path = self.recordings.write(
+            &format!("rec-{}.wav", uuid::Uuid::new_v4()),
+            &wav_of(speech(6.0)),
+        );
+        NewVoice {
+            name: name.into(),
+            language: None,
+            transcript: None,
+            paths: vec![text(&path)],
+            parts: vec![part(0, 0.5, 2.5), part(0, 3.0, 5.0), part(0, 5.5, 7.5)],
+            consent_version: Some(CONSENT_VERSION),
+        }
+    }
+
+    async fn make(&self, name: &str) -> AppResult<Voice> {
+        create(&self.store, self.folder.path(), self.new_voice(name)).await
+    }
+
+    /// The folders under the Voice folder's `voices`, by name.
+    fn voice_folders(&self) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(self.folder.path().join("voices")) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = entries
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+// ---- the statement and the list --------------------------------------------------------
+
+#[test]
+fn the_statement_is_the_voice_crates_word_for_word() {
+    assert_eq!(
+        consent(),
+        Consent {
+            version: CONSENT_VERSION,
+            text: CONSENT_TEXT.into(),
+            warning: CONSENT_WARNING.into(),
+        }
+    );
+    // As the brief gives it.
+    assert_eq!(
+        serde_json::to_value(consent()).unwrap(),
+        json!({
+            "version": 1,
+            "text": "This is my voice, or I have the speaker's permission to clone it. I won't use it to pretend to be someone or to deceive people.",
+            "warning": "Cloning a public figure, or anyone who has not agreed, is not allowed."
+        })
+    );
+}
+
+#[tokio::test]
+async fn the_voices_are_listed_newest_first_as_they_were_made() {
+    let bench = Bench::new();
+    assert!(voices(&bench.store).await.unwrap().is_empty());
+    let mira = bench.make("Mira").await.unwrap();
+    let tom = bench.make("Tom").await.unwrap();
+    assert_eq!(voices(&bench.store).await.unwrap(), [tom, mira]);
+}
+
+// ---- reading the recordings ------------------------------------------------------------
+
+#[tokio::test]
+async fn each_file_is_named_by_its_name_alone_and_one_that_cannot_be_used_says_why() {
+    let dir = Scratch::new();
+    let paths = [
+        dir.write("memo.m4a", &m4a()),
+        dir.write("mira-reading.wav", &wav_of(speech(8.0))),
+        dir.write("broken.mp3", &b"not sound at all, only words. ".repeat(200)),
+        dir.write("silent.wav", &wav_of(hush(3.0))),
+        dir.write("cancelled.wav", &cancelling_wav(3.0)),
+        dir.write("short.wav", &wav_of(tone(0.5))),
+        dir.path().join("gone.wav"),
+        dir.path().to_path_buf(),
+    ];
+    let paths: Vec<String> = paths.iter().map(|p| text(p)).collect();
+    let analysis = analyze(&paths).await;
+
+    let folder = text(dir.path());
+    let names: Vec<&str> = analysis.files.iter().map(|f| f.name.as_str()).collect();
+    let folder_name = dir.path().file_name().unwrap().to_str().unwrap();
+    assert_eq!(
+        names,
+        [
+            "memo.m4a",
+            "mira-reading.wav",
+            "broken.mp3",
+            "silent.wav",
+            "cancelled.wav",
+            "short.wav",
+            "gone.wav",
+            folder_name,
+        ]
+    );
+    for (n, file) in analysis.files.iter().enumerate() {
+        assert_eq!(file.index, n);
+        assert!(!file.name.contains(&folder), "{:?}", file);
+    }
+    let errors: Vec<Option<&str>> = analysis.files.iter().map(|f| f.error.as_deref()).collect();
+    assert_eq!(
+        errors,
+        [
+            Some("This kind of file can't be read. Use MP3, WAV, FLAC or OGG."),
+            None,
+            Some(errors::FILE_DAMAGED),
+            Some("There's no usable sound in this file."),
+            Some("There's no usable sound in this file."),
+            Some(errors::FILE_TOO_SHORT),
+            Some(errors::FILE_MISSING),
+            Some(errors::FILE_MISSING),
+        ]
+    );
+
+    // The file that was read: its length and its shape.
+    let read = &analysis.files[1];
+    assert!((read.seconds - 10.5).abs() < 0.01, "{}", read.seconds);
+    assert_eq!(read.peaks.len(), 1_000);
+    assert!(read.peaks.iter().all(|p| (0.0..=1.0).contains(p)));
+    let loudest = read.peaks.iter().fold(0f32, |a, b| a.max(*b));
+    assert!((loudest - 0.33).abs() < 0.01, "{loudest}");
+    // Those that cannot be used have no length and no shape.
+    for file in analysis.files.iter().filter(|f| f.error.is_some()) {
+        assert_eq!((file.seconds, file.peaks.len()), (0.0, 0), "{file:?}");
+    }
+
+    // The speech is found in the file that was read, numbered as it was given.
+    assert!(!analysis.picked.is_empty());
+    for p in &analysis.picked {
+        assert_eq!(p.file, 1, "{p:?}");
+        assert!(
+            0.0 <= p.start && p.start < p.end && p.end <= read.seconds,
+            "{p:?}"
+        );
+    }
+    let picked: f64 = analysis.picked.iter().map(|p| p.end - p.start).sum();
+    assert!((picked - 8.0).abs() < 0.1, "{picked}");
+    assert!(
+        (analysis.speech_seconds - 8.0).abs() < 0.1,
+        "{}",
+        analysis.speech_seconds
+    );
+    assert_eq!(analysis.problem, None);
+}
+
+#[tokio::test]
+async fn a_file_over_a_limit_reads_that_limit() {
+    let dir = Scratch::new();
+    // Larger than 500 MB on disk (a sparse file: it takes no room).
+    let big = dir.path().join("big.wav");
+    std::fs::File::create(&big)
+        .unwrap()
+        .set_len(MAX_FILE_BYTES + 1)
+        .unwrap();
+    // 30 minutes and one sample by its header; two seconds in truth.
+    let data: Vec<u8> = (0..16_000)
+        .flat_map(|i| (((i % 20) as i16 - 10) * 800).to_le_bytes())
+        .collect();
+    let long = dir.write(
+        "long.wav",
+        &raw_wav(1, 8_000, &data, (1_800 * 8_000 + 1) * 2),
+    );
+    let analysis = analyze(&[text(&big), text(&long)]).await;
+    let errors: Vec<Option<&str>> = analysis.files.iter().map(|f| f.error.as_deref()).collect();
+    assert_eq!(
+        errors,
+        [
+            Some("This file is larger than 500 MB. Use a smaller one."),
+            Some("This file is longer than 30 minutes. Use a shorter one."),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn files_that_together_pass_the_longest_total_are_not_all_kept() {
+    let dir = Scratch::new();
+    // 8 seconds and 5.5 seconds long, with a limit of 10 seconds in all.
+    let first = dir.write("first.wav", &wav_of(speech(6.0)));
+    let second = dir.write("second.wav", &wav_of(speech(4.0)));
+    let analysis = analyze_within(&[text(&first), text(&second)], 10.0).await;
+    assert_eq!(analysis.files[0].error, None);
+    assert_eq!(
+        analysis.files[1].error.as_deref(),
+        Some(errors::FILE_OVER_TOTAL)
+    );
+    assert!((analysis.speech_seconds - 6.0).abs() < 0.1);
+    assert!(analysis.picked.iter().all(|p| p.file == 0));
+}
+
+#[tokio::test]
+async fn the_problem_is_set_only_when_the_speech_in_all_the_files_is_under_five_seconds() {
+    let dir = Scratch::new();
+    let four = dir.write("four.wav", &wav_of(speech(4.0)));
+    let three = dir.write("three.wav", &wav_of(speech(3.0)));
+    let seven = dir.write("seven.wav", &wav_of(speech(7.0)));
+    let broken = dir.write("broken.flac", b"not sound");
+
+    let analysis = analyze(&[text(&four)]).await;
+    assert_eq!(analysis.problem.as_deref(), Some(errors::TOO_LITTLE_SPEECH));
+    assert_eq!(
+        analysis.problem.as_deref(),
+        Some("The files need at least 5 seconds of speech in all.")
+    );
+    // Two files that hold enough together.
+    assert_eq!(analyze(&[text(&four), text(&three)]).await.problem, None);
+    // Under 10 seconds is not a problem: the dialog gives its own hint.
+    let seven = analyze(&[text(&seven)]).await;
+    assert_eq!(seven.problem, None);
+    assert!((seven.speech_seconds - 7.0).abs() < 0.1);
+    // No file that can be used.
+    assert_eq!(
+        analyze(&[text(&broken)]).await.problem.as_deref(),
+        Some(errors::TOO_LITTLE_SPEECH)
+    );
+}
+
+// ---- the reference ---------------------------------------------------------------------
+
+#[tokio::test]
+async fn the_preview_is_the_reference_with_its_label_at_24_khz_in_one_channel() {
+    let dir = Scratch::new();
+    let a = dir.write("a.wav", &wav_of(speech(6.0)));
+    let b = dir.write("b.wav", &wav_of(speech(4.0)));
+    let bytes = preview(
+        &[text(&a), text(&b)],
+        &[part(0, 0.5, 2.5), part(1, 3.0, 5.0), part(0, 5.5, 7.5)],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        wav::label(&bytes),
+        Some((wav::SOFTWARE.to_owned(), wav::AI_COMMENT.to_owned()))
+    );
+    // One channel, 16 bits, 24 kHz (the `fmt ` chunk comes first).
+    assert_eq!(&bytes[12..16], b"fmt ");
+    assert_eq!(u16::from_le_bytes([bytes[22], bytes[23]]), 1);
+    assert_eq!(
+        u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]),
+        24_000
+    );
+    assert_eq!(u16::from_le_bytes([bytes[34], bytes[35]]), 16);
+    // Three parts of two seconds and two gaps.
+    let pcm = wav::parse(&bytes).unwrap();
+    let seconds = pcm.samples.len() as f64 / RATE as f64;
+    assert!((seconds - 6.4).abs() < 0.05, "{seconds}");
+}
+
+#[tokio::test]
+async fn a_reference_under_five_seconds_or_over_fifteen_is_refused_in_plain_words() {
+    let dir = Scratch::new();
+    let long = dir.write("long.wav", &wav_of(speech(20.0)));
+    let little = dir.write("little.wav", &{
+        let mut s = tone(1.0);
+        s.extend(hush(10.0));
+        wav_of(s)
+    });
+    let paths = [text(&long)];
+
+    let short = preview(&paths, &[part(0, 0.5, 2.5), part(0, 3.0, 5.0)])
+        .await
+        .unwrap_err();
+    assert_eq!(short.code, "voice_audio_too_short");
+    assert_eq!(short.message, "Pick at least 5 seconds of speech.");
+    assert!(!short.next_step.is_empty());
+
+    let over = preview(&paths, &[part(0, 0.5, 16.5)]).await.unwrap_err();
+    assert_eq!(over.message, "Pick at most 15 seconds of speech.");
+    assert!(!over.next_step.is_empty());
+
+    // Six seconds picked, but five of them silence: what the engine would hear is too short.
+    let mostly_silence = preview(&[text(&little)], &[part(0, 0.0, 6.0)])
+        .await
+        .unwrap_err();
+    assert_eq!(mostly_silence.code, "voice_audio_too_short");
+
+    // More parts than a reference holds.
+    let many: Vec<ReferencePart> = (0..16)
+        .map(|n| part(0, 0.5 + n as f64, 1.0 + n as f64))
+        .collect();
+    let too_many = preview(&paths, &many).await.unwrap_err();
+    assert_eq!(too_many.message, "Pick at most 15 parts.");
+
+    // Exactly 5 and exactly 15 seconds are kept.
+    assert!(
+        preview(&paths, &[part(0, 0.5, 2.5), part(0, 3.0, 6.0)])
+            .await
+            .is_ok()
+    );
+    assert!(preview(&paths, &[part(0, 0.5, 15.5)]).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_recording_that_cannot_be_read_now_is_refused_without_its_name() {
+    let dir = Scratch::new();
+    let gone = dir.path().join("mira-private.wav");
+    let err = preview(&[text(&gone)], &[part(0, 0.5, 8.0)])
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "voice_audio_unreadable");
+    assert_private(&err, &["mira-private", &text(dir.path())]);
+}
+
+#[tokio::test]
+async fn parts_in_files_that_together_pass_the_longest_total_are_refused() {
+    let dir = Scratch::new();
+    // 8 seconds and 5.5 seconds long, with a limit of 10 seconds in all: the files may have
+    // grown since they were read, or come from somewhere other than the analysis.
+    let one = dir.write("mira-one.wav", &wav_of(speech(6.0)));
+    let two = dir.write("mira-two.wav", &wav_of(speech(4.0)));
+    let paths = [text(&one), text(&two)];
+    let parts = [part(0, 0.5, 2.5), part(0, 3.0, 5.0), part(1, 0.5, 2.5)];
+    let Err(err) = make_reference(&paths, &parts, false, 10.0).await else {
+        panic!("the parts were made into a reference");
+    };
+    assert_eq!(err.code, "voice_audio_too_long");
+    assert_eq!(
+        err.message,
+        "The recordings come to more than 30 minutes in all."
+    );
+    assert!(!err.next_step.is_empty());
+    assert_private(&err, &["mira-one", "mira-two", &text(dir.path())]);
+    // Within the limit they are.
+    assert!(make_reference(&paths, &parts, false, 14.0).await.is_ok());
+}
+
+// ---- making a voice --------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_voice_is_made_from_the_parts_and_its_row_holds_no_path_and_no_file_name() {
+    let bench = Bench::new();
+    let a_bytes = wav_of(speech(6.0));
+    let b_bytes = wav_of(speech(4.0));
+    let a = bench.recordings.write("mira-reading.wav", &a_bytes);
+    let unused = bench
+        .recordings
+        .write("mira-unused.wav", &wav_of(speech(3.0)));
+    let b = bench.recordings.write("mira-second.wav", &b_bytes);
+    let made = create(
+        &bench.store,
+        bench.folder.path(),
+        NewVoice {
+            name: "  Mira  ".into(),
+            language: Some("en".into()),
+            transcript: Some("what she says in it".into()),
+            paths: vec![text(&a), text(&unused), text(&b)],
+            parts: vec![part(0, 0.5, 2.5), part(0, 3.0, 5.0), part(2, 0.5, 2.5)],
+            consent_version: Some(CONSENT_VERSION),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(made.name, "Mira");
+    assert_eq!(made.language.as_deref(), Some("en"));
+    // The words are accepted and not kept.
+    assert_eq!(made.transcript, None);
+    // Three parts of two seconds and two gaps.
+    assert!((made.seconds - 6.4).abs() < 0.05, "{}", made.seconds);
+
+    // The reference: where the clips read it, 24 kHz in one channel, with the AI label.
+    let path = reference_path(bench.folder.path(), &made.id);
+    assert_eq!(
+        path,
+        bench
+            .folder
+            .path()
+            .join("voices")
+            .join(&made.id)
+            .join("reference.wav")
+    );
+    let bytes = std::fs::read(&path).unwrap();
+    assert_eq!(
+        wav::label(&bytes),
+        Some((wav::SOFTWARE.to_owned(), wav::AI_COMMENT.to_owned()))
+    );
+    assert_eq!(u16::from_le_bytes([bytes[22], bytes[23]]), 1);
+    assert_eq!(u16::from_le_bytes([bytes[34], bytes[35]]), 16);
+    let pcm = wav::parse(&bytes).unwrap();
+    assert_eq!(pcm.rate, 24_000);
+    assert_eq!(pcm.samples.len() as f64 / RATE as f64, made.seconds);
+    // Nothing else is left in its folder.
+    let in_folder: Vec<String> = std::fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(in_folder, ["reference.wav"]);
+
+    // The row: the consent, the reference's hash, and the sources by hash and length.
+    let row = bench.store.voice(&made.id).await.unwrap().unwrap();
+    assert_eq!(row.name, "Mira");
+    assert_eq!(row.kind, "reference");
+    assert_eq!(row.transcript, None);
+    assert_eq!(row.consent_version, 1);
+    assert_eq!(row.consent_text, CONSENT_TEXT);
+    assert_eq!(row.consent_at, row.created_at);
+    assert_eq!(row.created_at, made.created_at);
+    assert_eq!(row.seconds, made.seconds);
+    assert_eq!(row.reference_sha256, sha256_hex(&bytes));
+    let sources: serde_json::Value = serde_json::from_str(&row.sources_json).unwrap();
+    let sources = sources.as_array().unwrap();
+    // The two files the parts are in, in the order given; not the one no part is in.
+    assert_eq!(sources.len(), 2, "{sources:?}");
+    for (source, (bytes, seconds)) in sources.iter().zip([(&a_bytes, 8.0), (&b_bytes, 5.5)]) {
+        assert_eq!(source["sha256"], json!(sha256_hex(bytes)));
+        assert_eq!(source["bytes"], json!(bytes.len()));
+        let read = source["seconds"].as_f64().unwrap();
+        assert!((read - seconds).abs() < 0.01, "{read}");
+        let mut keys: Vec<&String> = source.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["bytes", "seconds", "sha256"]);
+    }
+    // No path and no file name anywhere in the row. The sources are put in as what they
+    // hold, so the quotes of their JSON text are not read as backslashes.
+    let mut whole = serde_json::to_value(&row).unwrap();
+    whole["sources_json"] = serde_json::from_str(&row.sources_json).unwrap();
+    let whole = whole.to_string();
+    for private in [
+        "mira-reading",
+        "mira-second",
+        "mira-unused",
+        ".wav",
+        "/",
+        "\\",
+    ] {
+        assert!(!whole.contains(private), "{private} in {whole}");
+    }
+}
+
+#[tokio::test]
+async fn every_rule_of_a_name_is_kept_when_a_voice_is_made() {
+    let bench = Bench::new();
+    bench.make("Mira").await.unwrap();
+    let long = "a".repeat(41);
+    for (name, code, words) in [
+        ("", "voice_name_invalid", "Give the voice a name."),
+        ("   ", "voice_name_invalid", "Give the voice a name."),
+        (
+            long.as_str(),
+            "voice_name_invalid",
+            "A name can have at most 40 characters.",
+        ),
+        (
+            "Mira: hello",
+            "voice_name_invalid",
+            "A name can't have a colon in it.",
+        ),
+        // The full-width colon ends a name in a "Name:" line too.
+        (
+            "Mi\u{ff1a}ra",
+            "voice_name_invalid",
+            "A name can't have a colon in it.",
+        ),
+        (
+            "mira",
+            "voice_name_taken",
+            "You already have a voice with that name.",
+        ),
+        (
+            " MIRA ",
+            "voice_name_taken",
+            "You already have a voice with that name.",
+        ),
+    ] {
+        let err = bench.make(name).await.unwrap_err();
+        assert_eq!(
+            (err.code.as_str(), err.message.as_str()),
+            (code, words),
+            "{name:?}"
+        );
+        if !name.trim().is_empty() {
+            assert_private(&err, &[name.trim()]);
+        }
+    }
+    // Nothing was made by a refusal.
+    assert_eq!(bench.store.voices().await.unwrap().len(), 1);
+    assert_eq!(bench.voice_folders().len(), 1);
+
+    // Forty characters, however many bytes they take, and spaces around them trimmed.
+    let forty = "é".repeat(40);
+    let made = bench.make(&format!("  {forty} ")).await.unwrap();
+    assert_eq!(made.name, forty);
+}
+
+#[tokio::test]
+async fn a_voice_is_made_only_with_the_statement_of_this_version() {
+    let bench = Bench::new();
+    for version in [None, Some(CONSENT_VERSION - 1), Some(CONSENT_VERSION + 1)] {
+        let mut new = bench.new_voice("Mira");
+        new.consent_version = version;
+        let err = create(&bench.store, bench.folder.path(), new)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "voice_consent_missing", "{version:?}");
+        assert_eq!(
+            err.message,
+            "Confirm that you have the right to clone this voice."
+        );
+    }
+    assert!(bench.store.voices().await.unwrap().is_empty());
+    assert_eq!(bench.voice_folders(), Vec::<String>::new());
+    assert!(bench.make("Mira").await.is_ok());
+}
+
+#[tokio::test]
+async fn a_voice_whose_reference_is_refused_leaves_nothing_behind() {
+    let bench = Bench::new();
+    let mut short = bench.new_voice("Mira");
+    short.parts.truncate(2);
+    let err = create(&bench.store, bench.folder.path(), short)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "voice_audio_too_short");
+    let mut gone = bench.new_voice("Mira");
+    gone.paths = vec![text(&bench.recordings.path().join("gone.wav"))];
+    let err = create(&bench.store, bench.folder.path(), gone)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "voice_audio_unreadable");
+    assert!(bench.store.voices().await.unwrap().is_empty());
+    assert_eq!(bench.voice_folders(), Vec::<String>::new());
+}
+
+// ---- rename, delete and the reference ---------------------------------------------------
+
+#[tokio::test]
+async fn a_rename_keeps_the_rules_of_a_name() {
+    let bench = Bench::new();
+    let mira = bench.make("Mira").await.unwrap();
+    let tom = bench.make("Tom").await.unwrap();
+    let long = "t".repeat(41);
+    for (name, code) in [
+        ("mira", "voice_name_taken"),
+        ("To:m", "voice_name_invalid"),
+        ("To\u{ff1a}m", "voice_name_invalid"),
+        ("  ", "voice_name_invalid"),
+        (long.as_str(), "voice_name_invalid"),
+    ] {
+        let err = rename(&bench.store, &tom.id, name).await.unwrap_err();
+        assert_eq!(err.code, code, "{name:?}");
+    }
+    assert_eq!(
+        bench.store.voice(&tom.id).await.unwrap().unwrap().name,
+        "Tom"
+    );
+
+    // Its own name typed another way, and a new name trimmed.
+    assert_eq!(
+        rename(&bench.store, &mira.id, "MIRA").await.unwrap().name,
+        "MIRA"
+    );
+    let renamed = rename(&bench.store, &tom.id, "  Tomas ").await.unwrap();
+    assert_eq!(renamed.name, "Tomas");
+    assert_eq!(
+        (
+            renamed.id.as_str(),
+            renamed.seconds,
+            renamed.created_at.as_str()
+        ),
+        (tom.id.as_str(), tom.seconds, tom.created_at.as_str())
+    );
+    assert_eq!(
+        bench.store.voice(&tom.id).await.unwrap().unwrap().name,
+        "Tomas"
+    );
+    // Its recording stays where it was.
+    assert!(reference_path(bench.folder.path(), &tom.id).is_file());
+
+    assert_eq!(
+        rename(&bench.store, "no-such-voice", "Ann")
+            .await
+            .unwrap_err()
+            .code,
+        "not_found"
+    );
+}
+
+#[tokio::test]
+async fn delete_removes_the_voices_folder_and_row_and_a_clip_in_that_voice_keeps_its_sound() {
+    let bench = Bench::new();
+    let mira = bench.make("Mira").await.unwrap();
+    let tom = bench.make("Tom").await.unwrap();
+    // A clip spoken in Mira's voice, with its sound.
+    let clip_file = "clips/2026-12/c1.wav";
+    let clip_path = bench.folder.path().join(clip_file);
+    std::fs::create_dir_all(clip_path.parent().unwrap()).unwrap();
+    std::fs::write(&clip_path, wav_of(tone(1.0))).unwrap();
+    bench
+        .store
+        .insert_voice_clip(store::VoiceClipRow {
+            id: "c1".into(),
+            text: "Mira: Where were you?".into(),
+            model_id: None,
+            model_name: "Chatterbox Turbo".into(),
+            voice_label: "Mira".into(),
+            voice_ids_json: json!([mira.id]).to_string(),
+            seed: 7,
+            rate: 24_000,
+            seconds: 1.0,
+            state: store::ClipState::Done,
+            pieces_done: 1,
+            pieces_total: 1,
+            error_json: None,
+            notes_json: "[]".into(),
+            file: Some(clip_file.into()),
+            created_at: "2026-12-03T10:00:00.000Z".into(),
+        })
+        .await
+        .unwrap();
+
+    delete(&bench.store, bench.folder.path(), &mira.id)
+        .await
+        .unwrap();
+    assert_eq!(bench.store.voice(&mira.id).await.unwrap(), None);
+    assert!(!bench.folder.path().join("voices").join(&mira.id).exists());
+    assert!(reference_path(bench.folder.path(), &tom.id).is_file());
+    assert_eq!(voices(&bench.store).await.unwrap(), [tom]);
+    // The clip is still listed, with its sound and the voice as it was recorded.
+    let clip = bench.store.voice_clip("c1").await.unwrap().unwrap();
+    assert_eq!(clip.voice_label, "Mira");
+    assert_eq!(clip.file.as_deref(), Some(clip_file));
+    assert!(clip_path.is_file());
+
+    // A voice already gone is gone: nothing to do.
+    delete(&bench.store, bench.folder.path(), &mira.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        reference(&bench.store, bench.folder.path(), &mira.id)
+            .await
+            .unwrap_err()
+            .code,
+        "not_found"
+    );
+}
+
+#[tokio::test]
+async fn delete_leaves_a_file_the_person_put_in_a_voices_folder() {
+    let bench = Bench::new();
+    let mira = bench.make("Mira").await.unwrap();
+    let own = bench
+        .folder
+        .path()
+        .join("voices")
+        .join(&mira.id)
+        .join("notes.txt");
+    std::fs::write(&own, "mine").unwrap();
+    delete(&bench.store, bench.folder.path(), &mira.id)
+        .await
+        .unwrap();
+    assert_eq!(bench.store.voice(&mira.id).await.unwrap(), None);
+    assert!(!reference_path(bench.folder.path(), &mira.id).exists());
+    assert_eq!(std::fs::read_to_string(&own).unwrap(), "mine");
+}
+
+#[tokio::test]
+async fn a_voices_reference_is_the_wav_that_was_saved() {
+    let bench = Bench::new();
+    let mira = bench.make("Mira").await.unwrap();
+    let path = reference_path(bench.folder.path(), &mira.id);
+    assert_eq!(
+        reference(&bench.store, bench.folder.path(), &mira.id)
+            .await
+            .unwrap(),
+        std::fs::read(&path).unwrap()
+    );
+    for id in ["no-such-voice", "../voices", ""] {
+        let err = reference(&bench.store, bench.folder.path(), id)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "not_found", "{id:?}");
+    }
+    // Its file gone (the Voice folder changed, say): said in plain words.
+    std::fs::remove_file(&path).unwrap();
+    let err = reference(&bench.store, bench.folder.path(), &mira.id)
+        .await
+        .unwrap_err();
+    assert_eq!(err.message, "This voice's recording can't be found.");
+    assert_private(&err, &["Mira", &text(bench.folder.path())]);
+}

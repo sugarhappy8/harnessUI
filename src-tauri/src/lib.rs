@@ -57,6 +57,8 @@ mod toolset;
 mod turns;
 mod updates;
 mod usage_cmd;
+// 0.3.0: Voice, speech from local voice models with its own llama-server.
+mod voice;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -363,6 +365,19 @@ pub fn run() {
             studio::loras::studio_lora_download,
             studio::loras::studio_lora_import,
             studio::loras::studio_lora_delete,
+            // 0.3.0: Voice.
+            voice::commands::voice_engine_status,
+            voice::commands::voice_engine_stop,
+            voice::commands::voice_prefs,
+            voice::commands::voice_set_prefs,
+            voice::voices::voice_consent,
+            voice::voices::voice_voices,
+            voice::voices::voice_reference_analyze,
+            voice::voices::voice_reference_preview,
+            voice::voices::voice_create_voice,
+            voice::voices::voice_rename_voice,
+            voice::voices::voice_delete_voice,
+            voice::voices::voice_voice_reference,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -452,6 +467,12 @@ pub fn run() {
             app.manage(studio.clone());
             // 0.2.0: the headers of the Hugging Face files Studio read, and each repo's verdict.
             app.manage(Arc::new(studio::detect::DetectService::new()));
+            // 0.3.0: the voice engine (its server starts at its first use), with how long it
+            // stays loaded and where it runs as Voice's settings have them saved.
+            let voice_engine =
+                voice::engine::VoiceEngine::new(voice::engine::app_deps(handle.clone()));
+            voice_engine.set_prefs(&tauri::async_runtime::block_on(voice::prefs::load(&store)));
+            app.manage(voice_engine);
             let skills = Arc::new(tools::SkillsServer::new());
             let pass_through: Vec<String> =
                 tauri::async_runtime::block_on(store.get_setting(toolset::TERMINAL_PASS_THROUGH))
@@ -631,6 +652,8 @@ pub fn run() {
                         b.shutdown().await;
                     }
                     host.shutdown().await;
+                    // 0.3.0: the voice engine's own llama-server stops too.
+                    voice::stop(handle).await;
                     runtime.shutdown().await;
                 });
             }

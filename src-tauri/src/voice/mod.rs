@@ -1,0 +1,48 @@
+//! Voice (0.3.0): speech from local voice models (`docs/dev/0.3.0/voice-design.md`).
+//!
+//! - [`engine`]: the voice engine, Voice's own `llama-server` beside the chat model's. It
+//!   starts on first use, goes on the graphics card only when it fits beside the chat model,
+//!   gives way to a chat model's load and to a Studio job, stops when it was not used for a
+//!   while, and is started again once after a crash.
+//! - [`prefs`]: Voice's settings, one saved setting with a version.
+//! - [`dto`]: the shapes the webview reads (`src/components/voice/types.ts`).
+//! - [`errors`]: every sentence a Voice error shows.
+//! - [`commands`]: the commands, each for the main window alone.
+//! - [`voices`]: making a voice from a person's recordings, and the person's voices: their
+//!   list, rename, delete and reference recording.
+//!
+//! **Privacy.** The text to speak, a voice's name, a transcript and the path of a person's
+//! file never reach a log line, an error or an event: things are named by id, and a model's
+//! files by their file names.
+
+pub mod commands;
+pub mod dto;
+pub mod engine;
+pub mod errors;
+pub mod prefs;
+pub mod voices;
+
+use std::sync::Arc;
+
+use tauri::{AppHandle, Manager};
+
+use engine::VoiceEngine;
+
+/// Stops the voice engine: when the app quits, and before an update is installed. It starts
+/// again at its next use. Without an engine (the app is still starting) there is nothing to
+/// stop.
+pub async fn stop(app: &AppHandle) {
+    if let Some(engine) = app.try_state::<Arc<VoiceEngine>>() {
+        engine.stop().await;
+    }
+}
+
+/// The voice engine gives way: a chat model's load calls this before it reads the graphics
+/// card, and a Studio job on this computer once the card is its own. An engine on the card is
+/// stopped (it starts again at its next use, placed afresh); one on the processor is left
+/// running. It cannot fail, and it takes no longer than the stop.
+pub async fn stop_if_on_card(app: &AppHandle) {
+    if let Some(engine) = app.try_state::<Arc<VoiceEngine>>() {
+        engine.stop_if_on_card().await;
+    }
+}

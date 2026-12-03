@@ -695,6 +695,9 @@ pub async fn install_update(app: AppHandle, state: State<'_, AppState>) -> AppRe
     // Only once the package is here: a refusal or a failed download stops nothing.
     let studio = app.try_state::<Arc<crate::studio::manager::StudioManager>>();
     stop_studio_for_update(studio.as_deref().map(Arc::as_ref)).await;
+    // 0.3.0 Voice: the voice engine stops too. It starts again at its next use, so there is
+    // nothing to put back when the install fails.
+    crate::voice::stop(&app).await;
     if STOP_BEFORE_INSTALL {
         stop_for_install(&app, &state).await;
     }

@@ -1,0 +1,684 @@
+//! Making a voice from a person's recordings (design 6.4 and 6.9): the commands of *Make a
+//! voice* and of the person's voices.
+//!
+//! - **Reading the recordings** (`voice_reference_analyze`). Each file is read by
+//!   [`voice::decode::decode_file`] into one channel at 24 kHz, off the async runtime's worker
+//!   threads and one file at a time in the whole app (`DECODE_TURN`). A file that cannot be
+//!   used says why in plain words and the others are read on: one of a kind that is not read
+//!   (an M4A file among them), a broken one, one that is gone, one over a limit (500 MB, 30
+//!   minutes, under a second), one that is silent or whose two channels cancel each other out,
+//!   and one that would take the files kept past 30 minutes in all. The clearest speech is
+//!   picked in the files that can be used ([`voice::reference::pick`]). `problem` is set only
+//!   when their speech totals under [`MIN_REFERENCE_SECONDS`]; under
+//!   [`voice::reference::MIN_SPEECH_SECONDS`] the dialog gives its own hint.
+//! - **The reference** (`voice_reference_preview`, `voice_create_voice`). The files the parts
+//!   are in are read again, the same way and to no more than 30 minutes in all, and the parts
+//!   are joined by [`voice::reference::build`]. Parts that hold under
+//!   [`MIN_REFERENCE_SECONDS`] or over [`MAX_REFERENCE_SECONDS`], more parts than
+//!   [`MAX_PARTS`], and a reference that comes out under the shortest once its silence is
+//!   trimmed, are refused in plain words. The preview is exactly what is saved: a WAV of
+//!   24 kHz, one channel, 16 bits, with the AI label ([`voice::wav::write`]).
+//! - **A voice** is the reference at [`reference_path`] (`<Voice folder>/voices/<id>/
+//!   reference.wav`, which the clips read) and a row of the store. The row holds the consent
+//!   the person gave, the reference's SHA-256 and length, and the SHA-256, size and length of
+//!   each file a part is in. It holds no path and no file name. The words said in the
+//!   recordings are accepted and not kept: 0.3.0 keeps no transcript.
+//! - **A name** is 1 to 40 characters once trimmed, has no colon (`:` or the full-width `：`,
+//!   which also end a name in a "Name:" line), and is unique without regard to case. A rename
+//!   keeps the same rules.
+//! - **Delete** forgets the row, then removes what the app made in the voice's folder (its
+//!   reference, and a reference left half written) and the folder when nothing else is in
+//!   it. A clip spoken in the voice keeps its row and its sound.
+//!
+//! **Privacy.** No error, log line or `Debug` output holds a voice's name, a file's name or a
+//! path: a file's problem is a fixed sentence, and the errors are `super::errors`' fixed
+//! sentences with fixed details or the system's words for an I/O failure, which hold no path.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
+use tauri::State;
+use voice::decode::{self, DecodeError, REFERENCE_RATE};
+use voice::reference::{
+    self, CONSENT_TEXT, CONSENT_VERSION, CONSENT_WARNING, MAX_PARTS, MAX_REFERENCE_SECONDS,
+    MIN_REFERENCE_SECONDS, Part,
+};
+use voice::wav::{self, Pcm};
+
+use super::dto::{Consent, NewVoice, ReferenceAnalysis, ReferenceFile, ReferencePart, Voice};
+use super::errors;
+use super::prefs;
+use crate::commands::only_main_window;
+use crate::error::{AppError, AppResult};
+use crate::state::AppState;
+
+/// The most characters a voice's name has, once trimmed (design 6.4).
+pub const MAX_NAME_CHARS: usize = 40;
+
+/// The most values a file's shape has in the analysis (the contract's limit).
+pub const PEAK_POINTS: usize = 1_000;
+
+/// The colons a name may not hold: `:` and the full-width colon Chinese and Japanese use,
+/// both of which end a name in a "Name:" line (`voice::text`).
+const COLONS: [char; 2] = [':', '\u{ff1a}'];
+
+/// The most sound the files of one analysis keep in all, in seconds: 30 minutes, as for one
+/// file. The samples of every file kept are held at once to pick the speech in them, so this
+/// bounds the memory an analysis takes (about 170 MB).
+const MAX_TOTAL_SECONDS: f64 = decode::MAX_SECONDS;
+
+/// How far a length may be off its limit and still be at it, in seconds: the parts come as
+/// decimal numbers from the dialog, whose sum may be a hair off.
+const LENGTH_SLACK: f64 = 0.001;
+
+/// The folder of the Voice folder that holds the voices, one folder each.
+const VOICES_FOLDER: &str = "voices";
+
+/// A voice's reference recording, in its folder.
+const REFERENCE_FILE: &str = "reference.wav";
+
+/// How a reference being written is named in its folder until it is whole: this, a random
+/// part, then [`PARTIAL_END`].
+const PARTIAL_START: &str = ".reference.wav.";
+/// See [`PARTIAL_START`].
+const PARTIAL_END: &str = ".part";
+
+/// What a voice was made from: the one kind there is in 0.3.0.
+const KIND_REFERENCE: &str = "reference";
+
+/// The extensions of the kinds of file that are read. A file of another kind that cannot be
+/// read is told to use one of these.
+const READ_KINDS: [&str; 6] = ["mp3", "wav", "wave", "flac", "ogg", "oga"];
+
+/// One file is read at a time in the whole app, whoever asks: reading takes a core and up to
+/// about 170 MB, and two dialogs reading at once must not take twice that.
+static DECODE_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Where voice `id`'s reference recording is, under the Voice folder `voice_folder`. The
+/// clips read it from here.
+pub fn reference_path(voice_folder: &Path, id: &str) -> PathBuf {
+    voice_folder
+        .join(VOICES_FOLDER)
+        .join(id)
+        .join(REFERENCE_FILE)
+}
+
+/// The statement a person agrees to before a voice is made from audio.
+#[tauri::command]
+pub async fn voice_consent(window: tauri::WebviewWindow) -> AppResult<Consent> {
+    only_main_window(window.label())?;
+    Ok(consent())
+}
+
+/// The voices the person made, newest first.
+#[tauri::command]
+pub async fn voice_voices(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> AppResult<Vec<Voice>> {
+    only_main_window(window.label())?;
+    voices(&state.store).await
+}
+
+/// The recordings chosen for a new voice, read: each file's length and shape or why it cannot
+/// be used, and the clearest speech in them.
+#[tauri::command]
+pub async fn voice_reference_analyze(
+    window: tauri::WebviewWindow,
+    paths: Vec<String>,
+) -> AppResult<ReferenceAnalysis> {
+    only_main_window(window.label())?;
+    Ok(analyze(&paths).await)
+}
+
+/// *Play the reference*: the reference made of `parts`, exactly as it would be saved, as a
+/// WAV.
+#[tauri::command]
+pub async fn voice_reference_preview(
+    window: tauri::WebviewWindow,
+    paths: Vec<String>,
+    parts: Vec<ReferencePart>,
+) -> AppResult<tauri::ipc::Response> {
+    only_main_window(window.label())?;
+    Ok(tauri::ipc::Response::new(preview(&paths, &parts).await?))
+}
+
+/// Makes a voice: its reference in the Voice folder and its row.
+#[tauri::command]
+pub async fn voice_create_voice(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    voice: NewVoice,
+) -> AppResult<Voice> {
+    only_main_window(window.label())?;
+    let folder = prefs::voice_folder(&app, &prefs::load(&state.store).await);
+    create(&state.store, &folder, voice).await
+}
+
+/// Gives a voice another name, by the same rules as a new one.
+#[tauri::command]
+pub async fn voice_rename_voice(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+) -> AppResult<Voice> {
+    only_main_window(window.label())?;
+    rename(&state.store, &id, &name).await
+}
+
+/// Deletes a voice: its row and what the app made in its folder.
+#[tauri::command]
+pub async fn voice_delete_voice(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> AppResult<()> {
+    only_main_window(window.label())?;
+    let folder = prefs::voice_folder(&app, &prefs::load(&state.store).await);
+    delete(&state.store, &folder, &id).await
+}
+
+/// A saved voice's reference recording, as a WAV.
+#[tauri::command]
+pub async fn voice_voice_reference(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> AppResult<tauri::ipc::Response> {
+    only_main_window(window.label())?;
+    let folder = prefs::voice_folder(&app, &prefs::load(&state.store).await);
+    Ok(tauri::ipc::Response::new(
+        reference(&state.store, &folder, &id).await?,
+    ))
+}
+
+/// The statement, its version and its warning, as the voice crate words them.
+pub(crate) fn consent() -> Consent {
+    Consent {
+        version: CONSENT_VERSION,
+        text: CONSENT_TEXT.to_owned(),
+        warning: CONSENT_WARNING.to_owned(),
+    }
+}
+
+/// Every voice the person made, newest first.
+pub(crate) async fn voices(store: &store::Store) -> AppResult<Vec<Voice>> {
+    Ok(store.voices().await?.into_iter().map(Voice::from).collect())
+}
+
+// ---- reading the recordings -----------------------------------------------------------------
+
+/// What reading one file gave: its sound and what the analysis says of it, or why it cannot
+/// be used.
+struct Heard {
+    samples: Vec<f32>,
+    seconds: f64,
+    speech: f64,
+    peaks: Vec<f32>,
+}
+
+/// The analysis of the recordings at `paths`.
+pub(crate) async fn analyze(paths: &[String]) -> ReferenceAnalysis {
+    analyze_within(paths, MAX_TOTAL_SECONDS).await
+}
+
+/// [`analyze`], keeping at most `max_total` seconds of sound in all.
+async fn analyze_within(paths: &[String], max_total: f64) -> ReferenceAnalysis {
+    let mut files = Vec::with_capacity(paths.len());
+    // The sound of each file that can be used, with its place in `paths`.
+    let mut kept: Vec<(usize, Vec<f32>)> = Vec::new();
+    let mut total = 0.0;
+    let mut speech = 0.0;
+    for (index, path) in paths.iter().enumerate() {
+        let name = file_name(path);
+        let heard = match hear(path).await {
+            Ok(heard) if total + heard.seconds > max_total + LENGTH_SLACK => {
+                Err(errors::FILE_OVER_TOTAL)
+            }
+            other => other,
+        };
+        files.push(match heard {
+            Ok(heard) => {
+                total += heard.seconds;
+                speech += heard.speech;
+                let file = ReferenceFile {
+                    index,
+                    name,
+                    seconds: heard.seconds,
+                    peaks: heard.peaks,
+                    error: None,
+                };
+                kept.push((index, heard.samples));
+                file
+            }
+            Err(why) => ReferenceFile {
+                index,
+                name,
+                seconds: 0.0,
+                peaks: Vec::new(),
+                error: Some(why.to_owned()),
+            },
+        });
+    }
+    let picked = pick(kept).await;
+    ReferenceAnalysis {
+        files,
+        picked,
+        speech_seconds: speech,
+        problem: (speech < MIN_REFERENCE_SECONDS - LENGTH_SLACK)
+            .then(|| errors::TOO_LITTLE_SPEECH.to_owned()),
+    }
+}
+
+/// The name of the file at `path`, without the folder it is in.
+fn file_name(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Reads the file at `path` off the async runtime's threads, in its turn, and measures it.
+/// The error is the sentence the dialog shows beside it.
+async fn hear(path: &str) -> Result<Heard, &'static str> {
+    let path = PathBuf::from(path);
+    let _turn = DECODE_TURN.lock().await;
+    tokio::task::spawn_blocking(move || {
+        let decoded = decode::decode_file(&path).map_err(|e| file_problem(&path, e))?;
+        let speech = reference::speech_seconds(&decoded.samples);
+        if speech <= 0.0 {
+            return Err(errors::FILE_NO_SOUND);
+        }
+        let peaks = reference::peaks(&decoded.samples, PEAK_POINTS)
+            .into_iter()
+            .map(|peak| (peak * 1_000.0).round() / 1_000.0)
+            .collect();
+        Ok(Heard {
+            seconds: decoded.seconds,
+            samples: decoded.samples,
+            speech,
+            peaks,
+        })
+    })
+    .await
+    // The reading task ended without an answer: the file is taken as broken.
+    .unwrap_or(Err(errors::FILE_DAMAGED))
+}
+
+/// The sentence for a file `decode_file` could not read.
+fn file_problem(path: &Path, error: DecodeError) -> &'static str {
+    match error {
+        DecodeError::TooBig => errors::FILE_TOO_BIG,
+        DecodeError::TooLong => errors::FILE_TOO_LONG,
+        DecodeError::TooShort => errors::FILE_TOO_SHORT,
+        DecodeError::Unreadable if !path.is_file() => errors::FILE_MISSING,
+        DecodeError::Unreadable => {
+            let kind = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase);
+            if kind.is_some_and(|kind| READ_KINDS.contains(&kind.as_str())) {
+                errors::FILE_DAMAGED
+            } else {
+                errors::FILE_KIND_UNREADABLE
+            }
+        }
+    }
+}
+
+/// The clearest speech in the files `kept`, numbered by each file's place in the paths given.
+/// The work is done off the async runtime's threads.
+async fn pick(kept: Vec<(usize, Vec<f32>)>) -> Vec<ReferencePart> {
+    tokio::task::spawn_blocking(move || {
+        let sounds: Vec<&[f32]> = kept.iter().map(|(_, samples)| samples.as_slice()).collect();
+        reference::pick(&sounds)
+            .into_iter()
+            .map(|part| ReferencePart {
+                file: kept[part.file].0,
+                start: part.start,
+                end: part.end,
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+// ---- the reference --------------------------------------------------------------------------
+
+/// One file a reference was made from, for the record: never its path or its name.
+#[derive(serde::Serialize)]
+struct Source {
+    sha256: String,
+    bytes: u64,
+    seconds: f64,
+}
+
+/// A reference made of parts: its samples (24 kHz, one channel) and the files it was made
+/// from.
+struct Made {
+    samples: Vec<i16>,
+    sources: Vec<Source>,
+}
+
+/// The reference made of `parts` of the files at `paths`, as a WAV with the AI label.
+pub(crate) async fn preview(paths: &[String], parts: &[ReferencePart]) -> AppResult<Vec<u8>> {
+    let made = make_reference(paths, parts, false, MAX_TOTAL_SECONDS).await?;
+    Ok(wav::write(&Pcm {
+        rate: REFERENCE_RATE,
+        samples: made.samples,
+    }))
+}
+
+/// Makes the reference of `parts` of the files at `paths`: reads the files the parts are in
+/// (with their SHA-256 when `record`), at most `max_total` seconds of them in all, checks the
+/// length picked, joins the parts and checks what came out.
+async fn make_reference(
+    paths: &[String],
+    parts: &[ReferencePart],
+    record: bool,
+    max_total: f64,
+) -> AppResult<Made> {
+    if parts.len() > MAX_PARTS {
+        return Err(errors::too_many_parts());
+    }
+    // A part of a file that is not given, or whose ends are not in order, is not used.
+    let parts: Vec<Part> = parts
+        .iter()
+        .filter(|p| p.file < paths.len() && p.start.is_finite() && p.end.is_finite())
+        .filter(|p| p.end > p.start)
+        .map(|p| Part {
+            file: p.file,
+            start: p.start,
+            end: p.end,
+        })
+        .collect();
+
+    // The files the parts are in, each read once, in the order given, and no more sound in
+    // all than an analysis keeps.
+    let mut sounds: Vec<Vec<f32>> = vec![Vec::new(); paths.len()];
+    let mut sources = Vec::new();
+    let mut total = 0.0;
+    for (index, path) in paths.iter().enumerate() {
+        if !parts.iter().any(|p| p.file == index) {
+            continue;
+        }
+        let (samples, source) = read_again(path, record).await?;
+        total += samples.len() as f64 / f64::from(REFERENCE_RATE);
+        if total > max_total + LENGTH_SLACK {
+            return Err(errors::recordings_too_long());
+        }
+        sounds[index] = samples;
+        sources.extend(source);
+    }
+
+    // What the parts hold, each cut to its file as the reference cuts it.
+    let picked: f64 = parts
+        .iter()
+        .map(|p| {
+            let length = sounds[p.file].len() as f64 / f64::from(REFERENCE_RATE);
+            (p.end.min(length) - p.start.max(0.0)).max(0.0)
+        })
+        .sum();
+    if picked < MIN_REFERENCE_SECONDS - LENGTH_SLACK {
+        return Err(errors::too_little_speech());
+    }
+    if picked > MAX_REFERENCE_SECONDS + LENGTH_SLACK {
+        return Err(errors::too_much_speech());
+    }
+
+    let samples = tokio::task::spawn_blocking(move || {
+        let files: Vec<&[f32]> = sounds.iter().map(Vec::as_slice).collect();
+        reference::build(&files, &parts)
+    })
+    .await
+    .map_err(|_| AppError::internal("the reference could not be made"))?;
+    // Silence was trimmed from its ends: what is left must still be long enough.
+    let seconds = samples.len() as f64 / f64::from(REFERENCE_RATE);
+    if seconds < MIN_REFERENCE_SECONDS - LENGTH_SLACK {
+        return Err(errors::too_little_speech());
+    }
+    Ok(Made { samples, sources })
+}
+
+/// Reads a file the parts are in again, off the async runtime's threads and in its turn, with
+/// its record when `record`. Any failure is [`errors::recording_unreadable`]: the file was
+/// read when it was added, so it has changed or gone since.
+async fn read_again(path: &str, record: bool) -> AppResult<(Vec<f32>, Option<Source>)> {
+    let path = PathBuf::from(path);
+    let _turn = DECODE_TURN.lock().await;
+    tokio::task::spawn_blocking(move || {
+        let source = if record {
+            let (sha256, bytes) = sha256_file(&path).ok_or_else(errors::recording_unreadable)?;
+            Some((sha256, bytes))
+        } else {
+            None
+        };
+        let decoded = decode::decode_file(&path).map_err(|_| errors::recording_unreadable())?;
+        let source = source.map(|(sha256, bytes)| Source {
+            sha256,
+            bytes,
+            seconds: decoded.seconds,
+        });
+        Ok((decoded.samples, source))
+    })
+    .await
+    .unwrap_or_else(|_| Err(errors::recording_unreadable()))
+}
+
+/// The SHA-256 of the file at `path`, in lowercase hex, and its size in bytes; `None` when it
+/// cannot be read. A file larger than `decode` reads is not read here either.
+fn sha256_file(path: &Path) -> Option<(String, u64)> {
+    let file = std::fs::File::open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut file = file.take(decode::MAX_FILE_BYTES + 1);
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    let mut bytes = 0u64;
+    loop {
+        let read = file.read(&mut buffer).ok()?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+        bytes += read as u64;
+    }
+    Some((hex(&hasher.finalize()), bytes))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+// ---- a voice --------------------------------------------------------------------------------
+
+/// `name` trimmed, when it keeps the rules of a name: 1 to [`MAX_NAME_CHARS`] characters and
+/// no colon. Whether another voice has it is the caller's to ask.
+fn checked_name(name: &str) -> AppResult<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(errors::name_empty());
+    }
+    if name.contains(COLONS) {
+        return Err(errors::name_has_colon());
+    }
+    if name.chars().count() > MAX_NAME_CHARS {
+        return Err(errors::name_too_long());
+    }
+    Ok(name.to_owned())
+}
+
+/// A taken name from the store is [`errors::name_taken`]; anything else is its own error.
+fn taken_or(error: store::StoreError) -> AppError {
+    match error {
+        store::StoreError::Conflict(_) => errors::name_taken(),
+        other => other.into(),
+    }
+}
+
+/// Whether `id` can name a folder of the Voice folder: the ids the app makes are UUIDs, and
+/// nothing else is joined to a path.
+fn is_folder_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Makes the voice `new` in the Voice folder `folder` and the store: the consent of this
+/// version first, then the name, then the reference. Nothing is left behind when any of them
+/// is refused.
+pub(crate) async fn create(store: &store::Store, folder: &Path, new: NewVoice) -> AppResult<Voice> {
+    if new.consent_version != Some(CONSENT_VERSION) {
+        return Err(errors::consent_missing());
+    }
+    let name = checked_name(&new.name)?;
+    if store.voice_by_name(&name).await?.is_some() {
+        return Err(errors::name_taken());
+    }
+    let language = new
+        .language
+        .as_deref()
+        .map(str::trim)
+        .filter(|language| !language.is_empty())
+        .map(str::to_owned);
+
+    let made = make_reference(&new.paths, &new.parts, true, MAX_TOTAL_SECONDS).await?;
+    let seconds = made.samples.len() as f64 / f64::from(REFERENCE_RATE);
+    let bytes = wav::write(&Pcm {
+        rate: REFERENCE_RATE,
+        samples: made.samples,
+    });
+    let reference_sha256 = hex(&Sha256::digest(&bytes));
+    let sources_json = serde_json::to_string(&made.sources).map_err(AppError::internal)?;
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let home = folder.join(VOICES_FOLDER).join(&id);
+    let written = home.clone();
+    tokio::task::spawn_blocking(move || write_reference(&written, &bytes))
+        .await
+        .map_err(|_| errors::voice_not_saved("the write did not finish"))?
+        .map_err(|e| errors::voice_not_saved(e.to_string()))?;
+
+    let now = format!("{:.3}", jiff::Timestamp::now());
+    let row = store::VoiceRow {
+        id,
+        name,
+        language,
+        // Accepted and not kept: see the module's words.
+        transcript: None,
+        kind: KIND_REFERENCE.to_owned(),
+        reference_sha256,
+        seconds,
+        sources_json,
+        consent_version: CONSENT_VERSION,
+        consent_text: CONSENT_TEXT.to_owned(),
+        consent_at: now.clone(),
+        created_at: now,
+    };
+    if let Err(e) = store.insert_voice(row.clone()).await {
+        let _ = tokio::task::spawn_blocking(move || remove_voice_files(&home)).await;
+        return Err(taken_or(e));
+    }
+    Ok(Voice::from(row))
+}
+
+/// Writes `bytes` as the reference in the voice's folder `home`, which it makes: under
+/// another name first, then given its own, so a reference is never half written.
+fn write_reference(home: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    std::fs::create_dir_all(home)?;
+    let partial = home.join(format!(
+        "{PARTIAL_START}{}{PARTIAL_END}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let written = std::fs::write(&partial, bytes)
+        .and_then(|()| std::fs::rename(&partial, home.join(REFERENCE_FILE)));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&partial);
+        let _ = std::fs::remove_dir(home);
+    }
+    written
+}
+
+/// Removes what the app made in a voice's folder `home`: its reference and any reference left
+/// half written, then the folder when nothing else is in it. A file the person put there
+/// stays, and so does the folder with it. A file already gone is no failure.
+fn remove_voice_files(home: &Path) -> std::io::Result<()> {
+    let gone_is_fine = |result: std::io::Result<()>| match result {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    };
+    gone_is_fine(std::fs::remove_file(home.join(REFERENCE_FILE)))?;
+    let entries = match std::fs::read_dir(home) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(PARTIAL_START) && name.ends_with(PARTIAL_END) {
+            gone_is_fine(std::fs::remove_file(entry.path()))?;
+        }
+    }
+    // Not empty: something the person put there.
+    let _ = std::fs::remove_dir(home);
+    Ok(())
+}
+
+/// Gives voice `id` the name `name`, by the rules of a new name. A voice may take its own
+/// name typed another way.
+pub(crate) async fn rename(store: &store::Store, id: &str, name: &str) -> AppResult<Voice> {
+    let name = checked_name(name)?;
+    if store
+        .voice_by_name(&name)
+        .await?
+        .is_some_and(|other| other.id != id)
+    {
+        return Err(errors::name_taken());
+    }
+    match store.rename_voice(id, &name).await {
+        Ok(Some(row)) => Ok(Voice::from(row)),
+        Ok(None) => Err(AppError::not_found("voice")),
+        Err(e) => Err(taken_or(e)),
+    }
+}
+
+/// Deletes voice `id`: its row first, so it is gone from every list, then what the app made
+/// in its folder of the Voice folder `folder`. A voice already gone is nothing to do. The
+/// clips spoken in it keep their rows and their sound.
+pub(crate) async fn delete(store: &store::Store, folder: &Path, id: &str) -> AppResult<()> {
+    let Some(row) = store.delete_voice(id).await? else {
+        return Ok(());
+    };
+    if !is_folder_id(&row.id) {
+        return Ok(());
+    }
+    let home = folder.join(VOICES_FOLDER).join(&row.id);
+    tokio::task::spawn_blocking(move || remove_voice_files(&home))
+        .await
+        .map_err(|_| errors::reference_not_removed("the removal did not finish"))?
+        .map_err(|e| errors::reference_not_removed(e.to_string()))
+}
+
+/// The bytes of voice `id`'s reference recording, from the Voice folder `folder`.
+pub(crate) async fn reference(store: &store::Store, folder: &Path, id: &str) -> AppResult<Vec<u8>> {
+    if !is_folder_id(id) || store.voice(id).await?.is_none() {
+        return Err(AppError::not_found("voice"));
+    }
+    tokio::fs::read(reference_path(folder, id))
+        .await
+        .map_err(|_| errors::reference_missing())
+}
+
+#[cfg(test)]
+#[path = "voices_tests.rs"]
+mod tests;
