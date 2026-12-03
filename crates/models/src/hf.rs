@@ -217,6 +217,9 @@ const VOICE_PIPELINE_TAGS: [&str; 2] = ["text-to-speech", "text-to-audio"];
 /// The most results a voice search gives.
 pub const VOICE_SEARCH_MOST: usize = 30;
 
+/// The most characters of typed text a voice search sends; the rest is cut (Task VB).
+pub const VOICE_SEARCH_TEXT_MOST: usize = 200;
+
 /// What a picture and video search looks for (`HfClient::search_generators`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -931,9 +934,15 @@ impl HfClient {
     /// 0.3.0 Voice: GGUF repositories tagged text-to-speech or text-to-audio, and when text is
     /// typed, GGUF repositories without a tag that match it ([`merge_voice_searches`]); each
     /// with its commit and file names, at most [`VOICE_SEARCH_MOST`]. An exact owner/repository
-    /// query is answered by its listing, as [`HfClient::search_generators`] does.
+    /// query is answered by its listing, as [`HfClient::search_generators`] does. Text past
+    /// [`VOICE_SEARCH_TEXT_MOST`] characters is cut first.
     pub async fn search_voice(&self, text: &str) -> Result<Vec<VoiceSearchHit>, HfError> {
         let text = text.trim();
+        // 0.3.0 (Task VB): text past the most a search sends is cut, before anything is asked.
+        let text = match text.char_indices().nth(VOICE_SEARCH_TEXT_MOST) {
+            Some((end, _)) => text[..end].trim_end(),
+            None => text,
+        };
         if validate_repo_id(text).is_ok() {
             match self.repo(text, None).await {
                 Ok(repo) => {
@@ -2833,6 +2842,20 @@ mod tests {
         );
         let ids: Vec<&str> = found.iter().map(|h| h.summary.id.as_str()).collect();
         assert_eq!(ids, ["e/Untagged-TTS-GGUF"]);
+    }
+
+    /// 0.3.0 (Task VB): typed text over 200 characters is cut to its first 200 (characters,
+    /// not bytes) before anything is asked: no request carries more.
+    #[tokio::test]
+    async fn voice_search_cuts_text_over_two_hundred_characters_before_it_asks() {
+        let (url, mut seen) = answer_each(3, "200 OK", "", |_| "[]".to_string()).await;
+        let typed = format!("  {}{}  ", "é".repeat(150), "b".repeat(150));
+        HfClient::for_test(&url).search_voice(&typed).await.unwrap();
+        let searched = format!("search={}{}&", "%C3%A9".repeat(150), "b".repeat(50));
+        for _ in 0..3 {
+            let line = seen.recv().await.unwrap();
+            assert!(line.contains(&searched), "{line}");
+        }
     }
 
     /// The search gives at most 30 results, however many the two tags answer.
