@@ -3351,6 +3351,54 @@ export const READ_ALOUD = {
   table: "Table.",
 } as const;
 
+/** Settings → Voice (0.3.0 Task W4, design 6.7): the page after Studio. Opening it reads what
+ *  is saved; each control sends its own change. Why a change was refused is the backend's words,
+ *  said beside the control. */
+export const VOICE_SETTINGS = {
+  /** The default voice model and voice: what reading aloud speaks with, and Voice starts on. */
+  defaults: "Model and voice",
+  defaultsHelp: "Reading aloud in a chat speaks with these, and Voice starts with them.",
+  model: "Default voice model",
+  pickModel: VOICE.models.choose,
+  noModel: "No voice model yet.",
+  getModels: VOICE.getModels.title,
+  voice: "Default voice",
+  pickVoice: VOICE.picker.pick,
+  oneVoice: VOICE.picker.oneVoice,
+  noVoicesYet: VOICE.picker.noVoicesYet,
+  notCloning: VOICE.composer.notCloning,
+  pickVoiceFirst: VOICE.composer.pickVoice,
+  reading: "Reading aloud",
+  readAloud: "Read replies aloud",
+  readAloudHelp: "Reads each new reply in the open chat aloud as it is written.",
+  speed: "Read-aloud speed",
+  speedHelp: "How fast replies play. The voice is made the same either way.",
+  times: VOICE.player.times,
+  engine: "Voice engine",
+  keepLoaded: "Keep the voice engine loaded",
+  keepLoadedHelp: "After Voice was last used. Loaded, it speaks sooner, and holds memory.",
+  /** "1 minute", "5 minutes", "1 hour"; 0 keeps it loaded until the app quits. */
+  minutes: (n: number) => (n === 0 ? "Until the app quits" : n === 60 ? "1 hour" : n === 1 ? "1 minute" : `${n} minutes`),
+  runOn: "Run voice on",
+  runOnChoice: { auto: "Automatic", processor: "Processor only" },
+  runOnHelp: {
+    auto: "On the graphics card when it fits beside the chat model, else on the processor.",
+    processor: "Slower, and leaves the graphics card to the chat model and Studio.",
+  },
+  folder: "Folder",
+  folderIntro: "Clips and voices are kept in",
+  /** The folder while none is chosen (`<home>/harnessUI/voice`). */
+  defaultFolder: `${APP_NAME}/voice in your home folder`,
+  changeFolder: STUDIO_SETTINGS.changeFolder,
+  useDefault: "Use the default folder",
+  folderChanged: "New clips and voices go to the new folder; those made already stay where they are.",
+  yours: VOICE.voices.title,
+  /** "No voices yet.", "1 voice", "2 voices". */
+  count: (n: number) => (n === 0 ? VOICE.voices.none : n === 1 ? "1 voice" : `${n} voices`),
+  manage: VOICE.picker.manage,
+  make: VOICE.picker.make,
+} as const;
+
 /** The shared controls in `src/components/ui`. */
 export const UI = {
   close: "Close",

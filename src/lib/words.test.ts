@@ -1799,3 +1799,44 @@ describe("the message box's words (0.3.0 F3)", () => {
     plain(COMPOSER_WORDS.cantReadPictures);
   });
 });
+
+// 0.3.0 Task W4: Read aloud in the chat (design 6.6) and Settings → Voice (design 6.7). The
+// button's three names, the line Voice shows when it is opened for a model, and the page's
+// controls are pinned word for word.
+describe("Read aloud's and Settings → Voice's words (0.3.0 W4)", () => {
+  it("names the button in each state and says why a reply cannot be read", async () => {
+    const { READ_ALOUD } = await import("./words");
+    expect(READ_ALOUD.read).toBe("Read aloud");
+    expect(READ_ALOUD.starting).toBe("Getting the voice ready…");
+    expect(READ_ALOUD.stop).toBe("Stop reading");
+    expect(READ_ALOUD.noModel).toBe("Get a voice model to read replies aloud.");
+    expect(READ_ALOUD.openVoice).toBe("Open Voice");
+    expect(READ_ALOUD.nothing).toBe("This reply has no words to read aloud.");
+    expect(READ_ALOUD.tryAgain).toBe("Try again");
+    expect(READ_ALOUD.codeBlock).toBe("Code block.");
+    expect(READ_ALOUD.table).toBe("Table.");
+    for (const text of Object.values(READ_ALOUD)) plain(text);
+  });
+
+  it("names Settings → Voice's controls in design 6.7's words", async () => {
+    const { VOICE_SETTINGS: v } = await import("./words");
+    expect(v.model).toBe("Default voice model");
+    expect(v.voice).toBe("Default voice");
+    expect(v.readAloud).toBe("Read replies aloud");
+    expect(v.speed).toBe("Read-aloud speed");
+    expect([0.75, 1, 1.25, 1.5].map(v.times)).toEqual(["0.75×", "1×", "1.25×", "1.5×"]);
+    expect(v.keepLoaded).toBe("Keep the voice engine loaded");
+    expect([1, 5, 30, 60, 0].map(v.minutes)).toEqual(["1 minute", "5 minutes", "30 minutes", "1 hour", "Until the app quits"]);
+    expect(v.runOn).toBe("Run voice on");
+    expect(v.runOnChoice).toEqual({ auto: "Automatic", processor: "Processor only" });
+    expect(v.defaultFolder).toBe("harnessUI/voice in your home folder");
+    expect(v.changeFolder).toBe("Change…");
+    expect(v.manage).toBe("Manage voices");
+    expect(v.make).toBe("Make a voice from your audio");
+    expect([0, 1, 2].map(v.count)).toEqual(["No voices yet.", "1 voice", "2 voices"]);
+    const all = Object.values(v).flatMap((w) =>
+      typeof w === "string" ? [w] : typeof w === "function" ? [w(2)] : Object.values(w),
+    );
+    for (const text of all) plain(text);
+  });
+});
