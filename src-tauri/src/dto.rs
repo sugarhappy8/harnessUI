@@ -167,6 +167,11 @@ pub struct RuntimeStatusDto {
     pub offloaded_layers: Option<u32>,
     pub total_layers: Option<u32>,
     pub error: Option<AppError>,
+    /// 0.3.0 (F7): after a failed load, why it failed as a typed value (`error` has the
+    /// words), so the chat header can tell a failure that a second try cannot pass (a file
+    /// the runner could not read, a kind it does not know) from one it may. `None` when
+    /// nothing failed, and for a failure without a reason of this kind.
+    pub load_failure: Option<runtime::LoadFailure>,
     /// 0.0.5: where the load is, as a typed value (the plain words are in
     /// `src/lib/words.ts`). `stage` above keeps the old text until the webview switches.
     pub load_stage: Option<runtime::LoadStage>,
@@ -219,6 +224,7 @@ impl Default for RuntimeStatusDto {
             offloaded_layers: None,
             total_layers: None,
             error: None,
+            load_failure: None,
             load_stage: None,
             adjustments: Vec::new(),
             ctx_source: None,

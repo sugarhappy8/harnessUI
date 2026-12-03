@@ -13,6 +13,7 @@ import type {
   Chat,
   CompareFacts,
   CompareItem,
+  FileChecks,
   ChatDetail,
   TurnStreamEvent,
   ToolDto,
@@ -256,6 +257,10 @@ export const hubSearch = (text: string, sort: HubSort, allGguf: boolean) =>
 export const hubSearchNext = (next: string) => invoke<SearchPage>("hub_search_next", { next });
 export const hubRepo = (repoId: string, ctx: number | null) =>
   invoke<RepoView>("hub_repo", { repoId, ctx });
+/** [0.3.0 F7] What the click on Download would find for each file of a page, by the path of each
+ *  row's first file, at the commit the page showed: asked once the page shows. */
+export const hubFileChecks = (repoId: string, revision: string) =>
+  invoke<FileChecks>("hub_file_checks", { repoId, revision });
 export const hubTokenStatus = () => invoke<{ saved: boolean; account: string | null }>("hub_token_status");
 export const hubSetToken = (token: string) => invoke<string>("hub_set_token", { token });
 export const hubClearToken = () => invoke<void>("hub_clear_token");

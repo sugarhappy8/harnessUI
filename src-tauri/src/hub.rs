@@ -21,6 +21,12 @@ use crate::state::AppState;
 
 mod compare;
 use compare::{Hub as _, LiveHub};
+// 0.3.0 (F7): what the runner makes of one file, from the file's own first bytes.
+pub(crate) mod file_check;
+// 0.3.0 (F7): what a repository's page says of its model and its files before a click.
+mod page;
+use page::{FILE_CHECK_WAIT, RATE_LIMIT, installed_verdict, known_checks, page_checks};
+pub(crate) use page::{page_kind, template_flags};
 // 0.0.7 (P2): which image file a load uses, ones that could not be read, downloading one.
 pub mod image_file;
 
@@ -258,6 +264,12 @@ pub struct VariantView {
     pub fit: Option<models::FitResult>,
     pub installed: bool,
     pub has_checksum: bool,
+    /// 0.3.0 (F7): what this file's own first bytes say: what the click on Download would find.
+    /// Set when the page is made only where it is known without a request ([`known_checks`]);
+    /// `None` otherwise, and the webview asks `hub_file_checks` for the rest once the page
+    /// shows (the row says "Checking…", then the verdict or "Not checked yet"). The click
+    /// reads the file first in any case.
+    pub check: Option<file_check::FileCheck>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -292,10 +304,15 @@ pub async fn hub_repo(
     ctx: Option<u64>,
 ) -> AppResult<RepoView> {
     let client = hf_client(&app).await?;
-    let detail = client.repo(&repo_id, None).await.map_err(hf_error)?;
-    // 0.0.6: the comparison reuses this listing and header instead of asking again.
+    let detail = RATE_LIMIT
+        .noted(client.repo(&repo_id, None).await)
+        .map_err(hf_error)?;
+    // 0.0.6: the comparison reuses this listing and header instead of asking again. 0.3.0
+    // (F7): so do the checks of the page's files, which ask for it at its commit.
     let live = LiveHub::new(Some(client.clone()));
-    live.remember_listing(None, Arc::new(detail.clone()));
+    let listed = Arc::new(detail.clone());
+    live.remember_listing(None, listed.clone());
+    live.remember_listing(Some(&detail.commit), listed);
     let classified = models::classify(&detail.files);
     let fit_context = ctx
         .unwrap_or(u64::from(
@@ -305,15 +322,42 @@ pub async fn hub_repo(
 
     // Read the header of the smallest variant to get the model's real parameters (once
     // per commit in a session: headers at a commit never change).
-    let summary = match classified.variants.iter().min_by_key(|v| v.total_size) {
-        Some(v) => live
-            .head(&detail.id, &detail.commit, &v.first_file().path)
-            .await
-            .ok()
-            .map(|s| (*s).clone()),
-        None => None,
+    let smallest = classified
+        .variants
+        .iter()
+        .min_by_key(|v| v.total_size)
+        .map(|v| v.first_file().path.clone());
+    let head = async {
+        match &smallest {
+            Some(file) => RATE_LIMIT
+                .noted(live.head(&detail.id, &detail.commit, file).await)
+                .ok()
+                .map(|s| (*s).clone()),
+            None => None,
+        }
     };
-    let card = client.model_card(&detail.id, &detail.commit).await.ok();
+    let (summary, card) = tokio::join!(head, client.model_card(&detail.id, &detail.commit));
+    let card = RATE_LIMIT.noted(card).ok();
+    // 0.3.0 (F7): each row says what the click on it would find where that is known without a
+    // request: the smallest file's header was read at length, and other files may have been
+    // read earlier in this session. The page does not wait for the rest: the webview asks for
+    // them once it shows (`hub_file_checks`).
+    let dev = dev_engine();
+    let files: Vec<&str> = classified
+        .variants
+        .iter()
+        .map(|v| v.first_file().path.as_str())
+        .collect();
+    let mut checks: std::collections::HashMap<&str, Option<file_check::FileCheck>> = files
+        .iter()
+        .copied()
+        .zip(known_checks(&live, &detail.id, &detail.commit, &files, dev))
+        .collect();
+    if let (Some(file), Some(summary)) = (&smallest, &summary) {
+        // The smallest file's header was read at length: judged from it, no second read.
+        let check = file_check::Kind::of_summary(summary).and_then(|kind| kind.check(dev));
+        checks.insert(file.as_str(), check);
+    }
     let (target, _) = detect(&state).await;
     let dir = models_dir(&app).await;
     let projector = classified.projectors.first().cloned();
@@ -374,19 +418,14 @@ pub async fn hub_repo(
             fit,
             installed,
             has_checksum: v.files.iter().all(|f| f.sha256.is_some()),
+            check: checks.get(v.first_file().path.as_str()).copied().flatten(),
         });
     }
-    // The page claims "this version can't open it" only on evidence that holds together: the
-    // smallest file's header and Hugging Face's listing (`arch::page_architecture`). A header
-    // with no kind is not read, and two that disagree claim nothing.
-    let judged = models::arch::page_architecture(
-        summary.as_ref().map(|s| s.architecture.as_str()),
-        detail.gguf.as_ref().and_then(|g| g.architecture.as_deref()),
-        detail.info.pipeline_tag.as_deref(),
-    )
-    // A file in an early layout of a kind the engine knows (an early Inkling 2 upload) still
-    // cannot load; no update brings it, and the name alone would have said it can.
-    .with_layout(summary.as_ref().is_some_and(|s| s.older_layout));
+    let judged = page_kind(summary.as_ref(), &detail);
+    let (template_tools, template_thinking) = template_flags(
+        summary.as_ref(),
+        (detail.template_tools, detail.template_thinking),
+    );
     Ok(RepoView {
         architecture_supported: judged.supported,
         cant_open_why: judged.why,
@@ -396,12 +435,8 @@ pub async fn hub_repo(
             .and_then(|s| s.context_length)
             .or(detail.gguf.as_ref().and_then(|g| g.context_length)),
         parameters: detail.gguf.as_ref().and_then(|g| g.parameters),
-        template_tools: summary
-            .as_ref()
-            .map_or(detail.template_tools, |s| s.template_tools),
-        template_thinking: summary
-            .as_ref()
-            .map_or(detail.template_thinking, |s| s.template_thinking),
+        template_tools,
+        template_thinking,
         id: detail.id,
         commit: detail.commit,
         gated: detail.gated,
@@ -412,6 +447,37 @@ pub async fn hub_repo(
         card,
         fit_context,
     })
+}
+
+/// 0.3.0 (F7): what the click on Download would find for each file of a repository's page, by
+/// the path of each row's first file, read after the page shows so that it never waits for
+/// them: the webview asks once the page shows and fills its rows in with the answer.
+/// `revision` is the commit the page showed. A file not read (in time, past the page's share,
+/// or while Hugging Face limits this network) has no verdict: its row says "Not checked yet".
+#[tauri::command]
+pub async fn hub_file_checks(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    repo_id: String,
+    revision: String,
+) -> AppResult<std::collections::BTreeMap<String, Option<file_check::FileCheck>>> {
+    crate::commands::only_main_window(window.label())?;
+    if !compare::is_commit(&revision) {
+        return Err(AppError::bad_request(
+            "The files of a page are checked at the commit it showed.",
+        ));
+    }
+    let live = LiveHub::new(Some(hf_client(&app).await?));
+    page_checks(
+        &live,
+        &RATE_LIMIT,
+        &repo_id,
+        &revision,
+        dev_engine(),
+        FILE_CHECK_WAIT,
+    )
+    .await
+    .map_err(hf_error)
 }
 
 // ---- Token ------------------------------------------------------------------
@@ -997,6 +1063,10 @@ pub struct InstalledModelDto {
     pub projector_path: Option<String>,
     pub summary: Option<serde_json::Value>,
     pub architecture_supported: Option<bool>,
+    /// 0.3.0 (F7): set with `architecture_supported == Some(false)` when no newer version
+    /// would change it (a speech or picture model, a file in an early layout): the row says
+    /// what the model's page says, not that a newer version may open it.
+    pub cant_open_why: Option<models::arch::Why>,
     /// The path the model loaded or loading now was loaded with, when it is this row's
     /// file under any spelling (a link, a mapped drive), so Delete asks before unloading it
     /// (0.0.6 item 8). Sent only then.
@@ -1037,10 +1107,25 @@ pub async fn list_installed_models(
     let models_dir = models_dir(&app).await;
     let in_use = InUse::of(&all);
     let gen_files = state.store.gen_model_files().await?;
+    // 0.3.0 (F7): what each file's own first bytes say about its kind and layout, read once
+    // in a session and off this thread; the list never waits for a slow disk.
+    let kinds = file_check::local_kinds(
+        all.iter().map(|m| m.path.clone()).collect(),
+        file_check::LIST_WAIT,
+    )
+    .await;
+    let dev = dev_engine();
     let mut out = Vec::new();
     for m in all {
-        let stored: StoredSummary =
+        let mut stored: StoredSummary =
             serde_json::from_value(m.gguf_summary.clone()).unwrap_or_default();
+        let file = kinds.get(&m.path);
+        let (architecture_supported, cant_open_why) =
+            installed_verdict(stored.architecture.as_deref(), file, dev);
+        // A row saved without its kind names the one its file gives, for the row's words.
+        if stored.architecture.is_none() {
+            stored.architecture = file.map(|kind| kind.name.clone());
+        }
         let preview = match m.source {
             ModelSource::Download => delete_preview(&m, &models_dir, |f| {
                 in_use.by_other_than(m.id, f) || used_elsewhere(&[], &gen_files, f)
@@ -1059,10 +1144,8 @@ pub async fn list_installed_models(
                 ModelSource::Import => "import".into(),
             },
             projector_path: image.path,
-            architecture_supported: stored
-                .architecture
-                .as_deref()
-                .map(models::arch::is_supported),
+            architecture_supported,
+            cant_open_why,
             summary: stored
                 .architecture
                 .is_some()
@@ -1091,40 +1174,40 @@ pub(crate) fn dev_engine() -> bool {
 /// nothing is downloaded for what the chat cannot open. `None`: it may be. The words are the
 /// page's (`CANT_OPEN` in `words.ts`), each with "Nothing was downloaded". With a development
 /// engine (`dev_engine`) a kind the list lacks is let through: that engine may know it.
+///
+/// The judge is `file_check`'s, the one an Installed row and the chat's model list ask too, so
+/// what they say of a file is what this click does. A header that names no kind is refused
+/// here: it was read at length, and nothing in it says what the file is.
 pub(crate) fn download_refusal(s: &ModelSummary, dev_engine: bool) -> Option<AppError> {
-    let kind = s.architecture.trim();
-    if kind.is_empty() || kind == "unknown" {
+    use file_check::FileCheck;
+    let Some(kind) = file_check::Kind::of_summary(s) else {
         return Some(AppError::new(
             "cant_open",
             "This file does not say what kind of model it is, so this version can't open it.",
             "Pick another file. Nothing was downloaded.",
             String::new(),
         ));
-    }
-    if models::arch::is_speech(kind) {
-        return Some(crate::studio::errors::speech_model());
-    }
-    if models::arch::is_diffusion(kind) {
-        return Some(crate::studio::errors::picture_model());
-    }
-    if s.older_layout {
-        let mut e = early_layout_refusal();
-        e.next_step.push_str(" Nothing was downloaded.");
-        return Some(e);
-    }
-    if !dev_engine && !models::arch::is_supported(kind) {
-        return Some(AppError::new(
+    };
+    match kind.check(dev_engine)? {
+        FileCheck::Opens => None,
+        FileCheck::Speech => Some(crate::studio::errors::speech_model()),
+        FileCheck::Picture => Some(crate::studio::errors::picture_model()),
+        FileCheck::Layout => {
+            let mut e = early_layout_refusal();
+            e.next_step.push_str(" Nothing was downloaded.");
+            Some(e)
+        }
+        FileCheck::UnknownKind => Some(AppError::new(
             "cant_open",
             "This version can't open this model yet.",
             "Check for updates, or pick another model. Nothing was downloaded.",
-            kind.to_string(),
-        ));
+            kind.name,
+        )),
     }
-    None
 }
 
 /// A file in an early layout (an early Inkling 2 upload): an update does not change it.
-fn early_layout_refusal() -> AppError {
+pub(crate) fn early_layout_refusal() -> AppError {
     AppError::new(
         "cant_open",
         "This file is in an early layout this version can't read.",
@@ -2389,11 +2472,12 @@ mod tests {
         assert!(err.message.contains("up to 4"), "{}", err.message);
     }
 
-    /// Both comparison commands check the calling window first.
+    /// Both comparison commands, and the checks of a repository page's files (0.3.0 F7), check
+    /// the calling window first.
     #[test]
-    fn comparison_commands_check_the_window_first() {
+    fn these_commands_check_the_window_first() {
         let source = include_str!("hub.rs");
-        for name in ["catalog_list", "compare_facts"] {
+        for name in ["catalog_list", "compare_facts", "hub_file_checks"] {
             let start = source
                 .find(&format!("pub async fn {name}("))
                 .unwrap_or_else(|| panic!("{name}"));

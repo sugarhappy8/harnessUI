@@ -1,12 +1,13 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import type { FitResult, RepoView, UpdateStatus } from "../../lib/types";
+import type { FileCheck, FitResult, RepoView, UpdateStatus } from "../../lib/types";
 
 // [0.0.7 P6] Download on a repository page. Made-up repository names only.
 
 const ipcMock = vi.hoisted(() => ({
   isTauri: () => true,
   hubRepo: vi.fn<(repo: string, ctx: number | null) => Promise<RepoView>>(),
+  hubFileChecks: vi.fn<(repo: string, revision: string) => Promise<Record<string, FileCheck | null>>>(),
   startDownload: vi.fn<(repo: string, commit: string, label: string, withProjector: boolean) => Promise<string>>(),
   checkForUpdate: vi.fn<() => Promise<unknown>>(),
   updateStatus: vi.fn<() => Promise<UpdateStatus>>(),
@@ -56,11 +57,18 @@ const VIEW: RepoView = {
     fit,
     installed: false,
     hasChecksum: true,
+    // Each file's own first bytes were read, and the chat can open it.
+    check: "opens" as const,
   })),
   incomplete: [],
   card: null,
   fitContext: 8192,
 };
+
+beforeEach(() => {
+  // The checks of the page's files, asked once it shows: by default they find nothing more.
+  ipcMock.hubFileChecks.mockResolvedValue({});
+});
 
 afterEach(() => {
   cleanup();
@@ -272,6 +280,230 @@ async function open(view: RepoView) {
   });
 }
 
+// D3 and "an early layout hidden in a file that is not the smallest": the page judged the
+// repository by one file and the listing, and each row promised Download whatever its own file
+// was. A row now says what its own file's first bytes say (`check`), read when the page opens.
+describe("what a file's row promises before the click", () => {
+  const variant = (label: string, check: RepoView["variants"][number]["check"]) => ({
+    label,
+    files: [{ path: `alpha-${label}.gguf`, size: 1e9, sha256: "0".repeat(64) }],
+    totalSize: 1e9,
+    bits: null,
+    fit,
+    installed: false,
+    hasChecksum: true,
+    check,
+  });
+  /** The page could read no kind for the repository: its smallest file names none, and so does the listing. */
+  const NOTHING_READ: RepoView = {
+    ...VIEW,
+    architecture: null,
+    architectureSupported: null,
+    projector: null,
+    variants: [variant("Q8_0", "opens"), variant("Q4_K_M", null)],
+  };
+  const rowOf = (label: string) => screen.getByText(label).closest("li") as HTMLElement;
+
+  it("says Not checked yet for a file it could not read, and makes no promise for it", async () => {
+    await open(NOTHING_READ);
+    const row = rowOf("Q4_K_M");
+    const label = within(row).getByText("Not checked yet");
+    // No verdict and no filled button: nothing positive before the file is read.
+    expect(row.textContent).not.toContain("Fits");
+    const button = within(row).getByRole("button", { name: "Download" });
+    expect(button.className).not.toContain("bg-accent");
+    expect(button.getAttribute("aria-describedby")).toBe(label.id);
+    expect(label.getAttribute("title")).toBe(
+      "The app could not read this file yet. Download reads it first, and starts only if this version can open it.",
+    );
+    // No box: nothing says the model cannot open.
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("keeps Download and the verdict for a file it read and can open", async () => {
+    await open(NOTHING_READ);
+    const row = rowOf("Q8_0");
+    expect(within(row).queryByText("Not checked yet")).toBeNull();
+    expect(row.textContent).toContain("Fits");
+    expect(within(row).getByRole("button", { name: "Download" }).className).toContain("bg-accent");
+  });
+
+  it("reads the file first when Download is clicked, and says why when the app then refuses it", async () => {
+    ipcMock.startDownload.mockRejectedValueOnce({
+      code: "cant_open",
+      message: "This file does not say what kind of model it is, so this version can't open it.",
+      nextStep: "Pick another file. Nothing was downloaded.",
+      details: "",
+    });
+    await open(NOTHING_READ);
+    await act(async () => fireEvent.click(within(rowOf("Q4_K_M")).getByRole("button", { name: "Download" })));
+    expect(ipcMock.startDownload).toHaveBeenCalledWith("someone/alpha-GGUF", "a".repeat(40), "Q4_K_M", false);
+    const alert = screen.getByRole("alert");
+    within(alert).getByText("This file does not say what kind of model it is, so this version can't open it.");
+    within(alert).getByText("Pick another file. Nothing was downloaded.");
+  });
+
+  it("says a file is in an early layout on its own row, while the files that open keep Download", async () => {
+    await open({ ...VIEW, projector: null, variants: [variant("Q8_0", "opens"), variant("Q4_K_M", "layout")] });
+    const early = rowOf("Q4_K_M");
+    const words = within(early).getByText("Can't be read");
+    expect(words.getAttribute("title")).toBe("This file is in an early layout");
+    expect(within(early).queryByRole("button", { name: "Download" })).toBeNull();
+    expect(early.textContent).not.toContain("Fits");
+    // It can still be compared.
+    expect(within(early).getByRole("button", { name: /Add to comparison/ })).toBeTruthy();
+    expect(within(rowOf("Q8_0")).getByRole("button", { name: "Download" })).toBeTruthy();
+    // The repository as a whole opens: no box above the list.
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("says the same for a file that is not for chat, or of a kind the runner has not learned", async () => {
+    await open({
+      ...VIEW,
+      projector: null,
+      variants: [variant("Q8_0", "opens"), variant("speech", "speech"), variant("picture", "picture"), variant("next", "unknownKind")],
+    });
+    for (const [label, short, title] of [
+      ["speech", "Not for chat", "This is a speech or sound model"],
+      ["picture", "Not for chat", "This is a picture or video model"],
+      ["next", "Can't open yet", "This version can't open this model yet"],
+    ] as const) {
+      const row = rowOf(label);
+      expect(within(row).getByText(short).getAttribute("title")).toBe(title);
+      expect(within(row).queryByRole("button", { name: "Download" })).toBeNull();
+      expect(row.textContent).not.toContain("Fits");
+    }
+  });
+
+  it("an installed file says Installed, whatever was read", async () => {
+    await open({ ...NOTHING_READ, variants: [{ ...variant("Q4_K_M", null), installed: true }] });
+    const row = rowOf("Q4_K_M");
+    expect(row.textContent).toContain("Installed");
+    expect(within(row).queryByText("Not checked yet")).toBeNull();
+    expect(row.textContent).toContain("Fits");
+  });
+});
+
+/** A promise the test settles. */
+function later<T>() {
+  let settle: (value: T) => void = () => undefined;
+  let fail: (err: unknown) => void = () => undefined;
+  const promise = new Promise<T>((resolve, reject) => {
+    settle = resolve;
+    fail = reject;
+  });
+  return { promise, settle, fail };
+}
+
+async function settled() {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 5));
+  });
+}
+
+// Fix round 1: the page waited for every file's first bytes (up to four seconds on a slow
+// connection). It shows at once with what is known, and the other rows fill in when the checks
+// of its files answer (`hub_file_checks`), asked once after it shows.
+describe("the rows of a page fill in after it shows", () => {
+  const row = (label: string, check: FileCheck | null) => ({
+    label,
+    files: [{ path: `alpha-${label}.gguf`, size: 1e9, sha256: "0".repeat(64) }],
+    totalSize: 1e9,
+    bits: null,
+    fit,
+    installed: false,
+    hasChecksum: true,
+    check,
+  });
+  const PAGE: RepoView = {
+    ...VIEW,
+    projector: null,
+    variants: [row("Q8_0", "opens"), row("Q4_K_M", null), row("Q5_K_M", null), row("Q6_K", null)],
+  };
+  const rowOf = (label: string) => screen.getByText(label).closest("li") as HTMLElement;
+
+  it("says Checking… on a row not known yet, then what the check found", async () => {
+    const checks = later<Record<string, FileCheck | null>>();
+    ipcMock.hubFileChecks.mockReturnValue(checks.promise);
+    await open(PAGE);
+    expect(ipcMock.hubFileChecks).toHaveBeenCalledTimes(1);
+    expect(ipcMock.hubFileChecks).toHaveBeenCalledWith("someone/alpha-GGUF", "a".repeat(40));
+    for (const label of ["Q4_K_M", "Q5_K_M", "Q6_K"]) {
+      const r = rowOf(label);
+      const words = within(r).getByText("Checking…");
+      // Quiet, where "Not checked yet" would be: no positive word, no verdict, no fill.
+      expect(words.className).toContain("text-fg-muted");
+      expect(within(r).queryByText("Not checked yet")).toBeNull();
+      expect(r.textContent).not.toContain("Fits");
+      const button = within(r).getByRole("button", { name: "Download" });
+      expect(button.className).not.toContain("bg-accent");
+      expect(button.getAttribute("aria-describedby")).toBe(words.id);
+    }
+    // The row known when the page was made keeps its word.
+    expect(within(rowOf("Q8_0")).getByRole("button", { name: "Download" }).className).toContain("bg-accent");
+
+    await act(async () => checks.settle({ "alpha-Q4_K_M.gguf": "layout", "alpha-Q5_K_M.gguf": "opens", "alpha-Q6_K.gguf": null }));
+    expect(screen.queryByText("Checking…")).toBeNull();
+    expect(within(rowOf("Q4_K_M")).getByText("Can't be read")).toBeTruthy();
+    expect(within(rowOf("Q4_K_M")).queryByRole("button", { name: "Download" })).toBeNull();
+    expect(within(rowOf("Q5_K_M")).getByRole("button", { name: "Download" }).className).toContain("bg-accent");
+    expect(rowOf("Q5_K_M").textContent).toContain("Fits");
+    // No verdict in the answer: "Not checked yet", and the click reads the file first.
+    expect(within(rowOf("Q6_K")).getByText("Not checked yet")).toBeTruthy();
+    expect(rowOf("Q6_K").textContent).not.toContain("Fits");
+    expect(ipcMock.hubFileChecks).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets Download on a row that is being checked read the file itself, as before", async () => {
+    const checks = later<Record<string, FileCheck | null>>();
+    ipcMock.hubFileChecks.mockReturnValue(checks.promise);
+    ipcMock.startDownload.mockResolvedValue("group-1");
+    await open(PAGE);
+    expect(within(rowOf("Q4_K_M")).getByText("Checking…")).toBeTruthy();
+    await act(async () => fireEvent.click(within(rowOf("Q4_K_M")).getByRole("button", { name: "Download" })));
+    expect(ipcMock.startDownload).toHaveBeenCalledWith("someone/alpha-GGUF", "a".repeat(40), "Q4_K_M", false);
+    await act(async () => checks.settle({}));
+  });
+
+  it("says Not checked yet on every such row when the checks fail", async () => {
+    ipcMock.hubFileChecks.mockRejectedValue({ code: "network", message: "Hugging Face could not be reached.", nextStep: "", details: "" });
+    await open(PAGE);
+    expect(screen.getAllByText("Not checked yet")).toHaveLength(3);
+    expect(screen.queryByText("Checking…")).toBeNull();
+    // No banner: the page itself was read.
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("asks nothing when every row is known, or when the page says the model can't open", async () => {
+    await open(VIEW);
+    cleanup();
+    await open({ ...PAGE, architecture: "futurearch", architectureSupported: false });
+    cleanup();
+    // An installed file says Installed whatever its check.
+    await open({ ...PAGE, variants: [row("Q8_0", "opens"), { ...row("Q4_K_M", null), installed: true }] });
+    expect(ipcMock.hubFileChecks).not.toHaveBeenCalled();
+    expect(screen.queryByText("Checking…")).toBeNull();
+  });
+
+  it("drops a late answer for a page the person has left", async () => {
+    const first = later<Record<string, FileCheck | null>>();
+    const second = later<Record<string, FileCheck | null>>();
+    ipcMock.hubFileChecks.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    ipcMock.hubRepo.mockResolvedValueOnce(PAGE).mockResolvedValueOnce({ ...PAGE, id: "someone/beta-GGUF" });
+    const view = render(<RepoDetail repoId="someone/alpha-GGUF" onBack={() => undefined} onStarted={() => undefined} />);
+    await settled();
+    view.rerender(<RepoDetail repoId="someone/beta-GGUF" onBack={() => undefined} onStarted={() => undefined} />);
+    await settled();
+    expect(ipcMock.hubFileChecks).toHaveBeenLastCalledWith("someone/beta-GGUF", "a".repeat(40));
+    // The first page's answer comes after the person moved on: nothing changes.
+    await act(async () => first.settle({ "alpha-Q4_K_M.gguf": "speech" }));
+    expect(screen.queryByText("Not for chat")).toBeNull();
+    expect(screen.getAllByText("Checking…")).toHaveLength(3);
+    await act(async () => second.settle({ "alpha-Q4_K_M.gguf": "picture" }));
+    expect(within(rowOf("Q4_K_M")).getByText("Not for chat").getAttribute("title")).toBe("This is a picture or video model");
+  });
+});
+
 describe("the page of a model this version can't open yet", () => {
   it("says it once, in plain words, and whose fault it is not", async () => {
     await open(CANT_OPEN_VIEW);
@@ -339,6 +571,12 @@ describe("the page of a model this version can't open yet", () => {
     await open({ ...CANT_OPEN_VIEW, architecture: "fu\u202Eture" });
     const box = screen.getByRole("status", { name: "This version can't open this model yet" });
     expect(box.textContent).toContain("It is a “fu[U+202E]ture” model.");
+  });
+
+  it("says \"an\" before a kind that starts with a vowel sound", async () => {
+    await open({ ...CANT_OPEN_VIEW, architecture: "inkling3_loop" });
+    const box = screen.getByRole("status", { name: "This version can't open this model yet" });
+    expect(box.textContent).toContain("It is an “inkling3_loop” model.");
   });
 
   it("says plainly when the file names no kind, and offers no update for that", async () => {

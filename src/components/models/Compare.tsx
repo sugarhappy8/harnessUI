@@ -7,6 +7,7 @@ import type {
   CompareProblem,
   ErrorInfo,
   RepoView,
+  VariantView,
 } from "../../lib/types";
 import { formatBytes } from "../../lib/format";
 import {
@@ -21,7 +22,7 @@ import {
   sizeAnswer,
   tagWords,
 } from "../../lib/abilities";
-import { backendWords, CANT_OPEN, FIT_WORDS, tokensWithWords } from "../../lib/words";
+import { backendWords, CANT_OPEN, FIT_WORDS, refusedFileWords, tokensWithWords } from "../../lib/words";
 import {
   COMPARE_FULL,
   COMPARE_LIMIT,
@@ -36,6 +37,8 @@ import {
 import { toErrorInfo } from "../../store/app";
 import { FitBadge } from "../FitBadge";
 import { SafeLink } from "../Markdown";
+import { OPEN_TOKEN_SETTINGS, tokenAction } from "./gated";
+import { useFileChecks } from "./useFileChecks";
 
 // Models → Compare (0.0.6 item 4): up to four models side by side, each row a plain
 // question, each answer with where it comes from (D6): the publisher's model card (signed
@@ -973,15 +976,31 @@ function ColumnHead(props: {
       {problemText && (
         <div role="status" className="rounded-md border border-warning/40 bg-warning/10 px-2 py-1 text-xs">
           <p>{problemText}</p>
-          {c.problem !== "noFiles" && c.problem !== "notFound" && (
-            <button type="button" onClick={props.onRetry} className="mt-1 inline-flex items-center gap-1 underline">
-              <RefreshCw size={11} aria-hidden /> Try again
-            </button>
-          )}
+          {/* One row for what can be done about it, so the two line up. */}
+          <div className="flex flex-wrap items-center gap-x-3">
+            {c.problem !== "noFiles" && c.problem !== "notFound" && (
+              <button type="button" onClick={props.onRetry} className="mt-1 inline-flex items-center gap-1 underline">
+                <RefreshCw size={11} aria-hidden /> Try again
+              </button>
+            )}
+            {/* A gated model: the page the token goes on, one click away. */}
+            {c.problem === "gated" && (
+              <button type="button" onClick={OPEN_TOKEN_SETTINGS.onClick} className="mt-1 underline">
+                {OPEN_TOKEN_SETTINGS.label}
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>
   );
+}
+
+/** [0.3.0 F7] Whether a file's memory verdict may be said: its own first bytes were read and
+ *  the chat can open it, or it is on this computer (judged from the file itself). The same rule
+ *  as its row on the repository's page: nothing positive before the check. */
+function verdictHolds(v: VariantView): boolean {
+  return v.installed || v.check === "opens";
 }
 
 /** "Change": the repository's files with their fit at the comparison size. */
@@ -996,7 +1015,9 @@ function FileChange(props: {
 }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
-  const view = props.repoView?.ctx === props.ctx ? props.repoView.view : null;
+  // [0.3.0 F7, fix round 1] The page comes without waiting for its files' first bytes: the rows
+  // fill in when the checks of its files answer, as on the page itself.
+  const { view, checking } = useFileChecks(props.repoView?.ctx === props.ctx ? props.repoView.view : null);
   const picked = view?.variants.find((v) => v.files[0]?.path === props.file);
   // The model runner cannot open this repository's files: no file "fits" and none is "picked
   // for you" because it does.
@@ -1011,7 +1032,9 @@ function FileChange(props: {
 
   return (
     <div className="text-xs">
-      {props.auto && picked && !cantOpen && (
+      {/* A file picked because the estimate said it fits, before its own bytes were read: said
+          of no file until it is. */}
+      {props.auto && picked && !cantOpen && (picked.fit?.verdict !== "green" || verdictHolds(picked)) && (
         <p className="text-fg-muted">
           {picked.fit?.verdict === "green"
             ? "Picked for you: the largest file that fits."
@@ -1023,12 +1046,26 @@ function FileChange(props: {
       </button>
       {open && (
         <div role="group" aria-label="Files in this repository" className="mt-1 space-y-0.5">
-          {error && <p className="text-danger">{PROBLEM_WORDS[problemFromError(error)]}</p>}
+          {error && (
+            <p className="text-danger">
+              {PROBLEM_WORDS[problemFromError(error)]}
+              {tokenAction(error) && (
+                <>
+                  {" "}
+                  <button type="button" onClick={OPEN_TOKEN_SETTINGS.onClick} className="text-accent underline">
+                    {OPEN_TOKEN_SETTINGS.label}
+                  </button>
+                </>
+              )}
+            </p>
+          )}
           {!error && !view && <p className="text-fg-muted">Loading files…</p>}
           {view?.variants.map((v) => {
             const path = v.files[0]?.path;
             if (!path) return null;
             const current = path === props.file;
+            // What the file's own header says, where it says the chat cannot open it.
+            const refused = cantOpen ? null : refusedFileWords(v.check);
             return (
               <button
                 key={path}
@@ -1043,7 +1080,13 @@ function FileChange(props: {
                 {current && <Check size={11} className="mr-1 inline" aria-hidden />}
                 {/* A label without a quantisation is the uploader's file name. */}
                 <Outside text={fileWords(v.label) ?? v.label} cap={80} /> · {formatBytes(v.totalSize)}
-                {v.fit && !cantOpen ? ` · ${FIT_WORDS[v.fit.verdict]}` : ""}
+                {refused
+                  ? ` · ${refused.short}`
+                  : v.fit && !cantOpen && verdictHolds(v)
+                    ? ` · ${FIT_WORDS[v.fit.verdict]}`
+                    : checking && !v.installed && !v.check
+                      ? ` · ${CANT_OPEN.checkingFile.short}`
+                      : ""}
               </button>
             );
           })}

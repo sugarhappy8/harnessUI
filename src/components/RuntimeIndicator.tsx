@@ -6,8 +6,11 @@ import type { LoadStage, ModelBusy, RuntimeStatus, ShareStatus } from "../lib/ty
 import {
   adjustmentWords,
   backendWords,
+  CANT_OPEN,
+  cantOpenReason,
   loadStageWords,
   readyLineParts,
+  retryCanWork,
   SLOW_WORDS,
   slowSpeedWords,
   STUDIO_CHAT_WAIT,
@@ -87,6 +90,12 @@ function adjustmentAction(a: LoadStage): NoteAction | null {
 /** [0.0.7 P2] Opens Models on its Installed tab (App opens the dialog; ModelsDialog picks the tab). */
 export function openInstalledModels() {
   window.dispatchEvent(new CustomEvent("app:open-models", { detail: "installed" }));
+}
+
+/** [0.3.0 F7] Opens the chat's model list (ModelPicker listens): the way out after a load that
+ *  no second try can pass. */
+function chooseAnotherModel() {
+  window.dispatchEvent(new Event("app:choose-model"));
 }
 
 /**
@@ -228,6 +237,9 @@ function Status() {
   const restarted = useRestartNote((s) => s.shown);
   const visible = usePageVisible();
   const modelRef = detail?.chat.modelRef ?? null;
+  // [0.3.0 F7] This chat's model as the model list has it: dimmed there when this version
+  // cannot open the file (its kind, a speech or picture model, an early layout).
+  const cantOpen = useApp((s) => s.modelOptions.find((o) => o.ref === modelRef && o.cantOpen) ?? null);
   const isLocal = modelRef?.startsWith("local:") ?? false;
   const chatPath = isLocal && modelRef ? modelRef.slice(6) : null;
   // [0.3.0 F2] The state is the loaded model's: it is this chat's only when the model is.
@@ -452,8 +464,21 @@ function Status() {
   }
 
   if (mine && runtime.state === "failed") {
+    // [0.3.0 F7] A file this version cannot open, or one the runner could not read, fails the
+    // same way every time: no Try again. The reason is the sentence of the model's own page
+    // when the file's kind is the cause, and the way out is another model.
+    const dead = cantOpen !== null || !retryCanWork(runtime.loadFailure);
+    const unreadable = !cantOpen && runtime.loadFailure?.code === "model_file_invalid";
+    const pageWords = cantOpen
+      ? cantOpenReason(cantOpen.cantOpenWhy)
+      : runtime.loadFailure?.code === "unknown_architecture"
+        ? CANT_OPEN.title
+        : unreadable
+          ? CANT_OPEN.unreadable
+          : null;
     // Why, as visible text: the error, else what the load had to change before it gave up.
     const why =
+      pageWords ||
       runtime.error?.message ||
       runtime.adjustments.map(adjustmentWords).find((t): t is string => t !== null) ||
       null;
@@ -483,11 +508,21 @@ function Status() {
         {(why || runtime.modelPath) && (
           <span className="flex max-w-[34rem] min-w-0 items-start gap-1.5 text-[11px] text-fg-muted">
             {why && (
-              <span className="line-clamp-2 min-w-0 wrap-anywhere" role="status" title={why}>
+              <span
+                className="line-clamp-2 min-w-0 wrap-anywhere"
+                role="status"
+                // The short words stand for the failure's own long sentence: that is the tooltip.
+                title={(unreadable && runtime.error?.message) || why}
+              >
                 {why}
               </span>
             )}
-            {runtime.modelPath && (
+            {runtime.modelPath && dead && (
+              <button type="button" onClick={chooseAnotherModel} className="shrink-0 underline hover:text-fg">
+                {CANT_OPEN.chooseAnother}
+              </button>
+            )}
+            {runtime.modelPath && !dead && (
               <button
                 type="button"
                 onClick={() => runtime.modelPath && void switchModel(runtime, runtime.modelPath).catch(fail)}
@@ -511,8 +546,14 @@ function Status() {
   // not loaded, and Load loads it. In the narrowest header, where the usage line's icons keep
   // their room (0.0.6 item 6), only "Load" shows, whole; the state is its tooltip (and the
   // message box's placeholder says it too).
+  // [0.3.0 F7] A chat on a file the app refuses to load (the list dims it) says why in place of
+  // the state, and Choose another model in place of Load, which could only be refused again.
   const unloaded = runtime.unloadedPath !== null;
-  const stateWords = unloaded ? "Unloaded to free memory" : "Not loaded";
+  const stateWords = cantOpen
+    ? cantOpenReason(cantOpen.cantOpenWhy)
+    : unloaded
+      ? "Unloaded to free memory"
+      : "Not loaded";
   const words = <span className="truncate @max-xl:hidden">{stateWords}</span>;
   const notLoaded = (
     // [0.3.0 C4] Never squeezed (`shrink-0`): the model's name beside it gives way first, so
@@ -550,10 +591,10 @@ function Status() {
       </span>
       <button
         type="button"
-        onClick={() => chatPath && void useApp.getState().pickModel(`local:${chatPath}`)}
+        onClick={() => (cantOpen ? chooseAnotherModel() : chatPath && void useApp.getState().pickModel(`local:${chatPath}`))}
         className="underline hover:text-fg"
       >
-        Load
+        {cantOpen ? CANT_OPEN.chooseAnother : "Load"}
       </button>
     </span>
   );

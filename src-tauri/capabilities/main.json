@@ -63,6 +63,7 @@
     "allow-hub-search",
     "allow-hub-search-next",
     "allow-hub-repo",
+    "allow-hub-file-checks",
     "allow-hub-token-status",
     "allow-hub-set-token",
     "allow-hub-clear-token",

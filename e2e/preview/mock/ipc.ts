@@ -28,7 +28,7 @@ import {
 import { pictureBytes } from "./pictures";
 import { answerApproval, chatFor, resolveMentions, searchMentions, stopReply, writeReply } from "./chats";
 import type { MentionInput } from "../../../src/lib/types";
-import { compareFacts, INSTALLED_CANT_OPEN, repoViewFor, searchPage } from "./chatModels";
+import { type ChecksMode, compareFacts, fileChecksFor, INSTALLED_CANT_OPEN, repoViewFor, searchPage } from "./chatModels";
 import type {
   SuggestedVoiceModel,
   Voice,
@@ -78,6 +78,12 @@ type Args = Record<string, unknown> | undefined;
  *  does not know (the owner's Inkling 2 repository, with its real file list), beside one that
  *  opens. Models are opened from the page with `app:open-models` (detail: the tab). */
 const cantOpen = new URLSearchParams(location.search).get("cantopen") === "1";
+/** `?checks=` (with `cantopen=1`): how the checks of a repository page's files answer once the page
+ *  shows (0.3.0 F7, fix round 1). Left out: at once, every file opens. `slow`: never, so the rows
+ *  say "Checking…". `mixed`: one file in an early layout and one not read in time. `limited`: no
+ *  verdict at all, as under a Hugging Face rate limit, so the rows say "Not checked yet". */
+const checksFlag = new URLSearchParams(location.search).get("checks");
+const checksMode: ChecksMode = checksFlag === "slow" || checksFlag === "mixed" || checksFlag === "limited" ? checksFlag : null;
 
 /** `?empty=1`: Studio as a new user finds it: nothing installed, no endpoint, no runs. */
 const empty = new URLSearchParams(location.search).get("empty") === "1";
@@ -722,6 +728,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return cantOpen ? { items: [], next: null } : null;
     case "hub_repo":
       return cantOpen ? repoViewFor(String(a.repoId)) : null;
+    case "hub_file_checks":
+      return cantOpen ? fileChecksFor(String(a.repoId), checksMode) : null;
     case "compare_facts":
       return cantOpen ? (a.items as Record<string, string>[]).map(compareFacts) : null;
     case "catalog_list":

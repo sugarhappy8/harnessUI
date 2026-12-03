@@ -54,6 +54,43 @@ describe("ModelPicker: a gear on each local model", () => {
     window.removeEventListener("app:open-model-settings", opened);
   });
 
+  // [0.3.0 F7] The header's "Choose another model" (after a load that cannot work) opens this menu.
+  it("opens when the header asks for another model, and reads the list again", async () => {
+    const refresh = vi.fn(async () => undefined);
+    useApp.setState({ refreshModelOptions: refresh });
+    await act(async () => {
+      render(<ModelPicker />);
+    });
+    expect(screen.queryByRole("menu")).toBeNull();
+    refresh.mockClear();
+    await act(async () => {
+      window.dispatchEvent(new Event("app:choose-model"));
+    });
+    expect(screen.getByRole("menu")).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "b.gguf" })).toBeTruthy();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    // It closes as it does after a click on its own button.
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    });
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  // [0.3.0 F7] A file the app refused is on the list afterwards, dimmed: the list is read again
+  // once the pick is over, so the header and the menu say so without the menu being reopened.
+  it("reads the list again after Open a GGUF file…, whether the file loaded or was refused", async () => {
+    const refresh = vi.fn(async () => undefined);
+    const openModelFile = vi.fn(async () => undefined);
+    useApp.setState({ refreshModelOptions: refresh, openModelFile });
+    await openMenu();
+    refresh.mockClear();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitem", { name: "Open a GGUF file…" }));
+    });
+    expect(openModelFile).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps room for about 12 characters of the model's name, with the whole name as its tooltip (header-layout)", async () => {
     const name = "Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf";
     useApp.setState({
@@ -216,7 +253,6 @@ describe("ModelPicker: a model this version can't open yet", () => {
     const items = screen.getAllByRole("menuitem").filter((el) => !/^Settings for this model/.test(el.getAttribute("aria-label") ?? ""));
     const dim = items.find((el) => el.textContent?.includes("new.gguf"));
     expect(dim?.textContent).toContain("can't be used");
-    expect(dim?.getAttribute("title")).toContain("Its settings say why");
     expect(dim?.getAttribute("aria-disabled")).toBe("true");
     await act(async () => {
       fireEvent.click(dim as HTMLElement);
@@ -227,5 +263,44 @@ describe("ModelPicker: a model this version can't open yet", () => {
     expect(ok?.getAttribute("aria-disabled")).toBeNull();
     // Its settings stay reachable: they say why.
     expect(screen.getByRole("menuitem", { name: "Settings for this model: new.gguf" })).toBeTruthy();
+  });
+
+  // Fix round 1: the row's reason was a sentence of its own ("… Its settings say why."), and only
+  // a tooltip. It is the one sentence the model's page, the chat header and its Installed row
+  // say for that file, and a screen reader is told it as the row's description.
+  it("says the reason the model's page says, where a screen reader finds it", async () => {
+    useApp.setState({
+      modelOptions: [
+        { ref: "local:/models/ok.gguf", label: "ok.gguf", source: "local", contextLength: null },
+        { ref: "local:/models/new.gguf", label: "new.gguf", source: "local", contextLength: null, cantOpen: true },
+        { ref: "local:/models/early.gguf", label: "early.gguf", source: "local", contextLength: null, cantOpen: true, cantOpenWhy: "layout" },
+        { ref: "local:/models/voice.gguf", label: "voice.gguf", source: "local", contextLength: null, cantOpen: true, cantOpenWhy: "speech" },
+        { ref: "local:/models/flux.gguf", label: "flux.gguf", source: "local", contextLength: null, cantOpen: true, cantOpenWhy: "picture" },
+      ],
+    });
+    await openMenu();
+    const rows = screen.getAllByRole("menuitem").filter((el) => !/^Settings for this model/.test(el.getAttribute("aria-label") ?? ""));
+    const row = (name: string) => rows.find((el) => el.textContent?.includes(name)) as HTMLElement;
+    for (const [name, reason] of [
+      ["new.gguf", "This version can't open this model yet"],
+      ["early.gguf", "This file is in an early layout"],
+      ["voice.gguf", "This is a speech or sound model"],
+      ["flux.gguf", "This is a picture or video model"],
+    ] as const) {
+      const dim = row(name);
+      expect(dim.getAttribute("title"), name).toBe(reason);
+      // The description a screen reader reads after the row's name: text that is in the page.
+      const described = document.getElementById(dim.getAttribute("aria-describedby") ?? "");
+      expect(described?.textContent, name).toBe(reason);
+      expect(described?.className, name).toContain("sr-only");
+      // The words in sight stay as they were, and the name is the file's.
+      expect(dim.textContent, name).toContain("· can't be used");
+      expect(dim.textContent, name).not.toContain(reason);
+    }
+    expect(document.body.textContent).not.toContain("Its settings say why");
+    // A model that opens has no description, and its tooltip is where the file is.
+    const ok = row("ok.gguf");
+    expect(ok.getAttribute("aria-describedby")).toBeNull();
+    expect(ok.getAttribute("title")).toBe("/models/ok.gguf");
   });
 });

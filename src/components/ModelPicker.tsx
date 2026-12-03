@@ -1,10 +1,10 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
 import { Boxes, ChevronDown, FolderOpen, HardDrive, Globe, Settings2 } from "lucide-react";
 import { refreshModelsAfterDownloads, useApp } from "../store/app";
 import { holdsModel } from "../store/modelChange";
 import type { ModelOption } from "../lib/types";
-import { CANT_OPEN } from "../lib/words";
+import { CANT_OPEN, cantOpenReason } from "../lib/words";
 import { visiblePath } from "./FolderChip";
 import { openModelSettings } from "./ModelSettings";
 import { FOCUS_RING } from "./ui/styles";
@@ -26,8 +26,21 @@ function entryWords(o: ModelOption): string {
 export function ModelPicker() {
   const { detail, modelOptions, refreshModelOptions, pickModel, openModelFile, runtime } = useApp();
   const current = detail?.chat.modelRef ?? null;
-  const openFile = openModelFile;
+  // [0.3.0 F7] A file the app refused is on the list afterwards, dimmed: the list is read again
+  // once the pick is over, so the header and this menu say so without the menu being reopened.
+  const openFile = () => openModelFile().then(() => refreshModelOptions().catch(() => undefined));
   const choose = pickModel;
+
+  // [0.3.0 F7] The header's "Choose another model" (after a load that cannot work) opens this menu.
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const onChoose = () => {
+      setOpen(true);
+      refreshModelOptions().catch(() => undefined);
+    };
+    window.addEventListener("app:choose-model", onChoose);
+    return () => window.removeEventListener("app:choose-model", onChoose);
+  }, [refreshModelOptions]);
 
   // The settings panel opens as the menu closes; the menu must not take the focus back.
   const openingSettings = useRef(false);
@@ -55,6 +68,8 @@ export function ModelPicker() {
     };
   }, []);
 
+  // [0.3.0 F7] A dimmed row's reason is its description for a screen reader: the ids hang on this.
+  const reasonId = useId();
   const local = modelOptions.filter((o) => o.source === "local");
   const remote = modelOptions.filter((o) => o.source === "provider");
   const shownName = visiblePath(labelFor(current, modelOptions));
@@ -74,7 +89,13 @@ export function ModelPicker() {
           : "bg-fg-muted/75";
 
   return (
-    <DropdownMenu.Root onOpenChange={(o) => o && void refreshModelOptions()}>
+    <DropdownMenu.Root
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (o) void refreshModelOptions();
+      }}
+    >
       <DropdownMenu.Trigger asChild>
         <button
           type="button"
@@ -124,14 +145,16 @@ export function ModelPicker() {
           {local.length > 0 && (
             <DropdownMenu.Label className="px-2 py-1 text-xs text-fg-muted">On this computer</DropdownMenu.Label>
           )}
-          {local.map((o) => (
+          {local.map((o, i) => (
             <div key={o.ref} className="flex items-center gap-0.5">
               <DropdownMenu.Item
                 onSelect={() => void choose(o.ref)}
                 // A model this version cannot open is not picked: a pick would stop the model
-                // that works and fail. Its settings (the gear) say why.
+                // that works and fail. The reason is the sentence its page, the chat header and
+                // its Installed row say, as a tooltip and as the row's description.
                 disabled={o.cantOpen}
-                title={o.cantOpen ? CANT_OPEN.picker.title : visiblePath(o.ref.slice("local:".length))}
+                title={o.cantOpen ? cantOpenReason(o.cantOpenWhy) : visiblePath(o.ref.slice("local:".length))}
+                aria-describedby={o.cantOpen ? `${reasonId}-${i}` : undefined}
                 className="flex min-w-0 flex-1 cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[disabled]:opacity-60 data-[highlighted]:bg-bg-muted"
               >
                 <HardDrive size={14} aria-hidden /> <span className="truncate">{visiblePath(o.label)}</span>
@@ -148,6 +171,11 @@ export function ModelPicker() {
                   </>
                 )}
               </DropdownMenu.Item>
+              {o.cantOpen && (
+                <span id={`${reasonId}-${i}`} className="sr-only">
+                  {cantOpenReason(o.cantOpenWhy)}
+                </span>
+              )}
               <DropdownMenu.Item
                 onSelect={() => {
                   openingSettings.current = true;

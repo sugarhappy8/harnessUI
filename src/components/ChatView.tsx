@@ -1,7 +1,7 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Brain, ChevronRight, FileText, PanelRight, Settings2 } from "lucide-react";
 import * as ipc from "../lib/ipc";
-import { aboutWords, COMPOSER_WORDS, switchWaitingReason } from "../lib/words";
+import { aboutWords, CANT_OPEN, COMPOSER_WORDS, switchWaitingReason } from "../lib/words";
 import { NO_REPLY, useApp, toErrorInfo, turnChatId } from "../store/app";
 import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
 import { MessageItem } from "./MessageItem";
@@ -347,6 +347,8 @@ export function ChatView() {
 
   const modelRef = detail?.chat.modelRef ?? null;
   const localPath = modelRef?.startsWith("local:") ? modelRef.slice(6) : null;
+  // [0.3.0 F7] The model list dims this chat's model: this version cannot open the file.
+  const cantOpen = useApp((s) => s.modelOptions.some((o) => o.ref === modelRef && o.cantOpen === true));
   // [0.3.0 F2] One local model is loaded at a time, and each chat remembers its own. What the
   // runtime reports (ready, how much it remembers, tools, thinking) is this chat's only while
   // the loaded model is this chat's: the app refuses a message sent to any other.
@@ -377,6 +379,8 @@ export function ChatView() {
   else if (!modelRef) disabledReason = "Choose a model above to start chatting";
   else if (switchWaits) disabledReason = switchWaitingReason(busyCounts);
   else if (switching) disabledReason = "The model is still loading…";
+  // [0.3.0 F7] A file this version cannot open: the header offers another model, not Load.
+  else if (cantOpen && !(mine && runtime?.state === "ready")) disabledReason = CANT_OPEN.messageBox;
   else if (otherModel) {
     // The model by its file name, as the list above names it.
     const name = visiblePath(localPath.split(/[\\/]/).pop() ?? localPath);

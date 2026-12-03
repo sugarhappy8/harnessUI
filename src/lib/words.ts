@@ -24,10 +24,12 @@ import { APP_NAME } from "./app";
 import { formatBytes, formatCount, formatEta } from "./format";
 import type {
   BackendKind,
+  CantOpenWhy,
   ContextSource,
   DeviceOption,
   DownloadGroup,
   DownloadStatus,
+  FileCheck,
   FitDevice,
   FitResult,
   GpuUse,
@@ -293,6 +295,40 @@ export const PACK_OLDER = {
 } as const;
 
 /**
+ * "a" or "an" before `word`, by its first sound. A kind's name is whatever its maker called it
+ * ("inkling2", "lfm2", "sd3"), so the rule reads it the way a person would say it: a name that
+ * starts with a run of letters without a vowel is spelled out, and then the first letter's own
+ * name decides ("an L-F-M 2", "an S-D 3", "a G-P-T 2").
+ */
+export function article(word: string): "a" | "an" {
+  const w = word.trim().toLowerCase();
+  // A number is said as its word: "an 8", "an 11", "an 18"; "a 1" (one starts with a "w" sound).
+  if (/^[0-9]/.test(w)) return /^(8|11|18)/.test(w) ? "an" : "a";
+  const letters = /^[a-z]+/.exec(w)?.[0] ?? "";
+  const first = letters.charAt(0);
+  if (!first) return "a";
+  // No vowel among the letters it starts with ("lfm", "sd", "hy", a letter alone before a
+  // digit): it is spelled out. A "y" is a vowel only inside a longer word ("hybrid").
+  const hasVowel = /[aeiou]/.test(letters) || (letters.length > 2 && letters.slice(1).includes("y"));
+  // A start no word has ("mmproj", "xverse", "rwkvlike"): its first letter is said alone.
+  const wordStart = /^([^aeiou][aeiouy]|fl|fr|ll|rh|sc|sh|sk|sl|sm|sn|sp|sq|st|sv|sw)/.test(letters);
+  if ("aeiou".includes(first)) {
+    // "eu" and a "u" before one consonant and a vowel start with a "y" sound ("a eurobert",
+    // "a unet"); "one" starts with a "w" sound.
+    if (/^(eu|one|once)/.test(letters) || /^u[^aeiou][aeiou]/.test(letters)) return "a";
+    return "an";
+  }
+  if (hasVowel && wordStart) return "a";
+  // Said by its name: these letters' names start with a vowel sound ("ef", "aitch", "el", "em",
+  // "en", "ar", "ess", "ex").
+  return "fhlmnrsx".includes(first) ? "an" : "a";
+}
+
+/** A file the model runner cannot read, in the fewest words: where Download would be on its
+ *  row, and in the chat header after a load of such a file. */
+const CANT_BE_READ = "Can't be read";
+
+/**
  * A model whose kind this version of the app cannot open yet: the model runner it comes with
  * (the pinned llama-server) does not know the model's architecture, and only a newer version
  * brings a newer runner. The search card, the repository page, Installed and Compare say it in
@@ -310,7 +346,7 @@ export const CANT_OPEN = {
   title: "This version can't open this model yet",
   /** The box's second line: the kind goes between the halves. */
   body: {
-    before: "It is a “",
+    before: (kind: string) => `It is ${article(kind)} “`,
     after: `” model. The model runner in this version of ${APP_NAME} does not know that kind yet. Nothing is wrong with your computer.`,
   },
   /** A file that names no kind at all (an imported file, say): an update cannot help it. */
@@ -346,8 +382,12 @@ export const CANT_OPEN = {
   layout: {
     title: "This file is in an early layout",
     body: "Its maker uploaded it before the format was final, so this version can't read it, and an update won't change that. Look for a newer upload of the same model.",
-    short: "Can't be read",
+    short: CANT_BE_READ,
   },
+  /** The chat header after a load of a file the runner could not read, whatever the cause (cut
+   *  short, damaged, a layout it does not know): the page's short words. The failure's own
+   *  sentence is too long for the header, and stays as the tooltip. */
+  unreadable: CANT_BE_READ,
   /** Compare's "Will it fit on this computer?" for a picture, video, speech or early-layout file. */
   compareWhy: {
     picture: "Not checked. It is not a chat model.",
@@ -355,11 +395,29 @@ export const CANT_OPEN = {
     layout: "Not checked. This file is in an early layout this version can't read.",
   },
   /** The chat's model picker, beside a model it will not pick: true of every cause (a kind the
-   *  runner has not learned, a speech or picture model, an early layout), and no promise. */
+   *  runner has not learned, a speech or picture model, an early layout), and no promise. The
+   *  row's reason is `cantOpenReason`, the sentence every other screen says for that file. */
   picker: {
     short: "can't be used",
-    title: "This version can't use this model. Its settings say why.",
   },
+  /** A file's row on a repository's page whose own first bytes could not be read (offline, a
+   *  busy server, a file that names no kind where they are): no Download is promised, and
+   *  the click reads the file before it starts anything. */
+  notChecked: {
+    short: "Not checked yet",
+    title: "The app could not read this file yet. Download reads it first, and starts only if this version can open it.",
+  },
+  /** The same row while the app reads the start of its file, after the page has shown: quiet,
+   *  and no promise; Download already works as on a row not checked yet. */
+  checkingFile: {
+    short: "Checking…",
+    title: "The app is reading the start of this file. Download reads it first too, and starts only if this version can open it.",
+  },
+  /** The chat header, after a load that no second try can pass: the way out, in place of Try
+   *  again or Load. It opens the model list. */
+  chooseAnother: "Choose another model",
+  /** The message box of that chat: where to go, in place of "Choose Load at the top". */
+  messageBox: "This version can't use this model. Choose another model at the top.",
   /** Where the memory sentence would be: no verdict is given for a model that cannot open. */
   memory: "Memory use is worked out once this version can open the model.",
   /** Compare's "Will it fit on this computer?". */
@@ -372,6 +430,36 @@ export const CANT_OPEN = {
     after: "” kind of model. A newer version may open it.",
   },
 } as const;
+
+/**
+ * Why this version cannot use a model, in one sentence: the title of the box on the model's own
+ * page (a repository's page, Settings for this model), so the chat header says what they say.
+ * `why`: a speech or picture model, or an early layout; none for a kind the runner has not
+ * learned yet.
+ */
+export function cantOpenReason(why: CantOpenWhy | null | undefined): string {
+  return why ? CANT_OPEN[why].title : CANT_OPEN.title;
+}
+
+/**
+ * What a file's row says where Download would be, when the file's own header says the chat
+ * cannot open it: the short words, and the sentence behind them (the title of the box its page
+ * would show). Null for a file that opens, and for one that was not read.
+ */
+export function refusedFileWords(check: FileCheck | null | undefined): { short: string; title: string } | null {
+  if (!check || check === "opens") return null;
+  return check === "unknownKind" ? { short: CANT_OPEN.short, title: CANT_OPEN.title } : CANT_OPEN[check];
+}
+
+/**
+ * Whether loading the model again can work after `failure`. A file the runner could not read,
+ * or whose kind it does not know, fails the same way every time: the header offers another
+ * model instead of Try again. Every other failure may pass the next time (memory freed, another
+ * setting, a start that crashed), and so does one whose cause is not known.
+ */
+export function retryCanWork(failure: LoadFailure | null | undefined): boolean {
+  return failure?.code !== "model_file_invalid" && failure?.code !== "unknown_architecture";
+}
 
 /**
  * What the updater is doing or found since the app started, in one line: Settings → General →

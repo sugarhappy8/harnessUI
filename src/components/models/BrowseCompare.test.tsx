@@ -10,6 +10,8 @@ const ipcMock = vi.hoisted(() => ({
   hubSearch: vi.fn<(text: string, sort: string, all: boolean) => Promise<SearchPage>>(),
   hubSearchNext: vi.fn(),
   hubRepo: vi.fn<(repo: string, ctx: number | null) => Promise<RepoView>>(),
+  // The checks of a page's files, asked once it shows: nothing more found.
+  hubFileChecks: vi.fn(async () => ({})),
   startDownload: vi.fn(),
 }));
 vi.mock("../../lib/ipc", () => ipcMock);

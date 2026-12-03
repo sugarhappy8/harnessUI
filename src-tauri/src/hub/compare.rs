@@ -44,6 +44,7 @@ use models::placement::{Fits, MemoryKind};
 use models::summary::ModelSummary;
 
 use super::StoredSummary;
+use super::file_check::{FIRST_BYTES, Kind};
 use crate::dto::{
     BaseModelFacts, CatalogFacts, CatalogListEntry, CompareFacts, CompareItem, CompareProblem,
     FileFacts, HubFacts, LicenseFacts, YourResult, YourResultKind,
@@ -407,6 +408,22 @@ pub trait Hub {
         commit: &str,
         file: &str,
     ) -> Result<Arc<ModelSummary>, HfError>;
+    /// What the first bytes of one file at `commit` say about its kind and its layout
+    /// (`file_check::Kind`): what a row of the repository's page and a Compare column say of
+    /// that file before a click. `Ok(None)`: they name no kind. A header read earlier in this
+    /// session answers without the network.
+    async fn kind(&self, repo: &str, commit: &str, file: &str) -> Result<Option<Kind>, HfError> {
+        self.head(repo, commit, file)
+            .await
+            .map(|s| Kind::of_summary(&s))
+    }
+    /// What is already known of that file's kind, without asking the network: from a header
+    /// or the first bytes read earlier in this session. `None`: not known yet. `Some(None)`:
+    /// read, and they name no kind.
+    fn cached_kind(&self, repo: &str, commit: &str, file: &str) -> Option<Option<Kind>> {
+        self.cached_head(repo, commit, file)
+            .map(|s| Kind::of_summary(&s))
+    }
     /// A header read earlier in this session, without asking the network.
     fn cached_head(&self, repo: &str, commit: &str, file: &str) -> Option<Arc<ModelSummary>>;
     /// A listing read earlier in this session, without asking the network.
@@ -419,6 +436,9 @@ pub trait Hub {
 const LISTING_TTL: Duration = Duration::from_secs(600);
 /// Listings and headers remembered at most; the oldest goes first.
 const CACHE_MAX: usize = 64;
+/// Files whose kind is remembered at most (a few bytes each, and a page asks for every file
+/// of its repository); the oldest goes first.
+const KINDS_MAX: usize = 1024;
 
 /// What was fetched in this session, so changing "Compare at" or opening a repository
 /// page again does not ask Hugging Face again. In memory only.
@@ -429,12 +449,20 @@ struct Cache {
     heads: HashMap<String, (Instant, Arc<ModelSummary>)>,
     /// Headers of installed files, by path, size and modification time.
     local: HashMap<String, (Instant, Arc<ModelSummary>)>,
+    /// What the first bytes of a file at a commit say about its kind (`None`: they name
+    /// none), which never changes either.
+    kinds: HashMap<String, (Instant, Option<Kind>)>,
 }
 
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Default::default);
 
 fn remember<T>(map: &mut HashMap<String, (Instant, T)>, key: String, value: T) {
-    if map.len() >= CACHE_MAX
+    remember_up_to(map, key, value, CACHE_MAX);
+}
+
+/// Keeps `value` under `key`, and at most `max` entries: the oldest goes first.
+fn remember_up_to<T>(map: &mut HashMap<String, (Instant, T)>, key: String, value: T, max: usize) {
+    if map.len() >= max
         && !map.contains_key(&key)
         && let Some(oldest) = map
             .iter()
@@ -447,7 +475,7 @@ fn remember<T>(map: &mut HashMap<String, (Instant, T)>, key: String, value: T) {
 }
 
 /// A 40-hex commit (listings and headers at a commit never change).
-fn is_commit(s: &str) -> bool {
+pub(super) fn is_commit(s: &str) -> bool {
     s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -527,6 +555,38 @@ impl Hub for LiveHub {
             remember(&mut c.heads, key, summary.clone());
         }
         Ok(summary)
+    }
+
+    /// The first [`FIRST_BYTES`] of the file only (a page asks for every file of its
+    /// repository): a header read at length before answers instead, and so does an answer
+    /// given earlier in this session.
+    async fn kind(&self, repo: &str, commit: &str, file: &str) -> Result<Option<Kind>, HfError> {
+        if let Some(kind) = self.cached_kind(repo, commit, file) {
+            return Ok(kind);
+        }
+        let key = self.key(repo, &[commit, file]);
+        let bytes = self
+            .client()?
+            .fetch_head(repo, commit, file, FIRST_BYTES)
+            .await?;
+        let kind = Kind::of_first_bytes(&bytes);
+        if is_commit(commit)
+            && let Some(key) = key
+            && let Ok(mut c) = CACHE.lock()
+        {
+            remember_up_to(&mut c.kinds, key, kind.clone(), KINDS_MAX);
+        }
+        Ok(kind)
+    }
+
+    /// A header read at length first, then the first bytes read earlier in this session.
+    fn cached_kind(&self, repo: &str, commit: &str, file: &str) -> Option<Option<Kind>> {
+        if let Some(s) = self.cached_head(repo, commit, file) {
+            return Some(Kind::of_summary(&s));
+        }
+        let key = self.key(repo, &[commit, file])?;
+        let c = CACHE.lock().ok()?;
+        c.kinds.get(&key).map(|(_, kind)| kind.clone())
     }
 
     fn cached_head(&self, repo: &str, commit: &str, file: &str) -> Option<Arc<ModelSummary>> {
@@ -1057,10 +1117,13 @@ async fn catalog_item<P: Plans>(
             .ok_or(HfError::Network("not asked".into())),
     };
     let mut parameters = None;
+    // What the listing says about the chat template, when there is a listing.
+    let mut listed_template = None;
     match &listing {
         Ok(d) => {
             f.hub = Some(hub_facts(d, hub.page_url(&e.repo)));
             parameters = d.gguf.as_ref().and_then(|g| g.parameters);
+            listed_template = Some((d.template_tools, d.template_thinking));
         }
         Err(err) => f.problem = Some(problem_of(err)),
     }
@@ -1074,12 +1137,11 @@ async fn catalog_item<P: Plans>(
                 ctx,
                 &known.target,
             ));
-            f.file_facts = Some(file_facts(
-                &s,
-                parameters,
-                e.mmproj.is_some(),
-                Some(e.quant.clone()),
-            ));
+            let mut ff = file_facts(&s, parameters, e.mmproj.is_some(), Some(e.quant.clone()));
+            if let Some(listed) = listed_template {
+                (ff.tools, ff.thinking) = super::template_flags(Some(&s), listed);
+            }
+            f.file_facts = Some(ff);
         }
         Err(err) => {
             f.problem.get_or_insert(problem_of(&err));
@@ -1187,7 +1249,8 @@ async fn repo_item<P: Plans>(
         return f;
     };
     // The header of the repository's smallest file (the repository page reads the same
-    // one): the model's shape is the same in every file of the repository.
+    // one): the model's shape is the same in every file of the repository. What it says
+    // about the kind is one witness of three, as on the page.
     let Some(head_file) = smallest else {
         return f;
     };
@@ -1199,6 +1262,28 @@ async fn repo_item<P: Plans>(
             }
             let parameters = d.gguf.as_ref().and_then(|g| g.parameters);
             let mut ff = file_facts(&s, parameters, projector_bytes > 0, quant);
+            (ff.tools, ff.thinking) =
+                super::template_flags(Some(&s), (d.template_tools, d.template_thinking));
+            // The kind is judged as the repository's page judges it, not by this one header:
+            // the smallest file is often a helper (a patch file that names no kind, a draft
+            // model), and a good repository then read "Not checked".
+            let judged = super::page_kind(Some(&s), &d);
+            ff.architecture = judged.name.as_deref().and_then(architecture_text);
+            ff.engine_knows = judged.supported;
+            ff.cant_open_why = judged.why;
+            // The column is one file of the repository. Where that file's own first bytes
+            // say the chat cannot open it (an early layout among files that open, a helper
+            // of another kind), the column says so, as its row on the page does and as the
+            // click on it would.
+            if judged.supported != Some(false)
+                && let Ok(Some(kind)) = hub.kind(repo, &d.commit, &file).await
+                && let Some(check) = kind.check(super::dev_engine())
+                && !check.opens()
+            {
+                ff.architecture = architecture_text(&kind.name);
+                ff.engine_knows = Some(false);
+                ff.cant_open_why = check.why();
+            }
             if head_file != file {
                 // Another file's quantisation is not this one's.
                 ff.quantization = f.quant.clone();
@@ -1209,11 +1294,7 @@ async fn repo_item<P: Plans>(
             f.problem.get_or_insert(problem_of(&err));
             // What the listing says about the files, when the header cannot be read.
             if let Some(g) = &d.gguf {
-                let judged = models::arch::page_architecture(
-                    None,
-                    g.architecture.as_deref(),
-                    d.info.pipeline_tag.as_deref(),
-                );
+                let judged = super::page_kind(None, &d);
                 f.file_facts = Some(FileFacts {
                     architecture: g.architecture.as_deref().and_then(architecture_text),
                     // A hint from the repository's first file: it may say "no", never "yes".

@@ -135,7 +135,7 @@ export function CantOpenBox(props: { architecture: string | null; why?: CantOpen
       ) : (
         <>
           <p>
-            {CANT_OPEN.body.before}
+            {CANT_OPEN.body.before(kind)}
             <Outside text={kind} cap={60} />
             {CANT_OPEN.body.after}
           </p>
@@ -151,15 +151,24 @@ export function CantOpenBox(props: { architecture: string | null; why?: CantOpen
 
 /**
  * An installed model's row: the same news in one line, with the update check beside it as a
- * link. `id` is the line's, for Use's `aria-describedby`: Use is off, and this says why.
+ * link. `id` is the line's, for Use's `aria-describedby`: Use is off, and this says why. A
+ * speech or picture model, or a file in an early layout (`why`), gets its page's own words
+ * (the box's title, then its body) and no update check: none would change it.
  */
-export function CantOpenLine(props: { id: string; architecture: string | null | undefined }) {
+export function CantOpenLine(props: {
+  id: string;
+  architecture: string | null | undefined;
+  why?: CantOpenWhy | null;
+}) {
   const kind = kindName(props.architecture);
+  const words = props.why ? CANT_OPEN[props.why] : null;
   return (
     <p className="mt-1 text-xs">
       <CircleSlash size={12} className="mr-1.5 inline align-text-bottom text-warning" aria-hidden />
       <span id={props.id}>
-        {kind === null ? (
+        {words ? (
+          `${words.title}. ${words.body}`
+        ) : kind === null ? (
           CANT_OPEN.noKind
         ) : (
           <>
@@ -169,7 +178,7 @@ export function CantOpenLine(props: { id: string; architecture: string | null | 
           </>
         )}
       </span>
-      {kind !== null && (
+      {!words && kind !== null && (
         <>
           {" "}
           <UpdateCheck look="link" />

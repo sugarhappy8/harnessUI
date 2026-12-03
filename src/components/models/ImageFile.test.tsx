@@ -138,6 +138,46 @@ describe("Models → Installed: the image file", () => {
     expect(ipcMock.imageFileOffer).not.toHaveBeenCalled();
   });
 
+  // 0.3.0 F7: a gated repository's refusal said "This model is gated." and nothing to do about it.
+  it("says what to do about a gated repository, with Open Settings", async () => {
+    ipcMock.downloadImageFile.mockRejectedValueOnce({
+      code: "hf_needs_token",
+      message: "This model is gated.",
+      nextStep: "Add a Hugging Face token in Settings → Hugging Face.",
+      details: "",
+    });
+    await show(model({ imageFileOffer: AVAILABLE }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Download the image file (850 MB)" }));
+    });
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("This model is gated. Add a Hugging Face token in Settings → Hugging Face.");
+    const opened: unknown[] = [];
+    const onOpen = (e: Event) => opened.push((e as CustomEvent<unknown>).detail);
+    window.addEventListener("app:open-settings", onOpen);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
+      expect(opened).toEqual(["huggingface"]);
+    } finally {
+      window.removeEventListener("app:open-settings", onOpen);
+    }
+    cleanup();
+
+    // Any other failure reads as before, with no button.
+    ipcMock.downloadImageFile.mockRejectedValueOnce({
+      code: "network",
+      message: "Hugging Face could not be reached.",
+      nextStep: "Check your connection.",
+      details: "",
+    });
+    await show(model({ imageFileOffer: AVAILABLE }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Download the image file (850 MB)" }));
+    });
+    expect(screen.getByRole("alert").textContent).toBe("Hugging Face could not be reached.");
+    expect(screen.queryByRole("button", { name: "Open Settings" })).toBeNull();
+  });
+
   it("says to reload, and reloads, when the model is the one loaded now", async () => {
     const m = model({ imageFileOffer: AVAILABLE });
     useApp.setState({ runtime: readyOn(m.path) });

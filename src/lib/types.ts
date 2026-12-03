@@ -192,6 +192,9 @@ export interface RuntimeStatus {
   offloadedLayers: number | null;
   totalLayers: number | null;
   error: ErrorInfo | null;
+  /** [0.3.0 F7] After a failed load: why it failed, typed (`error` has the words), so the header
+   *  knows whether trying again can work. Null or left out when nothing failed. */
+  loadFailure?: LoadFailure | null;
   /** 0.0.5: where the load is, typed (plain words in words.ts). `stage` keeps the old text. */
   loadStage: LoadStage | null;
   /** 0.0.5: what this load had to change to start (step-downs, retries), in order. */
@@ -270,8 +273,13 @@ export interface ModelOption {
   /** [0.0.6 item 8] A local file used recently; installed models never used are left without
    *  it. The list starts with these, then the endpoints' models, then the other installed ones. */
   recent?: boolean;
-  /** An installed file whose kind this version's model runner cannot open: dimmed, not picked. */
+  /** A local file this version's model runner cannot open: dimmed, not picked. [0.3.0 F7] Judged
+   *  from the kind saved with an installed model and from the file's own first bytes, so a file
+   *  opened from disk, or a row saved without its kind, is dimmed too. */
   cantOpen?: boolean;
+  /** [0.3.0 F7] With `cantOpen`: why no update would change it (a speech or picture model, an
+   *  early layout). Left out for a kind the runner has not learned yet. */
+  cantOpenWhy?: CantOpenWhy;
 }
 
 /**
@@ -409,11 +417,25 @@ export interface VariantView {
   fit: FitResult | null;
   installed: boolean;
   hasChecksum: boolean;
+  /** [0.3.0 F7] What this file's own first bytes say: what the click on Download would find.
+   *  The page comes with it only where it was known without a request; null or left out
+   *  otherwise, and the page asks for the rest once it shows (`hubFileChecks`): the row says
+   *  "Checking…", then the verdict or "Not checked yet". The click reads the file first. */
+  check?: FileCheck | null;
 }
+
+/** [0.3.0 F7] What `hub_file_checks` found, by the path of each row's first file: null where it
+ *  has no verdict (not read in time, not asked for, or the first bytes do not say). */
+export type FileChecks = Record<string, FileCheck | null>;
 
 /** Why a model cannot be opened and no update would change it: a picture or video model, a
  *  speech or sound model (neither is for chat), or a file in an early layout of its kind. */
 export type CantOpenWhy = "picture" | "speech" | "layout";
+
+/** [0.3.0 F7] What the chat's model runner makes of one file, from the file's own header
+ *  (src-tauri/src/hub/file_check.rs): it opens, its kind is one the runner has not learned
+ *  yet, or it cannot be opened and no update would change that. */
+export type FileCheck = "opens" | "unknownKind" | CantOpenWhy;
 
 export interface RepoView {
   id: string;
@@ -498,6 +520,9 @@ export interface InstalledModel {
   projectorPath: string | null;
   summary: ModelSummaryView | null;
   architectureSupported: boolean | null;
+  /** [0.3.0 F7] With `architectureSupported` false: why no update would change it (a speech or
+   *  picture model, a file in an early layout), so the row says what the model's page says. */
+  cantOpenWhy?: CantOpenWhy | null;
   /** [0.0.6 item 8] The path the model loaded now was loaded with, when it is this row's file
    *  under any spelling (a link, a mapped drive). Sent only then. */
   loadedAs?: string;

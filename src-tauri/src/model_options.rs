@@ -120,6 +120,11 @@ pub struct ModelOptionEntry {
     /// stop the working model and fail.
     #[serde(rename = "cantOpen", skip_serializing_if = "std::ops::Not::not")]
     pub cant_open: bool,
+    /// 0.3.0 (F7): with `cant_open`, why no update would change it (a speech or picture model,
+    /// a file in an early layout), so the chat header can say what the model's page says.
+    /// Left out for a kind the runner has not learned yet.
+    #[serde(rename = "cantOpenWhy", skip_serializing_if = "Option::is_none")]
+    pub cant_open_why: Option<models::arch::Why>,
 }
 
 impl ModelOptionEntry {
@@ -130,14 +135,17 @@ impl ModelOptionEntry {
             hint: None,
             recent: false,
             cant_open: false,
+            cant_open_why: None,
         }
     }
 }
 
 /// Marks the entries whose installed file names a kind the runner cannot open (`kinds`: the
-/// architecture saved with each installed row, by path; a file not in it is not marked). A
-/// speech or picture kind is not for chat whatever the list says; with a development engine
-/// (`dev_engine`) a kind the list lacks may open, so only those stay marked.
+/// architecture saved with each installed row, by path; a file not in it is not marked here:
+/// `models_cmd::local_model_options` then judges every listed file by its own first bytes). A
+/// speech or picture kind is not for chat whatever the list says, and the entry says so
+/// (`cant_open_why`); with a development engine (`dev_engine`) a kind the list lacks may open,
+/// so only those stay marked.
 pub fn mark_cant_open(
     entries: &mut [ModelOptionEntry],
     kinds: &HashMap<String, String>,
@@ -150,9 +158,10 @@ pub fn mark_cant_open(
         let Some(kind) = kinds.get(path).map(|k| k.trim()) else {
             continue;
         };
-        let not_chat = models::arch::not_for_chat(Some(kind), None).is_some();
+        let not_chat = models::arch::not_for_chat(Some(kind), None);
         let unknown = !dev_engine && !kind.is_empty() && !models::arch::is_supported(kind);
-        entry.cant_open = not_chat || unknown;
+        entry.cant_open = not_chat.is_some() || unknown;
+        entry.cant_open_why = not_chat;
     }
 }
 
@@ -306,6 +315,7 @@ pub fn local_entries(
             hint: hint.map(|h| visible(&h)),
             recent,
             cant_open: false,
+            cant_open_why: None,
         })
         .collect()
 }
@@ -909,8 +919,24 @@ mod tests {
         // The wire: sent only when true.
         let json = serde_json::to_value(&out[1]).unwrap();
         assert_eq!(json["cantOpen"], true);
+        // 0.3.0 (F7): and why, when no update would change it (the header says what the
+        // model's page says): a speech model here, nothing for a kind not learned yet.
+        assert_eq!(json["cantOpenWhy"], "speech");
         let json = serde_json::to_value(&out[0]).unwrap();
         assert!(json.get("cantOpen").is_none());
+        assert!(json.get("cantOpenWhy").is_none());
+        let mut out = local_entries(
+            &[],
+            &strings(&["/m/new.gguf"]),
+            None,
+            None,
+            PathRule::Unix,
+            all_there,
+        );
+        mark_cant_open(&mut out, &kinds, false);
+        let json = serde_json::to_value(&out[0]).unwrap();
+        assert_eq!(json["cantOpen"], true);
+        assert!(json.get("cantOpenWhy").is_none());
     }
 
     /// The model loaded now is listed under the spelling it was loaded with (a link, a mapped
