@@ -965,6 +965,114 @@ describe("a result's detail panel", () => {
     expect(panel.textContent).not.toContain("‮");
   });
 
+  // Known item D15, fix round 1: three tiles read `qwen-ima…`, `qwen-imag…` and `qwen-imag…`,
+  // their names cut at the end, where they are the same.
+
+  /** What a tile draws on its name's line or on the line under it (what tells it apart): the
+   *  cut text where the line is cut; `null` without that line. */
+  function drawn(tile: HTMLElement, line: "name" | "under"): string | null {
+    const el = tile.querySelector<HTMLElement>(`[data-cut="${line}"]`);
+    return el ? (el.querySelector("[aria-hidden='true']") ?? el).textContent : null;
+  }
+
+  const LONG = [
+    "qwen-image-2.1-step90000-BF16.gguf",
+    "qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors",
+    "qwen-image-2.1-step90000-FP8-comfy.safetensors",
+  ];
+
+  it("long names that differ at their ends are cut in the middle on their tiles, and read whole", async () => {
+    const files = LONG.map((file, i) => choice(file, "", 7_000_000_000 - i * 100_000_000, fits, false));
+    const panel = await openRepo(supported({ files: [...files, Q4], fileViews: [] }));
+    const main = within(panel).getByRole("radiogroup", { name: "Main file" });
+    const tiles = within(main).getAllByRole("radio");
+    const shown = tiles.map((t) => drawn(t, "name") ?? "");
+    // Each keeps its extension and shows the part that tells it from the other two.
+    expect(shown[0]).toMatch(/^qwen.*….*BF16\.gguf$/u);
+    expect(shown[1]).toMatch(/…INT8.*…\.safetensors$/u);
+    expect(shown[2]).toMatch(/…FP8-comfy\.safetensors$/u);
+    expect(new Set(shown).size).toBe(4);
+    // A name with room for it is as it was.
+    expect(shown[3]).toBe("Q4_K");
+    expect(tiles[3]!.querySelector(".sr-only")).toBeNull();
+    // Tiles that show a file's name are wide enough for one.
+    expect(main.getAttribute("data-tiles")).toBe("wide");
+    // A screen reader reads each name whole, and its tooltip is its whole path.
+    LONG.forEach((name, i) => {
+      expect(within(main).getByRole("radio", { name: new RegExp(`^${name.replaceAll(".", "\\.")}`) })).toBe(tiles[i]);
+      expect(tiles[i]!.querySelector("[data-cut='name']")!.getAttribute("title")).toBe(name);
+    });
+    // Choosing one still sends its own file.
+    await click(tiles[1]!);
+    await click(downloadButton(panel));
+    expect(api.studioLocalDownload).toHaveBeenCalledWith(source(LONG[1]!), null);
+  });
+
+  it("choices named by a quantisation keep their narrow tiles and their names", async () => {
+    const panel = await openRepo();
+    const main = within(panel).getByRole("radiogroup", { name: "Main file" });
+    expect(main.getAttribute("data-tiles")).toBe("narrow");
+    expect(within(main).getAllByRole("radio").map((t) => drawn(t, "name"))).toEqual(["Q8_0", "Q5_K_M", "Q4_K"]);
+    expect(main.querySelector(".sr-only")).toBeNull();
+  });
+
+  it("a tile's name is cut to the room its line has once the page is laid out", async () => {
+    // Each line is 102 pixels wide and a character 10: room for ten, two pixels kept free.
+    const wide = vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function (this: Element) {
+      return this.matches("[data-cut]") ? 102 : 0;
+    });
+    const pen = { font: "", measureText: (text: string) => ({ width: [...text].length * 10 }) };
+    const canvas = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(pen as unknown as ReturnType<HTMLCanvasElement["getContext"]>);
+    try {
+      const long = choice(LONG[0]!, "", 7_000_000_000, fits, false);
+      const inFolder = choice("a-folder-with-a-long-name/model.gguf", "", 6_000_000_000, fits, false, { folder: "a-folder-with-a-long-name" });
+      const panel = await openRepo(supported({ files: [long, inFolder, Q4], fileViews: [] }));
+      const [first, second, third] = within(panel).getAllByRole("radio");
+      expect(drawn(first!, "name")).toBe("qwen….gguf");
+      expect(drawn(second!, "name")).toBe("model.gguf");
+      expect(drawn(third!, "name")).toBe("Q4_K");
+      // The line under a name is one line too, cut in its middle, and read whole.
+      expect(drawn(second!, "under")).toBe("Fold…-name");
+      within(second!).getByText("Folder: a-folder-with-a-long-name");
+    } finally {
+      wide.mockRestore();
+      canvas.mockRestore();
+    }
+  });
+
+  it("the Qwen Image 2.1 page's tiles can each be told from the others", async () => {
+    const panel = await openRepo(QWEN21);
+    const main = within(panel).getByRole("radiogroup", { name: "Main file" });
+    const tiles = within(main).getAllByRole("radio");
+    // With nothing measured, in the room a tile two to a row has.
+    expect(tiles.map((t) => drawn(t, "name"))).toEqual([
+      "qwen-ima…000-BF16.gguf",
+      "diffusio…l.safetensors",
+      "Q8_0",
+      "q…INT8-Co….safetensors",
+      "…FP8-comfy.safetensors",
+      "Q6_K",
+      "Q5_K_M",
+      "Q4_K_M",
+      "Q4_0",
+    ]);
+    // The main file in a folder says its folder, as the files of its name under the choices do.
+    const inFolder = within(main).getByRole("radio", { name: /^diffusion_pytorch_model\.safetensors/ });
+    expect(drawn(inFolder, "under")).toMatch(/^Folder: qwen.*….*-BF16$/u);
+    within(inFolder).getByText("Folder: qwen-image-2.1-step90000-BF16");
+    for (const tile of tiles) if (tile !== inFolder) expect(drawn(tile, "under")).toBeNull();
+    const files = within(panel).getByRole("region", { name: "Other files in this repository" });
+    within(files).getByText("Folder: qwen-image-2.1-step90000-FP8-torchao");
+    // The repository's licence is named in words, never by its label.
+    within(panel).getByText("Diffusion model · The repository's own licence");
+    expect(within(panel).getByRole("link", { name: "The repository's own licence" }).getAttribute("title")).toBe(
+      "The repository's own licence",
+    );
+    expect(panel.textContent).not.toContain("qwen-research");
+  });
+
   it("a download that could not start says why, and Download stays", async () => {
     const panel = await openRepo();
     vi.mocked(api.studioLocalDownload).mockRejectedValue({

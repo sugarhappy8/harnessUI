@@ -38,6 +38,8 @@ import * as api from "./api";
 import { BrowserLink, modelPage } from "./BrowserLink";
 import { LocalNotice } from "./LocalNotice";
 import { DownloadState, pickNewModelAndFocus, useShownDownload } from "./DownloadState";
+import { middleCut, unitCount } from "./middleCut";
+import { useRoom } from "./useRoom";
 import { Licences, nameOf, PlanParts, Section, verdict, warningsFor } from "./PlanParts";
 import { fitDotClass, GateLine, gateProblem, useTokenSaved, VerdictBadge, WarningLines } from "./ModelCard";
 import { CARD_BUTTON } from "./styles";
@@ -738,12 +740,12 @@ function Summary(props: { badge: ReactNode; by: string; summary: string | null; 
 }
 
 /** One main file to choose: its name on the choice (the backend's: its quantisation, or its
- *  file's name), what tells it from another choice of that name, its own size, its fit here,
- *  and whether it is the best for this computer. */
+ *  file's name), what tells it from another file the page shows under that name, its own size,
+ *  its fit here, and whether it is the best for this computer. */
 interface MainChoice {
   value: string;
   label: string;
-  /** Said under its name while another choice has the same name (default: nothing). */
+  /** Said under its name while another file on the page has the same name (default: nothing). */
   apart?: string | null;
   sizeBytes: number;
   fit: LocalFit;
@@ -757,9 +759,33 @@ const TILE =
   "transition-colors data-[state=checked]:border-accent data-[state=checked]:bg-accent/5 " +
   "data-[state=checked]:shadow-[inset_0_0_0_1px_var(--accent)]";
 
+/** How the tiles are laid out: `narrow`, three to a row in the panel, while every choice is
+ *  named by a quantisation or precision; `wide`, two to a row, once a choice shows a file's
+ *  name, which a narrow tile has no room for; `alone`, a file with no other, across the row. */
+type TileLayout = "narrow" | "wide" | "alone";
+
+const TILES: Record<TileLayout, string> = {
+  narrow: "grid grid-cols-[repeat(auto-fill,minmax(min(100%,11.5rem),1fr))] gap-x-2 gap-y-3.5 pt-2.5",
+  wide: "grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-x-2 gap-y-3.5 pt-2.5",
+  alone: "grid grid-cols-1 gap-x-2 gap-y-3.5 pt-2.5",
+};
+
+/** The longest name a narrow tile has room for, in characters (`UD-Q4_K_XL` is longer). */
+const NARROW_NAME = 9;
+
+/** The room of a tile's two lines in characters, where the page is not laid out and nothing
+ *  can be measured (`useRoom`): its name's, beside its size, and that of the line under it. */
+const TILE_ROOM: Record<TileLayout, { name: number; under: number }> = {
+  narrow: { name: NARROW_NAME, under: 18 },
+  wide: { name: 22, under: 30 },
+  alone: { name: 58, under: 66 },
+};
+
 /** *Main file*: one choice per quantisation or precision (a radio group; one file alone is shown
  *  as chosen), each with its size and fit word, *Best for this computer* marked. Under them,
- *  the chosen file's path; above, its role and licence. */
+ *  the chosen file's path; above, its role and licence. A name or a folder too long for its
+ *  line is cut in its middle, the choices' together (`middleCut`), so that each can still be
+ *  told from the others. */
 export function MainFileList(props: {
   choices: MainChoice[];
   value: string;
@@ -769,11 +795,22 @@ export function MainFileList(props: {
   licence: string | null;
 }) {
   const id = useId();
+  const tiles = useRef<HTMLDivElement>(null);
   const about = [props.role === null ? null : SLOT_LABEL[props.role], props.licence].filter((t): t is string => !!t);
   // The chosen file's path, unless its choice already says it whole.
   const path = visiblePath(props.path);
   const said = props.choices.find((c) => c.value === props.value)?.label === path;
-  const tiles = "grid grid-cols-[repeat(auto-fill,minmax(min(100%,11.5rem),1fr))] gap-x-2 gap-y-3.5 pt-2.5";
+  const names = props.choices.map((c) => c.label);
+  const unders = props.choices.map((c) => c.apart ?? "");
+  const layout: TileLayout = names.length === 1 ? "alone" : names.some((n) => unitCount(n) > NARROW_NAME) ? "wide" : "narrow";
+  const lines = [layout, ...names, ...unders].join("\n");
+  const nameRoom = useRoom(tiles, "name", TILE_ROOM[layout].name, lines);
+  const underRoom = useRoom(tiles, "under", TILE_ROOM[layout].under, lines);
+  const shownNames = middleCut(names, nameRoom.room, nameRoom.width);
+  const shownUnders = middleCut(unders, underRoom.room, underRoom.width);
+  const body = (c: MainChoice, i: number, mark: ReactNode) => (
+    <ChoiceBody choice={c} name={shownNames[i] ?? c.label} under={shownUnders[i] ?? ""} mark={mark} />
+  );
   return (
     <Section
       title={MODEL_DETAIL.mainFile}
@@ -782,23 +819,25 @@ export function MainFileList(props: {
     >
       {props.choices.length > 1 ? (
         <RadioGroup.Root
+          ref={tiles}
           aria-labelledby={id}
           value={props.value}
           onValueChange={(v) => props.onChange?.(v)}
-          className={tiles}
+          data-tiles={layout}
+          className={TILES[layout]}
         >
-          {props.choices.map((c) => (
+          {props.choices.map((c, i) => (
             <RadioGroup.Item key={c.value} value={c.value} className={`${TILE} hover:border-border-strong ${FOCUS_RING}`}>
-              <ChoiceBody choice={c} mark={<RadioMark />} />
+              {body(c, i, <RadioMark />)}
             </RadioGroup.Item>
           ))}
         </RadioGroup.Root>
       ) : (
-        <div className={tiles}>
-          {props.choices.map((c) => (
+        <div ref={tiles} data-tiles={layout} className={TILES[layout]}>
+          {props.choices.map((c, i) => (
             // One file alone takes the row, so its whole name shows.
-            <div key={c.value} data-state="checked" className={`${TILE} col-span-full`}>
-              <ChoiceBody choice={c} mark={<CircleCheck size={16} aria-hidden className="shrink-0 text-accent" />} />
+            <div key={c.value} data-state="checked" className={TILE}>
+              {body(c, i, <CircleCheck size={16} aria-hidden className="shrink-0 text-accent" />)}
             </div>
           ))}
         </div>
@@ -827,25 +866,48 @@ function RadioMark() {
   );
 }
 
-/** A main file choice's words: its name and size, what tells it from another choice of that
- *  name (on a line of its own: a tile is narrow, and a folder's name wraps rather than be cut
- *  off), its fit word (with its colour), and the best for this computer's mark. */
-function ChoiceBody(props: { choice: MainChoice; mark: ReactNode }) {
+/** One line of a tile, which may be cut in its middle (`middleCut`): `shown` is what is drawn,
+ *  `full` what a screen reader reads. With room for all of it the two are the same, and it is
+ *  drawn as it is. Never cut by the page at its end: that would hide what a cut keeps. */
+function CutLine(props: { line: "name" | "under"; full: string; shown: string; title?: string; className: string }) {
+  return (
+    <span data-cut={props.line} className={`overflow-hidden whitespace-nowrap ${props.className}`} title={props.title}>
+      {props.shown === props.full ? (
+        <bdi dir="ltr">{props.full}</bdi>
+      ) : (
+        <>
+          <span aria-hidden="true">
+            <bdi dir="ltr">{props.shown}</bdi>
+          </span>
+          <span className="sr-only">{props.full}</span>
+        </>
+      )}
+    </span>
+  );
+}
+
+/** A main file choice's words: its name and size, what tells it from another file of that name
+ *  (on a line of its own), its fit word (with its colour), and the best for this computer's
+ *  mark. `name` and `under` are its name and that line as drawn: cut in the middle where the
+ *  tile has no room for them, the whole of each still read by a screen reader. */
+function ChoiceBody(props: { choice: MainChoice; name: string; under: string; mark: ReactNode }) {
   const { choice: c } = props;
   return (
     <>
       <span className="flex min-w-0 items-center gap-2">
         {props.mark}
-        {/* A long file name is cut short here: its whole path is its tooltip. */}
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={visiblePath(c.value)}>
-          <bdi dir="ltr">{c.label}</bdi>
-        </span>
+        {/* A long file name is cut in its middle here: its whole path is its tooltip. */}
+        <CutLine line="name" full={c.label} shown={props.name} title={visiblePath(c.value)} className="min-w-0 flex-1 text-sm font-semibold" />
         <span className="shrink-0 text-sm text-fg-muted tabular-nums">{formatBytes(c.sizeBytes)}</span>
       </span>
       {c.apart && (
-        <span className="pl-6 text-sm break-words text-fg-muted">
-          <bdi dir="ltr">{c.apart}</bdi>
-        </span>
+        <CutLine
+          line="under"
+          full={c.apart}
+          shown={props.under || c.apart}
+          title={props.under && props.under !== c.apart ? c.apart : undefined}
+          className="pl-6 text-sm text-fg-muted"
+        />
       )}
       {c.fitKnown !== false && (
         <span className="flex items-start gap-1.5 pl-6 text-sm text-fg-muted">
