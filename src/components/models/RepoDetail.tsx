@@ -14,6 +14,7 @@ import { Badge } from "./Badge";
 import { CantOpenBox } from "./CantOpen";
 import { AddToComparison, Outside, shown } from "./Compare";
 import { tokenAction } from "./gated";
+import { useFileChecks } from "./useFileChecks";
 
 /** The most of a model card shown (the backend reads at most 256 KB of it). */
 const CARD_CHARS = 262_144;
@@ -45,26 +46,30 @@ function CompareVariant(props: { view: RepoView; variant: VariantView }) {
  * Where Download is on a file's row, for a file whose own first bytes say what the click would
  * find (`check`, 0.3.0 F7): Download when the chat can open it; the reason in words when it
  * cannot (an early layout, a speech or picture model, a kind the runner has not learned);
- * and "Not checked yet" beside a plain Download when they could not be read. That click reads
- * the file first, as every click does, and then starts or says why not.
+ * and "Not checked yet" beside a plain Download when they could not be read ("Checking…" while
+ * the checks of the page's files run, `checking`). That click reads the file first, as every
+ * click does, and then starts or says why not.
  */
-function DownloadSlot(props: { variant: VariantView; starting: boolean; onDownload: () => void }) {
+function DownloadSlot(props: { variant: VariantView; checking: boolean; starting: boolean; onDownload: () => void }) {
   const labelId = useId();
   const check = props.variant.check ?? null;
   const refused = refusedFileWords(check);
   if (refused) {
+    // As tall as the Download it stands for, so the row keeps its height when a check answers.
     return (
-      <span title={refused.title} className="text-xs text-fg-muted">
+      <span title={refused.title} className="border border-transparent py-1 text-xs text-fg-muted">
         {refused.short}
       </span>
     );
   }
   const read = check === "opens";
+  // One line whatever it says, so the row keeps its height when the check answers.
+  const label = props.checking ? CANT_OPEN.checkingFile : CANT_OPEN.notChecked;
   return (
     <>
       {!read && (
-        <span id={labelId} title={CANT_OPEN.notChecked.title} className="text-xs text-fg-muted">
-          {CANT_OPEN.notChecked.short}
+        <span id={labelId} title={label.title} className="text-xs whitespace-nowrap text-fg-muted">
+          {label.short}
         </span>
       )}
       <button
@@ -74,8 +79,9 @@ function DownloadSlot(props: { variant: VariantView; starting: boolean; onDownlo
         aria-describedby={read ? undefined : labelId}
         className={
           "flex items-center gap-1 rounded-md px-3 py-1 text-xs disabled:opacity-40 " +
-          // Filled only once the file was read and opens: no promise before the check.
-          (read ? "bg-accent text-accent-fg" : "border border-border hover:bg-bg-muted")
+          // Filled only once the file was read and opens: no promise before the check. The same
+          // box either way, so the row keeps its height when the check answers.
+          (read ? "border border-transparent bg-accent text-accent-fg" : "border border-border hover:bg-bg-muted")
         }
       >
         <Download size={12} aria-hidden /> Download
@@ -97,7 +103,10 @@ export function RepoDetail(props: {
   onBack: () => void;
   onStarted: () => void;
 }) {
-  const [view, setView] = useState<RepoView | null>(props.loaded ?? null);
+  const [read, setView] = useState<RepoView | null>(props.loaded ?? null);
+  // [0.3.0 F7, fix round 1] The page shows at once; its rows fill in when the checks of its
+  // files answer, asked once it shows.
+  const { view, checking } = useFileChecks(read);
   const [error, setError] = useState<ErrorInfo | null>(null);
   // Counts the reads asked for after the first (one that failed for want of a token).
   const [again, setAgain] = useState(0);
@@ -233,7 +242,15 @@ export function RepoDetail(props: {
                   </p>
                   {/* A verdict only for a file that was read and opens (or is on this computer):
                       "Fits" beside "Not checked yet" or "Can't be read" would promise too much. */}
-                  {v.fit && !cantOpen && (v.installed || v.check === "opens") && <FitBadge fit={v.fit} />}
+                  {v.fit &&
+                    !cantOpen &&
+                    (v.installed || v.check === "opens" ? (
+                      <FitBadge fit={v.fit} />
+                    ) : (
+                      // [0.3.0 F7, fix round 1] The verdict's line, kept blank until there is one: the
+                      // row keeps its height when the check of its file answers.
+                      <p aria-hidden className="mt-0.5 h-4" />
+                    ))}
                   {!v.hasChecksum && (
                     <p className="text-xs text-fg-muted">No checksum is published for this file.</p>
                   )}
@@ -248,7 +265,7 @@ export function RepoDetail(props: {
                     {noUpdate ? noUpdate.short : CANT_OPEN.short}
                   </span>
                 ) : (
-                  <DownloadSlot variant={v} starting={starting} onDownload={() => void download(v)} />
+                  <DownloadSlot variant={v} checking={checking} starting={starting} onDownload={() => void download(v)} />
                 )}
               </li>
             ))}

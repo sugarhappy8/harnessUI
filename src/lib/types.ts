@@ -417,11 +417,16 @@ export interface VariantView {
   fit: FitResult | null;
   installed: boolean;
   hasChecksum: boolean;
-  /** [0.3.0 F7] What this file's own first bytes say, read when the page was made: what the
-   *  click on Download would find. Null or left out: they could not be read (the row says
-   *  "Not checked yet", and the click reads them first). */
+  /** [0.3.0 F7] What this file's own first bytes say: what the click on Download would find.
+   *  The page comes with it only where it was known without a request; null or left out
+   *  otherwise, and the page asks for the rest once it shows (`hubFileChecks`): the row says
+   *  "Checking…", then the verdict or "Not checked yet". The click reads the file first. */
   check?: FileCheck | null;
 }
+
+/** [0.3.0 F7] What `hub_file_checks` found, by the path of each row's first file: null where it
+ *  has no verdict (not read in time, not asked for, or the first bytes do not say). */
+export type FileChecks = Record<string, FileCheck | null>;
 
 /** Why a model cannot be opened and no update would change it: a picture or video model, a
  *  speech or sound model (neither is for chat), or a file in an early layout of its kind. */

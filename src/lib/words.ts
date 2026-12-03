@@ -407,6 +407,12 @@ export const CANT_OPEN = {
     short: "Not checked yet",
     title: "The app could not read this file yet. Download reads it first, and starts only if this version can open it.",
   },
+  /** The same row while the app reads the start of its file, after the page has shown: quiet,
+   *  and no promise; Download already works as on a row not checked yet. */
+  checkingFile: {
+    short: "Checking…",
+    title: "The app is reading the start of this file. Download reads it first too, and starts only if this version can open it.",
+  },
   /** The chat header, after a load that no second try can pass: the way out, in place of Try
    *  again or Load. It opens the model list. */
   chooseAnother: "Choose another model",

@@ -6,6 +6,7 @@ import type {
   CompareFacts,
   CompareItem,
   ErrorInfo,
+  FileCheck,
   FileFacts,
   FitResult,
   HubFacts,
@@ -19,6 +20,7 @@ import type {
 const ipcMock = vi.hoisted(() => ({
   isTauri: () => true,
   hubRepo: vi.fn<(repo: string, ctx: number | null) => Promise<RepoView>>(),
+  hubFileChecks: vi.fn<(repo: string, revision: string) => Promise<Record<string, FileCheck | null>>>(),
   compareFacts: vi.fn<(items: CompareItem[], ctx: number | null) => Promise<CompareFacts[]>>(),
   catalogList: vi.fn<(ctx: number | null) => Promise<CatalogListEntry[]>>(),
 }));
@@ -193,6 +195,8 @@ beforeEach(() => {
   factsFor = (item, ctx) => facts(item, ctx);
   ipcMock.compareFacts.mockImplementation(async (items, ctx) => items.map((i) => factsFor(i, ctx)));
   ipcMock.catalogList.mockImplementation(async () => [listEntry("one"), listEntry("two")]);
+  // The checks of a page's files, asked once its page is read: by default they find nothing more.
+  ipcMock.hubFileChecks.mockResolvedValue({});
   ipcMock.hubRepo.mockImplementation(async (repo, ctx) =>
     repoView(repo, ctx ?? 8192, [variant("Q2_K", 2e9, "green"), variant("Q4_K_M", 4e9, "green"), variant("Q8_0", 8e9, "red")]),
   );
@@ -491,6 +495,43 @@ describe("Compare: a repository's file", () => {
       // On this computer: judged from the file itself.
       "Q8_0: large file, almost the original quality · 8.0 GB · Fits",
     ]);
+  });
+
+  // Fix round 1: the page no longer waits for its files' first bytes, so the Change menu asks for
+  // them as the page does (once), says Checking… until they answer, and then what they found.
+  it("fills in Change, and the pick's line, once the checks of the page's files answer", async () => {
+    let settle: (checks: Record<string, FileCheck | null>) => void = () => undefined;
+    ipcMock.hubFileChecks.mockReturnValue(new Promise((resolve) => (settle = resolve)));
+    ipcMock.hubRepo.mockImplementation(async (repo, ctx) =>
+      repoView(repo, ctx ?? 8192, [
+        variant("Q2_K", 2e9, "green"),
+        { ...variant("Q4_K_M", 4e9, "green"), check: null },
+        { ...variant("Q5_K_M", 5e9, "green"), check: null },
+      ]),
+    );
+    useCompare.setState({ entries: [{ repo: "someone/alpha-GGUF", file: null }] });
+    await show();
+    // Picked by the estimate, before its own bytes were read: not said yet.
+    expect(useCompare.getState().entries).toEqual([{ repo: "someone/alpha-GGUF", file: "alpha-Q5_K_M.gguf" }]);
+    expect(screen.queryByText(/Picked for you/)).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    });
+    const files = () => within(screen.getByRole("group", { name: "Files in this repository" })).getAllByRole("button");
+    expect(files().map((b) => b.textContent)).toEqual([
+      "Q2_K: very small file, noticeably lower quality · 2.0 GB · Fits",
+      "Q4_K_M: smaller file, good quality · 4.0 GB · Checking…",
+      "Q5_K_M: medium file, very good quality · 5.0 GB · Checking…",
+    ]);
+    await act(async () => settle({ "alpha-Q2_K.gguf": "opens", "alpha-Q4_K_M.gguf": "speech", "alpha-Q5_K_M.gguf": "opens" }));
+    expect(files().map((b) => b.textContent)).toEqual([
+      "Q2_K: very small file, noticeably lower quality · 2.0 GB · Fits",
+      "Q4_K_M: smaller file, good quality · 4.0 GB · Not for chat",
+      "Q5_K_M: medium file, very good quality · 5.0 GB · Fits",
+    ]);
+    expect(screen.getByText("Picked for you: the largest file that fits.")).toBeTruthy();
+    expect(ipcMock.hubFileChecks).toHaveBeenCalledTimes(1);
+    expect(ipcMock.hubFileChecks).toHaveBeenCalledWith("someone/alpha-GGUF", "a".repeat(40));
   });
 
   it("does not say a file fits that was picked before it could be read", async () => {

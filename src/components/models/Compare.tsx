@@ -38,6 +38,7 @@ import { toErrorInfo } from "../../store/app";
 import { FitBadge } from "../FitBadge";
 import { SafeLink } from "../Markdown";
 import { OPEN_TOKEN_SETTINGS, tokenAction } from "./gated";
+import { useFileChecks } from "./useFileChecks";
 
 // Models → Compare (0.0.6 item 4): up to four models side by side, each row a plain
 // question, each answer with where it comes from (D6): the publisher's model card (signed
@@ -1014,7 +1015,9 @@ function FileChange(props: {
 }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
-  const view = props.repoView?.ctx === props.ctx ? props.repoView.view : null;
+  // [0.3.0 F7, fix round 1] The page comes without waiting for its files' first bytes: the rows
+  // fill in when the checks of its files answer, as on the page itself.
+  const { view, checking } = useFileChecks(props.repoView?.ctx === props.ctx ? props.repoView.view : null);
   const picked = view?.variants.find((v) => v.files[0]?.path === props.file);
   // The model runner cannot open this repository's files: no file "fits" and none is "picked
   // for you" because it does.
@@ -1077,7 +1080,13 @@ function FileChange(props: {
                 {current && <Check size={11} className="mr-1 inline" aria-hidden />}
                 {/* A label without a quantisation is the uploader's file name. */}
                 <Outside text={fileWords(v.label) ?? v.label} cap={80} /> · {formatBytes(v.totalSize)}
-                {refused ? ` · ${refused.short}` : v.fit && !cantOpen && verdictHolds(v) ? ` · ${FIT_WORDS[v.fit.verdict]}` : ""}
+                {refused
+                  ? ` · ${refused.short}`
+                  : v.fit && !cantOpen && verdictHolds(v)
+                    ? ` · ${FIT_WORDS[v.fit.verdict]}`
+                    : checking && !v.installed && !v.check
+                      ? ` · ${CANT_OPEN.checkingFile.short}`
+                      : ""}
               </button>
             );
           })}
