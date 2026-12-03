@@ -174,8 +174,10 @@ const components: Components = {
   },
   img: ({ src, alt }) => <SafeImage src={src} alt={alt} />,
   pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+  // Code reads left to right, also inside a sentence in Arabic or Hebrew; its own `dir` also
+  // leaves it out when a paragraph or a list finds its direction from its words.
   code: ({ children, className }) => (
-    <code className={(className ?? "") + " rounded-md bg-bg-muted px-1 py-0.5 font-mono text-[13px]"}>
+    <code dir="ltr" className={(className ?? "") + " rounded-md bg-bg-muted px-1 py-0.5 font-mono text-[13px]"}>
       {children}
     </code>
   ),

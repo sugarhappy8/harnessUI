@@ -148,6 +148,13 @@ describe("Markdown blocks (0.3.0 C2)", () => {
     for (const block of container.querySelectorAll("h2, p, ul, ol")) {
       expect(block.getAttribute("dir"), block.tagName).toBe("auto");
     }
+    // Code always reads left to right, also inside an Arabic sentence, and is left out when the
+    // sentence's own direction is found: a list item that starts with `\S+` and goes on in
+    // Arabic still reads from the right.
+    const mixed = render(<Markdown text={"- `\\S+` تعني حرفاً واحداً\n\n```\nGET /api\n```"} />).container;
+    const codes = [...mixed.querySelectorAll("code")];
+    expect(codes).toHaveLength(2);
+    for (const code of codes) expect(code.getAttribute("dir")).toBe("ltr");
     // A list's bullets sit in its padding at its start, which is the right for a list that
     // reads from the right: never outside the column.
     for (const list of container.querySelectorAll("ul, ol")) {
