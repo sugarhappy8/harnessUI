@@ -4,6 +4,7 @@ import type { ApprovalRequest, KeepAsking } from "../lib/types";
 import { useApprovalMode, useChatMode } from "../lib/approvalMode";
 import { toErrorInfo, useApp } from "../store/app";
 import { useInputDelay } from "../lib/useInputDelay";
+import { BOX, GHOST_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 
 /**
  * Clicks and keys on a card are ignored for this long after it appears (13.3), and again
@@ -32,6 +33,11 @@ export const KEEP_ASKING_TEXT: Record<KeepAsking, string> = {
   markedDestructive: "its server marks this tool as destructive, or you set it to always ask",
   hidden: "what it will do cannot be checked",
 };
+
+/** [0.3.0 C3] The card's answers: Studio's secondary button, none of them drawn as the one to
+ *  press. Deny is in the danger colour, so the way out is easy to find. Each ignores clicks for
+ *  a moment after the card appears (`aria-disabled`). */
+const ANSWER = `${SECONDARY_BUTTON} aria-disabled:opacity-50`;
 
 /** Why a card shows although the chat is in Allow all and the action is not one that always asks. */
 export const ALLOW_ALL_AFTER_UNTRUSTED =
@@ -90,52 +96,51 @@ export function ApprovalCard(props: {
       role="alertdialog"
       aria-labelledby={`approval-${request.id}-title`}
       aria-describedby={`approval-${request.id}-preview`}
-      className="enter my-2 rounded-xl border border-warning/60 bg-surface p-3.5 text-sm shadow-float"
+      className="enter rounded-2xl border border-border bg-surface p-4 text-sm shadow-soft"
       onKeyDown={(e) => {
         // Enter must never approve.
         if (e.key === "Enter" && (e.target as HTMLElement).tagName !== "TEXTAREA") e.preventDefault();
       }}
     >
-      <div className="flex items-start gap-2">
-        {always ? (
-          <ShieldAlert size={16} className="mt-0.5 shrink-0 text-warning" aria-hidden />
-        ) : (
-          <ShieldQuestion size={16} className="mt-0.5 shrink-0 text-fg-muted" aria-hidden />
-        )}
+      <div className="flex items-start gap-3">
+        {/* In the warning colour: the reply waits for this answer. */}
+        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-warning/10 text-warning">
+          {always ? <ShieldAlert size={18} aria-hidden /> : <ShieldQuestion size={18} aria-hidden />}
+        </span>
         <div className="min-w-0 flex-1">
-          <p id={`approval-${request.id}-title`} className="font-medium break-words">
+          <p id={`approval-${request.id}-title`} className="text-section break-words">
             {request.summary}
           </p>
-          <p className="text-xs text-fg-muted">
+          <p className="text-meta">
             {request.tool} · {request.server}
             {request.reason === "recoveredFromText" && " · recovered from text"}
           </p>
-          {reason && <p className="mt-1 text-xs">{reason}</p>}
+          {reason && <p className="mt-1.5">{reason}</p>}
         </div>
       </div>
       <pre
         id={`approval-${request.id}-preview`}
-        className="mt-2 max-h-64 overflow-auto rounded-md bg-bg p-2 font-mono text-xs whitespace-pre-wrap break-all"
+        className="mt-3 max-h-64 overflow-auto rounded-lg border border-border bg-bg-subtle p-2.5 font-mono text-xs whitespace-pre-wrap break-all"
       >
         {request.preview}
       </pre>
       {showNote && (
-        <label className="mt-2 block text-xs">
+        <label className="mt-3 block text-meta">
           Note for the model (optional)
           <textarea
             value={note}
             onChange={(e) => setNote(e.target.value)}
             rows={2}
-            className="mt-1 w-full rounded-md border border-border bg-bg p-2 text-sm"
+            className={`mt-1 block w-full resize-y text-fg ${BOX}`}
           />
         </label>
       )}
-      <div className="mt-2 flex flex-wrap items-center gap-2">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => decide("allowOnce")}
           aria-disabled={!armed}
-          className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted aria-disabled:opacity-50"
+          className={ANSWER}
         >
           Allow once
         </button>
@@ -144,7 +149,7 @@ export function ApprovalCard(props: {
             type="button"
             onClick={() => decide("allowForChat")}
             aria-disabled={!armed}
-            className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted aria-disabled:opacity-50"
+            className={ANSWER}
           >
             Allow for this chat
           </button>
@@ -154,7 +159,7 @@ export function ApprovalCard(props: {
             type="button"
             onClick={() => armedRef.current && allowAllInChat()}
             aria-disabled={!armed}
-            className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted aria-disabled:opacity-50"
+            className={ANSWER}
           >
             Allow all in this chat
           </button>
@@ -164,12 +169,12 @@ export function ApprovalCard(props: {
           type="button"
           onClick={() => decide("deny")}
           aria-disabled={!armed}
-          className="rounded-md bg-danger px-3 py-1 text-white aria-disabled:opacity-50"
+          className={`${ANSWER} font-medium text-danger hover:border-danger/50`}
         >
           Deny
         </button>
         {!showNote && (
-          <button type="button" className="text-xs underline" onClick={() => setShowNote(true)}>
+          <button type="button" className={GHOST_BUTTON} onClick={() => setShowNote(true)}>
             Add a note
           </button>
         )}
