@@ -10,6 +10,8 @@
 //! - [`speak`]: read aloud, a text spoken and handed back, with nothing kept.
 //! - [`dto`]: the shapes the webview reads (`src/components/voice/types.ts`).
 //! - [`errors`]: every sentence a Voice error shows.
+//! - [`import`]: a person's own voice model files: what they are, and adding them, copied into
+//!   the models folder or used where they are.
 //! - [`commands`]: the commands, each for the main window alone.
 //! - [`models`]: the voice models: the installed list and the catalog's suggestions, a
 //!   suggested model's download, its first load and its delete.
@@ -27,6 +29,7 @@ pub mod commands;
 pub mod dto;
 pub mod engine;
 pub mod errors;
+pub mod import;
 pub mod models;
 pub mod prefs;
 pub mod search;

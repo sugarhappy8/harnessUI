@@ -269,3 +269,5 @@ voice_model_delete
 voice_search
 voice_repo
 voice_download_repo
+voice_inspect_files
+voice_add_files

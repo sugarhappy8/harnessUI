@@ -462,6 +462,34 @@ pub struct VoiceRepoDetail {
     pub installed_id: Option<String>,
 }
 
+/// What a person's own files are, as `voice_inspect_files` answers it. The paths and the name
+/// come from the person's computer, so its `Debug` output leaves them out.
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceFilesInspection {
+    /// Full paths of the model file and the speech part, when found.
+    pub backbone: Option<String>,
+    pub mmproj: Option<String>,
+    pub verdict: models::voice::VoiceVerdict,
+    /// The name the model gets, from the model file's name.
+    pub name: String,
+    pub size_bytes: u64,
+    /// Both files are already in the models folder (they are then used where they are).
+    pub inside_models: bool,
+}
+
+impl std::fmt::Debug for VoiceFilesInspection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VoiceFilesInspection")
+            .field("backbone", &self.backbone.as_ref().map(|_| "…"))
+            .field("mmproj", &self.mmproj.as_ref().map(|_| "…"))
+            .field("verdict", &self.verdict)
+            .field("size_bytes", &self.size_bytes)
+            .field("inside_models", &self.inside_models)
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -885,6 +913,36 @@ mod tests {
         ] {
             assert_eq!(serde_json::to_value(fit).unwrap(), word);
         }
+        let inspection = VoiceFilesInspection {
+            backbone: Some("/home/me/Secret/Kokoro-82M-F32.gguf".into()),
+            mmproj: None,
+            verdict: VoiceVerdict::CantRun {
+                reason: CantRun::NoSpeechPart,
+                projector: None,
+            },
+            name: "Kokoro 82M F32".into(),
+            size_bytes: 61,
+            inside_models: false,
+        };
+        let value = serde_json::to_value(&inspection).unwrap();
+        assert_eq!(
+            keys(&value),
+            [
+                "backbone",
+                "insideModels",
+                "mmproj",
+                "name",
+                "sizeBytes",
+                "verdict"
+            ]
+        );
+        assert_eq!(value["mmproj"], serde_json::Value::Null);
+        // The person's folders and file names stay out of a Debug output.
+        let shown = format!("{inspection:?}");
+        assert!(
+            !shown.contains("Secret") && !shown.contains("Kokoro"),
+            "{shown}"
+        );
     }
 
     /// A voice's name, a file's name and the paths of a person's recordings never show in a

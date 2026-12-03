@@ -393,6 +393,8 @@ pub fn run() {
             voice::search::voice_search,
             voice::search::voice_repo,
             voice::search::voice_download_repo,
+            voice::import::voice_inspect_files,
+            voice::import::voice_add_files,
         ])
         .setup(|app| {
             let handle = app.handle().clone();

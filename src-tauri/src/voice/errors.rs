@@ -478,7 +478,7 @@ pub fn cant_run(reason: models::voice::CantRun) -> AppError {
     )
 }
 
-// ---- models from Hugging Face (V9) ------------------------------
+// ---- models from Hugging Face and a person's own files (V9) ------------------------------
 
 /// A searched model's download named a version that is not a pinned commit.
 pub fn version_not_pinned() -> AppError {
@@ -508,6 +508,57 @@ pub fn no_checksum() -> AppError {
         "This model's files can't be checked after they download.",
         "Pick another voice model.",
         "a file of the pair has no SHA-256 in the repository's listing",
+    )
+}
+
+/// *Add a model file* was given no file, or more than two.
+pub fn one_or_two_files() -> AppError {
+    AppError::new(
+        "bad_request",
+        "Pick one or two model files.",
+        "Pick the model file and its speech part.",
+        "voice_inspect_files takes one or two paths",
+    )
+}
+
+/// A file a person picked is not a model file Voice reads (by its name).
+pub fn not_a_voice_file() -> AppError {
+    AppError::new(
+        "voice_not_a_model_file",
+        "This is not a voice model file Voice can read.",
+        "Pick the model file and its speech part.",
+        "the file's name does not end in .gguf",
+    )
+}
+
+/// *Add a model file* was given the same file twice.
+pub fn same_file_twice() -> AppError {
+    AppError::new(
+        "bad_request",
+        "The model file and its speech part must be two different files.",
+        "Pick the model file and its speech part.",
+        "the backbone and the mmproj are the same file",
+    )
+}
+
+/// A person's file could not be read or copied into the models folder. `details` say how,
+/// without the path.
+pub fn import_failed(details: impl Into<String>) -> AppError {
+    AppError::new(
+        "voice_import_failed",
+        "Voice could not read or copy the file.",
+        "Check that the file is still there and the models folder has room, then try again.",
+        details,
+    )
+}
+
+/// A person's file changed while it was being copied.
+pub fn import_changed() -> AppError {
+    AppError::new(
+        "voice_import_changed",
+        "The file changed while it was being copied.",
+        "Try again when nothing else is writing to it.",
+        "the file's size or contents changed during the copy",
     )
 }
 
@@ -590,6 +641,11 @@ mod tests {
             version_not_pinned(),
             pair_not_in_model(),
             no_checksum(),
+            one_or_two_files(),
+            not_a_voice_file(),
+            same_file_twice(),
+            import_failed("disk full"),
+            import_changed(),
         ];
         for e in &errors {
             for sentence in [&e.message, &e.next_step] {

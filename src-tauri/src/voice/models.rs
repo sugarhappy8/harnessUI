@@ -306,12 +306,12 @@ pub(crate) fn plan_group(
 
 /// How much of a backbone is read for its verdict: its kind and type are its first keys, and
 /// Kokoro's whole metadata is 38 MB of pronunciations.
-const BACKBONE_PREFIX: u64 = 256 * 1024;
+pub(crate) const BACKBONE_PREFIX: u64 = 256 * 1024;
 
 /// Reads the verdict of the two files at `backbone` and `mmproj` from disk: the backbone's
 /// first bytes and the mmproj's whole header ([`models::voice::judge_pair`]). A file that
 /// does not read is [`models::voice::CantRun::NotRead`].
-fn verdict_on_disk(backbone: &Path, mmproj: &Path) -> VoiceVerdict {
+pub(crate) fn verdict_on_disk(backbone: &Path, mmproj: &Path) -> VoiceVerdict {
     use std::io::Read;
     let not_read = VoiceVerdict::CantRun {
         reason: models::voice::CantRun::NotRead,

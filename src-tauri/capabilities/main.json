@@ -295,6 +295,8 @@
     "allow-voice-model-delete",
     "allow-voice-search",
     "allow-voice-repo",
-    "allow-voice-download-repo"
+    "allow-voice-download-repo",
+    "allow-voice-inspect-files",
+    "allow-voice-add-files"
   ]
 }
