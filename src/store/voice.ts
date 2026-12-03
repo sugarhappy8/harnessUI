@@ -424,6 +424,17 @@ export function stopAllPlayback(): void {
   stop?.();
 }
 
+/** The ids of the downloads that installed model `id`, among the app's download groups. */
+function downloadsOf(id: string | null): Set<string> {
+  if (id === null) return new Set();
+  return new Set(
+    useDownloads
+      .getState()
+      .groups.filter((g: VoiceDownloadGroup) => g.voiceModelId === id)
+      .map((g) => g.id),
+  );
+}
+
 export const useVoice = create<VoiceState>()((set, get) => {
   /** While the preferences have no default model that is installed, model `id` becomes the
    *  default, so reading aloud in a chat has a model without a visit to Settings. A save that
@@ -453,10 +464,14 @@ export const useVoice = create<VoiceState>()((set, get) => {
     models = { ...models, installed };
     const before = get().modelId;
     const modelId = isInstalled(models, before) ? before : startingModel(models, get().prefs);
+    // Chosen here (the first download on the first run), its download has nothing left to
+    // offer: its card is not to say *Use it* for what has happened already.
+    const used = modelId !== before ? downloadsOf(modelId) : new Set<string>();
     set((s) => ({
       models,
       modelId,
       voice: modelId === before ? s.voice : voiceFor(s.voice, models.installed.find((m) => m.id === modelId)),
+      doneDownloads: used.size === 0 ? s.doneDownloads : s.doneDownloads.filter((g) => !used.has(g)),
     }));
     if (modelId !== null && modelId !== before) saveDefault(modelId, get().prefs, models);
   }
@@ -538,12 +553,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
     // Closed, Get models takes its detail panel with it.
     showGetModels: (open) => set(open ? { getModelsOpen: true } : { getModelsOpen: false, detail: null, detailError: null }),
     pickModel: (id) => {
-      const its = new Set(
-        useDownloads
-          .getState()
-          .groups.filter((g: VoiceDownloadGroup) => g.voiceModelId === id)
-          .map((g) => g.id),
-      );
+      const its = downloadsOf(id);
       set((s) => ({
         modelId: id,
         getModelsOpen: false,
@@ -738,12 +748,14 @@ export function followVoice(): () => void {
       if (stopped || (group.status !== "done" && group.status !== "cancelled")) return;
       const s = useVoice.getState();
       if (!isVoiceDownload(group, s.models)) return;
-      if (group.status === "done" && !s.doneDownloads.includes(group.id)) {
+      const installed = (group as VoiceDownloadGroup).voiceModelId;
+      // Kept until its model is used; a model already in use (chosen as the models were read
+      // before this event came) has nothing left to offer.
+      if (group.status === "done" && !s.doneDownloads.includes(group.id) && (installed == null || installed !== s.modelId)) {
         useVoice.setState({ doneDownloads: [group.id, ...s.doneDownloads] });
       }
       // A repository's page read before says which model its download installed.
       const page = s.repos[group.repo];
-      const installed = (group as VoiceDownloadGroup).voiceModelId;
       if (group.status === "done" && installed != null && page !== undefined) {
         useVoice.setState({ repos: { ...s.repos, [group.repo]: { ...page, installedId: installed } } });
       }

@@ -2998,6 +2998,8 @@ export const VOICE = {
     from: (repo: string) => `${repo} on Hugging Face`,
     download: LOCAL_MODELS.download,
     installed: GET_MODELS.installed,
+    /** The model Voice speaks with now: nothing to download, nothing to *Use*. */
+    inUse: "In use",
   },
   /** The clips: the list's name, what it says before any clip is made, and the button that
    *  reads the page of older ones. */

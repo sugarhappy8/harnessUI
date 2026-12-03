@@ -18,7 +18,8 @@ import type { SuggestedVoiceModel, VoiceDownloadGroup } from "./types";
 // clones), its licence badge, its size, and one Download. While it downloads, the card shows the
 // download as Studio shows one (studio/DownloadState.tsx): how far it got, its bar, Pause or
 // Resume and Cancel, which are the app's own download commands; once done, "Ready" with *Use
-// it*. A model already on this computer says "Installed", with *Use it*. Shown under "Get a
+// it*. A model already on this computer says "Installed", with *Use it*; the one Voice speaks
+// with now says "In use", with nothing to press. Shown under "Get a
 // voice model" while no model is chosen, and in Get models.
 
 const NONE: SuggestedVoiceModel[] = [];
@@ -74,6 +75,8 @@ function SuggestedCard(props: { model: SuggestedVoiceModel }) {
   const download = useDownloads((s) => shownDownload(s.groups, done, model));
   const [starting, setStarting] = useState(false);
   const installedId = model.installedId;
+  // The model Voice speaks with now: *Use it* would do what has happened already.
+  const inUse = useVoice((s) => installedId !== null && s.modelId === installedId);
 
   /** Download: its progress then comes on this card; why it did not start goes to the banner. */
   function start() {
@@ -114,7 +117,7 @@ function SuggestedCard(props: { model: SuggestedVoiceModel }) {
             name={model.name}
             // Offered once the model is listed as installed (the models are read again as its
             // download ends).
-            onUse={installedId !== null ? () => pickModelAndFocus(installedId) : undefined}
+            onUse={installedId !== null && !inUse ? () => pickModelAndFocus(installedId) : undefined}
           />
         ) : (
           <>
@@ -123,11 +126,11 @@ function SuggestedCard(props: { model: SuggestedVoiceModel }) {
               {installedId !== null && (
                 <span className="inline-flex items-center gap-1.5 text-sm font-medium text-success">
                   <CircleCheck size={15} aria-hidden />
-                  {VOICE.card.installed}
+                  {inUse ? VOICE.card.inUse : VOICE.card.installed}
                 </span>
               )}
             </span>
-            {installedId !== null ? (
+            {inUse ? null : installedId !== null ? (
               <button type="button" aria-describedby={nameId} className={ACTION} onClick={() => pickModelAndFocus(installedId)}>
                 {STUDIO_DOWNLOADS.useIt}
                 <ArrowRight size={14} aria-hidden />

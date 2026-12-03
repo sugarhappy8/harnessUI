@@ -168,7 +168,10 @@ function RepoPage(props: { page: VoiceRepoDetail; tokenSaved: boolean | null }) 
   const [problem, setProblem] = useState<ErrorInfo | null>(null);
   const { group, usable } = useRepoDownload(page.repo);
   const installedId = page.installedId;
-  const installedHere = useVoice((s) => installedId !== null && (s.models?.installed.some((m) => m.id === installedId) ?? false));
+  // Installed, and not the model Voice speaks with now (*Use it* would do what has happened).
+  const installedHere = useVoice(
+    (s) => installedId !== null && installedId !== s.modelId && (s.models?.installed.some((m) => m.id === installedId) ?? false),
+  );
   const index = picked ?? page.chosen ?? 0;
   const pair = page.pairs[index] ?? page.pairs[0] ?? null;
   const works = page.verdict.kind === "works";

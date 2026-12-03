@@ -509,6 +509,8 @@ describe("following the backend", () => {
   });
 
   it("download-progress keeps the app's download groups up, and a voice model's finished download reads the models again", async () => {
+    // Another model is chosen, so the download is kept until its model is used.
+    saved({ models: models([QWEN_READY]) });
     await useVoice.getState().load();
     const stop = followVoice();
     await flush();
@@ -517,15 +519,41 @@ describe("following the backend", () => {
     expect(useDownloads.getState().groups.map((g) => g.id)).toEqual(["voice-group-1"]);
     expect(useVoice.getState().doneDownloads).toEqual([]);
     expect(api.voiceModels).not.toHaveBeenCalled();
-    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    vi.mocked(api.voiceModels).mockResolvedValue(models([QWEN_READY, KOKORO]));
     heard.download!(download({ status: "done", bytesDone: 270_000_000 }));
     await flush();
+    expect(useVoice.getState().modelId).toBe(QWEN_READY.id);
     expect(useVoice.getState().doneDownloads).toEqual(["voice-group-1"]);
     expect(api.voiceModels).toHaveBeenCalledTimes(1);
-    expect(useVoice.getState().models?.installed).toEqual([KOKORO]);
+    expect(useVoice.getState().models?.installed).toEqual([QWEN_READY, KOKORO]);
     // Said twice, it is listed once.
     heard.download!(download({ status: "done", bytesDone: 270_000_000 }));
     expect(useVoice.getState().doneDownloads).toEqual(["voice-group-1"]);
+    stop();
+  });
+
+  it("the first download on the first run: the store chooses its model, so the download is not kept as one still to use", async () => {
+    await useVoice.getState().load();
+    const stop = followVoice();
+    await flush();
+    expect(useVoice.getState().modelId).toBeNull();
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    heard.download!(download({ status: "done", bytesDone: 270_000_000 }));
+    await flush();
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    expect(useVoice.getState().doneDownloads).toEqual([]);
+    // Its models event read first: the download's end that follows is not kept either.
+    useVoice.setState(INITIAL, true);
+    useDownloads.setState({ groups: [] });
+    vi.mocked(api.voiceModels).mockResolvedValue(models());
+    await useVoice.getState().load();
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    heard.modelsChanged!();
+    await flush();
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    heard.download!(download({ status: "done", bytesDone: 270_000_000 }));
+    await flush();
+    expect(useVoice.getState().doneDownloads).toEqual([]);
     stop();
   });
 
@@ -798,6 +826,20 @@ describe("Make again", () => {
     expect(useVoice.getState().makeAgain(own)).toEqual({ model: true, voice: true });
     expect(useVoice.getState().voice).toEqual({ kind: "default" });
   });
+
+  it("a clip whose model's voices are not known yet keeps its built-in voice by its name; a deleted voice is still not found", async () => {
+    const unloaded = { ...KOKORO, voices: null, defaultVoice: null };
+    saved({ models: models([unloaded]) });
+    await useVoice.getState().load();
+    expect(useVoice.getState().makeAgain(clip({ voiceLabel: "bm_george" }))).toEqual({ model: true, voice: true });
+    expect(useVoice.getState().voice).toEqual({ kind: "builtIn", name: "bm_george" });
+    // A voice of the person's is still found as theirs.
+    expect(useVoice.getState().makeAgain(clip({ voiceLabel: "Mira" }))).toEqual({ model: true, voice: true });
+    expect(useVoice.getState().voice).toEqual({ kind: "own", voiceId: "voice-mira" });
+    // A voice that was deleted is no built-in voice, known or not.
+    expect(useVoice.getState().makeAgain(clip({ voiceLabel: "voice deleted" }))).toEqual({ model: true, voice: false });
+    expect(useVoice.getState().voice).toEqual({ kind: "default" });
+  });
 });
 
 describe("the playback speed", () => {
@@ -838,20 +880,6 @@ describe("one sound at a time", () => {
     expect(first).not.toHaveBeenCalled();
     stopAllPlayback();
     expect(first).toHaveBeenCalledTimes(1);
-  });
-
-  it("a clip whose model's voices are not known yet keeps its built-in voice by its name; a deleted voice is still not found", async () => {
-    const unloaded = { ...KOKORO, voices: null, defaultVoice: null };
-    saved({ models: models([unloaded]) });
-    await useVoice.getState().load();
-    expect(useVoice.getState().makeAgain(clip({ voiceLabel: "bm_george" }))).toEqual({ model: true, voice: true });
-    expect(useVoice.getState().voice).toEqual({ kind: "builtIn", name: "bm_george" });
-    // A voice of the person's is still found as theirs.
-    expect(useVoice.getState().makeAgain(clip({ voiceLabel: "Mira" }))).toEqual({ model: true, voice: true });
-    expect(useVoice.getState().voice).toEqual({ kind: "own", voiceId: "voice-mira" });
-    // A voice that was deleted is no built-in voice, known or not.
-    expect(useVoice.getState().makeAgain(clip({ voiceLabel: "voice deleted" }))).toEqual({ model: true, voice: false });
-    expect(useVoice.getState().voice).toEqual({ kind: "default" });
   });
 });
 
