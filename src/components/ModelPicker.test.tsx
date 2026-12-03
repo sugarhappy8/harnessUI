@@ -158,7 +158,6 @@ describe("ModelPicker: a model this version can't open yet", () => {
     const items = screen.getAllByRole("menuitem").filter((el) => !/^Settings for this model/.test(el.getAttribute("aria-label") ?? ""));
     const dim = items.find((el) => el.textContent?.includes("new.gguf"));
     expect(dim?.textContent).toContain("can't be used");
-    expect(dim?.getAttribute("title")).toContain("Its settings say why");
     expect(dim?.getAttribute("aria-disabled")).toBe("true");
     await act(async () => {
       fireEvent.click(dim as HTMLElement);
@@ -169,5 +168,44 @@ describe("ModelPicker: a model this version can't open yet", () => {
     expect(ok?.getAttribute("aria-disabled")).toBeNull();
     // Its settings stay reachable: they say why.
     expect(screen.getByRole("menuitem", { name: "Settings for this model: new.gguf" })).toBeTruthy();
+  });
+
+  // Fix round 1: the row's reason was a sentence of its own ("… Its settings say why."), and only
+  // a tooltip. It is the one sentence the model's page, the chat header and its Installed row
+  // say for that file, and a screen reader is told it as the row's description.
+  it("says the reason the model's page says, where a screen reader finds it", async () => {
+    useApp.setState({
+      modelOptions: [
+        { ref: "local:/models/ok.gguf", label: "ok.gguf", source: "local", contextLength: null },
+        { ref: "local:/models/new.gguf", label: "new.gguf", source: "local", contextLength: null, cantOpen: true },
+        { ref: "local:/models/early.gguf", label: "early.gguf", source: "local", contextLength: null, cantOpen: true, cantOpenWhy: "layout" },
+        { ref: "local:/models/voice.gguf", label: "voice.gguf", source: "local", contextLength: null, cantOpen: true, cantOpenWhy: "speech" },
+        { ref: "local:/models/flux.gguf", label: "flux.gguf", source: "local", contextLength: null, cantOpen: true, cantOpenWhy: "picture" },
+      ],
+    });
+    await openMenu();
+    const rows = screen.getAllByRole("menuitem").filter((el) => !/^Settings for this model/.test(el.getAttribute("aria-label") ?? ""));
+    const row = (name: string) => rows.find((el) => el.textContent?.includes(name)) as HTMLElement;
+    for (const [name, reason] of [
+      ["new.gguf", "This version can't open this model yet"],
+      ["early.gguf", "This file is in an early layout"],
+      ["voice.gguf", "This is a speech or sound model"],
+      ["flux.gguf", "This is a picture or video model"],
+    ] as const) {
+      const dim = row(name);
+      expect(dim.getAttribute("title"), name).toBe(reason);
+      // The description a screen reader reads after the row's name: text that is in the page.
+      const described = document.getElementById(dim.getAttribute("aria-describedby") ?? "");
+      expect(described?.textContent, name).toBe(reason);
+      expect(described?.className, name).toContain("sr-only");
+      // The words in sight stay as they were, and the name is the file's.
+      expect(dim.textContent, name).toContain("· can't be used");
+      expect(dim.textContent, name).not.toContain(reason);
+    }
+    expect(document.body.textContent).not.toContain("Its settings say why");
+    // A model that opens has no description, and its tooltip is where the file is.
+    const ok = row("ok.gguf");
+    expect(ok.getAttribute("aria-describedby")).toBeNull();
+    expect(ok.getAttribute("title")).toBe("/models/ok.gguf");
   });
 });

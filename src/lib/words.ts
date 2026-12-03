@@ -387,10 +387,10 @@ export const CANT_OPEN = {
     layout: "Not checked. This file is in an early layout this version can't read.",
   },
   /** The chat's model picker, beside a model it will not pick: true of every cause (a kind the
-   *  runner has not learned, a speech or picture model, an early layout), and no promise. */
+   *  runner has not learned, a speech or picture model, an early layout), and no promise. The
+   *  row's reason is `cantOpenReason`, the sentence every other screen says for that file. */
   picker: {
     short: "can't be used",
-    title: "This version can't use this model. Its settings say why.",
   },
   /** A file's row on a repository's page whose own first bytes could not be read (offline, a
    *  busy server, a file that names no kind where they are): no Download is promised, and
