@@ -33,6 +33,7 @@ import { useStudio } from "../store/studio";
 import { visiblePath } from "./FolderChip";
 import { ModelSettingsHost, openModelSettings, QuestionHost } from "./ModelSettings";
 import { FOCUS_RING } from "./ui/styles";
+import { Tip } from "./ui/Tip";
 
 /** What a note's one button does ([0.0.7 P2] "installed": Models → Installed, for the image file). */
 export type NoteAction = "reload" | "apply" | "settings" | "installed";
@@ -186,6 +187,10 @@ export function RuntimeIndicator() {
  * [0.3.0 P1] Under the ready line it is one line, like the waiting line (`under`); in place of
  * the state it has two lines 16 pixels high, and *Stop Studio job* stays on the first, as a
  * note's action does. The sentence is whole in its tooltip.
+ * [Task M1] Wrapped whole it would make the header 150 pixels high at 720 pixels wide, past the
+ * e2e limit of 112, so it stays cut, and the keyboard reaches it: its tooltip is the app's own
+ * (shown on hover and on focus, as PlaceMark's), which also describes it to a screen reader, and
+ * its words are the whole sentence (the page only hides its end).
  */
 function StudioWait(props: { onError: (err: unknown) => void; under: boolean }) {
   const holding = useStudio(
@@ -196,9 +201,11 @@ function StudioWait(props: { onError: (err: unknown) => void; under: boolean }) 
       className={`flex max-w-[34rem] min-w-0 items-start gap-1.5 text-[11px] text-warning${props.under ? "" : " leading-4"}`}
       role="status"
     >
-      <span className={`${props.under ? "truncate" : "line-clamp-2"} min-w-0`} title={STUDIO_CHAT_WAIT.waiting}>
-        {STUDIO_CHAT_WAIT.waiting}
-      </span>
+      <Tip content={STUDIO_CHAT_WAIT.waiting} side="bottom">
+        <span tabIndex={0} className={`${props.under ? "truncate" : "line-clamp-2"} min-w-0 rounded-sm ${FOCUS_RING}`}>
+          {STUDIO_CHAT_WAIT.waiting}
+        </span>
+      </Tip>
       {holding !== null && (
         <>
           <span aria-hidden>·</span>
