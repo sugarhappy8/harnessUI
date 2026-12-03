@@ -863,7 +863,9 @@ fn write_new(path: &std::path::Path, bytes: &[u8]) -> AppResult<bool> {
 /// [`write_new`], given how the file under another name is given its own (a test makes
 /// that fail). 0.3.0 (Task VB): when the write or the rename fails, the file under the other
 /// name is removed; a file another send of the same bytes gave the name first is kept, and
-/// this call did not write it.
+/// this call did not write it. Task FW2: the other name is this call's own
+/// ([`temporary_name`]), so two sends of the same bytes at once never write one file, and one
+/// never gives the other's half-written file its name or removes it.
 fn write_new_with(
     path: &std::path::Path,
     bytes: &[u8],
@@ -872,7 +874,7 @@ fn write_new_with(
     if path.exists() {
         return Ok(false);
     }
-    let tmp = path.with_extension("tmp");
+    let tmp = temporary_name(path);
     if let Err(e) = std::fs::write(&tmp, bytes).and_then(|()| rename(&tmp, path)) {
         let _ = std::fs::remove_file(&tmp);
         if path.is_file() {
@@ -881,6 +883,18 @@ fn write_new_with(
         return Err(AppError::internal(e.to_string()));
     }
     Ok(true)
+}
+
+/// The name a file for `path` is written under first, its own for each call: `path`'s name
+/// with the process's id and a count after it, ending in `.tmp` (Task FW2).
+fn temporary_name(path: &std::path::Path) -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    path.with_file_name(format!("{name}.{}-{n}.tmp", std::process::id()))
 }
 
 /// Task FW1: deletes the file at `path` when this call `written` it ([`write_new`]) and its
@@ -3118,6 +3132,34 @@ pub(crate) mod tests {
             "this send did not write it"
         );
         assert_eq!(files_in(&dir), [format!("{}.png", "ef".repeat(32))]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 0.3.0 (Task FW2): two sends of the same bytes at once each write their own file under
+    /// another name, so one never gives the other's half-written file its name: the second
+    /// send runs whole while the first is between its write and its rename, and the first
+    /// still finds its own file there. Both are written, one file is left, and no `.tmp`.
+    #[tokio::test]
+    async fn two_sends_of_the_same_bytes_at_once_each_write_their_own_file() {
+        fn the_other_send_runs_now(
+            from: &std::path::Path,
+            to: &std::path::Path,
+        ) -> std::io::Result<()> {
+            let other = write_new_with(to, b"picture", |from, to| std::fs::rename(from, to));
+            assert!(other.expect("the other send"), "the other send wrote it");
+            assert_eq!(
+                std::fs::read(from).ok().as_deref(),
+                Some(&b"picture"[..]),
+                "this send's file is still its own"
+            );
+            std::fs::rename(from, to)
+        }
+        let (_store, _chat, dir) = sending("two-at-once").await;
+        let path = dir.join(format!("{}.png", "ef".repeat(32)));
+        let first = write_new_with(&path, b"picture", the_other_send_runs_now);
+        assert!(first.expect("the first send"), "the first send wrote it");
+        assert_eq!(files_in(&dir), [format!("{}.png", "ef".repeat(32))]);
+        assert_eq!(std::fs::read(&path).unwrap(), b"picture");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
