@@ -5,7 +5,8 @@
     "the Rust test src-tauri/src/voice/contract_tests.rs serialises every Voice DTO and checks its keys and values, every command's arguments and answer, the events, the error codes and the limits.",
     "types: written from types.ts (a field's type is its TypeScript text). commands: each command's arguments in the webview's camelCase and its answer ('bytes' is a WAV file, 'void' nothing).",
     "events: each event's payload (null: none). errorCodes: every voice_ code the backend can answer, with the webview's own words for the same rule; an empty list means the webview shows the backend's message and next step as they come.",
-    "webviewTests: the codes the webview's code tells apart. limits: the numbers both halves hold to."
+    "webviewTests: the codes the webview's code tells apart. limits: the numbers both halves hold to.",
+    "VoiceRepoDetail.chosen is the pair picked for this computer and can be one whose fit is tooBig on a small computer (null only when no pair can be offered): the model page shows the fit warning for a chosen pair that is tooBig, as for any pair picked."
   ],
   "types": {
     "CantRunReason": {
