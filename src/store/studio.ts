@@ -229,6 +229,10 @@ export interface StudioState extends StudioRunState, StudioResultsState, StudioL
   refreshModels(providerId: number): Promise<void>;
   /** Reads the local models again (after a download or a delete). */
   refreshLocal(): Promise<void>;
+  /** Task FW1: reads the local models for a screen outside Studio (Models → Downloads) when
+   *  nothing has read them yet. Only the list is set: Studio's own first read (`load`) still
+   *  picks each tab's model, from the one used last. */
+  readLocalIfUnread(): Promise<void>;
   setTab(tab: StudioTab): void;
   /** Sets `tab`'s draft to the model used last when it is still offered, else to
    *  `defaultModel`, at that model's starting values. Fetches nothing (not even a price). */
@@ -841,6 +845,12 @@ export const useStudio: UseBoundStore<StoreApi<StudioState>> = create<StudioStat
       set({ local, loras: local.loras });
       forgetFits();
       fillDrafts();
+    },
+    readLocalIfUnread: async () => {
+      if (get().local !== null) return;
+      const local = await api.studioLocalModels();
+      // A read of Studio's that came first is newer.
+      if (get().local === null) set({ local, loras: local.loras });
     },
     setTab: (tab) => set({ tab }),
     selectInitialModel: (tab) => {

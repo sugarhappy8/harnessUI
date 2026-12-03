@@ -931,7 +931,7 @@ pub(crate) fn plan(
     entry: GenEntry,
     setup: Option<&models::sd::setup::SetupPlan>,
 ) -> AppResult<DownloadPlan> {
-    let used = deps.installed_files.except(&entry.id);
+    let used = deps.installed_files.except(&entry.id, &deps.models_dir);
     let mut plan = plan_download(
         entry,
         setup,
@@ -3985,6 +3985,7 @@ pub(crate) mod tests {
                 }],
                 gen_models: Vec::new(),
                 loras: Vec::new(),
+                voice: Vec::new(),
             })
         };
         for files_use in [FilesUse::Show, FilesUse::Write] {

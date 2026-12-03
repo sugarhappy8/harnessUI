@@ -18,6 +18,9 @@
 //
 // Sending a message (or Regenerate) stores it and writes `REPLY` back in small pieces, as the app
 // does. `?hold=1`: the reply stops part of the way and stays "being written", for a screenshot.
+// `?unstored=1` (Task FW1): the reply is written to its end and nothing is stored for it, so the
+// chat as stored holds no reply for it (with *Read replies aloud* on, what was queued is still
+// read, under the reply being written's Stop reading).
 //
 // The message box's states (0.3.0 Task C3): `@` finds the files of `MENTIONS`. `?gap=1`: the app
 // never answers whether a message's mentions can be read, so a message with a mention stays on
@@ -331,6 +334,7 @@ const hold = query.get("hold") === "1";
 const gap = query.get("gap") === "1";
 const refuse = query.get("refuse") === "1";
 const agent = query.get("agent");
+const unstored = query.get("unstored") === "1";
 
 /** The reply on its way: ended by `stopReply`. */
 let writing: { stop(): void } | null = null;
@@ -529,8 +533,10 @@ function writeText(send: (e: TurnStreamEvent) => void, store: (m: Omit<Draft, "i
     const end = (status: MessageDto["status"]) => {
       window.clearInterval(timer);
       writing = null;
-      const id = store({ role: "assistant", text: REPLY.slice(0, at), status });
-      send({ type: "messageSaved", messageId: id, role: "assistant" });
+      if (!unstored) {
+        const id = store({ role: "assistant", text: REPLY.slice(0, at), status });
+        send({ type: "messageSaved", messageId: id, role: "assistant" });
+      }
       send({ type: "finished", status, message: null });
       resolve();
     };

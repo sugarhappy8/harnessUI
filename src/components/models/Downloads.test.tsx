@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { DownloadGroup } from "../../lib/types";
+import { LOCAL } from "../studio/fixtures/models";
+import type { LocalModels } from "../studio/types";
 
 const ipcMock = vi.hoisted(() => ({
   isTauri: () => false,
@@ -12,10 +14,19 @@ const ipcMock = vi.hoisted(() => ({
 }));
 vi.mock("../../lib/ipc", () => ipcMock);
 
+// Task FW1: Studio's local models, as the Studio store reads them (`studio_local_models`).
+const apiMock = vi.hoisted(() => ({ studioLocalModels: vi.fn<() => Promise<LocalModels>>() }));
+vi.mock("../studio/api", async (original) => ({ ...(await original<object>()), ...apiMock }));
+
 const { Downloads } = await import("./Downloads");
+const { useStudio } = await import("../../store/studio");
 
 describe("Models → Downloads", () => {
   afterEach(cleanup);
+  // In most of these Studio has no model installed.
+  beforeEach(() => {
+    apiMock.studioLocalModels.mockReset().mockResolvedValue({ ...LOCAL, installed: [] });
+  });
 
   it("shows the repo and file names with hidden and right-to-left characters as codes", async () => {
     ipcMock.listDownloads.mockResolvedValue([
@@ -369,5 +380,50 @@ describe("Models → Downloads", () => {
     } finally {
       window.removeEventListener("app:open-settings", onOpen);
     }
+  });
+
+  // Task FW1 (Task M1's review): on a first open, before Studio was opened, nothing had read
+  // Studio's local models, so a download of an installed model said nothing of what tells it
+  // from another installed one of its name until Studio was opened once.
+  it("on a first open, reads Studio's local models so a download of an installed model says what tells it apart", async () => {
+    const [first, ...others] = LOCAL.installed;
+    const twin = { ...first!, apart: { folder: "fp8" } };
+    apiMock.studioLocalModels.mockReset().mockResolvedValue({ ...LOCAL, installed: [twin, ...others] });
+    useStudio.setState({ local: null, loaded: false });
+    const draftsBefore = useStudio.getState().drafts;
+    ipcMock.listDownloads.mockResolvedValue([
+      {
+        id: "extra",
+        repo: "",
+        label: "flux.gguf",
+        fileCount: 2,
+        bytesDone: 0,
+        bytesTotal: 5_000_000_000,
+        status: "queued",
+        error: null,
+        bytesPerSecond: null,
+        unverified: false,
+        generatorKind: "image",
+        genModelId: twin.id,
+      },
+    ]);
+    await act(async () => {
+      render(<Downloads />);
+    });
+    within(screen.getByText("flux.gguf").closest("li") as HTMLElement).getByText("Folder: fp8");
+    expect(apiMock.studioLocalModels).toHaveBeenCalledTimes(1);
+    // Only the list is read: Studio's own first read still picks each tab's model, from the
+    // model used last.
+    expect(useStudio.getState().drafts).toBe(draftsBefore);
+    expect(useStudio.getState().loaded).toBe(false);
+  });
+
+  it("does not read Studio's local models again when Studio has read them", async () => {
+    useStudio.setState({ local: LOCAL });
+    ipcMock.listDownloads.mockResolvedValue([]);
+    await act(async () => {
+      render(<Downloads />);
+    });
+    expect(apiMock.studioLocalModels).not.toHaveBeenCalled();
   });
 });

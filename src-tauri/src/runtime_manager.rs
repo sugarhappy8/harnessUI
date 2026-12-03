@@ -666,6 +666,12 @@ impl RuntimeManager {
         // 0.3.0 Voice: a voice engine on the graphics card gives way before this load reads
         // the card (it starts again at its next use, placed afresh). After the gate: from
         // there the engine waits for this load before it reads the card itself.
+        // Task FW1, a known limit: the plan this load was given was made before here
+        // (`load_settings`), from the kept probe. A probe taken while a voice engine was on
+        // the card counts its memory as used, so that plan puts less of the model on the card
+        // than would fit, until the next probe (safe, never more). Planning from a fresh
+        // reading would mean giving way before the gate or planning again here; see
+        // `docs/dev/0.3.0/voice-design.md` 6.2. The reprobe below already comes after.
         crate::voice::stop_if_on_card(&self.app).await;
         if gate.take_reprobe() {
             self.backends(true).await;

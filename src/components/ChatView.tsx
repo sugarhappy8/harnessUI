@@ -750,6 +750,9 @@ export function ChatView() {
               ))}
             </div>
           )}
+          {/* Task FW1: a reply that ended with nothing stored keeps its read-aloud row, with Stop
+              reading, while what was queued of it is read. */}
+          {!live && <LiveReadAloud ended />}
           {busyHere && !live && (
             // [0.0.7 P6] A reply this window did not start (it went on while the window
             // reloaded) sends no text here: its messages are read when it ends.

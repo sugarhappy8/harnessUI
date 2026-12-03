@@ -160,6 +160,59 @@ async fn one_file_finds_its_other_half_beside_it() {
     assert!(pictures.exists());
 }
 
+/// 0.3.0 (Task VB): two models' files in one folder. A file picked alone goes with the other
+/// half whose name is its own (without `mmproj` and the quantization), not the first speech
+/// part by name nor the smallest model file.
+#[tokio::test]
+async fn one_file_beside_two_models_goes_with_its_own_other_half() {
+    let t = T::new();
+    let kokoro = t.mine("two/Kokoro-82M-F32.gguf", &backbone("kokoro"), 6_000);
+    let kokoro_speech = t.mine("two/mmproj-Kokoro-82M-F16.gguf", &speech("kokoro"), 2_000);
+    let soprano = t.mine("two/Soprano-1.1-80M-Q8_0.gguf", &backbone("qwen3"), 3_000);
+    let soprano_speech = t.mine(
+        "two/mmproj-Soprano-1.1-80M-F16.gguf",
+        &speech("soprano"),
+        1_000,
+    );
+    for (picked, other) in [
+        (&soprano, &soprano_speech),
+        (&kokoro, &kokoro_speech),
+        (&kokoro_speech, &kokoro),
+        (&soprano_speech, &soprano),
+    ] {
+        let found = t.inspect(&[picked]).await.unwrap();
+        let both = [found.backbone.clone(), found.mmproj.clone()];
+        assert!(both.contains(&shown(picked)), "{picked:?}");
+        assert!(
+            both.contains(&shown(other)),
+            "{picked:?} goes with {other:?}"
+        );
+    }
+    // A speech part whose name is no model's here: the first that works, by name.
+    let lone = t.mine("lone/Voice-Q8_0.gguf", &backbone("kokoro"), 100);
+    let first = t.mine("lone/mmproj-a-F16.gguf", &speech("kokoro"), 100);
+    t.mine("lone/mmproj-b-F16.gguf", &speech("kokoro"), 100);
+    assert_eq!(t.inspect(&[&lone]).await.unwrap().mmproj, shown(&first));
+}
+
+/// 0.3.0 (Task VB): in a folder of many files, the look for a picked file's other half stops
+/// after 256 names that end in `.gguf`, so a big folder is never read whole.
+#[test]
+fn the_look_beside_a_picked_file_stops_after_256_model_files() {
+    let t = T::new();
+    let picked = t.mine("many/a-Q8_0.gguf", &backbone("kokoro"), 10);
+    for i in 0..300 {
+        t.mine(&format!("many/f{i:03}.gguf"), b"", 0);
+    }
+    for i in 0..50 {
+        t.mine(&format!("many/n{i:03}.txt"), b"", 0);
+    }
+    let seen = gguf_beside(&picked);
+    assert_eq!(seen.len(), 256);
+    assert!(seen.iter().all(|p| is_gguf(p) && *p != picked));
+    assert_eq!(siblings(&picked).len(), SIBLINGS_MOST);
+}
+
 /// A model file alone has no speech part; a speech part alone has no model file to go with it;
 /// a speech part that makes songs says so.
 #[tokio::test]
@@ -281,7 +334,7 @@ async fn copied_files_go_into_the_models_folder_and_their_delete_keeps_the_perso
         );
     }
     let engine = Fake::new().engine();
-    super::super::models::delete(&t.store, &engine, &t.models, &model.id)
+    super::super::models::delete(&t.store, &engine, &t.models, &model.id, || {})
         .await
         .unwrap();
     assert!(b.exists() && m.exists(), "the person's files stay");
@@ -302,7 +355,7 @@ async fn files_used_where_they_are_are_never_removed() {
     assert_eq!(row.backbone.path, b.display().to_string());
     assert!(!t.models.join("@imported").exists());
     let engine = Fake::new().engine();
-    super::super::models::delete(&t.store, &engine, &t.models, &model.id)
+    super::super::models::delete(&t.store, &engine, &t.models, &model.id, || {})
         .await
         .unwrap();
     assert!(b.exists() && m.exists());
@@ -323,7 +376,7 @@ async fn files_used_where_they_are_are_never_removed() {
     assert_eq!(row.backbone.path, "o/r/Soprano-Q8_0.gguf");
     assert!(row.backbone.local && row.mmproj.local);
     assert!(!t.models.join("@imported").exists());
-    super::super::models::delete(&t.store, &engine, &t.models, &model.id)
+    super::super::models::delete(&t.store, &engine, &t.models, &model.id, || {})
         .await
         .unwrap();
     assert!(ib.exists() && im.exists());
@@ -345,6 +398,43 @@ async fn a_pair_voice_cant_run_is_refused_before_a_copy() {
     assert_eq!(e.code, "bad_request");
     let e = t.add(&m2, &m, ImportMode::InPlace).await.unwrap_err();
     assert_eq!(e.code, "voice_cant_run");
+}
+
+/// 0.3.0 (Task VB): when the copying stops after the first copy (its task fails), the copy
+/// this call placed under `@imported` is removed: none is left that no model uses.
+#[tokio::test]
+async fn a_copy_is_not_left_when_the_copying_stops_halfway() {
+    fn first_then_stop(
+        models_dir: &Path,
+        src: &Path,
+        size: u64,
+        mode: ImportMode,
+    ) -> AppResult<Placed> {
+        if src
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("mmproj"))
+        {
+            panic!("the copying stopped");
+        }
+        place(models_dir, src, size, mode)
+    }
+    let t = T::new();
+    let b = t.mine("Kokoro-82M-F32.gguf", &backbone("kokoro"), 600);
+    let m = t.mine("mmproj-Kokoro-82M-F16.gguf", &speech("kokoro"), 200);
+    let e = add_with(
+        &t.store,
+        &t.models,
+        &b,
+        &m,
+        ImportMode::Copy,
+        first_then_stop,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.code, "voice_import_failed");
+    assert!(!t.models.join("@imported").exists(), "no copy is left");
+    assert!(t.store.voice_models().await.unwrap().is_empty());
+    assert!(b.exists() && m.exists(), "the person's files stay");
 }
 
 /// The same pair added again is the same model: its row is replaced, not doubled.

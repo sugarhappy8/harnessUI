@@ -66,8 +66,15 @@ export function Downloads() {
   // 0.3.0: two picture or video models' downloads of one name each say what tells them apart
   // (a voice model's too: one model downloaded twice is one model); Task M1: a download of an
   // installed Studio model says what tells that model from another installed one of its name
-  // (known once Studio has read its models).
+  // (known once Studio has read its models). Task FW1: on a first open, before Studio was
+  // opened, nothing has read them yet, so this screen asks.
   const installed = useStudio((s) => s.local?.installed);
+  useEffect(() => {
+    useStudio
+      .getState()
+      .readLocalIfUnread()
+      .catch((e: unknown) => console.warn("Models → Downloads: Studio's local models could not be read", e));
+  }, []);
   const apart = useMemo(
     () =>
       downloadsApart(

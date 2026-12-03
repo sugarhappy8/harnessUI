@@ -396,10 +396,28 @@ pub async fn attach(
             )
         })?);
     }
+    let dir = crate::attachments::store_dir(app)?;
+    save_all_in(&state.store, &dir, chat_id, &resolved).await
+}
+
+/// Stores each of `resolved` as a text document of the chat, in the attachments folder `dir`;
+/// returns their content parts. All or nothing: when one cannot be saved, the ones saved
+/// before it are taken back, as the pictures and documents of a send are.
+async fn save_all_in(
+    store: &store::Store,
+    dir: &std::path::Path,
+    chat_id: store::ChatId,
+    resolved: &[Resolved],
+) -> AppResult<Vec<Value>> {
     let mut parts = Vec::new();
     for r in resolved {
-        let id = crate::attachments::save_text(app, state, chat_id, &r.label, &r.text).await?;
-        parts.push(part_for(id, &r));
+        match crate::attachments::save_text_in(store, dir, chat_id, &r.label, &r.text).await {
+            Ok(id) => parts.push(part_for(id, r)),
+            Err(e) => {
+                crate::attachments::take_back(store, &parts).await;
+                return Err(e);
+            }
+        }
     }
     Ok(parts)
 }
@@ -1070,5 +1088,59 @@ mod tests {
             "def add(a, b):\n    return a + b\n"
         );
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// The file names in `dir`, sorted.
+    fn files_in(dir: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// A send whose second mention cannot be saved is refused, and the mention saved before it
+    /// is taken back: no attachment of the chat and no file in the attachments folder is left.
+    #[tokio::test]
+    async fn a_mention_that_cannot_be_saved_takes_back_the_mentions_before_it() {
+        use sha2::Digest as _;
+        let dir = std::env::temp_dir().join(format!(
+            "mention-refused-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = store::Store::open_in_memory().unwrap();
+        let chat = store
+            .create_chat(store::NewChat {
+                title: "t".into(),
+                model_ref: None,
+                system_prompt: None,
+            })
+            .await
+            .unwrap();
+        let first = resolved("calc.py#add", "File: calc.py, lines 4-5 (function add)\n");
+        let second = resolved("calc.py#sub", "File: calc.py, lines 7-8 (function sub)\n");
+        // The second excerpt's file cannot be written: a folder sits where it is written first.
+        let sha: String = sha2::Sha256::digest(second.text.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let blocker = dir.join(format!("{sha}.tmp"));
+        std::fs::create_dir(&blocker).unwrap();
+
+        let got = save_all_in(&store, &dir, chat, &[first, second]).await;
+        assert!(got.is_err(), "the second mention could not be saved");
+        assert_eq!(store.attachments_for_chat(chat).await.unwrap(), []);
+        assert_eq!(
+            files_in(&dir),
+            [format!("{sha}.tmp")],
+            "only the folder put there"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -3332,6 +3332,9 @@ export const VOICE = {
     noPairs: "This repository has no model file and speech part to download together.",
     /** Under a gated repository's gate line, on the page of one that was not read (0.3.0 VP2). */
     gatedBody: "Its files are shown once Hugging Face lets this app read them.",
+    /** Download's reason in the foot while a page read before is refused for want of a token:
+     *  the line over the page says the whole sentence (Task VB). */
+    needsToken: "Needs a Hugging Face token first.",
     tryAgain: GET_MODELS.retry,
   },
   /** *Add a model file* (Task W5): a voice model's two files from disk, picked together or one

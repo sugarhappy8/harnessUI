@@ -545,21 +545,27 @@ pub(crate) async fn gen_model_downloading(
 }
 
 /// 0.3.0 (Voice): the download not finished yet (a paused, failed or cancelled one too: it can
-/// go on) of each voice model a download adds, by the voice model's id. A group's metadata
-/// that cannot be read is an error, never taken for another model's.
+/// go on) of each voice model a download adds, by the voice model's id. Not one refused as a
+/// model Voice can't run (Task VB): its files are gone, and going on would fetch them all again
+/// for the same refusal; the downloads list keeps it, with its reason, until it is dismissed. A
+/// group's metadata that cannot be read is an error, never taken for another model's.
 pub(crate) async fn voice_downloads(store: &store::Store) -> AppResult<HashMap<String, String>> {
-    let groups: BTreeSet<String> = store
-        .list_downloads(None)
-        .await?
-        .into_iter()
-        .filter(|r| r.status != DownloadStatus::Completed)
-        .map(|r| r.group_id)
+    let rows = store.list_downloads(None).await?;
+    let refused: BTreeSet<&str> = rows
+        .iter()
+        .filter(|r| failed_with(r, crate::voice::errors::CANT_RUN))
+        .map(|r| r.group_id.as_str())
+        .collect();
+    let groups: BTreeSet<&str> = rows
+        .iter()
+        .filter(|r| r.status != DownloadStatus::Completed && !refused.contains(r.group_id.as_str()))
+        .map(|r| r.group_id.as_str())
         .collect();
     let mut downloads = HashMap::new();
     for group in groups {
-        let meta: Option<GroupMeta> = store.get_setting(&meta_key(&group)).await?;
+        let meta: Option<GroupMeta> = store.get_setting(&meta_key(group)).await?;
         if let Some(voice) = meta.and_then(|m| m.voice) {
-            downloads.insert(voice.voice_model_id, group);
+            downloads.insert(voice.voice_model_id, group.to_owned());
         }
     }
     Ok(downloads)
@@ -1168,12 +1174,17 @@ const LAST_STEP_FAILED: &str = "download_not_added";
 /// Whether a failed row failed at the group's last step, after its file was finished and
 /// checked ([`mark_failed`] with [`last_step_error`]), not while it was being downloaded.
 fn failed_at_last_step(row: &store::Download) -> bool {
+    failed_with(row, LAST_STEP_FAILED)
+}
+
+/// Whether `row` failed with the error of code `code` ([`mark_failed`]).
+fn failed_with(row: &store::Download, code: &str) -> bool {
     row.status == DownloadStatus::Failed
         && row
             .error
             .as_deref()
             .and_then(|e| serde_json::from_str::<AppError>(e).ok())
-            .is_some_and(|e| e.code == LAST_STEP_FAILED)
+            .is_some_and(|e| e.code == code)
 }
 
 /// Whether a row's file needs no more downloading: the group is done with it, or the file
@@ -6460,6 +6471,67 @@ mod tests {
         assert!(backbone.exists(), "the file found in place stays");
         assert!(store.list_models().await.unwrap().is_empty());
         assert!(store.list_gen_models().await.unwrap().is_empty());
+    }
+
+    /// 0.3.0 (Task VB): a voice model's download refused as one Voice can't run (its files
+    /// gone) is no longer its suggestion's download, so Get models never offers to resume it
+    /// (fetching it all again for the same refusal); the downloads list keeps it, with its
+    /// plain reason, until it is dismissed.
+    #[tokio::test]
+    async fn a_refused_voice_download_is_no_longer_its_suggestions_download() {
+        let dir = Scratch::new();
+        let planned = kokoro_download(&dir.path().join("models"));
+        let store = store::Store::open_in_memory().unwrap();
+        let manager = DownloadManager::default();
+        let group = manager
+            .record_group(&store, &planned.meta, &planned.files)
+            .await
+            .unwrap();
+        // As the group's task records a refusal (`run_group`).
+        let refused = crate::voice::errors::cant_run(models::voice::CantRun::LiveOnly);
+        mark_failed(&store, &group, &refused).await.unwrap();
+
+        assert!(voice_downloads(&store).await.unwrap().is_empty());
+        let listed = crate::voice::models::list(&store, &models::catalog::Catalog::bundled())
+            .await
+            .unwrap();
+        let kokoro = listed
+            .suggested
+            .iter()
+            .find(|s| s.catalog_id == "kokoro-82m-f32")
+            .unwrap();
+        assert_eq!(kokoro.download_group, None);
+        let dto = manager.group_dto(&store, &group).await.unwrap().unwrap();
+        assert_eq!(
+            dto.voice_model_id.as_deref(),
+            Some("catalog:kokoro-82m-f32")
+        );
+        let rows = store.list_downloads(Some(group.clone())).await.unwrap();
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            let e: AppError = serde_json::from_str(row.error.as_deref().unwrap()).unwrap();
+            assert_eq!(
+                (row.status, e.message.as_str()),
+                (
+                    S::Failed,
+                    "Voice can't run this model: it works only in live conversation."
+                )
+            );
+        }
+
+        // A download that failed while fetching can go on: it stays the suggestion's.
+        let other = Scratch::new();
+        let planned = kokoro_download(&other.path().join("models"));
+        let store = store::Store::open_in_memory().unwrap();
+        let group = manager
+            .record_group(&store, &planned.meta, &planned.files)
+            .await
+            .unwrap();
+        set_all(&store, &group, S::Failed).await;
+        assert_eq!(
+            voice_downloads(&store).await.unwrap(),
+            HashMap::from([("catalog:kokoro-82m-f32".to_owned(), group)])
+        );
     }
 
     /// A voice model's files all checked but its last step failed: the row says it could not

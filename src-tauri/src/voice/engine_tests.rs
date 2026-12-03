@@ -522,9 +522,11 @@ async fn a_model_that_does_not_fit_beside_the_chat_model_runs_on_the_processor_a
     assert!(running.on_processor);
     assert_eq!(fake.starts(), [(KOKORO.to_owned(), false)]);
     let note = Some(ProcessorNote::ChatFillsCard);
+    // Starting while the card is read, then where it starts and why.
     assert_eq!(
         fake.sent(),
         [
+            (EngineState::Starting, false, None),
             (EngineState::Starting, true, note),
             (EngineState::Ready, true, note)
         ]
@@ -959,10 +961,15 @@ async fn a_chat_load_that_comes_while_the_card_is_read_makes_the_engine_read_it_
     };
     settle().await;
     assert_eq!(fake.card_reads.load(Ordering::SeqCst), 1);
-    assert_eq!(engine.status(), VoiceEngineStatus::default());
+    assert_eq!(engine.status().state, EngineState::Starting);
 
     // A chat model's load passes: the engine has nothing on the card yet.
     engine.stop_if_on_card().await;
+    assert_eq!(
+        engine.status().state,
+        EngineState::Starting,
+        "nothing of it was on the card, so the start goes on"
+    );
     fake.set_card(full_card());
     // The read that began before answers now, with the empty card it saw.
     go.notify_one();
@@ -975,6 +982,7 @@ async fn a_chat_load_that_comes_while_the_card_is_read_makes_the_engine_read_it_
     assert_eq!(
         fake.sent(),
         [
+            (EngineState::Starting, false, None),
             (EngineState::Starting, true, note),
             (EngineState::Ready, true, note)
         ]
@@ -1014,6 +1022,106 @@ async fn a_studio_job_that_comes_while_the_card_is_read_makes_the_engine_read_it
     engine.stop().await;
     engine.ensure(&kokoro()).await.unwrap();
     assert_eq!(fake.card_reads.load(Ordering::SeqCst), reads + 1);
+}
+
+/// Before a start reads the card it waits for a chat model's load that passed Studio's gate
+/// to take the card (`AppCard`), which can last as long as that load. The status says
+/// Starting all that time, so the webview shows the engine on its way, never stopped.
+#[tokio::test(start_paused = true)]
+async fn the_status_is_starting_while_a_chat_load_holds_the_card() {
+    let fake = Fake::new();
+    let engine = fake.engine();
+    let go = Arc::new(Notify::new());
+    fake.hold_next_card_read(&go);
+    let starting = {
+        let engine = engine.clone();
+        tokio::spawn(async move { engine.ensure(&kokoro()).await })
+    };
+    settle().await;
+    assert_eq!(
+        fake.card_reads.load(Ordering::SeqCst),
+        1,
+        "the card is read"
+    );
+    let status = engine.status();
+    assert_eq!(status.state, EngineState::Starting);
+    assert_eq!(status.model_id.as_deref(), Some(KOKORO));
+    assert_eq!(fake.sent(), [(EngineState::Starting, false, None)]);
+
+    go.notify_one();
+    let running = starting.await.unwrap().unwrap();
+    assert!(!running.on_processor);
+    assert_eq!(
+        fake.sent(),
+        [
+            (EngineState::Starting, false, None),
+            (EngineState::Ready, false, None)
+        ],
+        "the same Starting is not sent twice"
+    );
+}
+
+/// Stop pressed while a start waits for the card ends the wait at once: the request ends as
+/// a stop ends it, nothing is started, and the status says stopped. The next use starts the
+/// engine again.
+#[tokio::test(start_paused = true)]
+async fn stop_while_the_card_is_awaited_ends_the_request_at_once() {
+    let fake = Fake::new();
+    let engine = fake.engine();
+    // The chat model's load never ends while the test watches.
+    let never = Arc::new(Notify::new());
+    fake.hold_next_card_read(&never);
+    let m = kokoro();
+    let speaking = {
+        let (engine, m) = (engine.clone(), m.clone());
+        tokio::spawn(async move { engine.speak(&m, say("one"), token()).await })
+    };
+    settle().await;
+    assert_eq!(engine.status().state, EngineState::Starting);
+
+    engine.stop().await;
+    let ended = tokio::time::timeout(Duration::from_secs(1), speaking)
+        .await
+        .expect("the wait for the card ended with the stop");
+    let err = ended.unwrap().unwrap_err();
+    assert_eq!(err.code, "voice_cancelled");
+    assert_eq!(err.message, "Speaking was stopped.");
+    assert_eq!(err.details, errors::why::ENGINE_STOPPED);
+    assert_eq!(engine.status(), VoiceEngineStatus::default());
+    assert!(fake.starts().is_empty(), "nothing was started");
+    assert_eq!(fake.spoken(), Vec::<String>::new());
+    assert_eq!(
+        fake.sent(),
+        [
+            (EngineState::Starting, false, None),
+            (EngineState::Stopped, false, None)
+        ]
+    );
+
+    engine.speak(&m, say("two"), token()).await.unwrap();
+    assert_eq!(fake.starts(), [(KOKORO.to_owned(), true)]);
+}
+
+/// A request given up by its caller while its start waits for the card leaves the status as
+/// it was before: stopped, never Starting with nothing on its way.
+#[tokio::test(start_paused = true)]
+async fn a_request_given_up_while_the_card_is_awaited_leaves_the_status_stopped() {
+    let fake = Fake::new();
+    let engine = fake.engine();
+    let never = Arc::new(Notify::new());
+    fake.hold_next_card_read(&never);
+    let cancel = token();
+    let speaking = {
+        let (engine, cancel) = (engine.clone(), cancel.clone());
+        tokio::spawn(async move { engine.speak(&kokoro(), say("one"), cancel).await })
+    };
+    settle().await;
+    assert_eq!(engine.status().state, EngineState::Starting);
+    cancel.cancel();
+    let err = speaking.await.unwrap().unwrap_err();
+    assert_eq!(err.details, errors::why::BY_REQUEST);
+    assert_eq!(engine.status(), VoiceEngineStatus::default());
+    assert!(fake.starts().is_empty());
 }
 
 // ---- stop -------------------------------------------------------------------------------------
@@ -1081,6 +1189,57 @@ async fn stop_ends_a_start() {
             (EngineState::Stopped, false, None)
         ]
     );
+}
+
+/// While an update is installed (it holds the engine's starts, then stops it), a use starts
+/// nothing: no server starts from the folder the installer replaces, and the request ends as
+/// a stop ends the ones that wait. Once the hold is let go (the install failed or was given
+/// up), the next use starts the engine.
+#[tokio::test(start_paused = true)]
+async fn while_an_update_is_installed_a_use_starts_nothing_until_the_hold_is_let_go() {
+    let fake = Fake::new();
+    let engine = fake.engine();
+    let m = kokoro();
+    engine.ensure(&m).await.unwrap();
+
+    let held = engine.hold_starts();
+    engine.stop().await;
+    assert!(fake.process(0).stopped.load(Ordering::SeqCst));
+    let err = engine.speak(&m, say("one"), token()).await.unwrap_err();
+    assert_eq!(err.code, "voice_cancelled");
+    assert_eq!(err.message, "Speaking was stopped.");
+    assert_eq!(err.details, errors::why::ENGINE_STOPPED);
+    assert_eq!(engine.ensure(&m).await.unwrap_err().code, "voice_cancelled");
+    assert_eq!(fake.starts().len(), 1, "nothing started while held");
+    assert!(fake.spoken().is_empty());
+    assert_eq!(engine.status(), VoiceEngineStatus::default());
+
+    drop(held);
+    engine.speak(&m, say("two"), token()).await.unwrap();
+    assert_eq!(fake.starts().len(), 2, "a use starts it again");
+    assert_eq!(fake.spoken(), ["two"]);
+}
+
+/// A start that is reading the card when an update holds the engine's starts claims nothing
+/// once the reading answers, even before the update's stop comes.
+#[tokio::test(start_paused = true)]
+async fn a_start_reading_the_card_when_starts_are_held_starts_nothing() {
+    let fake = Fake::new();
+    let engine = fake.engine();
+    let go = Arc::new(Notify::new());
+    fake.hold_next_card_read(&go);
+    let starting = {
+        let engine = engine.clone();
+        tokio::spawn(async move { engine.ensure(&kokoro()).await })
+    };
+    settle().await;
+    let held = engine.hold_starts();
+    go.notify_one();
+    let err = starting.await.unwrap().unwrap_err();
+    assert_eq!(err.code, "voice_cancelled");
+    assert!(fake.starts().is_empty());
+    assert_eq!(engine.status(), VoiceEngineStatus::default());
+    drop(held);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1497,7 +1656,9 @@ fn the_engine_stops_when_the_app_quits() {
 }
 
 /// The engine stops before an update is installed: only once the package is here (a refusal
-/// or a failed download stops nothing), and before the installer starts.
+/// or a failed download stops nothing), and before the installer starts. Its starts are held
+/// first, so a use that comes between the stop and the install starts nothing; the hold lives
+/// to the end of the install (a failed or given-up install drops it on its way out).
 #[test]
 fn the_engine_stops_before_an_update_is_installed() {
     let updates = product(include_str!("../updates.rs"));
@@ -1505,6 +1666,9 @@ fn the_engine_stops_before_an_update_is_installed() {
     let package = install
         .find("package_to_install(")
         .expect("the package is fetched first");
+    let held = install
+        .find("let _voice_held = crate::voice::hold_starts(&app);")
+        .expect("installing holds the voice engine's starts, kept to the end");
     let voice = install
         .find("crate::voice::stop(&app).await;")
         .expect("installing stops the voice engine");
@@ -1512,8 +1676,12 @@ fn the_engine_stops_before_an_update_is_installed() {
         .find("package.update.install(")
         .expect("the install");
     assert!(
-        package < voice && voice < installed,
-        "only once the package is here, and before it is installed"
+        package < held && held < voice && voice < installed,
+        "only once the package is here, held, stopped, then installed"
+    );
+    assert!(
+        !install.contains("drop(_voice_held)"),
+        "the hold is let go only on the way out"
     );
 }
 
@@ -1620,5 +1788,53 @@ fn a_models_file_is_in_the_models_folder_unless_the_person_keeps_it_elsewhere() 
     assert_eq!(
         file_path(models, &file("/data/voices/kokoro.gguf", true)),
         std::path::Path::new("/data/voices/kokoro.gguf")
+    );
+}
+
+/// A downloaded file's place is spelled as its download's destination is, separator for
+/// separator (on Windows the two were `models\ggml-org/Kokoro/…` and `models\ggml-org\Kokoro\…`,
+/// so a check by text missed a download writing the file); a place recorded whole stays as is.
+#[test]
+fn a_downloaded_files_place_is_spelled_as_its_downloads_destination() {
+    // Nothing is written: both places are only spelled.
+    let root = std::env::temp_dir().join("voice-file-place");
+    let models_dir = root.join("models");
+    let file = |path: &str| VoiceFile {
+        path: path.to_owned(),
+        size: 1,
+        sha256: "0".repeat(64),
+        local: false,
+    };
+    let dest =
+        ::models::download::destination(&models_dir, "ggml-org/Kokoro", "sub/Kokoro-F32.gguf")
+            .unwrap();
+    assert_eq!(
+        file_path(&models_dir, &file("ggml-org/Kokoro/sub/Kokoro-F32.gguf"))
+            .display()
+            .to_string(),
+        dest.display().to_string()
+    );
+    let whole = root.join("elsewhere").join("k.gguf");
+    assert_eq!(
+        file_path(&models_dir, &file(&whole.display().to_string())),
+        whole
+    );
+}
+
+/// Task FW1: the app's clock for the idle stop is a monotonic one, counted from when the
+/// engine was made, so a system clock put forward (a time zone trip, a sync) cannot stop an
+/// engine in use, and one put back cannot keep an idle one loaded for hours.
+#[test]
+fn the_idle_stop_counts_on_a_monotonic_clock() {
+    let clock = app_clock();
+    let first = clock.now_ms();
+    assert!(
+        (0..MINUTE_MS).contains(&first),
+        "the clock counts from when it was made, not from 1970: {first}"
+    );
+    let second = clock.now_ms();
+    assert!(
+        (first..MINUTE_MS).contains(&second),
+        "the clock never goes back: {first} then {second}"
     );
 }

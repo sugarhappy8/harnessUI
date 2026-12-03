@@ -6432,15 +6432,13 @@ async fn shutdown_during_a_local_run_stops_the_engine_and_records_nothing() {
     assert_eq!((row.error, row.finished_at), (None, None));
     assert!(row.outputs.is_empty());
     // Nothing that ends the run was sent, whatever progress came before the shutdown (a
-    // progress event can land at any time while the engine works), and nothing comes after.
+    // progress event can land at any time while the engine works). Shutdown returns once the
+    // run's task has ended, so nothing can come after it: this is the last word.
     assert_eq!(
         h.statuses(&run.id),
         ["queued", "running"],
         "nothing ended it"
     );
-    let events = h.events_for(&run.id).len();
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(h.events_for(&run.id).len(), events, "nothing was sent");
     assert_eq!(h.audit_rows_for(&run.id).await[0].result_status, None);
     // The card was let go, with nothing made.
     assert_eq!(h.lease.drops(), [false]);

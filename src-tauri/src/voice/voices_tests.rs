@@ -819,6 +819,51 @@ async fn a_voices_reference_is_the_wav_that_was_saved() {
     assert_private(&err, &["Mira", &text(bench.folder.path())]);
 }
 
+// ---- Task FW1: a Voice folder that cannot sync a folder ------------------------------------
+
+/// A Voice folder on a network share or a FUSE drive refuses to sync a folder. The reference
+/// was synced and renamed by then, so the voice is saved all the same: the reference is
+/// whole, under its own name, and nothing half written is left.
+#[test]
+fn a_folder_that_cannot_be_synced_still_keeps_the_written_reference() {
+    let dir = Scratch::new();
+    let home = dir
+        .path()
+        .join("voices")
+        .join(uuid::Uuid::new_v4().to_string());
+    let bytes = wav_of(speech(6.0));
+    let written = write_reference_with(&home, &bytes, |_| {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "this folder cannot be synced",
+        ))
+    });
+    assert!(written.is_ok(), "{written:?}");
+    assert_eq!(std::fs::read(home.join(REFERENCE_FILE)).unwrap(), bytes);
+    let names: Vec<String> = std::fs::read_dir(&home)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, [REFERENCE_FILE]);
+}
+
+/// The file's own sync is still required: a reference that could not be written whole is a
+/// failure, and nothing of it is left.
+#[test]
+fn a_reference_that_cannot_be_written_is_a_failure_and_leaves_nothing() {
+    let dir = Scratch::new();
+    let home = dir
+        .path()
+        .join("voices")
+        .join(uuid::Uuid::new_v4().to_string());
+    // Something that is not a folder where the voice's folder goes.
+    std::fs::create_dir_all(home.parent().unwrap()).unwrap();
+    std::fs::write(&home, b"not a folder").unwrap();
+    let written = write_reference_with(&home, &wav_of(speech(6.0)), |_| Ok(()));
+    assert!(written.is_err());
+    assert_eq!(std::fs::read(&home).unwrap(), b"not a folder");
+}
+
 // ---- Task M1: the decode turn and folders no voice owns ------------------------------------
 
 /// A read dropped while its file is decoded (the dialog closed) keeps its turn until the
@@ -883,6 +928,9 @@ async fn a_folder_no_voice_owns_is_swept_at_start_up_and_nothing_else() {
     std::fs::create_dir_all(&orphan).unwrap();
     std::fs::write(orphan.join("reference.wav"), wav_of(speech(6.0))).unwrap();
     std::fs::write(orphan.join(".reference.wav.0123abcd.part"), b"half").unwrap();
+    // Left by an app that closed a while ago.
+    age(&orphan.join("reference.wav"), 11);
+    age(&orphan.join(".reference.wav.0123abcd.part"), 11);
     std::fs::create_dir_all(voices.join("my notes")).unwrap();
     std::fs::write(voices.join("notes.txt"), "mine").unwrap();
     std::fs::write(voices.join(uuid::Uuid::new_v4().to_string()), "a file").unwrap();
@@ -907,5 +955,68 @@ async fn a_folder_no_voice_owns_is_swept_at_start_up_and_nothing_else() {
     assert_eq!(
         sweep_orphans(&bench.store, &none.path().join("voice")).await,
         0
+    );
+}
+
+/// Marks the file at `path` as last changed `minutes` ago.
+fn age(path: &Path, minutes: u64) {
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(minutes * 60);
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(then)
+        .unwrap();
+}
+
+/// Task FW1: a Voice folder may be shared by another install of the app (a synced or network
+/// folder), which may be writing a voice's reference just now, before its own row is saved.
+/// So at start-up a folder no voice owns is kept while its reference, or one half written,
+/// changed in the last ten minutes; once older, it is swept.
+#[tokio::test]
+async fn a_folder_no_voice_owns_is_kept_while_its_reference_is_fresh() {
+    let bench = Bench::new();
+    let voices = bench.folder.path().join("voices");
+    let folder = |files: &[&str]| {
+        let home = voices.join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&home).unwrap();
+        for file in files {
+            std::fs::write(home.join(file), b"sound").unwrap();
+        }
+        home
+    };
+    let part = ".reference.wav.0123abcd.part";
+    let written = folder(&["reference.wav"]);
+    let writing = folder(&[part]);
+    let both = folder(&["reference.wav", part]);
+    age(&both.join("reference.wav"), 30);
+    let old = folder(&["reference.wav", part]);
+    age(&old.join("reference.wav"), 11);
+    age(&old.join(part), 11);
+
+    assert_eq!(sweep_orphans(&bench.store, bench.folder.path()).await, 1);
+    assert!(!old.exists(), "ten minutes old: swept");
+    assert!(
+        written.join("reference.wav").is_file(),
+        "a fresh reference stays"
+    );
+    assert!(
+        writing.join(part).is_file(),
+        "a reference being written stays"
+    );
+    assert!(
+        both.join(part).is_file(),
+        "a fresh part keeps an older reference"
+    );
+
+    // Ten minutes on, nothing changed: they are swept.
+    age(&written.join("reference.wav"), 11);
+    age(&writing.join(part), 11);
+    age(&both.join(part), 11);
+    assert_eq!(sweep_orphans(&bench.store, bench.folder.path()).await, 3);
+    assert!(
+        bench.voice_folders().is_empty(),
+        "{:?}",
+        bench.voice_folders()
     );
 }

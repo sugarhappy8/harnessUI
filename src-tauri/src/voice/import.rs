@@ -26,7 +26,6 @@ use super::dto::{VoiceFilesInspection, VoiceModel};
 use super::errors;
 use super::models::{
     BACKBONE_PREFIX, MODELS_CHANGED, model_dto, recorded_path, save_checked, verdict_of_files,
-    verdict_on_disk,
 };
 use super::search::{file_stem, plain_words};
 use crate::commands::only_main_window;
@@ -39,6 +38,10 @@ use crate::studio::import::{
 
 /// The most files beside a picked one whose headers are read to find its other half.
 const SIBLINGS_MOST: usize = 64;
+
+/// The most names ending in `.gguf` beside a picked file that are looked at, so a folder of
+/// thousands is never read whole (Task VB).
+const SIBLINGS_SEEN: usize = 256;
 
 // ---- commands ----------------------------------------------------------------------------------
 
@@ -148,29 +151,49 @@ fn mmproj_verdict(path: &Path) -> VoiceVerdict {
     )
 }
 
-/// A file with its size and kind.
+/// A file with its size and kind, and an mmproj's verdict once it was read
+/// ([`mmproj_verdict`]), so its header is read once.
 #[derive(Debug, Clone)]
 struct Found {
     path: PathBuf,
     size: u64,
     kind: Kind,
+    verdict: Option<VoiceVerdict>,
 }
 
-/// The other `.gguf` files in `file`'s folder (at most [`SIBLINGS_MOST`], by name), each with
-/// its size and kind.
-fn siblings(file: &Path) -> Vec<Found> {
+impl Found {
+    /// An mmproj's verdict, read now unless it was read before.
+    fn mmproj_verdict(&mut self) -> &VoiceVerdict {
+        self.verdict
+            .get_or_insert_with(|| mmproj_verdict(&self.path))
+    }
+}
+
+/// The other names ending in `.gguf` in `file`'s folder, the first [`SIBLINGS_SEEN`] the folder
+/// lists: nothing more is asked of the folder, and no other file's size.
+fn gguf_beside(file: &Path) -> Vec<PathBuf> {
     let Some(folder) = file.parent() else {
         return Vec::new();
     };
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
-    let mut paths: Vec<(PathBuf, u64)> = entries
+    entries
         .flatten()
-        .filter_map(|e| {
-            let meta = e.metadata().ok()?;
-            let path = e.path();
-            (meta.is_file() && is_gguf(&path) && path != file).then_some((path, meta.len()))
+        .map(|e| e.path())
+        .filter(|path| is_gguf(path) && path != file)
+        .take(SIBLINGS_SEEN)
+        .collect()
+}
+
+/// The other `.gguf` files in `file`'s folder (of those [`gguf_beside`] gives, at most
+/// [`SIBLINGS_MOST`], by name), each with its size and kind.
+fn siblings(file: &Path) -> Vec<Found> {
+    let mut paths: Vec<(PathBuf, u64)> = gguf_beside(file)
+        .into_iter()
+        .filter_map(|path| {
+            let meta = std::fs::symlink_metadata(&path).ok()?;
+            meta.is_file().then_some((path, meta.len()))
         })
         .collect();
     paths.sort();
@@ -181,40 +204,46 @@ fn siblings(file: &Path) -> Vec<Found> {
             kind: kind_of(&path),
             path,
             size,
+            verdict: None,
         })
         .collect()
 }
 
 /// The other half of `picked` beside it: for a model file, the speech part Voice runs, else any
-/// speech part, else any mmproj (in name order); for an mmproj, the smallest model file.
+/// speech part, else any mmproj; for an mmproj, the smallest model file. Each time the one
+/// whose name is `picked`'s ([`name_stem`]) comes first, so of two models' files in one folder
+/// each goes with its own; then name order (the smaller model file, for an mmproj). The
+/// speech part found keeps its verdict.
 fn other_half(picked: &Found) -> Option<Found> {
     let beside = siblings(&picked.path);
+    let stem = name_stem(&picked.path);
+    let not_its_own = |f: &Found| name_stem(&f.path) != stem;
     match picked.kind {
         Kind::Backbone => {
-            let mmprojs: Vec<&Found> = beside.iter().filter(|f| f.kind == Kind::Mmproj).collect();
-            let verdicts: Vec<VoiceVerdict> =
-                mmprojs.iter().map(|f| mmproj_verdict(&f.path)).collect();
-            let works = |v: &VoiceVerdict| matches!(v, VoiceVerdict::Works { .. });
-            let speaks = |v: &VoiceVerdict| {
-                !matches!(
-                    v,
+            let mut mmprojs: Vec<Found> = beside
+                .into_iter()
+                .filter(|f| f.kind == Kind::Mmproj)
+                .collect();
+            let rank = |f: &mut Found| {
+                let tier = match f.mmproj_verdict() {
+                    VoiceVerdict::Works { .. } => 0,
                     VoiceVerdict::CantRun {
                         reason: CantRun::NoSpeechPart | CantRun::NotRead,
                         ..
-                    }
-                )
+                    } => 2,
+                    VoiceVerdict::CantRun { .. } => 1,
+                };
+                (tier, not_its_own(f))
             };
-            let pick = verdicts
-                .iter()
-                .position(works)
-                .or_else(|| verdicts.iter().position(speaks))
-                .or((!mmprojs.is_empty()).then_some(0))?;
-            Some(mmprojs[pick].clone())
+            let ranks: Vec<(u8, bool)> = mmprojs.iter_mut().map(rank).collect();
+            // The first of the best: the files are in name order.
+            let best = ranks.iter().enumerate().min_by_key(|(_, r)| **r)?.0;
+            Some(mmprojs.swap_remove(best))
         }
         Kind::Mmproj => beside
             .into_iter()
             .filter(|f| f.kind == Kind::Backbone)
-            .min_by(|a, b| a.size.cmp(&b.size).then_with(|| a.path.cmp(&b.path))),
+            .min_by_key(|f| (not_its_own(f), f.size, f.path.clone())),
         Kind::Other => None,
     }
 }
@@ -249,6 +278,7 @@ fn inspect_files(models_dir: &Path, picked: Vec<(PathBuf, u64)>) -> VoiceFilesIn
             kind: kind_of(&path),
             path,
             size,
+            verdict: None,
         })
         .collect();
     if found.len() == 1
@@ -257,17 +287,24 @@ fn inspect_files(models_dir: &Path, picked: Vec<(PathBuf, u64)>) -> VoiceFilesIn
         found.push(other);
     }
     let backbone = found.iter().find(|f| f.kind == Kind::Backbone).cloned();
-    // Of two mmprojs picked, the one that speaks.
-    let mmprojs: Vec<&Found> = found.iter().filter(|f| f.kind == Kind::Mmproj).collect();
-    let mmproj = mmprojs
+    // Of two mmprojs picked, the one that speaks; each header read once.
+    let mut mmprojs: Vec<Found> = found
         .iter()
-        .find(|f| matches!(mmproj_verdict(&f.path), VoiceVerdict::Works { .. }))
-        .or(mmprojs.first())
-        .map(|f| (*f).clone());
+        .filter(|f| f.kind == Kind::Mmproj)
+        .cloned()
+        .collect();
+    let speaks = mmprojs
+        .iter_mut()
+        .position(|f| matches!(f.mmproj_verdict(), VoiceVerdict::Works { .. }));
+    let mmproj = speaks
+        .or((!mmprojs.is_empty()).then_some(0))
+        .map(|at| mmprojs.swap_remove(at));
     let unreadable = found.iter().any(|f| f.kind == Kind::Other);
-    let verdict = match (&backbone, &mmproj) {
-        (Some(b), Some(m)) => verdict_on_disk(&b.path, &m.path),
-        (None, Some(m)) => match mmproj_verdict(&m.path) {
+    let verdict = match (&backbone, mmproj.clone()) {
+        // The other file is a model file: the pair's verdict is its speech part's
+        // (`voice::judge_pair`).
+        (Some(_), Some(mut m)) => m.mmproj_verdict().clone(),
+        (None, Some(mut m)) => match m.mmproj_verdict().clone() {
             VoiceVerdict::Works { family, .. } => VoiceVerdict::CantRun {
                 reason: CantRun::NoBackbone,
                 projector: Some(family),
@@ -296,9 +333,9 @@ fn inspect_files(models_dir: &Path, picked: Vec<(PathBuf, u64)>) -> VoiceFilesIn
     }
 }
 
-/// The name a model gets from its file: the file's name without its folders, `.gguf` ending
-/// and `mmproj`, words apart, with its quantization last (`Kokoro 82M F32`).
-pub(crate) fn model_name(path: &Path) -> String {
+/// A model file's name in parts: its name without its folders and `.gguf` ending, the words of
+/// it without its quantization and `mmproj`, and its quantization.
+fn name_parts(path: &Path) -> (String, Vec<String>, Option<String>) {
     let stem = file_stem(&path.to_string_lossy());
     let label = models::quant_label(&format!("{stem}.gguf"));
     let mut words = stem.clone();
@@ -324,10 +361,25 @@ pub(crate) fn model_name(path: &Path) -> String {
             }
         })
         .collect();
-    let words: Vec<&str> = words
+    let words = words
         .split(['-', '_', ' '])
         .filter(|w| !w.is_empty() && !w.eq_ignore_ascii_case("mmproj"))
+        .map(str::to_owned)
         .collect();
+    (stem, words, label)
+}
+
+/// What a model's files share in their names: the words of a file's name without its
+/// quantization and `mmproj`, in lower case (`kokoro 82m` for both `Kokoro-82M-F32.gguf` and
+/// `mmproj-Kokoro-82M-F16.gguf`).
+fn name_stem(path: &Path) -> String {
+    name_parts(path).1.join(" ").to_lowercase()
+}
+
+/// The name a model gets from its file: the file's name without its folders, `.gguf` ending
+/// and `mmproj`, words apart, with its quantization last (`Kokoro 82M F32`).
+pub(crate) fn model_name(path: &Path) -> String {
+    let (stem, words, label) = name_parts(path);
     let base = plain_words(&words.join(" "));
     match label {
         Some(label) if base.is_empty() => label,
@@ -359,6 +411,21 @@ pub(crate) async fn add(
     mmproj: &Path,
     mode: ImportMode,
 ) -> AppResult<VoiceModel> {
+    add_with(store, models_dir, backbone, mmproj, mode, place).await
+}
+
+/// How one file of the model ends up ([`place`]; a test's can stop between the two files).
+type PlaceFn = fn(&Path, &Path, u64, ImportMode) -> AppResult<Placed>;
+
+/// [`add`] with each file placed by `place`.
+async fn add_with(
+    store: &store::Store,
+    models_dir: &Path,
+    backbone: &Path,
+    mmproj: &Path,
+    mode: ImportMode,
+    place: PlaceFn,
+) -> AppResult<VoiceModel> {
     let (backbone, backbone_size) = checked_file(backbone)?;
     let (mmproj, mmproj_size) = checked_file(mmproj)?;
     if backbone == mmproj {
@@ -369,20 +436,39 @@ pub(crate) async fn add(
         return Err(errors::cant_run(reason));
     }
     let dir = models_dir.to_path_buf();
-    let (b, m) = tokio::task::spawn_blocking(move || {
-        let b = place(&dir, &backbone, backbone_size, mode)?;
-        let m = place(&dir, &mmproj, mmproj_size, mode);
-        Ok::<_, AppError>((b, m))
-    })
-    .await
-    .map_err(|e| errors::import_failed(format!("reading the files stopped: {e}")))??;
-    let m = match m {
-        Ok(m) => m,
-        Err(e) => {
-            if !b.local {
-                remove_unused_copy(store, models_dir, &b.path).await;
+    // The copies this call places, kept outside the task: a task that stops (a panic) cannot
+    // hand them back.
+    let placed = Arc::new(std::sync::Mutex::new(Vec::<PathBuf>::new()));
+    let record = Arc::clone(&placed);
+    let joined = tokio::task::spawn_blocking(move || {
+        let one = |src: &Path, size: u64| {
+            let p = place(&dir, src, size, mode)?;
+            if !p.local {
+                record
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(p.path.clone());
             }
-            return Err(e);
+            Ok::<_, AppError>(p)
+        };
+        Ok::<_, AppError>((one(&backbone, backbone_size)?, one(&mmproj, mmproj_size)?))
+    })
+    .await;
+    let (b, m) = match joined {
+        Ok(Ok(both)) => both,
+        failed => {
+            let copies = std::mem::take(
+                &mut *placed
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+            for copy in &copies {
+                remove_unused_copy(store, models_dir, copy).await;
+            }
+            return Err(match failed {
+                Ok(Err(e)) => e,
+                _ => errors::import_failed("reading the files stopped"),
+            });
         }
     };
     let copies: Vec<PathBuf> = [&b, &m]

@@ -61,6 +61,16 @@ pub async fn stop(app: &AppHandle) {
     }
 }
 
+/// Before an update is installed, ahead of [`stop`]: the voice engine starts nothing new
+/// while the returned guard lives, so a read-aloud pressed meanwhile starts no
+/// `llama-server` from the folder the installer replaces (it is refused as the stop refuses
+/// the requests that wait). Dropped, when the install failed or was given up, the engine
+/// starts again at its next use. `None` while the app is still starting (no engine yet).
+pub fn hold_starts(app: &AppHandle) -> Option<engine::StartsHeld> {
+    app.try_state::<Arc<VoiceEngine>>()
+        .map(|engine| engine.hold_starts())
+}
+
 /// The voice engine gives way: a chat model's load calls this before it reads the graphics
 /// card, and a Studio job on this computer once the card is its own. An engine on the card is
 /// stopped (it starts again at its next use, placed afresh); one on the processor is left

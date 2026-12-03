@@ -268,7 +268,9 @@ pub trait Card: Send + Sync {
 
 /// The time, for the idle stop.
 pub trait Clock: Send + Sync {
-    /// Now, in milliseconds (Unix time in the app).
+    /// Now, in milliseconds from a start of the clock's own. Only differences are read, so in
+    /// the app it is a monotonic clock ([`MonotonicClock`]): a system clock put forward or
+    /// back does not stop an engine in use, or keep an idle one loaded.
     fn now_ms(&self) -> i64;
 }
 
@@ -423,6 +425,19 @@ struct State {
     /// How often the engine was asked to leave the card ([`VoiceEngine::stop_if_on_card`]),
     /// on it or not: a reading of the card that began before the last time is made again.
     asked_to_give_way: u64,
+    /// How many [`StartsHeld`] live: while any does, nothing new starts.
+    starts_held: u32,
+}
+
+/// While it lives, the voice engine starts nothing new ([`VoiceEngine::hold_starts`]).
+#[must_use = "new starts are refused only while this lives"]
+pub struct StartsHeld(Arc<VoiceEngine>);
+
+impl Drop for StartsHeld {
+    fn drop(&mut self) {
+        let mut state = self.0.state();
+        state.starts_held = state.starts_held.saturating_sub(1);
+    }
 }
 
 /// What a use finds when its turn comes.
@@ -449,12 +464,14 @@ impl Drop for InUse<'_> {
     }
 }
 
-/// A start in progress. Dropped before [`Starting::finish`] (it failed, it was stopped, or
-/// its caller gave up waiting), it leaves nothing behind: its slot is cleared, the status
-/// says stopped unless a failure was shown, and whoever waits for its end is told.
+/// A start in progress, from the moment it reads the card. Dropped before
+/// [`Starting::finish`] (it failed, it was stopped, or its caller gave up waiting), it leaves
+/// nothing behind: its slot is cleared, the status says stopped unless a failure was shown,
+/// and whoever waits for its end is told.
 struct Starting<'a> {
     engine: &'a VoiceEngine,
-    seq: u64,
+    /// Its slot; `None` while it reads the card, when nothing of it is in the state yet.
+    seq: Option<u64>,
     ended: Option<watch::Sender<bool>>,
 }
 
@@ -472,7 +489,13 @@ impl Drop for Starting<'_> {
         };
         {
             let mut state = self.engine.state();
-            if state.slot.as_ref().is_some_and(|slot| slot.seq == self.seq) {
+            let mine = match self.seq {
+                Some(seq) => state.slot.as_ref().is_some_and(|slot| slot.seq == seq),
+                // Given up while it read the card: the status said Starting, and nothing
+                // else can run or start meanwhile (it holds the turn).
+                None => state.slot.is_none(),
+            };
+            if mine {
                 state.slot = None;
                 self.engine.show(&mut state, VoiceEngineStatus::default());
             }
@@ -488,6 +511,9 @@ pub struct VoiceEngine {
     /// One request (or start) at a time, in the order they came: tokio's mutex is fair.
     turn: tokio::sync::Mutex<()>,
     state: StdMutex<State>,
+    /// [`State::stops`], told on each [`Self::stop`]: a start that waits for the card ends
+    /// its wait at once.
+    stopped: watch::Sender<u64>,
 }
 
 impl VoiceEngine {
@@ -509,7 +535,9 @@ impl VoiceEngine {
                 next_seq: 0,
                 stops: 0,
                 asked_to_give_way: 0,
+                starts_held: 0,
             }),
+            stopped: watch::Sender::new(0),
         })
     }
 
@@ -577,6 +605,7 @@ impl VoiceEngine {
         {
             let mut state = self.state();
             state.stops = state.stops.wrapping_add(1);
+            self.stopped.send_replace(state.stops);
             self.retire(&mut state, errors::why::ENGINE_STOPPED);
             self.show(&mut state, VoiceEngineStatus::default());
         }
@@ -616,6 +645,17 @@ impl VoiceEngine {
         }
         // Also one that was on its way out already: its memory is back when this returns.
         self.wait_for_endings().await;
+    }
+
+    /// Refuses new starts while the guard it returns lives. An update takes it before it stops
+    /// the engine, so a use that comes before the installer has replaced the app's files
+    /// starts no `llama-server` from the folder being replaced: it is refused as a stop
+    /// refuses the requests that wait (`voice_cancelled`). Once the guard is dropped (the
+    /// install failed or was given up), the next use starts the engine again. It stops
+    /// nothing itself.
+    pub fn hold_starts(self: &Arc<Self>) -> StartsHeld {
+        self.state().starts_held += 1;
+        StartsHeld(Arc::clone(self))
     }
 
     /// The engine as the webview shows it.
@@ -709,15 +749,50 @@ impl VoiceEngine {
         let files_bytes = model.backbone.size.saturating_add(model.mmproj.size);
         let (ended_tx, ended_rx) = watch::channel(false);
         let stop = StopSignal::new();
+        let mut starting = Starting {
+            engine: self,
+            seq: None,
+            ended: Some(ended_tx),
+        };
+        let mut stopped = self.stopped.subscribe();
         let (seq, placement) = loop {
             // The card is read with nothing of this start in the state yet, so a chat load or
             // a Studio job that comes meanwhile finds nothing to stop. The reading may then be
             // of a card that is theirs now: it is made again (and waits for them).
-            let asked_before = self.state().asked_to_give_way;
-            let card = self.deps.card.now().await;
+            let asked_before = {
+                let mut state = self.state();
+                // Stopped since the use came, or an update is being installed.
+                if state.stops != stops_seen || state.starts_held > 0 {
+                    return Err(errors::cancelled(errors::why::ENGINE_STOPPED));
+                }
+                // Starting from here: the reading waits for a chat model's load that passed
+                // Studio's gate to take the card, which can last as long as that load.
+                let on_processor = state.run_on == RunOn::Processor;
+                self.show(
+                    &mut state,
+                    status_of(
+                        EngineState::Starting,
+                        &model.id,
+                        if on_processor {
+                            Placement::Processor(None)
+                        } else {
+                            Placement::Card
+                        },
+                    ),
+                );
+                state.asked_to_give_way
+            };
+            // Stop ends the wait at once, in a stop's own words.
+            let card = tokio::select! {
+                biased;
+                _ = stopped.wait_for(|stops| *stops != stops_seen) => {
+                    return Err(errors::cancelled(errors::why::ENGINE_STOPPED));
+                }
+                card = self.deps.card.now() => card,
+            };
             let claimed = {
                 let mut state = self.state();
-                if state.stops != stops_seen {
+                if state.stops != stops_seen || state.starts_held > 0 {
                     return Err(errors::cancelled(errors::why::ENGINE_STOPPED));
                 }
                 if state.asked_to_give_way == asked_before {
@@ -748,11 +823,7 @@ impl VoiceEngine {
                 break claimed;
             }
         };
-        let starting = Starting {
-            engine: self,
-            seq,
-            ended: Some(ended_tx),
-        };
+        starting.seq = Some(seq);
 
         let mut placement = placement;
         let server = loop {
@@ -1073,12 +1144,12 @@ async fn watch_server(
 
 /// What the engine asks of the app, as the app answers it: `llama-server` started through
 /// `runtime::llama::server::start`, the graphics card as a chat load and a Studio job read
-/// it, the system clock, and the `voice-engine` event to the main window.
+/// it, a monotonic clock, and the `voice-engine` event to the main window.
 pub fn app_deps(app: AppHandle) -> EngineDeps {
     EngineDeps {
         servers: Arc::new(AppServers(app.clone())),
         card: Arc::new(AppCard(app.clone())),
-        clock: Arc::new(SystemClock),
+        clock: Arc::new(app_clock()),
         sink: Arc::new(AppSink(app)),
     }
 }
@@ -1092,13 +1163,22 @@ pub(crate) fn load_timeout(files_bytes: u64) -> Duration {
     Duration::from_secs((180 + (files_bytes / 1_000_000_000) * 60).min(900))
 }
 
-/// Where one of a voice model's files is: in the models folder, or where the person keeps it.
+/// Where one of a voice model's files is: in the models folder, or where the person keeps it
+/// (exactly as recorded). A downloaded file's relative place is joined one segment at a time,
+/// as a download's destination is, so on Windows both are spelled with the same separators and
+/// compare equal as text; a downloaded file's place recorded from the root is joined as
+/// `Path::join` joins it.
 pub(crate) fn file_path(models_dir: &Path, file: &VoiceFile) -> PathBuf {
     if file.local {
-        PathBuf::from(&file.path)
-    } else {
-        models_dir.join(&file.path)
+        return PathBuf::from(&file.path);
     }
+    let recorded = Path::new(&file.path);
+    if recorded.has_root() || recorded.is_absolute() {
+        return models_dir.join(recorded);
+    }
+    let mut path = models_dir.to_path_buf();
+    path.extend(file.path.split('/').filter(|s| !s.is_empty()));
+    path
 }
 
 /// The launch of a voice model on `candidate`: the backbone with its speech file as the
@@ -1333,12 +1413,18 @@ impl Card for AppCard {
     }
 }
 
-/// The system clock, in Unix milliseconds.
-struct SystemClock;
+/// The clock the app's engine counts its idle time on (Task FW1: a monotonic one).
+fn app_clock() -> MonotonicClock {
+    MonotonicClock(std::time::Instant::now())
+}
 
-impl Clock for SystemClock {
+/// A monotonic clock, in milliseconds since it was made: it never goes back, and a change of
+/// the system's time does not move it.
+struct MonotonicClock(std::time::Instant);
+
+impl Clock for MonotonicClock {
     fn now_ms(&self) -> i64 {
-        jiff::Timestamp::now().as_millisecond()
+        i64::try_from(self.0.elapsed().as_millis()).unwrap_or(i64::MAX)
     }
 }
 

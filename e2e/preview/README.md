@@ -76,7 +76,8 @@ screen.
 
 Sending a message (or *Regenerate*) stores it and writes a reply back in small pieces, about 40
 a second, as a local model does; *Stop* ends it. With `?hold=1` the reply stops part of the way
-and stays "being written", so the state can be shot.
+and stays "being written", so the state can be shot. With `?unstored=1` the reply is written to its
+end and nothing is stored for it (read aloud, what was queued is still read, Task FW1).
 
 The message box's states: `@` in the box finds a few files and a function of a project folder.
 `?gap=1`: the app never answers whether a message's mentions can be read, so a message with a

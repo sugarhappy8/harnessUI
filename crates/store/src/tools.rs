@@ -452,6 +452,14 @@ fn forget_attachments(
     Ok(unused)
 }
 
+fn attachment_file_in_use(conn: &Connection, path: &str) -> Result<bool, StoreError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attachments WHERE bytes_path = ?1)",
+        [path],
+        |r| r.get(0),
+    )?)
+}
+
 impl Store {
     /// Records a tool call requested by an assistant message.
     ///
@@ -535,6 +543,13 @@ impl Store {
         ids: Vec<AttachmentId>,
     ) -> Result<Vec<String>, StoreError> {
         self.call(move |c| forget_attachments(c, &ids)).await
+    }
+
+    /// 0.3.0 (Task VB): whether an attachment's row points at the file `path`: a send that
+    /// wrote a file but could not record it deletes the file only when none does.
+    pub async fn attachment_file_in_use(&self, path: &str) -> Result<bool, StoreError> {
+        let path = path.to_owned();
+        self.call(move |c| attachment_file_in_use(c, &path)).await
     }
 
     /// Returns the attachment, or `None`.
@@ -904,5 +919,33 @@ mod tests {
             store.forget_attachments(Vec::new()).await.expect("none"),
             Vec::<String>::new()
         );
+    }
+
+    /// 0.3.0 (Task VB): a file is in use while an attachment's row points at it, and no
+    /// longer once its last row is forgotten.
+    #[tokio::test]
+    async fn a_file_is_in_use_while_a_row_points_at_it() {
+        let (store, chat, _msg) = setup().await;
+        let in_use = |path: &'static str| {
+            let store = store.clone();
+            async move { store.attachment_file_in_use(path).await.expect("in use") }
+        };
+        assert!(!in_use("blobs/one").await, "no row yet");
+        let id = store
+            .insert_attachment(NewAttachment {
+                chat_id: chat,
+                sha256: "ef".repeat(32),
+                mime: "text/plain".into(),
+                file_name: "notes.txt".into(),
+                size_bytes: 5,
+                bytes_path: "blobs/one".into(),
+                extracted_text: Some("notes".into()),
+            })
+            .await
+            .expect("insert");
+        assert!(in_use("blobs/one").await);
+        assert!(!in_use("blobs/other").await, "only its own path");
+        store.forget_attachments(vec![id]).await.expect("forget");
+        assert!(!in_use("blobs/one").await, "its last row is gone");
     }
 }

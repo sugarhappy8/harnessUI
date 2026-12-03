@@ -215,6 +215,50 @@ async fn store_user_message(
         .await?)
 }
 
+/// Task M1: a send's own attachments saved step by step (its `mentions`, then its `images`,
+/// then its `documents`; each step saves all of its attachments or none), then its message
+/// stored by `store_message`, given the parts: `copied` first, then the pictures, the
+/// documents and the mentions. When a later step refuses the send, or the message cannot be
+/// stored, what the steps before saved is taken back, so a refused send leaves no row or file
+/// behind. The edited message's attachments it copies are not its own and stay.
+///
+/// Each step is a future, so it runs only once the steps before it saved what they had.
+async fn save_then_store<M, I, D, S, F>(
+    store: &store::Store,
+    copied: Vec<serde_json::Value>,
+    mentions: M,
+    images: I,
+    documents: D,
+    store_message: S,
+) -> AppResult<store::MessageId>
+where
+    M: std::future::Future<Output = AppResult<Vec<serde_json::Value>>>,
+    I: std::future::Future<Output = AppResult<Vec<serde_json::Value>>>,
+    D: std::future::Future<Output = AppResult<Vec<serde_json::Value>>>,
+    S: FnOnce(Vec<serde_json::Value>) -> F,
+    F: std::future::Future<Output = AppResult<store::MessageId>>,
+{
+    let mut saved = Vec::new();
+    let stored = async {
+        let mention_parts = mentions.await?;
+        saved.extend(mention_parts.iter().cloned());
+        let image_parts = images.await?;
+        saved.extend(image_parts.iter().cloned());
+        let document_parts = documents.await?;
+        saved.extend(document_parts.iter().cloned());
+        let mut parts = copied;
+        parts.extend(image_parts);
+        parts.extend(document_parts);
+        parts.extend(mention_parts);
+        store_message(parts).await
+    }
+    .await;
+    if stored.is_err() {
+        crate::attachments::take_back(store, &saved).await;
+    }
+    stored
+}
+
 fn chat_dto(c: &store::Chat) -> ChatDto {
     ChatDto {
         id: c.id,
@@ -651,12 +695,10 @@ pub async fn send_message(
     // [0.0.6] A local model's server counts each share in its own tokens, documents' and
     // mentions' alike.
     let counter = target.local.then_some(&target.client);
-    // Task M1: each step saves all of its attachments or none; what the steps before saved is
-    // taken back when a later one refuses the send, so a refused send leaves no file behind.
-    // The edited message's attachments it copies are not its own and stay.
-    let mut saved = Vec::new();
-    let stored = async {
-        let mention_parts = crate::mentions::attach(
+    let user_id = save_then_store(
+        &state.store,
+        copied,
+        crate::mentions::attach(
             &app,
             &state,
             chat_id,
@@ -664,31 +706,17 @@ pub async fn send_message(
             n_ctx,
             documents.len(),
             counter,
-        )
-        .await?;
-        saved.extend(mention_parts.iter().cloned());
-        let image_parts = crate::attachments::save_images(&app, &state, chat_id, &images).await?;
-        saved.extend(image_parts.iter().cloned());
-        let document_parts = crate::attachments::save_documents(
+        ),
+        crate::attachments::save_images(&app, &state, chat_id, &images),
+        crate::attachments::save_documents(
             &app, &state, chat_id, &documents, n_ctx, shared_by, counter,
-        )
-        .await?;
-        saved.extend(document_parts.iter().cloned());
-        let mut parts = copied;
-        parts.extend(image_parts);
-        parts.extend(document_parts);
-        parts.extend(mention_parts);
-        let content = user_content(&text, parts);
-        store_user_message(&state.store, &slot, parent_id, content, text.clone()).await
-    }
-    .await;
-    let user_id = match stored {
-        Ok(id) => id,
-        Err(e) => {
-            crate::attachments::take_back(&state.store, &saved).await;
-            return Err(e);
-        }
-    };
+        ),
+        |parts| {
+            let content = user_content(&text, parts);
+            store_user_message(&state.store, &slot, parent_id, content, text.clone())
+        },
+    )
+    .await?;
     if chat.title == NEW_CHAT_TITLE {
         let first = if text.is_empty() {
             "Image"
@@ -1366,31 +1394,126 @@ mod tests {
         assert!(send.contains("store_user_message("));
     }
 
-    /// Task M1: a send refused after it saved some of its attachments (a later picture or file
-    /// that can't be read, a message that can't be stored) takes back what it saved
-    /// (`attachments::take_back`, whose tests show nothing is left), and only that: the edited
-    /// message's attachments it copies are not its own. A command cannot be run in a test, so
-    /// this checks the send's steps.
-    #[test]
-    fn a_refused_send_takes_back_what_it_saved() {
-        // A checkout on Windows ends its lines in "\r\n".
-        let source = include_str!("chat.rs").replace("\r\n", "\n");
-        let send = source.split_once("pub async fn send_message(").unwrap().1;
-        let send = send.split_once("\n}\n").unwrap().0;
-        let (saving, after) = send
-            .split_once("take_back(")
-            .expect("a refused send takes back what it saved");
-        for step in [
-            "mentions::attach(",
-            "save_images(",
-            "save_documents(",
-            "store_user_message(",
-        ] {
-            assert!(saving.contains(step), "{step} is taken back when refused");
-        }
-        let taken = after.split_once(')').unwrap().0;
-        assert!(!taken.contains("copied"), "copied attachments are kept");
-        assert!(after.contains("generate("), "the turn runs once stored");
+    /// An empty attachments folder of its own, a store with one chat, and a message of it whose
+    /// attachment an edit copies.
+    async fn sending(name: &str) -> (store::Store, store::ChatId, std::path::PathBuf, i64) {
+        let dir = std::env::temp_dir().join(format!(
+            "fw1-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = store::Store::open_in_memory().unwrap();
+        let chat = store
+            .create_chat(store::NewChat {
+                title: "t".into(),
+                model_ref: None,
+                system_prompt: None,
+            })
+            .await
+            .unwrap();
+        let kept = crate::attachments::save_text_in(&store, &dir, chat, "kept.txt", "Sent before.")
+            .await
+            .unwrap();
+        (store, chat, dir, kept)
+    }
+
+    /// A text saved as one attachment of a send step, as its content part.
+    async fn saved_text(
+        store: &store::Store,
+        dir: &std::path::Path,
+        chat: store::ChatId,
+        text: &str,
+    ) -> AppResult<Vec<serde_json::Value>> {
+        let id = crate::attachments::save_text_in(store, dir, chat, "part.txt", text).await?;
+        Ok(vec![
+            json!({"type": "document", "attachment_id": id, "name": "part.txt"}),
+        ])
+    }
+
+    fn files_in(dir: &std::path::Path) -> usize {
+        std::fs::read_dir(dir).unwrap().count()
+    }
+
+    /// Task M1: a send whose message cannot be stored (here, an answer to a message that is not
+    /// there) after its mentions, pictures and documents were saved is refused, and takes back
+    /// all it saved: no row and no file of it is left. The attachment an edit copied stays.
+    #[tokio::test]
+    async fn a_refused_send_takes_back_what_it_saved() {
+        let (store, chat, dir, kept) = sending("refused-message").await;
+        let copied = vec![json!({"type": "document", "attachment_id": kept, "name": "kept.txt"})];
+        let generation = Generation::default();
+        let slot = TurnSlot::take(&generation, chat, None).unwrap();
+        let refused = save_then_store(
+            &store,
+            copied,
+            saved_text(&store, &dir, chat, "a mention"),
+            saved_text(&store, &dir, chat, "a picture"),
+            saved_text(&store, &dir, chat, "a document"),
+            |parts| {
+                assert_eq!(parts.len(), 4, "every part reaches the message");
+                let content = user_content("see", parts);
+                store_user_message(
+                    &store,
+                    &slot,
+                    Some(store::MessageId(999)),
+                    content,
+                    "see".into(),
+                )
+            },
+        )
+        .await;
+        drop(slot);
+        assert!(refused.is_err(), "the message could not be stored");
+        let left = store.attachments_for_chat(chat).await.unwrap();
+        assert_eq!(
+            left.iter().map(|a| a.id.0).collect::<Vec<_>>(),
+            [kept],
+            "only the copied attachment is left"
+        );
+        assert_eq!(
+            files_in(&dir),
+            1,
+            "only the copied attachment's file is left"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Task M1: a send refused by a later step (its pictures) takes back what the steps before
+    /// saved (its mentions), and the steps after never run.
+    #[tokio::test]
+    async fn a_send_refused_by_a_later_step_takes_back_the_steps_before_and_runs_none_after() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (store, chat, dir, kept) = sending("refused-step").await;
+        let after = AtomicUsize::new(0);
+        let refused = save_then_store(
+            &store,
+            Vec::new(),
+            saved_text(&store, &dir, chat, "a mention"),
+            async { Err(AppError::bad_request("A picture can't be read.")) },
+            async {
+                after.fetch_add(1, Ordering::SeqCst);
+                Ok(Vec::new())
+            },
+            |_| async {
+                after.fetch_add(1, Ordering::SeqCst);
+                Ok(store::MessageId(1))
+            },
+        )
+        .await;
+        assert_eq!(refused.unwrap_err().message, "A picture can't be read.");
+        assert_eq!(
+            after.load(Ordering::SeqCst),
+            0,
+            "nothing ran after the refusal"
+        );
+        let left = store.attachments_for_chat(chat).await.unwrap();
+        assert_eq!(left.iter().map(|a| a.id.0).collect::<Vec<_>>(), [kept]);
+        assert_eq!(files_in(&dir), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// [0.0.7 P6a review] Edit and resend sends the edited message's attachments and nothing
