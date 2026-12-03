@@ -29,7 +29,9 @@ never committed: they go to `.cache/preview/` (ignored).
 Query flags: `?view=studio` (open Studio), `?empty=1` (first use: nothing installed, no
 endpoint, no runs), `&fits=0` with it (nothing in the catalog fits this computer either),
 `&pictures=1` with it (the picture models stay installed; no video model is installed or fits),
-`?cantopen=1` opens Models (`window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }))`, or `installed`, `compare`) on the owner's Inkling 2 repository with its real file list and a made-up kind this version does not know (`mock/chatModels.ts`): a search card with the hint, the repository's page, an Installed row and a Compare column for a model that cannot open yet, beside one that opens, `&checks=slow|mixed|limited` with it (how the checks of a repository page's files answer once the page shows: never, so the rows say "Checking…"; with one file in an early layout and one not read in time; or with no verdict, as under a Hugging Face rate limit; left out, at once, every file opens), `?notice=0` (the local-model notice never accepted, so the first download shows it).
+`?cantopen=1` opens Models (`window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }))`, or `installed`, `compare`) on the owner's Inkling 2 repository with its real file list and a made-up kind this version does not know (`mock/chatModels.ts`): a search card with the hint, the repository's page, an Installed row and a Compare column for a model that cannot open yet, beside one that opens, `&checks=slow|mixed|limited` with it (how the checks of a repository page's files answer once the page shows: never, so the rows say "Checking…"; with one file in an early layout and one not read in time; or with no verdict, as under a Hugging Face rate limit; left out, at once, every file opens), `?notice=0` (the local-model notice never accepted, so the first download shows it),
+`?firstrun=voice` (the chat's first run, whose *I have a GGUF file* picks a voice model's file,
+which the backend refuses).
 `?names=1` puts a repository whose files share their names first among the picture results
 (`someone/Z-Image-Turbo-two-versions`: two main files and two decoders, each pair with one
 name, in folders of their own), to show in its detail panel what tells them apart; it also
@@ -118,10 +120,12 @@ Making clips:
   page, so *Show older* shows (the backend's page is 30, the default here too).
 - `&prepare=hold`: a model picked or opened in the voice picker stays at "Getting this model's
   voices…" until the page calls `__preview.releaseVoicePrepare()`.
-- A clip made with *Create* is spoken piece by piece by itself; the fixture's working clip moves
-  only when told: `__preview.stepVoiceClip(id)` speaks its next piece and
-  `__preview.failVoiceClip(id)` fails it. `__preview.failVoiceBytes(id)` makes a clip's sound
-  unreadable, and `failVoiceBytes(null)` clears that.
+- A clip made with *Create* is spoken piece by piece by itself, once no older clip is being made
+  (one clip at a time, first in first out, as the backend makes them); the fixture's working clip
+  moves only when told: `__preview.stepVoiceClip(id)` speaks its next piece and
+  `__preview.failVoiceClip(id)` fails it, so a clip made beside it waits until then.
+  `__preview.failVoiceBytes(id)` makes a clip's sound unreadable, and `failVoiceBytes(null)`
+  clears that.
 
 Making a voice:
 
@@ -130,6 +134,8 @@ Making a voice:
   them finds 74 seconds of speech; `&speech=7` finds that many (under 10 the hint shows, under
   5 Next stays off). A name the person already has is refused, as the backend refuses it.
 - `&sample=fail`: the sample after Save cannot be spoken.
+- `&voicedelete=stuck`: deleting a voice deletes it, but its recording cannot be removed, as the
+  backend says it.
 
 Get models:
 

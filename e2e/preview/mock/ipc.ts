@@ -163,9 +163,13 @@ const state = {
  *  `&page=5` they come five a page, so *Show older* shows; the backend's page is 30, the
  *  default here too). `&prepare=hold`: a model picked or opened in the voice picker stays at
  *  "Getting this model's voices…" until the page calls `__preview.releaseVoicePrepare()`.
- *  A clip made with Create is spoken piece by piece by itself; the fixture's working clip
- *  moves only when told (`__preview.stepVoiceClip(id)`, `failVoiceClip(id)`), and
- *  `__preview.failVoiceBytes(id)` makes a clip's sound unreadable until `failVoiceBytes(null)`.
+ *  A clip made with Create is spoken piece by piece by itself, once no older clip is being made
+ *  (one clip at a time, first in first out, as the backend makes them: Task WW1); the fixture's
+ *  working clip moves only when told (`__preview.stepVoiceClip(id)`, `failVoiceClip(id)`), so a
+ *  clip made beside it waits until then; and `__preview.failVoiceBytes(id)` makes a clip's sound
+ *  unreadable until `failVoiceBytes(null)`. `&voicedelete=stuck` (Task WW1): deleting a voice
+ *  deletes it but cannot remove its recording, as the backend says it. `?firstrun=voice`: the
+ *  chat's first run shows, and the file it imports is a voice model, which is refused.
  *
  *  Task W3, making a voice. *Choose files* in *Make a voice* answers two recordings, one of
  *  which cannot be read ("voice-memo.ogg"); `__preview.dropFiles(paths)` drops files on the
@@ -197,6 +201,8 @@ const state = {
  *  runs on the processor while Studio is working, so its note shows. */
 const voiceQuery = new URLSearchParams(location.search);
 const voiceFlag = voiceQuery.get("voice");
+/** `?firstrun=voice` (Task WW1): the chat's first run, whose file is a voice model. */
+const firstRunFlag = voiceQuery.get("firstrun");
 /** Kokoro's voices as the real engine lists them (`&kokoro=54`). */
 const KOKORO_VOICES = [
   "af_alloy", "af_aoede", "af_bella", "af_heart", "af_jessica", "af_kore", "af_nicole", "af_nova", "af_river", "af_sarah",
@@ -426,7 +432,14 @@ function failVoiceClip(id: string) {
 /** A new clip spoken piece by piece, one `voice-clip` event each, until it is done or stopped:
  *  the engine starts first when it was at rest. */
 function speakClip(id: string, modelId: string | null) {
+  // One clip at a time, first in first out, as the backend makes them (Task WW1): while an
+  // older clip is still being made (the fixture's working clip moves only when told), this one
+  // waits its turn with nothing done.
   const step = () => {
+    if (olderWorking(id)) {
+      setTimeout(step, 700);
+      return;
+    }
     if (stepVoiceClip(id)) setTimeout(step, 700);
   };
   if (voice.engine.state === "ready" && voice.engine.modelId === modelId) {
@@ -440,6 +453,13 @@ function speakClip(id: string, modelId: string | null) {
     void emit("voice-engine", voice.engine);
     setTimeout(step, 700);
   }, 1200);
+}
+
+/** Whether a clip older than `id` is still being made, so `id` waits behind it. */
+function olderWorking(id: string): boolean {
+  const clip = voice.clips.find((c) => c.id === id);
+  if (!clip) return false;
+  return voice.clips.some((c) => c.id !== id && c.state === "working" && c.createdAt < clip.createdAt);
 }
 
 /** The backend's note for each line of `text` that starts with a name that is no voice of the
@@ -699,6 +719,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         }
         return voiceFilesChosen();
       }
+      // The chat's first run asks for a GGUF file (`?firstrun=voice`): a voice model's.
+      if (JSON.stringify(a.options?.filters ?? []).includes('"GGUF model"')) return "/home/me/Downloads/Kokoro-82M-Q8_0.gguf";
       return "/home/me/Downloads/my model.safetensors";
     case "studio_local_fit": {
       // A clip's time grows with its size and length (a picture's with its size).
@@ -803,6 +825,16 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     }
     case "voice_delete_voice":
       voice.voices = voice.voices.filter((v) => v.id !== a.id);
+      // `&voicedelete=stuck` (Task WW1): the voice is deleted but its recording is held open, as
+      // the backend says it (errors.rs `reference_not_removed`).
+      if (voiceQuery.get("voicedelete") === "stuck") {
+        throw {
+          code: "storage",
+          message: "The voice is deleted, but its recording could not be removed.",
+          nextStep: "You can remove it from the voices folder inside the Voice folder yourself.",
+          details: "the voice's folder could not be removed",
+        };
+      }
       return null;
     case "voice_voice_reference":
       return wavBytes(voice.voices.find((v) => v.id === a.id)?.seconds ?? 10);
@@ -970,7 +1002,17 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "app_info":
       return { name: "harnessUI", version: "0.1.2", identifier: "app.harnessui", os: "linux", arch: "x86_64", commit: "967f38f" };
     case "first_run_info":
+      // `?firstrun=voice` (Task WW1): the chat's first run shows, and the file *I have a GGUF
+      // file* picks is a voice model, which `import_model` refuses as the backend does.
+      if (firstRunFlag === "voice") {
+        return { done: false, hardware: { target: "gpu", gpuName: "Radeon RX 7600", gpuFreeBytes: 7e9, ramTotalBytes: 34359738368, ramAvailableBytes: 2e10, usableBytes: 7e9, backend: "vulkan", intelMac: false }, pick: null, suggestions: [], catalogSequence: 1, refreshDisabledReason: null };
+      }
       return { done: true, hardware: { target: "gpu", gpuName: "Radeon RX 7600", gpuFreeBytes: 7e9, ramTotalBytes: 34359738368, ramAvailableBytes: 2e10, usableBytes: 7e9, backend: "vulkan", intelMac: false }, pick: null, suggestions: [], catalogSequence: 1, refreshDisabledReason: null };
+    case "import_model":
+      // As studio/errors.rs `voice_model` says it (`hub.rs` refuses a voice model's file).
+      throw { code: "voice_model", message: "This is a voice model.", nextStep: "Get it in Voice.", details: "" };
+    case "complete_first_run":
+      return null;
     case "list_chats":
       return a.query ? CHATS.filter((c) => c.title.toLowerCase().includes(String(a.query).toLowerCase())) : CHATS;
     case "get_chat": {
