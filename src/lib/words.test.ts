@@ -1504,8 +1504,9 @@ describe("Voice's words (0.3.0)", () => {
     expect(c.notCloning).toBe("This model can't use your voices. Pick a model that clones.");
     // A model that clones and has no voice of its own, with none of the person's chosen.
     expect(c.pickVoice).toBe("Pick a voice first.");
-    // Over the backend's limit for one clip (Task X1).
-    expect(c.tooLong(20_001)).toBe("At most 20,000 characters. This has 20,001.");
+    // Over the backend's limit for one clip (Task X1), said with the limit itself (Task FW2).
+    expect(c.tooLong(20_001, 20_000)).toBe("At most 20,000 characters. This has 20,001.");
+    expect(c.tooLong(30_001, 30_000)).toBe("At most 30,000 characters. This has 30,001.");
     expect(c.namesHint("Mira", "Tom")).toBe(
       'Start a line with a voice\'s name, like "Mira:" or "Tom:", and that voice speaks the line.',
     );
@@ -1515,7 +1516,7 @@ describe("Voice's words (0.3.0)", () => {
     expect(c.privacy).toBe("On this computer: your text and voices stay here");
     const all = [
       c.region, c.toolbar, c.create, c.count(2), c.noText, c.noModel, c.notCloning, c.pickVoice,
-      c.tooLong(20_001), c.namesHint("Mira", "Tom"), c.namesPlain("Mira"), c.privacy,
+      c.tooLong(20_001, 20_000), c.namesHint("Mira", "Tom"), c.namesPlain("Mira"), c.privacy,
     ];
     for (const text of all) plain(text);
   });

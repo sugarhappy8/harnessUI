@@ -3038,9 +3038,10 @@ export const VOICE = {
     create: STUDIO_DOCK.create,
     /** Beside Create: "1 character", "12,345 characters". */
     count: (n: number) => (n === 1 ? "1 character" : `${n.toLocaleString("en-US")} characters`),
-    /** Why Create is off once the text is longer than the backend makes one clip of
-     *  (`CLIP_MAX_CHARS`, the backend's voice_text_too_long), with how long it is. */
-    tooLong: (n: number) => `At most 20,000 characters. This has ${n.toLocaleString("en-US")}.`,
+    /** Why Create is off once the text (`n` characters) is longer than the backend makes one
+     *  clip of (`most`: `CLIP_MAX_CHARS`, the backend's voice_text_too_long). */
+    tooLong: (n: number, most: number) =>
+      `At most ${most.toLocaleString("en-US")} characters. This has ${n.toLocaleString("en-US")}.`,
     /** Why Create is off: nothing typed; no model; a voice of the person's with a model that
      *  does not clone (design 6.4's sentence); a model that clones and has no voice of its own,
      *  with none of the person's chosen (it would speak in a voice that changes with every clip). */

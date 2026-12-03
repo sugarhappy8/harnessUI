@@ -144,7 +144,7 @@ export function Composer(props: { onMakeVoice?: () => void; onManageVoices?: () 
     model === null
       ? VOICE.composer.noModel
       : count > CLIP_MAX_CHARS
-        ? VOICE.composer.tooLong(count)
+        ? VOICE.composer.tooLong(count, CLIP_MAX_CHARS)
         : problem === "notCloning"
         ? VOICE.composer.notCloning
         : problem === "pickVoice"
