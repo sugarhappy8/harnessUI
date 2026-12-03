@@ -527,6 +527,9 @@ describe("Make a voice: 3 Name and confirm", () => {
     // The voice is now tried with Chatterbox, which speaks English only.
     act(() => useVoice.getState().pickModel(CHATTERBOX.id));
     expect(language().textContent).toContain("Not set");
+    // Back on Qwen3-TTS, it stays let go.
+    act(() => useVoice.getState().pickModel(QWEN_READY.id));
+    expect(language().textContent).toContain("Not set");
     await save();
     expect(vi.mocked(api.voiceCreateVoice).mock.calls[0]![0].language).toBeNull();
   });

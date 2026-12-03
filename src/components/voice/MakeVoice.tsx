@@ -250,8 +250,9 @@ export function MakeVoice() {
           ? VOICE.make.nameLong(problem.length)
           : VOICE.make.nameTaken(problem.name);
   const languages = cloner?.languages ?? [];
-  // A language chosen for one model is no choice for a model that does not list it.
-  const chosenLanguage = language !== null && languages.includes(language) ? language : null;
+  // A language chosen for one model is let go once the model the voice is tried with does not
+  // list it (the store chose another meanwhile): it stays "Not set" from then on.
+  if (language !== null && !languages.includes(language)) setLanguage(null);
   const saveReason =
     problem?.kind === "empty"
       ? VOICE.make.needName
@@ -274,7 +275,7 @@ export function MakeVoice() {
     setSaveError(null);
     useVoice
       .getState()
-      .createVoice({ name: name.trim(), language: chosenLanguage, transcript: null, paths: sent.paths, parts: sent.parts, consentVersion: c.version })
+      .createVoice({ name: name.trim(), language, transcript: null, paths: sent.paths, parts: sent.parts, consentVersion: c.version })
       .then((voice) => {
         setMade(voice);
         setStep("done");
@@ -543,7 +544,7 @@ export function MakeVoice() {
                   <div className="max-w-64">
                     <SelectField
                       label={VOICE.make.language}
-                      value={chosenLanguage ?? NOT_SET}
+                      value={language ?? NOT_SET}
                       options={[
                         { value: NOT_SET, label: VOICE.make.notSet },
                         ...languages.map((code) => ({ value: code, label: languageName(code) })),
