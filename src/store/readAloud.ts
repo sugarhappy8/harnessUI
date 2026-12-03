@@ -138,6 +138,11 @@ useVoice.subscribe((now, before) => {
   }
 });
 
+/** Opens Voice as it was left (Task WW1): where a failure whose fix is in Voice is fixed. */
+export function openVoice(): void {
+  window.dispatchEvent(new CustomEvent("app:open-voice"));
+}
+
 /** Opens Voice, which says that reading aloud needs a voice model (design 6.6). */
 export function openVoiceForModel(): void {
   useVoice.getState().explainGetModels(READ_ALOUD.noModel);

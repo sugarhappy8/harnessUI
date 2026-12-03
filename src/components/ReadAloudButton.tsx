@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Cpu, Info, Loader2, Square, Volume2 } from "lucide-react";
 import { READ_ALOUD } from "../lib/words";
-import { LIVE, openVoiceForModel, readState, retryLive, useReadAloud, type ReadKey, type ReadState } from "../store/readAloud";
+import { LIVE, openVoice, openVoiceForModel, readState, retryLive, useReadAloud, type ReadKey, type ReadState } from "../store/readAloud";
 import { processorNote, useVoice } from "../store/voice";
 import { ErrorBanner } from "./ErrorBanner";
 import { ICON_BUTTON } from "./studio/styles";
@@ -12,11 +12,18 @@ import { ICON_BUTTON } from "./studio/styles";
 // the engine starts and the first sentence is made, then Stop reading (a square); pressed while
 // reading, it stops. Under the reply: the processor note while it is read on the processor
 // (design 6.2), or why it could not be read, in the engine's words, with Try again (or Open
-// Voice, for a reply being written while no voice model is installed). A reply with no words to
-// read says so in a plain note (0.3.0 VP2): nothing failed, and reading it again finds nothing.
+// Voice, for a reply being written while no voice model is installed). Task WW1: a fault whose
+// fix is in Voice also offers Open Voice, beside Try again. A reply with no words to read says so
+// in a plain note (0.3.0 VP2): nothing failed, and reading it again finds nothing.
 
 /** The code of a reply that has no words to read (store/readAloud.ts `read`). */
 const NOTHING = "read_aloud_nothing";
+
+/** The contract's codes of the faults whose fix is in Voice (src-tauri/src/voice/errors.rs): the
+ *  engine's (a model whose files are gone or whose speech part did not load, or a smaller model
+ *  to pick), a model that can't use the voice asked for or has none of its own, a voice whose
+ *  recording can't be read, and a model Voice can't run. */
+const FIXED_IN_VOICE = new Set(["voice_engine_failed", "voice_not_cloning", "voice_needs_voice", "voice_audio_unreadable", "voice_cant_run"]);
 
 /** The button's words, which are its name and its tooltip. */
 function label(state: ReadState): string {
@@ -87,6 +94,7 @@ export function ReadAloudNote(props: { readKey: ReadKey; onRetry: () => void }) 
               ? { label: READ_ALOUD.openVoice, onClick: openVoiceForModel }
               : { label: READ_ALOUD.tryAgain, onClick: props.onRetry }
           }
+          also={!noModel && FIXED_IN_VOICE.has(error.code) ? { label: READ_ALOUD.openVoice, onClick: openVoice } : undefined}
         />
       </div>
     );

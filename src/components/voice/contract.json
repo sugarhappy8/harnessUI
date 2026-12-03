@@ -514,7 +514,12 @@
   },
   "webviewTests": [
     "voice_no_model",
-    "voice_cancelled"
+    "voice_cancelled",
+    "voice_engine_failed",
+    "voice_not_cloning",
+    "voice_needs_voice",
+    "voice_audio_unreadable",
+    "voice_cant_run"
   ],
   "limits": {
     "clipChars": 20000,
