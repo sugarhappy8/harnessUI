@@ -307,8 +307,25 @@ pub(crate) fn model_name(path: &Path) -> String {
     {
         words.replace_range(at..at + label.len(), " ");
     }
+    // A dot parts words, except in a version number ("Soprano-1.1-80M" keeps "1.1").
+    let chars: Vec<char> = words.chars().collect();
+    let words: String = chars
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| {
+            let digit = |at: Option<usize>| {
+                at.and_then(|at| chars.get(at))
+                    .is_some_and(char::is_ascii_digit)
+            };
+            if c == '.' && !(digit(i.checked_sub(1)) && digit(Some(i + 1))) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
     let words: Vec<&str> = words
-        .split(['-', '_', ' ', '.'])
+        .split(['-', '_', ' '])
         .filter(|w| !w.is_empty() && !w.eq_ignore_ascii_case("mmproj"))
         .collect();
     let base = plain_words(&words.join(" "));

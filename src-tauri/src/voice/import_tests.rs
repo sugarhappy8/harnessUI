@@ -99,6 +99,20 @@ fn shown(path: &Path) -> Option<String> {
 
 // ---- what the files are -----------------------------------------------------------------------
 
+/// A version number in a file's name keeps its dot (the real run's Soprano file was named
+/// "Soprano 1 1 80M Q8_0"); dots between words still part them.
+#[test]
+fn a_version_number_in_a_file_name_keeps_its_dot() {
+    let name = |file: &str| model_name(Path::new(file));
+    assert_eq!(name("/m/Soprano-1.1-80M-Q8_0.gguf"), "Soprano 1.1 80M Q8_0");
+    assert_eq!(
+        name("/m/mmproj-Soprano-1.1-80M-F16.gguf"),
+        "Soprano 1.1 80M F16"
+    );
+    assert_eq!(name("/m/my.voice.model.gguf"), "my voice model");
+    assert_eq!(name("/m/Kokoro-82M-F32.gguf"), "Kokoro 82M F32");
+}
+
 /// Both files picked: each is told by its own header, whatever order they come in; the name
 /// comes from the model file's name.
 #[tokio::test]
