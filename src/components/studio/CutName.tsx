@@ -46,12 +46,6 @@ export function CutName(
   return (
     <Line {...data} data-cut={mark} data-cut-lines={two ? 2 : undefined} title={full} className={`min-w-0 ${className}`}>
       <span
-        aria-hidden
-        data-cut-sizer
-        data-full={full}
-        className={`invisible block h-0 overflow-hidden before:content-[attr(data-full)] ${two ? "break-words" : "whitespace-nowrap"}`}
-      />
-      <span
         className={
           two
             ? `line-clamp-2 ${whole ? "break-words" : "break-all"}`
@@ -69,6 +63,14 @@ export function CutName(
           </>
         )}
       </span>
+      {/* After what is drawn, so that the line's baseline is the drawn name's (a row's kind
+          beside it lines up with it). */}
+      <span
+        aria-hidden
+        data-cut-sizer
+        data-full={full}
+        className={`invisible block h-0 overflow-hidden before:content-[attr(data-full)] ${two ? "break-words" : "whitespace-nowrap"}`}
+      />
     </Line>
   );
 }
