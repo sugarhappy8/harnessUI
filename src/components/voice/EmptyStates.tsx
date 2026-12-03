@@ -1,13 +1,16 @@
 import { useId } from "react";
-import { AudioLines } from "lucide-react";
+import { AudioLines, Plus } from "lucide-react";
 import { VOICE } from "../../lib/words";
-import { NOTICE_CARD } from "../studio/styles";
+import { useVoice } from "../../store/voice";
+import { NOTICE_CARD, SECONDARY_BUTTON } from "../studio/styles";
 import { SuggestedModels } from "./SuggestedModels";
+import { chosenModel } from "./VoicePicker";
 
 // What Voice shows in place of clips (0.3.0 Task W1, design 6.1), drawn as Studio's empty states
 // are (studio/EmptyStates.tsx: an icon in a soft tile, one line, and what to do about it):
 // while no model is chosen, "Get a voice model" over the suggested models, each with its one
-// Download; with a model and no clip yet, "Nothing made yet.".
+// Download; with a model and no clip yet, "Nothing made yet." (and, with a model that clones
+// and no voice of the person's, *Make a voice from your audio*: Task W3).
 
 /** The soft tile an empty state's icon sits in. */
 function IconTile() {
@@ -37,12 +40,23 @@ export function FirstRun() {
   );
 }
 
-/** A model is chosen and no clip was made yet. */
+/** A model is chosen and no clip was made yet. With a model that clones and no voice of the
+ *  person's, it offers *Make a voice* (Task W3, design 6.1). */
 export function NothingMade() {
+  const offer = useVoice((s) => (chosenModel(s)?.clones ?? false) && s.voices.length === 0);
   return (
-    <div className={`${NOTICE_CARD} flex items-center gap-3.5`}>
+    <div className={`${NOTICE_CARD} flex flex-wrap items-center gap-3.5`}>
       <IconTile />
-      <p className="text-title">{VOICE.clips.none}</p>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <p className="text-title">{VOICE.clips.none}</p>
+        {offer && <p className="text-sm text-fg-muted">{VOICE.make.offer}</p>}
+      </div>
+      {offer && (
+        <button type="button" className={`${SECONDARY_BUTTON} inline-flex items-center gap-1.5`} onClick={() => useVoice.getState().showMakeVoice(true)}>
+          <Plus size={14} aria-hidden className="text-accent" />
+          {VOICE.picker.make}
+        </button>
+      )}
     </div>
   );
 }

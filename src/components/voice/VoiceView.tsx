@@ -9,9 +9,11 @@ import { FOCUS_RING } from "../ui/styles";
 import { Clips } from "./Clips";
 import { Composer } from "./Composer";
 import { FirstRun } from "./EmptyStates";
+import { MakeVoice } from "./MakeVoice";
 import { SuggestedModels } from "./SuggestedModels";
 import { ProcessorNote, TopBar } from "./TopBar";
 import { chosenModel } from "./VoicePicker";
+import { VoicesDialog } from "./VoicesList";
 import type { VoiceEngineStatus } from "./types";
 
 // Voice's view (0.3.0 Task W1, design 6.1). It mirrors Studio's (studio/StudioView.tsx): the top
@@ -39,6 +41,10 @@ import type { VoiceEngineStatus } from "./types";
 // done again the next time, or on the banner's *Try again*. From the moment Voice first opens it
 // follows its events and the app's downloads (`followVoice`) for as long as the app runs (App
 // keeps this view mounted), so a model that finishes while the chat is shown is listed at once.
+//
+// Task W3: *Make a voice* (MakeVoice.tsx) and the person's voices (VoicesList.tsx) are dialogs
+// over the view, one at a time (the store's `makeVoiceOpen` and `voicesOpen`), opened from the
+// voice picker, from "Nothing made yet." with a model that clones, and from each other.
 
 export function VoiceView() {
   const shown = useStudio((s) => s.view === "voice");
@@ -46,6 +52,8 @@ export function VoiceView() {
   const firstRun = useVoice(isFirstRun);
   const getModelsOpen = useVoice((s) => s.getModelsOpen);
   const startedClip = useVoice((s) => s.startedClip);
+  const makeVoiceOpen = useVoice((s) => s.makeVoiceOpen);
+  const voicesOpen = useVoice((s) => s.voicesOpen);
   // The chosen model, while what it would speak with cannot be told (the store's `voicesUnsure`).
   const unsure = useVoice((s) => {
     const model = chosenModel(s);
@@ -133,12 +141,24 @@ export function VoiceView() {
             view: no composer under it. */}
         {loaded && !getModelsOpen && !firstRun && (
           <div className="shrink-0 px-4 pt-1 pb-3">
-            <Composer />
+            <Composer onMakeVoice={openMakeVoice} onManageVoices={openVoices} />
           </div>
         )}
       </div>
+      {makeVoiceOpen && <MakeVoice />}
+      {voicesOpen && <VoicesDialog />}
     </div>
   );
+}
+
+/** Opens *Make a voice*. */
+function openMakeVoice() {
+  useVoice.getState().showMakeVoice(true);
+}
+
+/** Opens the person's voices. */
+function openVoices() {
+  useVoice.getState().showVoices(true);
 }
 
 /** The section's banner: what an action or a read said went wrong, until it is dismissed (a

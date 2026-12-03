@@ -255,8 +255,8 @@ describe("Create", () => {
     await type("Good morning.");
     expect(create().disabled).toBe(true);
     within(composer()).getByText("Pick a voice first.");
-    // Until the dialog that makes a voice exists, the line points at no button.
-    within(composer()).getByText("This model has no voices of its own. It needs a voice made from your audio.");
+    // Voice has the dialog that makes a voice (Task W3): the line names it.
+    within(composer()).getByText("This model has no voices of its own. Make a voice from your audio to use it.");
   });
 
   it("a model that clones and was never loaded has its voices got as Voice shows it, and Create waits meanwhile, saying so", async () => {

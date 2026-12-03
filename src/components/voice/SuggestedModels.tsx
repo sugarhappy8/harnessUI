@@ -145,12 +145,14 @@ function SuggestedCard(props: { model: SuggestedVoiceModel }) {
   );
 }
 
-/** The catalog's suggested models, as a grid of cards. */
-export function SuggestedModels() {
+/** The catalog's suggested models, as a grid of cards. `clonesOnly`: only those that clone
+ *  voices (after *Make a voice* saved a voice with no such model installed, Task W3). */
+export function SuggestedModels(props: { clonesOnly?: boolean }) {
   const suggested = useVoice((s) => s.models?.suggested ?? NONE);
+  const shown = props.clonesOnly ? suggested.filter((m) => m.clones) : suggested;
   return (
     <div data-suggested-models className={SUGGESTED_GRID}>
-      {suggested.map((model) => (
+      {shown.map((model) => (
         <SuggestedCard key={model.catalogId} model={model} />
       ))}
     </div>

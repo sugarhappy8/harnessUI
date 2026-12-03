@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { DropdownMenu } from "radix-ui";
-import { AudioLines, Check, ChevronDown, CircleAlert, Loader2, Plus, RotateCcw } from "lucide-react";
+import { AudioLines, Check, ChevronDown, CircleAlert, Loader2, Plus, RotateCcw, Settings2 } from "lucide-react";
 import type { ErrorInfo } from "../../lib/types";
 import { VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
@@ -30,9 +30,10 @@ import type { Voice, VoiceChoice, VoiceModel } from "./types";
 // - one voice with no name, without cloning (Soprano): there is nothing to pick, so the picker
 //   says "One voice" and is not a menu.
 //
-// *Make a voice from your audio* is at the foot of the list only when `onMakeVoice` is given:
-// Task W3, which builds that dialog, passes it; until then the entry is not there at all, and
-// the one line for a model with no voices points at no button.
+// *Make a voice from your audio* is at the foot of the list only when `onMakeVoice` is given
+// (Voice gives it, Task W3: it opens that dialog); without it the entry is not there at all,
+// and the one line for a model with no voices points at no button. Beside it, while the person
+// has a voice, *Manage voices* opens their voices (`onManageVoices`, Task W3).
 
 const NO_VOICES: string[] = [];
 
@@ -99,9 +100,9 @@ function VoiceRow(props: { value: string; name: string; disabled?: boolean }) {
   );
 }
 
-/** The voice picker. `onMakeVoice` opens the dialog that makes a voice from audio; without it
- *  the list has no such entry. */
-export function VoicePicker(props: { onMakeVoice?: () => void }) {
+/** The voice picker. `onMakeVoice` opens the dialog that makes a voice from audio, and
+ *  `onManageVoices` the person's voices; without one, the list has no such entry. */
+export function VoicePicker(props: { onMakeVoice?: () => void; onManageVoices?: () => void }) {
   const voices = useVoice((s) => s.voices);
   const voice = useVoice((s) => s.voice);
   const model = useVoice(chosenModel);
@@ -259,12 +260,20 @@ export function VoicePicker(props: { onMakeVoice?: () => void }) {
               {props.onMakeVoice ? VOICE.picker.noVoices : VOICE.picker.noVoicesYet}
             </p>
           )}
-          {props.onMakeVoice && (
+          {(props.onMakeVoice || (props.onManageVoices && voices.length > 0)) && (
             <div className="sticky -bottom-1 -mx-1 mt-1 -mb-1 border-t border-border bg-surface p-1">
-              <DropdownMenu.Item className={OPTION} onSelect={props.onMakeVoice}>
-                <Plus size={14} aria-hidden className="text-accent" />
-                {VOICE.picker.make}
-              </DropdownMenu.Item>
+              {props.onMakeVoice && (
+                <DropdownMenu.Item className={OPTION} onSelect={props.onMakeVoice}>
+                  <Plus size={14} aria-hidden className="text-accent" />
+                  {VOICE.picker.make}
+                </DropdownMenu.Item>
+              )}
+              {props.onManageVoices && voices.length > 0 && (
+                <DropdownMenu.Item className={OPTION} onSelect={props.onManageVoices}>
+                  <Settings2 size={14} aria-hidden className="text-fg-muted" />
+                  {VOICE.picker.manage}
+                </DropdownMenu.Item>
+              )}
             </div>
           )}
         </DropdownMenu.Content>

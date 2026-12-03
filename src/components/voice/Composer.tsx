@@ -91,9 +91,10 @@ function toolbarArrows(e: KeyboardEvent<HTMLDivElement>) {
   }
 }
 
-/** The composer. `onMakeVoice` is handed to the voice picker: it opens the dialog that makes a
- *  voice from audio (Task W3); without it the picker has no such entry. */
-export function Composer(props: { onMakeVoice?: () => void }) {
+/** The composer. `onMakeVoice` and `onManageVoices` are handed to the voice picker: they open
+ *  the dialog that makes a voice from audio and the person's voices (Task W3); without one the
+ *  picker has no such entry. */
+export function Composer(props: { onMakeVoice?: () => void; onManageVoices?: () => void }) {
   const text = useVoice((s) => s.text);
   const setText = useVoice((s) => s.setText);
   const voice = useVoice((s) => s.voice);
@@ -212,7 +213,7 @@ export function Composer(props: { onMakeVoice?: () => void }) {
           onKeyDown={toolbarArrows}
           className="flex flex-wrap items-center gap-1.5 @max-2xl:gap-1"
         >
-          <VoicePicker onMakeVoice={props.onMakeVoice} />
+          <VoicePicker onMakeVoice={props.onMakeVoice} onManageVoices={props.onManageVoices} />
           <ModelChip />
           <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1.5 pl-1">
             {/* The count, or why Create is off while nothing is typed: one place, so the card

@@ -3,9 +3,10 @@
 // model's built-in voices under the model's name. With a model that does not clone the person's
 // voices are greyed, with why; with a model never loaded it says it is getting the voices, and
 // asks the backend to load it once. *Make a voice from your audio* is there only once its dialog
-// is (Task W3 passes `onMakeVoice`). The models differ in their own voices, and the picker with
-// them: many named voices; one named "default", shown as "Default voice"; none, with cloning
-// (only the person's voices, and no default to pick); one, without cloning (nothing to pick).
+// is (Task W3 passes `onMakeVoice`, and *Manage voices* with it: VoicesList.test.tsx). The
+// models differ in their own voices, and the picker with them: many named voices; one named
+// "default", shown as "Default voice"; none, with cloning (only the person's voices, and no
+// default to pick); one, without cloning (nothing to pick).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within, type BoundFunctions, type queries } from "@testing-library/react";
 import type { DownloadGroup, ErrorInfo } from "../../lib/types";
@@ -19,7 +20,7 @@ const ipc = vi.hoisted(() => ({
 vi.mock("../../lib/ipc", () => ipc);
 vi.mock("./api");
 vi.mock("../studio/api");
-vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 
 const api = await import("./api");
@@ -240,16 +241,29 @@ describe("a model's own voices, as the engine has them", () => {
     expect(chip().getAttribute("aria-label")).toBe("Voice: Mira");
   });
 
-  it("none, with cloning, and no voice of the person's either: one line says what the model needs, and points at nothing that is not there", async () => {
+  it("none, with cloning, and no voice of the person's either: one line says what the model needs, and the way to make one is under it", async () => {
     await showVoice({ models: models([QWEN_READY]), voices: [] });
     // Not "Pick a voice": there is none to pick.
     expect(chip().getAttribute("aria-label")).toBe("No voices yet");
     expect(chip().textContent).toBe("No voices yet");
     const menu = await openPicker();
-    menu.getByText("This model has no voices of its own. It needs a voice made from your audio.");
-    expect(menu.queryByText(/Make a voice from your audio to use it/)).toBeNull();
+    menu.getByText("This model has no voices of its own. Make a voice from your audio to use it.");
     expect(menu.queryByRole("menuitemradio")).toBeNull();
-    expect(menu.queryByRole("menuitem")).toBeNull();
+    // The one way out it names is there; with no voice of the person's, nothing to manage.
+    expect(menu.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Make a voice from your audio"]);
+    // Drawn without that dialog, the line points at nothing that is not there.
+    cleanup();
+    const { VoicePicker } = await import("./VoicePicker");
+    await act(async () => {
+      render(
+        <UiProviders>
+          <VoicePicker />
+        </UiProviders>,
+      );
+    });
+    const alone = await openPicker();
+    alone.getByText("This model has no voices of its own. It needs a voice made from your audio.");
+    expect(alone.queryByRole("menuitem")).toBeNull();
   });
 
   it("one voice, without cloning: there is nothing to pick, so the picker says One voice and is no menu", async () => {
@@ -268,11 +282,25 @@ describe("a model's own voices, as the engine has them", () => {
 });
 
 describe("Make a voice from your audio", () => {
-  it("is not in the list until its dialog exists: nothing there to press that does nothing", async () => {
+  it("is in Voice's list, and opens Make a voice (Task W3); drawn without that dialog, the list has no such entry", async () => {
     await showVoice({ models: models([QWEN_VOICES]) });
     const menu = await openPicker();
-    expect(menu.queryByText("Make a voice from your audio")).toBeNull();
-    expect(menu.queryByRole("menuitem")).toBeNull();
+    await click(menu.getByRole("menuitem", { name: "Make a voice from your audio" }));
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Make a voice" })).toBeTruthy();
+    // Without what to open, nothing there to press that does nothing.
+    cleanup();
+    const { VoicePicker } = await import("./VoicePicker");
+    await act(async () => {
+      render(
+        <UiProviders>
+          <VoicePicker />
+        </UiProviders>,
+      );
+    });
+    const alone = await openPicker();
+    expect(alone.queryByText("Make a voice from your audio")).toBeNull();
+    expect(alone.queryByRole("menuitem")).toBeNull();
   });
 
   it("is at the foot of the list once it is given what to open, and opens it", async () => {
