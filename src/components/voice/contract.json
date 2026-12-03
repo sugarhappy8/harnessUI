@@ -236,7 +236,9 @@
     "VoiceDownloadGroup": {
       "extends": "DownloadGroup",
       "fields": {
-        "voiceModelId?": "string | null"
+        "voiceModelId?": "string | null",
+        "voiceBackbone?": "string | null",
+        "voiceMmproj?": "string | null"
       }
     }
   },

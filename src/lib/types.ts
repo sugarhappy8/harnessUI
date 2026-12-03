@@ -503,6 +503,11 @@ export interface DownloadGroup {
    *  suggested one), so Voice shows its progress and Downloads names it; `null` (or left out)
    *  for any other group. */
   voiceModelId?: string | null;
+  /** 0.3.0 Voice (Task X1): the paths in its repository of the two files of the voice model
+   *  this group downloads, so two searched voice models of one name read apart; `null` (or left
+   *  out) for any other group. */
+  voiceBackbone?: string | null;
+  voiceMmproj?: string | null;
   savedFile?: { commit: string; path: string };
 }
 

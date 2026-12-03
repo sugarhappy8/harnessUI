@@ -232,6 +232,71 @@ describe("Models → Downloads", () => {
     expect(within(rows[2]!).queryByText(/model$/)).toBeNull();
   });
 
+  // Task X1: voice models from a search are named after their repository and the backbone's
+  // quantisation, and their id (`repo:<hash>`) names no file. The group carries its pair's paths,
+  // so two of one name each say what tells them apart: the backbone's place, or the speech
+  // part's when both have one backbone. One pair downloaded twice is one model.
+  it("two searched voice models of one name each say what tells them apart; one pair twice says nothing", async () => {
+    const repo = "someone/Kokoro-82M-GGUF";
+    const group = (id: string, patch: Partial<DownloadGroup>): DownloadGroup => ({
+      id,
+      repo,
+      label: "Kokoro 82M Q8_0",
+      fileCount: 2,
+      bytesDone: 0,
+      bytesTotal: 270_230_752,
+      status: "queued",
+      error: null,
+      bytesPerSecond: null,
+      unverified: false,
+      voiceBackbone: "Kokoro-82M-Q8_0.gguf",
+      ...patch,
+    });
+    ipcMock.listDownloads.mockResolvedValue([
+      group("f16", { voiceModelId: "repo:00112233aabbccdd", voiceMmproj: "mmproj-Kokoro-82M-F16.gguf" }),
+      group("f32", { voiceModelId: "repo:44556677eeff0011", voiceMmproj: "mmproj-Kokoro-82M-F32.gguf" }),
+      group("again", { voiceModelId: "repo:44556677eeff0011", voiceMmproj: "mmproj-Kokoro-82M-F32.gguf", status: "cancelled" }),
+      group("folder", { voiceModelId: "repo:8899aabbccddeeff", voiceBackbone: "v2/Kokoro-82M-Q8_0.gguf", voiceMmproj: "v2/mmproj.gguf", label: "Kokoro 82M Q4_0" }),
+    ]);
+    await act(async () => {
+      render(<Downloads />);
+    });
+    const rows = screen.getAllByRole("listitem");
+    within(rows[0]!).getByText("File: mmproj-Kokoro-82M-F16.gguf");
+    within(rows[1]!).getByText("File: mmproj-Kokoro-82M-F32.gguf");
+    within(rows[2]!).getByText("File: mmproj-Kokoro-82M-F32.gguf");
+    expect(rows[3]!.querySelector("[data-apart]")).toBeNull();
+  });
+
+  it("two searched voice models of one name with backbones in two folders say their folders", async () => {
+    const repo = "someone/Soprano-GGUF";
+    const group = (id: string, backbone: string, mmproj: string): DownloadGroup => ({
+      id,
+      repo,
+      label: "Soprano 80M Q8_0",
+      fileCount: 2,
+      bytesDone: 0,
+      bytesTotal: 100_000_000,
+      status: "queued",
+      error: null,
+      bytesPerSecond: null,
+      unverified: false,
+      voiceModelId: `repo:${id.padEnd(16, "0")}`,
+      voiceBackbone: backbone,
+      voiceMmproj: mmproj,
+    });
+    ipcMock.listDownloads.mockResolvedValue([
+      group("a", "v1/Soprano-Q8_0.gguf", "v1/mmproj.gguf"),
+      group("b", "v1.1/Soprano-Q8_0.gguf", "v1.1/mmproj.gguf"),
+    ]);
+    await act(async () => {
+      render(<Downloads />);
+    });
+    const rows = screen.getAllByRole("listitem");
+    within(rows[0]!).getByText("Folder: v1");
+    within(rows[1]!).getByText("Folder: v1.1");
+  });
+
   it("a Studio import shows its name like a downloaded model, with no empty repository before it", async () => {
     // A model file added from this computer whose set-up downloads its extra files: the group
     // has no repository of its own (the backend's import group), only the model's name.

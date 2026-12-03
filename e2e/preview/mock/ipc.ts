@@ -916,6 +916,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         status: "downloading",
         bytesPerSecond: 48_000_000,
         voiceModelId: "repo:0123456789abcdef",
+        voiceBackbone: pair?.backbone ?? null,
+        voiceMmproj: pair?.mmproj ?? null,
       });
       state.downloads = [group, ...state.downloads.filter((g) => g.id !== group.id)];
       void emit("download-progress", group);

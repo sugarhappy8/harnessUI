@@ -18,6 +18,18 @@ import { tokenAction } from "./gated";
 /** [Task M1] The room, in characters, a download's name has where nothing is laid out. */
 const NAME_ROOM = 80;
 
+/** The id a download is told apart by: the model's or the LoRA's it adds. Task X1: a voice model
+ *  from a search has an id that names no file (`repo:<hash>`), so its group's pair of files
+ *  stands for it, as a searched file's id would (`hf:<repo>:<path>`): its backbone's place, or
+ *  its speech part's when another download of the repository has that backbone with another
+ *  speech part. One pair downloaded twice is one model. */
+function apartId(g: DownloadGroup, groups: readonly DownloadGroup[]): string | null | undefined {
+  const { voiceModelId: id, voiceBackbone: backbone, voiceMmproj: mmproj } = g;
+  if (!id?.startsWith("repo:") || !backbone || !mmproj) return g.genModelId ?? g.loraId ?? id;
+  const shared = groups.some((o) => o.repo === g.repo && o.voiceBackbone === backbone && o.voiceMmproj !== mmproj);
+  return `hf:${g.repo}:${shared ? mmproj : backbone}`;
+}
+
 /** Models → Downloads: progress, pause, resume and cancel; a picture or video model's
  *  download (0.1.0 Studio) says which it is, and so does a voice model's (0.3.0). */
 export function Downloads() {
@@ -59,7 +71,7 @@ export function Downloads() {
   const apart = useMemo(
     () =>
       downloadsApart(
-        groups.map((g) => ({ name: `${g.repo} · ${g.label}`, id: g.genModelId ?? g.loraId ?? g.voiceModelId })),
+        groups.map((g) => ({ name: `${g.repo} · ${g.label}`, id: apartId(g, groups) })),
         installedApart(installed ?? []),
       ),
     [groups, installed],

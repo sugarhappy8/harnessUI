@@ -872,6 +872,11 @@ pub struct DownloadGroupDto {
     /// progress on that suggestion and Downloads names it a voice model; `None` for any other
     /// group.
     pub voice_model_id: Option<String>,
+    /// 0.3.0 (Task X1): the paths in their repository of the voice model's backbone and
+    /// mmproj, so Downloads tells two searched voice models of one name apart (their ids name
+    /// no file); `None` for any other group.
+    pub voice_backbone: Option<String>,
+    pub voice_mmproj: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saved_file: Option<SavedFileDto>,
 }
@@ -2033,6 +2038,14 @@ impl DownloadManager {
                 .as_ref()
                 .and_then(|m| m.voice.as_ref())
                 .map(|v| v.voice_model_id.clone()),
+            voice_backbone: meta
+                .as_ref()
+                .and_then(|m| m.voice.as_ref())
+                .map(|v| v.backbone.path.clone()),
+            voice_mmproj: meta
+                .as_ref()
+                .and_then(|m| m.voice.as_ref())
+                .map(|v| v.mmproj.path.clone()),
         }))
     }
 
@@ -6353,6 +6366,15 @@ mod tests {
                 None,
                 None,
                 None
+            )
+        );
+        // Task X1: the paths of its two files in their repository, so two searched voice models
+        // of one name read apart in Downloads.
+        assert_eq!(
+            (dto.voice_backbone.as_deref(), dto.voice_mmproj.as_deref()),
+            (
+                Some("Kokoro-82M-F32.gguf"),
+                Some("mmproj-Kokoro-82M-F16.gguf")
             )
         );
         assert_eq!(

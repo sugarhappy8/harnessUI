@@ -210,5 +210,11 @@ export interface VoiceFilesInspection {
 
 /** A download group as the contract extends it: the existing `download-progress` event carries
  *  the app's `DownloadGroup`, which gains `voiceModelId`, the id of the voice model the group
- *  downloads (`null`, or left out by an older backend, for any other group). */
-export type VoiceDownloadGroup = DownloadGroup & { voiceModelId?: string | null };
+ *  downloads, and the paths of its two files in their repository (Task X1: two searched voice
+ *  models of one name read apart by them); each `null`, or left out by an older backend, for
+ *  any other group. */
+export type VoiceDownloadGroup = DownloadGroup & {
+  voiceModelId?: string | null;
+  voiceBackbone?: string | null;
+  voiceMmproj?: string | null;
+};
