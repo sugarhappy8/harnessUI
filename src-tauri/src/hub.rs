@@ -3100,6 +3100,52 @@ mod tests {
         assert!(!encoder.exists());
     }
 
+    /// 0.3.0 Voice: a voice model's file can be a chat download's file too, in the same repo
+    /// folder. Delete with files of the chat model keeps it while the voice model is installed;
+    /// once it is not, the file goes with the chat model.
+    #[tokio::test]
+    async fn deleting_a_chat_model_keeps_a_file_a_voice_model_uses() {
+        let root = scratch();
+        let models = root.0.join("models");
+        let repo = models.join("ggml-org").join("Kokoro-82M-GGUF");
+        std::fs::create_dir_all(&repo).unwrap();
+        let shared = repo.join("Kokoro-82M-F32.gguf");
+        std::fs::write(&shared, vec![0u8; 700]).unwrap();
+        let chat = downloaded(1, &shared, None);
+        let store = store::Store::open_in_memory().unwrap();
+        let file = |path: &str| store::VoiceFile {
+            path: path.to_owned(),
+            size: 700,
+            sha256: "a".repeat(64),
+            local: false,
+        };
+        store
+            .insert_voice_model(crate::voice::models::tests::row(
+                "catalog:kokoro-82m-f32",
+                file("ggml-org/Kokoro-82M-GGUF/Kokoro-82M-F32.gguf"),
+                file("ggml-org/Kokoro-82M-GGUF/mmproj-Kokoro-82M-F16.gguf"),
+            ))
+            .await
+            .unwrap();
+        let none = || None::<std::future::Ready<()>>;
+        let rec = on_the_list(&store, &chat).await;
+        remove_installed(&store, &rec, true, &models, none())
+            .await
+            .unwrap();
+        assert!(shared.exists(), "the voice model still uses it");
+        assert!(store.get_model(rec.id).await.unwrap().is_none());
+
+        store
+            .delete_voice_model("catalog:kokoro-82m-f32")
+            .await
+            .unwrap();
+        let rec = on_the_list(&store, &chat).await;
+        remove_installed(&store, &rec, true, &models, none())
+            .await
+            .unwrap();
+        assert!(!shared.exists());
+    }
+
     async fn on_the_list(store: &store::Store, rec: &store::ModelRecord) -> store::ModelRecord {
         store
             .upsert_model(ModelInput {

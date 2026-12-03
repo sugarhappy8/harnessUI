@@ -166,7 +166,8 @@ impl T {
 }
 
 /// An installed voice model `id` of the Kokoro family with these two files.
-fn row(id: &str, backbone: VoiceFile, mmproj: VoiceFile) -> VoiceModelRow {
+/// A voice model row with these two files; other modules' delete tests use it too.
+pub(crate) fn row(id: &str, backbone: VoiceFile, mmproj: VoiceFile) -> VoiceModelRow {
     VoiceModelRow {
         id: id.to_owned(),
         catalog_id: None,

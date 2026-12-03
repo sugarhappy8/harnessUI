@@ -1925,6 +1925,48 @@ pub(crate) mod tests {
         assert!(d.exists() && away.exists());
     }
 
+    /// 0.3.0 Voice: a file a voice model uses stays when a Studio model that shares it goes,
+    /// whether the voice model records it inside the models folder or by its full path.
+    #[tokio::test]
+    async fn deleting_a_model_keeps_a_file_a_voice_model_uses() {
+        let root = Scratch::new();
+        let dir = root.0.join("models");
+        let own = dir.join("acme").join("A-GGUF").join("a.gguf");
+        let near = dir.join("ggml-org").join("Kokoro-82M-GGUF").join("k.gguf");
+        let far = dir.join("someone").join("S-GGUF").join("mmproj-s.gguf");
+        for f in [&own, &near, &far] {
+            write(f, 10);
+        }
+        let store = store::Store::open_in_memory().unwrap();
+        store
+            .insert_gen_model(gen_model(
+                "a",
+                &[("diffusion", &own), ("llm", &near), ("vae", &far)],
+            ))
+            .await
+            .unwrap();
+        let file = |path: String| store::VoiceFile {
+            path,
+            size: 10,
+            sha256: "a".repeat(64),
+            local: false,
+        };
+        store
+            .insert_voice_model(crate::voice::models::tests::row(
+                "catalog:kokoro-82m-f32",
+                file("ggml-org/Kokoro-82M-GGUF/k.gguf".into()),
+                file(far.display().to_string()),
+            ))
+            .await
+            .unwrap();
+
+        let removed = delete_files_of(&store, &dir, "a", &|_| false)
+            .await
+            .unwrap();
+        assert_eq!(removed, vec![own.clone()]);
+        assert!(near.exists() && far.exists(), "the voice model still uses them");
+    }
+
     /// The saved parts of a model as `gen_model_from` records them from `entry`'s parts in
     /// `models`.
     fn installed_from(
