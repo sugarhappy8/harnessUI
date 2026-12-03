@@ -423,6 +423,19 @@ struct State {
     /// How often the engine was asked to leave the card ([`VoiceEngine::stop_if_on_card`]),
     /// on it or not: a reading of the card that began before the last time is made again.
     asked_to_give_way: u64,
+    /// How many [`StartsHeld`] live: while any does, nothing new starts.
+    starts_held: u32,
+}
+
+/// While it lives, the voice engine starts nothing new ([`VoiceEngine::hold_starts`]).
+#[must_use = "new starts are refused only while this lives"]
+pub struct StartsHeld(Arc<VoiceEngine>);
+
+impl Drop for StartsHeld {
+    fn drop(&mut self) {
+        let mut state = self.0.state();
+        state.starts_held = state.starts_held.saturating_sub(1);
+    }
 }
 
 /// What a use finds when its turn comes.
@@ -520,6 +533,7 @@ impl VoiceEngine {
                 next_seq: 0,
                 stops: 0,
                 asked_to_give_way: 0,
+                starts_held: 0,
             }),
             stopped: watch::Sender::new(0),
         })
@@ -614,6 +628,17 @@ impl VoiceEngine {
         }
         // Also one that was on its way out already: its memory is back when this returns.
         self.wait_for_endings().await;
+    }
+
+    /// Refuses new starts while the guard it returns lives. An update takes it before it stops
+    /// the engine, so a use that comes before the installer has replaced the app's files
+    /// starts no `llama-server` from the folder being replaced: it is refused as a stop
+    /// refuses the requests that wait (`voice_cancelled`). Once the guard is dropped (the
+    /// install failed or was given up), the next use starts the engine again. It stops
+    /// nothing itself.
+    pub fn hold_starts(self: &Arc<Self>) -> StartsHeld {
+        self.state().starts_held += 1;
+        StartsHeld(Arc::clone(self))
     }
 
     /// The engine as the webview shows it.
@@ -719,7 +744,8 @@ impl VoiceEngine {
             // of a card that is theirs now: it is made again (and waits for them).
             let asked_before = {
                 let mut state = self.state();
-                if state.stops != stops_seen {
+                // Stopped since the use came, or an update is being installed.
+                if state.stops != stops_seen || state.starts_held > 0 {
                     return Err(errors::cancelled(errors::why::ENGINE_STOPPED));
                 }
                 // Starting from here: the reading waits for a chat model's load that passed
@@ -749,7 +775,7 @@ impl VoiceEngine {
             };
             let claimed = {
                 let mut state = self.state();
-                if state.stops != stops_seen {
+                if state.stops != stops_seen || state.starts_held > 0 {
                     return Err(errors::cancelled(errors::why::ENGINE_STOPPED));
                 }
                 if state.asked_to_give_way == asked_before {

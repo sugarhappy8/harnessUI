@@ -1191,6 +1191,57 @@ async fn stop_ends_a_start() {
     );
 }
 
+/// While an update is installed (it holds the engine's starts, then stops it), a use starts
+/// nothing: no server starts from the folder the installer replaces, and the request ends as
+/// a stop ends the ones that wait. Once the hold is let go (the install failed or was given
+/// up), the next use starts the engine.
+#[tokio::test(start_paused = true)]
+async fn while_an_update_is_installed_a_use_starts_nothing_until_the_hold_is_let_go() {
+    let fake = Fake::new();
+    let engine = fake.engine();
+    let m = kokoro();
+    engine.ensure(&m).await.unwrap();
+
+    let held = engine.hold_starts();
+    engine.stop().await;
+    assert!(fake.process(0).stopped.load(Ordering::SeqCst));
+    let err = engine.speak(&m, say("one"), token()).await.unwrap_err();
+    assert_eq!(err.code, "voice_cancelled");
+    assert_eq!(err.message, "Speaking was stopped.");
+    assert_eq!(err.details, errors::why::ENGINE_STOPPED);
+    assert_eq!(engine.ensure(&m).await.unwrap_err().code, "voice_cancelled");
+    assert_eq!(fake.starts().len(), 1, "nothing started while held");
+    assert!(fake.spoken().is_empty());
+    assert_eq!(engine.status(), VoiceEngineStatus::default());
+
+    drop(held);
+    engine.speak(&m, say("two"), token()).await.unwrap();
+    assert_eq!(fake.starts().len(), 2, "a use starts it again");
+    assert_eq!(fake.spoken(), ["two"]);
+}
+
+/// A start that is reading the card when an update holds the engine's starts claims nothing
+/// once the reading answers, even before the update's stop comes.
+#[tokio::test(start_paused = true)]
+async fn a_start_reading_the_card_when_starts_are_held_starts_nothing() {
+    let fake = Fake::new();
+    let engine = fake.engine();
+    let go = Arc::new(Notify::new());
+    fake.hold_next_card_read(&go);
+    let starting = {
+        let engine = engine.clone();
+        tokio::spawn(async move { engine.ensure(&kokoro()).await })
+    };
+    settle().await;
+    let held = engine.hold_starts();
+    go.notify_one();
+    let err = starting.await.unwrap().unwrap_err();
+    assert_eq!(err.code, "voice_cancelled");
+    assert!(fake.starts().is_empty());
+    assert_eq!(engine.status(), VoiceEngineStatus::default());
+    drop(held);
+}
+
 #[tokio::test(start_paused = true)]
 async fn stop_clears_a_failure() {
     let fake = Fake::new();
@@ -1604,7 +1655,9 @@ fn the_engine_stops_when_the_app_quits() {
 }
 
 /// The engine stops before an update is installed: only once the package is here (a refusal
-/// or a failed download stops nothing), and before the installer starts.
+/// or a failed download stops nothing), and before the installer starts. Its starts are held
+/// first, so a use that comes between the stop and the install starts nothing; the hold lives
+/// to the end of the install (a failed or given-up install drops it on its way out).
 #[test]
 fn the_engine_stops_before_an_update_is_installed() {
     let updates = product(include_str!("../updates.rs"));
@@ -1612,6 +1665,9 @@ fn the_engine_stops_before_an_update_is_installed() {
     let package = install
         .find("package_to_install(")
         .expect("the package is fetched first");
+    let held = install
+        .find("let _voice_held = crate::voice::hold_starts(&app);")
+        .expect("installing holds the voice engine's starts, kept to the end");
     let voice = install
         .find("crate::voice::stop(&app).await;")
         .expect("installing stops the voice engine");
@@ -1619,8 +1675,12 @@ fn the_engine_stops_before_an_update_is_installed() {
         .find("package.update.install(")
         .expect("the install");
     assert!(
-        package < voice && voice < installed,
-        "only once the package is here, and before it is installed"
+        package < held && held < voice && voice < installed,
+        "only once the package is here, held, stopped, then installed"
+    );
+    assert!(
+        !install.contains("drop(_voice_held)"),
+        "the hold is let go only on the way out"
     );
 }
 
