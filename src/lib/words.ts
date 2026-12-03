@@ -3116,6 +3116,8 @@ export const VOICE = {
     speaking: (n: number, of: number) => `Speaking ${n} of ${of}…`,
     /** Before the first piece, while the voice engine starts. */
     starting: "Getting the voice ready…",
+    /** Made while an older clip is still being made (one clip at a time, first in first out). */
+    waiting: "Waiting for the clip before it…",
     /** Beside it, how long the clip has been spoken for: "0:42 so far". */
     soFar: STUDIO_CARD.soFar,
     progress: STUDIO_CARD.progress,

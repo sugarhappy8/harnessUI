@@ -234,6 +234,15 @@ export function forgotten(clip: VoiceClip): boolean {
   return clip.state === "stopped" && clip.piecesDone === 0;
 }
 
+/** Whether `clip` waits its turn (Task WW1, R2-09): the backend makes one clip at a time, first
+ *  in first out, so a clip being made with no piece done yet, while an older one is being made
+ *  too, is not being spoken: it waits for the clip before it. */
+export function waitsItsTurn(clips: readonly VoiceClip[], clip: VoiceClip): boolean {
+  if (clip.state !== "working" || clip.piecesDone > 0) return false;
+  const made = Date.parse(clip.createdAt);
+  return clips.some((c) => c.id !== clip.id && c.state === "working" && Date.parse(c.createdAt) < made);
+}
+
 /** `clips` with each of `more` put in: a clip not held yet joins in its place, and one held is
  *  replaced only by a copy with a higher `seq` (or the same, with `readAgain`: a clip the
  *  backend labels again keeps its seq). */
