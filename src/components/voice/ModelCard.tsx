@@ -68,14 +68,16 @@ export function VerdictBadge(props: { verdict: VoiceVerdict | null }) {
       data-voice-verdict={tone}
       data-exact={exact}
       tabIndex={tip === null ? undefined : 0}
+      // The design's words are never cut: on a narrow card the longest ("Should work in Voice ·
+      // not tried yet") goes onto a second line, and the pill's ends stay round.
       className={clsx(
-        "inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-sm font-medium",
+        "inline-flex max-w-full items-start gap-1.5 rounded-[0.8125rem] border px-2.5 py-0.5 text-sm font-medium",
         exact ? style.exact : ["border-dashed", style.hint],
         tip !== null && FOCUS_RING,
       )}
     >
-      <Icon size={14} aria-hidden className="shrink-0" />
-      <span className="truncate">{verdictWords(verdict)}</span>
+      <Icon size={14} aria-hidden className="mt-[3px] shrink-0" />
+      <span className="min-w-0">{verdictWords(verdict)}</span>
     </span>
   );
   return tip === null ? badge : <Tip content={tip}>{badge}</Tip>;

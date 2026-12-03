@@ -118,10 +118,21 @@ export function ModelDetail() {
   );
 }
 
-/** A repository Hugging Face would not let be read: what it needs, where Download would be. */
+/** A repository Hugging Face would not let be read: what it is as far as that goes (its files
+ *  not checked, who published it, a link to its files), and what it needs where Download would
+ *  be. */
 function GatedPage(props: { repo: string; problem: "hf_needs_token" | "hf_needs_terms" }) {
+  const slash = props.repo.indexOf("/");
   return (
-    <div className="flex min-h-full flex-col gap-6">
+    // It fills the panel, so its foot sits at the bottom of a short page.
+    <div className="flex flex-1 flex-col gap-6">
+      <Summary
+        badge={<VerdictBadge verdict={null} />}
+        by={slash < 0 ? "" : visiblePath(props.repo.slice(0, slash))}
+        summary={null}
+        note={null}
+        link={<FilesLink repo={{ repo: props.repo, commit: "main" }} />}
+      />
       <ActionBar
         total={null}
         warnings={[]}
@@ -198,7 +209,8 @@ function RepoPage(props: { page: VoiceRepoDetail; tokenSaved: boolean | null }) 
   }
 
   return (
-    <div className="flex min-h-full flex-col gap-6">
+    // It fills the panel, so its foot sits at the bottom of a short page.
+    <div className="flex flex-1 flex-col gap-6">
       <Summary
         badge={<VerdictBadge verdict={page.verdict} />}
         by={slash < 0 ? "" : visiblePath(page.repo.slice(0, slash))}
