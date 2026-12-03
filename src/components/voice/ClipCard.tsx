@@ -145,7 +145,7 @@ export function ClipCard(props: { clip: VoiceClip }) {
             setCopied(false);
           }, 1500);
         },
-        () => setFailure({ code: "voice_copy", message: VOICE.clip.noCopy, nextStep: "", details: "" }),
+        () => setFailure({ code: "clip_copy_failed", message: VOICE.clip.noCopy, nextStep: "", details: "" }),
       );
   };
   const makeAgain = () => {
@@ -183,7 +183,7 @@ export function ClipCard(props: { clip: VoiceClip }) {
   // Why it failed, in the backend's words; with none given, that it did.
   const error =
     clip.state === "failed"
-      ? (clip.error ?? { code: "voice_clip_failed", message: VOICE.clip.failed, nextStep: VOICE.clip.failedNext, details: "" })
+      ? (clip.error ?? { code: "clip_failed", message: VOICE.clip.failed, nextStep: VOICE.clip.failedNext, details: "" })
       : null;
 
   return (

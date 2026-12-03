@@ -36,6 +36,11 @@ pub mod search;
 pub mod speak;
 pub mod voices;
 
+/// Both halves of Voice checked against `src/components/voice/contract.json` (Task X1).
+#[cfg(test)]
+#[path = "contract_tests.rs"]
+mod contract_tests;
+
 use std::sync::Arc;
 
 use tauri::{AppHandle, Manager};

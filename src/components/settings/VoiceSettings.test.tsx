@@ -180,15 +180,15 @@ describe("Settings → Voice", () => {
   it("says a refusal beside its control in plain words, and the control keeps what is saved", async () => {
     await shown();
     vi.mocked(api.voiceSetPrefs).mockRejectedValueOnce({
-      code: "voice_prefs_invalid",
-      message: "The read-aloud speed must be between 0.75× and 1.5×.",
+      code: "bad_request",
+      message: "Choose a speed from 0.75× to 1.5×.",
       nextStep: "",
       details: "",
     });
     await click(screen.getByRole("button", { name: "1.5×" }));
     const speed = screen.getByRole("group", { name: "Read-aloud speed" });
     const alert = screen.getByRole("alert");
-    expect(alert.textContent).toBe("The read-aloud speed must be between 0.75× and 1.5×.");
+    expect(alert.textContent).toBe("Choose a speed from 0.75× to 1.5×.");
     // Beside the speed, not at the top of the page.
     expect(speed.parentElement!.contains(alert)).toBe(true);
     expect(within(speed).getByRole("button", { name: "1×" }).getAttribute("aria-pressed")).toBe("true");

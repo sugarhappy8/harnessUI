@@ -56,7 +56,7 @@ function nameOf(path: string): string {
 
 /** A line said as a problem, in the dialog's own words. */
 function said(message: string): ErrorInfo {
-  return { code: "voice_add_files", message, nextStep: "", details: "" };
+  return { code: "add_files_problem", message, nextStep: "", details: "" };
 }
 
 /** The dialog; VoiceView draws it while `addFilesOpen`. */

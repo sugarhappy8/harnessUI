@@ -29,7 +29,7 @@ const { useDownloads } = await import("../../store/downloads");
 const STUDIO = useStudio.getState();
 const INITIAL = useVoice.getState();
 
-const REFUSED: ErrorInfo = { code: "voice_io", message: "The voices could not be saved.", nextStep: "Try again.", details: "" };
+const REFUSED: ErrorInfo = { code: "storage", message: "The voices could not be saved.", nextStep: "Try again.", details: "" };
 
 let sound: ReturnType<typeof fakeSound>;
 let canvas: ReturnType<typeof fakeCanvas>;
@@ -105,10 +105,15 @@ describe("the person's voices", () => {
   });
 
   it("says in the row why a recording could not be played", async () => {
-    vi.mocked(api.voiceVoiceReference).mockRejectedValueOnce({ code: "voice_io", message: "The recording could not be read.", nextStep: "", details: "" });
+    vi.mocked(api.voiceVoiceReference).mockRejectedValueOnce({
+      code: "not_found",
+      message: "This voice's recording can't be found.",
+      nextStep: "If you changed the Voice folder in Settings, change it back. Or delete the voice and make it again.",
+      details: "",
+    });
     await openVoices();
     await click(within(row("Tom")).getByRole("button", { name: "Play" }));
-    expect(within(row("Tom")).getByRole("alert").textContent).toContain("The recording could not be read.");
+    expect(within(row("Tom")).getByRole("alert").textContent).toContain("This voice's recording can't be found.");
   });
 });
 

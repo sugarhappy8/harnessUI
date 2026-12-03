@@ -174,13 +174,13 @@ describe("Add a model file", () => {
 
   it("files that could not be read say why, in the backend's words", async () => {
     vi.mocked(api.voiceInspectFiles).mockRejectedValue({
-      code: "voice_file_unreadable",
-      message: "This file could not be read. It may be damaged.",
-      nextStep: "Choose another file.",
+      code: "voice_import_failed",
+      message: "Voice could not read or copy the file.",
+      nextStep: "Check that the file is still there and the models folder has room, then try again.",
       details: "",
     } satisfies ErrorInfo);
     await addFrom([BACKBONE]);
-    box().getByText("This file could not be read. It may be damaged.");
+    box().getByText("Voice could not read or copy the file.");
     box().getByRole("button", { name: "Choose other files" });
   });
 

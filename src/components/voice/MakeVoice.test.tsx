@@ -354,7 +354,7 @@ describe("Make a voice: 1 Add audio", () => {
 
   it("says why the files could not be read, with Try again", async () => {
     await openMakeVoice();
-    vi.mocked(api.voiceReferenceAnalyze).mockRejectedValueOnce({ code: "voice_io", message: "The files could not be opened.", nextStep: "", details: "" });
+    vi.mocked(api.voiceReferenceAnalyze).mockRejectedValueOnce({ code: "internal", message: "The files could not be opened.", nextStep: "", details: "" });
     await click(button("Choose files"));
     expect(inDialog().getByRole("alert").textContent).toContain("The files could not be opened.");
     expect((button("Next") as HTMLButtonElement).disabled).toBe(true);
@@ -429,9 +429,14 @@ describe("Make a voice: 2 Choose the clip", () => {
 
   it("says why the reference could not be made, and Play asks again", async () => {
     await toChoose();
-    vi.mocked(api.voiceReferencePreview).mockRejectedValueOnce({ code: "voice_io", message: "The reference could not be made.", nextStep: "", details: "" });
+    vi.mocked(api.voiceReferencePreview).mockRejectedValueOnce({
+      code: "voice_audio_unreadable",
+      message: "One of the recordings can't be read now.",
+      nextStep: "Check that the files are still there, then add them again.",
+      details: "",
+    });
     await click(button("Play the reference"));
-    expect(inDialog().getByRole("alert").textContent).toContain("The reference could not be made.");
+    expect(inDialog().getByRole("alert").textContent).toContain("One of the recordings can't be read now.");
     await click(button("Play the reference"));
     expect(inDialog().queryByRole("alert")).toBeNull();
     expect(sound.play).toHaveBeenCalledTimes(1);
@@ -489,7 +494,7 @@ describe("Make a voice: 3 Name and confirm", () => {
   });
 
   it("keeps Save off while the statement could not be read, and reads it again on Try again", async () => {
-    vi.mocked(api.voiceConsent).mockRejectedValueOnce({ code: "voice_io", message: "The statement could not be read.", nextStep: "", details: "" });
+    vi.mocked(api.voiceConsent).mockRejectedValueOnce({ code: "internal", message: "The statement could not be read.", nextStep: "", details: "" });
     await toConfirm();
     await type(inDialog().getByRole("textbox", { name: "Name" }), "Ada");
     expect(inDialog().getByRole("alert").textContent).toContain("The statement could not be read.");
