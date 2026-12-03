@@ -370,6 +370,14 @@ pub fn run() {
             voice::commands::voice_engine_stop,
             voice::commands::voice_prefs,
             voice::commands::voice_set_prefs,
+            voice::voices::voice_consent,
+            voice::voices::voice_voices,
+            voice::voices::voice_reference_analyze,
+            voice::voices::voice_reference_preview,
+            voice::voices::voice_create_voice,
+            voice::voices::voice_rename_voice,
+            voice::voices::voice_delete_voice,
+            voice::voices::voice_voice_reference,
         ])
         .setup(|app| {
             let handle = app.handle().clone();

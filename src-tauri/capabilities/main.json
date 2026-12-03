@@ -272,6 +272,14 @@
     "allow-voice-engine-status",
     "allow-voice-engine-stop",
     "allow-voice-prefs",
-    "allow-voice-set-prefs"
+    "allow-voice-set-prefs",
+    "allow-voice-consent",
+    "allow-voice-voices",
+    "allow-voice-reference-analyze",
+    "allow-voice-reference-preview",
+    "allow-voice-create-voice",
+    "allow-voice-rename-voice",
+    "allow-voice-delete-voice",
+    "allow-voice-voice-reference"
   ]
 }

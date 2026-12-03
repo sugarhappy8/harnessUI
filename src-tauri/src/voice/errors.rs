@@ -109,6 +109,177 @@ pub fn cancelled(details: &'static str) -> AppError {
     )
 }
 
+// ---- making a voice -----------------------------------------------------------------------
+
+/// The code of a name that breaks a rule: empty, too long, or with a colon.
+pub const NAME_INVALID: &str = "voice_name_invalid";
+/// The code of a name another voice has, however it is typed.
+pub const NAME_TAKEN: &str = "voice_name_taken";
+/// The code of a voice asked for without the consent statement of this version.
+pub const CONSENT_MISSING: &str = "voice_consent_missing";
+/// The code of a reference with less speech than the shortest one.
+pub const AUDIO_TOO_SHORT: &str = "voice_audio_too_short";
+/// The code of a reference with more speech than the longest one.
+pub const AUDIO_TOO_LONG: &str = "voice_audio_too_long";
+/// The code of a recording that could not be read when the reference was made.
+pub const AUDIO_UNREADABLE: &str = "voice_audio_unreadable";
+
+/// A file of *Make a voice* whose kind is not read: an M4A file, or anything not MP3, WAV,
+/// FLAC or Ogg.
+pub const FILE_KIND_UNREADABLE: &str =
+    "This kind of file can't be read. Use MP3, WAV, FLAC or OGG.";
+/// A file whose name says it is sound the app reads, but whose bytes could not be read.
+pub const FILE_DAMAGED: &str = "This file can't be read. It may be damaged.";
+/// A file that is not there any more, or is not a file.
+pub const FILE_MISSING: &str = "This file can't be opened. It may have been moved or deleted.";
+/// A file with less than a second of sound (`voice::decode::MIN_SECONDS`).
+pub const FILE_TOO_SHORT: &str = "This file has less than a second of sound.";
+/// A file with more than 30 minutes of sound (`voice::decode::MAX_SECONDS`).
+pub const FILE_TOO_LONG: &str = "This file is longer than 30 minutes. Use a shorter one.";
+/// A file larger than 500 MB on disk (`voice::decode::MAX_FILE_BYTES`).
+pub const FILE_TOO_BIG: &str = "This file is larger than 500 MB. Use a smaller one.";
+/// A file that is silent, or whose two channels cancel each other out.
+pub const FILE_NO_SOUND: &str = "There's no usable sound in this file.";
+/// A file that would take the files read past 30 minutes of sound in all.
+pub const FILE_OVER_TOTAL: &str =
+    "With this file the recordings come to more than 30 minutes. Use fewer or shorter files.";
+/// The analysis's problem: the files hold less speech than the shortest reference.
+pub const TOO_LITTLE_SPEECH: &str = "The files need at least 5 seconds of speech in all.";
+
+/// The name is empty, or only spaces.
+pub fn name_empty() -> AppError {
+    AppError::new(
+        NAME_INVALID,
+        "Give the voice a name.",
+        "Type a name of 1 to 40 characters.",
+        "the name is empty",
+    )
+}
+
+/// The name has a colon, which would end it early in a "Name:" line.
+pub fn name_has_colon() -> AppError {
+    AppError::new(
+        NAME_INVALID,
+        "A name can't have a colon in it.",
+        "Take the colon out of the name.",
+        "the name has a colon",
+    )
+}
+
+/// The name is longer than 40 characters.
+pub fn name_too_long() -> AppError {
+    AppError::new(
+        NAME_INVALID,
+        "A name can have at most 40 characters.",
+        "Use a shorter name.",
+        "the name is longer than 40 characters",
+    )
+}
+
+/// Another voice has this name, however it is typed. The name is not repeated.
+pub fn name_taken() -> AppError {
+    AppError::new(
+        NAME_TAKEN,
+        "You already have a voice with that name.",
+        "Pick another name.",
+        "another voice has the same name",
+    )
+}
+
+/// The voice was asked for without the statement of this version: none was sent, or one
+/// the person saw before it changed.
+pub fn consent_missing() -> AppError {
+    AppError::new(
+        CONSENT_MISSING,
+        "Confirm that you have the right to clone this voice.",
+        "Tick the box under the statement, then save again.",
+        "no consent of the current version was given",
+    )
+}
+
+/// The parts picked hold less than 5 seconds of speech (`MIN_REFERENCE_SECONDS`).
+pub fn too_little_speech() -> AppError {
+    AppError::new(
+        AUDIO_TOO_SHORT,
+        "Pick at least 5 seconds of speech.",
+        "Make the parts longer or add one, over speech and not silence.",
+        "the reference is shorter than 5 seconds",
+    )
+}
+
+/// The parts picked hold more than 15 seconds (`MAX_REFERENCE_SECONDS`).
+pub fn too_much_speech() -> AppError {
+    AppError::new(
+        AUDIO_TOO_LONG,
+        "Pick at most 15 seconds of speech.",
+        "Make the parts shorter or remove one.",
+        "the parts are longer than 15 seconds",
+    )
+}
+
+/// More parts than a reference holds (`MAX_PARTS`).
+pub fn too_many_parts() -> AppError {
+    AppError::new(
+        AUDIO_TOO_LONG,
+        "Pick at most 15 parts.",
+        "Remove a part, or make one part longer.",
+        "more parts than a reference holds",
+    )
+}
+
+/// The files the parts are in come to more than the most an analysis keeps (30 minutes):
+/// they changed after they were read, or did not come from the analysis.
+pub fn recordings_too_long() -> AppError {
+    AppError::new(
+        AUDIO_TOO_LONG,
+        "The recordings come to more than 30 minutes in all.",
+        "Use fewer or shorter files, then add them again.",
+        "the recordings the parts are in pass the longest total",
+    )
+}
+
+/// A recording read when the files were added cannot be read now. Which one is not said.
+pub fn recording_unreadable() -> AppError {
+    AppError::new(
+        AUDIO_UNREADABLE,
+        "One of the recordings can't be read now.",
+        "Check that the files are still there, then add them again.",
+        "a recording could not be read again",
+    )
+}
+
+/// The reference could not be written to the Voice folder. `details` are the system's
+/// words for why, with no path.
+pub fn voice_not_saved(details: impl Into<String>) -> AppError {
+    AppError::new(
+        "storage",
+        "The voice could not be saved.",
+        "Make sure the disk is not full and the Voice folder in Settings can be written to, then try again.",
+        details,
+    )
+}
+
+/// A saved voice's reference recording is not in the Voice folder, or cannot be read.
+pub fn reference_missing() -> AppError {
+    AppError::new(
+        "not_found",
+        "This voice's recording can't be found.",
+        "If you changed the Voice folder in Settings, change it back. Or delete the voice and make it again.",
+        "the reference recording is missing or unreadable",
+    )
+}
+
+/// The voice was deleted, but its recording could not be removed from the Voice folder.
+/// `details` are the system's words for why, with no path.
+pub fn reference_not_removed(details: impl Into<String>) -> AppError {
+    AppError::new(
+        "storage",
+        "The voice is deleted, but its recording could not be removed.",
+        "You can remove it from the voices folder inside the Voice folder yourself.",
+        details,
+    )
+}
+
 /// What stopped a request ([`cancelled`]'s details).
 pub mod why {
     /// The caller cancelled its own request.
@@ -137,6 +308,19 @@ mod tests {
             speech_not_finished("lines"),
             request_refused("HTTP 400"),
             cancelled(why::BY_REQUEST),
+            name_empty(),
+            name_has_colon(),
+            name_too_long(),
+            name_taken(),
+            consent_missing(),
+            too_little_speech(),
+            too_much_speech(),
+            too_many_parts(),
+            recordings_too_long(),
+            recording_unreadable(),
+            voice_not_saved("No space left on device (os error 28)"),
+            reference_missing(),
+            reference_not_removed("Permission denied (os error 13)"),
         ];
         for e in &errors {
             for sentence in [&e.message, &e.next_step] {
@@ -149,9 +333,49 @@ mod tests {
                 }
             }
         }
-        for rule in [READ_SPEED_OUT_OF_RANGE, KEEP_LOADED_OUT_OF_RANGE] {
+        for rule in [
+            READ_SPEED_OUT_OF_RANGE,
+            KEEP_LOADED_OUT_OF_RANGE,
+            FILE_KIND_UNREADABLE,
+            FILE_DAMAGED,
+            FILE_MISSING,
+            FILE_TOO_SHORT,
+            FILE_TOO_LONG,
+            FILE_TOO_BIG,
+            FILE_NO_SOUND,
+            FILE_OVER_TOTAL,
+            TOO_LITTLE_SPEECH,
+        ] {
             assert!(rule.ends_with('.') && !rule.contains('!'), "{rule}");
         }
+    }
+
+    #[test]
+    fn making_a_voice_fails_with_the_contracts_codes() {
+        for e in [name_empty(), name_has_colon(), name_too_long()] {
+            assert_eq!(e.code, "voice_name_invalid");
+        }
+        assert_eq!(name_taken().code, "voice_name_taken");
+        assert_eq!(consent_missing().code, "voice_consent_missing");
+        assert_eq!(too_little_speech().code, "voice_audio_too_short");
+        assert_eq!(recording_unreadable().code, "voice_audio_unreadable");
+        for e in [too_much_speech(), too_many_parts(), recordings_too_long()] {
+            assert_eq!(e.code, "voice_audio_too_long");
+        }
+        // The words the controller ruled, and the dialog's own for the same limits.
+        assert_eq!(
+            too_little_speech().message,
+            "Pick at least 5 seconds of speech."
+        );
+        assert_eq!(
+            too_much_speech().message,
+            "Pick at most 15 seconds of speech."
+        );
+        assert_eq!(FILE_NO_SOUND, "There's no usable sound in this file.");
+        assert_eq!(
+            FILE_KIND_UNREADABLE,
+            "This kind of file can't be read. Use MP3, WAV, FLAC or OGG."
+        );
     }
 
     #[test]

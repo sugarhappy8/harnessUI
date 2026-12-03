@@ -8,6 +8,8 @@
 //! - [`dto`]: the shapes the webview reads (`src/components/voice/types.ts`).
 //! - [`errors`]: every sentence a Voice error shows.
 //! - [`commands`]: the commands, each for the main window alone.
+//! - [`voices`]: making a voice from a person's recordings, and the person's voices: their
+//!   list, rename, delete and reference recording.
 //!
 //! **Privacy.** The text to speak, a voice's name, a transcript and the path of a person's
 //! file never reach a log line, an error or an event: things are named by id, and a model's
@@ -18,6 +20,7 @@ pub mod dto;
 pub mod engine;
 pub mod errors;
 pub mod prefs;
+pub mod voices;
 
 use std::sync::Arc;
 

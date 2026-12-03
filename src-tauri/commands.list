@@ -246,3 +246,11 @@ voice_engine_status
 voice_engine_stop
 voice_prefs
 voice_set_prefs
+voice_consent
+voice_voices
+voice_reference_analyze
+voice_reference_preview
+voice_create_voice
+voice_rename_voice
+voice_delete_voice
+voice_voice_reference

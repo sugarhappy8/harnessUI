@@ -93,12 +93,22 @@ pub(crate) mod tests {
         "voice_engine_stop",
         "voice_prefs",
         "voice_set_prefs",
+        "voice_consent",
+        "voice_voices",
+        "voice_reference_analyze",
+        "voice_reference_preview",
+        "voice_create_voice",
+        "voice_rename_voice",
+        "voice_delete_voice",
+        "voice_voice_reference",
     ];
 
     /// The modules Voice's commands live in, each with its source. A task that puts commands
     /// in another file of `voice/` adds it here.
-    pub(crate) const VOICE_COMMAND_MODULES: &[(&str, &str)] =
-        &[("commands", include_str!("commands.rs"))];
+    pub(crate) const VOICE_COMMAND_MODULES: &[(&str, &str)] = &[
+        ("commands", include_str!("commands.rs")),
+        ("voices", include_str!("voices.rs")),
+    ];
 
     /// The names of the `#[tauri::command]` functions in `source`'s product code.
     fn commands_in(source: &str) -> Vec<String> {
