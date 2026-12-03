@@ -154,6 +154,7 @@ pub fn run() {
             hub::hub_search,
             hub::hub_search_next,
             hub::hub_repo,
+            hub::hub_file_checks,
             hub::hub_token_status,
             hub::hub_set_token,
             hub::hub_clear_token,

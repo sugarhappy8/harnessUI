@@ -36,6 +36,7 @@ hardware_info
 hub_search
 hub_search_next
 hub_repo
+hub_file_checks
 hub_token_status
 hub_set_token
 hub_clear_token

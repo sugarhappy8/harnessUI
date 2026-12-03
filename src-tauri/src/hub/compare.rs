@@ -417,6 +417,13 @@ pub trait Hub {
             .await
             .map(|s| Kind::of_summary(&s))
     }
+    /// What is already known of that file's kind, without asking the network: from a header
+    /// or the first bytes read earlier in this session. `None`: not known yet. `Some(None)`:
+    /// read, and they name no kind.
+    fn cached_kind(&self, repo: &str, commit: &str, file: &str) -> Option<Option<Kind>> {
+        self.cached_head(repo, commit, file)
+            .map(|s| Kind::of_summary(&s))
+    }
     /// A header read earlier in this session, without asking the network.
     fn cached_head(&self, repo: &str, commit: &str, file: &str) -> Option<Arc<ModelSummary>>;
     /// A listing read earlier in this session, without asking the network.
@@ -468,7 +475,7 @@ fn remember_up_to<T>(map: &mut HashMap<String, (Instant, T)>, key: String, value
 }
 
 /// A 40-hex commit (listings and headers at a commit never change).
-fn is_commit(s: &str) -> bool {
+pub(super) fn is_commit(s: &str) -> bool {
     s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -554,16 +561,10 @@ impl Hub for LiveHub {
     /// repository): a header read at length before answers instead, and so does an answer
     /// given earlier in this session.
     async fn kind(&self, repo: &str, commit: &str, file: &str) -> Result<Option<Kind>, HfError> {
-        if let Some(s) = self.cached_head(repo, commit, file) {
-            return Ok(Kind::of_summary(&s));
+        if let Some(kind) = self.cached_kind(repo, commit, file) {
+            return Ok(kind);
         }
         let key = self.key(repo, &[commit, file]);
-        if let Some(key) = &key
-            && let Ok(c) = CACHE.lock()
-            && let Some((_, kind)) = c.kinds.get(key)
-        {
-            return Ok(kind.clone());
-        }
         let bytes = self
             .client()?
             .fetch_head(repo, commit, file, FIRST_BYTES)
@@ -576,6 +577,16 @@ impl Hub for LiveHub {
             remember_up_to(&mut c.kinds, key, kind.clone(), KINDS_MAX);
         }
         Ok(kind)
+    }
+
+    /// A header read at length first, then the first bytes read earlier in this session.
+    fn cached_kind(&self, repo: &str, commit: &str, file: &str) -> Option<Option<Kind>> {
+        if let Some(s) = self.cached_head(repo, commit, file) {
+            return Some(Kind::of_summary(&s));
+        }
+        let key = self.key(repo, &[commit, file])?;
+        let c = CACHE.lock().ok()?;
+        c.kinds.get(&key).map(|(_, kind)| kind.clone())
     }
 
     fn cached_head(&self, repo: &str, commit: &str, file: &str) -> Option<Arc<ModelSummary>> {
