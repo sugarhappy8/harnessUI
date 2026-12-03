@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ChatDetail, ErrorInfo, MessageDto, ModelOption, RuntimeStatus, ToolCallDto } from "../lib/types";
 import { HEADER_CONTROL } from "./ui/styles";
@@ -452,6 +452,160 @@ describe("the chat's end while a reply runs", () => {
   });
 });
 
+// [0.3.0 P1 items 1 and 2] A chat's rows start at a guessed height (`content-visibility: auto`)
+// and take their real ones once drawn, after the jump to the end: the chat follows them while it
+// is at its end, and stops for a person who scrolls up. The welcome screen and an empty chat are
+// not message lists: they open at their top. jsdom has no layout, so the scroller's sizes are
+// set here and the column's ResizeObserver is called by hand.
+describe("where a chat opens (0.3.0 P1)", () => {
+  /** The scroller's sizes, as a browser would report them. */
+  const g = { height: 0, client: 400, top: 0 };
+  const isScroller = (el: Element) => el.hasAttribute("data-chat-scroller");
+  const observers: { callback: ResizeObserverCallback; targets: Element[] }[] = [];
+
+  beforeEach(() => {
+    Object.assign(g, { height: 1000, client: 400, top: 0 });
+    observers.length = 0;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        targets: Element[] = [];
+        constructor(callback: ResizeObserverCallback) {
+          observers.push({ callback, targets: this.targets });
+        }
+        observe(target: Element) {
+          this.targets.push(target);
+        }
+        unobserve() {}
+        disconnect() {
+          this.targets.length = 0;
+        }
+      },
+    );
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+      return isScroller(this) ? g.height : 0;
+    });
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
+      return isScroller(this) ? g.client : 0;
+    });
+    vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function (this: Element) {
+      return isScroller(this) ? g.top : 0;
+    });
+    vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (this: Element, top: number) {
+      if (isScroller(this)) g.top = Math.max(0, Math.min(top, g.height - g.client));
+    });
+    vi.spyOn(Element.prototype, "scrollTo").mockImplementation(function (this: Element, options?: ScrollToOptions | number) {
+      if (isScroller(this) && typeof options === "object") g.top = Math.max(0, Math.min(options.top ?? g.top, g.height - g.client));
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    useApp.setState({ generation: null });
+  });
+
+  const scroller = () => document.querySelector<HTMLElement>("[data-chat-scroller]")!;
+  /** The rows took their real heights: the browser calls the observers of what changed size. */
+  const resized = () =>
+    act(() => {
+      for (const o of observers) {
+        if (o.targets.some((t) => scroller().contains(t))) o.callback([], {} as ResizeObserver);
+      }
+    });
+  /** A scroll, by a person or by the page, to `top`. */
+  const scrollTo = (top: number) => {
+    g.top = top;
+    fireEvent.scroll(scroller());
+  };
+  const jump = () => screen.queryByRole("button", { name: "Jump to the latest message" });
+  const chat = () => detail("remote:1:m", null, Array.from({ length: 12 }, (_, i) => message(i + 1, i % 2 ? "assistant" : "user", `m${i + 1}`)));
+  const writing = {
+    chatId: 1,
+    text: "It is",
+    reasoning: "",
+    tools: [],
+    notes: [] as string[],
+    step: 1,
+    tokensPerSecond: null,
+    promptTokens: null,
+    completionTokens: null,
+    contextUsed: null,
+    nCtx: null,
+  };
+
+  it("lands at a chat's end once its rows have their real heights", () => {
+    show(chat());
+    expect(g.top).toBe(600);
+    // The rows drawn at the end are taller than their guess: the chat goes on to its new end.
+    g.height = 1800;
+    resized();
+    expect(g.top).toBe(1400);
+    // Rows above the view grow too, and the browser keeps what is on screen in place (scroll
+    // anchoring): its move down, short of the new end, is not a person scrolling up.
+    g.height = 2000;
+    scrollTo(1500);
+    expect(jump()).toBeNull();
+    resized();
+    expect(g.top).toBe(1600);
+    // Rows that turn out shorter than their guess: still at the end.
+    g.height = 1500;
+    g.top = 1000;
+    resized();
+    scrollTo(g.top);
+    expect(g.top).toBe(1100);
+    expect(jump()).toBeNull();
+  });
+
+  it("stops following for a person who scrolls up while a reply is written, even a little", () => {
+    useApp.setState({ activeChatId: 1, detail: chat(), generation: writing, turnNotes: null, error: null, approvals: [] });
+    render(<ChatView />);
+    expect(g.top).toBe(600);
+    // A small move up, as a touchpad makes: the reader wants to read, not to be pulled back.
+    scrollTo(570);
+    expect(jump()).toBeTruthy();
+    act(() => useApp.setState({ generation: { ...writing, text: "It is the missing semicolon" } }));
+    g.height = 1200;
+    resized();
+    expect(g.top).toBe(570);
+    // Back at the end, the chat follows again.
+    scrollTo(800);
+    expect(jump()).toBeNull();
+    g.height = 1300;
+    resized();
+    expect(g.top).toBe(900);
+  });
+
+  it("opens the welcome screen at its top in a short window", () => {
+    g.height = 810;
+    g.client = 480;
+    useApp.setState({ activeChatId: null, detail: null, generation: null, turnNotes: null, error: null, approvals: [] });
+    render(<ChatView />);
+    expect(g.top).toBe(0);
+    resized();
+    expect(g.top).toBe(0);
+  });
+
+  it("opens an empty chat at its top, with no jump button", () => {
+    g.height = 760;
+    g.client = 480;
+    show(detail("remote:1:m", null, []));
+    expect(g.top).toBe(0);
+    resized();
+    expect(g.top).toBe(0);
+    scrollTo(200);
+    scrollTo(100);
+    expect(jump()).toBeNull();
+  });
+
+  it("goes back to the top for the welcome screen after a chat", () => {
+    show(chat());
+    expect(g.top).toBe(600);
+    act(() => useApp.setState({ activeChatId: null, detail: null }));
+    expect(g.top).toBe(0);
+  });
+});
+
 // [0.3.0 C2] Above a reply, a small line says who wrote it: the app's mark and, when the stored
 // reply names its model, that model as the chat's list names it. Never the chat's model of now:
 // a chat can change models, and an older reply was written by the one it had then.
@@ -516,6 +670,19 @@ describe("who wrote a reply (0.3.0 C2)", () => {
     expect(lines()[0]!.textContent).toBe("");
     // Not the chat's model of now, as if it had written this reply.
     expect(document.body.textContent).not.toContain("Qwen3");
+  });
+
+  // [0.3.0 P1 item 5] A reference of a shape the app does not know (or a broken one) is never
+  // shown raw: only the mark, as for a reply that names no model.
+  it("shows only the mark for a reference it cannot read", () => {
+    const odd = ["provider:2:claude-opus-5-5", "local:", "local:/models/", "remote:2:", "remote:x:model", "gpt-4o"];
+    show(detail(QWEN, null, odd.flatMap((ref, i) => [message(2 * i + 1, "user", `q${i}`), reply(2 * i + 2, `a${i}`, ref)])));
+    expect(lines()).toHaveLength(odd.length);
+    for (const line of lines()) {
+      expect(markOf(line)).toBeTruthy();
+      expect(line.textContent).toBe("");
+    }
+    for (const ref of odd) expect(document.body.textContent).not.toContain(ref);
   });
 
   it("keeps an older reply's own model after the chat changed to another", () => {

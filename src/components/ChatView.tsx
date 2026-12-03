@@ -36,14 +36,15 @@ import type { MessageDto, ModelBusy, ModelOption, ToolResultDto } from "../lib/t
 
 /** [0.3.0 C2] The name of the model that wrote a reply: as the chat's list names it, else (a
  *  model the list no longer holds) its file's name, or its id on an endpoint. Null when the reply
- *  does not say which model wrote it. */
+ *  does not say which model wrote it, and [0.3.0 P1] when its reference has a shape the app does
+ *  not know or is broken: the line then shows the mark alone, never the raw reference. */
 export function replyModelName(modelRef: string | null, options: ModelOption[]): string | null {
   if (!modelRef) return null;
   const listed = options.find((o) => o.ref === modelRef);
   if (listed) return listed.label;
-  if (modelRef.startsWith("local:")) return modelRef.slice(6).split(/[\\/]/).pop() || modelRef;
+  if (modelRef.startsWith("local:")) return modelRef.slice(6).split(/[\\/]/).pop() || null;
   // "remote:<endpoint>:<the model's id there>".
-  return /^remote:\d+:(.+)$/.exec(modelRef)?.[1] ?? modelRef;
+  return /^remote:\d+:(.+)$/.exec(modelRef)?.[1] ?? null;
 }
 
 /** [0.3.0 C2] The small line above a reply: the app's mark and, when the stored reply says which
@@ -323,27 +324,77 @@ export function ChatView() {
     chatApprovals.length,
   ].join(":");
 
+  // [0.3.0 P1] Only a list of messages follows its end: the welcome screen and an empty chat are
+  // read from their top.
+  const isList = detail !== null && (messages.length > 0 || live !== null || busyHere);
+  const isListRef = useRef(isList);
+  // Before the layout effects below, which read it.
+  useLayoutEffect(() => {
+    isListRef.current = isList;
+  });
+  const columnRef = useRef<HTMLDivElement>(null);
+  // Where the scroller was at its last scroll event: a move up from there is the reader's.
+  const lastTopRef = useRef(0);
+  const follow = useCallback((pin: boolean) => {
+    pinnedRef.current = pin;
+    setPinned(pin);
+  }, []);
   const onScroll = useCallback(() => {
     const el = scrollerRef.current;
     if (!el) return;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    pinnedRef.current = atBottom;
-    setPinned(atBottom);
-  }, []);
-  const toBottom = useCallback((smooth: boolean) => {
+    const fromEnd = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const up = el.scrollTop < lastTopRef.current;
+    lastTopRef.current = el.scrollTop;
+    // [0.3.0 P1] Any move up away from the very end stops following, even a touchpad's few
+    // pixels, so the reader is not pulled back by the next words. A move the page makes as rows
+    // grow (scroll anchoring) goes down, and never stops it; near the end it starts again.
+    if (up && fromEnd > 2) follow(false);
+    else if (fromEnd < 80) follow(true);
+  }, [follow]);
+  /** Puts the scroller at its end now (it is there before the browser paints). */
+  const toEnd = useCallback(() => {
     const el = scrollerRef.current;
     if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
-    pinnedRef.current = true;
-    setPinned(true);
+    el.scrollTo({ top: el.scrollHeight });
+    lastTopRef.current = el.scrollTop;
   }, []);
-  // Opening a chat starts at its end.
+  const toBottom = useCallback(
+    (smooth: boolean) => {
+      const el = scrollerRef.current;
+      if (!el) return;
+      el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+      lastTopRef.current = el.scrollTop;
+      follow(true);
+    },
+    [follow],
+  );
+  // Opening a chat starts at its end; the welcome screen and an empty chat at their top.
   useLayoutEffect(() => {
-    toBottom(false);
-  }, [chatKey, toBottom]);
+    if (isListRef.current) {
+      toBottom(false);
+    } else {
+      scrollerRef.current?.scrollTo({ top: 0 });
+      lastTopRef.current = 0;
+      follow(true);
+    }
+  }, [chatKey, toBottom, follow]);
   useLayoutEffect(() => {
-    if (pinnedRef.current) scrollerRef.current?.scrollTo({ top: scrollerRef.current.scrollHeight });
-  }, [scrollKey]);
+    if (pinnedRef.current && isListRef.current) toEnd();
+  }, [scrollKey, toEnd]);
+  // [0.3.0 P1] The rows are drawn at a guessed height (`content-visibility: auto` in styles.css)
+  // and take their real one once on screen, after the jump to the end; a picture or a code block
+  // can grow later too. While the chat follows its end it goes on to the new end each time the
+  // column changes size; the observer runs before the browser paints, so a short chat shows no
+  // jump, and a reader who scrolled up stays where they are.
+  useEffect(() => {
+    const column = columnRef.current;
+    if (!column || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (pinnedRef.current && isListRef.current) toEnd();
+    });
+    observer.observe(column);
+    return () => observer.disconnect();
+  }, [toEnd]);
 
   const modelRef = detail?.chat.modelRef ?? null;
   const localPath = modelRef?.startsWith("local:") ? modelRef.slice(6) : null;
@@ -579,13 +630,14 @@ export function ChatView() {
       <div
         ref={scrollerRef}
         onScroll={onScroll}
+        data-chat-scroller
         className="app-backdrop h-full overflow-y-auto"
         aria-live="polite"
         aria-busy={busyHere}
       >
         {!detail && <Welcome />}
         {detail && messages.length === 0 && !live && <EmptyChat />}
-        <div className={"mx-auto max-w-4xl space-y-5 px-4 py-6" + (detail ? "" : " hidden")}>
+        <div ref={columnRef} className={"mx-auto max-w-4xl space-y-5 px-4 py-6" + (detail ? "" : " hidden")}>
           {hidden > 0 && (
             <div className="text-center">
               <button
@@ -713,7 +765,7 @@ export function ChatView() {
           ))}
         </div>
       </div>
-        {!pinned && detail && (
+        {!pinned && isList && (
           <button
             type="button"
             onClick={() => toBottom(true)}
