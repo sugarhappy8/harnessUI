@@ -1264,6 +1264,29 @@ describe("Studio's words for LoRAs, importing and set-up (Task S12)", () => {
     expect(w.STUDIO_REFS.role).toBe(w.INPUT_ROLE.label);
   });
 
+  // Task M1 (Task P1's minor): a reason that is a whole sentence already ends with its full stop,
+  // and the warning read "… than this computer has.. It may fail or be very slow."
+  it("ends each sentence of the fit warning with one full stop, whatever the reason ends with", async () => {
+    const { LOCAL_WARNING } = await import("./words");
+    expect(LOCAL_WARNING.mayNotFit("It needs more memory than this computer has.")).toBe(
+      "May not fit this computer: It needs more memory than this computer has. It may fail or be very slow.",
+    );
+    expect(LOCAL_WARNING.mayNotFit("Choose this model's type and files first.")).toBe(
+      "May not fit this computer: Choose this model's type and files first. It may fail or be very slow.",
+    );
+    expect(LOCAL_WARNING.mayNotFit("needs 6 GB of graphics memory")).toBe(
+      "May not fit this computer: needs 6 GB of graphics memory. It may fail or be very slow.",
+    );
+    // A reason that ends with a question or an exclamation mark, or with spaces, keeps its own.
+    expect(LOCAL_WARNING.mayNotFit("Is the graphics card in use?")).toBe(
+      "May not fit this computer: Is the graphics card in use? It may fail or be very slow.",
+    );
+    expect(LOCAL_WARNING.mayNotFit("it needs 24 GB. ")).toBe("May not fit this computer: it needs 24 GB. It may fail or be very slow.");
+    for (const reason of ["a", "a.", "a. ", "a..", "a?", "a!", "a…"]) {
+      expect(LOCAL_WARNING.mayNotFit(reason), reason).not.toMatch(/\.\.|[.?!…]\./u);
+    }
+  });
+
   it("no wording says a model is not for this computer", async () => {
     const w = (await import("./words")) as Record<string, unknown>;
     const found: string[] = [];

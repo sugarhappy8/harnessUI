@@ -2607,7 +2607,12 @@ export function setupProblem(code: string | null | undefined): SetupProblem | nu
 /** A model that may not run well here: a warning, never a refusal (Phase U's sheet, composer
  *  and cards). */
 export const LOCAL_WARNING = {
-  mayNotFit: (reason: string) => `May not fit this computer: ${reason}. It may fail or be very slow.`,
+  /** [Task M1] A reason may come as a whole sentence, with its own full stop: one full stop ends
+   *  it either way, and a question or exclamation mark (or an ellipsis) is kept as its end. */
+  mayNotFit: (reason: string) => {
+    const said = reason.trim().replace(/\.+$/u, "");
+    return `May not fit this computer: ${said}${/[?!…]$/u.test(said) ? "" : "."} It may fail or be very slow.`;
+  },
   videoOnProcessor: "Video on the processor is very slow",
   /** In the update box while a local job runs: installing stops it (design 9.2). */
   updateStopsIt: "Installing stops the picture being made",
