@@ -531,6 +531,32 @@ describe("failures", () => {
     await act(async () => heard.engine!({ state: "ready", modelId: KOKORO.id, onProcessor: false, note: null, error: null }));
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it("an engine failure dismissed stays away while the engine has not changed: Get models opened and closed, Voice shown again (WW1 R1-2)", async () => {
+    await showVoice({ models: models([KOKORO]) });
+    const failed: ErrorInfo = { code: "voice_engine_failed", message: "The voice engine could not start.", nextStep: "", details: "" };
+    const status = { state: "failed", modelId: KOKORO.id, onProcessor: false, note: null, error: failed } as const;
+    await act(async () => heard.engine!({ ...status }));
+    await click(within(screen.getByRole("alert")).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    await click(screen.getByRole("button", { name: "Get models" }));
+    expect(screen.getByRole("region", { name: "Get models" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await click(screen.getByRole("button", { name: "Get models" }));
+    expect(screen.queryByRole("region", { name: "Get models" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    // Shown again after the chat, Voice reads the engine again: the same failure, already put away.
+    vi.mocked(api.voiceEngineStatus).mockResolvedValue({ ...status });
+    await act(async () => useStudio.getState().showChat());
+    await act(async () => useStudio.getState().showVoice());
+    await flush();
+    expect(api.voiceEngineStatus).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    // The engine started again and failed again: that failure is said.
+    await act(async () => heard.engine!({ state: "starting", modelId: KOKORO.id, onProcessor: false, note: null, error: null }));
+    await act(async () => heard.engine!({ ...status }));
+    within(screen.getByRole("alert")).getByText("The voice engine could not start.");
+  });
 });
 
 describe("Get models", () => {

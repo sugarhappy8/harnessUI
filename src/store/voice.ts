@@ -68,6 +68,9 @@ export interface VoiceState {
   prefs: VoicePrefs | null;
   /** The voice engine's newest status; `null` until read. */
   engine: VoiceEngineStatus | null;
+  /** The engine's failure the person dismissed on the banner (Task WW1, R1-2): it stays away,
+   *  however often the same status is read again, until the engine leaves the failed state. */
+  engineDismissed: VoiceEngineStatus | null;
   /** The clips read so far and those reported since, newest first, each at its newest state. */
   clips: VoiceClip[];
   /** The cursor of the page of older clips; `null` when there is none. */
@@ -171,6 +174,8 @@ export interface VoiceState {
   applyClip(clip: VoiceClip): void;
   /** The engine's status from its event. */
   applyEngine(status: VoiceEngineStatus): void;
+  /** The engine's failure put away from the banner (`engineDismissed`). */
+  dismissEngine(): void;
 
   // ---- one action per command ----
   /** `voice_models`, read again. */
@@ -541,7 +546,13 @@ export const useVoice = create<VoiceState>()((set, get) => {
   async function readEngine(): Promise<void> {
     const asked = engineHeard;
     const engine = await api.voiceEngineStatus();
-    if (asked === engineHeard) set({ engine });
+    if (asked === engineHeard) set(withEngine(engine));
+  }
+
+  /** The engine's status as it is set: a status out of the failed state lets the dismissed
+   *  failure go, so the engine's next failure is said. */
+  function withEngine(engine: VoiceEngineStatus): Pick<VoiceState, "engine" | "engineDismissed"> {
+    return { engine, engineDismissed: engine.state === "failed" ? get().engineDismissed : null };
   }
 
   /** The first read: everything Voice has saved, in five reads. */
@@ -579,6 +590,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
     voices: [],
     prefs: null,
     engine: null,
+    engineDismissed: null,
     clips: [],
     next: null,
     error: null,
@@ -677,8 +689,9 @@ export const useVoice = create<VoiceState>()((set, get) => {
     applyClip: (clip) => set((s) => ({ clips: withClips(s.clips, [clip]) })),
     applyEngine: (engine) => {
       engineHeard += 1;
-      set({ engine });
+      set(withEngine(engine));
     },
+    dismissEngine: () => set((s) => ({ engineDismissed: s.engine })),
 
     refreshModels: () => readModels(),
     downloadSuggested: async (catalogId) => {
@@ -862,6 +875,23 @@ export function followVoice(): () => void {
     stopped = true;
     for (const stop of stops) stop();
   };
+}
+
+/** Why the engine failed, for the section's banner, unless the person dismissed that failure
+ *  (Task WW1, R1-2): the same failure read again (Voice shown again, Get models opened or
+ *  closed) stays away; another one, or one after the engine ran or started again, is said. */
+export function engineFailure(s: Pick<VoiceState, "engine" | "engineDismissed">): ErrorInfo | null {
+  const { engine, engineDismissed: put } = s;
+  if (engine === null || engine.state !== "failed" || engine.error === null) return null;
+  const same =
+    put !== null &&
+    put.modelId === engine.modelId &&
+    put.error !== null &&
+    put.error.code === engine.error.code &&
+    put.error.message === engine.error.message &&
+    put.error.nextStep === engine.error.nextStep &&
+    put.error.details === engine.error.details;
+  return same ? null : engine.error;
 }
 
 /** The line that says why Voice runs on the processor (design 6.2), while the engine runs (or

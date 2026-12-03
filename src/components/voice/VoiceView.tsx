@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import * as ipc from "../../lib/ipc";
 import { VOICE } from "../../lib/words";
 import { useStudio } from "../../store/studio";
-import { followVoice, isFirstRun, noModelLeft, useVoice, voicesUnsure } from "../../store/voice";
+import { engineFailure, followVoice, isFirstRun, noModelLeft, useVoice, voicesUnsure } from "../../store/voice";
 import { ErrorBanner } from "../ErrorBanner";
 import { AddFiles } from "./AddFiles";
 import { Clips } from "./Clips";
@@ -13,7 +13,6 @@ import { MakeVoice } from "./MakeVoice";
 import { ProcessorNote, TopBar } from "./TopBar";
 import { chosenModel } from "./VoicePicker";
 import { VoicesDialog } from "./VoicesList";
-import type { VoiceEngineStatus } from "./types";
 
 // Voice's view (0.3.0 Task W1, design 6.1). It mirrors Studio's (studio/StudioView.tsx): the top
 // bar (TopBar.tsx) with, under it, the line that says why Voice runs on the processor; then the
@@ -174,13 +173,13 @@ function openVoices() {
 
 /** The section's banner: what an action or a read said went wrong, until it is dismissed (a
  *  first read that failed offers *Try again*); else why the voice engine failed, for as long as
- *  it has not run again (or until that is dismissed). */
+ *  it has not run again (or until that is dismissed). Task WW1 (R1-2): the dismissal is kept in
+ *  the store (`engineFailure`), not here: this banner is drawn in two places (over Get models and
+ *  over the clips), and the same failure read again is still the one put away. */
 function Banner() {
   const error = useVoice((s) => s.error);
   const loaded = useVoice((s) => s.loaded);
-  const engine = useVoice((s) => s.engine);
-  // The failed status put away: a later failure is another status, and shows again.
-  const [putAway, setPutAway] = useState<VoiceEngineStatus | null>(null);
+  const failure = useVoice(engineFailure);
 
   if (error !== null) {
     const again = () => {
@@ -195,8 +194,8 @@ function Banner() {
       <ErrorBanner error={error} action={{ label: VOICE.tryAgain, onClick: again }} />
     );
   }
-  if (engine !== null && engine.state === "failed" && engine.error !== null && engine !== putAway) {
-    return <ErrorBanner error={engine.error} onDismiss={() => setPutAway(engine)} />;
+  if (failure !== null) {
+    return <ErrorBanner error={failure} onDismiss={() => useVoice.getState().dismissEngine()} />;
   }
   return null;
 }
