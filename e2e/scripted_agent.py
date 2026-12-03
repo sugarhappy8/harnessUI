@@ -1045,7 +1045,9 @@ def p_delete(c, notes):
     Fake.queue.append({"content": "alive after delete"})
     send(s, "hello")
     wait_idle(s, 40)
-    assert "alive after delete" in s.page_text(), s.page_text()[-300:]
+    # The reply's text reaches the page's innerText a rendering update after the turn ends
+    # (reply_shown): read at once, it was missing in two of three runs, though shown.
+    reply_shown(s, "alive after delete")
     del chat2
 
 
@@ -1329,7 +1331,10 @@ def p_step_limit(c, notes):
         # Five model calls, then the wrap-up request in which tools are off.
         assert len(Fake.requests) == 6, len(Fake.requests)
         assert Fake.requests[-1].get("tool_choice") == "none", Fake.requests[-1].get("tool_choice")
-        notice = s.execute("const n = document.querySelector('[role=status]'); return n ? n.innerText : null;")
+        # The chat's own notice, under its messages. Not the first [role=status] of the page:
+        # that is the update box's live region (UpdateBox.tsx), always there and empty until a
+        # version is ready, which comes before the chat in the page since 0.0.8.
+        notice = s.execute("const n = document.querySelector('main [role=status]'); return n ? n.innerText : null;")
         notes.append("notice: " + str(notice).replace("\n", " | "))
         assert notice and "step limit" in notice and "Continue" in notice, notice
         assert s.execute("return document.querySelector('[role=alert]') === null"), "the stop is shown as an error"
@@ -6636,6 +6641,18 @@ def p_webp_picture(c, notes):
     took = time.time() - started
     assert not Fake.requests, "the crafted picture reached the model"
     dismiss()
+    # [0.3.0 F3] A refused message stays in its box, picture and all, so nothing is lost: the
+    # person takes the picture off and writes the next message, as here.
+    box = s.execute("return document.querySelector('textarea').value;")
+    assert box == "And this one?", box
+    s.execute("document.querySelector('button[aria-label=\"Remove crafted.webp\"]').click();")
+    s.wait_for(lambda: s.execute("return !document.querySelector('img[alt=\"crafted.webp\"]');"),
+               10, "the crafted picture taken off")
+    s.execute("""
+        const el = document.querySelector('textarea');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, '');
+        el.dispatchEvent(new Event('input', {bubbles: true}));
+    """)
     Fake.queue.append({"content": "Still here."})
     send(s, "Are you still there?")
     wait_idle(s)
