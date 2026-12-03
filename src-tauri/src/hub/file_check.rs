@@ -168,6 +168,24 @@ pub(crate) fn local_kind(path: &Path) -> Option<Kind> {
     kind
 }
 
+/// [`local_kind`] of one file, read on a blocking thread as a list reads its files
+/// ([`local_kinds`]), but waited for: the load needs the answer. The async worker that runs the
+/// load does other work meanwhile.
+pub(crate) async fn local_kind_off_thread(path: std::path::PathBuf) -> Option<Kind> {
+    local_kind_off_thread_with(path, local_kind).await
+}
+
+/// [`local_kind_off_thread`] with the reader given (a slow one in tests).
+async fn local_kind_off_thread_with(
+    path: std::path::PathBuf,
+    read: impl FnOnce(&Path) -> Option<Kind> + Send + 'static,
+) -> Option<Kind> {
+    tokio::task::spawn_blocking(move || read(&path))
+        .await
+        .ok()
+        .flatten()
+}
+
 /// [`local_kind`] of each of `paths`, by path. The files are read on a blocking thread and
 /// waited for at most `wait`: a list shows with what is known by then, and the rest is read
 /// on in the background and known the next time the list is made.
@@ -449,6 +467,39 @@ mod tests {
         assert!(started.elapsed() < Duration::from_millis(1000));
         assert_eq!(found.len(), 1);
         assert_eq!(found["fast.gguf"].name, "qwen3");
+    }
+
+    /// Fix round 1, item 6: the load's first check read the file's first bytes on the async
+    /// worker that runs the command, so a slow disk held up the other work of that worker. They
+    /// are read on a blocking thread, as a list reads them, and the worker goes on meanwhile.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_load_reads_the_first_bytes_off_the_callers_thread() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let tick = ticks.clone();
+        let other_work = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                tick.fetch_add(1, SeqCst);
+            }
+        });
+        let kind = local_kind_off_thread_with("slow.gguf".into(), |_| {
+            std::thread::sleep(Duration::from_millis(300));
+            Kind::of_first_bytes(&header_of("qwen3").build())
+        })
+        .await;
+        other_work.abort();
+        assert_eq!(kind.map(|k| k.name).as_deref(), Some("qwen3"));
+        let ticks = ticks.load(SeqCst);
+        assert!(
+            ticks >= 5,
+            "the worker did other work {ticks} times while the file was read"
+        );
+        // The real reader, on a file that is not there.
+        assert_eq!(
+            local_kind_off_thread("/nowhere/gone.gguf".into()).await,
+            None
+        );
     }
 
     /// The real reader: every file of a list in one go, and each remembered for the next.

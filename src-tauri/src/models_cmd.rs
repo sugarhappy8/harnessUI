@@ -152,7 +152,7 @@ pub async fn load_local_model(
     // What no engine opens as a chat (a speech or picture model, an early layout) is refused
     // from the file's first bytes, as if the engine knew every kind, before the plan reads
     // the file at length: a speech model's header can run to tens of megabytes.
-    if let Some(refusal) = unknown_kind_refusal(&model, None, true) {
+    if let Some(refusal) = unknown_kind_refusal(&model, None, true).await {
         state.runtime.cancel_waiting();
         return Err(refusal);
     }
@@ -178,7 +178,9 @@ pub async fn load_local_model(
         &model,
         plan.resolved.backend.as_deref(),
         crate::hub::dev_engine(),
-    ) {
+    )
+    .await
+    {
         state.runtime.cancel_waiting();
         return Err(refusal);
     }
@@ -208,14 +210,16 @@ pub async fn load_local_model(
 /// file in an early layout get the page's words for them, whatever the engine. Left to the
 /// load itself: a file whose first bytes cannot be read or name no kind, and for a kind the
 /// list lacks, a development engine (`dev_engine`: it may know more) and the ROCm download
-/// (its build is newer than the list's, so it may know kinds the list lacks).
-fn unknown_kind_refusal(
+/// (its build is newer than the list's, so it may know kinds the list lacks). The first bytes
+/// are read on a blocking thread, as the model list reads them (once in a session: the second
+/// check of a load finds them remembered).
+async fn unknown_kind_refusal(
     model: &std::path::Path,
     backend: Option<&str>,
     dev_engine: bool,
 ) -> Option<AppError> {
     use crate::hub::file_check::FileCheck;
-    let kind = crate::hub::file_check::local_kind(model)?;
+    let kind = crate::hub::file_check::local_kind_off_thread(model.to_path_buf()).await?;
     Some(match kind.check(dev_engine || backend == Some("rocm"))? {
         FileCheck::Opens => return None,
         FileCheck::Speech => crate::studio::errors::speech_model(),
@@ -1008,47 +1012,61 @@ mod tests {
     /// The owner's chat: picking a model whose kind the runner does not know stopped the loaded
     /// model, failed, and said "download it again". It is refused before anything is stopped,
     /// with the words of the failure it would have ended in.
-    #[test]
-    fn a_kind_the_runner_does_not_know_is_refused_before_anything_stops() {
-        let refusal = |kind: Option<&str>, backend: Option<&str>, dev: bool| {
+    #[tokio::test]
+    async fn a_kind_the_runner_does_not_know_is_refused_before_anything_stops() {
+        async fn refusal(
+            kind: Option<&str>,
+            backend: Option<&str>,
+            dev: bool,
+        ) -> Option<crate::error::AppError> {
             let path = model_of(kind);
-            let r = super::unknown_kind_refusal(&path, backend, dev);
+            let r = super::unknown_kind_refusal(&path, backend, dev).await;
             let _ = std::fs::remove_file(path);
             r
-        };
-        let e = refusal(Some("futurearch"), None, false).unwrap();
+        }
+        let e = refusal(Some("futurearch"), None, false).await.unwrap();
         assert_eq!(e.code, "load_failed");
         assert_eq!(e.message, "This version can't open this kind of model yet.");
         assert!(e.next_step.contains("Check for updates"), "{}", e.next_step);
         assert!(!e.next_step.contains("Download the model again"));
         // Models the runner opens, and ones the load itself judges.
-        assert!(refusal(Some("qwen3"), None, false).is_none());
-        assert!(refusal(Some("inkling2_loop"), Some("vulkan"), false).is_none());
+        assert!(refusal(Some("qwen3"), None, false).await.is_none());
         assert!(
-            refusal(None, None, false).is_none(),
+            refusal(Some("inkling2_loop"), Some("vulkan"), false)
+                .await
+                .is_none()
+        );
+        assert!(
+            refusal(None, None, false).await.is_none(),
             "no kind: llama.cpp says so itself"
         );
         assert!(
-            refusal(Some("futurearch"), Some("rocm"), false).is_none(),
+            refusal(Some("futurearch"), Some("rocm"), false)
+                .await
+                .is_none(),
             "ROCm may know it"
         );
         assert!(
-            refusal(Some("futurearch"), None, true).is_none(),
+            refusal(Some("futurearch"), None, true).await.is_none(),
             "a development engine may"
         );
         // A kind no update brings gets the page's words, not a promise.
         assert_eq!(
-            refusal(Some("whisper"), None, false).unwrap().code,
+            refusal(Some("whisper"), None, false).await.unwrap().code,
             "speech_model"
         );
         assert_eq!(
-            refusal(Some("flux"), None, false).unwrap().code,
+            refusal(Some("flux"), None, false).await.unwrap().code,
             "picture_model"
         );
         // A file that is not GGUF at all: the load's own failure.
         let junk = std::env::temp_dir().join(format!("junk-{}.gguf", uuid::Uuid::new_v4()));
         std::fs::write(&junk, b"not a model").unwrap();
-        assert!(super::unknown_kind_refusal(&junk, None, false).is_none());
+        assert!(
+            super::unknown_kind_refusal(&junk, None, false)
+                .await
+                .is_none()
+        );
         let _ = std::fs::remove_file(junk);
     }
 
@@ -1057,28 +1075,33 @@ mod tests {
     /// first message) and a file in an early layout (the runner knows the name and the load
     /// failed after the working model was stopped) are refused like the rest, whatever the
     /// engine or the backend.
-    #[test]
-    fn what_the_model_list_dims_is_refused_before_anything_stops() {
-        let refusal = |w: models::gguf::testing::Writer, backend: Option<&str>, dev: bool| {
+    #[tokio::test]
+    async fn what_the_model_list_dims_is_refused_before_anything_stops() {
+        async fn refusal(
+            w: models::gguf::testing::Writer,
+            backend: Option<&str>,
+            dev: bool,
+        ) -> Option<crate::error::AppError> {
             let path = std::env::temp_dir().join(format!("kind-{}.gguf", uuid::Uuid::new_v4()));
             std::fs::write(&path, w.build()).unwrap();
-            let r = super::unknown_kind_refusal(&path, backend, dev);
+            let r = super::unknown_kind_refusal(&path, backend, dev).await;
             let _ = std::fs::remove_file(path);
             r
-        };
+        }
         let header = |kind: &str| {
             models::gguf::testing::Writer::new()
                 .str("general.architecture", kind)
                 .u32(&format!("{kind}.block_count"), 8)
         };
         for (backend, dev) in [(None, false), (Some("rocm"), false), (None, true)] {
-            let e = refusal(header("kokoro"), backend, dev).unwrap();
+            let e = refusal(header("kokoro"), backend, dev).await.unwrap();
             assert_eq!(e.code, "speech_model", "{backend:?} {dev}");
             let e = refusal(
                 header("inkling2").u32("inkling2.num_loops", 2),
                 backend,
                 dev,
             )
+            .await
             .unwrap();
             assert_eq!(e.code, "cant_open", "{backend:?} {dev}");
             assert_eq!(
@@ -1086,7 +1109,7 @@ mod tests {
                 "This file is in an early layout this version can't read."
             );
             assert!(e.next_step.contains("newer upload"), "{}", e.next_step);
-            assert!(refusal(header("inkling2"), backend, dev).is_none());
+            assert!(refusal(header("inkling2"), backend, dev).await.is_none());
         }
     }
 
