@@ -749,9 +749,10 @@ aloud.
   figure, or anyone who has not agreed, is not allowed." The backend refuses a voice made
   with any other version of the statement, and keeps the version, its words and the time with
   the voice. It records what you agreed to; nothing checks whose voice a recording is.
-- **The AI label.** Every clip, and every sound read aloud, is a WAV file that says in itself
-  that it was made by AI: its `LIST` chunk of type `INFO` holds `ISFT` "harnessUI" and `ICMT`
-  "Made with an AI voice". It never holds the text. Voice saves WAV files only.
+- **The AI label.** Every clip, and every sound read aloud, though it is not saved, is a WAV
+  file that says in itself that it was made by AI: its `LIST` chunk of type `INFO` holds
+  `ISFT` "harnessUI" and `ICMT` "Made with an AI voice". It never holds the text. Voice saves
+  WAV files only.
 - **The voice engine.** Voice runs its models on a second llama-server of the same pinned
   build, started by the app the way the chat model's is: it listens only on 127.0.0.1, on a
   random port, with a key made for each launch, and only the app's Rust code talks to it (the

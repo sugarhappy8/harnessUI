@@ -1020,6 +1020,14 @@ class VoiceDocs(unittest.TestCase):
             for quote in re.findall(r'"Made with an AI[^"]*"', flat(read(rel))):
                 self.assertEqual(quote, f'"{label}"', f"{rel}: a quote of the label differs from AI_COMMENT")
 
+    def test_security_and_the_readme_agree_that_nothing_read_aloud_is_kept(self):
+        sentences = re.split(r"(?<=[.!?])\s+", self.part("SECURITY.md"))
+        aloud = [s for s in sentences if "every sound read aloud" in s]
+        self.assertEqual(len(aloud), 1, "SECURITY.md: one sentence names every sound read aloud")
+        self.assertIn("every sound read aloud, though it is not saved, is a WAV file", aloud[0],
+                      "SECURITY.md: the label's sentence says the sound read aloud is not saved")
+        self.assertIn("Nothing read aloud is kept.", self.part("README.md"))
+
     def test_the_voice_engine_listens_where_the_launch_code_says(self):
         launch = read("crates/runtime/src/llama/launch.rs")
         found = re.search(r'pub fn build_args\(.*?"--host",\s*"([^"]+)"', launch, re.S)
@@ -1132,10 +1140,9 @@ class VoiceDocs(unittest.TestCase):
         voices = read("src-tauri/src/voice/voices.rs")
         self.assertIn("pub(crate) async fn sweep_orphans", voices)
         self.assertIn("voice::voices::sweep_orphans", read("src-tauri/src/lib.rs"))
-        # The 10-minute grace is Task FW1's (lane m1), merged into the work branch beside this
-        # task; once it is here, the docs' 10 minutes must be its.
-        if "ORPHAN_QUIET" in voices:
-            self.assertIn("const ORPHAN_QUIET: Duration = Duration::from_secs(10 * 60);", voices)
+        # The docs' 10 minutes are the sweep's grace for a file written lately.
+        self.assertIn("const ORPHAN_QUIET: Duration = Duration::from_secs(10 * 60);", voices)
+        self.assertIn("age < ORPHAN_QUIET", voices)
 
     def test_14_and_17_name_voices_screens_and_tests(self):
         screens = paragraph(section("## 14. Frontend"), "- **Voice (0.3.0).**")
@@ -1183,6 +1190,18 @@ class VoiceDocs(unittest.TestCase):
         for words in ("*Make a voice*", "*Read aloud*", "*Read replies aloud*", "Settings → Voice", "Ctrl+J", "*Get models*", "*Add a model file*"):
             self.assertIn(words, text)
         self.assertIn("Voice", lines[2])
+
+    def test_the_readme_gives_the_suggested_models_and_search_a_bullet_each(self):
+        lines = read("README.md").splitlines()
+        part = lines[lines.index(self.PARTS["README.md"]):lines.index("## Download")]
+        models = paragraph(part, "- **Models.**")
+        for name in [entry["name"] for entry in json.loads(read("catalog/models.json"))["voices"].values()]:
+            self.assertIn(name, models)
+        self.assertNotIn("Search Hugging Face", models, "README.md: search has a bullet of its own")
+        nxt = part[part.index(models) + 1]
+        self.assertTrue(nxt.startswith("- **Search and files you have.**"), "README.md: search follows the suggested models")
+        for words in ("Search Hugging Face", "*Add a model file*", "Known limit", '"mmproj"'):
+            self.assertIn(words, nxt)
 
     def test_the_readme_has_no_stale_0_0_8_lines_and_names_the_voice_crate(self):
         text = read("README.md")
