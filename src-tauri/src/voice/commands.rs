@@ -1,6 +1,7 @@
 //! Voice's commands (the Voice contract, `src/components/voice/api.ts`): each one is granted
 //! to the main window alone and checks the calling window first. The commands of this file:
-//! the voice engine's status and its stop, Voice's settings, clips, and read aloud.
+//! the voice engine's status and its stop, Voice's settings, clips, and read aloud (the voices
+//! are in `voices.rs`, the voice models in `models.rs`).
 //!
 //! Every Voice command is named in [`tests::VOICE_COMMANDS`], which a test checks against
 //! `commands.list`, `capabilities/main.json` and `lib.rs`: a command added by a later task
@@ -220,6 +221,10 @@ pub(crate) mod tests {
         "voice_clip_save_as",
         "voice_speak",
         "voice_speak_cancel",
+        "voice_models",
+        "voice_download_suggested",
+        "voice_model_prepare",
+        "voice_model_delete",
     ];
 
     /// The modules Voice's commands live in, each with its source. A task that puts commands
@@ -227,6 +232,7 @@ pub(crate) mod tests {
     pub(crate) const VOICE_COMMAND_MODULES: &[(&str, &str)] = &[
         ("commands", include_str!("commands.rs")),
         ("voices", include_str!("voices.rs")),
+        ("models", include_str!("models.rs")),
     ];
 
     /// The names of the `#[tauri::command]` functions in `source`'s product code.

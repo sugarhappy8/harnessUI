@@ -777,6 +777,7 @@ pub async fn download_weight_file(
         image_files: None,
         generator: None,
         lora: None,
+        voice: None,
     };
     app.state::<Arc<DownloadManager>>()
         .inner()
@@ -918,6 +919,7 @@ pub(crate) fn prepared_download(
         file_only: false,
         generator: Some(gen_group(&plan.entry, catalog_id, origin, &plan.present)),
         lora: None,
+        voice: None,
     };
     Ok(PreparedDownload {
         meta,
@@ -1096,7 +1098,7 @@ pub(crate) async fn keep_and_remove_files(
     let replaced = match replaced {
         Some(mut replaced) => {
             let chat = store.list_models().await?;
-            let gen_files = store.gen_model_files().await?;
+            let gen_files = crate::hub::app_model_files(store, models_dir).await?;
             replaced
                 .files
                 .retain(|f| !crate::hub::used_elsewhere(&chat, &gen_files, Path::new(f)));
@@ -1169,7 +1171,7 @@ async fn remove_kept(
         let files: Vec<PathBuf> = entry.files.iter().map(PathBuf::from).collect();
         let gone = remove_unused_files(store, models_dir, &files, &busy).await?;
         let chat = store.list_models().await?;
-        let gen_files = store.gen_model_files().await?;
+        let gen_files = crate::hub::app_model_files(store, models_dir).await?;
         let left: Vec<String> = files
             .iter()
             .filter(|f| !gone.contains(f) && !crate::hub::used_elsewhere(&chat, &gen_files, f))
@@ -1197,8 +1199,9 @@ async fn remove_kept(
     Ok(removed)
 }
 
-/// Removes each of `files` that no installed model uses (a chat model, or a part of a picture
-/// or video model, under any spelling of its path: `hub::used_elsewhere`), that no unfinished
+/// Removes each of `files` that no installed model uses (a chat model, a part of a picture or
+/// video model, or (0.3.0) a file of a voice model, under any spelling of its path:
+/// `hub::used_elsewhere` with `hub::app_model_files`), that no unfinished
 /// download writes (`busy`) and that is inside `models_dir`, then the folders that leaves
 /// empty, up to `models_dir` itself (never removed). A file already gone, or that cannot be
 /// removed, is left out of what it returns: the files removed.
@@ -1209,7 +1212,7 @@ pub(crate) async fn remove_unused_files(
     busy: &(dyn Fn(&Path) -> bool + Sync),
 ) -> AppResult<Vec<PathBuf>> {
     let chat = store.list_models().await?;
-    let gen_files = store.gen_model_files().await?;
+    let gen_files = crate::hub::app_model_files(store, models_dir).await?;
     let Ok(root) = dunce::canonicalize(models_dir) else {
         return Ok(Vec::new());
     };

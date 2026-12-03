@@ -262,3 +262,7 @@ voice_clip_bytes
 voice_clip_save_as
 voice_speak
 voice_speak_cancel
+voice_models
+voice_download_suggested
+voice_model_prepare
+voice_model_delete

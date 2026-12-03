@@ -123,7 +123,7 @@ impl Fake {
         *self.card_read_held.lock().unwrap() = Some(go.clone());
     }
 
-    fn set_info(&self, info: Result<SpeechInfo, TtsError>) {
+    pub(crate) fn set_info(&self, info: Result<SpeechInfo, TtsError>) {
         *self.info.lock().unwrap() = info;
     }
 

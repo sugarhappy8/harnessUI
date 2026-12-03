@@ -11,6 +11,8 @@
 //! - [`dto`]: the shapes the webview reads (`src/components/voice/types.ts`).
 //! - [`errors`]: every sentence a Voice error shows.
 //! - [`commands`]: the commands, each for the main window alone.
+//! - [`models`]: the voice models: the installed list and the catalog's suggestions, a
+//!   suggested model's download, its first load and its delete.
 //! - [`voices`]: making a voice from a person's recordings, and the person's voices: their
 //!   list, rename, delete and reference recording.
 //!
@@ -23,6 +25,7 @@ pub mod commands;
 pub mod dto;
 pub mod engine;
 pub mod errors;
+pub mod models;
 pub mod prefs;
 pub mod speak;
 pub mod voices;

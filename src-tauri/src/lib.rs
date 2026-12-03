@@ -386,6 +386,10 @@ pub fn run() {
             voice::commands::voice_clip_save_as,
             voice::commands::voice_speak,
             voice::commands::voice_speak_cancel,
+            voice::models::voice_models,
+            voice::models::voice_download_suggested,
+            voice::models::voice_model_prepare,
+            voice::models::voice_model_delete,
         ])
         .setup(|app| {
             let handle = app.handle().clone();

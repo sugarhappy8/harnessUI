@@ -919,7 +919,7 @@ fn parts_dto(plan: &DownloadPlan) -> Vec<PartDto> {
         .collect()
 }
 
-fn licence_dto(licence: &GenLicence) -> LicenceDto {
+pub(crate) fn licence_dto(licence: &GenLicence) -> LicenceDto {
     LicenceDto {
         id: licence.id.clone(),
         name: licence.name.clone(),

@@ -724,13 +724,32 @@ mod tests {
         assert_eq!(
             keys(&value["suggested"][0]),
             [
-                "catalogId", "clones", "downloadGroup", "familyName", "installedId",
-                "languagesNote", "licence", "name", "repo", "sizeBytes", "voicesNote", "why"
+                "catalogId",
+                "clones",
+                "downloadGroup",
+                "familyName",
+                "installedId",
+                "languagesNote",
+                "licence",
+                "name",
+                "repo",
+                "sizeBytes",
+                "voicesNote",
+                "why"
             ]
         );
-        assert_eq!(value["suggested"][0]["installedId"], "catalog:kokoro-82m-f32");
-        assert_eq!(value["suggested"][0]["downloadGroup"], serde_json::Value::Null);
-        assert_eq!(value["suggested"][0]["licence"]["plainWords"], "Free for any use.");
+        assert_eq!(
+            value["suggested"][0]["installedId"],
+            "catalog:kokoro-82m-f32"
+        );
+        assert_eq!(
+            value["suggested"][0]["downloadGroup"],
+            serde_json::Value::Null
+        );
+        assert_eq!(
+            value["suggested"][0]["licence"]["plainWords"],
+            "Free for any use."
+        );
     }
 
     /// A voice's name, a file's name and the paths of a person's recordings never show in a

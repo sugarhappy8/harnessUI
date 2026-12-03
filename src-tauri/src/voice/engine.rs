@@ -583,6 +583,21 @@ impl VoiceEngine {
         self.wait_for_endings().await;
     }
 
+    /// Stops the engine ([`Self::stop`]) when it holds voice model `id`: it runs it, starts
+    /// with it, or failed with it. Returns whether it did. An engine with another model, or
+    /// none, is left as it is: a voice model's delete calls this before its files go.
+    pub async fn stop_if_holding(&self, id: &str) -> bool {
+        let holds = {
+            let state = self.state();
+            state.slot.as_ref().is_some_and(|slot| slot.model_id == id)
+                || state.status.model_id.as_deref() == Some(id)
+        };
+        if holds {
+            self.stop().await;
+        }
+        holds
+    }
+
     /// Stops the engine if it is on the graphics card, or starts there, and waits until its
     /// process has ended (at most [`STOP_WAIT`]): called before a chat model's load reads the
     /// card and when a Studio job takes it. An engine on the processor is left running. The
@@ -1078,7 +1093,7 @@ fn load_timeout(files_bytes: u64) -> Duration {
 }
 
 /// Where one of a voice model's files is: in the models folder, or where the person keeps it.
-fn file_path(models_dir: &Path, file: &VoiceFile) -> PathBuf {
+pub(crate) fn file_path(models_dir: &Path, file: &VoiceFile) -> PathBuf {
     if file.local {
         PathBuf::from(&file.path)
     } else {

@@ -604,14 +604,16 @@ async fn start_group(
             e.to_string(),
         )
     })?;
-    // 0.1.0: a file there that an installed picture or video model uses at another revision
-    // is never replaced: this file then goes to a place of its own.
+    // 0.1.0: a file there that an installed picture or video model (0.3.0: or voice model)
+    // uses at another revision is never replaced: this file then goes to a place of its own.
     let state = app.state::<AppState>();
-    let used = gen_files_used(
+    let mut used = gen_files_used(
         &state.store.list_gen_models().await?,
         &state.store.list_gen_loras().await?,
         None,
     );
+    // 0.3.0: nor one a voice model uses.
+    used.extend(crate::voice::models::voice_files_used(&state.store, &dir).await?);
     let mut files = Vec::new();
     for f in model_files.iter().chain(projector) {
         let dest = download_destination(&dir, repo, &f.path, commit, f.sha256.as_deref(), &used)
@@ -632,6 +634,7 @@ async fn start_group(
         generator: None,
         file_only: false,
         lora: None,
+        voice: None,
     };
     let manager = app.state::<Arc<DownloadManager>>().inner().clone();
     manager.start(app, meta, files).await
@@ -1106,7 +1109,7 @@ pub async fn list_installed_models(
     let all = state.store.list_models().await?;
     let models_dir = models_dir(&app).await;
     let in_use = InUse::of(&all);
-    let gen_files = state.store.gen_model_files().await?;
+    let gen_files = app_model_files(&state.store, &models_dir).await?;
     // 0.3.0 (F7): what each file's own first bytes say about its kind and layout, read once
     // in a session and off this thread; the list never waits for a slow disk.
     let kinds = file_check::local_kinds(
@@ -1394,7 +1397,7 @@ async fn remove_installed(
             .into_iter()
             .filter(|m| m.id != rec.id)
             .collect();
-        let gen_files = store.gen_model_files().await?;
+        let gen_files = app_model_files(store, models_dir).await?;
         removal_plan_with(rec, models_dir, |f| used_elsewhere(&others, &gen_files, f))
     } else {
         Removal::default()
@@ -1601,9 +1604,10 @@ fn kept_note(removal: &Removal) -> Option<String> {
 
 /// What Delete with files may not remove from a chat model (0.1.0 Studio): a file another
 /// installed chat model uses ([`used_by_installed`], `others`), or any part file of an
-/// installed picture or video model (`gen_files`, as `Store::gen_model_files` gives them;
-/// FLUX.2 klein's text encoder is the same file as a common chat download). Paths are
-/// compared as [`crate::model_options::same_file`] does.
+/// installed picture or video model (`gen_files`, as [`app_model_files`] gives them; FLUX.2
+/// klein's text encoder is the same file as a common chat download), or (0.3.0) either file
+/// of a voice model, which [`app_model_files`] lists too. Paths are compared as
+/// [`crate::model_options::same_file`] does.
 pub(crate) fn used_elsewhere(
     others: &[store::ModelRecord],
     gen_files: &BTreeSet<String>,
@@ -1614,6 +1618,19 @@ pub(crate) fn used_elsewhere(
         || gen_files
             .iter()
             .any(|g| crate::model_options::same_file(g, &spelled))
+}
+
+/// The files of the installed models that are not chat models (0.3.0): every part file of a
+/// picture or video model (`Store::gen_model_files`) and both files of every voice model, each
+/// where it is (`voice::models::voice_model_paths`): what every delete in the models folder
+/// counts as in use beside the chat models' files ([`used_elsewhere`]'s `gen_files`).
+pub(crate) async fn app_model_files(
+    store: &store::Store,
+    models_dir: &Path,
+) -> AppResult<BTreeSet<String>> {
+    let mut files = store.gen_model_files().await?;
+    files.extend(crate::voice::models::voice_model_paths(store, models_dir).await?);
+    Ok(files)
 }
 
 /// 0.1.0: a file an installed model uses, with the SHA-256 recorded for it (`None` when none

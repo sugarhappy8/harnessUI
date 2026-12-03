@@ -667,7 +667,11 @@ mod tests {
             let e = cant_run(reason);
             assert_eq!(e.message, message, "{reason:?}");
             assert_eq!(e.next_step, "Pick another voice model.", "{reason:?}");
-            assert!(e.details.starts_with("the verdict is can't run: "), "{}", e.details);
+            assert!(
+                e.details.starts_with("the verdict is can't run: "),
+                "{}",
+                e.details
+            );
         }
     }
 
