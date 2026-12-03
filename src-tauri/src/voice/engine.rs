@@ -658,6 +658,14 @@ impl VoiceEngine {
         StartsHeld(Arc::clone(self))
     }
 
+    /// Refuses new starts from now on, never to be let go: the app's quit takes it first
+    /// (Task RW1), so a clip that waited its turn, or a read aloud, starts no `llama-server`
+    /// while the app ends, where nothing would stop it on macOS and Linux. It stops nothing
+    /// itself.
+    pub fn hold_starts_for_good(&self) {
+        self.state().starts_held += 1;
+    }
+
     /// The engine as the webview shows it.
     pub fn status(&self) -> VoiceEngineStatus {
         self.state().status.clone()

@@ -666,6 +666,10 @@ pub fn run() {
             handle.exit(0);
         }
         if let RunEvent::Exit = event {
+            // 0.3.0 Task RW1: the voice engine starts nothing more, so a clip that waited its
+            // turn starts no llama-server while the app ends (nothing would stop it on macOS
+            // and Linux). Taken before anything here waits, and never let go.
+            voice::hold_starts_for_good(handle);
             // Stop llama-server cleanly; the Job Object / reaper is the backstop.
             if let Some(state) = handle.try_state::<state::AppState>() {
                 let runtime = state.runtime.clone();

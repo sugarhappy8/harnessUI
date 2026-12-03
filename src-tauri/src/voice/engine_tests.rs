@@ -182,8 +182,13 @@ impl Drop for Speaking<'_> {
     }
 }
 
+/// The fake engine's answer to `text`: a WAV file (a clip reads it), a tenth of a second of the
+/// text's bytes over and over, so each text has its own.
 fn sound(text: &str) -> Vec<u8> {
-    format!("RIFF {text}").into_bytes()
+    voice::wav::write(&voice::wav::Pcm {
+        rate: 24_000,
+        samples: text.bytes().map(i16::from).cycle().take(2_400).collect(),
+    })
 }
 
 #[async_trait]
@@ -1637,7 +1642,9 @@ async fn a_studio_job_stops_a_voice_engine_on_the_card_once_the_card_is_its_own(
     );
 }
 
-/// The engine stops when the app quits, before the chat model's server does.
+/// The engine stops when the app quits, before the chat model's server does. Task RW1: its
+/// starts are held for good first, before anything of the quit waits, so a clip that waited its
+/// turn starts no server while the app ends.
 #[test]
 fn the_engine_stops_when_the_app_quits() {
     let lib = product(include_str!("../lib.rs"));
@@ -1646,6 +1653,13 @@ fn the_engine_stops_when_the_app_quits() {
         "if let RunEvent::Exit = event {",
         "tracing::info!(\"stopped\");",
     );
+    let held = exit
+        .find("voice::hold_starts_for_good(handle);")
+        .expect("the exit block holds the voice engine's starts for good");
+    let waits = exit
+        .find("block_on(")
+        .expect("the exit block waits for the stops");
+    assert!(held < waits, "held before anything of the quit waits");
     let voice = exit
         .find("voice::stop(handle).await;")
         .expect("the exit block stops the voice engine");
@@ -1937,4 +1951,107 @@ async fn with_no_backend_the_probes_are_made_again_once_then_it_says_to_reinstal
     assert_eq!(e.code, "voice_no_runtime");
     assert_eq!(e.next_step, errors::no_runtime("").next_step);
     assert!(e.details.contains("processor"), "{}", e.details);
+}
+
+// ---- clips and read aloud on the engine (Task RW1) ---------------------------------------------
+
+/// Clips made by [`Clips`] through the engine, as the app makes them: a store with Kokoro and
+/// Qwen, and a Voice folder. The store and the clip files work on threads of their own, so these
+/// tests run on the real clock (a paused one would jump ahead while they work).
+struct ClipsOn {
+    _scratch: crate::studio::test_support::Scratch,
+    clips: Arc<crate::voice::clips::Clips>,
+    events: tokio::sync::mpsc::UnboundedReceiver<crate::voice::dto::VoiceClip>,
+}
+
+/// Where the clips' changes go in these tests.
+struct ClipEvents(tokio::sync::mpsc::UnboundedSender<crate::voice::dto::VoiceClip>);
+
+impl crate::voice::clips::ClipSink for ClipEvents {
+    fn clip(&self, clip: &crate::voice::dto::VoiceClip) {
+        let _ = self.0.send(clip.clone());
+    }
+}
+
+impl ClipsOn {
+    async fn new(engine: &Arc<VoiceEngine>) -> Self {
+        let scratch = crate::studio::test_support::Scratch::new();
+        let store = store::Store::open_in_memory().unwrap();
+        store.insert_voice_model(kokoro()).await.unwrap();
+        store
+            .insert_voice_model(model(QWEN, 1500 * MIB))
+            .await
+            .unwrap();
+        let (tx, events) = tokio::sync::mpsc::unbounded_channel();
+        let clips = crate::voice::clips::Clips::new(crate::voice::clips::ClipDeps {
+            store: store.clone(),
+            speaker: engine.clone(),
+            sink: Arc::new(ClipEvents(tx)),
+            default_folder: scratch.path().join("voice"),
+        });
+        Self {
+            _scratch: scratch,
+            clips,
+            events,
+        }
+    }
+
+    /// Starts a clip of `text` spoken by `model_id` in its default voice.
+    async fn start(&self, text: &str, model_id: &str) -> crate::voice::dto::VoiceClip {
+        self.clips
+            .start(text, model_id, &crate::voice::dto::VoiceChoice::Default)
+            .await
+            .unwrap()
+    }
+
+    /// Clip `id` once it has ended (a guard of 30 seconds of the test's time).
+    async fn ended(&mut self, id: &str) -> crate::voice::dto::VoiceClip {
+        loop {
+            let clip = tokio::time::timeout(Duration::from_secs(30), self.events.recv())
+                .await
+                .expect("the clip ended")
+                .expect("the events go on");
+            if clip.id == id && clip.state != crate::voice::dto::VoiceClipState::Working {
+                return clip;
+            }
+        }
+    }
+}
+
+/// Waits on the real clock until `what` holds (at most 10 seconds).
+async fn until(what: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !what() {
+        assert!(std::time::Instant::now() < deadline, "it never came");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Task RW1 (R1-6): the app's quit holds the engine's starts for good, then stops it. A clip
+/// that waited its turn behind the one being spoken then ends without starting a server while
+/// the app ends: on macOS and Linux nothing would stop one started then.
+#[tokio::test]
+async fn after_the_quits_hold_a_clip_that_waited_its_turn_starts_no_server() {
+    let fake = Fake::new();
+    let engine = fake.engine();
+    let mut on = ClipsOn::new(&engine).await;
+    fake.plan_answer(Answer::Waits(Arc::new(Notify::new())));
+    let first = on.start("One.", KOKORO).await;
+    let second = on.start("Two.", KOKORO).await;
+    until(|| fake.spoken().len() == 1).await;
+    assert_eq!(fake.spoken(), ["One."]);
+
+    engine.hold_starts_for_good();
+    engine.stop().await;
+    let first = on.ended(&first.id).await;
+    let second = on.ended(&second.id).await;
+    assert_eq!(first.state, crate::voice::dto::VoiceClipState::Failed);
+    assert_eq!(second.state, crate::voice::dto::VoiceClipState::Failed);
+    assert_eq!(
+        fake.starts().len(),
+        1,
+        "the clip that waited started no server"
+    );
+    assert_eq!(fake.spoken(), ["One."]);
+    assert_eq!(engine.status(), VoiceEngineStatus::default());
 }
