@@ -479,6 +479,21 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
     expect(button.title.split("\n")[0]).toBe("Remembers about 24,000 words (Automatic)");
   });
 
+  // [0.3.0 C4 fix 1] The model chip beside the line has the one green dot while its model is
+  // ready (it says the model's state in every state), so the ready line has none of its own: two
+  // green dots side by side said one thing twice. Its words are exactly as they were.
+  it("says the model is ready in words alone, beside the chip's own dot", async () => {
+    await show(status());
+    const button = screen.getByRole("button", { name: "Model menu" });
+    const line = button.closest("[data-ready-line]") as HTMLElement;
+    expect(line.querySelector(".rounded-full")).toBeNull();
+    expect(line.querySelector(".bg-success")).toBeNull();
+    // The menu's button starts with the words, as the line's first thing.
+    expect(button.firstElementChild?.querySelector("[data-ready='remembers']")).not.toBeNull();
+    expect(button.textContent).toBe("Remembers about 24,000 words (Automatic)About 24,000 words24,000 words");
+    expect(line.textContent).toBe("Remembers about 24,000 words (Automatic)About 24,000 words24,000 words·Change");
+  });
+
   it("keeps 'Loading model' whole and drops the stage whole when the header is crowded (header-layout)", async () => {
     await show(status({ state: "starting", progress: 0.45, loadStage: { kind: "readingModel" } }));
     const line = document.querySelector("[data-loading-line]") as HTMLElement;

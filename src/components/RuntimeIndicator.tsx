@@ -360,7 +360,8 @@ function Status() {
                   .join("\n")}
                 className={MENU_BUTTON}
               >
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" aria-hidden />
+                {/* [0.3.0 C4] No dot of its own: the model chip beside the line has the green dot
+                    while its model is ready, and two side by side said one thing twice. */}
                 {parts ? (
                   <>
                     <span className="hidden h-4 min-w-0 flex-wrap items-center overflow-hidden leading-4 @min-[13.5rem]/ready:flex">
