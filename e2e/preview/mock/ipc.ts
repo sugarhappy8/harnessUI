@@ -125,7 +125,8 @@ const state = {
 
 /** Which state Voice is in. `?voice=none`: as a new user finds it, with no voice model installed.
  *  `?voice=model`: one model with built-in voices (Kokoro), no voice of the person's own, nothing
- *  made yet. Without the flag: a model of each kind of voices, as the real engine has them
+ *  made yet (`?voice=clones`: the same with Chatterbox Turbo, which clones). Without the flag: a
+ *  model of each kind of voices, as the real engine has them
  *  (Kokoro: many named voices; Chatterbox Turbo: one, named "default", and cloning; Qwen3-TTS:
  *  none of its own, and cloning, never loaded yet; Soprano: one voice and no cloning), two voices
  *  the person made (`&voices=0`: none), and a clip in every state (working, done, stopped,
@@ -148,7 +149,7 @@ const state = {
 const voiceQuery = new URLSearchParams(location.search);
 const voiceFlag = voiceQuery.get("voice");
 const voiceInstalled: VoiceModel[] =
-  voiceFlag === "none" ? [] : voiceFlag === "model" ? [KOKORO] : [KOKORO, CHATTERBOX, QWEN, SOPRANO];
+  voiceFlag === "none" ? [] : voiceFlag === "model" ? [KOKORO] : voiceFlag === "clones" ? [CHATTERBOX] : [KOKORO, CHATTERBOX, QWEN, SOPRANO];
 /** Each model as it is once loaded: its own voices are known then. */
 const VOICE_LOADED: VoiceModel[] = [KOKORO, CHATTERBOX, QWEN_READY, SOPRANO];
 /** How many clips `voice_clips` answers at a time: 30, as the backend's. */
