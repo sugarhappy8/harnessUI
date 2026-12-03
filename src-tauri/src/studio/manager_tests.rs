@@ -6424,7 +6424,6 @@ async fn shutdown_during_a_local_run_stops_the_engine_and_records_nothing() {
     let run = h.manager.start(h.local_req("x"), false).await.unwrap();
     h.wait_status(&run.id, "running").await;
     h.local.wait_started(1).await;
-    let events = h.events_for(&run.id).len();
     h.manager.shutdown().await;
     assert_eq!(h.local.cancels(), 1, "the engine was stopped");
     assert_eq!(h.local.releases(), 0);
@@ -6432,6 +6431,15 @@ async fn shutdown_during_a_local_run_stops_the_engine_and_records_nothing() {
     assert_eq!(row.status, store::CreationStatus::Running);
     assert_eq!((row.error, row.finished_at), (None, None));
     assert!(row.outputs.is_empty());
+    // Nothing that ends the run was sent, whatever progress came before the shutdown (a
+    // progress event can land at any time while the engine works), and nothing comes after.
+    assert_eq!(
+        h.statuses(&run.id),
+        ["queued", "running"],
+        "nothing ended it"
+    );
+    let events = h.events_for(&run.id).len();
+    tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(h.events_for(&run.id).len(), events, "nothing was sent");
     assert_eq!(h.audit_rows_for(&run.id).await[0].result_status, None);
     // The card was let go, with nothing made.
