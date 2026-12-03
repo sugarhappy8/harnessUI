@@ -860,7 +860,7 @@ export interface LocalSearchPage {
   items: LocalSearchHit[];
 }
 
-/** What a file listed under a name another file in its list has says beside that name (the
+/** What a file shown under a name another file on its page has says beside that name (the
  *  backend's `studio::apart`): its quantisation or precision ("BF16") when each of them has its
  *  own, else the end of its folder in the repository ("fp8", "v2/unet"; "" for a file at the
  *  top). */
@@ -872,8 +872,8 @@ export interface RepoFileView {
   sizeBytes: number;
   quant: string | null;
   label: FileLabel;
-  /** What tells it from another of the repository's other files with its name; `null` when
-   *  none has. */
+  /** What tells it from another file its page shows under its name, a main file's choice or
+   *  another of the repository's other files; `null` when none has. */
   apart: Apart | null;
 }
 
@@ -889,7 +889,8 @@ export interface LocalFileChoice {
   plan: SetupPlan;
   /** "Best for this computer". */
   best: boolean;
-  /** What tells it from another choice with its name; `null` when none has. */
+  /** What tells it from another file its page shows under its name, another choice or one of
+   *  the repository's other files; `null` when none has. */
   apart: Apart | null;
 }
 

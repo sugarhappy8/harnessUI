@@ -1,14 +1,19 @@
-//! What tells two files of a repository apart when its page lists them under one name
-//! (`local_cmd::repo_dto`). Known item D15: a page listed three files as
-//! `diffusion_pytorch_model.safetensors`, each in a folder of its own.
+//! What tells two files of a repository apart when its page shows them under one name
+//! (`local_cmd::repo_dto`). Known item D15: a page showed four files as
+//! `diffusion_pytorch_model.safetensors`, each in a folder of its own: one of them a main
+//! file's choice, three in the list under the choices.
 //!
 //! A main file's choice is named by its quantisation or precision when no other choice has
 //! the same (`Q4_K_M`), else by its file's name ([`choice_names`]); a file in the list under
-//! the choices by its file's name. A file listed under a name another file in its list has
-//! says beside it what tells them apart ([`tell_apart`]), the smallest thing that does: its
-//! quantisation or precision when each of them has its own, else the end of its folder. Its
-//! size is beside its name on every row already. A name no other file in the list has says
+//! the choices by its file's name. The page is one list: a file shown under a name another
+//! file on the page has, choice or not, says beside it what tells them apart
+//! ([`tell_apart`]), the smallest thing that does: its quantisation or precision when each of
+//! them has its own, else the end of its folder. A name no other file on the page has says
 //! nothing more.
+//!
+//! A file's size is not one of the things said, though two files of one name often differ in
+//! it: every choice and every row already shows its size beside its name, so saying it again
+//! would add nothing, and two files of one name and one size would still need their folders.
 
 use std::collections::{BTreeMap, BTreeSet};
 

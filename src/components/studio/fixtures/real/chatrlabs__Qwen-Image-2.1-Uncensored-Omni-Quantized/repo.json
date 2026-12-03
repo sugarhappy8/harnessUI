@@ -507,7 +507,9 @@
       },
       "quant": "BF16",
       "name": "diffusion_pytorch_model.safetensors",
-      "apart": null
+      "apart": {
+        "folder": "qwen-image-2.1-step90000-BF16"
+      }
     },
     {
       "best": true,

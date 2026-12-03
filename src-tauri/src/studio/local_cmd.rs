@@ -568,50 +568,39 @@ fn listed_under_the_choices(label: &FileLabel) -> bool {
     }
 }
 
-/// Gives each file of `views` the page lists under the main file's choices what tells it from
-/// another of them with the same file name ([`tell_apart`]).
-fn tell_listed_files_apart(views: &mut [RepoFileDto]) {
-    let rows: Vec<usize> = (0..views.len())
-        .filter(|&i| listed_under_the_choices(&views[i].label))
-        .collect();
-    let apart = tell_apart(
-        &rows
-            .iter()
-            .map(|&i| Listed {
-                name: file_name(&views[i].path),
-                format: views[i].quant.as_deref(),
-                path: &views[i].path,
-            })
-            .collect::<Vec<_>>(),
-    );
-    for (i, apart) in rows.into_iter().zip(apart) {
-        views[i].apart = apart;
-    }
-}
-
-/// Names each main file's choice ([`choice_names`]), and gives it what tells it from another
-/// choice of that name ([`tell_apart`]).
-fn name_choices(files: &mut [LocalFileChoiceDto]) {
+/// Names each main file's choice ([`choice_names`]), then gives every file the page shows
+/// under a name another file on it has what tells the two apart ([`tell_apart`]). The page is
+/// one list: the choices, by the names they show, and the files of `views` listed under them,
+/// by their files' names. So a choice named by a file name that a file under the choices has
+/// says its folder, as that file does.
+fn name_and_tell_apart(files: &mut [LocalFileChoiceDto], views: &mut [RepoFileDto]) {
     let names = choice_names(
         &files
             .iter()
             .map(|f| (f.file.as_str(), f.quant.as_str()))
             .collect::<Vec<_>>(),
     );
-    let apart = tell_apart(
-        &files
-            .iter()
-            .zip(&names)
-            .map(|(f, name)| Listed {
-                name,
-                format: Some(&f.quant),
-                path: &f.file,
-            })
-            .collect::<Vec<_>>(),
-    );
-    for ((file, name), apart) in files.iter_mut().zip(names).zip(apart) {
+    let rows: Vec<usize> = (0..views.len())
+        .filter(|&i| listed_under_the_choices(&views[i].label))
+        .collect();
+    let choices = files.iter().zip(&names).map(|(f, name)| Listed {
+        name,
+        format: Some(&f.quant),
+        path: &f.file,
+    });
+    let under_them = rows.iter().map(|&i| Listed {
+        name: file_name(&views[i].path),
+        format: views[i].quant.as_deref(),
+        path: &views[i].path,
+    });
+    let mut of_choices = tell_apart(&choices.chain(under_them).collect::<Vec<_>>());
+    let of_rows = of_choices.split_off(files.len());
+    for ((file, name), apart) in files.iter_mut().zip(names).zip(of_choices) {
         file.name = name;
         file.apart = apart;
+    }
+    for (i, apart) in rows.into_iter().zip(of_rows) {
+        views[i].apart = apart;
     }
 }
 
@@ -641,12 +630,6 @@ async fn repo_dto(deps: &LocalCmdDeps, read: &ReadRepo, card: Option<&str>) -> L
         apart: None,
     };
     let mut file_views: Vec<RepoFileDto> = reading.labels.iter().map(view).collect();
-    tell_listed_files_apart(&mut file_views);
-    let loras = file_views
-        .iter()
-        .filter(|f| matches!(f.label, FileLabel::Lora { .. }))
-        .cloned()
-        .collect();
     let has_high = reading.labels.values().any(|l| {
         matches!(
             l,
@@ -695,7 +678,12 @@ async fn repo_dto(deps: &LocalCmdDeps, read: &ReadRepo, card: Option<&str>) -> L
             apart: None,
         });
     }
-    name_choices(&mut files);
+    name_and_tell_apart(&mut files, &mut file_views);
+    let loras = file_views
+        .iter()
+        .filter(|f| matches!(f.label, FileLabel::Lora { .. }))
+        .cloned()
+        .collect();
     files.sort_by(|a, b| {
         b.plan
             .total_bytes
@@ -3363,6 +3351,59 @@ pub(crate) mod tests {
             .find(|v| v["path"] == "base/vae/ae.safetensors")
             .unwrap();
         assert_eq!(decoder["apart"], json!({"folder": "base/vae"}));
+    }
+
+    /// Known item D15, fix round 1 (the reported page: a main file
+    /// `diffusion_pytorch_model.safetensors` in a folder named after its precision, beside
+    /// three files of that name under the choices): the page is one list. A choice whose name
+    /// a file under the choices has says its folder, as that file does.
+    #[tokio::test]
+    async fn a_choice_says_its_folder_when_a_file_under_the_choices_has_its_name() {
+        use crate::studio::apart::Apart;
+        let scratch = Scratch::new();
+        let kontext = Some("flux1-kontext");
+        let repo = TestRepo::new("someone/one-name")
+            .file("kontext-BF16.gguf", 12_708_163_776.0, kontext)
+            .file("kontext-BF16/model.gguf", 12_708_163_000.0, kontext)
+            .file("kontext-Q4_K_M.gguf", 6_931_817_760.0, kontext)
+            // Nothing is served for these two: not read, and listed under the choices.
+            .file("kontext-FP8-other/model.gguf", 6_000_000_000.0, None)
+            .file("kontext-INT8-other/model.gguf", 5_000_000_000.0, None);
+        let hub = hub(vec![repo]).await;
+        let r = local_repo(&repo_deps(&hub, gpu(24, 64), &scratch), "someone/one-name")
+            .await
+            .unwrap();
+        let folder = |end: &str| Some(Apart::Folder(end.to_owned()));
+        // Two choices of one precision are named by their files; the one whose file's name
+        // the two unread files have says its folder.
+        assert_eq!(
+            r.files
+                .iter()
+                .map(|f| (f.file.as_str(), f.name.as_str(), f.apart.clone()))
+                .collect::<Vec<_>>(),
+            [
+                ("kontext-BF16.gguf", "kontext-BF16.gguf", None),
+                (
+                    "kontext-BF16/model.gguf",
+                    "model.gguf",
+                    folder("kontext-BF16")
+                ),
+                ("kontext-Q4_K_M.gguf", "Q4_K_M", None),
+            ]
+        );
+        let view = |path: &str| {
+            let view = r.file_views.iter().find(|v| v.path == path);
+            view.unwrap_or_else(|| panic!("{path} is not labelled"))
+        };
+        for (path, end) in [
+            ("kontext-FP8-other/model.gguf", "kontext-FP8-other"),
+            ("kontext-INT8-other/model.gguf", "kontext-INT8-other"),
+        ] {
+            assert!(listed_under_the_choices(&view(path).label), "{path}");
+            assert_eq!(view(path).apart, folder(end), "{path}");
+        }
+        // The choice's own file is not listed again under the choices: nothing said there.
+        assert_eq!(view("kontext-BF16/model.gguf").apart, None);
     }
 
     #[tokio::test]

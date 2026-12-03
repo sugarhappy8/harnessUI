@@ -1509,9 +1509,9 @@ pub struct RepoFileDto {
     /// Its quantisation (`Q4_K_M`), when its name says.
     pub quant: Option<String>,
     pub label: FileLabel,
-    /// What tells it from another file the page lists under the same name, among the files
-    /// under the main file's choices (`studio::apart`); `None` when no other has its name,
-    /// and for a file not listed there.
+    /// What tells it from another file the page shows under the same name, a main file's
+    /// choice or a file under the choices (`studio::apart`); `None` when no other has its
+    /// name, and for a file not listed under the choices.
     pub apart: Option<crate::studio::apart::Apart>,
 }
 
@@ -1533,8 +1533,8 @@ pub struct LocalFileChoiceDto {
     pub plan: SetupPlanDto,
     /// "Best for this computer": the largest whose fit word is `fits` or `afterUnload`.
     pub best: bool,
-    /// What tells it from another choice shown under the same name (`studio::apart`); `None`
-    /// when no other has its name.
+    /// What tells it from another file the page shows under the same name, another choice or
+    /// a file under the choices (`studio::apart`); `None` when no other has its name.
     pub apart: Option<crate::studio::apart::Apart>,
 }
 
