@@ -86,6 +86,14 @@ runs a command, whose output comes line by line (with `hold=1` it keeps running)
 reply first asks to write a file, with an approval card, and goes on once the card is answered.
 The local model of the mock reads no pictures, so a picture in the box shows why Send is off.
 
+Reading aloud (0.3.0): a finished reply's *Read aloud* speaks it a piece at a time.
+`&speak=hold` keeps each piece at "Getting the voice ready…" until the page calls
+`__preview.releaseVoiceSpeak()` (or *Stop reading* cancels it); `&speak=fail`: the voice engine
+stops while it speaks. With `?voice=none` (no voice model) the button opens Voice and says why.
+`&readaloud=1` turns *Read replies aloud* on, so a sent message's reply is read as it is written
+(with `hold=1` it stays being written). `&voiceengine=processor`: the voice engine runs on the
+processor, so its note shows. The Voice block of `mock/ipc.ts` lists Voice's other states.
+
 ## Run it
 
 From the repo, with `node_modules` installed:

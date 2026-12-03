@@ -157,6 +157,25 @@ describe("with no model chosen", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("opened by Read aloud in a chat with no voice model, says why over the first run and over Get models (0.3.0 W4)", async () => {
+    useVoice.setState({ getModelsWhy: "Get a voice model to read replies aloud." });
+    await showVoice({ models: models([]) });
+    const firstRun = screen.getByRole("heading", { name: "Get a voice model" }).closest("section")!;
+    within(firstRun).getByText("Get a voice model to read replies aloud.");
+    await click(screen.getByRole("button", { name: "Get models" }));
+    within(screen.getByRole("region", { name: "Get models" })).getByText("Get a voice model to read replies aloud.");
+  });
+
+  it("says nothing of reading aloud once a model is chosen, nor when opened for itself", async () => {
+    await showVoice({ models: models([]) });
+    expect(screen.queryByText("Get a voice model to read replies aloud.")).toBeNull();
+    cleanup();
+    useVoice.setState({ ...INITIAL, getModelsWhy: "Get a voice model to read replies aloud." }, true);
+    await showVoice({ models: models([KOKORO]) });
+    await click(screen.getByRole("button", { name: "Get models" }));
+    expect(screen.queryByText("Get a voice model to read replies aloud.")).toBeNull();
+  });
+
   it("has no text box and no Create: there is nothing to speak with yet", async () => {
     await showVoice();
     expect(screen.queryByRole("textbox", { name: "Text to speak" })).toBeNull();
@@ -220,6 +239,20 @@ describe("a suggested model's download", () => {
     screen.getByText("Nothing made yet.");
     await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Text to speak" }));
+  });
+
+  it("done on the first run, Get models' card for it says it is in use, with no Use it for what has happened already", async () => {
+    await downloading();
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    await act(async () => events.download!(download({ status: "done", bytesDone: 270_000_000 })));
+    await flush();
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    await click(screen.getByRole("button", { name: "Get models" }));
+    const kokoro = within(card("Kokoro 82M"));
+    kokoro.getByText("In use");
+    expect(kokoro.queryByText("Ready")).toBeNull();
+    expect(kokoro.queryByRole("button", { name: "Use it" })).toBeNull();
+    expect(kokoro.queryByRole("button", { name: "Download" })).toBeNull();
   });
 
   it("back at Voice after a model finished installing meanwhile, that model is chosen and the first run is over", async () => {
@@ -425,5 +458,20 @@ describe("Get models", () => {
     // A default model is set already: it stays.
     expect(api.voiceSetPrefs).not.toHaveBeenCalled();
     screen.getByText("Nothing made yet.");
+  });
+
+  it("the card of the model in use says In use, with no Use it", async () => {
+    await showVoice({ models: models([KOKORO, QWEN]), prefs: { ...PREFS, defaultModelId: KOKORO.id } });
+    await click(screen.getByRole("button", { name: "Get models" }));
+    const kokoro = within(card("Kokoro 82M"));
+    kokoro.getByText("In use");
+    expect(kokoro.queryByText("Installed")).toBeNull();
+    expect(kokoro.queryByRole("button", { name: "Use it" })).toBeNull();
+    // Another model is chosen: the card says Installed again, with Use it.
+    await click(within(card("Qwen3-TTS 1.7B Base")).getByRole("button", { name: "Use it" }));
+    await click(screen.getByRole("button", { name: "Get models" }));
+    within(card("Kokoro 82M")).getByText("Installed");
+    expect(within(card("Kokoro 82M")).getByRole("button", { name: "Use it" })).toBeTruthy();
+    within(card("Qwen3-TTS 1.7B Base")).getByText("In use");
   });
 });

@@ -7,7 +7,7 @@ import * as ipc from "../lib/ipc";
 import type { AppInfo } from "../lib/ipc";
 import type { FirstRunInfo, UpdateStatus } from "../lib/types";
 import { APP_NAME } from "../lib/app";
-import { STUDIO_NAV, updateLine } from "../lib/words";
+import { STUDIO_NAV, updateLine, VOICE_NAV } from "../lib/words";
 import { toErrorInfo, turnChatId, useApp } from "../store/app";
 import { listenInEffect } from "../lib/listen";
 import { PanelBoundary } from "./CrashNotice";
@@ -29,6 +29,7 @@ import { Reverse } from "./settings/Reverse";
 import { Endpoints } from "./settings/Endpoints";
 import { SameCallLimit } from "./settings/SameCallLimit";
 import { StudioSettings } from "./settings/StudioSettings";
+import { VoiceSettings } from "./settings/VoiceSettings";
 import type { DiagnosticsReport, ErrorInfo } from "../lib/types";
 
 const THEMES: { value: ThemeChoice; label: string }[] = [
@@ -705,7 +706,14 @@ export function SettingsDialog(props: {
     <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 flex h-[40rem] max-h-[calc(100vh-9rem)] w-[48rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop">
+        <Dialog.Content
+          // Escape in a voice's name box (Voice's *Manage voices*) leaves the name as it was; it
+          // does not close Settings.
+          onEscapeKeyDown={(e) => {
+            if (e.target instanceof Element && e.target.closest("[data-voice-rename]")) e.preventDefault();
+          }}
+          className="fixed top-1/2 left-1/2 flex h-[41rem] max-h-[calc(100vh-9rem)] w-[48rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop"
+        >
           <div className="flex items-center justify-between border-b border-border px-5 py-3">
             <Dialog.Title className="text-base font-semibold">Settings</Dialog.Title>
             <Dialog.Close className="rounded-md p-1 text-fg-muted hover:bg-bg-muted hover:text-fg" aria-label="Close settings">
@@ -721,6 +729,7 @@ export function SettingsDialog(props: {
               <Tabs.Trigger value="otherApps" className={tabClass}>Other apps</Tabs.Trigger>
               <Tabs.Trigger value="endpoints" className={tabClass}>Endpoints</Tabs.Trigger>
               <Tabs.Trigger value="studio" className={tabClass}>{STUDIO_NAV.name}</Tabs.Trigger>
+              <Tabs.Trigger value="voice" className={tabClass}>{VOICE_NAV.name}</Tabs.Trigger>
               <Tabs.Trigger value="huggingface" className={tabClass}>Hugging Face</Tabs.Trigger>
               <Tabs.Trigger value="mcp" className={tabClass}>MCP servers</Tabs.Trigger>
               <Tabs.Trigger value="skills" className={tabClass}>Skills</Tabs.Trigger>
@@ -739,6 +748,7 @@ export function SettingsDialog(props: {
               <Tabs.Content value="otherApps"><Page><OtherApps /></Page></Tabs.Content>
               <Tabs.Content value="endpoints"><Page><Endpoints /></Page></Tabs.Content>
               <Tabs.Content value="studio"><Page><StudioSettings /></Page></Tabs.Content>
+              <Tabs.Content value="voice"><Page><VoiceSettings /></Page></Tabs.Content>
               <Tabs.Content value="huggingface"><Page><HuggingFace /></Page></Tabs.Content>
               <Tabs.Content value="mcp"><Page><McpSettings /></Page></Tabs.Content>
               <Tabs.Content value="skills"><Page><SkillsSettings /></Page></Tabs.Content>

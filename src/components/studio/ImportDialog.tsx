@@ -21,7 +21,7 @@ import { useStudio } from "../../store/studio";
 import { SelectField } from "../ui/SelectField";
 import { FOCUS_RING } from "../ui/styles";
 import { LocalNotice } from "./LocalNotice";
-import { SECONDARY_BUTTON } from "./styles";
+import { DIALOG_CLOSE, DIALOG_OVERLAY, DIALOG_PANEL, DIALOG_PRIMARY, SECONDARY_BUTTON } from "./styles";
 import type { ImportInspection, ImportMode, SetupChoice, SetupPlan } from "./types";
 
 // *Add a model file* and *Add a LoRA file* (0.2.0 Task U4, design 7.8), opened by the store's
@@ -214,7 +214,7 @@ export function ImportDialog() {
   return (
     <Dialog.Root open onOpenChange={(o) => !o && !adding && close()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay fixed inset-0" />
+        <Dialog.Overlay className={DIALOG_OVERLAY} />
         <Dialog.Content
           aria-describedby={undefined}
           data-import-dialog
@@ -226,14 +226,14 @@ export function ImportDialog() {
                 : document.querySelector<HTMLElement>("[data-model-chip] button");
             back?.focus();
           }}
-          className="fixed top-1/2 left-1/2 flex max-h-[min(40rem,92vh)] w-[32rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface text-fg shadow-pop"
+          className={DIALOG_PANEL}
         >
           <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3">
             <Dialog.Title className="text-title">{kind === "lora" ? IMPORT.addLora : IMPORT.title}</Dialog.Title>
             <Dialog.Close
               aria-label={UI.close}
               disabled={adding}
-              className={`rounded-lg p-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg disabled:opacity-40 ${FOCUS_RING}`}
+              className={DIALOG_CLOSE}
             >
               <X className="size-4" aria-hidden />
             </Dialog.Close>
@@ -322,7 +322,7 @@ export function ImportDialog() {
               </button>
             )}
             {step.at === "done" ? (
-              <button type="button" onClick={close} className={`btn-primary h-9 rounded-full px-4 text-sm font-medium ${FOCUS_RING}`}>
+              <button type="button" onClick={close} className={DIALOG_PRIMARY}>
                 {IMPORT.finish}
               </button>
             ) : (
@@ -335,7 +335,7 @@ export function ImportDialog() {
                     type="button"
                     disabled={!canAdd}
                     onClick={() => file && void add(file)}
-                    className={`btn-primary h-9 rounded-full px-4 text-sm font-medium ${FOCUS_RING}`}
+                    className={DIALOG_PRIMARY}
                   >
                     {IMPORT.add}
                   </button>
@@ -358,8 +358,9 @@ export function ImportDialog() {
   );
 }
 
-/** The file: its name, then its size and what it is. */
-function FileHead(props: { name: string; meta: string | null; tone: "muted" | "works" | "cannot" }) {
+/** The file: its name, then its size and what it is. (Voice's *Add a model file* draws its files
+ *  with these parts too: 0.3.0 Task W5.) */
+export function FileHead(props: { name: string; meta: string | null; tone: "muted" | "works" | "cannot" }) {
   return (
     <div className="flex items-center gap-3 rounded-xl border border-border bg-bg px-3 py-2.5">
       <span
@@ -382,7 +383,7 @@ function FileHead(props: { name: string; meta: string | null; tone: "muted" | "w
 }
 
 /** A step under way, as a quiet spinning line. */
-function Working(props: { words: string }) {
+export function Working(props: { words: string }) {
   return (
     <p role="status" className="flex items-center gap-2 text-sm text-fg-muted">
       <Loader2 size={14} aria-hidden className="animate-spin" />
@@ -392,7 +393,7 @@ function Working(props: { words: string }) {
 }
 
 /** Why the file was not read or added, in plain words, with what to do. */
-function Problem(props: { error: ErrorInfo }) {
+export function Problem(props: { error: ErrorInfo }) {
   const { message, nextStep } = problemWords(props.error);
   return (
     <div role="alert" className="flex items-start gap-2 rounded-xl bg-warning/10 px-3 py-2.5 text-sm">
@@ -405,13 +406,19 @@ function Problem(props: { error: ErrorInfo }) {
   );
 }
 
-/** *Copy it into Studio's models folder* or *Use it where it is*. */
-function ModeQuestion(props: { mode: ImportMode; onMode(mode: ImportMode): void }) {
+/** *Copy it into Studio's models folder* or *Use it where it is* (`labels`: other words for the
+ *  two, and for the question). */
+export function ModeQuestion(props: {
+  mode: ImportMode;
+  onMode(mode: ImportMode): void;
+  labels?: { mode: string; copy: string; inPlace: string };
+}) {
   const id = useId();
+  const words = props.labels ?? IMPORT;
   return (
     <div className="flex flex-col gap-2">
       <h3 id={id} className="text-section">
-        {IMPORT.mode}
+        {words.mode}
       </h3>
       <RadioGroup.Root
         aria-labelledby={id}
@@ -430,7 +437,7 @@ function ModeQuestion(props: { mode: ImportMode; onMode(mode: ImportMode): void 
             >
               <RadioGroup.Indicator className="size-2 rounded-full bg-accent" />
             </RadioGroup.Item>
-            <span className="text-sm">{IMPORT[m]}</span>
+            <span className="text-sm">{words[m]}</span>
           </label>
         ))}
       </RadioGroup.Root>

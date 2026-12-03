@@ -21,6 +21,18 @@ function IconTile() {
   );
 }
 
+/** Why Voice was opened on its way to a model (Task W4: a reply read aloud in a chat with no voice
+ *  model yet), while no model is chosen: over the first run and over Get models. */
+export function GetModelsWhy() {
+  const why = useVoice((s) => (s.modelId === null ? s.getModelsWhy : null));
+  if (why === null) return null;
+  return (
+    <p role="status" data-voice-why className="text-sm font-medium text-accent">
+      {why}
+    </p>
+  );
+}
+
 /** No model chosen yet: the title, one line, and the suggested models as cards. */
 export function FirstRun() {
   const titleId = useId();
@@ -33,6 +45,7 @@ export function FirstRun() {
             {VOICE.firstRun.title}
           </h2>
           <p className="text-sm text-fg-muted">{VOICE.firstRun.intro}</p>
+          <GetModelsWhy />
         </div>
       </div>
       <SuggestedModels />

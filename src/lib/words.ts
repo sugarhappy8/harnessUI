@@ -19,7 +19,7 @@ import type {
   SearchFilter,
   Verdict as StudioVerdict,
 } from "../components/studio/types";
-import type { ProcessorNote } from "../components/voice/types";
+import type { CantRunReason, ProcessorNote, VoicePair } from "../components/voice/types";
 import { APP_NAME } from "./app";
 import { formatBytes, formatCount, formatEta } from "./format";
 import type {
@@ -2973,7 +2973,8 @@ export const VOICE_NAV = {
  *  Task W1: the section's shell and its first run. A download's own words (how far it got,
  *  Pause, Resume, Cancel, "Ready", *Use it*) are `STUDIO_DOWNLOADS`', as Voice shows a download
  *  the way Studio does. Task W2: the composer, the voice picker, the model chip and its sheet,
- *  a clip's card and its player. */
+ *  a clip's card and its player. Task W5: Get models' search, the verdict's words, a model's
+ *  page and *Add a model file*. */
 export const VOICE = {
   /** Why Voice runs on the processor although this computer has a graphics card (design 6.2):
    *  one line under Voice's top bar, while the voice engine runs. */
@@ -3002,6 +3003,8 @@ export const VOICE = {
     from: (repo: string) => `${repo} on Hugging Face`,
     download: LOCAL_MODELS.download,
     installed: GET_MODELS.installed,
+    /** The model Voice speaks with now: nothing to download, nothing to *Use*. */
+    inUse: "In use",
   },
   /** The clips: the list's name, what it says before any clip is made, and the button that
    *  reads the page of older ones. */
@@ -3180,7 +3183,8 @@ export const VOICE = {
     /** Why Next is off; and between 5 and 10 seconds of speech, a quiet hint (Next is on). */
     noFiles: "Add an audio file first.",
     tooLittleSpeech: "The files need at least 5 seconds of speech in all.",
-    moreSpeech: "More speech makes a better voice. 1 to 2 minutes of clear speech is best.",
+    /** Short: the advice above already says how much is best. */
+    moreSpeech: "More speech makes a better voice.",
     tryAgain: GET_MODELS.retry,
     // 2. Choose the clip: the waveforms, their parts, and the total against the limit.
     chooseIntro:
@@ -3194,6 +3198,10 @@ export const VOICE = {
     /** Where a part is in its file, read out: "0:03.2 to 0:12.6". */
     span: (from: string, to: string) => `${from} to ${to}`,
     addPart: "Add a part",
+    /** Beside *Add a part* while it is off: the parts are at the backend's limit, or no free
+     *  stretch of a second is left in the file. */
+    partsFull: "At most 15 parts.",
+    noRoom: "No free second left for another part.",
     /** The total picked, against the limit: "9.4 of 15 seconds picked". */
     picked: (seconds: string) => `${seconds} of 15 seconds picked`,
     tooLong: "Pick at most 15 seconds of speech.",
@@ -3201,10 +3209,13 @@ export const VOICE = {
     play: "Play the reference",
     // 3. Name and confirm.
     name: "Name",
-    /** Under the name, always: its rules. Then, as the person types, the rule it breaks. */
+    /** Under the name, always: its rules. As the person types, the rule it breaks is said
+     *  beside Save. */
     nameRules: 'Used in "Name:" lines. 1 to 40 characters, no colon.',
     nameTaken: (name: string) => `You already have a voice called ${name}.`,
     nameColon: "A name can't have a colon in it.",
+    /** Asked when the dialog is closed with parts picked or a name typed. */
+    confirmClose: "Close without making the voice? The parts you picked and the name are not kept.",
     nameLong: (n: number) => `At most 40 characters. This has ${n}.`,
     /** Why Save is off: no name; the statement not shown (it could not be read); no tick. */
     needName: "Name the voice first.",
@@ -3245,6 +3256,88 @@ export const VOICE = {
     confirmDelete: (name: string) =>
       `Delete ${name}? Its recording is removed from this computer. Clips made with it stay, marked "voice deleted".`,
   },
+  /** Get models' search (Task W5, design 6.3), as Studio's: it asks only on Search or Enter. Why
+   *  it could not ask (Hugging Face limiting requests, or not reached) is the backend's words. */
+  search: {
+    label: "Search Hugging Face for voice models",
+    placeholder: "Search Hugging Face: Kokoro, Chatterbox, or a repo name",
+    search: GET_MODELS.search,
+    sends: GET_MODELS.searchSends,
+    results: GET_MODELS.results,
+    searching: GET_MODELS.searching,
+    none: "Hugging Face found no voice models for that.",
+    tryAgain: GET_MODELS.retry,
+  },
+  /** The verdict on a voice model, read from its two files' headers (design 6.3): "Works in
+   *  Voice" with what it does, joined by `joiner`; a family the engine lists but this app has not
+   *  run; one that cannot run, with its reason; and a result whose files are not read yet. */
+  verdict: {
+    works: "Works in Voice",
+    joiner: " · ",
+    clones: "Clones voices",
+    builtIn: "Built-in voices",
+    oneVoice: "One voice",
+    untried: "Should work in Voice · not tried yet",
+    untriedTip:
+      "The voice engine lists this kind of model, but this app has not run one yet. If it fails, the engine's own words are shown.",
+    cantRun: "Can't run in Voice",
+    notChecked: "Not checked yet",
+    notCheckedTip: "Its files have not been read yet. Open it to read them.",
+    reasons: {
+      noSpeechPart: "It has no speech part.",
+      newerEngine: "It is made for a newer version of the voice engine.",
+      songs: "It makes songs, not speech.",
+      liveOnly: "It works only in live conversation.",
+      noBackbone: "It has no model file to go with its speech part.",
+      notRead: "Its files could not be read.",
+    } satisfies Record<CantRunReason, string>,
+  },
+  /** A Hugging Face result's licence, as the repository names it. */
+  result: {
+    licence: (id: string) => `Licence: ${id}`,
+    noLicence: "No licence named",
+  },
+  /** A model's page (Task W5): its pairs of files (a model file and its speech part), each with
+   *  its size and fit here, and a warning for one that may not fit (a warning, never a refusal). */
+  detail: {
+    files: "Files",
+    filesNote: "A model file and its speech part, downloaded together.",
+    model: "Model file",
+    speech: "Speech part",
+    fit: {
+      comfortable: LOCAL_FIT_WORDS.fits,
+      tight: "Fits, but only just",
+      tooBig: LOCAL_FIT_WORDS.notHere,
+      unknown: "Fit not known",
+    } satisfies Record<VoicePair["fit"], string>,
+    tooBig: "This model may not fit this computer. It may fail or be very slow.",
+    noPairs: "This repository has no model file and speech part to download together.",
+    tryAgain: GET_MODELS.retry,
+  },
+  /** *Add a model file* (Task W5): a voice model's two files from disk, picked together or one
+   *  found beside the other, with the same verdict; outside the models folder, copied or used
+   *  where they are. */
+  add: {
+    title: IMPORT.title,
+    choose: "Choose a voice model's two .gguf files: the model file and its speech part. One is enough when the other is beside it.",
+    /** The file chooser's filter. */
+    fileType: "Voice model",
+    tooMany: "Choose one or two files: the model file and its speech part.",
+    reading: "Reading the files…",
+    found: "What was found",
+    notFound: "Not found",
+    mode: IMPORT.mode,
+    copy: "Copy into the models folder",
+    inPlace: IMPORT.inPlace,
+    add: IMPORT.add,
+    adding: "Adding…",
+    copying: IMPORT.copying,
+    done: IMPORT.done,
+    finish: IMPORT.finish,
+    cancel: IMPORT.cancel,
+    chooseOther: "Choose other files",
+    useIt: STUDIO_DOWNLOADS.useIt,
+  },
   /** A sound's own button (the reference, a voice, the sample): Stop while it plays, and why it
    *  could not be played. */
   sound: {
@@ -3253,6 +3346,72 @@ export const VOICE = {
   },
   /** On the banner when what Voice has saved could not be read: reads it again. */
   tryAgain: GET_MODELS.retry,
+} as const;
+
+/** Read aloud in chat (Task W4, design 6.6): the speaker button after Copy on a reply, in its
+ *  three states; what a reply is read as; and why it could not be read. */
+export const READ_ALOUD = {
+  read: "Read aloud",
+  /** While the engine starts and the first sentence is made. */
+  starting: VOICE.clip.starting,
+  stop: "Stop reading",
+  /** Shown in Voice, opened by the button while no voice model is installed. */
+  noModel: "Get a voice model to read replies aloud.",
+  openVoice: "Open Voice",
+  nothing: "This reply has no words to read aloud.",
+  cantPlay: VOICE.sound.cantPlay,
+  tryAgain: GET_MODELS.retry,
+  /** Read in place of a block that makes no sense spoken (design 6.6: "plain text"). */
+  codeBlock: "Code block.",
+  table: "Table.",
+} as const;
+
+/** Settings → Voice (0.3.0 Task W4, design 6.7): the page after Studio. Opening it reads what
+ *  is saved; each control sends its own change. Why a change was refused is the backend's words,
+ *  said beside the control. */
+export const VOICE_SETTINGS = {
+  /** The default voice model and voice: what reading aloud speaks with, and Voice starts on. */
+  defaults: "Model and voice",
+  defaultsHelp: "Reading aloud in a chat speaks with these, and Voice starts with them.",
+  model: "Default voice model",
+  pickModel: VOICE.models.choose,
+  noModel: "No voice model yet.",
+  getModels: VOICE.getModels.title,
+  voice: "Default voice",
+  pickVoice: VOICE.picker.pick,
+  oneVoice: VOICE.picker.oneVoice,
+  noVoicesYet: VOICE.picker.noVoicesYet,
+  notCloning: VOICE.composer.notCloning,
+  pickVoiceFirst: VOICE.composer.pickVoice,
+  reading: "Reading aloud",
+  readAloud: "Read replies aloud",
+  readAloudHelp: "Reads each new reply in the open chat aloud as it is written.",
+  speed: "Read-aloud speed",
+  speedHelp: "How fast replies play. The voice is made the same either way.",
+  times: VOICE.player.times,
+  engine: "Voice engine",
+  keepLoaded: "Keep the voice engine loaded",
+  keepLoadedHelp: "After Voice was last used. Loaded, it speaks sooner, and holds memory.",
+  /** "1 minute", "5 minutes", "1 hour"; 0 keeps it loaded until the app quits. */
+  minutes: (n: number) => (n === 0 ? "Until the app quits" : n === 60 ? "1 hour" : n === 1 ? "1 minute" : `${n} minutes`),
+  runOn: "Run voice on",
+  runOnChoice: { auto: "Automatic", processor: "Processor only" },
+  runOnHelp: {
+    auto: "On the graphics card when it fits beside the chat model, else on the processor.",
+    processor: "Slower, and leaves the graphics card to the chat model and Studio.",
+  },
+  folder: "Folder",
+  folderIntro: "Clips and voices are kept in",
+  /** The folder while none is chosen (`<home>/harnessUI/voice`). */
+  defaultFolder: `${APP_NAME}/voice in your home folder`,
+  changeFolder: STUDIO_SETTINGS.changeFolder,
+  useDefault: "Use the default folder",
+  folderChanged: "New clips and voices go to the new folder; those made already stay where they are.",
+  yours: VOICE.voices.title,
+  /** "No voices yet.", "1 voice", "2 voices". */
+  count: (n: number) => (n === 0 ? VOICE.voices.none : n === 1 ? "1 voice" : `${n} voices`),
+  manage: VOICE.picker.manage,
+  make: VOICE.picker.make,
 } as const;
 
 /** The shared controls in `src/components/ui`. */

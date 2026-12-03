@@ -387,6 +387,22 @@ describe("the hint about lines that start with a voice's name", () => {
     );
   });
 
+  it("never shows what it found before, back on a model that does not clone after one that does", async () => {
+    await showVoice({ models: models([KOKORO, QWEN_READY]), prefs: { ...PREFS, defaultModelId: KOKORO.id } });
+    await type("Mira: Where were you?");
+    await wait(400);
+    within(composer()).getByText(PLAIN_HINT);
+    act(() => useVoice.getState().pickModel(QWEN_READY.id));
+    expect(screen.queryByText(/reads them as plain text/)).toBeNull();
+    await type("The news, read by one voice.");
+    await wait(400);
+    act(() => useVoice.getState().pickModel(KOKORO.id));
+    // The text has no such line now: nothing found earlier shows, not even for a moment.
+    expect(screen.queryByText(/reads them as plain text/)).toBeNull();
+    await wait(400);
+    expect(screen.queryByText(/reads them as plain text/)).toBeNull();
+  });
+
   it("looks at the lines once typing rests, not on every key, however long the text", async () => {
     await showVoice({ models: models([KOKORO]) });
     const long = `${"The house stood at the end of the lane. ".repeat(1500)}\nMira: Where were you?`;

@@ -28,43 +28,16 @@ export function ModelSearch(props: {
   onFitsOnly(on: boolean): void;
   onSearch(text: string): void;
 }) {
-  const [text, setText] = useState("");
   const sendsId = useId();
-  const ask = () => {
-    const words = text.trim();
-    if (words !== "") props.onSearch(words);
-  };
   return (
     <section data-model-search className="flex flex-col gap-3">
-      <form
-        role="search"
-        onSubmit={(e) => {
-          e.preventDefault();
-          ask();
-        }}
-        className="flex h-14 items-center gap-3 rounded-2xl border border-border bg-surface pr-2 pl-4 shadow-soft focus-within:border-border-strong focus-within:ring-2 focus-within:ring-focus-ring"
-      >
-        <Search size={20} aria-hidden className="shrink-0 text-fg-muted" />
-        <input
-          type="search"
-          aria-label={GET_MODELS.searchLabel}
-          aria-describedby={sendsId}
-          placeholder={GET_MODELS.searchPlaceholder}
-          value={text}
-          onChange={(e) => {
-            const value = e.target.value;
-            setText(value);
-            if (value.trim() === "") props.onSearch("");
-          }}
-          className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-fg-muted [&::-webkit-search-cancel-button]:hidden"
-        />
-        <button
-          type="submit"
-          className={`btn-primary inline-flex h-10 shrink-0 items-center rounded-xl px-4 text-sm font-medium ${FOCUS_RING}`}
-        >
-          {GET_MODELS.search}
-        </button>
-      </form>
+      <SearchBox
+        label={GET_MODELS.searchLabel}
+        placeholder={GET_MODELS.searchPlaceholder}
+        button={GET_MODELS.search}
+        describedBy={sendsId}
+        onSearch={props.onSearch}
+      />
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <ChipGroup label={GET_MODELS.filters} value={props.filter} options={FILTERS} onChange={props.onFilter} size="md" />
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -75,5 +48,54 @@ export function ModelSearch(props: {
         </div>
       </div>
     </section>
+  );
+}
+
+/** The one large field and its button: it asks for the words on Enter or the button, never as
+ *  typing goes, and emptying the field asks for "" (what shows without a query). `describedBy`
+ *  names the line that says where the words go. Voice's Get models searches with it too (0.3.0
+ *  Task W5). */
+export function SearchBox(props: {
+  label: string;
+  placeholder: string;
+  button: string;
+  describedBy: string;
+  onSearch(text: string): void;
+}) {
+  const [text, setText] = useState("");
+  const ask = () => {
+    const words = text.trim();
+    if (words !== "") props.onSearch(words);
+  };
+  return (
+    <form
+      role="search"
+      onSubmit={(e) => {
+        e.preventDefault();
+        ask();
+      }}
+      className="flex h-14 items-center gap-3 rounded-2xl border border-border bg-surface pr-2 pl-4 shadow-soft focus-within:border-border-strong focus-within:ring-2 focus-within:ring-focus-ring"
+    >
+      <Search size={20} aria-hidden className="shrink-0 text-fg-muted" />
+      <input
+        type="search"
+        aria-label={props.label}
+        aria-describedby={props.describedBy}
+        placeholder={props.placeholder}
+        value={text}
+        onChange={(e) => {
+          const value = e.target.value;
+          setText(value);
+          if (value.trim() === "") props.onSearch("");
+        }}
+        className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-fg-muted [&::-webkit-search-cancel-button]:hidden"
+      />
+      <button
+        type="submit"
+        className={`btn-primary inline-flex h-10 shrink-0 items-center rounded-xl px-4 text-sm font-medium ${FOCUS_RING}`}
+      >
+        {props.button}
+      </button>
+    </form>
   );
 }

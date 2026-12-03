@@ -36,6 +36,29 @@ export const MENU_ITEM =
  *  this computer. */
 export const MODEL_CARD = "flex min-w-0 flex-col gap-2.5 rounded-2xl border border-border bg-surface p-4 shadow-soft";
 
+/** A Hugging Face result's card in Get models: a card that a pointer lifts, whose heading
+ *  button (`CARD_OPEN_BUTTON`) covers it, so the whole card opens the result. Voice's results
+ *  are drawn with it too (0.3.0 Task W5). */
+export const RESULT_CARD = `${MODEL_CARD} relative transition-[border-color,box-shadow] hover:border-border-strong hover:shadow-float`;
+
+/** The heading button of a result's card: its area covers the card (`RESULT_CARD`), and its
+ *  focus ring is drawn round the card. */
+export const CARD_OPEN_BUTTON =
+  "max-w-full truncate text-left underline-offset-2 outline-none before:absolute before:inset-0 before:rounded-2xl hover:underline focus-visible:before:ring-2 focus-visible:before:ring-focus-ring";
+
+/** A small dialog in the middle of the window: *Add a model file* in Studio and in Voice. */
+export const DIALOG_PANEL =
+  "fixed top-1/2 left-1/2 flex max-h-[min(40rem,92vh)] w-[32rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface text-fg shadow-pop";
+
+/** The dim layer behind such a dialog. */
+export const DIALOG_OVERLAY = "dialog-overlay fixed inset-0";
+
+/** The X that closes such a dialog. */
+export const DIALOG_CLOSE = `rounded-lg p-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg disabled:opacity-40 ${FOCUS_RING}`;
+
+/** Such a dialog's main button at its foot: *Add*, *Done*. */
+export const DIALOG_PRIMARY = `btn-primary h-9 rounded-full px-4 text-sm font-medium ${FOCUS_RING}`;
+
 /** Get models' grid of cards: two or three columns in its width, one on the narrowest. */
 export const MODEL_GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-3";
 
