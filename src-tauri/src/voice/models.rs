@@ -28,6 +28,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use super::dto::{SuggestedVoiceModel, VoiceModel, VoiceModels};
 use super::engine::{VoiceEngine, file_path};
 use super::errors;
+use super::prefs;
 use crate::commands::only_main_window;
 use crate::downloads::{DownloadManager, GroupMeta, files_being_written};
 use crate::error::{AppError, AppResult};
@@ -485,8 +486,9 @@ pub(crate) async fn prepare(
 
 // ---- delete -----------------------------------------------------------------------------------
 
-/// Deletes voice model `id`: its row goes first, so a request that comes now finds no model
-/// and cannot load it again; then the engine is stopped when it holds the model (a request
+/// Deletes voice model `id`: it is taken out of the preferences first, so it is no longer the
+/// default model (nor a built-in voice of it the default voice: Task RW1); its row goes next,
+/// so a request that comes now finds no model and cannot load it again; then the engine is stopped when it holds the model (a request
 /// that waits for it ends as cancelled); then `changed` is called (the command tells the
 /// webview the list changed); then each of its files goes that no chat, Studio or other voice
 /// model uses, that no download not finished yet writes, that is inside the models folder, and
@@ -501,7 +503,13 @@ pub(crate) async fn delete(
     id: &str,
     changed: impl FnOnce(),
 ) -> AppResult<()> {
-    let Some(gone) = store.delete_voice_model(id).await? else {
+    // Out of the preferences first (Task RW1), held until the row is gone, so nothing asks for
+    // it as the default model again; `changed` then tells the webview, which reads them again.
+    let changing = prefs::changing().await;
+    prefs::forget(store, &changing, prefs::Gone::Model(id)).await?;
+    let row = store.delete_voice_model(id).await;
+    drop(changing);
+    let Some(gone) = row? else {
         changed();
         return Ok(());
     };

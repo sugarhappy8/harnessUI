@@ -12,6 +12,7 @@ use voice::wav::{self, Pcm};
 
 use super::*;
 use crate::studio::test_support::Scratch;
+use crate::voice::dto::VoiceChoice;
 use crate::voice::errors;
 
 /// Samples a second, as a count.
@@ -748,7 +749,7 @@ async fn delete_removes_the_voices_folder_and_row_and_a_clip_in_that_voice_keeps
         .await
         .unwrap();
 
-    delete(&bench.store, bench.folder.path(), &mira.id)
+    delete(&bench.store, bench.folder.path(), &mira.id, || {})
         .await
         .unwrap();
     assert_eq!(bench.store.voice(&mira.id).await.unwrap(), None);
@@ -762,7 +763,7 @@ async fn delete_removes_the_voices_folder_and_row_and_a_clip_in_that_voice_keeps
     assert!(clip_path.is_file());
 
     // A voice already gone is gone: nothing to do.
-    delete(&bench.store, bench.folder.path(), &mira.id)
+    delete(&bench.store, bench.folder.path(), &mira.id, || {})
         .await
         .unwrap();
     assert_eq!(
@@ -772,6 +773,50 @@ async fn delete_removes_the_voices_folder_and_row_and_a_clip_in_that_voice_keeps
             .code,
         "not_found"
     );
+}
+
+/// Task RW1: a voice deleted while it is the saved default voice gives way to the model's own
+/// default voice, so Read aloud, which speaks in the saved default, does not fail with "That
+/// voice is no longer on this computer" for every reply. The webview is told (`changed`), so it
+/// reads the preferences again. Deleting another voice leaves them as they are.
+#[tokio::test]
+async fn deleting_the_default_voice_puts_the_models_default_voice_in_its_place() {
+    let bench = Bench::new();
+    let mira = bench.make("Mira").await.unwrap();
+    let tom = bench.make("Tom").await.unwrap();
+    let mut saved = prefs::load(&bench.store).await;
+    saved.default_model_id = Some("catalog:qwen".into());
+    saved.default_voice = VoiceChoice::Own {
+        voice_id: mira.id.clone(),
+    };
+    prefs::save(&bench.store, &saved).await.unwrap();
+    let told = std::sync::atomic::AtomicUsize::new(0);
+    let changed = || {
+        told.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    };
+
+    delete(&bench.store, bench.folder.path(), &tom.id, changed)
+        .await
+        .unwrap();
+    assert_eq!(
+        prefs::load(&bench.store).await,
+        saved,
+        "another voice: as they were"
+    );
+    assert_eq!(told.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    delete(&bench.store, bench.folder.path(), &mira.id, changed)
+        .await
+        .unwrap();
+    let now = prefs::load(&bench.store).await;
+    assert_eq!(now.default_voice, VoiceChoice::Default);
+    assert_eq!(
+        now.default_model_id.as_deref(),
+        Some("catalog:qwen"),
+        "the model stays the default"
+    );
+    assert_eq!(told.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(bench.store.voice(&mira.id).await.unwrap(), None);
 }
 
 #[tokio::test]
@@ -785,7 +830,7 @@ async fn delete_leaves_a_file_the_person_put_in_a_voices_folder() {
         .join(&mira.id)
         .join("notes.txt");
     std::fs::write(&own, "mine").unwrap();
-    delete(&bench.store, bench.folder.path(), &mira.id)
+    delete(&bench.store, bench.folder.path(), &mira.id, || {})
         .await
         .unwrap();
     assert_eq!(bench.store.voice(&mira.id).await.unwrap(), None);

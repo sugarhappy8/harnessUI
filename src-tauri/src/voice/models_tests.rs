@@ -16,8 +16,9 @@ use store::{
 use super::*;
 use crate::downloads::{DownloadManager, finish_gen_group};
 use crate::studio::test_support::Scratch;
-use crate::voice::dto::{EngineState, VoiceModel};
+use crate::voice::dto::{EngineState, VoiceChoice, VoiceModel};
 use crate::voice::engine::tests::Fake;
+use crate::voice::prefs;
 
 const KOKORO: &str = "kokoro-82m-f32";
 const SOPRANO: &str = "soprano-1.1-80m-q8";
@@ -628,6 +629,67 @@ async fn deleting_a_model_leaves_an_engine_that_holds_another_one() {
         (status.state, status.model_id.as_deref()),
         (EngineState::Ready, Some("catalog:b"))
     );
+}
+
+/// Task RW1: deleting the saved default model takes it out of the preferences, and a built-in
+/// voice of it with it (another model names its voices otherwise), so Read aloud never asks for a
+/// model that is gone. A voice of the person's stays: any model that clones speaks it. The
+/// webview is told after the preferences changed (`voice-models-changed`). Deleting another
+/// model leaves them as they are.
+#[tokio::test(start_paused = true)]
+async fn deleting_the_default_model_takes_it_and_its_built_in_voice_out_of_the_preferences() {
+    let t = T::new();
+    let engine = Fake::new().engine();
+    for id in ["a", "b"] {
+        let backbone = t.file(&format!("{FOLDER}/{id}.gguf"));
+        let speech = t.file(&format!("{FOLDER}/mmproj-{id}.gguf"));
+        t.install(&format!("catalog:{id}"), backbone, speech).await;
+    }
+    let mut saved = prefs::load(&t.store).await;
+    saved.default_model_id = Some("catalog:a".into());
+    saved.default_voice = VoiceChoice::BuiltIn {
+        name: "af_heart".into(),
+    };
+    prefs::save(&t.store, &saved).await.unwrap();
+
+    delete(&t.store, &engine, &t.models, "catalog:b", || {})
+        .await
+        .unwrap();
+    assert_eq!(
+        prefs::load(&t.store).await,
+        saved,
+        "another model: as they were"
+    );
+
+    delete(&t.store, &engine, &t.models, "catalog:a", || {})
+        .await
+        .unwrap();
+    let now = prefs::load(&t.store).await;
+    assert_eq!(now.default_model_id, None);
+    assert_eq!(now.default_voice, VoiceChoice::Default);
+}
+
+#[tokio::test(start_paused = true)]
+async fn deleting_the_default_model_keeps_a_default_voice_of_the_persons() {
+    let t = T::new();
+    let engine = Fake::new().engine();
+    let backbone = t.file(&format!("{FOLDER}/q.gguf"));
+    let speech = t.file(&format!("{FOLDER}/mmproj-q.gguf"));
+    t.install("catalog:qwen", backbone, speech).await;
+    let mira = VoiceChoice::Own {
+        voice_id: "6f1c1d8e-0000-4000-8000-000000000001".into(),
+    };
+    let mut saved = prefs::load(&t.store).await;
+    saved.default_model_id = Some("catalog:qwen".into());
+    saved.default_voice = mira.clone();
+    prefs::save(&t.store, &saved).await.unwrap();
+
+    delete(&t.store, &engine, &t.models, "catalog:qwen", || {})
+        .await
+        .unwrap();
+    let now = prefs::load(&t.store).await;
+    assert_eq!(now.default_model_id, None);
+    assert_eq!(now.default_voice, mira);
 }
 
 #[tokio::test(start_paused = true)]

@@ -470,6 +470,21 @@ describe("following the backend", () => {
     stop();
   });
 
+  it("voice-models-changed reads the preferences again too, so a default a delete took out is not shown (Task RW1)", async () => {
+    // The default voice is Mira's own, and the backend takes her out as she is deleted.
+    saved({ models: models([KOKORO]) });
+    vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, defaultModelId: KOKORO.id, defaultVoice: { kind: "own", voiceId: "voice-mira" } });
+    await useVoice.getState().load();
+    const stop = followVoice();
+    await flush();
+    vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, defaultModelId: KOKORO.id, defaultVoice: { kind: "default" } });
+    heard.modelsChanged!();
+    await flush();
+    expect(useVoice.getState().prefs?.defaultVoice).toEqual({ kind: "default" });
+    expect(useVoice.getState().models?.installed).toEqual([KOKORO]);
+    stop();
+  });
+
   it("a model that arrives while none is chosen is chosen, and the first run is over", async () => {
     await useVoice.getState().load();
     expect(isFirstRun(useVoice.getState())).toBe(true);

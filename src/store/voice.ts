@@ -810,7 +810,7 @@ useStudio.subscribe((now, before) => {
 });
 
 /** Follows Voice's backend: `voice-engine`, `voice-clip` and `voice-models-changed` (which reads
- *  the models again), and the app's downloads through the store Studio follows them with
+ *  the preferences and the models again), and the app's downloads through the store Studio follows them with
  *  (./downloads): each `download-progress` keeps the download groups up, which a suggested
  *  model's card reads, and a voice model's download that is done joins `doneDownloads` (and, for
  *  a repository whose page was read, marks the page's pair installed: Task W5); done or
@@ -838,7 +838,11 @@ export function followVoice(): () => void {
     ),
     listenInEffect(() =>
       api.onVoiceModelsChanged(() => {
-        if (!stopped) again();
+        if (stopped) return;
+        // Task RW1: a voice or model deleted is taken out of the preferences that named it, and
+        // this event says so: they are read again first, so the models are read against them.
+        const s = useVoice.getState();
+        if (s.loaded) s.refreshPrefs().then(again, s.fail);
       }),
     ),
     followDownloads((group) => {

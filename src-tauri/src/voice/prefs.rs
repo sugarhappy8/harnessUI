@@ -12,6 +12,12 @@
 //!   path, exists and takes files.
 //! - **Changes** ([`VoicePrefs::apply`]): only the fields a [`VoicePrefsPatch`] sends change;
 //!   `null` clears the default model or puts the folder back in its default place.
+//! - **What is deleted** ([`forget`], Task RW1): a voice or a voice model that is deleted is
+//!   taken out of every preference that names it, so nothing (Read aloud above all) asks for
+//!   it again: a voice gives way to the model's own voice, and a model is no longer the
+//!   default, with a built-in voice of it.
+//! - **One change at a time** ([`changing`]): what loads the preferences to save them again
+//!   holds it from the load to the save, so two changes never write over each other.
 //! - **Privacy**: the folder is a path of the person's, so `Debug` never prints it and no log
 //!   line or error names it.
 
@@ -223,6 +229,65 @@ pub async fn save(store: &store::Store, prefs: &VoicePrefs) -> AppResult<()> {
     }
     store.set_setting(PREFS_KEY, prefs).await?;
     Ok(())
+}
+
+/// Held from a load of the preferences to their save ([`changing`]).
+static CHANGE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Held by whatever loads the preferences to save them changed: two changes are made one after
+/// the other, the later on top of the earlier, never over it.
+pub(crate) type Changing = tokio::sync::MutexGuard<'static, ()>;
+
+/// Waits for the changes before to be saved, then holds the preferences until it is dropped.
+pub(crate) async fn changing() -> Changing {
+    CHANGE.lock().await
+}
+
+/// What was deleted, for [`forget`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Gone<'a> {
+    /// A voice of the person's, by its id.
+    Voice(&'a str),
+    /// A voice model, by its id.
+    Model(&'a str),
+}
+
+/// Takes `gone` out of every preference that names it, while the caller holds [`changing`]
+/// (Task RW1). A voice of the person's that was the default voice gives way to the model's own
+/// voice. A model that was the default model is the default no more, and a built-in voice that
+/// was the default goes with it, since its name is that model's; a voice of the person's stays,
+/// as any model that clones speaks it. Whether anything changed (and was saved).
+pub(crate) async fn forget(
+    store: &store::Store,
+    _changing: &Changing,
+    gone: Gone<'_>,
+) -> AppResult<bool> {
+    let mut prefs = load(store).await;
+    let changed = match gone {
+        Gone::Voice(id) => {
+            let named =
+                matches!(&prefs.default_voice, VoiceChoice::Own { voice_id } if voice_id == id);
+            if named {
+                prefs.default_voice = VoiceChoice::Default;
+            }
+            named
+        }
+        Gone::Model(id) => {
+            let named = prefs.default_model_id.as_deref() == Some(id);
+            if named {
+                prefs.default_model_id = None;
+                if matches!(prefs.default_voice, VoiceChoice::BuiltIn { .. }) {
+                    prefs.default_voice = VoiceChoice::Default;
+                }
+            }
+            named
+        }
+    };
+    if changed {
+        save(store, &prefs).await?;
+        tracing::info!("a deleted voice or model was taken out of the Voice preferences");
+    }
+    Ok(changed)
 }
 
 /// A folder the person picked for Voice: it is a full path (clips keep where they are), and

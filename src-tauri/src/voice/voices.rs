@@ -28,7 +28,8 @@
 //!   keeps the same rules.
 //!   The reference is written under another name, put on the disk, then given its own name,
 //!   so a power cut never leaves an empty one under a saved voice.
-//! - **Delete** forgets the row, then removes what the app made in the voice's folder (its
+//! - **Delete** takes the voice out of the preferences (the default voice is then the model's
+//!   own), forgets the row, then removes what the app made in the voice's folder (its
 //!   reference, and a reference left half written) and the folder when nothing else is in
 //!   it. A clip spoken in the voice keeps its row and its sound.
 //! - **At start-up** a voice's folder that no row owns (the app closed between writing the
@@ -44,7 +45,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
-use tauri::State;
+use tauri::{Emitter, State};
 use voice::decode::{self, DecodeError, REFERENCE_RATE};
 use voice::reference::{
     self, CONSENT_TEXT, CONSENT_VERSION, CONSENT_WARNING, MAX_PARTS, MAX_REFERENCE_SECONDS,
@@ -181,7 +182,8 @@ pub async fn voice_rename_voice(
     rename(&state.store, &id, &name).await
 }
 
-/// Deletes a voice: its row and what the app made in its folder.
+/// Deletes a voice: out of the preferences, its row and what the app made in its folder. When
+/// the preferences changed, the webview is told (`voice-models-changed`, which reads them again).
 #[tauri::command]
 pub async fn voice_delete_voice(
     window: tauri::WebviewWindow,
@@ -191,7 +193,10 @@ pub async fn voice_delete_voice(
 ) -> AppResult<()> {
     only_main_window(window.label())?;
     let folder = prefs::voice_folder(&app, &prefs::load(&state.store).await);
-    delete(&state.store, &folder, &id).await
+    let changed = || {
+        let _ = app.emit_to(crate::MAIN_WINDOW, super::models::MODELS_CHANGED, ());
+    };
+    delete(&state.store, &folder, &id, changed).await
 }
 
 /// A saved voice's reference recording, as a WAV.
@@ -732,11 +737,27 @@ pub(crate) async fn rename(store: &store::Store, id: &str, name: &str) -> AppRes
     }
 }
 
-/// Deletes voice `id`: its row first, so it is gone from every list, then what the app made
-/// in its folder of the Voice folder `folder`. A voice already gone is nothing to do. The
-/// clips spoken in it keep their rows and their sound.
-pub(crate) async fn delete(store: &store::Store, folder: &Path, id: &str) -> AppResult<()> {
-    let Some(row) = store.delete_voice(id).await? else {
+/// Deletes voice `id`: first out of the preferences, so the default voice is the model's own
+/// when it was this one (Task RW1: Read aloud speaks in the saved default), and `changed` is
+/// called once that is saved, so the webview reads them again; then its row, so it is gone
+/// from every list; then what the app made in its folder of the Voice folder `folder`. The
+/// preferences are held from the first to the row's delete, so no change in between names the
+/// voice again. A voice already gone is nothing to do. The clips spoken in it keep their rows
+/// and their sound.
+pub(crate) async fn delete(
+    store: &store::Store,
+    folder: &Path,
+    id: &str,
+    changed: impl FnOnce(),
+) -> AppResult<()> {
+    let changing = prefs::changing().await;
+    let forgot = prefs::forget(store, &changing, prefs::Gone::Voice(id)).await?;
+    let row = store.delete_voice(id).await;
+    drop(changing);
+    if forgot {
+        changed();
+    }
+    let Some(row) = row? else {
         return Ok(());
     };
     if !is_folder_id(&row.id) {
