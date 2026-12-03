@@ -3398,6 +3398,13 @@ export const READ_ALOUD = {
   link: "link",
 } as const;
 
+/** The first-run screen (ARCHITECTURE.md 6.3), which stands in for the whole app until it ends. */
+export const FIRST_RUN = {
+  /** Under a voice model file picked to chat with (Task WW1): Voice can't be reached from this
+   *  screen, so its button ends first run and opens Voice at Get models. */
+  openVoice: "Skip for now and open Voice",
+} as const;
+
 /** Settings → Voice (0.3.0 Task W4, design 6.7): the page after Studio. Opening it reads what
  *  is saved; each control sends its own change. Why a change was refused is the backend's words,
  *  said beside the control. */
