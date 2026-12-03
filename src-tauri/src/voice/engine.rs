@@ -927,8 +927,12 @@ impl VoiceEngine {
                 Some(Err(TtsError::Cancelled)) => {
                     return Err(errors::cancelled(errors::why::BY_REQUEST));
                 }
-                Some(Err(refused @ TtsError::Http { .. })) => {
-                    return Err(errors::request_refused(refused.to_string()));
+                // The status only: the server's own words can echo a voice's name, which the
+                // privacy rule keeps out of errors.
+                Some(Err(TtsError::Http { status, .. })) => {
+                    return Err(errors::request_refused(format!(
+                        "llama-server answered HTTP {status}"
+                    )));
                 }
                 None => {}
             }

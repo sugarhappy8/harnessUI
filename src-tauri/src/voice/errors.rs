@@ -88,7 +88,7 @@ pub fn speech_not_finished(details: impl Into<String>) -> AppError {
 }
 
 /// The engine refused the request (a setting this model does not take, or a voice it does
-/// not have). `details` are the status and the engine's own words.
+/// not have). `details` are the status only: the engine's own words can echo a voice's name.
 pub fn request_refused(details: impl Into<String>) -> AppError {
     AppError::new(
         ENGINE_FAILED,

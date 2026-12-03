@@ -1282,7 +1282,8 @@ async fn an_answer_that_fails_while_the_engine_lives_is_not_asked_again() {
                 message: "this model has no voice encoder".into(),
             },
             "This voice model could not speak that.",
-            "llama-server answered HTTP 400: this model has no voice encoder",
+            // The status only: the server's own words can echo a voice's name.
+            "llama-server answered HTTP 400",
         ),
         (
             TtsError::NotSpeech,
