@@ -763,7 +763,8 @@ pub(crate) async fn checked_picture(
     Ok((mime, ext, bytes))
 }
 
-fn store_dir(app: &AppHandle) -> AppResult<PathBuf> {
+/// The app's attachments folder, made if it is missing.
+pub(crate) fn store_dir(app: &AppHandle) -> AppResult<PathBuf> {
     let dir = app
         .path()
         .app_local_data_dir()
@@ -1324,18 +1325,6 @@ pub async fn save_text_in(
         })
         .await?;
     Ok(id.0)
-}
-
-/// [`save_text_in`] in the app's attachments folder.
-pub async fn save_text(
-    app: &AppHandle,
-    state: &AppState,
-    chat_id: store::ChatId,
-    name: &str,
-    text: &str,
-) -> AppResult<i64> {
-    let dir = store_dir(app)?;
-    save_text_in(&state.store, &dir, chat_id, name, text).await
 }
 
 /// The documents referenced by a message's content: (attachment id, file name). Mentions
