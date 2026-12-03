@@ -826,11 +826,7 @@ async fn save_image(
         .map(|b| format!("{b:02x}"))
         .collect();
     let path = dir.join(format!("{sha}.{ext}"));
-    if !path.exists() {
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, &bytes).map_err(|e| AppError::internal(e.to_string()))?;
-        std::fs::rename(&tmp, &path).map_err(|e| AppError::internal(e.to_string()))?;
-    }
+    let written = write_new(&path, &bytes)?;
     let name: String = img
         .file_name
         .chars()
@@ -847,8 +843,30 @@ async fn save_image(
             bytes_path: path.display().to_string(),
             extracted_text: None,
         })
-        .await?;
+        .await
+        .inspect_err(|_| forget_written(&path, written))?;
     Ok(serde_json::json!({ "type": "image", "attachment_id": id.0 }))
+}
+
+/// Writes `bytes` to `path` (under another name first, then given its own) unless a file is
+/// there already: another attachment's, of the same bytes. Returns whether it wrote it.
+fn write_new(path: &std::path::Path, bytes: &[u8]) -> AppResult<bool> {
+    if path.exists() {
+        return Ok(false);
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes).map_err(|e| AppError::internal(e.to_string()))?;
+    std::fs::rename(&tmp, path).map_err(|e| AppError::internal(e.to_string()))?;
+    Ok(true)
+}
+
+/// Task FW1: deletes the file at `path` when this call `written` it ([`write_new`]) and its
+/// row was not inserted, so no file is left that no attachment points at. A file another
+/// attachment uses stays.
+fn forget_written(path: &std::path::Path, written: bool) {
+    if written {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// Task M1: takes back the attachments a refused send saved (the parts [`save_images`],
@@ -1307,11 +1325,7 @@ pub async fn save_text_in(
         .map(|b| format!("{b:02x}"))
         .collect();
     let path = dir.join(format!("{sha}.txt"));
-    if !path.exists() {
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, bytes).map_err(|e| AppError::internal(e.to_string()))?;
-        std::fs::rename(&tmp, &path).map_err(|e| AppError::internal(e.to_string()))?;
-    }
+    let written = write_new(&path, bytes)?;
     let name: String = name.chars().filter(|c| !c.is_control()).take(200).collect();
     let id = store
         .insert_attachment(store::NewAttachment {
@@ -1323,7 +1337,8 @@ pub async fn save_text_in(
             bytes_path: path.display().to_string(),
             extracted_text: Some(text.to_string()),
         })
-        .await?;
+        .await
+        .inspect_err(|_| forget_written(&path, written))?;
     Ok(id.0)
 }
 
@@ -2943,6 +2958,58 @@ pub(crate) mod tests {
                 .unwrap()
                 .to_string_lossy()]
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Task FW1: a picture whose row cannot be inserted (here, for a chat that is gone) leaves
+    /// no file of its own behind.
+    #[tokio::test]
+    async fn a_picture_whose_row_is_not_inserted_leaves_no_file() {
+        let (store, _chat, dir) = sending("picture-row").await;
+        let worker = PictureWorker::of(PathBuf::from("/no/such/program"));
+        let gone = store::ChatId(999);
+        let got = save_images_in(
+            &store,
+            &dir,
+            &worker,
+            gone,
+            &[picture("image/png", &png(4, 4))],
+        )
+        .await;
+        assert!(got.is_err(), "no row for a chat that is gone");
+        assert_eq!(files_in(&dir), Vec::<String>::new());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Task FW1: a picture whose row cannot be inserted leaves a file another attachment
+    /// already uses (it did not write it).
+    #[tokio::test]
+    async fn a_picture_whose_row_is_not_inserted_keeps_a_file_it_did_not_write() {
+        let (store, chat, dir) = sending("picture-row-shared").await;
+        let worker = PictureWorker::of(PathBuf::from("/no/such/program"));
+        let image = [picture("image/png", &png(4, 4))];
+        save_images_in(&store, &dir, &worker, chat, &image)
+            .await
+            .unwrap();
+        let before = files_in(&dir);
+        assert_eq!(before.len(), 1);
+        let got = save_images_in(&store, &dir, &worker, store::ChatId(999), &image).await;
+        assert!(got.is_err());
+        assert_eq!(
+            files_in(&dir),
+            before,
+            "the file the chat's picture uses stays"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Task FW1: the same for a mention's text: no file is left when its row is not inserted.
+    #[tokio::test]
+    async fn a_text_whose_row_is_not_inserted_leaves_no_file() {
+        let (store, _chat, dir) = sending("text-row").await;
+        let got = save_text_in(&store, &dir, store::ChatId(999), "calc.py#add", "def add").await;
+        assert!(got.is_err(), "no row for a chat that is gone");
+        assert_eq!(files_in(&dir), Vec::<String>::new());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
