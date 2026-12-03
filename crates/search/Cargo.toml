@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 description = "Web search for the model: search providers, a guarded page fetcher, text extraction, passage ranking, project library versions and official documentation hosts."
 
@@ -29,8 +30,6 @@ tokio = { workspace = true, features = ["rt", "net", "time", "macros", "sync", "
 futures-util = { workspace = true }
 # The content hash of a page's extracted text.
 sha2 = { workspace = true }
-# Version patterns in addresses, titles and requirement strings.
-regex = { workspace = true }
 # HTML to a DOM (html5ever underneath). The same versions Tauri builds with.
 dom_query = { workspace = true }
 html5ever = { workspace = true }
