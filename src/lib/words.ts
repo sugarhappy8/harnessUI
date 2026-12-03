@@ -3393,6 +3393,9 @@ export const READ_ALOUD = {
   /** Read in place of a block that makes no sense spoken (design 6.6: "plain text"). */
   codeBlock: "Code block.",
   table: "Table.",
+  /** Read in place of a bare address with no site's name in it, such as "http://127.0.0.1:8080/x"
+   *  (Task WW1); one with a name is read as that name ("example.com"). */
+  link: "link",
 } as const;
 
 /** Settings → Voice (0.3.0 Task W4, design 6.7): the page after Studio. Opening it reads what

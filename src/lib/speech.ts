@@ -78,6 +78,13 @@ function readInline(nodes: readonly PhrasingContent[]): string {
       case "break":
         out += "\n";
         break;
+      case "link": {
+        // Task WW1: a bare address ("https://example.com/docs?ref=abc", "www.lisboa.pt") is read
+        // as its site's name, never letter by letter; a link with words of its own, by them.
+        const words = readInline(node.children);
+        out += BARE_ADDRESS.test(words.trim()) ? siteName(words.trim()) : words;
+        break;
+      }
       case "image":
       case "imageReference":
         out += node.alt ?? "";
@@ -90,6 +97,20 @@ function readInline(nodes: readonly PhrasingContent[]): string {
     }
   }
   return out;
+}
+
+/** An address written as it is: a web address, or one that starts "www.". */
+const BARE_ADDRESS = /^(?:https?:\/\/|www\.)\S+$/iu;
+
+/** The site's name of a bare address ("bbc.co.uk" of "https://www.bbc.co.uk/news/1"), or "link"
+ *  when it has none to say (a number such as "127.0.0.1"). */
+function siteName(address: string): string {
+  const host = address
+    .replace(/^https?:\/\//iu, "")
+    .replace(/^[^/?#@]*@/u, "")
+    .split(/[/?#:]/u, 1)[0]!
+    .replace(/^www\./iu, "");
+  return /\p{L}/u.test(host) ? host : READ_ALOUD.link;
 }
 
 /** A reply's source numbers ("[1]", "[2, 3]"), as `sources/citations.ts` finds them. */

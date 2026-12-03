@@ -3,6 +3,7 @@
 // half of one until the reply ends).
 import { describe, expect, it } from "vitest";
 import { MAX_SPEAK_CHARS, readySentences, sentenceList, sentences, speechText } from "./speech";
+import { READ_ALOUD } from "./words";
 
 describe("speechText: a reply's markdown as the plain words that are read", () => {
   it("drops the marks and keeps the words", () => {
@@ -31,6 +32,16 @@ describe("speechText: a reply's markdown as the plain words that are read", () =
       "See the tram map and a yellow tram.",
     );
     expect(speechText("[Docs][docs]\n\n[docs]: https://example.com")).toBe("Docs");
+  });
+
+  it("reads a bare address as its site's name, never letter by letter (Task WW1)", () => {
+    expect(speechText("See https://example.com/docs/guide?ref=abc")).toBe("See example.com");
+    expect(speechText("Sources: https://www.bbc.co.uk/news/123, <https://docs.rs/tokio/latest>.")).toBe("Sources: bbc.co.uk, docs.rs.");
+    expect(speechText("Go to www.lisboa.pt/tram or [https://carris.pt/en](https://carris.pt/en).")).toBe("Go to lisboa.pt or carris.pt.");
+    // An address with no site's name in it is a link.
+    expect(speechText("Open http://127.0.0.1:8080/x now.")).toBe(`Open ${READ_ALOUD.link} now.`);
+    // A link with words of its own is still read by them; an email address as written.
+    expect(speechText("[the map](https://example.com/map) or ask me@example.com")).toBe("the map or ask me@example.com");
   });
 
   it("reads no HTML: tags are dropped, and a block of HTML is left out", () => {
