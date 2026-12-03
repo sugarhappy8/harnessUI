@@ -1964,7 +1964,10 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert_eq!(removed, vec![own.clone()]);
-        assert!(near.exists() && far.exists(), "the voice model still uses them");
+        assert!(
+            near.exists() && far.exists(),
+            "the voice model still uses them"
+        );
     }
 
     /// The saved parts of a model as `gen_model_from` records them from `entry`'s parts in
