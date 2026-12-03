@@ -201,16 +201,57 @@ const components: Components = {
       {children}
     </td>
   ),
-  ul: ({ children }) => <ul className="my-2 list-disc pl-6 marker:text-fg-muted">{children}</ul>,
-  ol: ({ children }) => <ol className="my-2 list-decimal pl-6 marker:text-fg-muted">{children}</ol>,
+  // Paragraphs, headings and lists take their direction from their own first letters
+  // (`dir="auto"`): Arabic or Hebrew reads from the right beside English in one answer. A list's
+  // bullets sit in the padding at its start (`ps-6`), the right for a list that reads from the
+  // right. A numbered list goes on from the number it was given (`start`), as when a paragraph
+  // breaks it.
+  ul: ({ children }) => (
+    <ul dir="auto" className="my-2 list-disc ps-6 marker:text-fg-muted">
+      {children}
+    </ul>
+  ),
+  ol: ({ children, start }) => (
+    <ol dir="auto" start={start} className="my-2 list-decimal ps-6 marker:text-fg-muted">
+      {children}
+    </ol>
+  ),
   li: ({ children }) => <li className="my-0.5">{children}</li>,
-  p: ({ children }) => <p className="my-2 first:mt-0 last:mb-0">{children}</p>,
-  h1: ({ children }) => <h1 className={`${HEADING} mt-5 mb-2 text-view-title`}>{children}</h1>,
-  h2: ({ children }) => <h2 className={`${HEADING} mt-5 mb-2 text-title`}>{children}</h2>,
-  h3: ({ children }) => <h3 className={`${HEADING} mt-4 mb-1.5 text-section`}>{children}</h3>,
-  h4: ({ children }) => <h4 className={`${HEADING} mt-3 mb-1 text-section text-fg-muted`}>{children}</h4>,
-  h5: ({ children }) => <h5 className={`${HEADING} mt-3 mb-1 text-section text-fg-muted`}>{children}</h5>,
-  h6: ({ children }) => <h6 className={`${HEADING} mt-3 mb-1 text-section text-fg-muted`}>{children}</h6>,
+  p: ({ children }) => (
+    <p dir="auto" className="my-2 first:mt-0 last:mb-0">
+      {children}
+    </p>
+  ),
+  h1: ({ children }) => (
+    <h1 dir="auto" className={`${HEADING} mt-5 mb-2 text-view-title`}>
+      {children}
+    </h1>
+  ),
+  h2: ({ children }) => (
+    <h2 dir="auto" className={`${HEADING} mt-5 mb-2 text-title`}>
+      {children}
+    </h2>
+  ),
+  h3: ({ children }) => (
+    <h3 dir="auto" className={`${HEADING} mt-4 mb-1.5 text-section`}>
+      {children}
+    </h3>
+  ),
+  h4: ({ children }) => (
+    <h4 dir="auto" className={`${HEADING} mt-3 mb-1 text-section text-fg-muted`}>
+      {children}
+    </h4>
+  ),
+  h5: ({ children }) => (
+    <h5 dir="auto" className={`${HEADING} mt-3 mb-1 text-section text-fg-muted`}>
+      {children}
+    </h5>
+  ),
+  h6: ({ children }) => (
+    <h6 dir="auto" className={`${HEADING} mt-3 mb-1 text-section text-fg-muted`}>
+      {children}
+    </h6>
+  ),
   hr: () => <hr className="my-4 border-border" />,
   blockquote: ({ children }) => (
     <blockquote className="my-3 rounded-r-lg border-l-2 border-accent/40 bg-surface/60 px-3 py-1 text-fg-muted">

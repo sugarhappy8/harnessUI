@@ -275,6 +275,8 @@ export const MessageItem = memo(function MessageItem(props: Props) {
             )}
             <textarea
               aria-label="Edit message"
+              // Right-to-left text reads from the right, as in the bubble.
+              dir="auto"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               rows={Math.min(10, draft.split("\n").length + 1)}
@@ -346,7 +348,11 @@ export const MessageItem = memo(function MessageItem(props: Props) {
               </ul>
             )}
             {m.text && (
-              <div className="chat-text max-w-full rounded-2xl rounded-br-md border border-accent/25 bg-accent/10 px-4 py-2.5 shadow-soft whitespace-pre-wrap">
+              // Its direction from its own first letters: Arabic or Hebrew reads from the right.
+              <div
+                dir="auto"
+                className="chat-text max-w-full rounded-2xl rounded-br-md border border-accent/25 bg-accent/10 px-4 py-2.5 shadow-soft whitespace-pre-wrap"
+              >
                 {m.text}
               </div>
             )}

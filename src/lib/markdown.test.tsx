@@ -129,4 +129,30 @@ describe("Markdown blocks (0.3.0 C2)", () => {
       expect(heading.className.split(" "), `h${i + 1}`).toContain(size);
     });
   });
+
+  it("numbers a list that goes on after a paragraph from where it was, not from 1 again", () => {
+    // Models often break a numbered list with a paragraph: "2." must still read 2.
+    const { container } = render(<Markdown text={"1. Feed the starter.\n\nThen wait.\n\n2. Mix the dough.\n3. Fold it."} />);
+    const lists = [...container.querySelectorAll("ol")];
+    expect(lists).toHaveLength(2);
+    expect(lists[0]!.start).toBe(1);
+    expect(lists[1]!.start).toBe(2);
+  });
+
+  it("lets a paragraph, a heading and a list in a right-to-left language read from the right", () => {
+    // Each takes its direction from its own first letters (`dir="auto"`), so Arabic or Hebrew
+    // reads right to left beside English in one answer, and a word in English inside an Arabic
+    // sentence stays where it was written.
+    const text = "## المجموعة\n\nتأخذ المسار كاملاً من السطر `path` بالتأكيد.\n\n- حرف واحد\n- سطر كامل\n\n1. أولاً\n\nIn English: one or more.";
+    const { container } = render(<Markdown text={text} />);
+    for (const block of container.querySelectorAll("h2, p, ul, ol")) {
+      expect(block.getAttribute("dir"), block.tagName).toBe("auto");
+    }
+    // A list's bullets sit in its padding at its start, which is the right for a list that
+    // reads from the right: never outside the column.
+    for (const list of container.querySelectorAll("ul, ol")) {
+      expect(list.className.split(" ")).toContain("ps-6");
+      expect(list.className.split(" ")).not.toContain("pl-6");
+    }
+  });
 });

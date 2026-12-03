@@ -573,4 +573,16 @@ describe("a message's actions (0.3.0 C2)", () => {
     }
     expect(screen.getByText(/2\s*\/\s*2/).closest(".opacity-0")).toBeNull();
   });
+
+  it("lets my message in a right-to-left language read from the right, in the bubble and in its edit box", async () => {
+    // The bubble and the edit box take their direction from the text's own first letters
+    // (`dir="auto"`): Arabic reads right to left, and a word in English inside it stays in place.
+    const arabic = "بالعربية؟ وماذا تعني path هنا؟";
+    await shown(user({ text: arabic, imageIds: [], documents: [], mentions: [] }));
+    expect(screen.getByText(arabic).getAttribute("dir")).toBe("auto");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Edit and resend" }));
+    });
+    expect(screen.getByRole("textbox", { name: "Edit message" }).getAttribute("dir")).toBe("auto");
+  });
 });
