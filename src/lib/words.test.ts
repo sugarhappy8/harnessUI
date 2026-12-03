@@ -1759,7 +1759,7 @@ describe("Make a voice's words (0.3.0)", () => {
     expect(verdict.notChecked).toBe("Not checked yet");
     expect(verdict.reasons).toEqual({
       noSpeechPart: "It has no speech part.",
-      newerEngine: "It is made for a newer version of the voice engine.",
+      newerEngine: "It needs a newer version of the app. Check for updates.",
       songs: "It makes songs, not speech.",
       liveOnly: "It works only in live conversation.",
       noBackbone: "It has no model file to go with its speech part.",

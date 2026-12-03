@@ -1011,6 +1011,8 @@ impl Clips {
         error: Option<AppError>,
         notes: &[String],
     ) -> bool {
+        // The card offers *Make again*: the error's next step says so (Task RW1).
+        let error = error.map(errors::for_clip);
         let updated = self
             .deps
             .store

@@ -661,6 +661,45 @@ async fn the_engine_stopping_while_speaking_a_clip_says_to_make_it_again() {
     );
 }
 
+/// 0.3.0 (Task RW1, R2-36): a clip that failed says to make it again, which its card offers
+/// (*Make again*), never "Try again", which it has no button for: the engine that could not
+/// start, no whole answer, and a sound that could not be read.
+#[tokio::test]
+async fn a_failed_clip_s_next_step_names_make_again_which_its_card_offers() {
+    for (failure, next) in [
+        (
+            errors::engine_not_started("its lines"),
+            "Make it again, or pick a smaller model.",
+        ),
+        (
+            errors::speech_not_finished("timed out"),
+            "Make it again. If it keeps happening, try a smaller model.",
+        ),
+        (
+            errors::sound_unreadable("not a WAV file"),
+            "Make it again. If it keeps happening, try another model.",
+        ),
+    ] {
+        let mut s = setup().await;
+        s.speaker.answer([Answer::Fail(failure.clone())]);
+        let started = s.start("Hello.", "kokoro", VoiceChoice::Default).await;
+        let events = s.until_ended(&started.id).await;
+        let error = events
+            .last()
+            .unwrap()
+            .error
+            .clone()
+            .expect("the card says why");
+        assert_eq!(
+            (error.message.as_str(), error.next_step.as_str()),
+            (failure.message.as_str(), next)
+        );
+        // The row keeps the same words, so the card says it again when Voice is opened.
+        let page = s.clips.page(None).await.unwrap();
+        assert_eq!(page.clips[0].error.as_ref().unwrap().next_step, next);
+    }
+}
+
 #[tokio::test]
 async fn a_clip_stopped_by_the_engine_and_not_by_the_person_fails_and_says_why() {
     // The engine was stopped at the second piece (Stop in Settings, an update), or it gave

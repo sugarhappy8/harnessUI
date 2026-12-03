@@ -1222,6 +1222,53 @@ fn last_lines(tail: &[String], files: &[PathBuf; 2]) -> String {
     )
 }
 
+/// Why `launch` cannot start when one of its two `files` (where [`file_path`] finds them) is
+/// not there: a person's own file is not where they keep it ([`errors::local_files_missing`]),
+/// a downloaded one is gone from the models folder ([`errors::model_files_missing`]). `None`
+/// when both are there.
+fn missing_files(launch: &Launch, files: &[PathBuf; 2]) -> Option<AppError> {
+    let mut missing = [&launch.backbone, &launch.mmproj]
+        .into_iter()
+        .zip(files)
+        .filter(|(_, path)| !path.is_file())
+        .peekable();
+    missing.peek()?;
+    Some(if missing.any(|(file, _)| file.local) {
+        errors::local_files_missing()
+    } else {
+        errors::model_files_missing()
+    })
+}
+
+/// Where the voice engine's server starts, on the card or on the processor, from the probes
+/// `backends` gives (`true` probes again; the app's are cached). The cache can hold a probe that
+/// failed once (the first start's malware scan on macOS outlasted its wait), so with no
+/// backend in it the probes are made again, once. With none still, [`errors::no_runtime`].
+pub(crate) async fn voice_candidate<F, Probed>(
+    on_card: bool,
+    mut backends: F,
+) -> AppResult<Candidate>
+where
+    F: FnMut(bool) -> Probed,
+    Probed: std::future::Future<Output = Vec<(runtime::Backend, runtime::ProbeResult)>>,
+{
+    let pick = |found: &[(runtime::Backend, runtime::ProbeResult)]| {
+        let (card, processor) = crate::runtime_manager::voice_candidates(found);
+        if on_card { card } else { processor }
+    };
+    if let Some(candidate) = pick(&backends(false).await) {
+        return Ok(candidate);
+    }
+    tracing::info!(on_card, "no backend for the voice engine; probing again");
+    pick(&backends(true).await).ok_or_else(|| {
+        errors::no_runtime(if on_card {
+            "no backend for the graphics card after a fresh probe"
+        } else {
+            "no backend for the processor after a fresh probe"
+        })
+    })
+}
+
 /// The app's servers: the pinned `llama-server`.
 struct AppServers(AppHandle);
 
@@ -1236,19 +1283,16 @@ impl Servers for AppServers {
             file_path(&models_dir, &launch.backbone),
             file_path(&models_dir, &launch.mmproj),
         ];
-        if !files.iter().all(|file| file.is_file()) {
-            return Err(errors::model_files_missing());
+        if let Some(missing) = missing_files(launch, &files) {
+            return Err(missing);
         }
-        // The probes a chat load reads: cached, so nothing is probed here but the first time.
-        let found = state.runtime.backends(false).await;
-        let (card, processor) = crate::runtime_manager::voice_candidates(&found);
-        let Some(candidate) = (if launch.on_card { card } else { processor }) else {
-            return Err(errors::engine_not_started(if launch.on_card {
-                "no backend for the graphics card"
-            } else {
-                "no backend for the processor"
-            }));
-        };
+        // The probes a chat load reads: cached, so nothing is probed here but the first time,
+        // and again when the cache holds no backend to start on.
+        let candidate = voice_candidate(launch.on_card, |reprobe| {
+            let runtime = state.runtime.clone();
+            async move { runtime.backends(reprobe).await }
+        })
+        .await?;
         let port = runtime::free_loopback_port()
             .map_err(|e| errors::engine_not_started(format!("no free port: {e}")))?;
         let threads = voice_threads(physical_cores(

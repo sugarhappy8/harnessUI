@@ -3302,7 +3302,7 @@ export const VOICE = {
     notCheckedTip: "Its files have not been read yet. Open it to read them.",
     reasons: {
       noSpeechPart: "It has no speech part.",
-      newerEngine: "It is made for a newer version of the voice engine.",
+      newerEngine: "It needs a newer version of the app. Check for updates.",
       songs: "It makes songs, not speech.",
       liveOnly: "It works only in live conversation.",
       noBackbone: "It has no model file to go with its speech part.",

@@ -1838,3 +1838,103 @@ fn the_idle_stop_counts_on_a_monotonic_clock() {
         "the clock never goes back: {first} then {second}"
     );
 }
+
+/// 0.3.0 (Task RW1, R2-15): a model whose files are gone says so in words that fit how it came:
+/// a person's own files (kept where they are, on a drive that may not be connected now) say to
+/// connect it or add them again; downloaded files say to get the model again.
+#[test]
+fn missing_files_say_how_to_get_them_back_by_where_they_came_from() {
+    let scratch = crate::studio::test_support::Scratch::new();
+    let here = scratch.path().join("here.gguf");
+    std::fs::write(&here, b"GGUF").unwrap();
+    let gone = scratch.path().join("on-a-drive").join("gone.gguf");
+    let file = |path: &std::path::Path, local: bool| VoiceFile {
+        path: path.display().to_string(),
+        size: 4,
+        sha256: "0".repeat(64),
+        local,
+    };
+    let launch = |backbone: VoiceFile, mmproj: VoiceFile| Launch {
+        model_id: "import:mine".to_owned(),
+        backbone,
+        mmproj,
+        on_card: false,
+    };
+    let both_here = launch(file(&here, true), file(&here, true));
+    assert!(missing_files(&both_here, &[here.clone(), here.clone()]).is_none());
+
+    let local_gone = launch(file(&gone, true), file(&here, true));
+    let e = missing_files(&local_gone, &[gone.clone(), here.clone()]).unwrap();
+    assert_eq!(e.message, errors::local_files_missing().message);
+    assert_eq!(e.next_step, errors::local_files_missing().next_step);
+    assert!(!e.details.contains("on-a-drive"), "no path: {}", e.details);
+
+    let downloaded_gone = launch(file(&here, false), file(&gone, false));
+    let e = missing_files(&downloaded_gone, &[here.clone(), gone.clone()]).unwrap();
+    assert_eq!(e.next_step, errors::model_files_missing().next_step);
+}
+
+/// A probe as the voice engine reads one: of `kind`, usable or failed.
+fn probed(kind: runtime::BackendKind, usable: bool) -> (runtime::Backend, runtime::ProbeResult) {
+    (
+        runtime::Backend {
+            kind,
+            dir: "/b".into(),
+            server: "/b/llama-server".into(),
+            fit_params: None,
+            build: "b1".into(),
+            source: runtime::BackendSource::Installed,
+        },
+        runtime::ProbeResult {
+            backend_kind: kind,
+            devices: if usable {
+                vec![runtime::llama::devices::cpu_device()]
+            } else {
+                Vec::new()
+            },
+            error: (!usable).then(|| runtime::llama::devices::ProbeError::Timeout { seconds: 45 }),
+            output: Vec::new(),
+        },
+    )
+}
+
+/// 0.3.0 (Task RW1, R1-9): the probes are cached, and one that failed once (the first start's
+/// malware scan on macOS took longer than its wait) would fail every start until the app
+/// restarted. With no backend to start on, the probes are made again once; with none still,
+/// the error says to reinstall the app, as the chat's does, not to pick a smaller model.
+#[tokio::test]
+async fn with_no_backend_the_probes_are_made_again_once_then_it_says_to_reinstall() {
+    // The cached probe failed; the fresh one finds the processor.
+    let asked = StdMutex::new(Vec::new());
+    let found = voice_candidate(false, |reprobe: bool| {
+        asked.lock().unwrap().push(reprobe);
+        std::future::ready(vec![probed(runtime::BackendKind::Cpu, reprobe)])
+    })
+    .await
+    .unwrap();
+    assert_eq!(found.backend.kind, runtime::BackendKind::Cpu);
+    assert_eq!(*asked.lock().unwrap(), [false, true]);
+
+    // The cached probe is good: nothing is probed again.
+    let asked = StdMutex::new(Vec::new());
+    voice_candidate(false, |reprobe: bool| {
+        asked.lock().unwrap().push(reprobe);
+        std::future::ready(vec![probed(runtime::BackendKind::Cpu, true)])
+    })
+    .await
+    .unwrap();
+    assert_eq!(*asked.lock().unwrap(), [false]);
+
+    // Still nothing after the fresh probe: its own error, once probed again.
+    let asked = StdMutex::new(Vec::new());
+    let e = voice_candidate(false, |reprobe: bool| {
+        asked.lock().unwrap().push(reprobe);
+        std::future::ready(vec![probed(runtime::BackendKind::Cpu, false)])
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(*asked.lock().unwrap(), [false, true]);
+    assert_eq!(e.code, "voice_no_runtime");
+    assert_eq!(e.next_step, errors::no_runtime("").next_step);
+    assert!(e.details.contains("processor"), "{}", e.details);
+}
