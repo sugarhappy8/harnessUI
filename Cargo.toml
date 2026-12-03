@@ -57,7 +57,6 @@ tauri-plugin-clipboard-manager = "2.5"
 # Async, serialisation, errors
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util", "fs", "net"] }
 tokio-util = { version = "0.7.20", features = ["rt", "io"] }
-tokio-stream = "0.1"
 bytes = "1"
 async-trait = "0.1"
 url = "2"
@@ -78,7 +77,6 @@ http = "1"
 
 # MCP
 rmcp = { version = "3.9", features = ["client", "server", "macros", "schemars", "transport-child-process", "which-command", "transport-streamable-http-client-reqwest", "reqwest-native-tls"] }
-schemars = "1"
 
 # Storage and secrets
 rusqlite = { version = "0.41", features = ["bundled"] }

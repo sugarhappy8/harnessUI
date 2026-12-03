@@ -47,7 +47,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { DownloadState, pickNewModelAndFocus, useModelDownload, useShownDownload } from "./DownloadState";
 import { etaText } from "./eta";
 import { sizeWords, typeLabel } from "./sheetModels";
-import { CARD_BUTTON, MODEL_CARD, PRIMARY_BUTTON } from "./styles";
+import { CARD_BUTTON, CARD_OPEN_BUTTON, MODEL_CARD, PRIMARY_BUTTON, RESULT_CARD } from "./styles";
 import type {
   InstalledLocal,
   Licence,
@@ -258,7 +258,7 @@ export function TimeLine(props: { fit: LocalFit; kind: MediaKind }) {
 }
 
 /** What a verdict is, for its badge's colour and icon. */
-type VerdictTone = "works" | "needsFiles" | "lora" | "cantRun" | "unknown";
+export type VerdictTone = "works" | "needsFiles" | "lora" | "cantRun" | "unknown";
 
 function verdictTone(verdict: Verdict): VerdictTone {
   if (verdict === "unknown") return "unknown";
@@ -268,7 +268,9 @@ function verdictTone(verdict: Verdict): VerdictTone {
   return "cantRun";
 }
 
-const VERDICT_STYLE: Record<VerdictTone, { exact: string; hint: string; icon: typeof CircleCheck }> = {
+/** A verdict badge's colours, exact (filled) and as a hint (lighter: drawn dashed), and its icon,
+ *  by tone. Voice's verdict badge is drawn with them too (0.3.0 Task W5). */
+export const VERDICT_STYLE: Record<VerdictTone, { exact: string; hint: string; icon: typeof CircleCheck }> = {
   works: { exact: "border-success/30 bg-success/10 text-success", hint: "border-success/40 text-success", icon: CircleCheck },
   needsFiles: { exact: "border-warning/30 bg-warning/10 text-warning", hint: "border-warning/40 text-warning", icon: TriangleAlert },
   lora: { exact: "border-accent/30 bg-accent/10 text-accent", hint: "border-accent/40 text-accent", icon: Layers },
@@ -494,7 +496,7 @@ export function ResultCard(props: { hit: LocalSearchHit; onOpen(): void }) {
     <article
       aria-label={repo}
       data-result-card
-      className={`${MODEL_CARD} relative transition-[border-color,box-shadow] hover:border-border-strong hover:shadow-float`}
+      className={RESULT_CARD}
     >
       {/* Above the button's area, so its tooltip shows on hover too. */}
       <div className="relative z-10 self-start">
@@ -512,7 +514,7 @@ export function ResultCard(props: { hit: LocalSearchHit; onOpen(): void }) {
               e.currentTarget.focus();
               props.onOpen();
             }}
-            className="max-w-full truncate text-left underline-offset-2 outline-none before:absolute before:inset-0 before:rounded-2xl hover:underline focus-visible:before:ring-2 focus-visible:before:ring-focus-ring"
+            className={CARD_OPEN_BUTTON}
           >
             <bdi dir="ltr">{name}</bdi>
           </button>

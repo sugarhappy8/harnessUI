@@ -786,41 +786,90 @@ pub async fn save_images(
         )));
     }
     let dir = store_dir(app)?;
-    let worker = PictureWorker::app();
+    save_images_in(&state.store, &dir, &PictureWorker::app(), chat_id, images).await
+}
+
+/// [`save_images`] in the attachments folder `dir`, pictures converted by `worker`. Task M1:
+/// all or nothing: when one picture is refused, the ones saved before it are taken back.
+async fn save_images_in(
+    store: &store::Store,
+    dir: &std::path::Path,
+    worker: &PictureWorker,
+    chat_id: store::ChatId,
+    images: &[ImageInput],
+) -> AppResult<Vec<serde_json::Value>> {
     let mut parts = Vec::new();
     for img in images {
-        let (mime, ext, bytes) = checked_picture(&worker, img).await?;
-        let sha: String = Sha256::digest(&bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        let path = dir.join(format!("{sha}.{ext}"));
-        if !path.exists() {
-            let tmp = path.with_extension("tmp");
-            std::fs::write(&tmp, &bytes).map_err(|e| AppError::internal(e.to_string()))?;
-            std::fs::rename(&tmp, &path).map_err(|e| AppError::internal(e.to_string()))?;
+        match save_image(store, dir, worker, chat_id, img).await {
+            Ok(part) => parts.push(part),
+            Err(e) => {
+                take_back(store, &parts).await;
+                return Err(e);
+            }
         }
-        let name: String = img
-            .file_name
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(200)
-            .collect();
-        let id = state
-            .store
-            .insert_attachment(store::NewAttachment {
-                chat_id,
-                sha256: sha,
-                mime,
-                file_name: name,
-                size_bytes: bytes.len() as u64,
-                bytes_path: path.display().to_string(),
-                extracted_text: None,
-            })
-            .await?;
-        parts.push(serde_json::json!({ "type": "image", "attachment_id": id.0 }));
     }
     Ok(parts)
+}
+
+/// One picture of [`save_images_in`]; returns its content part.
+async fn save_image(
+    store: &store::Store,
+    dir: &std::path::Path,
+    worker: &PictureWorker,
+    chat_id: store::ChatId,
+    img: &ImageInput,
+) -> AppResult<serde_json::Value> {
+    let (mime, ext, bytes) = checked_picture(worker, img).await?;
+    let sha: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let path = dir.join(format!("{sha}.{ext}"));
+    if !path.exists() {
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, &bytes).map_err(|e| AppError::internal(e.to_string()))?;
+        std::fs::rename(&tmp, &path).map_err(|e| AppError::internal(e.to_string()))?;
+    }
+    let name: String = img
+        .file_name
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(200)
+        .collect();
+    let id = store
+        .insert_attachment(store::NewAttachment {
+            chat_id,
+            sha256: sha,
+            mime,
+            file_name: name,
+            size_bytes: bytes.len() as u64,
+            bytes_path: path.display().to_string(),
+            extracted_text: None,
+        })
+        .await?;
+    Ok(serde_json::json!({ "type": "image", "attachment_id": id.0 }))
+}
+
+/// Task M1: takes back the attachments a refused send saved (the parts [`save_images`],
+/// [`save_documents`] and `mentions::attach` returned, which no message refers to): they are
+/// forgotten, and each file no other attachment still uses is deleted.
+pub async fn take_back(store: &store::Store, parts: &[serde_json::Value]) {
+    let ids: Vec<store::AttachmentId> = parts
+        .iter()
+        .filter_map(|part| part.get("attachment_id")?.as_i64())
+        .map(store::AttachmentId)
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    match store.forget_attachments(ids).await {
+        Ok(unused) => {
+            for path in unused {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        Err(e) => tracing::warn!(error = %e, "a refused send's attachments were kept"),
+    }
 }
 
 /// Largest text or PDF document accepted.
@@ -1099,27 +1148,74 @@ pub async fn save_documents(
         )));
     }
     let dir = store_dir(app)?;
+    let shares = Shares {
+        n_ctx,
+        shared_by,
+        counter,
+    };
+    save_documents_in(&state.store, &dir, chat_id, docs, shares).await
+}
+
+/// What a message's documents may hold of the context ([`save_documents`]).
+struct Shares<'a> {
+    n_ctx: usize,
+    shared_by: usize,
+    counter: Option<&'a agent::OpenAiClient>,
+}
+
+/// [`save_documents`] in the attachments folder `dir`. Task M1: all or nothing: when one file
+/// is refused, the ones saved before it are taken back.
+async fn save_documents_in(
+    store: &store::Store,
+    dir: &std::path::Path,
+    chat_id: store::ChatId,
+    docs: &[DocumentInput],
+    shares: Shares<'_>,
+) -> AppResult<Vec<serde_json::Value>> {
     let mut parts = Vec::new();
     for doc in docs {
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(doc.data.as_bytes())
-            .map_err(|_| AppError::bad_request("An attached file could not be read."))?;
-        if bytes.len() > MAX_DOCUMENT_BYTES {
-            return Err(AppError::bad_request(format!(
-                "{} is larger than 32 MB.",
-                doc.file_name
-            )));
+        match save_document(store, dir, chat_id, doc, &shares).await {
+            Ok(part) => parts.push(part),
+            Err(e) => {
+                take_back(store, &parts).await;
+                return Err(e);
+            }
         }
-        let sha: String = Sha256::digest(&bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        let is_pdf = bytes.starts_with(b"%PDF-");
-        let ext = if is_pdf { "pdf" } else { "txt" };
-        let path = dir.join(format!("{sha}.{ext}"));
-        if !path.exists() {
-            std::fs::write(&path, &bytes).map_err(|e| AppError::internal(e.to_string()))?;
-        }
+    }
+    Ok(parts)
+}
+
+/// One file of [`save_documents_in`]; returns its content part. Task M1: a file written for it
+/// is deleted again when it is refused (a PDF is read from the written file).
+async fn save_document(
+    store: &store::Store,
+    dir: &std::path::Path,
+    chat_id: store::ChatId,
+    doc: &DocumentInput,
+    shares: &Shares<'_>,
+) -> AppResult<serde_json::Value> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(doc.data.as_bytes())
+        .map_err(|_| AppError::bad_request("An attached file could not be read."))?;
+    if bytes.len() > MAX_DOCUMENT_BYTES {
+        return Err(AppError::bad_request(format!(
+            "{} is larger than 32 MB.",
+            doc.file_name
+        )));
+    }
+    let sha: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let is_pdf = bytes.starts_with(b"%PDF-");
+    let ext = if is_pdf { "pdf" } else { "txt" };
+    let path = dir.join(format!("{sha}.{ext}"));
+    let written = !path.exists();
+    if written {
+        std::fs::write(&path, &bytes).map_err(|e| AppError::internal(e.to_string()))?;
+    }
+    // The file is in place (a PDF is read from it): its text, cut to its share, and its row.
+    let saved: AppResult<serde_json::Value> = async {
         let (mime, text) = if is_pdf {
             let exe = std::env::current_exe().map_err(|e| AppError::internal(e.to_string()))?;
             let text = tools::pdf::extract_text(&exe, &path, std::time::Duration::from_secs(30))
@@ -1157,16 +1253,18 @@ pub async fn save_documents(
         };
         // [0.0.5 memory] Its share of the context, with a note on what was left out;
         // [0.0.6] in the local model's own tokens.
-        let count = counter.map(|client| move |t: String| server_tokens(client, t));
-        let (text, cut) = document_for_model(&text, n_ctx, shared_by, is_pdf, count).await;
+        let count = shares
+            .counter
+            .map(|client| move |t: String| server_tokens(client, t));
+        let (text, cut) =
+            document_for_model(&text, shares.n_ctx, shares.shared_by, is_pdf, count).await;
         let name: String = doc
             .file_name
             .chars()
             .filter(|c| !c.is_control())
             .take(200)
             .collect();
-        let id = state
-            .store
+        let id = store
             .insert_attachment(store::NewAttachment {
                 chat_id,
                 sha256: sha,
@@ -1182,9 +1280,13 @@ pub async fn save_documents(
         if let Some(cut) = cut {
             part["cut"] = serde_json::json!(cut);
         }
-        parts.push(part);
+        Ok(part)
     }
-    Ok(parts)
+    .await;
+    if saved.is_err() && written {
+        let _ = std::fs::remove_file(&path);
+    }
+    saved
 }
 
 /// Stores `text` (a resolved mention) as a text document of the chat and returns its
@@ -2724,5 +2826,134 @@ pub(crate) mod tests {
             panic!("{got:?}")
         };
         assert!(why.contains("unknown picture worker mode"), "{why}");
+    }
+
+    /// Task M1: an empty attachments folder of its own and a store with one chat.
+    async fn sending(name: &str) -> (store::Store, store::ChatId, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "m1-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = store::Store::open_in_memory().unwrap();
+        let chat = store
+            .create_chat(store::NewChat {
+                title: "t".into(),
+                model_ref: None,
+                system_prompt: None,
+            })
+            .await
+            .unwrap();
+        (store, chat, dir)
+    }
+
+    fn files_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn document(name: &str, bytes: &[u8]) -> DocumentInput {
+        DocumentInput {
+            file_name: name.to_owned(),
+            data: base64::engine::general_purpose::STANDARD.encode(bytes),
+        }
+    }
+
+    fn shares() -> Shares<'static> {
+        Shares {
+            n_ctx: 8192,
+            shared_by: 2,
+            counter: None,
+        }
+    }
+
+    /// Task M1: a send refused for its second picture keeps nothing of the first: no
+    /// attachment of the chat and no file in the attachments folder.
+    #[tokio::test]
+    async fn a_picture_that_cannot_be_read_takes_back_the_pictures_before_it() {
+        let (store, chat, dir) = sending("pictures").await;
+        let worker = PictureWorker::of(PathBuf::from("/no/such/program"));
+        let images = [
+            picture("image/png", &png(4, 4)),
+            picture("image/png", b"not a picture at all"),
+        ];
+        let got = save_images_in(&store, &dir, &worker, chat, &images).await;
+        assert!(got.is_err(), "the second picture is refused");
+        assert_eq!(store.attachments_for_chat(chat).await.unwrap(), []);
+        assert_eq!(files_in(&dir), Vec::<String>::new());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Task M1: a send refused for a file that is neither text nor a PDF keeps nothing of the
+    /// files before it, nor of the refused file itself.
+    #[tokio::test]
+    async fn a_file_that_is_neither_text_nor_a_pdf_leaves_nothing_saved() {
+        let (store, chat, dir) = sending("documents").await;
+        let docs = [
+            document("notes.txt", b"Read me first.\n"),
+            document("data.bin", &[0, 1, 2, 3, 0xff, 0xfe, 0, 0x41]),
+        ];
+        let got = save_documents_in(&store, &dir, chat, &docs, shares()).await;
+        let err = got.expect_err("the binary file is refused");
+        assert!(
+            err.message.contains("neither text nor a PDF"),
+            "{}",
+            err.message
+        );
+        assert_eq!(store.attachments_for_chat(chat).await.unwrap(), []);
+        assert_eq!(files_in(&dir), Vec::<String>::new());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Task M1: what a send saved before a later step refused it is taken back: its
+    /// attachments go, and so does each file no other attachment still uses (a picture sent
+    /// before in the chat stays).
+    #[tokio::test]
+    async fn a_refused_send_takes_back_what_it_saved_and_keeps_what_others_use() {
+        let (store, chat, dir) = sending("take-back").await;
+        let worker = PictureWorker::of(PathBuf::from("/no/such/program"));
+        let sent_before = save_images_in(
+            &store,
+            &dir,
+            &worker,
+            chat,
+            &[picture("image/png", &png(4, 4))],
+        )
+        .await
+        .unwrap();
+        let images = [
+            picture("image/png", &png(4, 4)),
+            picture("image/png", &png(6, 6)),
+        ];
+        let saved = save_images_in(&store, &dir, &worker, chat, &images)
+            .await
+            .unwrap();
+        let docs = [document("notes.txt", b"Read me first.\n")];
+        let saved_docs = save_documents_in(&store, &dir, chat, &docs, shares())
+            .await
+            .unwrap();
+        assert_eq!(files_in(&dir).len(), 3);
+
+        take_back(&store, &[saved, saved_docs].concat()).await;
+
+        let left = store.attachments_for_chat(chat).await.unwrap();
+        assert_eq!(left.len(), 1, "only the picture sent before is left");
+        assert_eq!(Some(left[0].id.0), sent_before[0]["attachment_id"].as_i64());
+        assert_eq!(
+            files_in(&dir),
+            [Path::new(&left[0].bytes_path)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -20,6 +20,7 @@ import type {
   LocalRepo,
   LocalSearchHit,
   Lora,
+  ModelApart,
   Part,
   PlannedSlot,
   SetupPlan,
@@ -723,12 +724,13 @@ describe("Get models", () => {
   // Known item D15, fix round 1: two files of one repository, installed, get one model name.
   it("two installed models of one name each say what tells them apart, read with the name", async () => {
     const row = LOCAL.installed.find((m) => m.id === "flux2-klein-4b-q4")!;
-    const twin = (path: string): InstalledLocal => {
+    // What tells them apart, as the backend says it (Task M1: `InstalledLocal.apart`).
+    const twin = (path: string, apart: ModelApart): InstalledLocal => {
       const id = `hf:${QWEN_REPO}:${path}`;
-      return { ...row, id, name: QWEN_BF16, source: "search", model: { ...row.model, id, displayName: QWEN_BF16 } };
+      return { ...row, id, name: QWEN_BF16, source: "search", model: { ...row.model, id, displayName: QWEN_BF16 }, apart };
     };
-    const top = twin("qwen-image-2.1-step90000-BF16.gguf");
-    const deep = twin("qwen-image-2.1-step90000-BF16/diffusion_pytorch_model.safetensors");
+    const top = twin("qwen-image-2.1-step90000-BF16.gguf", { folder: "" });
+    const deep = twin("qwen-image-2.1-step90000-BF16/diffusion_pytorch_model.safetensors", { folder: "qwen-image-2.1-step90000-BF16" });
     await showLocal({ ...LOCAL, installed: [top, deep, ...LOCAL.installed] });
     const here = section("On this computer");
     const a = within(here).getByRole("article", { name: `${QWEN_BF16} (Top folder)` });
@@ -744,6 +746,21 @@ describe("Get models", () => {
     // A name of its own says nothing more.
     const k = within(here).getByRole("article", { name: "FLUX.2 klein 4B" });
     expect(k.querySelector("[data-apart]")).toBeNull();
+  });
+
+  // Task M1: two files from this computer of one name, added from two folders.
+  it("two models added from this computer under one name each say their folder", async () => {
+    const row = LOCAL.installed.find((m) => m.id === "flux2-klein-4b-q4")!;
+    const added = (sha: string, folder: string): InstalledLocal => {
+      const id = `local:${sha.repeat(16)}`;
+      return { ...row, id, name: "model.gguf", source: "import", inPlace: true, model: { ...row.model, id, displayName: "model.gguf" }, apart: { folder } };
+    };
+    await showLocal({ ...LOCAL, installed: [added("a", "flux"), added("b", "qwen"), ...LOCAL.installed] });
+    const here = section("On this computer");
+    const flux = within(here).getByRole("article", { name: "model.gguf (Folder: flux)" });
+    within(within(flux).getByRole("heading")).getByText("Folder: flux");
+    within(here).getByRole("article", { name: "model.gguf (Folder: qwen)" });
+    expect(within(here).getByRole("article", { name: "FLUX.2 klein 4B" }).querySelector("[data-apart]")).toBeNull();
   });
 
   it("a LoRA added from the file chooser joins On this computer", async () => {
@@ -1131,6 +1148,37 @@ describe("Use it (Task U7)", () => {
     // A name of its own says nothing more.
     expect(row("group-1").querySelector("[data-apart]")).toBeNull();
     within(row("group-1")).getByRole("button", { name: "Pause downloading Z-Image Turbo" });
+  });
+
+  // Task M1 (Task F8's minor): a long name was cut at its end, so two files that differ only
+  // there (their quantisation) read the same in the indicator's list.
+  it("cuts long names that differ at their end in its middle in the indicator, each whole in its tooltip and read whole", async () => {
+    const repo = "QuantStack/Qwen-Image-Edit-2509-Uncensored-Abliterated-Lightning-GGUF";
+    const label = (quant: string) => `Qwen-Image-Edit-2509-Uncensored-Abliterated-Lightning-GGUF (${quant})`;
+    const long = (id: string, quant: string) => group({ id, repo, label: label(quant), genModelId: `hf:${repo}:${quant}.gguf` });
+    ipc.listDownloads.mockResolvedValue([long("g-q5", "Q5_K_M"), long("g-q6", "Q6_K"), group()]);
+    await showLocal();
+    await click(within(screen.getByRole("banner")).getByRole("button", { name: "3 downloading" }));
+    const list = screen.getByRole("dialog", { name: "Downloads" });
+    const line = (id: string) => list.querySelector<HTMLElement>(`[data-download-row="${id}"] [data-cut]`)!;
+    /** What a name's line draws: its words but those only a screen reader hears. */
+    const drawn = (id: string) => {
+      const copy = line(id).cloneNode(true) as HTMLElement;
+      copy.querySelectorAll(".sr-only").forEach((n) => n.remove());
+      return copy.textContent ?? "";
+    };
+    expect(drawn("g-q5")).not.toBe(drawn("g-q6"));
+    expect(drawn("g-q5")).toMatch(/^Qwen.*….*Q5_K_M\)$/u);
+    expect(drawn("g-q6")).toMatch(/^Qwen.*….*Q6_K\)$/u);
+    for (const [id, quant] of [
+      ["g-q5", "Q5_K_M"],
+      ["g-q6", "Q6_K"],
+    ] as const) {
+      expect(line(id).getAttribute("title")).toBe(label(quant));
+      expect(within(line(id)).getByText(label(quant)).className).toContain("sr-only");
+    }
+    // A name with room for it is as it was.
+    expect(drawn("group-1")).toBe("Z-Image Turbo");
   });
 
   it("a LoRA's download shows in the indicator, and once done the LoRAs are read again, with no Use it", async () => {

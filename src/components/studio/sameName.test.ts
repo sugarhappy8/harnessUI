@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { apartWords, cutApart, installedApart, modelsApart as apartOf, type ShownModel } from "./sameName";
+import { apartWords, cutApart, downloadsApart, installedApart, modelsApart as apartOf, type ShownModel } from "./sameName";
 
 /** What each model says beside its name, in words. */
 const modelsApart = (models: readonly ShownModel[]) => apartOf(models).map((a) => a && apartWords(a));
@@ -119,18 +119,46 @@ describe("modelsApart", () => {
 });
 
 describe("installedApart", () => {
-  it("says it for the models that need it, by their ids, over every kind", () => {
+  // Task M1: the backend says it for every installed model (`InstalledLocal.apart`), files from
+  // this computer too, which keep no place in a repository the webview could read.
+  it("says what the backend found for the models whose name another has, by their ids", () => {
     const top = hf("qwen-image-2.1-step90000-BF16.gguf");
     const deep = hf("qwen-image-2.1-step90000-BF16/diffusion_pytorch_model.safetensors");
     const words = installedApart([
-      { id: top, name: BF16 },
-      { id: "flux2-klein-4b-q4", name: "FLUX.2 klein 4B" },
-      { id: deep, name: BF16 },
+      { id: top, apart: { folder: "" } },
+      { id: "flux2-klein-4b-q4", apart: null },
+      { id: deep, apart: { folder: "qwen-image-2.1-step90000-BF16" } },
+      { id: "local:aaaaaaaaaaaaaaaa", apart: { folder: "flux" } },
+      { id: "local:bbbbbbbbbbbbbbbb", apart: { folder: "qwen" } },
     ]);
     expect([...words].map(([id, a]) => [id, apartWords(a)])).toEqual([
       [top, "Top folder"],
       [deep, "Folder: qwen-image-2.1-step90000-BF16"],
+      ["local:aaaaaaaaaaaaaaaa", "Folder: flux"],
+      ["local:bbbbbbbbbbbbbbbb", "Folder: qwen"],
     ]);
+  });
+});
+
+describe("downloadsApart", () => {
+  // Task M1: a download of an installed model (the extra files of one from this computer) says
+  // what tells that model from another installed one of its name when the list cannot tell.
+  it("says what the list tells apart, else what tells the installed model apart", () => {
+    const installed = new Map([
+      ["local:aaaaaaaaaaaaaaaa", { folder: "flux" }],
+      ["local:bbbbbbbbbbbbbbbb", { folder: "qwen" }],
+    ]);
+    const said = downloadsApart(
+      [
+        { name: "model.gguf", id: "local:aaaaaaaaaaaaaaaa" },
+        { name: "model.gguf", id: "local:bbbbbbbbbbbbbbbb" },
+        { name: BF16, id: hf("qwen-image-2.1-step90000-BF16.gguf") },
+        { name: BF16, id: hf("qwen-image-2.1-step90000-BF16/diffusion_pytorch_model.safetensors") },
+        { name: "Z-Image Turbo", id: "z-image-turbo-q4" },
+      ],
+      installed,
+    );
+    expect(said.map((a) => a && apartWords(a))).toEqual(["Folder: flux", "Folder: qwen", "Top folder", "Folder: qwen-image-2.1-step90000-BF16", null]);
   });
 });
 

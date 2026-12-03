@@ -9,8 +9,9 @@ import { canPick, useStudio } from "../../store/studio";
 import { visiblePath } from "../FolderChip";
 import { FOCUS_RING } from "../ui/styles";
 import { ApartWords } from "./ApartWords";
+import { CutName, useCutNames } from "./CutName";
 import { DownloadState, isRunning, isStudioDownload, pickNewModelAndFocus } from "./DownloadState";
-import { apartWords, modelsApart, type ModelApart } from "./sameName";
+import { apartWords, downloadsApart, installedApart, type ModelApart } from "./sameName";
 
 // The top bar's download indicator (0.2.0 Task U7, design 10.3): while a Studio download runs
 // (a picture or video model's, or a LoRA's), "2 downloading" with a ring for how far they got
@@ -67,8 +68,13 @@ export function DownloadIndicator() {
   // *Use it* puts the cursor in the prompt: focus does not go back to the indicator then.
   const used = useRef(false);
   const listed = useMemo(() => indicatorGroups(groups, done), [groups, done]);
-  // Two downloads of one name each say what tells them apart.
-  const apart = useMemo(() => modelsApart(listed.map((g) => ({ name: g.label, id: g.genModelId ?? g.loraId }))), [listed]);
+  // Two downloads of one name each say what tells them apart; Task M1: a download of an installed
+  // model says what tells that model from another installed one of its name.
+  const installed = useStudio((s) => s.local?.installed);
+  const apart = useMemo(
+    () => downloadsApart(listed.map((g) => ({ name: g.label, id: g.genModelId ?? g.loraId })), installedApart(installed ?? [])),
+    [listed, installed],
+  );
   // The list closes as it empties (*Clear finished*, the last download cancelled or used) and
   // forgets that it was open: a download that starts later shows the indicator, closed, and
   // never takes the focus (U7 review: it opened by itself, out of the prompt or the panel).
@@ -134,29 +140,41 @@ export function DownloadIndicator() {
               </button>
             )}
           </div>
-          <ul className="min-h-0 divide-y divide-border overflow-y-auto">
-            {listed.map((g, i) => (
-              <Row
-                key={g.id}
-                group={g}
-                apart={apart[i] ?? null}
-                onUsed={() => {
-                  used.current = true;
-                  setOpen(false);
-                }}
-              />
-            ))}
-          </ul>
+          <Rows
+            groups={listed}
+            apart={apart}
+            onUsed={() => {
+              used.current = true;
+              setOpen(false);
+            }}
+          />
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
   );
 }
 
+/** [Task M1] The room, in characters, a download's name has where nothing is laid out. */
+const NAME_ROOM = 36;
+
+/** The list's rows, their names cut in their middle where they have no room, together
+ *  (`useCutNames`): measured here, inside the popover, once it is on the page. */
+function Rows(props: { groups: DownloadGroup[]; apart: (ModelApart | null)[]; onUsed(): void }) {
+  const list = useRef<HTMLUListElement>(null);
+  const shown = useCutNames(list, "download-name", props.groups.map((g) => visiblePath(g.label)), NAME_ROOM);
+  return (
+    <ul ref={list} className="min-h-0 divide-y divide-border overflow-y-auto">
+      {props.groups.map((g, i) => (
+        <Row key={g.id} group={g} apart={props.apart[i] ?? null} shown={shown[i]} onUsed={props.onUsed} />
+      ))}
+    </ul>
+  );
+}
+
 /** One download in the list: its name and what it is (with what tells it from another download of
  *  that name, `apart`, under it), then its state; a finished model that its tab can use offers
  *  *Use it*, which closes the list. */
-function Row(props: { group: DownloadGroup; apart: ModelApart | null; onUsed(): void }) {
+function Row(props: { group: DownloadGroup; apart: ModelApart | null; shown?: string; onUsed(): void }) {
   const { group: g } = props;
   const pickable = useStudio((s) => g.genModelId != null && g.status === "done" && canPick(s.local, g.genModelId));
   // A name from a search can hold any character: shown with invisible ones as codes. With what
@@ -172,9 +190,8 @@ function Row(props: { group: DownloadGroup; apart: ModelApart | null; onUsed(): 
   return (
     <li data-download-row={g.id} className="flex flex-col gap-1.5 px-4 py-3">
       <div className="flex min-w-0 items-baseline justify-between gap-3">
-        <p className="min-w-0 truncate text-sm font-medium">
-          <bdi dir="ltr">{shownName}</bdi>
-        </p>
+        {/* [Task M1] A long name is cut in its middle, its whole name its tooltip. */}
+        <CutName as="p" mark="download-name" full={shownName} shown={props.shown ?? shownName} className="text-sm font-medium" />
         {kind && <span className="text-meta shrink-0">{kind}</span>}
       </div>
       {apart && <ApartWords apart={apart} className="-mt-1 block text-xs break-words" />}

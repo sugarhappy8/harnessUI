@@ -2,7 +2,8 @@
 // Voice events and the app's downloads, followed; the model Voice speaks with; and where a
 // failure goes (the section's banner, never nowhere). Task W2: the first run's one rule, Make
 // again, the playback speed, and the one sound that plays at a time. Task W3: a voice's name
-// rules, the model a new voice is tried with, the two dialogs, and Use this voice.
+// rules, the model a new voice is tried with, the two dialogs, and Use this voice. Task W5: a
+// repository's page in Get models, its download, and *Add a model file*.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DownloadGroup, ErrorInfo } from "../lib/types";
 import type { VoiceClip, VoiceEngineStatus, VoiceModels } from "../components/voice/types";
@@ -16,7 +17,7 @@ vi.mock("../lib/ipc", () => ipc);
 vi.mock("../components/voice/api");
 
 const api = await import("../components/voice/api");
-const { CHATTERBOX, CLIPS, clip, download, ENGINE, KOKORO, models, PREFS, QWEN, QWEN_READY, SOPRANO, VOICES } = await import(
+const { CHATTERBOX, CLIPS, clip, download, ENGINE, KOKORO, models, PREFS, QWEN, QWEN_READY, repoDetail, SOPRANO, VOICES } = await import(
   "../components/voice/testing/fixtures"
 );
 const {
@@ -508,6 +509,8 @@ describe("following the backend", () => {
   });
 
   it("download-progress keeps the app's download groups up, and a voice model's finished download reads the models again", async () => {
+    // Another model is chosen, so the download is kept until its model is used.
+    saved({ models: models([QWEN_READY]) });
     await useVoice.getState().load();
     const stop = followVoice();
     await flush();
@@ -516,15 +519,41 @@ describe("following the backend", () => {
     expect(useDownloads.getState().groups.map((g) => g.id)).toEqual(["voice-group-1"]);
     expect(useVoice.getState().doneDownloads).toEqual([]);
     expect(api.voiceModels).not.toHaveBeenCalled();
-    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    vi.mocked(api.voiceModels).mockResolvedValue(models([QWEN_READY, KOKORO]));
     heard.download!(download({ status: "done", bytesDone: 270_000_000 }));
     await flush();
+    expect(useVoice.getState().modelId).toBe(QWEN_READY.id);
     expect(useVoice.getState().doneDownloads).toEqual(["voice-group-1"]);
     expect(api.voiceModels).toHaveBeenCalledTimes(1);
-    expect(useVoice.getState().models?.installed).toEqual([KOKORO]);
+    expect(useVoice.getState().models?.installed).toEqual([QWEN_READY, KOKORO]);
     // Said twice, it is listed once.
     heard.download!(download({ status: "done", bytesDone: 270_000_000 }));
     expect(useVoice.getState().doneDownloads).toEqual(["voice-group-1"]);
+    stop();
+  });
+
+  it("the first download on the first run: the store chooses its model, so the download is not kept as one still to use", async () => {
+    await useVoice.getState().load();
+    const stop = followVoice();
+    await flush();
+    expect(useVoice.getState().modelId).toBeNull();
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    heard.download!(download({ status: "done", bytesDone: 270_000_000 }));
+    await flush();
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    expect(useVoice.getState().doneDownloads).toEqual([]);
+    // Its models event read first: the download's end that follows is not kept either.
+    useVoice.setState(INITIAL, true);
+    useDownloads.setState({ groups: [] });
+    vi.mocked(api.voiceModels).mockResolvedValue(models());
+    await useVoice.getState().load();
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    heard.modelsChanged!();
+    await flush();
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    heard.download!(download({ status: "done", bytesDone: 270_000_000 }));
+    await flush();
+    expect(useVoice.getState().doneDownloads).toEqual([]);
     stop();
   });
 
@@ -797,6 +826,20 @@ describe("Make again", () => {
     expect(useVoice.getState().makeAgain(own)).toEqual({ model: true, voice: true });
     expect(useVoice.getState().voice).toEqual({ kind: "default" });
   });
+
+  it("a clip whose model's voices are not known yet keeps its built-in voice by its name; a deleted voice is still not found", async () => {
+    const unloaded = { ...KOKORO, voices: null, defaultVoice: null };
+    saved({ models: models([unloaded]) });
+    await useVoice.getState().load();
+    expect(useVoice.getState().makeAgain(clip({ voiceLabel: "bm_george" }))).toEqual({ model: true, voice: true });
+    expect(useVoice.getState().voice).toEqual({ kind: "builtIn", name: "bm_george" });
+    // A voice of the person's is still found as theirs.
+    expect(useVoice.getState().makeAgain(clip({ voiceLabel: "Mira" }))).toEqual({ model: true, voice: true });
+    expect(useVoice.getState().voice).toEqual({ kind: "own", voiceId: "voice-mira" });
+    // A voice that was deleted is no built-in voice, known or not.
+    expect(useVoice.getState().makeAgain(clip({ voiceLabel: "voice deleted" }))).toEqual({ model: true, voice: false });
+    expect(useVoice.getState().voice).toEqual({ kind: "default" });
+  });
 });
 
 describe("the playback speed", () => {
@@ -848,6 +891,9 @@ describe("making a voice (Task W3)", () => {
     // Spaces around it are not part of the name.
     expect(nameProblem("  Ada  ", VOICES)).toBeNull();
     expect(nameProblem("Bob: the builder", VOICES)).toEqual({ kind: "colon" });
+    // The full-width colon is refused as the backend refuses it.
+    expect(nameProblem("米拉：", VOICES)).toEqual({ kind: "colon" });
+    expect(nameProblem("Bob\uFF1Athe builder", VOICES)).toEqual({ kind: "colon" });
     expect(nameProblem("a".repeat(40), VOICES)).toBeNull();
     expect(nameProblem("a".repeat(41), VOICES)).toEqual({ kind: "long", length: 41 });
     // A character is counted as a person counts it: an emoji is one.
@@ -904,5 +950,148 @@ describe("making a voice (Task W3)", () => {
     useVoice.getState().chooseOwnVoice("voice-tom");
     expect(useVoice.getState().modelId).toBe(KOKORO.id);
     expect(useVoice.getState().voice).toEqual({ kind: "own", voiceId: "voice-tom" });
+  });
+});
+
+describe("Get models: a repository's page, its download, and adding files (Task W5)", () => {
+  const REPO = "ggml-org/chatterbox-turbo-GGUF";
+  const OFFLINE: ErrorInfo = {
+    code: "network",
+    message: "Hugging Face could not be reached.",
+    nextStep: "Check your connection. Everything else in the app works offline.",
+    details: "dns error",
+  };
+
+  it("opening a repository's page shows it in the panel and reads it; what was read stays for the next opening", async () => {
+    await useVoice.getState().load();
+    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail());
+    const opened = useVoice.getState().openRepo(REPO);
+    expect(useVoice.getState()).toMatchObject({ detail: REPO, detailError: null });
+    await opened;
+    expect(api.voiceRepo).toHaveBeenCalledWith(REPO);
+    expect(useVoice.getState().repos[REPO]).toEqual(repoDetail());
+    useVoice.getState().closeRepo();
+    expect(useVoice.getState().detail).toBeNull();
+    // Opened again: shown at once as it was read, and read again at its latest.
+    let give!: (d: ReturnType<typeof repoDetail>) => void;
+    vi.mocked(api.voiceRepo).mockReturnValueOnce(new Promise((resolve) => (give = resolve)));
+    const again = useVoice.getState().openRepo(REPO);
+    expect(useVoice.getState().repos[REPO]).toEqual(repoDetail());
+    give(repoDetail({ chosen: 1 }));
+    await again;
+    expect(useVoice.getState().repos[REPO]?.chosen).toBe(1);
+  });
+
+  it("an older read of a repository never takes the place of a newer one", async () => {
+    await useVoice.getState().load();
+    let slow!: (d: ReturnType<typeof repoDetail>) => void;
+    vi.mocked(api.voiceRepo)
+      .mockReturnValueOnce(new Promise((resolve) => (slow = resolve)))
+      .mockResolvedValueOnce(repoDetail({ chosen: 1 }));
+    const first = useVoice.getState().openRepo(REPO);
+    await useVoice.getState().refreshRepo(REPO);
+    slow(repoDetail({ chosen: 0 }));
+    await first;
+    expect(useVoice.getState().repos[REPO]?.chosen).toBe(1);
+  });
+
+  it("a read that fails is said in the panel, and a page read before stays; opening it again clears what was said", async () => {
+    await useVoice.getState().load();
+    vi.mocked(api.voiceRepo).mockResolvedValueOnce(repoDetail()).mockRejectedValueOnce(OFFLINE);
+    await useVoice.getState().openRepo(REPO);
+    await useVoice.getState().refreshRepo(REPO);
+    expect(useVoice.getState().detailError).toEqual(OFFLINE);
+    expect(useVoice.getState().repos[REPO]).toEqual(repoDetail());
+    // Not on the section's banner: the panel says it.
+    expect(useVoice.getState().error).toBeNull();
+    vi.mocked(api.voiceRepo).mockResolvedValueOnce(repoDetail());
+    const again = useVoice.getState().openRepo(REPO);
+    expect(useVoice.getState().detailError).toBeNull();
+    await again;
+  });
+
+  it("a read for a page no longer shown changes nothing shown", async () => {
+    await useVoice.getState().load();
+    let late!: (e: unknown) => void;
+    vi.mocked(api.voiceRepo).mockReturnValueOnce(new Promise((_, reject) => (late = reject)));
+    const first = useVoice.getState().openRepo(REPO);
+    useVoice.getState().closeRepo();
+    late(OFFLINE);
+    await first;
+    expect(useVoice.getState()).toMatchObject({ detail: null, detailError: null });
+  });
+
+  it("Get models closed, or a model picked, closes the page too", async () => {
+    saved({ models: models([KOKORO, QWEN]) });
+    await useVoice.getState().load();
+    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail());
+    useVoice.getState().showGetModels(true);
+    await useVoice.getState().openRepo(REPO);
+    useVoice.getState().showGetModels(false);
+    expect(useVoice.getState().detail).toBeNull();
+    useVoice.getState().showGetModels(true);
+    await useVoice.getState().openRepo(REPO);
+    useVoice.getState().pickModel(QWEN.id);
+    expect(useVoice.getState()).toMatchObject({ detail: null, getModelsOpen: false });
+  });
+
+  it("a repository's download that is done says, on its page, which model it installed", async () => {
+    await useVoice.getState().load();
+    const stop = followVoice();
+    await flush();
+    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail());
+    await useVoice.getState().openRepo(REPO);
+    vi.mocked(api.voiceDownloadRepo).mockResolvedValue("voice-group-chatterbox");
+    await expect(
+      useVoice.getState().downloadRepo(REPO, repoDetail().revision, "chatterbox-turbo-Q4_K_M.gguf", "mmproj-chatterbox-turbo-F16.gguf"),
+    ).resolves.toBe("voice-group-chatterbox");
+    expect(ipc.listDownloads).toHaveBeenCalled();
+    heard.download!(download({ id: "voice-group-chatterbox", repo: REPO, status: "done", voiceModelId: "repo:0123456789abcdef" }));
+    await flush();
+    expect(useVoice.getState().repos[REPO]?.installedId).toBe("repo:0123456789abcdef");
+    expect(useVoice.getState().doneDownloads).toEqual(["voice-group-chatterbox"]);
+    stop();
+  });
+
+  it("a model deleted: a page read before no longer says it is installed, and its finished download offers nothing (0.3.0 VP2)", async () => {
+    const DOWNLOADED = { ...CHATTERBOX, id: "repo:0123456789abcdef", source: "search" as const };
+    saved({ models: models([KOKORO]) });
+    await useVoice.getState().load();
+    const stop = followVoice();
+    await flush();
+    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail());
+    await useVoice.getState().openRepo(REPO);
+    const done = download({ id: "voice-group-chatterbox", repo: REPO, status: "done", voiceModelId: DOWNLOADED.id });
+    useDownloads.setState({ groups: [done] });
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO, DOWNLOADED]));
+    heard.download!(done);
+    await flush();
+    expect(useVoice.getState().repos[REPO]?.installedId).toBe(DOWNLOADED.id);
+    expect(useVoice.getState().doneDownloads).toEqual(["voice-group-chatterbox"]);
+    vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    await useVoice.getState().deleteModel(DOWNLOADED.id);
+    expect(useVoice.getState().repos[REPO]?.installedId).toBeNull();
+    expect(useVoice.getState().doneDownloads).toEqual([]);
+    stop();
+  });
+
+  it("a model gone from the models list as they are read again (deleted elsewhere) is forgotten the same way (0.3.0 VP2)", async () => {
+    const DOWNLOADED = { ...CHATTERBOX, id: "repo:0123456789abcdef", source: "search" as const };
+    saved({ models: models([KOKORO, DOWNLOADED]) });
+    await useVoice.getState().load();
+    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail({ installedId: DOWNLOADED.id }));
+    await useVoice.getState().openRepo(REPO);
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    await useVoice.getState().refreshModels();
+    expect(useVoice.getState().repos[REPO]?.installedId).toBeNull();
+  });
+
+  it("opens and closes Add a model file", () => {
+    expect(useVoice.getState().addFilesOpen).toBe(false);
+    useVoice.getState().showAddFiles(true);
+    expect(useVoice.getState().addFilesOpen).toBe(true);
+    useVoice.getState().showAddFiles(false);
+    expect(useVoice.getState().addFilesOpen).toBe(false);
   });
 });

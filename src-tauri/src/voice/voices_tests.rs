@@ -818,3 +818,94 @@ async fn a_voices_reference_is_the_wav_that_was_saved() {
     assert_eq!(err.message, "This voice's recording can't be found.");
     assert_private(&err, &["Mira", &text(bench.folder.path())]);
 }
+
+// ---- Task M1: the decode turn and folders no voice owns ------------------------------------
+
+/// A read dropped while its file is decoded (the dialog closed) keeps its turn until the
+/// decode ends: the next read waits for it, and two decodes never run at once.
+#[tokio::test]
+async fn a_read_dropped_while_its_file_is_decoded_keeps_the_next_from_starting_beside_it() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, mpsc};
+    use std::time::Duration;
+
+    let at_once = Arc::new(AtomicUsize::new(0));
+    let most = Arc::new(AtomicUsize::new(0));
+    // A decode that counts how many run at once, says it began, and waits for `go`.
+    let decoder = |go: mpsc::Receiver<()>, began: tokio::sync::mpsc::UnboundedSender<()>| {
+        let (at_once, most) = (at_once.clone(), most.clone());
+        move |_: &Path| {
+            let now = at_once.fetch_add(1, Ordering::SeqCst) + 1;
+            most.fetch_max(now, Ordering::SeqCst);
+            let _ = began.send(());
+            let _ = go.recv_timeout(Duration::from_secs(20));
+            at_once.fetch_sub(1, Ordering::SeqCst);
+            Err(DecodeError::Unreadable)
+        }
+    };
+
+    let (go_first, wait_first) = mpsc::channel();
+    let (began_first, mut first_began) = tokio::sync::mpsc::unbounded_channel();
+    let first = tokio::spawn(hear_with(
+        "first.wav".into(),
+        decoder(wait_first, began_first),
+    ));
+    tokio::time::timeout(Duration::from_secs(30), first_began.recv())
+        .await
+        .expect("the first decode began");
+    // The call is dropped while its file is decoded.
+    first.abort();
+    let _ = first.await;
+
+    let (go_second, wait_second) = mpsc::channel();
+    go_second.send(()).unwrap();
+    let (began_second, mut second_began) = tokio::sync::mpsc::unbounded_channel();
+    let second = tokio::spawn(hear_with(
+        "second.wav".into(),
+        decoder(wait_second, began_second),
+    ));
+    let early = tokio::time::timeout(Duration::from_millis(300), second_began.recv()).await;
+    assert!(early.is_err(), "the second decode began beside the first");
+    go_first.send(()).unwrap();
+    assert_eq!(second.await.unwrap().err(), Some(errors::FILE_MISSING));
+    assert_eq!(most.load(Ordering::SeqCst), 1);
+}
+
+/// At start-up a folder of `voices` that no voice owns (the app closed between writing a
+/// reference and saving its row) is swept; a voice's folder, a folder whose name is no
+/// voice's id and a file stay.
+#[tokio::test]
+async fn a_folder_no_voice_owns_is_swept_at_start_up_and_nothing_else() {
+    let bench = Bench::new();
+    let mira = bench.make("Mira").await.unwrap();
+    let voices = bench.folder.path().join("voices");
+    let orphan = voices.join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&orphan).unwrap();
+    std::fs::write(orphan.join("reference.wav"), wav_of(speech(6.0))).unwrap();
+    std::fs::write(orphan.join(".reference.wav.0123abcd.part"), b"half").unwrap();
+    std::fs::create_dir_all(voices.join("my notes")).unwrap();
+    std::fs::write(voices.join("notes.txt"), "mine").unwrap();
+    std::fs::write(voices.join(uuid::Uuid::new_v4().to_string()), "a file").unwrap();
+
+    let swept = sweep_orphans(&bench.store, bench.folder.path()).await;
+    assert_eq!(swept, 1);
+    assert!(!orphan.exists());
+    assert!(reference_path(bench.folder.path(), &mira.id).is_file());
+    assert_eq!(
+        bench.voice_folders().len(),
+        4,
+        "{:?}",
+        bench.voice_folders()
+    );
+    assert_eq!(
+        std::fs::read_to_string(voices.join("notes.txt")).unwrap(),
+        "mine"
+    );
+    // Nothing to sweep, and no Voice folder at all: nothing happens.
+    assert_eq!(sweep_orphans(&bench.store, bench.folder.path()).await, 0);
+    let none = Scratch::new();
+    assert_eq!(
+        sweep_orphans(&bench.store, &none.path().join("voice")).await,
+        0
+    );
+}

@@ -45,6 +45,7 @@ const { useRestartNote, useWaiting } = await import("../store/modelChange");
 const { useApprovalMode } = await import("../lib/approvalMode");
 const studioApi = await import("./studio/api");
 const { useStudio } = await import("../store/studio");
+const { UiProviders } = await import("./ui/UiProviders");
 
 function status(patch: Partial<RuntimeStatus> = {}): RuntimeStatus {
   return {
@@ -96,8 +97,21 @@ function chat(modelRef: string | null, messages = 0): ChatDetail {
 async function show(rt: RuntimeStatus | null, detail: ChatDetail | null = chat("local:/models/a.gguf")) {
   useApp.setState({ runtime: rt, detail, activeChatId: detail?.chat.id ?? null, generation: null, error: null });
   await act(async () => {
-    render(<RuntimeIndicator />);
+    // Under the app's one tooltip provider, as in main.tsx.
+    render(
+      <UiProviders>
+        <RuntimeIndicator />
+      </UiProviders>,
+    );
   });
+}
+
+/** The tooltip that shows once `el` has the keyboard's focus. */
+async function tipOf(el: HTMLElement): Promise<string> {
+  await act(async () => {
+    el.focus();
+  });
+  return (await screen.findByRole("tooltip")).textContent ?? "";
 }
 
 async function openMenu() {
@@ -1171,7 +1185,8 @@ describe("RuntimeIndicator: the waiting states' lines (0.3.0 P1)", () => {
     expect(classes(box)).toContain("@2xl:pt-2");
     expect(classes(box)).not.toContain("@min-[22.25rem]:pt-2");
     const sentence = screen.getByText(WAITING);
-    expect(sentence.title).toBe(WAITING);
+    // [Task M1] Whole in its tooltip, on hover and on keyboard focus.
+    expect(await tipOf(sentence)).toBe(WAITING);
     expect(classes(sentence)).toContain("truncate");
     expect(classes(sentence)).not.toContain("line-clamp-2");
     expect(screen.getByRole("button", { name: "Stop Studio job" })).toBeTruthy();
@@ -1202,7 +1217,30 @@ describe("RuntimeIndicator: the waiting states' lines (0.3.0 P1)", () => {
     expect(classes(row)).not.toContain("items-center");
     const sentence = screen.getByText(WAITING);
     expect(classes(sentence)).toContain("line-clamp-2");
-    expect(sentence.title).toBe(WAITING);
+    expect(await tipOf(sentence)).toBe(WAITING);
     expect(row.contains(screen.getByRole("button", { name: "Stop Studio job" }))).toBe(true);
+  });
+
+  // Task M1 (Task P1's minor): the sentence is cut (one line under the ready line, two in place of
+  // the state), and its second half was only in a tooltip a pointer opens. Wrapped whole it makes
+  // the header 150 pixels high at 720 pixels wide, past the limit of 112, so it stays cut and the
+  // keyboard reaches it: its tooltip shows on focus, and a screen reader reads it whole.
+  it("lets the keyboard reach Studio's wait sentence, which then shows whole and is read whole", async () => {
+    useStudio.setState({ live: { "local-run": { ...LOCAL_RUN, status: "running", outputs: [] } } });
+    for (const rt of [status({ waitingForStudio: true }), status({ state: "stopped", unloadedPath: "/models/a.gguf", waitingForStudio: true })]) {
+      await show(rt);
+      const sentence = screen.getByText(WAITING);
+      // In the Tab order, between the chat's model and Stop Studio job.
+      expect(sentence.tabIndex).toBe(0);
+      expect(await tipOf(sentence)).toBe(WAITING);
+      expect(document.activeElement).toBe(sentence);
+      // Its words are the whole sentence (the page only hides the end), and it is described by it.
+      expect(sentence.textContent).toBe(WAITING);
+      const described = sentence.getAttribute("aria-describedby");
+      expect(described && document.getElementById(described)?.textContent).toBe(WAITING);
+      // The browser's own tooltip would show beside the app's on hover.
+      expect(sentence.hasAttribute("title")).toBe(false);
+      cleanup();
+    }
   });
 });

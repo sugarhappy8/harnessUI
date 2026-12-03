@@ -42,7 +42,9 @@ use models::sd::matching::{RecipeKind, in_scope_recipes, kind_of, recipes_for};
 use models::sd::{CannotRunReason, FileLabel, Verdict, verdict_of};
 use tauri::{AppHandle, Manager, State};
 
-use super::apart::{Listed, choice_names, file_name, tell_apart};
+use super::apart::{
+    Installed, Listed, Place, choice_names, file_name, tell_apart, tell_installed_apart,
+};
 use super::deps::{AppHardware, LocalHardware, with_device_free};
 use super::detect::DetectService;
 use super::engine_cmd::{self, EngineNeed};
@@ -156,8 +158,10 @@ pub async fn local_models(deps: &LocalCmdDeps) -> AppResult<LocalModelsDto> {
             lora_base: entry.version.map(SdVersion::lora_family),
             source: row.source.as_str().to_owned(),
             in_place: in_place(&deps.models_dir, row),
+            apart: None,
         });
     }
+    say_what_tells_apart(&mut installed, &rows);
     // A recommended entry is installed by its row's catalog id, or by its id: a row the person
     // set up again (*Set it up yourself*) keeps the entry's id but is their own, with no
     // catalog id. Its card then offers no Download that would replace their set-up.
@@ -330,7 +334,61 @@ fn unreadable(deps: &LocalCmdDeps, row: &store::GenModel) -> InstalledLocalDto {
         lora_base: version.map(SdVersion::lora_family),
         source: row.source.as_str().to_owned(),
         in_place: in_place(&deps.models_dir, row),
+        apart: None,
     }
+}
+
+/// Task M1: gives each of `installed` (one per row of `rows`, in order) what tells it from
+/// another installed model of its name, every kind counted, from where its model file is
+/// ([`model_place`]).
+fn say_what_tells_apart(installed: &mut [InstalledLocalDto], rows: &[store::GenModel]) {
+    let places: Vec<Option<(String, String, bool)>> = rows.iter().map(model_place).collect();
+    let listed: Vec<Installed<'_>> = installed
+        .iter()
+        .zip(&places)
+        .map(|(dto, place)| Installed {
+            name: &dto.name,
+            place: place.as_ref().map(|(repo, path, disk)| {
+                if *disk {
+                    Place::Disk(path)
+                } else {
+                    Place::Hub { repo, path }
+                }
+            }),
+        })
+        .collect();
+    let said = tell_installed_apart(&listed);
+    for (dto, apart) in installed.iter_mut().zip(said) {
+        dto.apart = apart;
+    }
+}
+
+/// Where installed model `row`'s model file is, as `(repository, path, on this computer)`: a
+/// searched file's repository and path from its id (`hf:<owner>/<repo>:<path>`); else its
+/// first part of role `diffusion` or `model`: the file on this computer it uses where it is
+/// (or Studio's copy of it), or its repository and path. `None` when its parts do not say.
+fn model_place(row: &store::GenModel) -> Option<(String, String, bool)> {
+    if let Some((repo, path)) = row.id.strip_prefix("hf:").and_then(|r| r.split_once(':')) {
+        return Some((repo.to_owned(), path.to_owned(), false));
+    }
+    let main = row.parts.as_array()?.iter().find(|p| {
+        let role = p
+            .get("role")
+            .cloned()
+            .map(serde_json::from_value::<models::gen_catalog::GenRole>);
+        matches!(
+            role,
+            Some(Ok(
+                models::gen_catalog::GenRole::Diffusion | models::gen_catalog::GenRole::Model
+            ))
+        )
+    })?;
+    let text = |key: &str| main.get(key).and_then(serde_json::Value::as_str);
+    if let Some(local) = text("local") {
+        return Some((String::new(), local.to_owned(), true));
+    }
+    let (repo, path) = (text("repo")?, text("path")?);
+    (!repo.is_empty()).then(|| (repo.to_owned(), path.to_owned(), false))
 }
 
 /// Whether recipe `recipe_id` takes a high-noise part, and LoRAs; neither for a recipe the
@@ -1202,6 +1260,7 @@ pub(crate) mod tests {
     use crate::dto::{EngineStatusDto, LocalEntryDto, RunDto};
     use crate::dto::{SlotFile, SlotOverride};
     use crate::error::AppResult;
+    use crate::studio::apart::ModelApart;
     use crate::studio::deps::{
         Clock, Endpoint, ForeignFetch, LocalHardware, ProviderSource, StudioSink,
     };
@@ -2001,6 +2060,103 @@ pub(crate) mod tests {
             local.installed_bytes,
             klein().total_bytes() + other.parts[0].size
         );
+    }
+
+    /// Task M1: two installed files of one repository got one name ("<repository> (BF16)"),
+    /// and two files from this computer one name (their file's): each says what tells it from
+    /// the other, its folder; a name no other installed model has says nothing. The names
+    /// stay as saved.
+    #[tokio::test]
+    async fn installed_models_of_one_name_say_what_tells_them_apart() {
+        let scratch = Scratch::new();
+        let deps = deps(gpu(8, 32), &scratch);
+        install_starter(&deps.store, &klein()).await;
+        let part = |path: &str| GenPart {
+            role: GenRole::Diffusion,
+            repo: "someone/Qwen-GGUF".into(),
+            revision: "e".repeat(40),
+            path: path.into(),
+            size: 1_000,
+            sha256: "f".repeat(64),
+            license: "apache-2.0".into(),
+            local: None,
+            folder: None,
+        };
+        for folder in ["turbo", "base"] {
+            let path = format!("{folder}/qwen-BF16.gguf");
+            let id = format!("hf:someone/Qwen-GGUF:{path}");
+            install(
+                &deps.store,
+                &deps.models_dir,
+                &id,
+                None,
+                "Qwen-GGUF (BF16)",
+                "a-future-family",
+                &[&part(&path)],
+            )
+            .await;
+        }
+        for (sha, folder) in [("a", "flux"), ("b", "qwen")] {
+            let file = scratch.path().join(folder).join("model.gguf");
+            let main = GenPart {
+                repo: String::new(),
+                revision: String::new(),
+                path: "model.gguf".into(),
+                local: Some(file.clone()),
+                license: String::new(),
+                ..part("model.gguf")
+            };
+            let mut saved = serde_json::to_value(&main).unwrap();
+            saved["file"] = json!(file.display().to_string());
+            deps.store
+                .insert_gen_model(store::NewGenModel {
+                    id: format!("local:{}", sha.repeat(16)),
+                    catalog_id: None,
+                    name: "model.gguf".into(),
+                    kind: "image".into(),
+                    family: "a-future-family".into(),
+                    recipe_id: None,
+                    parts: json!([saved]),
+                    size_bytes: 1_000,
+                    source: store::GenSource::Import,
+                })
+                .await
+                .unwrap();
+        }
+
+        let local = local_models(&deps).await.unwrap();
+        let said = |id: &str| {
+            let row = local.installed.iter().find(|m| m.id == id).unwrap();
+            (row.name.clone(), row.apart.clone())
+        };
+        let folder = |end: &str| Some(ModelApart::Folder(end.into()));
+        assert_eq!(said(KLEIN), (klein().name, None));
+        assert_eq!(
+            said("hf:someone/Qwen-GGUF:turbo/qwen-BF16.gguf"),
+            ("Qwen-GGUF (BF16)".into(), folder("turbo"))
+        );
+        assert_eq!(
+            said("hf:someone/Qwen-GGUF:base/qwen-BF16.gguf"),
+            ("Qwen-GGUF (BF16)".into(), folder("base"))
+        );
+        assert_eq!(
+            said(&format!("local:{}", "a".repeat(16))),
+            ("model.gguf".into(), folder("flux"))
+        );
+        assert_eq!(
+            said(&format!("local:{}", "b".repeat(16))),
+            ("model.gguf".into(), folder("qwen"))
+        );
+        // It goes to the webview as the lists read it.
+        let row = serde_json::to_value(&local.installed).unwrap();
+        let apart: Vec<&Value> = row
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| &m["apart"])
+            .collect();
+        assert!(apart.contains(&&json!({"folder": "turbo"})), "{apart:?}");
+        assert!(apart.contains(&&Value::Null), "{apart:?}");
     }
 
     /// An installed model this build cannot read (its catalog entry gone and its family

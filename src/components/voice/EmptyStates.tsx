@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { AudioLines, Plus } from "lucide-react";
+import { AudioLines, Info, Plus } from "lucide-react";
 import { VOICE } from "../../lib/words";
 import { useVoice } from "../../store/voice";
 import { NOTICE_CARD, SECONDARY_BUTTON } from "../studio/styles";
@@ -21,6 +21,20 @@ function IconTile() {
   );
 }
 
+/** Why Voice was opened on its way to a model (Task W4: a reply read aloud in a chat with no voice
+ *  model yet), while no model is chosen: over the first run and over Get models. Plain words with
+ *  a small mark, never the accent a link is drawn in (0.3.0 VP2): there is nothing to press. */
+export function GetModelsWhy() {
+  const why = useVoice((s) => (s.modelId === null ? s.getModelsWhy : null));
+  if (why === null) return null;
+  return (
+    <p role="status" data-voice-why className="flex items-start gap-1.5 text-sm text-fg">
+      <Info size={14} aria-hidden className="mt-0.5 shrink-0 text-fg-muted" />
+      {why}
+    </p>
+  );
+}
+
 /** No model chosen yet: the title, one line, and the suggested models as cards. */
 export function FirstRun() {
   const titleId = useId();
@@ -33,6 +47,7 @@ export function FirstRun() {
             {VOICE.firstRun.title}
           </h2>
           <p className="text-sm text-fg-muted">{VOICE.firstRun.intro}</p>
+          <GetModelsWhy />
         </div>
       </div>
       <SuggestedModels />

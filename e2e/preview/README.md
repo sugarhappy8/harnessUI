@@ -34,10 +34,15 @@ endpoint, no runs), `&fits=0` with it (nothing in the catalog fits this computer
 (`someone/Z-Image-Turbo-two-versions`: two main files and two decoders, each pair with one
 name, in folders of their own), to show in its detail panel what tells them apart; it also
 installs two files of one repository, which get one model name, and downloads two more, to show
-what tells them apart on Get models' cards, in the model sheet and in the downloads lists.
+what tells them apart on Get models' cards, in the model sheet and in the downloads lists; and
+(Task M1) two files of one name added from this computer from two folders, one of them fetching
+its extra files, which say their folders.
 `?cut=1` puts a repository whose four files' names differ in two places far apart first among
 the picture results (`someone/flux-dev-long-names`), so a tile too narrow to show both shows each
-name whole, clipped at its edge with an ellipsis.
+name whole, clipped at its edge with an ellipsis; (Task M1) it also installs four files of one
+repository whose long names differ only at their end (two of them run last, on the model sheet's
+Recent tiles, the others its rows), and downloads two more, so the model sheet and both downloads
+lists show them cut in their middle.
 `?wait=line` makes the loaded model's restart wait for a reply, so the chat header shows the
 waiting line with its Cancel (under the ready line, or under "Not loaded · Load" in a chat on
 another model); `?wait=studio` makes a load wait for a local Studio job, so the header says
@@ -80,6 +85,14 @@ it cannot take one: the box keeps it and the line above says why. `?agent=run`: 
 runs a command, whose output comes line by line (with `hold=1` it keeps running). `?agent=ask`: a
 reply first asks to write a file, with an approval card, and goes on once the card is answered.
 The local model of the mock reads no pictures, so a picture in the box shows why Send is off.
+
+Reading aloud (0.3.0): a finished reply's *Read aloud* speaks it a piece at a time.
+`&speak=hold` keeps each piece at "Getting the voice ready…" until the page calls
+`__preview.releaseVoiceSpeak()` (or *Stop reading* cancels it); `&speak=fail`: the voice engine
+stops while it speaks. With `?voice=none` (no voice model) the button opens Voice and says why.
+`&readaloud=1` turns *Read replies aloud* on, so a sent message's reply is read as it is written
+(with `hold=1` it stays being written). `&voiceengine=processor`: the voice engine runs on the
+processor, so its note shows. The Voice block of `mock/ipc.ts` lists Voice's other states.
 
 ## Run it
 

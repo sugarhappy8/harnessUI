@@ -719,8 +719,8 @@ function EntryReview(props: { entry: LocalEntry; local: LocalModels }) {
 }
 
 /** What the model is, who published it (and a link to its files), its summary, and a note
- *  about its name. */
-function Summary(props: { badge: ReactNode; by: string; summary: string | null; note: string | null; link?: ReactNode }) {
+ *  about its name. Voice's model page starts with it too (0.3.0 Task W5). */
+export function Summary(props: { badge: ReactNode; by: string; summary: string | null; note: string | null; link?: ReactNode }) {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -739,22 +739,27 @@ function Summary(props: { badge: ReactNode; by: string; summary: string | null; 
   );
 }
 
+/** A choice's fit as its tile says it: Studio's fit (its word, in its colour), or a fit in
+ *  another section's own words with its dot's colour (Voice's pairs of files, 0.3.0 Task W5). */
+export type ChoiceFit = LocalFit | { dot: string; words: string };
+
 /** One main file to choose: its name on the choice (the backend's: its quantisation, or its
  *  file's name), what tells it from another file the page shows under that name, its own size,
  *  its fit here, and whether it is the best for this computer. */
-interface MainChoice {
+export interface MainChoice {
   value: string;
   label: string;
   /** Said under its name while another file on the page has the same name (default: nothing). */
   apart?: string | null;
   sizeBytes: number;
-  fit: LocalFit;
+  fit: ChoiceFit;
   /** `false` while the file's set-up lacks a part: its fit is not said (default: said). */
   fitKnown?: boolean;
   best: boolean;
 }
 
-const TILE =
+/** A choice's tile in the panel (a main file here, a pair of files in Voice's page). */
+export const TILE =
   "group relative flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-surface px-3 pt-3 pb-2.5 text-left " +
   "transition-colors data-[state=checked]:border-accent data-[state=checked]:bg-accent/5 " +
   "data-[state=checked]:shadow-[inset_0_0_0_1px_var(--accent)]";
@@ -762,9 +767,9 @@ const TILE =
 /** How the tiles are laid out: `narrow`, three to a row in the panel, while every choice is
  *  named by a quantisation or precision; `wide`, two to a row, once a choice shows a file's
  *  name, which a narrow tile has no room for; `alone`, a file with no other, across the row. */
-type TileLayout = "narrow" | "wide" | "alone";
+export type TileLayout = "narrow" | "wide" | "alone";
 
-const TILES: Record<TileLayout, string> = {
+export const TILES: Record<TileLayout, string> = {
   narrow: "grid grid-cols-[repeat(auto-fill,minmax(min(100%,11.5rem),1fr))] gap-x-2 gap-y-3.5 pt-2.5",
   wide: "grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-x-2 gap-y-3.5 pt-2.5",
   alone: "grid grid-cols-1 gap-x-2 gap-y-3.5 pt-2.5",
@@ -855,7 +860,7 @@ export function MainFileList(props: {
 }
 
 /** A radio's circle, filled while it is the one chosen. */
-function RadioMark() {
+export function RadioMark() {
   return (
     <span
       aria-hidden
@@ -893,9 +898,12 @@ function CutLine(props: { line: "name" | "under"; full: string; shown: string; t
 /** A main file choice's words: its name and size, what tells it from another file of that name
  *  (on a line of its own), its fit word (with its colour), and the best for this computer's
  *  mark. `name` and `under` are its name and that line as drawn: cut in the middle where the
- *  tile has no room for them, the whole of each still read by a screen reader. */
-function ChoiceBody(props: { choice: MainChoice; name: string; under: string; mark: ReactNode }) {
+ *  tile has no room for them, the whole of each still read by a screen reader. Voice's page
+ *  draws its pairs of files with it too (0.3.0 Task W5). */
+export function ChoiceBody(props: { choice: MainChoice; name: string; under: string; mark: ReactNode }) {
   const { choice: c } = props;
+  const fit =
+    "word" in c.fit ? { dot: fitDotClass(c.fit), words: LOCAL_FIT_WORDS[c.fit.word] ?? LOCAL_FIT_WORDS.notHere } : c.fit;
   return (
     <>
       <span className="flex min-w-0 items-center gap-2">
@@ -915,8 +923,8 @@ function ChoiceBody(props: { choice: MainChoice; name: string; under: string; ma
       )}
       {c.fitKnown !== false && (
         <span className="flex items-start gap-1.5 pl-6 text-sm text-fg-muted">
-          <span className={`mt-1.5 inline-block size-2 shrink-0 rounded-full ${fitDotClass(c.fit)}`} aria-hidden />
-          {LOCAL_FIT_WORDS[c.fit.word] ?? LOCAL_FIT_WORDS.notHere}
+          <span className={`mt-1.5 inline-block size-2 shrink-0 rounded-full ${fit.dot}`} aria-hidden />
+          {fit.words}
         </span>
       )}
       {c.best && (
@@ -930,7 +938,7 @@ function ChoiceBody(props: { choice: MainChoice; name: string; under: string; ma
 }
 
 /** Why Download is off, in words. */
-function Why(props: { children: ReactNode }) {
+export function Why(props: { children: ReactNode }) {
   return (
     <p className="flex items-start gap-2 text-sm font-medium text-warning">
       <AlertTriangle size={15} aria-hidden className="mt-0.5 shrink-0" />
@@ -942,8 +950,9 @@ function Why(props: { children: ReactNode }) {
 /** The panel's foot, kept in view at the bottom while the panel scrolls: the warnings, the
  *  total and Download (off, with `why`, while it would fail; "Installed" for a model already
  *  here, with *Use it* given `onUse`), or how far its download got, with Pause and Cancel, and
- *  once it is done, "Ready" with *Use it*. */
-function ActionBar(props: {
+ *  once it is done, "Ready" with *Use it*. Given `instead` (Voice's page of a model that cannot
+ *  run, 0.3.0 Task W5), that stands where Download would be, and no Download is drawn. */
+export function ActionBar(props: {
   total: number | null;
   /** How many required parts have no file: with any, the total is a floor and says so. */
   missing?: number;
@@ -959,6 +968,7 @@ function ActionBar(props: {
   error: ErrorInfo | null;
   onDismiss(): void;
   onDownload(): void;
+  instead?: ReactNode;
 }) {
   const whyId = useId();
   return (
@@ -996,6 +1006,8 @@ function ActionBar(props: {
                 </button>
               )}
             </>
+          ) : props.instead !== undefined ? (
+            <div className="min-w-0 flex-1">{props.instead}</div>
           ) : (
             <button
               type="button"
@@ -1083,8 +1095,9 @@ export function OtherFiles(props: { repo: LocalRepo; run(action: () => void): vo
 }
 
 /** Every file of the repository, at the commit it was read at, on Hugging Face: 0.1.2's plain
- *  download stays within reach for any file the panel does not list (design 7.3). */
-function FilesLink(props: { repo: LocalRepo }) {
+ *  download stays within reach for any file the panel does not list (design 7.3). Voice's page
+ *  links its repository's files with it too (0.3.0 Task W5). */
+export function FilesLink(props: { repo: Pick<LocalRepo, "repo" | "commit"> }) {
   const [error, setError] = useState<ErrorInfo | null>(null);
   return (
     <span className="flex flex-col items-end gap-0.5 text-sm">

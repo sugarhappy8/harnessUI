@@ -17,6 +17,7 @@ import type {
   InstalledLocal,
   LocalModels,
   LocalRepo,
+  ModelApart,
   ModelFiles,
   Part,
   PlannedSlot,
@@ -300,12 +301,13 @@ describe("ModelFilesSection", () => {
   it("a file another installed model has names that model with what tells it from another of its name", async () => {
     const repo = "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized";
     const name = "Qwen-Image-2.1-Uncensored-Omni-Quantized (BF16)";
-    const twin = (path: string): InstalledLocal => {
+    // What tells them apart, as the backend says it (Task M1: `InstalledLocal.apart`).
+    const twin = (path: string, apart: ModelApart): InstalledLocal => {
       const id = `hf:${repo}:${path}`;
-      return { ...devCopy, id, name, source: "search", model: { ...devCopy.model, id, displayName: name } };
+      return { ...devCopy, id, name, source: "search", model: { ...devCopy.model, id, displayName: name }, apart };
     };
-    const top = twin("qwen-image-2.1-step90000-BF16.gguf");
-    const deep = twin("qwen-image-2.1-step90000-BF16/diffusion_pytorch_model.safetensors");
+    const top = twin("qwen-image-2.1-step90000-BF16.gguf", { folder: "" });
+    const deep = twin("qwen-image-2.1-step90000-BF16/diffusion_pytorch_model.safetensors", { folder: "qwen-image-2.1-step90000-BF16" });
     await load({ ...LOCAL, installed: [top, deep, ...LOCAL.installed] });
     const files = (id: string, vae: string): ModelFiles => ({
       ...OTHER_FILES[devCopy.id]!,

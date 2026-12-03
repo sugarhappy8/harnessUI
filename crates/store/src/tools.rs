@@ -415,6 +415,43 @@ fn attachments_for_chat(conn: &Connection, chat: ChatId) -> Result<Vec<Attachmen
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Task M1: deletes the attachments `ids` (unknown ones are passed over) and returns the files
+/// they pointed at that no other attachment still uses, each once.
+fn forget_attachments(
+    conn: &mut Connection,
+    ids: &[AttachmentId],
+) -> Result<Vec<String>, StoreError> {
+    let tx = conn.transaction()?;
+    let mut paths: Vec<String> = Vec::new();
+    for id in ids {
+        let path: Option<String> = tx
+            .query_row(
+                "SELECT bytes_path FROM attachments WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(path) = path else { continue };
+        tx.execute("DELETE FROM attachments WHERE id = ?1", [id])?;
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    let mut unused = Vec::new();
+    for path in paths {
+        let still_used: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM attachments WHERE bytes_path = ?1)",
+            [&path],
+            |r| r.get(0),
+        )?;
+        if !still_used {
+            unused.push(path);
+        }
+    }
+    tx.commit()?;
+    Ok(unused)
+}
+
 impl Store {
     /// Records a tool call requested by an assistant message.
     ///
@@ -489,6 +526,15 @@ impl Store {
     /// Records an attachment's metadata (the bytes are written by the caller).
     pub async fn insert_attachment(&self, new: NewAttachment) -> Result<AttachmentId, StoreError> {
         self.call(move |c| insert_attachment(c, new)).await
+    }
+
+    /// Task M1: forgets the attachments a refused send saved, which no message refers to;
+    /// returns the files no other attachment still uses, for the caller to delete.
+    pub async fn forget_attachments(
+        &self,
+        ids: Vec<AttachmentId>,
+    ) -> Result<Vec<String>, StoreError> {
+        self.call(move |c| forget_attachments(c, &ids)).await
     }
 
     /// Returns the attachment, or `None`.
@@ -811,6 +857,52 @@ mod tests {
         assert_eq!(
             store.attachments_for_chat(other).await.expect("list").len(),
             1
+        );
+    }
+
+    /// Task M1: the attachments a refused send saved are forgotten, and the files no other
+    /// attachment still uses are returned for deletion.
+    #[tokio::test]
+    async fn forgotten_attachments_give_back_the_files_nothing_else_uses() {
+        let (store, chat, _msg) = setup().await;
+        let new = |path: &str| NewAttachment {
+            chat_id: chat,
+            sha256: "cd".repeat(32),
+            mime: "image/png".into(),
+            file_name: "picture.png".into(),
+            size_bytes: 5,
+            bytes_path: path.into(),
+            extracted_text: None,
+        };
+        let earlier = store
+            .insert_attachment(new("blobs/shared"))
+            .await
+            .expect("earlier");
+        let a = store
+            .insert_attachment(new("blobs/shared"))
+            .await
+            .expect("a");
+        let b = store
+            .insert_attachment(new("blobs/only-these"))
+            .await
+            .expect("b");
+        let c = store
+            .insert_attachment(new("blobs/only-these"))
+            .await
+            .expect("c");
+
+        let files = store
+            .forget_attachments(vec![a, b, c, AttachmentId(4242)])
+            .await
+            .expect("forget");
+        assert_eq!(files, vec!["blobs/only-these".to_owned()]);
+        for id in [a, b, c] {
+            assert!(store.get_attachment(id).await.expect("get").is_none());
+        }
+        assert!(store.get_attachment(earlier).await.expect("get").is_some());
+        assert_eq!(
+            store.forget_attachments(Vec::new()).await.expect("none"),
+            Vec::<String>::new()
         );
     }
 }

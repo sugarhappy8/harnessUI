@@ -67,6 +67,13 @@ async function show(parts: ReferencePart[], extra: Partial<Parameters<typeof Hol
 }
 
 const slider = (name: string) => screen.getByRole("slider", { name });
+/** The words `el`'s `aria-describedby` points at. */
+const describedBy = (el: HTMLElement) =>
+  (el.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .map((id) => document.getElementById(id)?.textContent ?? "")
+    .join(" ")
+    .trim();
 const key = (el: HTMLElement, k: string, more: KeyboardEventInit = {}) =>
   act(async () => {
     fireEvent.keyDown(el, { key: k, ...more });
@@ -207,7 +214,7 @@ describe("a part, by keyboard", () => {
     expect(screen.queryByRole("slider")).toBeNull();
   });
 
-  it("adds a part in the widest stretch not picked, with Add a part; none when no more parts can be picked", async () => {
+  it("adds a part in the widest stretch not picked, with Add a part; off, with why, when no more parts can be picked", async () => {
     await show([{ file: 0, start: 3, end: 12 }]);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Add a part" }));
@@ -215,7 +222,33 @@ describe("a part, by keyboard", () => {
     expect(slider("Part 2").getAttribute("aria-valuetext")).toBe("0:20.0 to 0:22.0");
     cleanup();
     await show([{ file: 0, start: 3, end: 12 }], { canAdd: false });
-    expect(screen.queryByRole("button", { name: "Add a part" })).toBeNull();
+    const add = screen.getByRole("button", { name: "Add a part" }) as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+    screen.getByText("At most 15 parts.");
+    expect(describedBy(add)).toContain("At most 15 parts.");
+  });
+
+  it("is off, with why, when no free second is left in the file", async () => {
+    const seen = vi.fn();
+    await show(
+      [
+        { file: 0, start: 0, end: 14.5 },
+        { file: 0, start: 15, end: 30 },
+      ],
+      { seen },
+    );
+    const add = screen.getByRole("button", { name: "Add a part" }) as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+    screen.getByText("No free second left for another part.");
+    expect(describedBy(add)).toContain("No free second left for another part.");
+    await act(async () => {
+      fireEvent.click(add);
+    });
+    expect(seen).not.toHaveBeenCalled();
+    // A part made shorter leaves room: it is on again, and says nothing.
+    await key(slider("End of part 1"), "Home");
+    expect((screen.getByRole("button", { name: "Add a part" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText("No free second left for another part.")).toBeNull();
   });
 });
 

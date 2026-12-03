@@ -26,9 +26,13 @@
 //! - **A name** is 1 to 40 characters once trimmed, has no colon (`:` or the full-width `：`,
 //!   which also end a name in a "Name:" line), and is unique without regard to case. A rename
 //!   keeps the same rules.
+//!   The reference is written under another name, put on the disk, then given its own name,
+//!   so a power cut never leaves an empty one under a saved voice.
 //! - **Delete** forgets the row, then removes what the app made in the voice's folder (its
 //!   reference, and a reference left half written) and the folder when nothing else is in
 //!   it. A clip spoken in the voice keeps its row and its sound.
+//! - **At start-up** a voice's folder that no row owns (the app closed between writing the
+//!   reference and saving the row) is swept the same way ([`sweep_orphans`]).
 //!
 //! **Privacy.** No error, log line or `Debug` output holds a voice's name, a file's name or a
 //! path: a file's problem is a fixed sentence, and the errors are `super::errors`' fixed
@@ -286,10 +290,16 @@ fn file_name(path: &str) -> String {
 /// Reads the file at `path` off the async runtime's threads, in its turn, and measures it.
 /// The error is the sentence the dialog shows beside it.
 async fn hear(path: &str) -> Result<Heard, &'static str> {
-    let path = PathBuf::from(path);
-    let _turn = DECODE_TURN.lock().await;
-    tokio::task::spawn_blocking(move || {
-        let decoded = decode::decode_file(&path).map_err(|e| file_problem(&path, e))?;
+    hear_with(PathBuf::from(path), decode::decode_file).await
+}
+
+/// [`hear`] with `decode` reading the file.
+async fn hear_with(
+    path: PathBuf,
+    decode: impl FnOnce(&Path) -> Result<decode::Decoded, DecodeError> + Send + 'static,
+) -> Result<Heard, &'static str> {
+    in_decode_turn(move || {
+        let decoded = decode(&path).map_err(|e| file_problem(&path, e))?;
         let speech = reference::speech_seconds(&decoded.samples);
         if speech <= 0.0 {
             return Err(errors::FILE_NO_SOUND);
@@ -308,6 +318,19 @@ async fn hear(path: &str) -> Result<Heard, &'static str> {
     .await
     // The reading task ended without an answer: the file is taken as broken.
     .unwrap_or(Err(errors::FILE_DAMAGED))
+}
+
+/// Runs `work` off the async runtime's threads in the decode turn ([`DECODE_TURN`]), which the
+/// work itself holds until it ends: a call dropped while it runs (the dialog closed) does not
+/// let a second decode start beside it. `None` when the work ended without an answer.
+async fn in_decode_turn<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let turn = DECODE_TURN.lock().await;
+    tokio::task::spawn_blocking(move || {
+        let _turn = turn;
+        work()
+    })
+    .await
+    .ok()
 }
 
 /// The sentence for a file `decode_file` could not read.
@@ -451,8 +474,7 @@ async fn make_reference(
 /// read when it was added, so it has changed or gone since.
 async fn read_again(path: &str, record: bool) -> AppResult<(Vec<f32>, Option<Source>)> {
     let path = PathBuf::from(path);
-    let _turn = DECODE_TURN.lock().await;
-    tokio::task::spawn_blocking(move || {
+    in_decode_turn(move || {
         let source = if record {
             let (sha256, bytes) = sha256_file(&path).ok_or_else(errors::recording_unreadable)?;
             Some((sha256, bytes))
@@ -468,7 +490,7 @@ async fn read_again(path: &str, record: bool) -> AppResult<(Vec<f32>, Option<Sou
         Ok((decoded.samples, source))
     })
     .await
-    .unwrap_or_else(|_| Err(errors::recording_unreadable()))
+    .unwrap_or_else(|| Err(errors::recording_unreadable()))
 }
 
 /// The SHA-256 of the file at `path`, in lowercase hex, and its size in bytes; `None` when it
@@ -599,13 +621,32 @@ fn write_reference(home: &Path, bytes: &[u8]) -> std::io::Result<()> {
         "{PARTIAL_START}{}{PARTIAL_END}",
         uuid::Uuid::new_v4().simple()
     ));
-    let written = std::fs::write(&partial, bytes)
-        .and_then(|()| std::fs::rename(&partial, home.join(REFERENCE_FILE)));
+    let written = write_synced(&partial, bytes)
+        .and_then(|()| std::fs::rename(&partial, home.join(REFERENCE_FILE)))
+        .and_then(|()| sync_folder(home));
     if written.is_err() {
         let _ = std::fs::remove_file(&partial);
         let _ = std::fs::remove_dir(home);
     }
     written
+}
+
+/// Writes `bytes` to a new file at `path` and waits until they are on the disk, so a power
+/// cut after the rename that follows never leaves an empty or half-written reference.
+fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(path)?;
+    std::io::Write::write_all(&mut file, bytes)?;
+    file.sync_all()
+}
+
+/// Waits until the names in folder `folder` are on the disk (the rename of a reference), where
+/// the system allows a folder to be opened for that (Unix); elsewhere nothing to do.
+fn sync_folder(folder: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    std::fs::File::open(folder)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = folder;
+    Ok(())
 }
 
 /// Removes what the app made in a voice's folder `home`: its reference and any reference left
@@ -677,6 +718,51 @@ pub(crate) async fn reference(store: &store::Store, folder: &Path, id: &str) -> 
     tokio::fs::read(reference_path(folder, id))
         .await
         .map_err(|_| errors::reference_missing())
+}
+
+/// At start-up: removes what the app made in each folder of `voices` that no voice owns (the
+/// app closed between writing a reference and saving its row), and the folder when nothing
+/// else is in it, in the Voice folder the settings name (else `default_folder`). Only a
+/// folder whose name is a voice id (a UUID as the app writes it) and that no row has is
+/// touched; anything else in the Voice folder stays. Returns how many were swept; only that
+/// count is logged.
+pub(crate) async fn sweep_orphans(store: &store::Store, default_folder: &Path) -> usize {
+    let folder = super::clips::voice_folder(store, default_folder).await;
+    let owned: std::collections::BTreeSet<String> = match store.voices().await {
+        Ok(rows) => rows.into_iter().map(|row| row.id).collect(),
+        Err(e) => {
+            tracing::warn!("voice folders were not swept: the voices could not be read: {e}");
+            return 0;
+        }
+    };
+    let voices = folder.join(VOICES_FOLDER);
+    let swept = tokio::task::spawn_blocking(move || {
+        let Ok(entries) = std::fs::read_dir(&voices) else {
+            return 0;
+        };
+        let orphans = entries.flatten().filter(|entry| {
+            let name = entry.file_name();
+            // Never a link: only a folder of its own is looked into.
+            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && name
+                    .to_str()
+                    .is_some_and(|id| is_voice_id(id) && !owned.contains(id))
+        });
+        orphans
+            .filter(|entry| remove_voice_files(&entry.path()).is_ok())
+            .count()
+    })
+    .await
+    .unwrap_or(0);
+    if swept > 0 {
+        tracing::info!(folders = swept, "voice folders no voice owns were swept");
+    }
+    swept
+}
+
+/// Whether `name` is a voice id as the app writes it: a UUID, lowercase, with its hyphens.
+fn is_voice_id(name: &str) -> bool {
+    uuid::Uuid::parse_str(name).is_ok_and(|id| id.hyphenated().to_string() == name)
 }
 
 #[cfg(test)]

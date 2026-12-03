@@ -651,27 +651,44 @@ pub async fn send_message(
     // [0.0.6] A local model's server counts each share in its own tokens, documents' and
     // mentions' alike.
     let counter = target.local.then_some(&target.client);
-    let mention_parts = crate::mentions::attach(
-        &app,
-        &state,
-        chat_id,
-        mentions,
-        n_ctx,
-        documents.len(),
-        counter,
-    )
-    .await?;
-    let mut parts = copied;
-    parts.extend(crate::attachments::save_images(&app, &state, chat_id, &images).await?);
-    parts.extend(
-        crate::attachments::save_documents(
+    // Task M1: each step saves all of its attachments or none; what the steps before saved is
+    // taken back when a later one refuses the send, so a refused send leaves no file behind.
+    // The edited message's attachments it copies are not its own and stay.
+    let mut saved = Vec::new();
+    let stored = async {
+        let mention_parts = crate::mentions::attach(
+            &app,
+            &state,
+            chat_id,
+            mentions,
+            n_ctx,
+            documents.len(),
+            counter,
+        )
+        .await?;
+        saved.extend(mention_parts.iter().cloned());
+        let image_parts = crate::attachments::save_images(&app, &state, chat_id, &images).await?;
+        saved.extend(image_parts.iter().cloned());
+        let document_parts = crate::attachments::save_documents(
             &app, &state, chat_id, &documents, n_ctx, shared_by, counter,
         )
-        .await?,
-    );
-    parts.extend(mention_parts);
-    let content = user_content(&text, parts);
-    let user_id = store_user_message(&state.store, &slot, parent_id, content, text.clone()).await?;
+        .await?;
+        saved.extend(document_parts.iter().cloned());
+        let mut parts = copied;
+        parts.extend(image_parts);
+        parts.extend(document_parts);
+        parts.extend(mention_parts);
+        let content = user_content(&text, parts);
+        store_user_message(&state.store, &slot, parent_id, content, text.clone()).await
+    }
+    .await;
+    let user_id = match stored {
+        Ok(id) => id,
+        Err(e) => {
+            crate::attachments::take_back(&state.store, &saved).await;
+            return Err(e);
+        }
+    };
     if chat.title == NEW_CHAT_TITLE {
         let first = if text.is_empty() {
             "Image"
@@ -1347,6 +1364,33 @@ mod tests {
         assert!(before.contains("copied_alone("));
         let send = after.split_once("\n}\n").unwrap().0;
         assert!(send.contains("store_user_message("));
+    }
+
+    /// Task M1: a send refused after it saved some of its attachments (a later picture or file
+    /// that can't be read, a message that can't be stored) takes back what it saved
+    /// (`attachments::take_back`, whose tests show nothing is left), and only that: the edited
+    /// message's attachments it copies are not its own. A command cannot be run in a test, so
+    /// this checks the send's steps.
+    #[test]
+    fn a_refused_send_takes_back_what_it_saved() {
+        // A checkout on Windows ends its lines in "\r\n".
+        let source = include_str!("chat.rs").replace("\r\n", "\n");
+        let send = source.split_once("pub async fn send_message(").unwrap().1;
+        let send = send.split_once("\n}\n").unwrap().0;
+        let (saving, after) = send
+            .split_once("take_back(")
+            .expect("a refused send takes back what it saved");
+        for step in [
+            "mentions::attach(",
+            "save_images(",
+            "save_documents(",
+            "store_user_message(",
+        ] {
+            assert!(saving.contains(step), "{step} is taken back when refused");
+        }
+        let taken = after.split_once(')').unwrap().0;
+        assert!(!taken.contains("copied"), "copied attachments are kept");
+        assert!(after.contains("generate("), "the turn runs once stored");
     }
 
     /// [0.0.7 P6a review] Edit and resend sends the edited message's attachments and nothing

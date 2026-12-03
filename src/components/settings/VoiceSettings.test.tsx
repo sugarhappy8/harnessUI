@@ -1,0 +1,255 @@
+// Settings → Voice (0.3.0 Task W4, design 6.7): the default voice model and voice, *Read replies
+// aloud* (off), the read-aloud speed, *Keep the voice engine loaded*, *Run voice on*, and the
+// folder Voice keeps its clips and voices in; the processor note while Voice runs there (design
+// 6.2); and *Manage voices* with the person's voices (Task W3's list). Opening the page reads
+// what is saved and sends nothing; each change sends one patch of its own fields through
+// `voice_set_prefs`, and a refusal is said in plain words beside its control.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type { DownloadGroup } from "../../lib/types";
+
+const ipc = vi.hoisted(() => ({
+  isTauri: () => true,
+  listDownloads: vi.fn<() => Promise<DownloadGroup[]>>(async () => []),
+  onDownloadProgress: vi.fn(async () => () => undefined),
+}));
+vi.mock("../../lib/ipc", () => ipc);
+vi.mock("../voice/api");
+vi.mock("../studio/api");
+const dialog = vi.hoisted(() => ({ open: vi.fn() }));
+vi.mock("@tauri-apps/plugin-dialog", () => dialog);
+
+const api = await import("../voice/api");
+const { CHATTERBOX, ENGINE, KOKORO, models, PREFS, QWEN, QWEN_READY, SOPRANO, VOICES } = await import("../voice/testing/fixtures");
+const { answers, click, flush } = await import("../voice/testing/voice");
+const { useVoice } = await import("../../store/voice");
+const { UiProviders } = await import("../ui/UiProviders");
+const { VoiceSettings } = await import("./VoiceSettings");
+
+// jsdom has none of what Radix Select measures and captures with.
+Element.prototype.hasPointerCapture ??= () => false;
+Element.prototype.setPointerCapture ??= () => {};
+Element.prototype.releasePointerCapture ??= () => {};
+Element.prototype.scrollIntoView ??= () => {};
+
+const INITIAL = useVoice.getState();
+const SAVED = { ...PREFS, defaultModelId: KOKORO.id };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  useVoice.setState(INITIAL, true);
+});
+afterEach(cleanup);
+
+async function shown(saved: Parameters<typeof answers>[0] = {}) {
+  answers({ models: models([KOKORO, CHATTERBOX, QWEN]), prefs: SAVED, ...saved });
+  await act(async () => {
+    render(
+      <UiProviders>
+        <VoiceSettings />
+      </UiProviders>,
+    );
+  });
+  await flush();
+}
+
+/** Opens a Radix select and picks `option`. */
+async function choose(name: string, option: string) {
+  await act(async () => {
+    fireEvent.pointerDown(screen.getByRole("combobox", { name }), { button: 0, ctrlKey: false, pointerType: "mouse" });
+  });
+  await click(screen.getByRole("option", { name: option }));
+}
+
+function options(name: string): string[] {
+  fireEvent.pointerDown(screen.getByRole("combobox", { name }), { button: 0, ctrlKey: false, pointerType: "mouse" });
+  const all = screen.getAllByRole("option").map((o) => o.textContent ?? "");
+  fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+  return all;
+}
+
+const before = (a: HTMLElement, b: HTMLElement) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+
+describe("Settings → Voice", () => {
+  it("reads what Voice has saved when it opens, and sends nothing", async () => {
+    await shown();
+    expect(api.voicePrefs).toHaveBeenCalledTimes(1);
+    expect(api.voiceModels).toHaveBeenCalledTimes(1);
+    expect(api.voiceSetPrefs).not.toHaveBeenCalled();
+    expect(api.voiceSpeak).not.toHaveBeenCalled();
+  });
+
+  it("shows design 6.7's controls in its order, as saved", async () => {
+    await shown();
+    const model = screen.getByRole("combobox", { name: "Default voice model" });
+    expect(model.textContent).toContain("Kokoro 82M");
+    // Kokoro's default voice, by its name.
+    const voice = screen.getByRole("combobox", { name: "Default voice" });
+    expect(voice.textContent).toContain("af_heart");
+    const readAloud = screen.getByRole("switch", { name: "Read replies aloud" });
+    expect(readAloud.getAttribute("aria-checked")).toBe("false");
+    const speed = screen.getByRole("group", { name: "Read-aloud speed" });
+    expect(within(speed).getAllByRole("button").map((b) => b.textContent)).toEqual(["0.75×", "1×", "1.25×", "1.5×"]);
+    expect(within(speed).getByRole("button", { name: "1×" }).getAttribute("aria-pressed")).toBe("true");
+    const keep = screen.getByRole("combobox", { name: "Keep the voice engine loaded" });
+    expect(keep.textContent).toContain("5 minutes");
+    const auto = screen.getByRole("radio", { name: "Automatic" }) as HTMLInputElement;
+    expect(auto.checked).toBe(true);
+    const folder = screen.getByText("harnessUI/voice in your home folder");
+    const order = [model, voice, readAloud, speed, keep, auto, folder];
+    for (let i = 1; i < order.length; i++) expect(before(order[i - 1]!, order[i]!), `${i}`).toBe(true);
+  });
+
+  it("names the speed chips by the visible words above them (0.3.0 VP2)", async () => {
+    await shown();
+    // A screen reader hears the same words a sighted person reads: the group is
+    // named by the label on the page, not by a second copy of it.
+    const speed = screen.getByRole("group", { name: "Read-aloud speed" });
+    const by = speed.getAttribute("aria-labelledby");
+    expect(by).toBeTruthy();
+    const label = document.getElementById(by!);
+    expect(label?.textContent).toBe("Read-aloud speed");
+    expect(before(label!, speed)).toBe(true);
+    expect(speed.hasAttribute("aria-label")).toBe(false);
+  });
+
+  it("sends each change on its own, once", async () => {
+    await shown();
+    await click(screen.getByRole("switch", { name: "Read replies aloud" }));
+    expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ readAloud: true });
+    expect(screen.getByRole("switch", { name: "Read replies aloud" }).getAttribute("aria-checked")).toBe("true");
+    await click(screen.getByRole("button", { name: "1.25×" }));
+    expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ readSpeed: 1.25 });
+    await choose("Keep the voice engine loaded", "Until the app quits");
+    expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ keepLoadedMinutes: 0 });
+    await click(screen.getByRole("radio", { name: "Processor only" }));
+    expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ runOn: "processor" });
+    expect(api.voiceSetPrefs).toHaveBeenCalledTimes(4);
+  });
+
+  it("offers the engine's times from a minute to an hour, and until the app quits", async () => {
+    await shown();
+    expect(options("Keep the voice engine loaded")).toEqual([
+      "1 minute",
+      "5 minutes",
+      "10 minutes",
+      "15 minutes",
+      "30 minutes",
+      "1 hour",
+      "Until the app quits",
+    ]);
+  });
+
+  it("lists the model's own voices for the default voice; with a model that clones, the person's voices too", async () => {
+    await shown();
+    // Kokoro: its own voices, and none of the person's (it does not clone).
+    expect(options("Default voice")).toEqual(KOKORO.voices);
+    await choose("Default voice", "af_bella");
+    expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ defaultVoice: { kind: "builtIn", name: "af_bella" } });
+    cleanup();
+    // Chatterbox: the person's voices, then its one voice called "default".
+    await shown({ prefs: { ...SAVED, defaultModelId: CHATTERBOX.id } });
+    expect(options("Default voice")).toEqual(["Mira", "Tom", "Default voice"]);
+    await choose("Default voice", "Mira");
+    expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ defaultVoice: { kind: "own", voiceId: VOICES[0]!.id } });
+  });
+
+  it("another default model is one change: a built-in voice it lacks goes back to its default voice with it", async () => {
+    await shown({ prefs: { ...SAVED, defaultVoice: { kind: "builtIn", name: "af_bella" } } });
+    await choose("Default voice model", "Chatterbox Turbo");
+    expect(api.voiceSetPrefs).toHaveBeenCalledTimes(1);
+    expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ defaultModelId: CHATTERBOX.id, defaultVoice: { kind: "default" } });
+  });
+
+  it("another default model that can use the voice chosen keeps it", async () => {
+    await shown({ prefs: { ...SAVED, defaultModelId: CHATTERBOX.id, defaultVoice: { kind: "own", voiceId: VOICES[0]!.id } } });
+    await choose("Default voice model", "Qwen3-TTS 1.7B Base");
+    expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ defaultModelId: QWEN.id });
+  });
+
+  it("with a model of one voice says so in place of a list; with one that needs the person's voice and none made, says what it needs", async () => {
+    await shown({ models: models([SOPRANO]), prefs: { ...SAVED, defaultModelId: SOPRANO.id } });
+    expect(screen.queryByRole("combobox", { name: "Default voice" })).toBeNull();
+    screen.getByText("One voice");
+    cleanup();
+    await shown({ models: models([QWEN_READY]), voices: [], prefs: { ...SAVED, defaultModelId: QWEN.id } });
+    expect(screen.queryByRole("combobox", { name: "Default voice" })).toBeNull();
+    screen.getByText("This model has no voices of its own. It needs a voice made from your audio.");
+  });
+
+  it("says a refusal beside its control in plain words, and the control keeps what is saved", async () => {
+    await shown();
+    vi.mocked(api.voiceSetPrefs).mockRejectedValueOnce({
+      code: "voice_prefs_invalid",
+      message: "The read-aloud speed must be between 0.75× and 1.5×.",
+      nextStep: "",
+      details: "",
+    });
+    await click(screen.getByRole("button", { name: "1.5×" }));
+    const speed = screen.getByRole("group", { name: "Read-aloud speed" });
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe("The read-aloud speed must be between 0.75× and 1.5×.");
+    // Beside the speed, not at the top of the page.
+    expect(speed.parentElement!.contains(alert)).toBe(true);
+    expect(within(speed).getByRole("button", { name: "1×" }).getAttribute("aria-pressed")).toBe("true");
+    // The next change clears it.
+    await click(screen.getByRole("button", { name: "1.25×" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says why Voice runs on the processor, while it does", async () => {
+    await shown({ engine: { ...ENGINE, state: "ready", modelId: KOKORO.id, onProcessor: true, note: "studioWorking" } });
+    screen.getByText("Voice runs on the processor while Studio is working.");
+    cleanup();
+    await shown();
+    expect(screen.queryByText("Voice runs on the processor while Studio is working.")).toBeNull();
+  });
+
+  it("changes the folder for new clips and voices, says those made stay where they are, and goes back to the default", async () => {
+    await shown();
+    dialog.open.mockResolvedValue("/home/me/Voice clips");
+    await click(screen.getByRole("button", { name: "Change…" }));
+    expect(dialog.open).toHaveBeenCalledWith({ directory: true, multiple: false });
+    expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ folder: "/home/me/Voice clips" });
+    screen.getByText("/home/me/Voice clips");
+    screen.getByText("New clips and voices go to the new folder; those made already stay where they are.");
+    await click(screen.getByRole("button", { name: "Use the default folder" }));
+    expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ folder: null });
+    screen.getByText("harnessUI/voice in your home folder");
+    expect(screen.queryByRole("button", { name: "Use the default folder" })).toBeNull();
+    // The folder dialog closed without a folder: nothing is sent.
+    dialog.open.mockResolvedValue(null);
+    await click(screen.getByRole("button", { name: "Change…" }));
+    expect(api.voiceSetPrefs).toHaveBeenCalledTimes(2);
+  });
+
+  it("with no voice model, says so and offers Get models, which opens Voice there", async () => {
+    const opened = vi.fn();
+    window.addEventListener("app:open-voice", opened);
+    await shown({ models: models([]), prefs: PREFS });
+    screen.getByText("No voice model yet.");
+    expect(screen.queryByRole("combobox", { name: "Default voice model" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Default voice" })).toBeNull();
+    await click(screen.getByRole("button", { name: "Get models" }));
+    expect((opened.mock.calls[0]![0] as CustomEvent).detail).toBe("models");
+    window.removeEventListener("app:open-voice", opened);
+  });
+
+  it("Manage voices shows the person's voices here, with Make a voice", async () => {
+    const opened = vi.fn();
+    window.addEventListener("app:open-voice", opened);
+    await shown();
+    screen.getByText("2 voices");
+    const manage = screen.getByRole("button", { name: "Manage voices" });
+    expect(manage.getAttribute("aria-expanded")).toBe("false");
+    await click(manage);
+    expect(manage.getAttribute("aria-expanded")).toBe("true");
+    const list = screen.getByRole("list", { name: "Your voices" });
+    within(list).getByText("Mira");
+    within(list).getByText("Tom");
+    await click(screen.getByRole("button", { name: "Make a voice from your audio" }));
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(useVoice.getState().makeVoiceOpen).toBe(true);
+    window.removeEventListener("app:open-voice", opened);
+  });
+});

@@ -16,6 +16,9 @@
   --fg-muted: #5d5f6b;
   --border: #e3e3ea;
   --border-strong: #cdced8;
+  /* [0.3.0 VP2] An off switch's track (SwitchField): 3:1 or more against the page, the grey and
+     a dialog, and the thumb (--surface) on it the same; --bg-muted was 1.2:1. */
+  --switch-off: #82848f;
   --accent: #4f56d9;
   --accent-2: #9a4fe0;
   --accent-fg: #ffffff;
@@ -40,6 +43,7 @@
     --fg-muted: #9a9cab;
     --border: #272932;
     --border-strong: #383b49;
+    --switch-off: #6a6d7c;
     --accent: #8b93ff;
     --accent-2: #c084fc;
     --accent-fg: #0b0d1f;
@@ -62,6 +66,7 @@
   --fg-muted: #9a9cab;
   --border: #272932;
   --border-strong: #383b49;
+  --switch-off: #6a6d7c;
   --accent: #8b93ff;
   --accent-2: #c084fc;
   --accent-fg: #0b0d1f;
@@ -95,6 +100,7 @@
   --color-fg-muted: var(--fg-muted);
   --color-border: var(--border);
   --color-border-strong: var(--border-strong);
+  --color-switch-off: var(--switch-off);
   --color-accent: var(--accent);
   --color-accent-2: var(--accent-2);
   --color-accent-fg: var(--accent-fg);

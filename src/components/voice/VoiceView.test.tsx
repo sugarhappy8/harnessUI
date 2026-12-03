@@ -157,6 +157,50 @@ describe("with no model chosen", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("opened by Read aloud in a chat with no voice model, says why over the first run and over Get models (0.3.0 W4)", async () => {
+    useStudio.getState().showChat();
+    useVoice.getState().explainGetModels("Get a voice model to read replies aloud.");
+    await showVoice({ models: models([]) });
+    const firstRun = screen.getByRole("heading", { name: "Get a voice model" }).closest("section")!;
+    const why = within(firstRun).getByText("Get a voice model to read replies aloud.");
+    // Plain words, not the accent a link is drawn in (0.3.0 VP2): it is not something to press.
+    expect(why.className).not.toMatch(/text-accent/);
+    expect(why.className).toMatch(/\btext-fg\b/);
+    await click(screen.getByRole("button", { name: "Get models" }));
+    within(screen.getByRole("region", { name: "Get models" })).getByText("Get a voice model to read replies aloud.");
+  });
+
+  it("lets go of why Read aloud opened it once Voice is left: opened again, it says nothing of reading aloud (0.3.0 VP2)", async () => {
+    useStudio.getState().showChat();
+    useVoice.getState().explainGetModels("Get a voice model to read replies aloud.");
+    await showVoice({ models: models([]) });
+    screen.getByText("Get a voice model to read replies aloud.");
+    await act(async () => useStudio.getState().showChat());
+    await act(async () => useStudio.getState().showVoice());
+    await flush();
+    expect(screen.queryByText("Get a voice model to read replies aloud.")).toBeNull();
+  });
+
+  it("opened by anything but Read aloud, says nothing of reading aloud, even with a reason left from before (0.3.0 VP2)", async () => {
+    useStudio.getState().showChat();
+    // Left from before (asked while Voice was shown, never let go): not this opening's reason.
+    useVoice.setState({ getModelsWhy: "Get a voice model to read replies aloud." });
+    await showVoice({ models: models([]) });
+    expect(screen.queryByText("Get a voice model to read replies aloud.")).toBeNull();
+    await click(screen.getByRole("button", { name: "Get models" }));
+    expect(screen.queryByText("Get a voice model to read replies aloud.")).toBeNull();
+  });
+
+  it("says nothing of reading aloud once a model is chosen, nor when opened for itself", async () => {
+    await showVoice({ models: models([]) });
+    expect(screen.queryByText("Get a voice model to read replies aloud.")).toBeNull();
+    cleanup();
+    useVoice.setState({ ...INITIAL, getModelsWhy: "Get a voice model to read replies aloud." }, true);
+    await showVoice({ models: models([KOKORO]) });
+    await click(screen.getByRole("button", { name: "Get models" }));
+    expect(screen.queryByText("Get a voice model to read replies aloud.")).toBeNull();
+  });
+
   it("has no text box and no Create: there is nothing to speak with yet", async () => {
     await showVoice();
     expect(screen.queryByRole("textbox", { name: "Text to speak" })).toBeNull();
@@ -222,6 +266,20 @@ describe("a suggested model's download", () => {
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Text to speak" }));
   });
 
+  it("done on the first run, Get models' card for it says it is in use, with no Use it for what has happened already", async () => {
+    await downloading();
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    await act(async () => events.download!(download({ status: "done", bytesDone: 270_000_000 })));
+    await flush();
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    await click(screen.getByRole("button", { name: "Get models" }));
+    const kokoro = within(card("Kokoro 82M"));
+    kokoro.getByText("In use");
+    expect(kokoro.queryByText("Ready")).toBeNull();
+    expect(kokoro.queryByRole("button", { name: "Use it" })).toBeNull();
+    expect(kokoro.queryByRole("button", { name: "Download" })).toBeNull();
+  });
+
   it("back at Voice after a model finished installing meanwhile, that model is chosen and the first run is over", async () => {
     await showVoice();
     expect(screen.getByRole("heading", { name: "Get a voice model" })).toBeTruthy();
@@ -276,6 +334,21 @@ describe("with a model chosen", () => {
     fireEvent.change(box, { target: { value: "Good morning." } });
     expect(box.value).toBe("Good morning.");
     expect(useVoice.getState().text).toBe("Good morning.");
+  });
+
+  it("keeps the composer out of the scrolling list, beside it, so it never covers the last clip (0.3.0 VP2)", async () => {
+    await showVoice({ models: models([KOKORO, QWEN]), clips: CLIPS });
+    const clips = screen.getByRole("region", { name: "Clips" });
+    const scroller = clips.closest(".overflow-y-auto");
+    expect(scroller, "the clips scroll").not.toBeNull();
+    const composer = screen.getByRole("textbox", { name: "Text to speak" }).closest("[data-voice-composer]");
+    expect(composer).not.toBeNull();
+    expect(scroller!.contains(composer)).toBe(false);
+    // A sibling of the scrolling list: the list ends where the composer starts.
+    const beside = [...scroller!.parentElement!.children];
+    expect(beside.indexOf(scroller!)).toBeGreaterThanOrEqual(0);
+    expect(beside.some((el) => el !== scroller && el.contains(composer))).toBe(true);
+    expect(scroller!.compareDocumentPosition(composer!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("app:focus-voice-text puts the cursor in the text box", async () => {
@@ -425,5 +498,20 @@ describe("Get models", () => {
     // A default model is set already: it stays.
     expect(api.voiceSetPrefs).not.toHaveBeenCalled();
     screen.getByText("Nothing made yet.");
+  });
+
+  it("the card of the model in use says In use, with no Use it", async () => {
+    await showVoice({ models: models([KOKORO, QWEN]), prefs: { ...PREFS, defaultModelId: KOKORO.id } });
+    await click(screen.getByRole("button", { name: "Get models" }));
+    const kokoro = within(card("Kokoro 82M"));
+    kokoro.getByText("In use");
+    expect(kokoro.queryByText("Installed")).toBeNull();
+    expect(kokoro.queryByRole("button", { name: "Use it" })).toBeNull();
+    // Another model is chosen: the card says Installed again, with Use it.
+    await click(within(card("Qwen3-TTS 1.7B Base")).getByRole("button", { name: "Use it" }));
+    await click(screen.getByRole("button", { name: "Get models" }));
+    within(card("Kokoro 82M")).getByText("Installed");
+    expect(within(card("Kokoro 82M")).getByRole("button", { name: "Use it" })).toBeTruthy();
+    within(card("Qwen3-TTS 1.7B Base")).getByText("In use");
   });
 });

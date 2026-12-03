@@ -1368,6 +1368,10 @@ pub struct InstalledLocalDto {
     /// A file from this computer used where it is (not Studio's copy of it), its model file
     /// or a part's: the person's own, which deleting the model never deletes.
     pub in_place: bool,
+    /// Task M1: what tells it from another installed model of its name, said beside the name
+    /// wherever it is listed (`studio::apart::tell_installed_apart`); `None` when no other
+    /// installed model has its name.
+    pub apart: Option<crate::studio::apart::ModelApart>,
 }
 
 /// Get models (`studio_local_models`). Nothing in it comes from the network.

@@ -247,9 +247,11 @@ export function RepoDetail(props: {
                     (v.installed || v.check === "opens" ? (
                       <FitBadge fit={v.fit} />
                     ) : (
-                      // [0.3.0 F7, fix round 1] The verdict's line, kept blank until there is one: the
-                      // row keeps its height when the check of its file answers.
-                      <p aria-hidden className="mt-0.5 h-4" />
+                      // [0.3.0 F7, fix round 1] The verdict's line, kept blank while the check of
+                      // its file runs: the row keeps its height if a verdict comes. [Task M1] Only
+                      // then: "Not checked yet" and "Can't be read" get no verdict, so no line.
+                      checking &&
+                      (v.check ?? null) === null && <p aria-hidden className="mt-0.5 h-4" />
                     ))}
                   {!v.hasChecksum && (
                     <p className="text-xs text-fg-muted">No checksum is published for this file.</p>

@@ -19,6 +19,11 @@
 // (`cloningModel`), its two dialogs (*Make a voice* and the person's voices, one open at a time),
 // and *Use this voice* (`chooseOwnVoice`).
 //
+// Task W5, getting models: the repository whose page Get models' detail panel shows (`detail`),
+// the pages read this session (`repos`, the newest read kept), why the page shown could not be
+// read (`detailError`, said in the panel), which model a repository's finished download
+// installed, and whether *Add a model file* is open.
+//
 // Where a failure goes. An action rejects with what went wrong, and whoever called it shows it:
 // `fail` puts it on the section's banner (`error`), and a dialog may show it beside what was
 // pressed instead. What the store starts by itself (the models read again after an event, the
@@ -49,6 +54,7 @@ import type { ErrorInfo } from "../lib/types";
 import { VOICE } from "../lib/words";
 import { toErrorInfo } from "./app";
 import { followDownloads, useDownloads } from "./downloads";
+import { useStudio } from "./studio";
 
 export interface VoiceState {
   /** Whether what Voice has saved was read (when Voice is first shown). */
@@ -94,6 +100,20 @@ export interface VoiceState {
   makeVoiceOpen: boolean;
   /** Whether the person's voices are open (the voice picker's *Manage voices*). */
   voicesOpen: boolean;
+  /** The repository whose page Get models' detail panel shows (Task W5); `null` while none is. */
+  detail: string | null;
+  /** The repositories' pages read this session, by repository: one opened again shows at once
+   *  as it was read, while it is read again. */
+  repos: Record<string, VoiceRepoDetail>;
+  /** Why the page shown could not be read, by its latest read; `null` while it was, or is on its
+   *  way. Said in the panel, never on the section's banner. */
+  detailError: ErrorInfo | null;
+  /** Whether *Add a model file* is open. */
+  addFilesOpen: boolean;
+  /** Why Voice was opened on its way to a model (Task W4: a reply read aloud with no voice model
+   *  yet), said over the first run and Get models while no model is chosen; `null` otherwise.
+   *  Set by `explainGetModels`, for the opening that follows only (0.3.0 VP2). */
+  getModelsWhy: string | null;
 
   /** Reads everything Voice has saved, in five reads; rejects, with nothing marked read, when
    *  one fails (the view asks again the next time Voice is shown, or on *Try again*). */
@@ -105,6 +125,10 @@ export interface VoiceState {
   fail(e: unknown): void;
   dismissError(): void;
   showGetModels(open: boolean): void;
+  /** Says `why` Voice is being opened (on its way to a model): kept for the opening of Voice that
+   *  follows (or while Voice is shown already), let go once Voice is left, and never said when
+   *  Voice is opened another way (0.3.0 VP2). */
+  explainGetModels(why: string): void;
   /** *Use it*, and a model picked in the model sheet: installed model `id` is the one Voice
    *  speaks with, and Get models closes. While the preferences have no default model that is
    *  installed, it becomes the default too, so reading aloud in a chat has a model without a
@@ -121,6 +145,17 @@ export interface VoiceState {
   showMakeVoice(open: boolean): void;
   /** Opens or closes the person's voices; opening them closes *Make a voice*. */
   showVoices(open: boolean): void;
+  /** Opens repository `repo`'s page in Get models' detail panel: what was read of it this
+   *  session shows at once, and it is read again (`refreshRepo`). */
+  openRepo(repo: string): Promise<void>;
+  /** Reads repository `repo`'s page again. Only the newest read asked is kept (an older answer
+   *  never takes a newer one's place); one that fails is said in the panel while the page is
+   *  shown (`detailError`), and the page read before stays. Never rejects. */
+  refreshRepo(repo: string): Promise<void>;
+  /** Closes the detail panel. */
+  closeRepo(): void;
+  /** Opens or closes *Add a model file*. */
+  showAddFiles(open: boolean): void;
   /** *Use this voice*: voice `voiceId` of the person's is the one chosen. When the chosen model
    *  cannot clone, a model that does is chosen with it (`cloningModel`); with none installed the
    *  model stays, and the composer says why it cannot use the voice. */
@@ -282,11 +317,16 @@ function startingVoice(prefs: VoicePrefs, model: VoiceModel | undefined): VoiceC
   return model.voices.includes(voice.name) ? voice : { kind: "default" };
 }
 
+/** The label the backend gives a clip whose voice of the person's was deleted. */
+const DELETED_VOICE = "voice deleted";
+
 /** The voice `clip`'s label names, among the person's voices and `model`'s built-in ones (the
  *  model the composer then holds): "Mira", "af_heart", or the first of "Mira, Tom" that is
  *  found. A clip made with its model's own voice is named by that voice or by the model.
  *  `null` when it cannot be found ("voice deleted", or a voice renamed since). The clip
- *  records the voice by its label only. */
+ *  records the voice by its label only. A model whose voices are not known yet (never loaded)
+ *  is taken at the label's word: one name that is no voice of the person's is its built-in
+ *  voice, kept by that name. */
 function voiceOfClip(clip: VoiceClip, voices: Voice[], model: VoiceModel | undefined): VoiceChoice | null {
   const label = clip.voiceLabel;
   const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -296,16 +336,21 @@ function voiceOfClip(clip: VoiceClip, voices: Voice[], model: VoiceModel | undef
     const builtIn = model?.voices?.find((v) => same(v, name));
     if (builtIn !== undefined) return { kind: "builtIn", name: builtIn };
   }
-  return label.trim() === "" || same(label, clip.modelName) ? { kind: "default" } : null;
+  if (label.trim() === "" || same(label, clip.modelName)) return { kind: "default" };
+  if (model !== undefined && model.voices === null && !label.includes(",") && !same(label, DELETED_VOICE)) {
+    return { kind: "builtIn", name: label.trim() };
+  }
+  return null;
 }
 
 /** The longest a voice's name may be, in characters as a person counts them. */
 export const NAME_MAX = 40;
 
 /** What is wrong with `name` as a voice's name; `null` when nothing is. A name is 1 to
- *  `NAME_MAX` characters once the spaces around it are left out, has no colon (it is used in
- *  "Name:" lines), and is no other voice's in any case. `except` is the voice being renamed:
- *  its own name is not taken. An emoji counts as one character. */
+ *  `NAME_MAX` characters once the spaces around it are left out, has no colon, `:` or the
+ *  full-width `：` (it is used in "Name:" lines, and the backend refuses both), and is no
+ *  other voice's in any case. `except` is the voice being renamed: its own name is not taken.
+ *  An emoji counts as one character. */
 export function nameProblem(
   name: string,
   voices: readonly Voice[],
@@ -318,7 +363,7 @@ export function nameProblem(
   | null {
   const trimmed = name.trim();
   if (trimmed === "") return { kind: "empty" };
-  if (trimmed.includes(":")) return { kind: "colon" };
+  if (/[:\uFF1A]/.test(trimmed)) return { kind: "colon" };
   const length = [...trimmed].length;
   if (length > NAME_MAX) return { kind: "long", length };
   const lower = trimmed.toLowerCase();
@@ -349,6 +394,9 @@ function isVoiceDownload(group: VoiceDownloadGroup, models: VoiceModels | null):
  *  models list asked for before a later one. */
 let engineHeard = 0;
 let modelsAsked = 0;
+
+/** Counts the repositories' pages asked for, so only the newest read asked is kept. */
+let repoAsked = 0;
 
 /** The first read while it is on its way: asked for again meanwhile (React's development mode
  *  runs the view's effect twice), it is that same read, never a second one beside it. */
@@ -382,6 +430,20 @@ export function stopAllPlayback(): void {
   stop?.();
 }
 
+/** Whether `getModelsWhy` waits for the opening of Voice that `explainGetModels` asked for. */
+let whyArmed = false;
+
+/** The ids of the downloads that installed model `id`, among the app's download groups. */
+function downloadsOf(id: string | null): Set<string> {
+  if (id === null) return new Set();
+  return new Set(
+    useDownloads
+      .getState()
+      .groups.filter((g: VoiceDownloadGroup) => g.voiceModelId === id)
+      .map((g) => g.id),
+  );
+}
+
 export const useVoice = create<VoiceState>()((set, get) => {
   /** While the preferences have no default model that is installed, model `id` becomes the
    *  default, so reading aloud in a chat has a model without a visit to Settings. A save that
@@ -401,6 +463,9 @@ export const useVoice = create<VoiceState>()((set, get) => {
     const asked = ++modelsAsked;
     let models = await api.voiceModels();
     if (asked !== modelsAsked) return;
+    // A model listed before and not now was deleted: what said it was installed is let go.
+    const listed = new Set(models.installed.map((m) => m.id));
+    forget((get().models?.installed ?? []).map((m) => m.id).filter((id) => !listed.has(id)));
     // A model's voices, once a load found them, stay known: a read asked before the load ended
     // may still say they are not.
     const held = new Map(get().models?.installed.map((m) => [m.id, m]));
@@ -411,12 +476,34 @@ export const useVoice = create<VoiceState>()((set, get) => {
     models = { ...models, installed };
     const before = get().modelId;
     const modelId = isInstalled(models, before) ? before : startingModel(models, get().prefs);
+    // Chosen here (the first download on the first run), its download has nothing left to
+    // offer: its card is not to say *Use it* for what has happened already.
+    const used = modelId !== before ? downloadsOf(modelId) : new Set<string>();
     set((s) => ({
       models,
       modelId,
       voice: modelId === before ? s.voice : voiceFor(s.voice, models.installed.find((m) => m.id === modelId)),
+      doneDownloads: used.size === 0 ? s.doneDownloads : s.doneDownloads.filter((g) => !used.has(g)),
     }));
     if (modelId !== null && modelId !== before) saveDefault(modelId, get().prefs, models);
+  }
+
+  /** Models `gone` were deleted (0.3.0 VP2): a page read before no longer says it is installed,
+   *  and their finished downloads have nothing left to offer (no "Ready" for a model that is no
+   *  longer here). */
+  function forget(gone: readonly string[]): void {
+    if (gone.length === 0) return;
+    const drop = new Set(gone.flatMap((id) => [...downloadsOf(id)]));
+    set((s) => {
+      const pages = Object.entries(s.repos);
+      const stale = pages.some(([, page]) => page.installedId !== null && gone.includes(page.installedId));
+      return {
+        repos: stale
+          ? Object.fromEntries(pages.map(([repo, page]) => [repo, page.installedId !== null && gone.includes(page.installedId) ? { ...page, installedId: null } : page]))
+          : s.repos,
+        doneDownloads: drop.size === 0 ? s.doneDownloads : s.doneDownloads.filter((g) => !drop.has(g)),
+      };
+    });
   }
 
   /** Reads the engine's status, unless its event said something newer meanwhile. */
@@ -474,6 +561,11 @@ export const useVoice = create<VoiceState>()((set, get) => {
     doneDownloads: [],
     makeVoiceOpen: false,
     voicesOpen: false,
+    detail: null,
+    repos: {},
+    detailError: null,
+    addFilesOpen: false,
+    getModelsWhy: null,
 
     load: () => {
       loading ??= readAll().finally(() => {
@@ -488,17 +580,20 @@ export const useVoice = create<VoiceState>()((set, get) => {
     },
     fail: (e) => set({ error: toErrorInfo(e) }),
     dismissError: () => set({ error: null }),
-    showGetModels: (open) => set({ getModelsOpen: open }),
+    // Closed, Get models takes its detail panel with it.
+    showGetModels: (open) => set(open ? { getModelsOpen: true } : { getModelsOpen: false, detail: null, detailError: null }),
+    explainGetModels: (why) => {
+      whyArmed = useStudio.getState().view !== "voice";
+      set({ getModelsWhy: why });
+    },
     pickModel: (id) => {
-      const its = new Set(
-        useDownloads
-          .getState()
-          .groups.filter((g: VoiceDownloadGroup) => g.voiceModelId === id)
-          .map((g) => g.id),
-      );
+      const its = downloadsOf(id);
       set((s) => ({
         modelId: id,
         getModelsOpen: false,
+        getModelsWhy: null,
+        detail: null,
+        detailError: null,
         doneDownloads: s.doneDownloads.filter((g) => !its.has(g)),
         voice: voiceFor(s.voice, s.models?.installed.find((m) => m.id === id)),
       }));
@@ -513,6 +608,25 @@ export const useVoice = create<VoiceState>()((set, get) => {
     setSpeed: (speed) => set({ speed }),
     showMakeVoice: (open) => set(open ? { makeVoiceOpen: true, voicesOpen: false } : { makeVoiceOpen: false }),
     showVoices: (open) => set(open ? { voicesOpen: true, makeVoiceOpen: false } : { voicesOpen: false }),
+    openRepo: (repo) => {
+      set({ detail: repo, detailError: null });
+      return get().refreshRepo(repo);
+    },
+    refreshRepo: async (repo) => {
+      const asked = ++repoAsked;
+      try {
+        const page = await api.voiceRepo(repo);
+        if (asked !== repoAsked) return;
+        set((s) => ({ repos: { ...s.repos, [repo]: page }, detailError: s.detail === repo ? null : s.detailError }));
+      } catch (e: unknown) {
+        if (asked !== repoAsked) return;
+        // Said where the page is shown; a page no longer shown has no one waiting for it.
+        if (get().detail === repo) set({ detailError: toErrorInfo(e) });
+        else console.warn("Voice: a repository's page could not be read", e);
+      }
+    },
+    closeRepo: () => set({ detail: null, detailError: null }),
+    showAddFiles: (open) => set({ addFilesOpen: open }),
     chooseOwnVoice: (voiceId) => {
       const s = get();
       const chosen = s.models?.installed.find((m) => m.id === s.modelId);
@@ -567,6 +681,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
     },
     deleteModel: async (id) => {
       await api.voiceModelDelete(id);
+      forget([id]);
       await readModels();
     },
     refreshEngine: () => readEngine(),
@@ -632,10 +747,20 @@ export const useVoice = create<VoiceState>()((set, get) => {
   };
 });
 
+// Why Voice was opened is said for that opening only (0.3.0 VP2): Voice left, or opened by
+// anything but the opening `explainGetModels` asked for, lets it go.
+useStudio.subscribe((now, before) => {
+  if (now.view === before.view) return;
+  const kept = now.view === "voice" && whyArmed;
+  whyArmed = false;
+  if (!kept && useVoice.getState().getModelsWhy !== null) useVoice.setState({ getModelsWhy: null });
+});
+
 /** Follows Voice's backend: `voice-engine`, `voice-clip` and `voice-models-changed` (which reads
  *  the models again), and the app's downloads through the store Studio follows them with
  *  (./downloads): each `download-progress` keeps the download groups up, which a suggested
- *  model's card reads, and a voice model's download that is done joins `doneDownloads`; done or
+ *  model's card reads, and a voice model's download that is done joins `doneDownloads` (and, for
+ *  a repository whose page was read, marks the page's pair installed: Task W5); done or
  *  cancelled, the models are read again. VoiceView starts it as Voice first opens and keeps it
  *  while the app runs (App keeps Voice mounted), whatever is shown. Returns the function that
  *  stops following; outside the app it follows nothing. */
@@ -667,8 +792,16 @@ export function followVoice(): () => void {
       if (stopped || (group.status !== "done" && group.status !== "cancelled")) return;
       const s = useVoice.getState();
       if (!isVoiceDownload(group, s.models)) return;
-      if (group.status === "done" && !s.doneDownloads.includes(group.id)) {
+      const installed = (group as VoiceDownloadGroup).voiceModelId;
+      // Kept until its model is used; a model already in use (chosen as the models were read
+      // before this event came) has nothing left to offer.
+      if (group.status === "done" && !s.doneDownloads.includes(group.id) && (installed == null || installed !== s.modelId)) {
         useVoice.setState({ doneDownloads: [group.id, ...s.doneDownloads] });
+      }
+      // A repository's page read before says which model its download installed.
+      const page = s.repos[group.repo];
+      if (group.status === "done" && installed != null && page !== undefined) {
+        useVoice.setState({ repos: { ...s.repos, [group.repo]: { ...page, installedId: installed } } });
       }
       again();
     }),

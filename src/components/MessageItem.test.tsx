@@ -8,7 +8,7 @@ import { LOCAL, MODELS } from "./studio/fixtures/models";
 import type { MediaModel, RefItem } from "./studio/types";
 
 const ipcMock = vi.hoisted(() => ({
-  isTauri: () => false,
+  isTauri: vi.fn(() => false),
   getAttachment: vi.fn(async (id: number) => `data:image/png;base64,${id}`),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
@@ -18,10 +18,14 @@ vi.mock("./context/PinMessageButton", () => ({
   PinMessageButton: () => <button type="button" aria-label="Pin for this chat" />,
 }));
 vi.mock("./studio/api");
+vi.mock("./voice/api");
 
 const { MessageItem } = await import("./MessageItem");
 const studioApi = await import("./studio/api");
+const voiceApi = await import("./voice/api");
 const { useStudio } = await import("../store/studio");
+const { useReadAloud } = await import("../store/readAloud");
+const { useVoice } = await import("../store/voice");
 
 const mention: MentionRef = {
   attachmentId: 7,
@@ -523,10 +527,12 @@ describe("a message's actions (0.3.0 C2)", () => {
     expect(box.classList.contains("opacity-0")).toBe(false);
     expect(box.classList.contains("hidden")).toBe(false);
     expect(copy.closest(".opacity-0, .hidden, [hidden], [inert], [aria-hidden='true']")).toBeNull();
-    // Their names, the title and their order stay.
+    // Their names, the title and their order stay: [0.3.0 W4] Read aloud comes after Copy.
     expect(again.getAttribute("title")).toBe("Regenerate");
+    const read = screen.getByRole("button", { name: "Read aloud" });
+    expect(read.parentElement).toBe(box);
     const order = screen.getAllByRole("button");
-    expect(order.indexOf(again)).toBe(order.indexOf(copy) + 1);
+    expect([order.indexOf(read), order.indexOf(again)]).toEqual([order.indexOf(copy) + 1, order.indexOf(copy) + 2]);
   });
 
   it("a reply that failed with nothing written still offers Regenerate, in sight", async () => {
@@ -639,5 +645,194 @@ describe("my message's buttons (0.3.0 P1)", () => {
     expect(row.contains(screen.getByRole("button", { name: "Edit and resend" }))).toBe(true);
     expect(row.classList.contains("flex-row-reverse")).toBe(false);
     expect(row.classList.contains("flex")).toBe(true);
+  });
+});
+
+// [0.3.0 W4] A finished reply's speaker button, after Copy (design 6.6): Read aloud, then
+// "Getting the voice ready…" with a spinner, then Stop reading; a failure is said under the reply
+// in the engine's words with Try again; with no voice model, it opens Voice.
+describe("Read aloud (0.3.0 W4)", () => {
+  let asked: { text: string; answer(): void; refuse(e: unknown): void }[] = [];
+  // jsdom does no layout and has no scrollIntoView: what is brought into sight is recorded.
+  let brought: Element[] = [];
+
+  beforeEach(() => {
+    asked = [];
+    brought = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      brought.push(this);
+    };
+    vi.mocked(voiceApi.voiceSpeak).mockImplementation(
+      (_id, text) =>
+        new Promise<ArrayBuffer>((resolve, reject) => {
+          asked.push({ text, answer: () => resolve(new ArrayBuffer(8)), refuse: reject });
+        }),
+    );
+    vi.mocked(voiceApi.voiceSpeakCancel).mockResolvedValue(undefined);
+    URL.createObjectURL = vi.fn(() => "blob:read-1");
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    act(() => useReadAloud.getState().stop());
+    useReadAloud.setState({ failed: {} });
+    cleanup();
+    vi.restoreAllMocks();
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  });
+
+  function reply(over: Partial<MessageDto> = {}): MessageDto {
+    return user({
+      id: 13,
+      parentId: 12,
+      role: "assistant",
+      text: "It is the **missing comma**. Add it after `b`.",
+      siblingIds: [13],
+      imageIds: [],
+      documents: [],
+      mentions: [],
+      ...over,
+    });
+  }
+
+  async function shown(m: MessageDto, isLastAssistant = false) {
+    await act(async () => {
+      render(
+        <MessageItem
+          message={m}
+          isLastAssistant={isLastAssistant}
+          busy={false}
+          onRegenerate={() => undefined}
+          onEditResend={async () => true}
+          onSwitchBranch={() => undefined}
+        />,
+      );
+    });
+  }
+
+  async function press(name: string) {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name }));
+    });
+    await act(async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    });
+  }
+
+  it("sits after Copy with Copy's look, focus and touch rules", async () => {
+    await shown(reply());
+    const copy = screen.getByRole("button", { name: "Copy message" });
+    const read = screen.getByRole("button", { name: "Read aloud" });
+    expect(read.parentElement).toBe(copy.parentElement);
+    expect(read.className).toBe(copy.className);
+    expect(read.getAttribute("title")).toBe("Read aloud");
+    const order = screen.getAllByRole("button");
+    expect(order.indexOf(read)).toBe(order.indexOf(copy) + 1);
+    const box = read.parentElement as HTMLElement;
+    expect(box.classList.contains("opacity-0")).toBe(true);
+    expect(box.className).toContain("group-focus-within:opacity-100");
+    expect(box.className).toContain("[@media(hover:none)]:opacity-100");
+  });
+
+  it("is not on a reply being written, nor on one with no words", async () => {
+    await shown(reply({ status: "streaming" }));
+    expect(screen.queryByRole("button", { name: "Read aloud" })).toBeNull();
+    cleanup();
+    await shown(reply({ text: "", status: "error", error: { code: "x", message: "No answer.", nextStep: "", details: "" } }), true);
+    expect(screen.queryByRole("button", { name: "Read aloud" })).toBeNull();
+  });
+
+  it("reads the reply's plain words: getting ready with a spinner, then Stop reading, which stops it", async () => {
+    await shown(reply());
+    await press("Read aloud");
+    expect(asked.map((a) => a.text)).toEqual(["It is the missing comma."]);
+    const ready = screen.getByRole("button", { name: "Getting the voice ready…" });
+    expect(ready.querySelector(".animate-spin")).toBeTruthy();
+    // While it is read, its buttons stay in sight, though it is not the newest reply.
+    expect((ready.parentElement as HTMLElement).classList.contains("opacity-0")).toBe(false);
+    await act(async () => asked[0]!.answer());
+    await act(async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    });
+    const stop = screen.getByRole("button", { name: "Stop reading" });
+    expect(stop.getAttribute("title")).toBe("Stop reading");
+    await press("Stop reading");
+    expect(voiceApi.voiceSpeakCancel).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Read aloud" })).toBeTruthy();
+  });
+
+  it("says a failure under the reply in the engine's words, in sight, and Try again reads it again", async () => {
+    await shown(reply());
+    await press("Read aloud");
+    await act(async () =>
+      asked[0]!.refuse({
+        code: "voice_engine_failed",
+        message: "The voice engine stopped while it was speaking.",
+        nextStep: "Try again. If it keeps happening, try a smaller model.",
+        details: "",
+      }),
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("The voice engine stopped while it was speaking.");
+    expect(alert.textContent).toContain("Try again. If it keeps happening, try a smaller model.");
+    // Under the reply's buttons, not in place of the reply, and scrolled into sight (under the
+    // newest reply it would else be hidden below the chat's edge).
+    const read = screen.getByRole("button", { name: "Read aloud" });
+    expect(read.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(brought.some((el) => el.contains(alert))).toBe(true);
+    await press("Try again");
+    expect(asked).toHaveLength(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    screen.getByRole("button", { name: "Getting the voice ready…" });
+  });
+
+  it("a reply with no words to read says so in a plain note, with no Try again (0.3.0 VP2)", async () => {
+    await shown(reply({ text: "<br>\n\n---" }));
+    await press("Read aloud");
+    expect(asked).toEqual([]);
+    const note = screen.getByText("This reply has no words to read aloud.");
+    // A note, not a failure: nothing went wrong, and reading it again would find nothing again.
+    expect(note.closest("[role=alert]")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("says why Voice runs on the processor under the reply from the moment it gets ready (design 6.2)", async () => {
+    // In the app, where the engine's status can be read.
+    ipcMock.isTauri.mockReturnValue(true);
+    vi.mocked(voiceApi.voiceEngineStatus).mockResolvedValue({
+      state: "ready",
+      modelId: "catalog:kokoro-82m",
+      onProcessor: true,
+      note: "studioWorking",
+      error: null,
+    });
+    try {
+      await shown(reply());
+      await press("Read aloud");
+      screen.getByRole("button", { name: "Getting the voice ready…" });
+      expect(screen.getByRole("status").textContent).toBe("Voice runs on the processor while Studio is working.");
+      await press("Getting the voice ready…");
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      ipcMock.isTauri.mockReturnValue(false);
+      useVoice.setState({ engine: null });
+    }
+  });
+
+  it("with no voice model, opens Voice", async () => {
+    const opened = vi.fn();
+    window.addEventListener("app:open-voice", opened);
+    await shown(reply());
+    await press("Read aloud");
+    await act(async () => asked[0]!.refuse({ code: "voice_no_model", message: "No voice model.", nextStep: "", details: "" }));
+    await act(async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    });
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+    screen.getByRole("button", { name: "Read aloud" });
+    window.removeEventListener("app:open-voice", opened);
   });
 });

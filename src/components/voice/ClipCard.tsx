@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { ArrowDownToLine, Check, ChevronDown, CircleAlert, Copy, Info, Loader2, RotateCcw, Trash2 } from "lucide-react";
@@ -93,6 +93,14 @@ export function ClipCard(props: { clip: VoiceClip }) {
   const [said, setSaid] = useState<ReactNode>(null);
   const [copied, setCopied] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  // What turns "Copied" back to "Copy text"; cleared as the card goes (a clip deleted).
+  const copiedTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+    },
+    [],
+  );
 
   const store = useVoice.getState;
   const perform = (action: () => Promise<void>) => {
@@ -131,7 +139,11 @@ export function ClipCard(props: { clip: VoiceClip }) {
       .then(
         () => {
           setCopied(true);
-          window.setTimeout(() => setCopied(false), 1500);
+          if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+          copiedTimer.current = window.setTimeout(() => {
+            copiedTimer.current = null;
+            setCopied(false);
+          }, 1500);
         },
         () => setFailure({ code: "voice_copy", message: VOICE.clip.noCopy, nextStep: "", details: "" }),
       );

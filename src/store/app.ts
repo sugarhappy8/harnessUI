@@ -190,6 +190,12 @@ function lastMessageId(detail: ChatDetail | null): number | null {
   return last ? last.id : null;
 }
 
+/** [0.3.0 W4] Said on `window` (with the chat's id) when the app throws away an attempt at a
+ *  reply it was writing, and when Stop is pressed (with the chat's id, or `null`): reading the
+ *  reply aloud (store/readAloud.ts) follows them. */
+export const REPLY_DISCARDED = "app:reply-discarded";
+export const REPLY_STOP = "app:reply-stop";
+
 /** [0.0.7 P6] What Continue sends after a turn stopped at the step limit. */
 export const CONTINUE_MESSAGE = "Continue where you left off.";
 
@@ -323,6 +329,8 @@ export const useApp = create<AppState>((set, get) => {
         updateGen(chatId, (g) => ({ ...g, reasoning: g.reasoning + e.text }));
         return;
       case "discarded":
+        // [0.3.0 W4] Said first, so reading the reply aloud drops what it took of this attempt.
+        window.dispatchEvent(new CustomEvent(REPLY_DISCARDED, { detail: chatId }));
         updateGen(chatId, (g) => ({ ...g, text: "", reasoning: "" }));
         return;
       case "messageSaved":
@@ -699,6 +707,8 @@ export const useApp = create<AppState>((set, get) => {
     dismissStoppedTurn: (chatId) => set({ stoppedTurns: withoutChat(get().stoppedTurns, chatId) }),
 
     stop: async (chatId) => {
+      // [0.3.0 W4] Stop also stops reading the reply aloud, at once.
+      window.dispatchEvent(new CustomEvent(REPLY_STOP, { detail: chatId ?? null }));
       try {
         await ipc.stopGeneration(chatId ?? null);
       } catch (err) {
