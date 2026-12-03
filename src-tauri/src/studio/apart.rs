@@ -14,6 +14,12 @@
 //! A file's size is not one of the things said, though two files of one name often differ in
 //! it: every choice and every row already shows its size beside its name, so saying it again
 //! would add nothing, and two files of one name and one size would still need their folders.
+//!
+//! Task M1: installed models get the same help where they are listed (Get models' cards, the
+//! model sheet, the downloads list and "from <model>" in Files): an installed model from a
+//! search is named "<repository> (<quantisation>)", so two files of one repository can share a
+//! name, and an imported file is named by its file's name. Nothing stored is renamed; each
+//! installed model of a name another has says what tells it apart ([`tell_installed_apart`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -93,6 +99,138 @@ pub(crate) fn tell_apart(files: &[Listed<'_>]) -> Vec<Option<Apart>> {
         }
     }
     out
+}
+
+/// What an installed model whose name another installed model has says beside that name
+/// ([`tell_installed_apart`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ModelApart {
+    /// The end of its file's folder, in its repository or on this computer, as short as tells
+    /// the models of that name apart (`turbo`); empty for a file at the top of a repository.
+    Folder(String),
+    /// Its file's name (`qwen-a-bf16.safetensors`), or the end of its path on this computer
+    /// as long as tells them apart.
+    File(String),
+    /// The repository it is from (`someone/model`), or that and its file's path in it.
+    From(String),
+}
+
+/// Where an installed model's model file is.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Place<'a> {
+    /// A file of a Hugging Face repository: the repository (`owner/name`) and its path there.
+    Hub { repo: &'a str, path: &'a str },
+    /// A file on this computer: its path.
+    Disk(&'a str),
+}
+
+/// One installed model as the lists name it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Installed<'a> {
+    /// The name the lists show for it.
+    pub name: &'a str,
+    /// Where its model file is; `None` when its row does not say.
+    pub place: Option<Place<'a>>,
+}
+
+/// For each of `models`, in order: what it says beside its name, `None` when no other
+/// installed model has that name. Nothing stored is renamed (a name is in run records and the
+/// AI label). Models of one name have one quantisation, which their name says already
+/// (`<repository> (BF16)`), so the rule starts at the folder. Of the models of one name, those
+/// of Hugging Face repositories say: one alone, its repository; several of one repository,
+/// the end of their folders as short as tells them apart, else their files' names; several
+/// repositories, each its own, their repositories; else where each is in full. Those from this
+/// computer (an imported file is named by its file's name) say the end of their folders on
+/// the disk, else the end of their paths. A model with no place, or the only one from this
+/// computer, says nothing: the others of its name say what they are.
+pub(crate) fn tell_installed_apart(models: &[Installed<'_>]) -> Vec<Option<ModelApart>> {
+    let mut by_name: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, model) in models.iter().enumerate() {
+        by_name.entry(model.name).or_default().push(i);
+    }
+    let mut out = vec![None; models.len()];
+    for group in by_name.values().filter(|group| group.len() > 1) {
+        let mut hub = Vec::new();
+        let mut disk = Vec::new();
+        for &i in group {
+            match models[i].place {
+                Some(Place::Hub { repo, path }) => hub.push((i, repo, path)),
+                Some(Place::Disk(path)) => disk.push((i, path.replace('\\', "/"))),
+                None => {}
+            }
+        }
+        if !hub.is_empty() {
+            let places: Vec<(&str, &str)> = hub.iter().map(|&(_, r, p)| (r, p)).collect();
+            for ((i, ..), apart) in hub.iter().zip(hub_apart(&places)) {
+                out[*i] = Some(apart);
+            }
+        }
+        if disk.len() > 1 {
+            let paths: Vec<&str> = disk.iter().map(|(_, p)| p.as_str()).collect();
+            let folders = folder_ends(&paths);
+            let said: Vec<ModelApart> = if all_differ(folders.iter().map(String::as_str)) {
+                folders.into_iter().map(ModelApart::Folder).collect()
+            } else {
+                path_ends(&paths)
+                    .into_iter()
+                    .map(ModelApart::File)
+                    .collect()
+            };
+            for ((i, _), apart) in disk.iter().zip(said) {
+                out[*i] = Some(apart);
+            }
+        }
+    }
+    out
+}
+
+/// What each file of a Hugging Face repository says, of models of one name (all different).
+fn hub_apart(places: &[(&str, &str)]) -> Vec<ModelApart> {
+    let from = |(repo, _): &(&str, &str)| ModelApart::From((*repo).to_owned());
+    if places.len() == 1 {
+        return places.iter().map(from).collect();
+    }
+    let repos = || places.iter().map(|(repo, _)| *repo);
+    let one_repo = repos().collect::<BTreeSet<_>>().len() == 1;
+    if !one_repo && all_differ(repos()) {
+        return places.iter().map(from).collect();
+    }
+    if one_repo {
+        let paths: Vec<&str> = places.iter().map(|(_, path)| *path).collect();
+        let folders = folder_ends(&paths);
+        if all_differ(folders.iter().map(String::as_str)) {
+            return folders.into_iter().map(ModelApart::Folder).collect();
+        }
+        let files: Vec<&str> = paths.iter().map(|path| file_name(path)).collect();
+        if all_differ(files.iter().copied()) {
+            return files
+                .into_iter()
+                .map(|f| ModelApart::File(f.to_owned()))
+                .collect();
+        }
+    }
+    places
+        .iter()
+        .map(|(repo, path)| ModelApart::From(format!("{repo}/{path}")))
+        .collect()
+}
+
+/// The end of each path: its file's name, or more of the path before it until no two are the
+/// same, at most the whole path.
+fn path_ends(paths: &[&str]) -> Vec<String> {
+    let parts: Vec<Vec<&str>> = paths.iter().map(|p| p.split('/').collect()).collect();
+    let longest = parts.iter().map(Vec::len).max().unwrap_or(0);
+    let ends = |n: usize| -> Vec<String> {
+        parts
+            .iter()
+            .map(|p| p[p.len().saturating_sub(n)..].join("/"))
+            .collect()
+    };
+    (1..=longest)
+        .map(&ends)
+        .find(|ends| all_differ(ends.iter().map(String::as_str)))
+        .unwrap_or_else(|| ends(longest))
 }
 
 fn all_differ<'a>(items: impl Iterator<Item = &'a str>) -> bool {
@@ -264,6 +402,123 @@ mod tests {
         assert_eq!(
             tell_apart(&files),
             [folder("F16"), folder("fp8"), folder("int8")]
+        );
+    }
+
+    fn hub<'a>(name: &'a str, repo: &'a str, path: &'a str) -> Installed<'a> {
+        Installed {
+            name,
+            place: Some(Place::Hub { repo, path }),
+        }
+    }
+
+    fn disk<'a>(name: &'a str, path: &'a str) -> Installed<'a> {
+        Installed {
+            name,
+            place: Some(Place::Disk(path)),
+        }
+    }
+
+    fn says(models: &[Installed<'_>]) -> Vec<Option<serde_json::Value>> {
+        tell_installed_apart(models)
+            .into_iter()
+            .map(|a| a.map(|a| serde_json::to_value(a).unwrap()))
+            .collect()
+    }
+
+    /// Task M1: two installed files of one repository got one name ("<repository> (BF16)");
+    /// each says its folder in the repository, and a name no other model has says nothing.
+    #[test]
+    fn installed_models_of_one_name_say_their_folders() {
+        let models = [
+            hub("Qwen (BF16)", "q/Qwen", "turbo/qwen-bf16.safetensors"),
+            hub("Flux", "b/Flux", "flux1-dev.safetensors"),
+            hub("Qwen (BF16)", "q/Qwen", "base/qwen-bf16.safetensors"),
+        ];
+        assert_eq!(
+            says(&models),
+            [
+                Some(serde_json::json!({"folder": "turbo"})),
+                None,
+                Some(serde_json::json!({"folder": "base"})),
+            ]
+        );
+        assert!(tell_installed_apart(&[]).is_empty());
+    }
+
+    /// Two files from this computer of one name (an imported file is named by its file's
+    /// name): the end of each one's folder on the disk, as short as tells them apart.
+    #[test]
+    fn files_from_this_computer_say_their_folders() {
+        let models = [
+            disk("model.safetensors", "/home/me/flux/model.safetensors"),
+            disk("model.safetensors", "C:/Users/me/qwen/model.safetensors"),
+            disk("other.gguf", "/home/me/flux/other.gguf"),
+        ];
+        assert_eq!(
+            says(&models),
+            [
+                Some(serde_json::json!({"folder": "flux"})),
+                Some(serde_json::json!({"folder": "qwen"})),
+                None,
+            ]
+        );
+    }
+
+    /// The rest of the rule the lists followed before (`sameName.ts`): files of one folder by
+    /// their file's name, models of several repositories by their repository, one model from a
+    /// repository among others of its name by its repository, and where nothing else does,
+    /// where each is in full. A model with no place says nothing.
+    #[test]
+    fn installed_models_say_their_file_or_repository_when_a_folder_does_not_tell() {
+        let models = [
+            hub("Qwen (BF16)", "q/Qwen", "qwen-a-bf16.safetensors"),
+            hub("Qwen (BF16)", "q/Qwen", "qwen-b-bf16.safetensors"),
+        ];
+        assert_eq!(
+            says(&models),
+            [
+                Some(serde_json::json!({"file": "qwen-a-bf16.safetensors"})),
+                Some(serde_json::json!({"file": "qwen-b-bf16.safetensors"})),
+            ]
+        );
+        let models = [
+            hub("Flux", "alice/Flux", "flux.gguf"),
+            hub("Flux", "bob/Flux", "flux.gguf"),
+        ];
+        assert_eq!(
+            says(&models),
+            [
+                Some(serde_json::json!({"from": "alice/Flux"})),
+                Some(serde_json::json!({"from": "bob/Flux"})),
+            ]
+        );
+        // One of a repository beside a file from this computer and one with no place.
+        let models = [
+            hub("model.gguf", "alice/m", "model.gguf"),
+            disk("model.gguf", "/home/me/model.gguf"),
+            Installed {
+                name: "model.gguf",
+                place: None,
+            },
+        ];
+        assert_eq!(
+            says(&models),
+            [Some(serde_json::json!({"from": "alice/m"})), None, None]
+        );
+        // Two repositories, one of them twice: where each is in full.
+        let models = [
+            hub("M", "a/M", "x/m.gguf"),
+            hub("M", "a/M", "y/m.gguf"),
+            hub("M", "b/M", "m.gguf"),
+        ];
+        assert_eq!(
+            says(&models),
+            [
+                Some(serde_json::json!({"from": "a/M/x/m.gguf"})),
+                Some(serde_json::json!({"from": "a/M/y/m.gguf"})),
+                Some(serde_json::json!({"from": "b/M/m.gguf"})),
+            ]
         );
     }
 
