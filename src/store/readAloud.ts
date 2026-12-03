@@ -176,21 +176,28 @@ function begin(key: ReadKey, queue: string[], open: boolean): void {
   void run(s);
 }
 
+/** Reads the voice engine's status, which says whether it runs on the processor and why (the
+ *  note under the reply, design 6.2). Outside the app there is no engine. */
+function readEngine(): void {
+  if (!ipc.isTauri()) return;
+  useVoice
+    .getState()
+    .refreshEngine()
+    .catch((e: unknown) => console.warn("Read aloud: the voice engine's status could not be read", e));
+}
+
 /** Asks for each piece and plays it, the next asked while this one plays. */
 async function run(s: Session): Promise<void> {
   try {
+    // An engine already running says so while the first piece is made; one started for it says
+    // so once that piece is back.
+    readEngine();
     let next = ask(s);
     for (;;) {
       const sound = await next;
       if (s.over) return;
       if (sound === null) break;
-      if (s.pieces === 1 && ipc.isTauri()) {
-        // The engine runs now: its status says whether it runs on the processor, and why.
-        useVoice
-          .getState()
-          .refreshEngine()
-          .catch((e: unknown) => console.warn("Read aloud: the voice engine's status could not be read", e));
-      }
+      if (s.pieces === 1) readEngine();
       next = ask(s);
       // Its failure is taken once this piece has played (below), not as unhandled meanwhile.
       next.catch(() => undefined);

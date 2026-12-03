@@ -8,7 +8,7 @@ import { LOCAL, MODELS } from "./studio/fixtures/models";
 import type { MediaModel, RefItem } from "./studio/types";
 
 const ipcMock = vi.hoisted(() => ({
-  isTauri: () => false,
+  isTauri: vi.fn(() => false),
   getAttachment: vi.fn(async (id: number) => `data:image/png;base64,${id}`),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
@@ -25,6 +25,7 @@ const studioApi = await import("./studio/api");
 const voiceApi = await import("./voice/api");
 const { useStudio } = await import("../store/studio");
 const { useReadAloud } = await import("../store/readAloud");
+const { useVoice } = await import("../store/voice");
 
 const mention: MentionRef = {
   attachmentId: 7,
@@ -597,9 +598,15 @@ describe("a message's actions (0.3.0 C2)", () => {
 // in the engine's words with Try again; with no voice model, it opens Voice.
 describe("Read aloud (0.3.0 W4)", () => {
   let asked: { text: string; answer(): void; refuse(e: unknown): void }[] = [];
+  // jsdom does no layout and has no scrollIntoView: what is brought into sight is recorded.
+  let brought: Element[] = [];
 
   beforeEach(() => {
     asked = [];
+    brought = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      brought.push(this);
+    };
     vi.mocked(voiceApi.voiceSpeak).mockImplementation(
       (_id, text) =>
         new Promise<ArrayBuffer>((resolve, reject) => {
@@ -617,6 +624,7 @@ describe("Read aloud (0.3.0 W4)", () => {
     useReadAloud.setState({ failed: {} });
     cleanup();
     vi.restoreAllMocks();
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
   });
 
   function reply(over: Partial<MessageDto> = {}): MessageDto {
@@ -699,7 +707,7 @@ describe("Read aloud (0.3.0 W4)", () => {
     expect(screen.getByRole("button", { name: "Read aloud" })).toBeTruthy();
   });
 
-  it("says a failure under the reply in the engine's words, and Try again reads it again", async () => {
+  it("says a failure under the reply in the engine's words, in sight, and Try again reads it again", async () => {
     await shown(reply());
     await press("Read aloud");
     await act(async () =>
@@ -713,13 +721,38 @@ describe("Read aloud (0.3.0 W4)", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("The voice engine stopped while it was speaking.");
     expect(alert.textContent).toContain("Try again. If it keeps happening, try a smaller model.");
-    // Under the reply's buttons, not in place of the reply.
+    // Under the reply's buttons, not in place of the reply, and scrolled into sight (under the
+    // newest reply it would else be hidden below the chat's edge).
     const read = screen.getByRole("button", { name: "Read aloud" });
     expect(read.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(brought.some((el) => el.contains(alert))).toBe(true);
     await press("Try again");
     expect(asked).toHaveLength(2);
     expect(screen.queryByRole("alert")).toBeNull();
     screen.getByRole("button", { name: "Getting the voice ready…" });
+  });
+
+  it("says why Voice runs on the processor under the reply from the moment it gets ready (design 6.2)", async () => {
+    // In the app, where the engine's status can be read.
+    ipcMock.isTauri.mockReturnValue(true);
+    vi.mocked(voiceApi.voiceEngineStatus).mockResolvedValue({
+      state: "ready",
+      modelId: "catalog:kokoro-82m",
+      onProcessor: true,
+      note: "studioWorking",
+      error: null,
+    });
+    try {
+      await shown(reply());
+      await press("Read aloud");
+      screen.getByRole("button", { name: "Getting the voice ready…" });
+      expect(screen.getByRole("status").textContent).toBe("Voice runs on the processor while Studio is working.");
+      await press("Getting the voice ready…");
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      ipcMock.isTauri.mockReturnValue(false);
+      useVoice.setState({ engine: null });
+    }
   });
 
   it("with no voice model, opens Voice", async () => {

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { Cpu, Loader2, Square, Volume2 } from "lucide-react";
 import { READ_ALOUD } from "../lib/words";
 import { LIVE, openVoiceForModel, readState, retryLive, useReadAloud, type ReadKey, type ReadState } from "../store/readAloud";
@@ -53,10 +54,17 @@ export function ReadAloudNote(props: { readKey: ReadKey; onRetry: () => void }) 
   const state = useReadAloud((s) => readState(s, props.readKey));
   const error = useReadAloud((s) => s.failed[String(props.readKey)] ?? null);
   const note = useVoice((s) => processorNote(s.engine));
-  if (state === "error" && error !== null) {
+  const failure = useRef<HTMLDivElement>(null);
+  const failed = state === "error" && error !== null;
+  // A failure is brought into sight: under the newest reply it would else sit below the chat's
+  // edge, where nothing says the reading stopped.
+  useEffect(() => {
+    if (failed) failure.current?.scrollIntoView?.({ block: "nearest" });
+  }, [failed, error]);
+  if (failed) {
     const noModel = error.code === "voice_no_model";
     return (
-      <div className="mt-2">
+      <div ref={failure} className="mt-2">
         <ErrorBanner
           error={error}
           onDismiss={() => useReadAloud.getState().dismiss(props.readKey)}
