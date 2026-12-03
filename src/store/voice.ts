@@ -38,6 +38,7 @@ import type {
   Voice,
   VoiceChoice,
   VoiceClip,
+  VoiceClipsPage,
   VoiceDownloadGroup,
   VoiceEngineStatus,
   VoiceFilesInspection,
@@ -229,13 +230,14 @@ export function forgotten(clip: VoiceClip): boolean {
 }
 
 /** `clips` with each of `more` put in: a clip not held yet joins in its place, and one held is
- *  replaced only by a copy with a higher `seq`. */
-function withClips(clips: VoiceClip[], more: VoiceClip[]): VoiceClip[] {
+ *  replaced only by a copy with a higher `seq` (or the same, with `readAgain`: a clip the
+ *  backend labels again keeps its seq). */
+function withClips(clips: VoiceClip[], more: VoiceClip[], readAgain = false): VoiceClip[] {
   const byId = new Map(clips.map((c) => [c.id, c]));
   let changed = false;
   for (const clip of more) {
     const held = byId.get(clip.id);
-    if (held && clip.seq <= held.seq) continue;
+    if (held && (readAgain ? clip.seq < held.seq : clip.seq <= held.seq)) continue;
     byId.set(clip.id, clip);
     changed = true;
   }
@@ -725,6 +727,22 @@ export const useVoice = create<VoiceState>()((set, get) => {
         voices: s.voices.filter((v) => v.id !== id),
         voice: s.voice.kind === "own" && s.voice.voiceId === id ? { kind: "default" } : s.voice,
       }));
+      // Task X1: the backend labels a clip spoken in a voice that is gone "voice deleted" as it
+      // reads it, so the clips held are read again, as many pages as hold them. The voice is
+      // deleted whatever this read does; a read that fails is said on the banner.
+      try {
+        const held = get().clips.length;
+        const read: VoiceClip[] = [];
+        let next: string | null = null;
+        do {
+          const page: VoiceClipsPage = await api.voiceClips(next);
+          read.push(...page.clips);
+          next = page.next;
+        } while (next !== null && read.length < held);
+        set((s) => ({ clips: withClips(s.clips, read, true), next }));
+      } catch (e) {
+        get().fail(e);
+      }
     },
     voiceReference: (id) => api.voiceVoiceReference(id),
     startClip: async (text, modelId, voice) => {

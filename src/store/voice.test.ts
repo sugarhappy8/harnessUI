@@ -691,6 +691,37 @@ describe("an action for every command", () => {
     expect(useVoice.getState().voice).toEqual({ kind: "default" });
   });
 
+  // Task X1: the backend labels a clip spoken in a voice that is gone "voice deleted" when it reads
+  // it (clips.rs `clip_dto`); its seq stays, so the clips held are read again and each copy of the
+  // same seq taken, over every page held. A clip made meanwhile is kept, and newer states too.
+  it("deleting a voice reads the clips held again, so those made with it say voice deleted", async () => {
+    const mira = (id: string, seq: number, label = "Mira") => clip({ id, seq, voiceLabel: label, createdAt: `2026-11-30T09:0${seq}:00Z` });
+    saved({ clips: [mira("c3", 3), mira("c2", 2)], next: "c2" });
+    await useVoice.getState().load();
+    vi.mocked(api.voiceClips).mockResolvedValueOnce({ clips: [mira("c1", 1)], next: null });
+    await useVoice.getState().loadMoreClips();
+    vi.mocked(api.voiceClips)
+      .mockResolvedValueOnce({ clips: [mira("c3", 3, "voice deleted"), mira("c2", 2, "voice deleted")], next: "c2" })
+      .mockResolvedValueOnce({ clips: [mira("c1", 1, "voice deleted")], next: null });
+    await useVoice.getState().deleteVoice("voice-mira");
+    expect(api.voiceClips).toHaveBeenLastCalledWith("c2");
+    expect(useVoice.getState().clips.map((c) => [c.id, c.voiceLabel])).toEqual([
+      ["c3", "voice deleted"],
+      ["c2", "voice deleted"],
+      ["c1", "voice deleted"],
+    ]);
+    expect(useVoice.getState().next).toBeNull();
+  });
+
+  it("a voice deleted whose clips cannot be read again is still deleted; the banner says why", async () => {
+    await useVoice.getState().load();
+    vi.mocked(api.voiceClips).mockRejectedValueOnce({ code: "storage", message: "The clips could not be read.", nextStep: "Try again.", details: "" });
+    await useVoice.getState().deleteVoice("voice-mira");
+    expect(useVoice.getState().voices.map((v) => v.id)).not.toContain("voice-mira");
+    await flush();
+    expect(useVoice.getState().error?.message).toBe("The clips could not be read.");
+  });
+
   it("a model prepared takes its place among the installed ones, with its voices", async () => {
     saved({ models: models([QWEN]) });
     await useVoice.getState().load();
