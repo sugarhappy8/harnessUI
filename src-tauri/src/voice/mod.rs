@@ -41,6 +41,11 @@ pub mod voices;
 #[path = "contract_tests.rs"]
 mod contract_tests;
 
+/// Both halves of Voice joined on the real engine, behind `llama_voice.rs`'s env vars (Task X1).
+#[cfg(test)]
+#[path = "join_tests.rs"]
+mod join_tests;
+
 use std::sync::Arc;
 
 use tauri::{AppHandle, Manager};

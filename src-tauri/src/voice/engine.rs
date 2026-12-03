@@ -1088,7 +1088,7 @@ pub fn app_deps(app: AppHandle) -> EngineDeps {
 /// model loads on the processor exactly when the computer is busy, where a cold load of a
 /// model of 1 to 1.5 GB took up to 53 seconds with one thread (12 seconds warm). The status
 /// says "starting" meanwhile.
-fn load_timeout(files_bytes: u64) -> Duration {
+pub(crate) fn load_timeout(files_bytes: u64) -> Duration {
     Duration::from_secs((180 + (files_bytes / 1_000_000_000) * 60).min(900))
 }
 
@@ -1106,7 +1106,7 @@ pub(crate) fn file_path(models_dir: &Path, file: &VoiceFile) -> PathBuf {
 /// not fit fails, and the engine tries the processor), or on the processor with no device.
 /// Nothing of the chat's own is set: no thinking budget, Save memory, Keep in memory or Fine
 /// control but the thread count.
-fn launch_config(
+pub(crate) fn launch_config(
     candidate: &Candidate,
     backbone: PathBuf,
     mmproj: PathBuf,
