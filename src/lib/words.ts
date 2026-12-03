@@ -3318,7 +3318,6 @@ export const VOICE = {
    *  where they are. */
   add: {
     title: IMPORT.title,
-    choose: "Choose a voice model's two .gguf files: the model file and its speech part. One is enough when the other is beside it.",
     /** The file chooser's filter. */
     fileType: "Voice model",
     tooMany: "Choose one or two files: the model file and its speech part.",

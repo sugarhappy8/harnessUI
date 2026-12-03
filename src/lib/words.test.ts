@@ -1759,7 +1759,6 @@ describe("Make a voice's words (0.3.0)", () => {
     expect(detail.tooBig).toBe("This model may not fit this computer. It may fail or be very slow.");
     expect(detail.noPairs).toBe("This repository has no model file and speech part to download together.");
     expect(add.title).toBe("Add a model file");
-    expect(add.choose).toBe("Choose a voice model's two .gguf files: the model file and its speech part. One is enough when the other is beside it.");
     expect(add.fileType).toBe("Voice model");
     expect(add.tooMany).toBe("Choose one or two files: the model file and its speech part.");
     expect(add.reading).toBe("Reading the files…");
@@ -1776,7 +1775,7 @@ describe("Make a voice's words (0.3.0)", () => {
       verdict.untriedTip, verdict.notCheckedTip, ...Object.values(verdict.reasons),
       result.licence("mit"), result.noLicence, result.gated, detail.gatedBody,
       detail.files, detail.filesNote, detail.model, detail.speech, ...Object.values(detail.fit), detail.tooBig, detail.noPairs,
-      add.title, add.choose, add.fileType, add.tooMany, add.reading, add.found, add.notFound, add.copy, add.inPlace, add.mode,
+      add.title, add.fileType, add.tooMany, add.reading, add.found, add.notFound, add.copy, add.inPlace, add.mode,
       add.adding, add.chooseOther,
     ];
     for (const text of all) plain(text);
