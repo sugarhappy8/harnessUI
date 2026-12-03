@@ -18,7 +18,25 @@
 //
 // Sending a message (or Regenerate) stores it and writes `REPLY` back in small pieces, as the app
 // does. `?hold=1`: the reply stops part of the way and stays "being written", for a screenshot.
-import type { ChatDetail, ErrorInfo, MessageDto, TurnStreamEvent } from "../../../src/lib/types";
+//
+// The message box's states (0.3.0 Task C3): `@` finds the files of `MENTIONS`. `?gap=1`: the app
+// never answers whether a message's mentions can be read, so a message with a mention stays on
+// its way (the gap between Enter and the message in the chat). `?refuse=1`: the app refuses every
+// message, as it does when it cannot take one (the box keeps it, the chat says why).
+// `?agent=run`: a reply first runs a command (with `hold=1` it keeps running). `?agent=ask`: a
+// reply first asks to write a file, with an approval card, and goes on when it is answered.
+import { emit } from "@tauri-apps/api/event";
+import type {
+  ApprovalRequest,
+  ChatDetail,
+  ErrorInfo,
+  MentionCheck,
+  MentionHit,
+  MentionInput,
+  MentionSearch,
+  MessageDto,
+  TurnStreamEvent,
+} from "../../../src/lib/types";
 import { chatDetail, CHATS } from "./data";
 
 const MODEL_PATH = "/home/me/models/Qwen3-8B-Q4_K_M.gguf";
@@ -308,10 +326,154 @@ Let it cool for an hour before you cut it.`;
 
 /** `?hold=1`: how much of `REPLY` is written before it stops and stays being written. */
 const HOLD_AT = REPLY.indexOf("## Baking day") + 40;
-const hold = new URLSearchParams(location.search).get("hold") === "1";
+const query = new URLSearchParams(location.search);
+const hold = query.get("hold") === "1";
+const gap = query.get("gap") === "1";
+const refuse = query.get("refuse") === "1";
+const agent = query.get("agent");
 
 /** The reply on its way: ended by `stopReply`. */
 let writing: { stop(): void } | null = null;
+
+// ---- the message box ----------------------------------------------------------------------------
+
+const FOLDER = "/home/me/harnessUI";
+/** What `@` finds in the chat's folder. */
+const MENTIONS: MentionHit[] = [
+  { kind: "file", label: "src/store/drafts.ts", path: `${FOLDER}/src/store/drafts.ts` },
+  {
+    kind: "function",
+    label: "src/store/drafts.ts#editDraft",
+    path: `${FOLDER}/src/store/drafts.ts`,
+    symbol: "editDraft",
+    line: 41,
+    endLine: 58,
+  },
+  { kind: "file", label: "src/components/Composer.tsx", path: `${FOLDER}/src/components/Composer.tsx` },
+  { kind: "file", label: "CHANGELOG.md", path: `${FOLDER}/CHANGELOG.md` },
+];
+
+/** `search_mentions`: the files and definitions whose label holds `text`. */
+export function searchMentions(text: string): MentionSearch {
+  const hits = MENTIONS.filter((h) => h.label.toLowerCase().includes(text.toLowerCase()));
+  return { hits, indexing: false, files: 214, folders: 1 };
+}
+
+/** `resolve_mentions`: each mention can be read; with `?gap=1` the answer never comes. */
+export function resolveMentions(mentions: MentionInput[]): Promise<MentionCheck[]> {
+  if (gap) return new Promise(() => undefined);
+  return Promise.resolve(
+    mentions.map((m) => ({
+      label: m.symbol ? `${m.path}#${m.symbol}` : m.path,
+      kind: m.kind ?? "file",
+      startLine: 1,
+      endLine: 60,
+      totalLines: 60,
+      truncated: false,
+    })),
+  );
+}
+
+/** `?refuse=1`: why the app does not take a message (the app's words for a chat whose pinned
+ *  text no longer fits). */
+const REFUSED: ErrorInfo = {
+  code: "pinned_do_not_fit",
+  message: "The pinned text does not fit in what the model can remember.",
+  nextStep: "Unpin something, or give the model more memory in Model settings.",
+  details: "",
+};
+
+// ---- a reply that calls a tool first (`?agent=`) ------------------------------------------------
+
+/** The answer to the approval card a reply waits for. */
+let answer: ((decision: string) => void) | null = null;
+
+/** `resolve_approval`: the card's answer goes to the reply that asked. */
+export function answerApproval(decision: string) {
+  answer?.(decision);
+  answer = null;
+}
+
+const NOTES_FILE = "/home/me/notes/sourdough.md";
+const NOTES_TEXT = "# Sourdough schedule\n\n08:00  feed the starter\n18:00  mix, rest 30 min\n18:30  four folds, 45 min apart\n22:00  shape, then the fridge overnight\n";
+const TEST_LOG = [
+  "> harnessui@0.3.0 test",
+  "> vitest run src/store",
+  "",
+  " ✓ src/store/drafts.test.ts (14 tests) 61ms",
+  " ✓ src/store/app.test.ts (88 tests) 412ms",
+  " ✓ src/store/voice.test.ts (31 tests) 209ms",
+].join("\n");
+
+/** A tool the reply calls before it answers: what it is, and what it gives back. */
+interface Call {
+  callId: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  /** Its output, line by line while it runs. */
+  lines: string[];
+  /** The approval card it waits for first, if any. */
+  ask: Omit<ApprovalRequest, "chatId"> | null;
+}
+
+const CALLS: Record<string, Call> = {
+  run: {
+    callId: "call_tests",
+    name: "run_command",
+    arguments: { command: "npm test -- src/store" },
+    lines: TEST_LOG.split("\n"),
+    ask: null,
+  },
+  ask: {
+    callId: "call_write",
+    name: "write_file",
+    arguments: { path: NOTES_FILE, content: NOTES_TEXT },
+    lines: [`Wrote ${NOTES_FILE} (${NOTES_TEXT.length} bytes).`],
+    ask: {
+      id: "ask-write",
+      callId: "call_write",
+      server: "files",
+      tool: "write_file",
+      summary: `Create ${NOTES_FILE} (${NOTES_TEXT.length} bytes)`,
+      preview: NOTES_TEXT.trimEnd()
+        .split("\n")
+        .map((l) => `+${l}`)
+        .join("\n"),
+      card: "grantable",
+      reason: "normal",
+    },
+  },
+};
+
+/** Runs `call` for chat `chatId` as the app's agent does: started, asked (when it asks),
+ *  its output, finished. With `?hold=1` it never finishes. Answers its status: "ok" or
+ *  "denied". */
+async function runTool(chatId: number, call: Call, send: (e: TurnStreamEvent) => void): Promise<string> {
+  send({ type: "toolStarted", callId: call.callId, name: call.name, arguments: call.arguments, recovered: false });
+  let decision = "allowOnce";
+  if (call.ask) {
+    const card: ApprovalRequest = { ...call.ask, chatId };
+    decision = await new Promise<string>((resolve) => {
+      answer = resolve;
+      void emit("approval-request", card);
+    });
+  }
+  const pause = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+  if (decision === "deny") {
+    send({ type: "toolFinished", callId: call.callId, name: call.name, status: "denied", text: "Denied.", decision: "Denied by you", durationMs: 0, ui: null });
+    return "denied";
+  }
+  let output = "";
+  for (const line of call.lines) {
+    await pause(120);
+    output += `${line}\n`;
+    send({ type: "toolProgress", callId: call.callId, text: `${line}\n` });
+  }
+  if (hold) await new Promise(() => undefined);
+  const decided = decision === "allowForChat" ? "Allowed for this chat" : call.ask ? "Allowed once" : "Allowed by your settings";
+  send({ type: "toolFinished", callId: call.callId, name: call.name, status: "ok", text: output, decision: decided, durationMs: 1840, ui: null });
+  return "ok";
+}
 
 /** `send_message` and `regenerate`: stores `text` as the person's message (`null`: none, the
  *  reply to the chat's last message is written again), then writes the reply in pieces to
@@ -321,6 +483,8 @@ export function writeReply(
   text: string | null,
   channel: { onmessage: (e: TurnStreamEvent) => void },
 ): Promise<void> {
+  // `?refuse=1`: nothing is stored, and the app says why.
+  if (refuse) return Promise.reject(REFUSED);
   const detail = kept(chatId);
   let nextId = Math.max(1000, ...detail.messages.map((m) => m.id)) + 1;
   /** Stores a message as the answer to the chat's last one, and gives its id. */
@@ -333,8 +497,34 @@ export function writeReply(
     return id;
   };
   const userId = text === null ? null : store({ role: "user", text });
+  const send = (e: TurnStreamEvent) => channel.onmessage(e);
+  send({ type: "started", userMessageId: userId });
+  // `?agent=`: a tool first, stored as the reply's first step with its result.
+  const call = agent ? CALLS[agent] : undefined;
+  const first = call
+    ? runTool(chatId, call, send).then((status) => {
+        const asked = store({
+          role: "assistant",
+          text: "",
+          toolCalls: [{ id: call.callId, name: call.name, arguments: call.arguments, recovered: false }],
+          tokensPerSecond: null,
+        });
+        send({ type: "messageSaved", messageId: asked, role: "assistant" });
+        const output = status === "ok" ? call.lines.join("\n") : "Denied.";
+        const result = store({
+          role: "tool",
+          text: "",
+          toolResult: { callId: call.callId, name: call.name, status, text: output, imageCount: 0 },
+        });
+        send({ type: "messageSaved", messageId: result, role: "tool" });
+      })
+    : Promise.resolve();
+  return first.then(() => writeText(send, store));
+}
+
+/** Writes `REPLY` in pieces through `send` and stores it with `store`; ends when it is stored. */
+function writeText(send: (e: TurnStreamEvent) => void, store: (m: Omit<Draft, "id">) => number): Promise<void> {
   return new Promise<void>((resolve) => {
-    const send = (e: TurnStreamEvent) => channel.onmessage(e);
     let at = 0;
     const end = (status: MessageDto["status"]) => {
       window.clearInterval(timer);
@@ -344,7 +534,6 @@ export function writeReply(
       send({ type: "finished", status, message: null });
       resolve();
     };
-    send({ type: "started", userMessageId: userId });
     // About 40 pieces a second, a few characters each, as a local model writes.
     const timer = window.setInterval(() => {
       const until = hold ? HOLD_AT : REPLY.length;

@@ -25,7 +25,8 @@ import {
   zimageDownload,
 } from "./data";
 import { pictureBytes } from "./pictures";
-import { chatFor, stopReply, writeReply } from "./chats";
+import { answerApproval, chatFor, resolveMentions, searchMentions, stopReply, writeReply } from "./chats";
+import type { MentionInput } from "../../../src/lib/types";
 import { compareFacts, INSTALLED_CANT_OPEN, repoViewFor, searchPage } from "./chatModels";
 import type {
   SuggestedVoiceModel,
@@ -656,6 +657,15 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return writeReply(Number(a.chatId), null, a.onEvent);
     case "stop_generation":
       stopReply();
+      return null;
+    // The message box's `@` and the check of a message's mentions (mock/chats.ts).
+    case "search_mentions":
+      return searchMentions(String(a.query ?? ""));
+    case "resolve_mentions":
+      return resolveMentions((a.mentions ?? []) as MentionInput[]);
+    // An approval card's answer, to the reply that waits for it (`?agent=ask`).
+    case "resolve_approval":
+      answerApproval(String(a.decision));
       return null;
     // A picture attached to a message, as a `data:` URI.
     case "get_attachment": {

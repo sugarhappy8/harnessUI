@@ -57,6 +57,14 @@ Sending a message (or *Regenerate*) stores it and writes a reply back in small p
 a second, as a local model does; *Stop* ends it. With `?hold=1` the reply stops part of the way
 and stays "being written", so the state can be shot.
 
+The message box's states: `@` in the box finds a few files and a function of a project folder.
+`?gap=1`: the app never answers whether a message's mentions can be read, so a message with a
+mention stays on its way (Send waits). `?refuse=1`: the app refuses every message, as it does when
+it cannot take one: the box keeps it and the line above says why. `?agent=run`: a reply first
+runs a command, whose output comes line by line (with `hold=1` it keeps running). `?agent=ask`: a
+reply first asks to write a file, with an approval card, and goes on once the card is answered.
+The local model of the mock reads no pictures, so a picture in the box shows why Send is off.
+
 ## Run it
 
 From the repo, with `node_modules` installed:
