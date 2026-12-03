@@ -3333,8 +3333,19 @@ export const VOICE = {
   tryAgain: GET_MODELS.retry,
 } as const;
 
-/** Read aloud in chat (Task W4, design 6.6): what a reply is read as. */
+/** Read aloud in chat (Task W4, design 6.6): the speaker button after Copy on a reply, in its
+ *  three states; what a reply is read as; and why it could not be read. */
 export const READ_ALOUD = {
+  read: "Read aloud",
+  /** While the engine starts and the first sentence is made. */
+  starting: VOICE.clip.starting,
+  stop: "Stop reading",
+  /** Shown in Voice, opened by the button while no voice model is installed. */
+  noModel: "Get a voice model to read replies aloud.",
+  openVoice: "Open Voice",
+  nothing: "This reply has no words to read aloud.",
+  cantPlay: VOICE.sound.cantPlay,
+  tryAgain: GET_MODELS.retry,
   /** Read in place of a block that makes no sense spoken (design 6.6: "plain text"). */
   codeBlock: "Code block.",
   table: "Table.",

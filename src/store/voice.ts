@@ -109,6 +109,9 @@ export interface VoiceState {
   detailError: ErrorInfo | null;
   /** Whether *Add a model file* is open. */
   addFilesOpen: boolean;
+  /** Why Voice was opened on its way to a model (Task W4: a reply read aloud with no voice model
+   *  yet), said over the first run and Get models while no model is chosen; `null` otherwise. */
+  getModelsWhy: string | null;
 
   /** Reads everything Voice has saved, in five reads; rejects, with nothing marked read, when
    *  one fails (the view asks again the next time Voice is shown, or on *Try again*). */
@@ -507,6 +510,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
     repos: {},
     detailError: null,
     addFilesOpen: false,
+    getModelsWhy: null,
 
     load: () => {
       loading ??= readAll().finally(() => {
@@ -533,6 +537,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
       set((s) => ({
         modelId: id,
         getModelsOpen: false,
+        getModelsWhy: null,
         detail: null,
         detailError: null,
         doneDownloads: s.doneDownloads.filter((g) => !its.has(g)),
