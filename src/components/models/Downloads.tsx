@@ -6,10 +6,11 @@ import type { DownloadGroup, ErrorInfo } from "../../lib/types";
 import { formatBytes } from "../../lib/format";
 import { DOWNLOAD_KIND_WORDS, LOCAL_MODELS, downloadProgressWords } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
+import { useStudio } from "../../store/studio";
 import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
 import { ApartWords } from "../studio/ApartWords";
-import { apartWords, modelsApart } from "../studio/sameName";
+import { apartWords, downloadsApart, installedApart } from "../studio/sameName";
 import { Badge } from "./Badge";
 import { tokenAction } from "./gated";
 
@@ -46,10 +47,17 @@ export function Downloads() {
     };
   }, []);
 
-  // 0.3.0: two picture or video models' downloads of one name each say what tells them apart.
+  // 0.3.0: two picture or video models' downloads of one name each say what tells them apart;
+  // Task M1: a download of an installed Studio model says what tells that model from another
+  // installed one of its name (known once Studio has read its models).
+  const installed = useStudio((s) => s.local?.installed);
   const apart = useMemo(
-    () => modelsApart(groups.map((g) => ({ name: `${g.repo} · ${g.label}`, id: g.genModelId ?? g.loraId }))),
-    [groups],
+    () =>
+      downloadsApart(
+        groups.map((g) => ({ name: `${g.repo} · ${g.label}`, id: g.genModelId ?? g.loraId })),
+        installedApart(installed ?? []),
+      ),
+    [groups, installed],
   );
 
   async function act(f: () => Promise<void>) {

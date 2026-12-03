@@ -34,7 +34,9 @@ endpoint, no runs), `&fits=0` with it (nothing in the catalog fits this computer
 (`someone/Z-Image-Turbo-two-versions`: two main files and two decoders, each pair with one
 name, in folders of their own), to show in its detail panel what tells them apart; it also
 installs two files of one repository, which get one model name, and downloads two more, to show
-what tells them apart on Get models' cards, in the model sheet and in the downloads lists.
+what tells them apart on Get models' cards, in the model sheet and in the downloads lists; and
+(Task M1) two files of one name added from this computer from two folders, one of them fetching
+its extra files, which say their folders.
 `?cut=1` puts a repository whose four files' names differ in two places far apart first among
 the picture results (`someone/flux-dev-long-names`), so a tile too narrow to show both shows each
 name whole, clipped at its edge with an ellipsis.

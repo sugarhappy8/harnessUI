@@ -20,6 +20,7 @@ import type {
   LocalSource,
   Lora,
   MediaModel,
+  ModelApart,
   ModelFiles,
   Output,
   ParamSpec,
@@ -192,20 +193,32 @@ const GRAIN_LORA: Lora = {
 const sameNames = params.get("names") === "1";
 const QWEN_REPO = "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized";
 
-/** A file of the reported repository installed as the backend names it (`setup_plan::plan_file`). */
-function qwenInstalled(path: string, name: string): InstalledLocal {
+/** A file of the reported repository installed as the backend names it (`setup_plan::plan_file`),
+ *  with what tells it from the other of its name (Task M1: `studio::apart`). */
+function qwenInstalled(path: string, name: string, apart: ModelApart): InstalledLocal {
   const base = LOCAL.installed[0]!;
   const id = `hf:${QWEN_REPO}:${path}`;
-  return { ...base, id, name, source: "search", model: { ...base.model, id, displayName: name } };
+  return { ...base, id, name, source: "search", model: { ...base.model, id, displayName: name }, apart };
+}
+
+/** Task M1: a file added from this computer, used where it is, as the backend lists it. */
+function addedInstalled(sha: string, name: string, apart: ModelApart): InstalledLocal {
+  const base = LOCAL.installed[0]!;
+  const id = `local:${sha.repeat(16)}`;
+  return { ...base, id, name, source: "import", inPlace: true, model: { ...base.model, id, displayName: name }, apart };
 }
 
 const SAME_NAMED_INSTALLED: InstalledLocal[] = sameNames
   ? [
-      qwenInstalled("qwen-image-2.1-step90000-BF16.gguf", "Qwen-Image-2.1-Uncensored-Omni-Quantized (BF16)"),
+      qwenInstalled("qwen-image-2.1-step90000-BF16.gguf", "Qwen-Image-2.1-Uncensored-Omni-Quantized (BF16)", { folder: "" }),
       qwenInstalled(
         "qwen-image-2.1-step90000-BF16/diffusion_pytorch_model.safetensors",
         "Qwen-Image-2.1-Uncensored-Omni-Quantized (BF16)",
+        { folder: "qwen-image-2.1-step90000-BF16" },
       ),
+      // Two files from this computer of one name, from two folders.
+      addedInstalled("a", "flux-schnell.safetensors", { folder: "flux" }),
+      addedInstalled("b", "flux-schnell.safetensors", { folder: "flux-old" }),
     ]
   : [];
 
@@ -943,7 +956,7 @@ export function zimageDownload(): DownloadGroup {
 export function sameNamedDownloads(): DownloadGroup[] {
   if (!sameNames) return [];
   const label = "Qwen-Image-2.1-Uncensored-Omni-Quantized";
-  return [
+  const qwen = [
     ["group-fp8", "qwen-image-2.1-step90000-FP8-comfy.safetensors", 0.42],
     ["group-int8", "qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors", 0.17],
   ].map(([id, path, done]) => ({
@@ -955,6 +968,18 @@ export function sameNamedDownloads(): DownloadGroup[] {
     bytesDone: Math.round((done as number) * 20 * GIB),
     genModelId: `hf:${QWEN_REPO}:${path as string}`,
   }));
+  // Task M1: the extra files of a model added from this computer, which another installed model
+  // shares its name with: no repository, its file's name alone.
+  const extras: DownloadGroup = {
+    ...zimageDownload(),
+    id: "group-added-extras",
+    repo: "",
+    label: "flux-schnell.safetensors",
+    bytesTotal: 9 * GIB,
+    bytesDone: Math.round(0.6 * 9 * GIB),
+    genModelId: `local:${"a".repeat(16)}`,
+  };
+  return [...qwen, extras];
 }
 
 // ---- the chat side ---------------------------------------------------------------------------------

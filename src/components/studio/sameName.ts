@@ -1,6 +1,7 @@
 import { SAME_NAME } from "../../lib/words";
 import { visiblePath } from "../FolderChip";
 import { middleCut, unitCount } from "./middleCut";
+import type { ModelApart } from "./types";
 
 // What tells two models apart when a list shows them under one name (known item D15, fix round
 // 1). A model from a Hugging Face search is named after its repository and the quantisation its
@@ -26,10 +27,7 @@ export interface ShownModel {
   id: string | null | undefined;
 }
 
-/** What tells a model from the others of its name: the end of its folder in its repository (""
- *  at the top), its file's name, or where it is (its repository, or that and its path). Each as
- *  it comes from the id: shown with invisible characters as codes. */
-export type ModelApart = { folder: string } | { file: string } | { from: string };
+export type { ModelApart };
 
 /** Where a model's file is in its repository. */
 interface Place {
@@ -109,15 +107,21 @@ export function modelsApart(models: readonly ShownModel[]): (ModelApart | null)[
 }
 
 /** What tells each installed model whose name another has from it, by its id: one answer for
- *  every list of installed models, whichever of them it shows (every kind is counted). */
-export function installedApart(installed: readonly { id: string; name: string }[]): Map<string, ModelApart> {
-  const apart = modelsApart(installed);
+ *  every list of installed models, whichever of them it shows. Task M1: the backend finds it
+ *  over every installed model (`InstalledLocal.apart`, by the rule above), files from this
+ *  computer too, by their folders on it. */
+export function installedApart(installed: readonly { id: string; apart: ModelApart | null }[]): Map<string, ModelApart> {
   const out = new Map<string, ModelApart>();
-  installed.forEach((m, i) => {
-    const said = apart[i];
-    if (said) out.set(m.id, said);
-  });
+  for (const m of installed) if (m.apart) out.set(m.id, m.apart);
   return out;
+}
+
+/** Task M1: what each listed download says: what tells it from another download of the list
+ *  shown under its name (`modelsApart`), else what tells the installed model it adds to from
+ *  another installed model of its name (`installed`, from `installedApart`): a file from this
+ *  computer, whose download fetches its extra files, has no place the list could read. */
+export function downloadsApart(models: readonly ShownModel[], installed: ReadonlyMap<string, ModelApart>): (ModelApart | null)[] {
+  return modelsApart(models).map((said, i) => said ?? installed.get(models[i]?.id ?? "") ?? null);
 }
 
 /** The words before what a kind of `ModelApart` names ("Folder: "), and what it names. */

@@ -14,7 +14,7 @@ import type { StudioTab } from "../../store/studio";
 import { UiProviders } from "../ui/UiProviders";
 import { LOCAL, MODELS, RUN } from "./fixtures/models";
 import type { PickerFilter } from "./sheetModels";
-import type { InstalledLocal, LocalModels, MediaModel, Run, StudioEndpoint, StudioPrefs } from "./types";
+import type { InstalledLocal, LocalModels, MediaModel, ModelApart, Run, StudioEndpoint, StudioPrefs } from "./types";
 
 // Radix positions popovers with ResizeObserver, which jsdom does not have.
 globalThis.ResizeObserver ??= class {
@@ -535,13 +535,14 @@ describe("ModelSheet", () => {
   it("two installed models of one name each say what tells them apart in their rows and tiles", async () => {
     const repo = "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized";
     const name = "Qwen-Image-2.1-Uncensored-Omni-Quantized (BF16)";
-    const twin = (path: string): InstalledLocal => {
+    // What tells them apart, as the backend says it (Task M1: `InstalledLocal.apart`).
+    const twin = (path: string, apart: ModelApart): InstalledLocal => {
       const id = `hf:${repo}:${path}`;
-      return { ...kleinInstalled, id, name, source: "search", model: { ...kleinInstalled.model, id, displayName: name } };
+      return { ...kleinInstalled, id, name, source: "search", model: { ...kleinInstalled.model, id, displayName: name }, apart };
     };
-    const top = twin("qwen-image-2.1-step90000-BF16.gguf");
-    const deep = twin("qwen-image-2.1-step90000-BF16/diffusion_pytorch_model.safetensors");
-    const both = (n: number) => twin(`qwen-image-2.1-step90000-BF16-part${n}/model.gguf`);
+    const top = twin("qwen-image-2.1-step90000-BF16.gguf", { folder: "" });
+    const deep = twin("qwen-image-2.1-step90000-BF16/diffusion_pytorch_model.safetensors", { folder: "qwen-image-2.1-step90000-BF16" });
+    const both = (n: number) => twin(`qwen-image-2.1-step90000-BF16-part${n}/model.gguf`, { folder: `qwen-image-2.1-step90000-BF16-part${n}` });
     await load({
       local: { ...LOCAL, installed: [top, deep, both(1), both(2), ...LOCAL.installed] },
       runs: [runOf("a", deep.model.id, 900, null)],

@@ -797,7 +797,16 @@ export interface InstalledLocal {
   /** A file from this computer used where it is (its model file or a part's): the person's own,
    *  never deleted with it. */
   inPlace: boolean;
+  /** Task M1: what tells it from another installed model of its name (the backend's
+   *  `studio::apart`); `null` when no other installed model has its name. */
+  apart: ModelApart | null;
 }
+
+/** What tells an installed model from the others of its name: the end of its folder (`""` at the
+ *  top), its file's name, or where it is (its repository, or that and its path). As it comes from
+ *  the backend (`studio::apart::ModelApart`) and from a repository's id; shown with invisible
+ *  characters as codes. */
+export type ModelApart = { folder: string } | { file: string } | { from: string };
 
 /** Get models. */
 export interface LocalModels {

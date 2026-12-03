@@ -10,7 +10,7 @@ import { visiblePath } from "../FolderChip";
 import { FOCUS_RING } from "../ui/styles";
 import { ApartWords } from "./ApartWords";
 import { DownloadState, isRunning, isStudioDownload, pickNewModelAndFocus } from "./DownloadState";
-import { apartWords, modelsApart, type ModelApart } from "./sameName";
+import { apartWords, downloadsApart, installedApart, type ModelApart } from "./sameName";
 
 // The top bar's download indicator (0.2.0 Task U7, design 10.3): while a Studio download runs
 // (a picture or video model's, or a LoRA's), "2 downloading" with a ring for how far they got
@@ -67,8 +67,13 @@ export function DownloadIndicator() {
   // *Use it* puts the cursor in the prompt: focus does not go back to the indicator then.
   const used = useRef(false);
   const listed = useMemo(() => indicatorGroups(groups, done), [groups, done]);
-  // Two downloads of one name each say what tells them apart.
-  const apart = useMemo(() => modelsApart(listed.map((g) => ({ name: g.label, id: g.genModelId ?? g.loraId }))), [listed]);
+  // Two downloads of one name each say what tells them apart; Task M1: a download of an installed
+  // model says what tells that model from another installed one of its name.
+  const installed = useStudio((s) => s.local?.installed);
+  const apart = useMemo(
+    () => downloadsApart(listed.map((g) => ({ name: g.label, id: g.genModelId ?? g.loraId })), installedApart(installed ?? [])),
+    [listed, installed],
+  );
   // The list closes as it empties (*Clear finished*, the last download cancelled or used) and
   // forgets that it was open: a download that starts later shows the indicator, closed, and
   // never takes the focus (U7 review: it opened by itself, out of the prompt or the panel).

@@ -20,6 +20,7 @@ import type {
   LocalRepo,
   LocalSearchHit,
   Lora,
+  ModelApart,
   Part,
   PlannedSlot,
   SetupPlan,
@@ -723,12 +724,13 @@ describe("Get models", () => {
   // Known item D15, fix round 1: two files of one repository, installed, get one model name.
   it("two installed models of one name each say what tells them apart, read with the name", async () => {
     const row = LOCAL.installed.find((m) => m.id === "flux2-klein-4b-q4")!;
-    const twin = (path: string): InstalledLocal => {
+    // What tells them apart, as the backend says it (Task M1: `InstalledLocal.apart`).
+    const twin = (path: string, apart: ModelApart): InstalledLocal => {
       const id = `hf:${QWEN_REPO}:${path}`;
-      return { ...row, id, name: QWEN_BF16, source: "search", model: { ...row.model, id, displayName: QWEN_BF16 } };
+      return { ...row, id, name: QWEN_BF16, source: "search", model: { ...row.model, id, displayName: QWEN_BF16 }, apart };
     };
-    const top = twin("qwen-image-2.1-step90000-BF16.gguf");
-    const deep = twin("qwen-image-2.1-step90000-BF16/diffusion_pytorch_model.safetensors");
+    const top = twin("qwen-image-2.1-step90000-BF16.gguf", { folder: "" });
+    const deep = twin("qwen-image-2.1-step90000-BF16/diffusion_pytorch_model.safetensors", { folder: "qwen-image-2.1-step90000-BF16" });
     await showLocal({ ...LOCAL, installed: [top, deep, ...LOCAL.installed] });
     const here = section("On this computer");
     const a = within(here).getByRole("article", { name: `${QWEN_BF16} (Top folder)` });
@@ -744,6 +746,21 @@ describe("Get models", () => {
     // A name of its own says nothing more.
     const k = within(here).getByRole("article", { name: "FLUX.2 klein 4B" });
     expect(k.querySelector("[data-apart]")).toBeNull();
+  });
+
+  // Task M1: two files from this computer of one name, added from two folders.
+  it("two models added from this computer under one name each say their folder", async () => {
+    const row = LOCAL.installed.find((m) => m.id === "flux2-klein-4b-q4")!;
+    const added = (sha: string, folder: string): InstalledLocal => {
+      const id = `local:${sha.repeat(16)}`;
+      return { ...row, id, name: "model.gguf", source: "import", inPlace: true, model: { ...row.model, id, displayName: "model.gguf" }, apart: { folder } };
+    };
+    await showLocal({ ...LOCAL, installed: [added("a", "flux"), added("b", "qwen"), ...LOCAL.installed] });
+    const here = section("On this computer");
+    const flux = within(here).getByRole("article", { name: "model.gguf (Folder: flux)" });
+    within(within(flux).getByRole("heading")).getByText("Folder: flux");
+    within(here).getByRole("article", { name: "model.gguf (Folder: qwen)" });
+    expect(within(here).getByRole("article", { name: "FLUX.2 klein 4B" }).querySelector("[data-apart]")).toBeNull();
   });
 
   it("a LoRA added from the file chooser joins On this computer", async () => {
