@@ -2935,6 +2935,8 @@ export const VOICE = {
     noVoices: "This model has no voices of its own. Make a voice from your audio to use it.",
     noVoicesYet: "This model has no voices of its own. It needs a voice made from your audio.",
     make: "Make a voice from your audio",
+    /** At the list's foot while the person has a voice (Task W3): opens their voices. */
+    manage: "Manage voices",
     tryAgain: GET_MODELS.retry,
   },
   /** The model chip and the sheet it opens: the installed voice models, what each does (in the
@@ -3010,6 +3012,117 @@ export const VOICE = {
     times: (speed: number) => `${speed}×`,
     cantPlay: "This clip could not be played.",
     tryAgain: GET_MODELS.retry,
+  },
+  /** *Make a voice* (Task W3, design 6.4 with the rulings measured on the real engine): its three
+   *  steps and the line that names them, what each step says and why Next or Save is off, and
+   *  what it says once the voice is made. The consent statement and its warning are the
+   *  backend's words (`voice_consent`), never typed here; so are why a file could not be read
+   *  and why the voice was refused. */
+  make: {
+    title: "Make a voice",
+    subtitle: "From your own recordings, on this computer: nothing is sent.",
+    steps: { add: "Add audio", choose: "Choose the clip", confirm: "Name and confirm" },
+    /** The step line, read out. */
+    stepsLabel: "Steps",
+    back: "Back",
+    next: "Next",
+    cancel: "Cancel",
+    save: "Save",
+    // 1. Add audio: the kinds of file the app reads (M4A is off in this version), the limits
+    // of a file, and what makes the best voice.
+    drop: "Drop audio files here",
+    choose: "Choose files",
+    /** The file dialog's name for the kinds it offers. */
+    fileType: "Audio",
+    kinds: "MP3, WAV, FLAC or OGG, up to 500 MB and 30 minutes a file.",
+    advice: "1 to 2 minutes of clear speech by one person, with no music, makes the best voice.",
+    files: "Files",
+    /** On a file while it is read, and why Next waits meanwhile. */
+    reading: "Reading…",
+    readingAll: "Reading the files…",
+    /** A dropped file of a kind the app does not read: listed with why, and never sent. */
+    notAudio: "This kind of file can't be read. Use MP3, WAV, FLAC or OGG.",
+    remove: "Remove",
+    /** Under the files: how much speech they hold. "31 seconds of speech found." */
+    speechFound: (seconds: number) => {
+      const whole = Math.max(0, Math.floor(seconds));
+      if (whole < 60) return `${whole === 1 ? "1 second" : `${whole} seconds`} of speech found.`;
+      const minutes = Math.round(whole / 60);
+      return `About ${minutes === 1 ? "1 minute" : `${minutes} minutes`} of speech found.`;
+    },
+    /** Why Next is off; and between 5 and 10 seconds of speech, a quiet hint (Next is on). */
+    noFiles: "Add an audio file first.",
+    tooLittleSpeech: "The files need at least 5 seconds of speech in all.",
+    moreSpeech: "More speech makes a better voice. 1 to 2 minutes of clear speech is best.",
+    tryAgain: GET_MODELS.retry,
+    // 2. Choose the clip: the waveforms, their parts, and the total against the limit.
+    chooseIntro:
+      "The clearest speech is picked for you. Drag a part's ends or its middle to change it, or drag across a waveform to add a part.",
+    /** Read out with each part and each of its ends: the keyboard's way. */
+    keys: "Arrow keys move it by a tenth of a second. Delete removes it.",
+    part: (n: number) => `Part ${n}`,
+    partStart: (n: number) => `Start of part ${n}`,
+    partEnd: (n: number) => `End of part ${n}`,
+    removePart: (n: number) => `Remove part ${n}`,
+    /** Where a part is in its file, read out: "0:03.2 to 0:12.6". */
+    span: (from: string, to: string) => `${from} to ${to}`,
+    addPart: "Add a part",
+    /** The total picked, against the limit: "9.4 of 15 seconds picked". */
+    picked: (seconds: string) => `${seconds} of 15 seconds picked`,
+    tooLong: "Pick at most 15 seconds of speech.",
+    tooShort: "Pick at least 5 seconds of speech.",
+    play: "Play the reference",
+    // 3. Name and confirm.
+    name: "Name",
+    /** Under the name, always: its rules. Then, as the person types, the rule it breaks. */
+    nameRules: 'Used in "Name:" lines. 1 to 40 characters, no colon.',
+    nameTaken: (name: string) => `You already have a voice called ${name}.`,
+    nameColon: "A name can't have a colon in it.",
+    nameLong: (n: number) => `At most 40 characters. This has ${n}.`,
+    /** Why Save is off: no name; the statement not shown (it could not be read); no tick. */
+    needName: "Name the voice first.",
+    language: "Language",
+    notSet: "Not set",
+    consentLoading: "Getting the statement…",
+    needConsent: "The statement has to be shown first.",
+    needTick: "Tick the box to confirm.",
+    saving: "Making the voice…",
+    // After Save: the voice is made; a sample is spoken with a model that clones, or the two
+    // suggested ones are offered when none is installed.
+    made: (name: string) => `${name} is ready.`,
+    madeNote: "It is saved on this computer with your other voices.",
+    /** The sentence the sample speaks. */
+    sampleText: "Hello. This is my new voice, made from my own recording.",
+    speaking: (model: string) => `Speaking a sample with ${model}…`,
+    playSample: "Play the sample",
+    sampleFailed: "The voice was made, but the sample could not be spoken.",
+    needCloner: "To hear it, get a model that clones voices.",
+    useIt: "Use this voice",
+    done: "Done",
+    /** Beside "Nothing made yet." with a model that clones and no voice of the person's. */
+    offer: "This model can copy a voice from a recording of your own.",
+  },
+  /** The person's voices (Task W3): in Voice from the voice picker's *Manage voices*, and in
+   *  Settings later. Each with *Play* (its reference), *Rename* and *Delete*. */
+  voices: {
+    title: "Your voices",
+    none: "No voices yet.",
+    noneHint: "Make one from a recording of your own.",
+    play: "Play",
+    rename: "Rename",
+    /** The name's box while it is renamed, read out. */
+    newName: (name: string) => `New name for ${name}`,
+    save: "Save",
+    cancel: "Cancel",
+    delete: "Delete",
+    confirmDelete: (name: string) =>
+      `Delete ${name}? Its recording is removed from this computer. Clips made with it stay, marked "voice deleted".`,
+  },
+  /** A sound's own button (the reference, a voice, the sample): Stop while it plays, and why it
+   *  could not be played. */
+  sound: {
+    stop: "Stop",
+    cantPlay: "The sound could not be played.",
   },
   /** On the banner when what Voice has saved could not be read: reads it again. */
   tryAgain: GET_MODELS.retry,

@@ -1,7 +1,8 @@
 // Voice's store (0.3.0 Task W1): what Voice has saved, read when it is first shown; the three
 // Voice events and the app's downloads, followed; the model Voice speaks with; and where a
 // failure goes (the section's banner, never nowhere). Task W2: the first run's one rule, Make
-// again, the playback speed, and the one sound that plays at a time.
+// again, the playback speed, and the one sound that plays at a time. Task W3: a voice's name
+// rules, the model a new voice is tried with, the two dialogs, and Use this voice.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DownloadGroup, ErrorInfo } from "../lib/types";
 import type { VoiceClip, VoiceEngineStatus, VoiceModels } from "../components/voice/types";
@@ -19,8 +20,10 @@ const { CHATTERBOX, CLIPS, clip, download, ENGINE, KOKORO, models, PREFS, QWEN, 
   "../components/voice/testing/fixtures"
 );
 const {
+  cloningModel,
   followVoice,
   isFirstRun,
+  nameProblem,
   playbackEnded,
   playbackStarted,
   processorNote,
@@ -834,5 +837,72 @@ describe("one sound at a time", () => {
     expect(first).not.toHaveBeenCalled();
     stopAllPlayback();
     expect(first).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("making a voice (Task W3)", () => {
+  it("a name is 1 to 40 characters, has no colon, and is no other voice's in any case", () => {
+    expect(nameProblem("", VOICES)).toEqual({ kind: "empty" });
+    expect(nameProblem("   ", VOICES)).toEqual({ kind: "empty" });
+    expect(nameProblem("Ada", VOICES)).toBeNull();
+    // Spaces around it are not part of the name.
+    expect(nameProblem("  Ada  ", VOICES)).toBeNull();
+    expect(nameProblem("Bob: the builder", VOICES)).toEqual({ kind: "colon" });
+    expect(nameProblem("a".repeat(40), VOICES)).toBeNull();
+    expect(nameProblem("a".repeat(41), VOICES)).toEqual({ kind: "long", length: 41 });
+    // A character is counted as a person counts it: an emoji is one.
+    expect(nameProblem("\u{1F600}".repeat(40), VOICES)).toBeNull();
+    // Taken in any case, named as the person wrote it the first time.
+    expect(nameProblem(" mira ", VOICES)).toEqual({ kind: "taken", name: "Mira" });
+    // Renaming a voice: its own name, in another case, is not taken; another voice's is.
+    expect(nameProblem("MIRA", VOICES, "voice-mira")).toBeNull();
+    expect(nameProblem("tom", VOICES, "voice-mira")).toEqual({ kind: "taken", name: "Tom" });
+  });
+
+  it("a new voice is tried with the chosen model when it clones, else the default model when it clones, else the first that clones; none when none does", () => {
+    const at = (installed: VoiceModels["installed"], modelId: string | null, defaultModelId: string | null = null) =>
+      cloningModel({ models: models(installed), modelId, prefs: { ...PREFS, defaultModelId } });
+    expect(at([KOKORO, CHATTERBOX, QWEN_READY], QWEN_READY.id)?.id).toBe(QWEN_READY.id);
+    expect(at([KOKORO, CHATTERBOX, QWEN_READY], KOKORO.id, QWEN_READY.id)?.id).toBe(QWEN_READY.id);
+    expect(at([KOKORO, CHATTERBOX, QWEN_READY], KOKORO.id, KOKORO.id)?.id).toBe(CHATTERBOX.id);
+    expect(at([KOKORO, SOPRANO], KOKORO.id)).toBeNull();
+    expect(at([], null)).toBeNull();
+  });
+
+  it("opens one of its two dialogs at a time: Make a voice, and the person's voices", () => {
+    const s = () => useVoice.getState();
+    expect(s().makeVoiceOpen).toBe(false);
+    expect(s().voicesOpen).toBe(false);
+    s().showVoices(true);
+    expect(s().voicesOpen).toBe(true);
+    s().showMakeVoice(true);
+    expect(s().makeVoiceOpen).toBe(true);
+    expect(s().voicesOpen).toBe(false);
+    s().showVoices(true);
+    expect(s().makeVoiceOpen).toBe(false);
+    s().showVoices(false);
+    expect(s().voicesOpen).toBe(false);
+  });
+
+  it("Use this voice picks the voice, and a model that clones when the chosen one cannot use it", async () => {
+    saved({ models: models([KOKORO, CHATTERBOX]) });
+    vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, defaultModelId: KOKORO.id });
+    await useVoice.getState().load();
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    useVoice.getState().chooseOwnVoice("voice-tom");
+    expect(useVoice.getState().modelId).toBe(CHATTERBOX.id);
+    expect(useVoice.getState().voice).toEqual({ kind: "own", voiceId: "voice-tom" });
+    // With a model that clones chosen, only the voice changes.
+    useVoice.getState().chooseOwnVoice("voice-mira");
+    expect(useVoice.getState().modelId).toBe(CHATTERBOX.id);
+    expect(useVoice.getState().voice).toEqual({ kind: "own", voiceId: "voice-mira" });
+  });
+
+  it("Use this voice with no model that clones picks the voice and leaves the model, so the composer says why", async () => {
+    saved({ models: models([KOKORO]) });
+    await useVoice.getState().load();
+    useVoice.getState().chooseOwnVoice("voice-tom");
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    expect(useVoice.getState().voice).toEqual({ kind: "own", voiceId: "voice-tom" });
   });
 });

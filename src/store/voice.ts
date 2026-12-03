@@ -15,6 +15,10 @@
 // kept for the session; and the one sound that plays at a time (`playbackStarted`,
 // `playbackEnded`, `stopAllPlayback`).
 //
+// Task W3, making a voice: its name's rules (`nameProblem`), the model a new voice is tried with
+// (`cloningModel`), its two dialogs (*Make a voice* and the person's voices, one open at a time),
+// and *Use this voice* (`chooseOwnVoice`).
+//
 // Where a failure goes. An action rejects with what went wrong, and whoever called it shows it:
 // `fail` puts it on the section's banner (`error`), and a dialog may show it beside what was
 // pressed instead. What the store starts by itself (the models read again after an event, the
@@ -86,6 +90,10 @@ export interface VoiceState {
   /** The voice models' downloads that finished while Voice followed them, by download group id,
    *  newest first: their cards say "Ready" with *Use it* until the model is used. */
   doneDownloads: string[];
+  /** Whether *Make a voice* is open (Task W3). */
+  makeVoiceOpen: boolean;
+  /** Whether the person's voices are open (the voice picker's *Manage voices*). */
+  voicesOpen: boolean;
 
   /** Reads everything Voice has saved, in five reads; rejects, with nothing marked read, when
    *  one fails (the view asks again the next time Voice is shown, or on *Try again*). */
@@ -108,6 +116,15 @@ export interface VoiceState {
   setVoice(voice: VoiceChoice): void;
   setText(text: string): void;
   setSpeed(speed: number): void;
+  /** Opens or closes *Make a voice*; opening it closes the person's voices (one dialog at a
+   *  time: *Make a voice* is offered from inside that list too). */
+  showMakeVoice(open: boolean): void;
+  /** Opens or closes the person's voices; opening them closes *Make a voice*. */
+  showVoices(open: boolean): void;
+  /** *Use this voice*: voice `voiceId` of the person's is the one chosen. When the chosen model
+   *  cannot clone, a model that does is chosen with it (`cloningModel`); with none installed the
+   *  model stays, and the composer says why it cannot use the voice. */
+  chooseOwnVoice(voiceId: string): void;
   /** *Make again*: puts `clip`'s text, model and voice back in the composer, and starts nothing.
    *  Says which of the two could be put back: a model that is gone leaves the one chosen, and a
    *  voice that cannot be found leaves the model's default voice chosen (none at all for a
@@ -282,6 +299,45 @@ function voiceOfClip(clip: VoiceClip, voices: Voice[], model: VoiceModel | undef
   return label.trim() === "" || same(label, clip.modelName) ? { kind: "default" } : null;
 }
 
+/** The longest a voice's name may be, in characters as a person counts them. */
+export const NAME_MAX = 40;
+
+/** What is wrong with `name` as a voice's name; `null` when nothing is. A name is 1 to
+ *  `NAME_MAX` characters once the spaces around it are left out, has no colon (it is used in
+ *  "Name:" lines), and is no other voice's in any case. `except` is the voice being renamed:
+ *  its own name is not taken. An emoji counts as one character. */
+export function nameProblem(
+  name: string,
+  voices: readonly Voice[],
+  except?: string,
+):
+  | { kind: "empty" }
+  | { kind: "colon" }
+  | { kind: "long"; length: number }
+  | { kind: "taken"; name: string }
+  | null {
+  const trimmed = name.trim();
+  if (trimmed === "") return { kind: "empty" };
+  if (trimmed.includes(":")) return { kind: "colon" };
+  const length = [...trimmed].length;
+  if (length > NAME_MAX) return { kind: "long", length };
+  const lower = trimmed.toLowerCase();
+  const taken = voices.find((v) => v.id !== except && v.name.trim().toLowerCase() === lower);
+  return taken ? { kind: "taken", name: taken.name } : null;
+}
+
+/** The model a new voice is tried with, and *Use this voice* turns to: the chosen model when it
+ *  clones, else the preferences' default model when it is installed and clones, else the first
+ *  installed model that clones; `null` when none does. */
+export function cloningModel(s: Pick<VoiceState, "models" | "modelId" | "prefs">): VoiceModel | null {
+  const installed = s.models?.installed ?? [];
+  const chosen = installed.find((m) => m.id === s.modelId);
+  if (chosen?.clones) return chosen;
+  const preferred = installed.find((m) => m.id === s.prefs?.defaultModelId);
+  if (preferred?.clones) return preferred;
+  return installed.find((m) => m.clones) ?? null;
+}
+
 /** Whether `group` downloads a voice model: the backend says which (`voiceModelId`), or a
  *  suggested model names it as its download. */
 function isVoiceDownload(group: VoiceDownloadGroup, models: VoiceModels | null): boolean {
@@ -416,6 +472,8 @@ export const useVoice = create<VoiceState>()((set, get) => {
     startedClip: null,
     gettingVoices: [],
     doneDownloads: [],
+    makeVoiceOpen: false,
+    voicesOpen: false,
 
     load: () => {
       loading ??= readAll().finally(() => {
@@ -453,6 +511,15 @@ export const useVoice = create<VoiceState>()((set, get) => {
     setVoice: (voice) => set({ voice }),
     setText: (text) => set({ text }),
     setSpeed: (speed) => set({ speed }),
+    showMakeVoice: (open) => set(open ? { makeVoiceOpen: true, voicesOpen: false } : { makeVoiceOpen: false }),
+    showVoices: (open) => set(open ? { voicesOpen: true, makeVoiceOpen: false } : { voicesOpen: false }),
+    chooseOwnVoice: (voiceId) => {
+      const s = get();
+      const chosen = s.models?.installed.find((m) => m.id === s.modelId);
+      const cloner = cloningModel(s);
+      if (!chosen?.clones && cloner !== null) s.pickModel(cloner.id);
+      set({ voice: { kind: "own", voiceId } });
+    },
     makeAgain: (clip) => {
       const s = get();
       const installed = s.models?.installed ?? [];
