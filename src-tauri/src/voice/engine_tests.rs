@@ -1789,3 +1789,22 @@ fn a_models_file_is_in_the_models_folder_unless_the_person_keeps_it_elsewhere() 
         std::path::Path::new("/data/voices/kokoro.gguf")
     );
 }
+
+/// Task FW1: the app's clock for the idle stop is a monotonic one, counted from when the
+/// engine was made, so a system clock put forward (a time zone trip, a sync) cannot stop an
+/// engine in use, and one put back cannot keep an idle one loaded for hours.
+#[test]
+fn the_idle_stop_counts_on_a_monotonic_clock() {
+    let clock = app_clock();
+    let first = clock.now_ms();
+    assert!(
+        (0..MINUTE_MS).contains(&first),
+        "the clock counts from when it was made, not from 1970: {first}"
+    );
+    std::thread::sleep(Duration::from_millis(2));
+    let second = clock.now_ms();
+    assert!(
+        second >= first,
+        "the clock never goes back: {first} then {second}"
+    );
+}

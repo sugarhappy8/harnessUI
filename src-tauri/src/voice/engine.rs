@@ -268,7 +268,9 @@ pub trait Card: Send + Sync {
 
 /// The time, for the idle stop.
 pub trait Clock: Send + Sync {
-    /// Now, in milliseconds (Unix time in the app).
+    /// Now, in milliseconds from a start of the clock's own. Only differences are read, so in
+    /// the app it is a monotonic clock ([`MonotonicClock`]): a system clock put forward or
+    /// back does not stop an engine in use, or keep an idle one loaded.
     fn now_ms(&self) -> i64;
 }
 
@@ -1123,12 +1125,12 @@ async fn watch_server(
 
 /// What the engine asks of the app, as the app answers it: `llama-server` started through
 /// `runtime::llama::server::start`, the graphics card as a chat load and a Studio job read
-/// it, the system clock, and the `voice-engine` event to the main window.
+/// it, a monotonic clock, and the `voice-engine` event to the main window.
 pub fn app_deps(app: AppHandle) -> EngineDeps {
     EngineDeps {
         servers: Arc::new(AppServers(app.clone())),
         card: Arc::new(AppCard(app.clone())),
-        clock: Arc::new(SystemClock),
+        clock: Arc::new(app_clock()),
         sink: Arc::new(AppSink(app)),
     }
 }
@@ -1383,12 +1385,18 @@ impl Card for AppCard {
     }
 }
 
-/// The system clock, in Unix milliseconds.
-struct SystemClock;
+/// The clock the app's engine counts its idle time on (Task FW1: a monotonic one).
+fn app_clock() -> MonotonicClock {
+    MonotonicClock(std::time::Instant::now())
+}
 
-impl Clock for SystemClock {
+/// A monotonic clock, in milliseconds since it was made: it never goes back, and a change of
+/// the system's time does not move it.
+struct MonotonicClock(std::time::Instant);
+
+impl Clock for MonotonicClock {
     fn now_ms(&self) -> i64 {
-        jiff::Timestamp::now().as_millisecond()
+        i64::try_from(self.0.elapsed().as_millis()).unwrap_or(i64::MAX)
     }
 }
 
