@@ -1642,6 +1642,8 @@ describe("Make a voice's words (0.3.0)", () => {
     expect(m.removePart(2)).toBe("Remove part 2");
     expect(m.span("0:03.2", "0:12.6")).toBe("0:03.2 to 0:12.6");
     expect(m.addPart).toBe("Add a part");
+    expect(m.partsFull).toBe("At most 15 parts.");
+    expect(m.noRoom).toBe("No free second left for another part.");
     expect(m.picked("9.4")).toBe("9.4 of 15 seconds picked");
     // The ruling's limits: at most 15 seconds, at least 5.
     expect(m.tooLong).toBe("Pick at most 15 seconds of speech.");

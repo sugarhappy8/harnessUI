@@ -3193,6 +3193,10 @@ export const VOICE = {
     /** Where a part is in its file, read out: "0:03.2 to 0:12.6". */
     span: (from: string, to: string) => `${from} to ${to}`,
     addPart: "Add a part",
+    /** Beside *Add a part* while it is off: the parts are at the backend's limit, or no free
+     *  stretch of a second is left in the file. */
+    partsFull: "At most 15 parts.",
+    noRoom: "No free second left for another part.",
     /** The total picked, against the limit: "9.4 of 15 seconds picked". */
     picked: (seconds: string) => `${seconds} of 15 seconds picked`,
     tooLong: "Pick at most 15 seconds of speech.",
