@@ -1164,11 +1164,15 @@ fn load_timeout(files_bytes: u64) -> Duration {
 }
 
 /// Where one of a voice model's files is: in the models folder, or where the person keeps it.
+/// A downloaded file's place is joined one segment at a time, as a download's destination is,
+/// so on Windows both are spelled with the same separators and compare equal as text.
 pub(crate) fn file_path(models_dir: &Path, file: &VoiceFile) -> PathBuf {
     if file.local {
         PathBuf::from(&file.path)
     } else {
-        models_dir.join(&file.path)
+        let mut path = models_dir.to_path_buf();
+        path.extend(file.path.split('/').filter(|s| !s.is_empty()));
+        path
     }
 }
 

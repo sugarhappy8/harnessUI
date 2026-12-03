@@ -514,7 +514,7 @@ async fn remove_unused(
         .map(|f| file_path(models_dir, f))
         .collect();
     let writing = files_being_written(store, None).await?;
-    let busy = |p: &Path| writing.contains(&p.display().to_string());
+    let busy = |p: &Path| writing.iter().any(|w| Path::new(w) == p);
     crate::studio::local_models::remove_unused_files(store, models_dir, &files, &busy).await?;
     Ok(())
 }
