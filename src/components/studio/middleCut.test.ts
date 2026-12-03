@@ -218,7 +218,9 @@ describe("middleCut", () => {
     expect(shown).toMatch(/^A.*….*Z\.gguf$/u);
   });
 
-  it("never shows two names that differ the same way", () => {
+  // About 2 s of work on a quiet computer, ten times that beside a whole run of the suite on a
+  // busy one: the default 5 s would fail it for the computer's load, not for a name.
+  it("never shows two names that differ the same way", { timeout: 60_000 }, () => {
     // Many lists of names made of the same few pieces, so that they differ at their starts,
     // in their middles and at their ends, in rooms from far too small to plenty.
     let seed = 20261130;
