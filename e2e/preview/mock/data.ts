@@ -185,6 +185,30 @@ const GRAIN_LORA: Lora = {
   missing: false,
 };
 
+/** `?names=1`: the picture results start with a repository whose files share their names, to
+ *  show what tells them apart in its detail panel (0.3.0 Task F8); and two files of one
+ *  repository are installed, which get one model name, and two more download, to show what tells
+ *  them apart on Get models' cards, in the model sheet and in the downloads lists (fix round 1). */
+const sameNames = params.get("names") === "1";
+const QWEN_REPO = "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized";
+
+/** A file of the reported repository installed as the backend names it (`setup_plan::plan_file`). */
+function qwenInstalled(path: string, name: string): InstalledLocal {
+  const base = LOCAL.installed[0]!;
+  const id = `hf:${QWEN_REPO}:${path}`;
+  return { ...base, id, name, source: "search", model: { ...base.model, id, displayName: name } };
+}
+
+const SAME_NAMED_INSTALLED: InstalledLocal[] = sameNames
+  ? [
+      qwenInstalled("qwen-image-2.1-step90000-BF16.gguf", "Qwen-Image-2.1-Uncensored-Omni-Quantized (BF16)"),
+      qwenInstalled(
+        "qwen-image-2.1-step90000-BF16/diffusion_pytorch_model.safetensors",
+        "Qwen-Image-2.1-Uncensored-Omni-Quantized (BF16)",
+      ),
+    ]
+  : [];
+
 export const LOCAL_MODELS: LocalModels = {
   ...LOCAL,
   noticeAccepted,
@@ -194,6 +218,7 @@ export const LOCAL_MODELS: LocalModels = {
       m.kind === "video" ? { ...m, fit: { ...m.fit, eta: { lowMs: 330_000, highMs: 400_000, measured: true, leftMs: null } } } : m,
     ),
     SDXL_INPAINT,
+    ...SAME_NAMED_INSTALLED,
   ],
   loras: [...LOCAL.loras, ANIME_LORA, GRAIN_LORA],
 };
@@ -563,9 +588,6 @@ const HITS: Record<SearchFilter, LocalSearchHit[]> = {
   ],
 };
 
-/** `?names=1`: the picture results start with a repository whose files share their names, to
- *  show what tells them apart in its detail panel (0.3.0 Task F8). */
-const sameNames = new URLSearchParams(location.search).get("names") === "1";
 const SAME_NAMES = "someone/Z-Image-Turbo-two-versions";
 
 export function searchFor(filter: SearchFilter): LocalSearchPage {
@@ -882,6 +904,24 @@ export function zimageDownload(): DownloadGroup {
     generatorKind: "image",
     genModelId: "z-image-turbo-q4",
   };
+}
+
+/** `?names=1`: two files of the reported repository downloading, which get one model name. */
+export function sameNamedDownloads(): DownloadGroup[] {
+  if (!sameNames) return [];
+  const label = "Qwen-Image-2.1-Uncensored-Omni-Quantized";
+  return [
+    ["group-fp8", "qwen-image-2.1-step90000-FP8-comfy.safetensors", 0.42],
+    ["group-int8", "qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors", 0.17],
+  ].map(([id, path, done]) => ({
+    ...zimageDownload(),
+    id: id as string,
+    repo: QWEN_REPO,
+    label,
+    bytesTotal: 20 * GIB,
+    bytesDone: Math.round((done as number) * 20 * GIB),
+    genModelId: `hf:${QWEN_REPO}:${path as string}`,
+  }));
 }
 
 // ---- the chat side ---------------------------------------------------------------------------------

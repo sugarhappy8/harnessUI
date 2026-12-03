@@ -20,6 +20,7 @@ import {
   repoFor,
   RUNS,
   RUNTIME,
+  sameNamedDownloads,
   SCENE_OF_RUN,
   searchFor,
   USAGE,
@@ -88,7 +89,7 @@ const state = {
   endpoints: empty ? [] : ENDPOINTS,
   runs: empty ? [] : RUNS.map((r) => ({ ...r })),
   live: empty ? [] : [liveRun()],
-  downloads: [] as ReturnType<typeof zimageDownload>[],
+  downloads: sameNamedDownloads() as ReturnType<typeof zimageDownload>[],
 };
 
 const unhandled = new Set<string>();
