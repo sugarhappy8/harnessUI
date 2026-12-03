@@ -159,42 +159,124 @@ fn after_front_matter(card: &str) -> &str {
     ""
 }
 
-/// `text` without its emphasis marks (`**bold**`, `_italic_`, `~~struck~~`): a run of `*`
-/// or `_`, or of two or more `~`, at the start or the end of a word. A mark inside a word
-/// (`snake_case`, `a*b`), one with a space on each side (`2 * 3`) and one after a backslash
-/// stay, the backslash going.
+/// A run of `*` or `_`, or of two or more `~`, that may open or close emphasis.
+#[derive(Debug, Clone, Copy)]
+struct Mark {
+    /// Where the run starts and ends in the sentence's characters.
+    from: usize,
+    to: usize,
+    /// It is at the start of a word.
+    opens: bool,
+    /// It is at the end of a word.
+    closes: bool,
+}
+
+/// Whether the word around the characters `from..to` is a path or a file's name: it has a
+/// slash, or a dot with a letter or digit after it.
+fn in_a_file_name(chars: &[char], from: usize, to: usize) -> bool {
+    let start = chars[..from]
+        .iter()
+        .rposition(|c| c.is_whitespace())
+        .map_or(0, |i| i + 1);
+    let end = chars[to..]
+        .iter()
+        .position(|c| c.is_whitespace())
+        .map_or(chars.len(), |i| to + i);
+    let word = &chars[start..end];
+    word.iter().enumerate().any(|(i, &c)| {
+        matches!(c, '/' | '\\')
+            || (c == '.' && word.get(i + 1).is_some_and(|n| n.is_alphanumeric()))
+    })
+}
+
+/// Whether underscores around `word` are part of a name, not emphasis: one word of letters,
+/// digits and underscores with an underscore inside it (`_my_var_`), or in a double
+/// underscore unless it is a capitalised word (`__init__`, `__VERSION__`; not `__Note__`).
+fn is_a_name(word: &[char], run: usize) -> bool {
+    let capitalised = word.first().is_some_and(|c| c.is_uppercase())
+        && word.get(1).is_some_and(|c| c.is_lowercase());
+    !word.is_empty()
+        && word.iter().all(|c| c.is_alphanumeric() || *c == '_')
+        && (word.contains(&'_') || (run >= 2 && !capitalised))
+}
+
+/// `text` without its emphasis marks (`**bold**`, `_italic words_`, `~~struck~~`): a run of
+/// `*` or `_`, or of two or more `~`, at the start of a word, with the same run at the end of
+/// a word after it. The pair goes and what is between stays. A run with no partner stays
+/// (`*.safetensors`, `5*`), and so does one inside a word (`snake_case`, `a*b`), one with a
+/// space on each side (`2 * 3`) and one after a backslash, the backslash going. An
+/// underscore that is part of a name stays too: in a path or a file's name
+/// (`_vae.safetensors`, `models/_base_`), and around one word that is a name
+/// ([`is_a_name`]: `__init__`, `_my_var_`).
 fn without_emphasis(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
-    let mut out = String::with_capacity(text.len());
+    // The runs that may be marks, and the characters a backslash makes plain.
+    let mut marks: Vec<Mark> = Vec::new();
+    let mut escaped: Vec<usize> = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
         if c == '\\' && chars.get(i + 1).is_some_and(char::is_ascii_punctuation) {
-            out.push(chars[i + 1]);
+            escaped.push(i);
             i += 2;
             continue;
         }
         if !matches!(c, '*' | '_' | '~') {
-            out.push(c);
             i += 1;
             continue;
         }
-        let end = (i..chars.len())
+        let to = (i..chars.len())
             .find(|&j| chars[j] != c)
             .unwrap_or(chars.len());
         let before = i.checked_sub(1).map(|j| chars[j]);
-        let after = chars.get(end).copied();
+        let after = chars.get(to).copied();
         let outside = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
         let inside = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace());
-        let opens = outside(before) && inside(after);
-        let closes = inside(before) && outside(after);
-        let mark = (c != '~' || end - i >= 2) && (opens || closes);
-        if !mark {
-            out.extend(&chars[i..end]);
+        let mark = Mark {
+            from: i,
+            to,
+            opens: outside(before) && inside(after),
+            closes: inside(before) && outside(after),
+        };
+        let long_enough = c != '~' || to - i >= 2;
+        let in_a_name = c == '_' && in_a_file_name(&chars, i, to);
+        if long_enough && !in_a_name && (mark.opens || mark.closes) {
+            marks.push(mark);
         }
-        i = end;
+        i = to;
     }
-    out
+    // Each closing run goes with the nearest run before it that opens with the same mark.
+    let mut gone = vec![false; chars.len()];
+    let mut open: Vec<Mark> = Vec::new();
+    for mark in marks {
+        let same =
+            |m: &Mark| chars[m.from] == chars[mark.from] && m.to - m.from == mark.to - mark.from;
+        match open.iter().rposition(same).filter(|_| mark.closes) {
+            Some(at) => {
+                let opener = open[at];
+                open.truncate(at);
+                let between = &chars[opener.to..mark.from];
+                let one_word = !between.iter().any(|c| c.is_whitespace());
+                let name =
+                    chars[mark.from] == '_' && one_word && is_a_name(between, mark.to - mark.from);
+                if !name {
+                    gone[opener.from..opener.to].fill(true);
+                    gone[mark.from..mark.to].fill(true);
+                }
+            }
+            None if mark.opens => open.push(mark),
+            None => {}
+        }
+    }
+    for at in escaped {
+        gone[at] = true;
+    }
+    chars
+        .iter()
+        .zip(gone)
+        .filter(|(_, gone)| !gone)
+        .map(|(c, _)| c)
+        .collect()
 }
 
 /// The paragraph `lines` in plain words, made safe and cut at [`SUMMARY_CHARS`]
@@ -334,14 +416,48 @@ mod tests {
             Some("A pre-merged, quantized build of Qwen-Image-Edit-2511 with two fine-tunes baked into the weights:")
         );
         assert_eq!(
-            says("Run `sd-cli` with *this* file, __not__ the _other_ one (~~old~~ **new**).<br>Needs ~8&nbsp;GB &amp; a <b>card</b>.").as_deref(),
-            Some("Run sd-cli with this file, not the other one (old new). Needs ~8 GB & a card.")
+            says("Run `sd-cli` with *this* file, __not at all__ the _other_ one (~~old~~ **new**).<br>Needs ~8&nbsp;GB &amp; a <b>card</b>.").as_deref(),
+            Some("Run sd-cli with this file, not at all the other one (old new). Needs ~8 GB & a card.")
         );
         // Marks that are not emphasis stay.
         assert_eq!(
             says("The file qwen_image_vae.safetensors is 2 * 127 MB; a*b and \\*stars\\* too.")
                 .as_deref(),
             Some("The file qwen_image_vae.safetensors is 2 * 127 MB; a*b and *stars* too.")
+        );
+    }
+
+    /// Fix round 1: an underscore that is part of a name is no emphasis mark. `__init__`
+    /// read `init` and `_vae.safetensors` read `vae.safetensors`.
+    #[test]
+    fn underscores_that_are_part_of_a_name_stay() {
+        for name in [
+            "__init__",
+            "_vae.safetensors",
+            "snake_case_name",
+            "_my_var_",
+            "__VERSION__",
+            "models/_base_",
+            "weights/__init__.py",
+            "v1_.safetensors",
+        ] {
+            let card = format!("Edit {name} first, then {name}.");
+            assert_eq!(says(&card), Some(card.clone()), "{name}");
+        }
+        // Emphasis written with underscores still goes: around several words, around one
+        // plain word, and around a capitalised word in a double underscore.
+        assert_eq!(
+            says("_Note: read the card._ It is __really important__, _new_ and __Fast__.")
+                .as_deref(),
+            Some("Note: read the card. It is really important, new and Fast.")
+        );
+        // A mark with no partner stays, an asterisk too.
+        let lone = "Rated 5* by _many users; files are *.safetensors or __init.";
+        assert_eq!(says(lone).as_deref(), Some(lone));
+        // A name beside real emphasis: each is read for what it is.
+        assert_eq!(
+            says("**Run** `__init__` from the _same_ folder as _vae.safetensors.").as_deref(),
+            Some("Run __init__ from the same folder as _vae.safetensors.")
         );
     }
 
