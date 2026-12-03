@@ -275,9 +275,9 @@ function Status() {
     const pct = mine && runtime.progress !== null ? Math.round(runtime.progress * 100) : null;
     const stage = mine && runtime.loadStage ? ` · ${loadStageWords(runtime.loadStage)}` : "";
     const end = pct !== null ? ` ${pct}%` : "…";
-    // [0.0.6 header-layout] The bar first, where the ready line's dot will be, then the words
-    // on a row one line high: what does not fit moves onto its hidden second line whole (the
-    // percentage, which the bar also shows, then the stage), so "Loading model" is never cut.
+    // [0.0.6 header-layout] The bar first, then the words on a row one line high: what does not
+    // fit moves onto its hidden second line whole (the percentage, which the bar also shows,
+    // then the stage), so "Loading model" is never cut.
     // The whole line is the tooltip. The line asks the header for the bar and "Loading model…"
     // only (`min-w`, a size container), and takes what the row has left.
     return (
@@ -458,12 +458,16 @@ function Status() {
     // cannot be seen: "Didn't load · Model settings…" on the first line (the line asks the header
     // for that much, `min-w`), and "Try again" after the reason on the second, the way a note's
     // action follows its words. The reason shows in two lines at most; its tooltip has it whole.
+    // [0.3.0 C4 fix 1] Beside the chip, which keeps to the top of the header's row in this state
+    // (ChatView), the first line is 16 pixels high and 8 pixels down: on the chip's centre line,
+    // level with the name and the buttons, with the reason under it. Under 22.25rem these lines
+    // go under the chip and need no such room.
     return (
       <div
         data-header-state="failed"
-        className="flex min-w-[10.5rem] flex-1 flex-col justify-center gap-0.5 text-xs leading-tight"
+        className="flex min-w-[10.5rem] flex-1 flex-col justify-center gap-0.5 text-xs leading-tight @min-[22.25rem]:pt-2"
       >
-        <span data-failed-line className="flex min-w-0 items-center gap-x-1.5 whitespace-nowrap">
+        <span data-failed-line className="flex min-h-4 min-w-0 items-center gap-x-1.5 whitespace-nowrap">
           <span className="shrink-0 text-danger">Didn't load</span>
           <span aria-hidden className="text-fg-muted">
             ·

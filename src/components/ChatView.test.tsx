@@ -222,13 +222,14 @@ describe("the header (header-layout)", () => {
     const model = header.querySelector("[data-header-model]") as HTMLElement;
     const controls = header.querySelector("[data-header-controls]") as HTMLElement;
     expect([...header.children]).toEqual([model, controls]);
-    // The model's group asks for its parts at their shortest and takes the rest of the row; the
-    // buttons keep their width, right-aligned, and wrap among themselves only when a row of
-    // their own is too narrow.
+    // The model's group asks for its parts at their shortest and takes the rest of the row, so
+    // the buttons beside it sit at the row's right end; they keep their width and wrap among
+    // themselves only when a row of their own is too narrow.
     for (const c of ["w-min", "grow", "min-w-0"]) expect(model.className.split(" ")).toContain(c);
-    for (const c of ["ml-auto", "flex-wrap", "max-w-full", "justify-end"]) {
-      expect(controls.className.split(" ")).toContain(c);
-    }
+    for (const c of ["flex-wrap", "max-w-full"]) expect(controls.className.split(" ")).toContain(c);
+    // [0.3.0 C4 fix 1] On rows of their own (a narrow window) they start at the left edge, in line
+    // with the model's name, not right-aligned with a ragged left edge.
+    for (const c of ["ml-auto", "justify-end"]) expect(controls.className.split(" ")).not.toContain(c);
     // The meter and Thinking go with the model; the folder chip, System prompt and Panel with
     // the buttons.
     expect(model.contains(document.querySelector("[title^='How much it can remember']"))).toBe(true);
@@ -287,6 +288,23 @@ describe("the header (header-layout)", () => {
     expect([...controls.querySelectorAll("button")].slice(-2)).toEqual([prompt, panel]);
     act(() => useApp.setState({ workbench: { open: false, tab: "artifacts" } }));
     expect(panel.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  // [0.3.0 C4 fix 1] A failed load's words take three lines in a crowded header, and the model's
+  // name was centred against them, half a line below the buttons. In that state the name, the
+  // meter beside it and the buttons all keep to the top row's 32 pixels (the failed lines put
+  // their first line on that row's centre: RuntimeIndicator.test.tsx).
+  it("keeps the name, the meter and the buttons on one line while a failed load's words run under it", () => {
+    useApp.setState({ runtime: READY });
+    const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
+    show(detail("local:/models/a.gguf", null, [message(1, "user", "hi"), answered]));
+    const classes = (selector: string) => (document.querySelector(selector) as HTMLElement).className.split(" ");
+    expect(classes("[data-model-line]")).toContain("items-center");
+    expect(classes("[data-model-line]")).toContain("has-[[data-header-state=failed]]:items-start");
+    expect(classes("[data-header-model]")).toContain("@2xl:has-[[data-header-state=failed]]:items-start");
+    // The meter's group is as high as that row, so it stays on the row's centre at the top.
+    expect(classes("[data-model-status]")).toContain("@2xl:min-h-8");
+    expect(classes("[data-header-controls]")).toContain("self-start");
   });
 
   it("says whether Thinking is on in words at every width, never by its colour alone (header-layout r2)", () => {

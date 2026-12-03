@@ -384,8 +384,9 @@ export function ChatView() {
           meter, the reply's speed, Thinking, and this computer's usage under its name, item 6),
           then the chat's buttons. The model's group asks only for its parts at their shortest
           (`w-min`: the name at about 12 characters, the ready line's number, the usage line's
-          form for this width) and takes the rest of the row, so the buttons move under it,
-          right-aligned, before anything there is cut.
+          form for this width) and takes the rest of the row, so the buttons move under it
+          before anything there is cut ([0.3.0 C4 fix 1] starting at the left edge, in line with
+          the name).
           [header-layout r2] Where the model's parts go follows the header's width, never what is
           in them, so the meter, the speed and Thinking never jump to another row while a reply
           streams. From @2xl (a header of 42rem, where the whole first row always fits) the group
@@ -399,15 +400,19 @@ export function ChatView() {
           under @2xs the meter and Thinking go under the usage line. Thinking always says "On" or
           "Off" in words, and System prompt in words from @5xl (a window from about 1,300 pixels
           with the sidebar open), as does "Thinking on" while there is no meter yet (from @7xl
-          beside it, so the ready line keeps "Remembers about N words" at 1,440 pixels). */}
+          beside it, so the ready line keeps "Remembers about N words" at 1,440 pixels).
+          [0.3.0 C4 fix 1] A failed load's words can take three lines. In that state the name, the
+          meter's group (as high as the name, `min-h-8`) and the buttons keep to the top row's
+          32 pixels instead of the name being centred against those lines, and the failed lines
+          put their first line on that row's centre (RuntimeIndicator), so all sit on one line. */}
       <header className="glass @container z-10 flex flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-3 py-2">
         <div
           data-header-model
-          className="flex w-min min-w-0 grow flex-col @2xl:grid @2xl:grid-cols-[auto_min-content] @2xl:items-center @2xl:gap-x-1.5"
+          className="flex w-min min-w-0 grow flex-col @2xl:grid @2xl:grid-cols-[auto_min-content] @2xl:items-center @2xl:gap-x-1.5 @2xl:has-[[data-header-state=failed]]:items-start"
         >
           <div
             data-model-line
-            className="flex items-center gap-x-1.5 gap-y-1 @max-[22.25rem]:flex-wrap @2xl:col-start-1 @2xl:row-start-1"
+            className="flex items-center gap-x-1.5 gap-y-1 has-[[data-header-state=failed]]:items-start @max-[22.25rem]:flex-wrap @2xl:col-start-1 @2xl:row-start-1"
           >
             <ModelPicker />
             <CloudMark host={detail?.chat.cloudHost} />
@@ -422,7 +427,7 @@ export function ChatView() {
             {(used !== null || live?.tokensPerSecond != null || thinkingSwitch) && (
               <div
                 data-model-status
-                className="ml-auto flex shrink-0 items-center gap-1.5 @2xl:col-start-2 @2xl:row-start-1"
+                className="ml-auto flex shrink-0 items-center gap-1.5 @2xl:col-start-2 @2xl:row-start-1 @2xl:min-h-8"
               >
                 {used !== null && <ContextMeter used={used} nCtx={nCtx} />}
                 {live?.tokensPerSecond != null && (
@@ -471,8 +476,10 @@ export function ChatView() {
         </div>
         {detail && (
           // [0.3.0 C4] Level with the model's name (`self-start`): both are 32 pixels high, and
-          // the usage line under the name no longer pushes the buttons half a row down.
-          <div data-header-controls className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1 self-start @md:gap-1.5">
+          // the usage line under the name no longer pushes the buttons half a row down. Beside
+          // the model's group they sit at the row's right end (the group takes the rest of the
+          // row); on rows of their own (fix 1) they start at the left edge, in line with the name.
+          <div data-header-controls className="flex max-w-full flex-wrap items-center gap-1 self-start @md:gap-1.5">
             {/* [0.0.7 P6a review] A panel of its own for each chat: nothing it held for the
                 previous chat (its tools, its folders, a lookup on its way) can be saved here. */}
             <ToolsPanel
