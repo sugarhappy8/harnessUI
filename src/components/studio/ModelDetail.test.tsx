@@ -1042,6 +1042,30 @@ describe("a result's detail panel", () => {
     }
   });
 
+  // [0.3.0 P1 item 13] Names that differ in two places too far apart for the tile's room: the
+  // middle cut cannot show both, so it gives each name whole (its last fallback), and the tile
+  // clipped them at its edge with no mark that anything was left out.
+  it("a name the middle cut can only give whole ends in an ellipsis at the tile's edge", async () => {
+    const twins = ["v1", "v2"].flatMap((v) =>
+      ["fp16", "fp8"].map((q) => `flux-dev-community-finetune-${v}-trained-on-many-pictures-of-cats-${q}-pruned-emaonly.safetensors`),
+    );
+    const files = [...twins, LONG[0]!].map((file, i) => choice(file, "", 9_000_000_000 - i * 100_000_000, fits, false));
+    const panel = await openRepo(supported({ files, fileViews: [] }));
+    const main = within(panel).getByRole("radiogroup", { name: "Main file" });
+    const tiles = within(main).getAllByRole("radio");
+    const line = (tile: HTMLElement) => tile.querySelector<HTMLElement>("[data-cut='name']")!;
+    // The fallback is hit: the four are drawn whole, in the room of a wide tile (22 characters).
+    expect(tiles.slice(0, 4).map((t) => drawn(t, "name"))).toEqual(twins);
+    for (const tile of tiles.slice(0, 4)) {
+      expect(line(tile).classList.contains("text-ellipsis")).toBe(true);
+      expect(line(tile).classList.contains("overflow-hidden")).toBe(true);
+      expect(line(tile).getAttribute("title")).toBe(drawn(tile, "name"));
+    }
+    // A name the cut shortened keeps its own end: the page never cuts it again.
+    expect(drawn(tiles[4]!, "name")).toMatch(/…/u);
+    expect(line(tiles[4]!).classList.contains("text-ellipsis")).toBe(false);
+  });
+
   it("the Qwen Image 2.1 page's tiles can each be told from the others", async () => {
     const panel = await openRepo(QWEN21);
     const main = within(panel).getByRole("radiogroup", { name: "Main file" });

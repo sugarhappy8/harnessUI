@@ -183,14 +183,20 @@ export function RuntimeIndicator() {
 /**
  * 0.1.0 Studio: a chat model's load waits while a local Studio job holds the graphics card
  * (`waitingForStudio`), with *Stop Studio job* for the local run holding it when it is known.
+ * [0.3.0 P1] Under the ready line it is one line, like the waiting line (`under`); in place of
+ * the state it has two lines 16 pixels high, and *Stop Studio job* stays on the first, as a
+ * note's action does. The sentence is whole in its tooltip.
  */
-function StudioWait(props: { onError: (err: unknown) => void }) {
+function StudioWait(props: { onError: (err: unknown) => void; under: boolean }) {
   const holding = useStudio(
     (s) => Object.values(s.live).find((r) => r.runsOn === "local" && r.status === "running")?.id ?? null,
   );
   return (
-    <div className="flex max-w-[34rem] min-w-0 items-center gap-1.5 text-[11px] text-warning" role="status">
-      <span className="line-clamp-2 min-w-0" title={STUDIO_CHAT_WAIT.waiting}>
+    <div
+      className={`flex max-w-[34rem] min-w-0 items-start gap-1.5 text-[11px] text-warning${props.under ? "" : " leading-4"}`}
+      role="status"
+    >
+      <span className={`${props.under ? "truncate" : "line-clamp-2"} min-w-0`} title={STUDIO_CHAT_WAIT.waiting}>
         {STUDIO_CHAT_WAIT.waiting}
       </span>
       {holding !== null && (
@@ -213,7 +219,9 @@ function StudioWait(props: { onError: (err: unknown) => void }) {
 function WaitingLine(props: { words: string; onError: (err: unknown) => void }) {
   return (
     <div className="flex max-w-[34rem] min-w-0 items-center gap-1.5 text-[11px] text-warning" role="status">
-      <span className="truncate">{props.words}</span>
+      <span className="truncate" title={props.words}>
+        {props.words}
+      </span>
       <span aria-hidden>·</span>
       <button
         type="button"
@@ -272,9 +280,14 @@ function Status() {
   // goes under.
   const studioWait = runtime.waitingForStudio === true;
   if (studioWait && !ready) {
+    // [0.3.0 P1] The sentence's first line on the chip's centre line, as a failed load's (below).
     return (
-      <div data-header-state="waiting-for-studio" className="flex min-w-[12rem] flex-1 flex-col justify-center text-xs">
-        <StudioWait onError={fail} />
+      <div
+        data-header-state="waiting-for-studio"
+        data-lines-below
+        className="flex min-w-[12rem] flex-1 flex-col justify-center text-xs @min-[22.25rem]:pt-2"
+      >
+        <StudioWait onError={fail} under={false} />
       </div>
     );
   }
@@ -350,15 +363,26 @@ function Status() {
     const parts = runtime.nCtx ? readyLineParts(runtime.nCtx, runtime.ctxSource) : null;
     const full = parts ? parts.remembers + parts.reason : "Ready";
     const shared = share?.inUse ?? false;
+    // [0.3.0 P1] The waiting line and Studio's wait are one line each.
+    const waitLine = waitingLine || studioWait;
     return (
       <div
         data-header-state="ready"
         // [0.3.0 C4 fix 1] With a line under it (a note, the waiting line, Studio's wait), the
         // ready line goes on the chip's centre line as a failed load's first line does (below).
-        data-lines-below={top || waitingLine || studioWait ? true : undefined}
+        // [0.3.0 P1] For the waiting line and Studio's wait only from 42rem, where the header
+        // keeps every control on the name's row. Below it Thinking and the buttons have rows of
+        // their own and the header is 109 pixels high, against the e2e limit of 112: a line 8
+        // pixels down would make it 117. There the two lines take the chip's 32 pixels, centred
+        // on it as a pair. (A note may make the header taller; the e2e allows it.)
+        data-lines-below={top || waitLine ? true : undefined}
         className={
           "@container/ready enter-fade flex flex-1 flex-col justify-center gap-0.5 text-xs leading-tight " +
-          (top || waitingLine || studioWait ? "min-w-[12rem] @min-[22.25rem]:pt-2" : "min-w-[6.25rem] @md:min-w-[9.5rem]")
+          (waitLine
+            ? "min-w-[12rem] @2xl:pt-2"
+            : top
+              ? "min-w-[12rem] @min-[22.25rem]:pt-2"
+              : "min-w-[6.25rem] @md:min-w-[9.5rem]")
         }
       >
         <div
@@ -442,7 +466,7 @@ function Status() {
           </span>
         </div>
         {studioWait ? (
-          <StudioWait onError={fail} />
+          <StudioWait onError={fail} under />
         ) : waitingLine ? (
           <WaitingLine words={waitingWords(waiting ?? running ?? "reload", busy)} onError={fail} />
         ) : (
@@ -557,8 +581,10 @@ function Status() {
   const words = <span className="truncate @max-xl:hidden">{stateWords}</span>;
   const notLoaded = (
     // [0.3.0 C4] Never squeezed (`shrink-0`): the model's name beside it gives way first, so
-    // the menu's button keeps its box and Load stays inside the header.
-    <span className="flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-muted" title={stateWords}>
+    // the menu's button keeps its box and Load stays inside the header. [0.3.0 P1] As high as
+    // the menu's button (`min-h-6`) with or without it, so a waiting line under it can put
+    // this line's centre on the chip's.
+    <span className="flex min-h-6 shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-muted" title={stateWords}>
       {runtime.state === "ready" ? (
         // Another chat's model is loaded and ready: its memory can be freed from here, as from
         // its own chat. The state's words are the Model menu's button, as on the ready line,
@@ -601,8 +627,11 @@ function Status() {
   if (!waitingLine) return notLoaded;
   // A change still waits for the model that is loaded (this chat picked its own while a reply
   // was being written): the waiting line and its Cancel stay in sight under the state.
+  // [0.3.0 P1] The state's line (24 pixels high) 4 pixels down, its centre on the chip's, as a
+  // failed load's first line; the waiting line right under it (no gap: the line's box already
+  // has 4 pixels below its words). 110 pixels high at 720 pixels wide.
   return (
-    <div className="flex min-w-[12rem] flex-1 flex-col justify-center gap-0.5 text-xs leading-tight">
+    <div data-lines-below className="flex min-w-[12rem] flex-1 flex-col justify-center text-xs leading-tight @min-[22.25rem]:pt-1">
       {notLoaded}
       <WaitingLine words={waitingWords(waiting ?? running ?? "reload", busy)} onError={fail} />
     </div>

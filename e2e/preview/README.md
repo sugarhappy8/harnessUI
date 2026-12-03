@@ -35,6 +35,17 @@ endpoint, no runs), `&fits=0` with it (nothing in the catalog fits this computer
 name, in folders of their own), to show in its detail panel what tells them apart; it also
 installs two files of one repository, which get one model name, and downloads two more, to show
 what tells them apart on Get models' cards, in the model sheet and in the downloads lists.
+`?cut=1` puts a repository whose four files' names differ in two places far apart first among
+the picture results (`someone/flux-dev-long-names`), so a tile too narrow to show both shows each
+name whole, clipped at its edge with an ellipsis.
+`?wait=line` makes the loaded model's restart wait for a reply, so the chat header shows the
+waiting line with its Cancel (under the ready line, or under "Not loaded · Load" in a chat on
+another model); `?wait=studio` makes a load wait for a local Studio job, so the header says
+Studio is using the graphics card.
+`?dropped=1` says rea is installed and the chat's Reverse engineering group is off: a program
+file dropped on the window (`window.__preview.emit("tauri://drag-drop", { paths, position })`)
+goes into the message box with a note to turn the group on, and a second one gets a note with
+*Add a folder…*.
 `?real=1` answers Get models with real backend answers captured from Hugging Face
 (`src/components/studio/fixtures/real/`: the search for "qwen image uncensored" and the
 repositories saved there), and `&crash=detail` with it takes the parts out of their plans, so a

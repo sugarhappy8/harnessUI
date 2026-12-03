@@ -1103,3 +1103,84 @@ describe("RuntimeIndicator: freeing the loaded model's memory from a chat on ano
     ]);
   });
 });
+
+// [0.3.0 P1 item 12] The waiting line and Studio's wait in the header. Their first line sits on
+// the chip's centre line (`data-lines-below` and a top padding that puts it 16 pixels down), and
+// they keep the header inside the e2e limit of 112 pixels at 720 pixels wide. Under 42rem the
+// ready line already sits on a header of 109 pixels, and any line 8 pixels down would make it
+// 117: there the ready line and the line under it take the chip's height, centred on it as a
+// pair, and the line under it is one line.
+describe("RuntimeIndicator: the waiting states' lines (0.3.0 P1)", () => {
+  const B = "local:/models/b.gguf";
+  const WAITING = "Studio is using the graphics card. The chat model loads when it finishes.";
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.modelBusy.mockResolvedValue(IDLE);
+    ipcMock.shareStatus.mockResolvedValue(SHARE_OFF);
+    useWaiting.setState({ change: null, kind: null, path: null });
+    useRestartNote.setState({ shown: false });
+    useStudio.setState({ live: {} });
+  });
+  afterEach(() => {
+    cleanup();
+    useWaiting.setState({ change: null, kind: null, path: null });
+  });
+  const classes = (el: Element | null) => (el as HTMLElement).className.split(" ");
+
+  it("sets the ready line level from 42rem with the waiting line under it, and within the chip's height below", async () => {
+    await show(status({ reloadWaiting: true }));
+    const box = document.querySelector("[data-header-state='ready']") as HTMLElement;
+    expect(box.hasAttribute("data-lines-below")).toBe(true);
+    expect(classes(box)).toContain("@2xl:pt-2");
+    expect(classes(box)).not.toContain("@min-[22.25rem]:pt-2");
+    expect(classes(box)).not.toContain("pt-2");
+    // The words whole in a tooltip, where the line is cut.
+    const words = screen.getByRole("status").querySelector("span") as HTMLElement;
+    expect(words.textContent).toBe("Restarts when the reply ends");
+    expect(words.title).toBe("Restarts when the reply ends");
+    expect(classes(words)).toContain("truncate");
+  });
+
+  it("puts Studio's wait under the ready line in one line, with the same levelling", async () => {
+    useStudio.setState({ live: { "local-run": { ...LOCAL_RUN, status: "running", outputs: [] } } });
+    await show(status({ waitingForStudio: true }));
+    const box = document.querySelector("[data-header-state='ready']") as HTMLElement;
+    expect(box.hasAttribute("data-lines-below")).toBe(true);
+    expect(classes(box)).toContain("@2xl:pt-2");
+    expect(classes(box)).not.toContain("@min-[22.25rem]:pt-2");
+    const sentence = screen.getByText(WAITING);
+    expect(sentence.title).toBe(WAITING);
+    expect(classes(sentence)).toContain("truncate");
+    expect(classes(sentence)).not.toContain("line-clamp-2");
+    expect(screen.getByRole("button", { name: "Stop Studio job" })).toBeTruthy();
+  });
+
+  it("puts a not-loaded state's first line on the chip's centre line with the waiting line under it", async () => {
+    useWaiting.setState({ change: "switch", kind: "switch" });
+    await show(status({ reloadWaiting: true }), chat(B));
+    const load = screen.getByRole("button", { name: "Load" });
+    const box = load.closest("[data-lines-below]") as HTMLElement;
+    expect(box).not.toBeNull();
+    expect(box.contains(screen.getByRole("status"))).toBe(true);
+    // The first line is 24 pixels high (the menu's button), 4 pixels down: its centre is the chip's.
+    expect(classes(box)).toContain("@min-[22.25rem]:pt-1");
+    expect(classes(box)).not.toContain("pt-1");
+    expect(classes(load.parentElement)).toContain("min-h-6");
+  });
+
+  it("puts Studio's wait beside a chat whose model is not loaded on the chip's centre line, Stop on its first line", async () => {
+    useStudio.setState({ live: { "local-run": { ...LOCAL_RUN, status: "running", outputs: [] } } });
+    await show(status({ state: "stopped", unloadedPath: "/models/a.gguf", waitingForStudio: true }));
+    const box = document.querySelector("[data-header-state='waiting-for-studio']") as HTMLElement;
+    expect(box.hasAttribute("data-lines-below")).toBe(true);
+    expect(classes(box)).toContain("@min-[22.25rem]:pt-2");
+    const row = screen.getByRole("status");
+    // Lines 16 pixels high: the first one's centre is 8 + 8 pixels down, as the chip's.
+    for (const c of ["items-start", "leading-4"]) expect(classes(row)).toContain(c);
+    expect(classes(row)).not.toContain("items-center");
+    const sentence = screen.getByText(WAITING);
+    expect(classes(sentence)).toContain("line-clamp-2");
+    expect(sentence.title).toBe(WAITING);
+    expect(row.contains(screen.getByRole("button", { name: "Stop Studio job" }))).toBe(true);
+  });
+});

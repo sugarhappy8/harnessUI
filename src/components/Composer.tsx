@@ -30,6 +30,13 @@ import {
 import { COMPOSER_CHIP } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
 
+/** [0.3.0 P1] The buttons in the notes after a drop (*Add a folder…*, *Open Tools panel*): words
+ *  in the accent, with the keyboard's focus ring and the rounded shape of the card's other
+ *  buttons, a little room around the words for the ring. */
+const DROP_NOTE_ACTION = `-mx-1 rounded-md px-1 text-accent underline ${FOCUS_RING}`;
+/** The notes' *Dismiss*. */
+const DROP_NOTE_DISMISS = `grid size-5 shrink-0 place-items-center rounded-md hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`;
+
 /** Mentions in one message at most (the app refuses more). */
 const MAX_MENTIONS = 8;
 /** Wait after a keystroke before searching. */
@@ -569,19 +576,19 @@ export function Composer(props: {
                   <li key={`${n.path}-${i}`} className="flex flex-wrap items-center gap-x-2">
                     <span className="min-w-0 break-words">{dropNoteText(n)}</span>
                     {n.kind === "addFolder" && n === dropped.notes.find((x) => x.kind === "addFolder") && (
-                      <button type="button" onClick={() => void dropped.addFolder()} className="text-accent underline">
+                      <button type="button" onClick={() => void dropped.addFolder()} className={DROP_NOTE_ACTION}>
                         Add a folder…
                       </button>
                     )}
                     {n.kind === "turnOn" && (
-                      <button type="button" onClick={dropped.openTools} className="text-accent underline">
+                      <button type="button" onClick={dropped.openTools} className={DROP_NOTE_ACTION}>
                         Open Tools panel
                       </button>
                     )}
                   </li>
                 ))}
               </ul>
-              <button type="button" aria-label="Dismiss" onClick={dropped.dismiss} className="hover:text-fg">
+              <button type="button" aria-label="Dismiss" onClick={dropped.dismiss} className={DROP_NOTE_DISMISS}>
                 <X size={12} aria-hidden />
               </button>
             </div>
@@ -639,7 +646,8 @@ export function Composer(props: {
             )}
           </div>
         </div>
-        <p className="mt-1.5 truncate px-3 text-center text-meta">
+        {/* [0.3.0 P1] Wraps in a narrow window, its lines even, instead of being cut short. */}
+        <p className="mt-1.5 px-3 text-center text-balance text-meta">
           Enter to send · Shift+Enter for a new line · <ApprovalHint />
         </p>
       </div>

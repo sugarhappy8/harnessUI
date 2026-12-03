@@ -868,10 +868,14 @@ function RadioMark() {
 
 /** One line of a tile, which may be cut in its middle (`middleCut`): `shown` is what is drawn,
  *  `full` what a screen reader reads. With room for all of it the two are the same, and it is
- *  drawn as it is. Never cut by the page at its end: that would hide what a cut keeps. */
+ *  drawn as it is. A cut line is never cut by the page at its end: that would hide what the cut
+ *  keeps. [0.3.0 P1] A line drawn whole that is wider than the tile (the middle cut's last
+ *  fallback, for names it could not tell apart in the room) ends in an ellipsis at the tile's
+ *  edge, never clipped with no mark; its tooltip and a screen reader give it whole. */
 function CutLine(props: { line: "name" | "under"; full: string; shown: string; title?: string; className: string }) {
+  const end = props.shown === props.full ? " text-ellipsis" : "";
   return (
-    <span data-cut={props.line} className={`overflow-hidden whitespace-nowrap ${props.className}`} title={props.title}>
+    <span data-cut={props.line} className={`overflow-hidden whitespace-nowrap${end} ${props.className}`} title={props.title}>
       {props.shown === props.full ? (
         <bdi dir="ltr">{props.full}</bdi>
       ) : (

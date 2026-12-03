@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ApprovedFolder, DropAnswer, MentionCheck, MentionInput, MentionSearch } from "../lib/types";
+import { FOCUS_RING } from "./ui/styles";
 
 const CHAT = 3;
 
@@ -221,6 +222,21 @@ describe("dropping a program file on the window (0.0.6 item 5)", () => {
       expect(screen.queryByText(/turn on Reverse engineering/)).toBeNull();
     } finally {
       toolsButton.remove();
+    }
+  });
+
+  // [0.3.0 P1 item 9] The notes' buttons show the keyboard's focus ring and have the rounded
+  // shape of the card's other buttons, instead of the page's square outline.
+  it("gives the notes' buttons the focus ring and a rounded shape", async () => {
+    groupOn = false;
+    answers["/w/hello-linux-x64"] = { kind: "insert", path: "/w/hello-linux-x64", fileName: "hello-linux-x64" };
+    answers["/elsewhere/tool.exe"] = { kind: "addFolder", fileName: "tool.exe" };
+    await setup();
+    await dropPaths(["/w/hello-linux-x64", "/elsewhere/tool.exe"]);
+    const buttons = ["Add a folder…", "Open Tools panel", "Dismiss"].map((name) => screen.getByRole("button", { name }));
+    for (const b of buttons) {
+      for (const token of FOCUS_RING.split(" ")) expect(b.classList.contains(token), `${b.textContent || b.getAttribute("aria-label")}: ${token}`).toBe(true);
+      expect(b.classList.contains("rounded-md"), `${b.textContent || b.getAttribute("aria-label")}: rounded-md`).toBe(true);
     }
   });
 

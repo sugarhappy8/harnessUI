@@ -32,8 +32,9 @@ const ACTIONS_SHOWN = "flex items-center gap-0.5";
 const ACTIONS = `${ACTIONS_SHOWN} opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100`;
 
 /** One of a message's small buttons. Off (the first or last version, a reply being written), it
- *  does not answer the pointer. */
-const ACTION = `${ICON_BUTTON} disabled:pointer-events-none`;
+ *  does not answer the pointer and [0.3.0 P1] is drawn at 30 %, clearly fainter than one that
+ *  works (ICON_BUTTON's own `disabled:opacity-60` is too close to it beside a working arrow). */
+const ACTION = `${ICON_BUTTON.replace("disabled:opacity-60", "disabled:opacity-30")} disabled:pointer-events-none`;
 
 /** A `data:` URI's picture as the backend takes one, named `fileName`; `null` for a URI that
  *  is not base64. */
@@ -353,8 +354,8 @@ export const MessageItem = memo(function MessageItem(props: Props) {
             )}
           </div>
         )}
-        <div className="mb-2.5 flex shrink-0 flex-row-reverse items-center gap-1">
-          <BranchSwitcher message={m} onSwitch={props.onSwitchBranch} busy={props.busy} />
+        {/* [0.3.0 P1] In the order they are drawn, so Tab goes Edit, Pin, then the versions. */}
+        <div className="mb-2.5 flex shrink-0 items-center gap-1">
           {!editing && (
             <div className={ACTIONS}>
               <button
@@ -375,6 +376,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
               {m.text && <PinMessageButton messageId={m.id} />}
             </div>
           )}
+          <BranchSwitcher message={m} onSwitch={props.onSwitchBranch} busy={props.busy} />
         </div>
       </div>
     );

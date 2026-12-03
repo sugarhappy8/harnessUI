@@ -242,9 +242,12 @@ describe("shared controls", () => {
       }
       return css.slice(at);
     };
-    // Normal themes: no outline, the 2 px ring in the accent on focus.
+    // Normal themes: no outline, the 2 px ring on focus, [0.3.0 P1] in the ring's own colour
+    // (`--color-focus-ring`, the theme's focus colour at 80 %, 3:1 on white and on the grey; it
+    // was `ring-accent/40`, 1.8:1).
     expect(rule(".focus-visible\\:ring-2:focus-visible")).toContain("box-shadow");
-    expect(rule(".focus-visible\\:ring-accent\\/40:focus-visible")).toContain("--tw-ring-color");
+    expect(rule(".focus-visible\\:ring-focus-ring:focus-visible")).toContain("--tw-ring-color");
+    expect(FOCUS_RING).not.toContain("ring-accent/40");
     // Forced colors: a focused control's outline, which they draw.
     const focused = rule(".focus-visible\\:outline-hidden:focus-visible");
     expect(focused).toContain("outline-style: none");
@@ -262,7 +265,7 @@ async function tailwindFor(classes: string[]): Promise<string> {
   const path = await import("node:path");
   const root = path.resolve(__dirname, "../../..");
   const compiler = await compile(
-    '@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities); @theme { --color-accent: #3366ff; }',
+    '@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities); @theme { --color-accent: #3366ff; --color-focus-ring: #3366ffcc; }',
     {
       base: root,
       loadStylesheet: async (id: string) => {

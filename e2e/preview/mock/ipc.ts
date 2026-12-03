@@ -102,6 +102,11 @@ const picturesOnly = new URLSearchParams(location.search).get("pictures") === "1
 /** `?approval=fullAccess` (or `allowAll`): every chat starts in that approval mode, so the chat
  *  header shows "Whole computer" and "Full access" in words, its widest buttons. */
 const approval = new URLSearchParams(location.search).get("approval") ?? "ask";
+/** `?dropped=1`: rea is installed and the chat's Reverse engineering group is off, so a program
+ *  file dropped on the window (`window.__preview.emit("tauri://drag-drop", { paths, position })`)
+ *  is put in the message box with a note to turn the group on, and a second one, outside the
+ *  chat's folders, gets a note with *Add a folder…* (0.3.0 Task P1, item 9). */
+const dropped = new URLSearchParams(location.search).get("dropped") === "1";
 const uninstalled = LOCAL_MODELS.recommended.map((e) => ({ ...e, installed: false }));
 
 const state = {
@@ -919,10 +924,22 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         refusal: null,
         notes: [],
       };
+    case "reverse_dropped": {
+      if (!dropped) return null;
+      const paths = (a.paths as string[] | undefined) ?? [];
+      const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+      return {
+        installed: true,
+        groupOn: false,
+        items: paths.map((path, i) => (i === 0 ? { kind: "insert", path, fileName: fileName(path) } : { kind: "addFolder", fileName: fileName(path) })),
+      };
+    }
+    // Who uses the loaded model, for the waiting line (`?wait=line`): one reply being written.
+    case "model_busy":
+      return { chatTurns: 1, modelChecks: 0, otherApps: 0 };
     // Read by the chat screen; nothing on the screens taken depends on them.
     case "share_status":
     case "git_info":
-    case "reverse_dropped":
     case "model_load_info":
       return null;
     case "plugin:event|listen":

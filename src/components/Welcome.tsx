@@ -70,7 +70,7 @@ function Ideas() {
             key={idea.title}
             type="button"
             onClick={() => compose(idea.text)}
-            className={`card-interactive enter flex items-start gap-3.5 rounded-2xl p-4 text-left ${FOCUS_RING}`}
+            className={`card-interactive enter flex items-start gap-3.5 rounded-2xl p-3.5 text-left ${FOCUS_RING}`}
             style={{ animationDelay: `${80 + i * 50}ms` }}
           >
             <Tile icon={idea.icon} />
@@ -135,7 +135,7 @@ function ModelCard(props: { onOpenModels: () => void }) {
   return (
     <div className={`${NOTICE_CARD} flex w-full items-start gap-3.5`}>
       <Tile icon={recent.length > 0 ? History : Sparkles} />
-      <div className="flex min-w-0 flex-1 flex-col gap-2.5 pt-1.5">
+      <div className="flex min-w-0 flex-1 flex-col gap-2 pt-1">
         <p className="text-title">{recent.length > 0 ? "Pick up where you left off" : "Start with a model"}</p>
         <div className="flex flex-wrap gap-2">
           {recent.map((o) => (
@@ -174,10 +174,12 @@ export function Welcome() {
   return (
     // [0.3.0 C3] The message box's column, so the cards line up with it; short enough to be whole
     // above the box in the window's first size (1200x800), with or without a model loaded.
-    <div className="flex min-h-full flex-col justify-center px-4 py-4">
-      <div className="mx-auto flex w-full max-w-4xl flex-col items-center gap-4">
-        <div className="enter flex flex-col items-center gap-2.5 text-center">
-          <BrandMark size={52} glow />
+    // [0.3.0 P1] With room to spare there with nothing loaded (the tallest card), also in the
+    // wider fonts of Windows and macOS: the gaps, the mark and the cards' padding a step smaller.
+    <div className="flex min-h-full flex-col justify-center px-4 py-3">
+      <div className="mx-auto flex w-full max-w-4xl flex-col items-center gap-3">
+        <div className="enter flex flex-col items-center gap-2 text-center">
+          <BrandMark size={44} glow />
           <h1 className="text-2xl font-semibold tracking-tight">
             What should <span className="brand-text">{APP_NAME}</span> work on?
           </h1>
