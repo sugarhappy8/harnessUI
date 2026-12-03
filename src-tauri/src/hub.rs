@@ -2166,12 +2166,17 @@ mod tests {
             .filter_map(|line| {
                 let tab = line.trim().strip_prefix("<Tabs.Trigger value=\"")?;
                 let label = tab.split_once('>')?.1.strip_suffix("</Tabs.Trigger>")?;
-                Some(match label {
-                    "{STUDIO_NAV.name}" => words_block("STUDIO_NAV")
+                // A section's own name in the words (`{STUDIO_NAV.name}`, `{VOICE_NAV.name}`).
+                let nav = label
+                    .strip_prefix('{')
+                    .and_then(|l| l.strip_suffix(".name}"))
+                    .filter(|block| block.ends_with("_NAV"));
+                Some(match nav {
+                    Some(block) => words_block(block)
                         .into_iter()
                         .find_map(|(key, value)| (key == "name").then_some(value))
-                        .expect("Studio's name"),
-                    _ => {
+                        .unwrap_or_else(|| panic!("{block} has no name")),
+                    None => {
                         assert!(!label.contains(['{', '<']), "a tab's label: {label}");
                         label
                     }
@@ -2181,6 +2186,7 @@ mod tests {
         // No tab was skipped for being written another way.
         assert_eq!(pages.len(), DIALOG.matches("<Tabs.Trigger").count());
         assert!(pages.contains(&"General") && pages.contains(&"Hugging Face"));
+        assert!(pages.contains(&"Studio") && pages.contains(&"Voice"));
         pages
     }
 
