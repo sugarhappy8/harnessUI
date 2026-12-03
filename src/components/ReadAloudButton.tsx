@@ -108,7 +108,9 @@ export function LiveReadAloud() {
   const state = useReadAloud((s) => readState(s, LIVE));
   if (state === "idle") return null;
   return (
-    <div data-read-aloud-live>
+    // Kept a little further from the message box below it (0.3.0 VP2: at 720x480 the row sat
+    // close on top of it).
+    <div data-read-aloud-live className="mb-3">
       {state !== "error" && (
         <div className="flex items-center gap-1.5 text-meta">
           <button
