@@ -404,12 +404,9 @@ describe("a clip that was stopped or failed", () => {
     expect(stopped.queryByRole("alert")).toBeNull();
   });
 
-  it("stopped before anything was made: says so, with no player and nothing to save", async () => {
+  it("stopped before anything was made: no card at all, as the backend forgot the clip (Task X1)", async () => {
     await withClips({ clips: [{ ...STOPPED, piecesDone: 0, seconds: 0 }] });
-    const stopped = within(card(STOPPED.firstLine));
-    stopped.getByText("Stopped before anything was made");
-    expect(stopped.queryByRole("group", { name: "Player" })).toBeNull();
-    expect(buttons(card(STOPPED.firstLine))).toEqual(["Copy text", "Make again", "Delete"]);
+    expect(screen.queryByRole("heading", { name: STOPPED.firstLine })).toBeNull();
   });
 
   it("failed with nothing made: the error with its next step and its details when asked, no player, Make again and Delete", async () => {

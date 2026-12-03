@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { VOICE } from "../../lib/words";
-import { useVoice } from "../../store/voice";
+import { forgotten, useVoice } from "../../store/voice";
 import { CARD_BUTTON } from "../studio/styles";
 import { ClipCard } from "./ClipCard";
 import { NothingMade } from "./EmptyStates";
@@ -11,10 +11,12 @@ import { NothingMade } from "./EmptyStates";
 // *Show older* under the cards reads it and adds its clips below (also when every clip shown
 // was deleted: the page never says nothing was made while older clips exist). A page that
 // cannot be read is said on the section's banner, and the button stays to be pressed again.
+// A clip cancelled before any piece was made has no card: the backend forgot it (`forgotten`).
 
 /** The clips, newest first, with *Show older* while there are older ones. */
 export function Clips() {
-  const clips = useVoice((s) => s.clips);
+  const held = useVoice((s) => s.clips);
+  const clips = useMemo(() => held.filter((c) => !forgotten(c)), [held]);
   const more = useVoice((s) => s.next !== null);
   // The older page on its way: the button waits, so each page is read once however fast it is
   // pressed (the ref: two presses before the button is drawn again).

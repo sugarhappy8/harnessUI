@@ -221,6 +221,13 @@ function newestFirst(a: VoiceClip, b: VoiceClip): number {
   return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
 }
 
+/** Whether the backend forgot `clip`: one cancelled before any piece was made is deleted, and its
+ *  last event says it stopped with `piecesDone` 0 (clips.rs `finish`). The list holds it still,
+ *  so a copy read before, with a lower `seq`, cannot bring it back; it shows no card. */
+export function forgotten(clip: VoiceClip): boolean {
+  return clip.state === "stopped" && clip.piecesDone === 0;
+}
+
 /** `clips` with each of `more` put in: a clip not held yet joins in its place, and one held is
  *  replaced only by a copy with a higher `seq`. */
 function withClips(clips: VoiceClip[], more: VoiceClip[]): VoiceClip[] {

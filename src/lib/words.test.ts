@@ -1579,7 +1579,6 @@ describe("Voice's words (0.3.0)", () => {
     expect(c.progress).toBe("Progress");
     expect(c.cancel).toBe("Cancel");
     expect(c.stopped(1, 2)).toBe("Stopped at 1 of 2");
-    expect(c.stoppedEarly).toBe("Stopped before anything was made");
     expect(c.saveAs).toBe("Save as…");
     expect(c.copyText).toBe("Copy text");
     expect(c.copied).toBe("Copied");
@@ -1614,7 +1613,7 @@ describe("Voice's words (0.3.0)", () => {
     expect(p.cantPlay).toBe("This clip could not be played.");
     expect(p.tryAgain).toBe("Try again");
     const all = [
-      c.speaking(3, 12), c.starting, c.soFar("0:42"), c.progress, c.cancel, c.stopped(1, 2), c.stoppedEarly, c.saveAs, c.copyText,
+      c.speaking(3, 12), c.starting, c.soFar("0:42"), c.progress, c.cancel, c.stopped(1, 2), c.saveAs, c.copyText,
       c.copied, c.noCopy, c.makeAgain, c.delete, c.confirmDelete, c.details, c.failed, c.failedNext, c.fileType, c.fileName, c.modelGone,
       c.voiceGone, c.voiceGonePick, p.name, p.play, p.pause, p.loading, p.position, p.at("0:03", "0:42"), p.shown("0:03", "0:42"),
       p.speed("1×"), p.times(1.5), p.cantPlay, p.tryAgain,

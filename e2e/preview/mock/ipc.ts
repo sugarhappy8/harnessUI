@@ -824,9 +824,11 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return clip;
     }
     case "voice_clip_cancel": {
-      // What was made so far is kept as a shorter clip.
+      // What was made so far is kept as a shorter clip. One stopped before any piece was made is
+      // forgotten, as the backend forgets it, and its last event says so (Task X1).
       voice.clips = voice.clips.map((c) => (c.id === a.id && c.state === "working" ? { ...c, seq: c.seq + 1, state: "stopped" } : c));
       const stopped = voice.clips.find((c) => c.id === a.id);
+      if (stopped && stopped.piecesDone === 0) voice.clips = voice.clips.filter((c) => c.id !== a.id);
       if (stopped) void emit("voice-clip", stopped);
       return null;
     }

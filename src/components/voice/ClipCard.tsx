@@ -204,9 +204,10 @@ export function ClipCard(props: { clip: VoiceClip }) {
           <span data-clip-made-with className="min-w-0 break-words">
             {madeWith(clip)}
           </span>
+          {/* A clip stopped before any piece was made has no card (Clips.tsx `forgotten`). */}
           {clip.state === "stopped" && (
             <span className="rounded-full bg-bg-muted px-2 py-px text-xs font-medium text-fg-muted">
-              {clip.piecesDone > 0 ? VOICE.clip.stopped(clip.piecesDone, clip.piecesTotal) : VOICE.clip.stoppedEarly}
+              {VOICE.clip.stopped(clip.piecesDone, clip.piecesTotal)}
             </span>
           )}
         </p>

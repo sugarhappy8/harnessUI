@@ -3117,7 +3117,6 @@ export const VOICE = {
     cancel: STUDIO_CARD.cancel,
     /** A clip stopped with Cancel: what was made is kept as a shorter clip. */
     stopped: (done: number, total: number) => `Stopped at ${done} of ${total}`,
-    stoppedEarly: "Stopped before anything was made",
     saveAs: STUDIO_VIEWER.saveAs,
     copyText: "Copy text",
     copied: STUDIO_VIEWER.copied,

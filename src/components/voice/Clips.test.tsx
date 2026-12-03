@@ -79,6 +79,24 @@ describe("the clips", () => {
     expect(firstLines()[0]).toBe("One more.");
     expect(firstLines()).toHaveLength(5);
   });
+
+  // Task X1: the backend forgets a clip cancelled before any piece was made, and its last event
+  // says it stopped with piecesDone 0 (clips.rs `finish`). That card goes; a copy of it read
+  // before (a page on its way, with a lower seq) does not bring it back.
+  it("drop a clip that stopped before anything was made, as the backend forgets it", async () => {
+    await showVoice({ models: models([KOKORO]) });
+    const working = clip({ id: "clip-7", seq: 1, state: "working", piecesDone: 0, piecesTotal: 3, seconds: 0, firstLine: "Cancelled soon." });
+    await act(async () => heard.clip!(working));
+    expect(firstLines()).toEqual(["Cancelled soon."]);
+    await act(async () => heard.clip!({ ...working, seq: 5, state: "stopped" }));
+    expect(firstLines()).toEqual([]);
+    within(list()).getByText("Nothing made yet.");
+    await act(async () => useVoice.getState().applyClip(working));
+    expect(firstLines()).toEqual([]);
+    // One stopped after a piece was made is kept, with what was made.
+    await act(async () => heard.clip!(clip({ id: "clip-8", seq: 5, state: "stopped", piecesDone: 1, piecesTotal: 3, firstLine: "Stopped later." })));
+    expect(firstLines()).toEqual(["Stopped later."]);
+  });
 });
 
 describe("Show older", () => {
