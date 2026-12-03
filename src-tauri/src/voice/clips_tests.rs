@@ -666,7 +666,11 @@ async fn a_clip_stopped_by_the_engine_and_not_by_the_person_fails_and_says_why()
         );
         let error = ended.error.as_ref().expect("the card says why");
         assert_eq!(
-            (error.code.as_str(), error.message.as_str(), error.details.as_str()),
+            (
+                error.code.as_str(),
+                error.message.as_str(),
+                error.details.as_str()
+            ),
             (errors::CANCELLED, stopped.message.as_str(), why)
         );
         let row = s.row(&started.id).await.expect("the clip is kept");
@@ -1007,7 +1011,10 @@ async fn at_start_up_files_left_in_partial_that_no_working_clip_owns_are_removed
 
     assert_eq!(repair(&s.store, &s.folder()).await.unwrap(), 0);
     assert!(!left.exists(), "the half-written clip is gone");
-    assert!(other.exists(), "only files the app writes there are removed");
+    assert!(
+        other.exists(),
+        "only files the app writes there are removed"
+    );
 }
 
 #[test]
@@ -1317,7 +1324,11 @@ async fn each_refusal_says_why_and_records_nothing() {
     assert_eq!(needs.message, "This model has no voices of its own.");
     assert_eq!(needs.next_step, "Pick a voice made from your audio.");
     // A clip's text is at most 20,000 characters (not bytes: each "é" is two).
-    let too_long: String = "Ça été. ".chars().cycle().take(MAX_CLIP_CHARS + 1).collect();
+    let too_long: String = "Ça été. "
+        .chars()
+        .cycle()
+        .take(MAX_CLIP_CHARS + 1)
+        .collect();
     let long = refused(&too_long, "kokoro", VoiceChoice::Default).await;
     assert_eq!(
         (

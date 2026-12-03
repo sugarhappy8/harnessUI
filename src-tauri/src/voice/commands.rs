@@ -391,7 +391,11 @@ pub(crate) mod tests {
             ..VoicePrefs::default()
         };
         assert_eq!(first.unwrap().keep_loaded_minutes, 1);
-        assert_eq!(second.unwrap(), both, "the second is made on top of the first");
+        assert_eq!(
+            second.unwrap(),
+            both,
+            "the second is made on top of the first"
+        );
         assert_eq!(prefs::load(&store).await, both);
 
         // The engine has both too: it stops after the one minute.

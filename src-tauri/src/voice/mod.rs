@@ -24,8 +24,8 @@ pub mod dto;
 pub mod engine;
 pub mod errors;
 pub mod prefs;
-pub mod voices;
 pub mod speak;
+pub mod voices;
 
 use std::sync::Arc;
 
