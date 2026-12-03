@@ -449,12 +449,14 @@ impl Drop for InUse<'_> {
     }
 }
 
-/// A start in progress. Dropped before [`Starting::finish`] (it failed, it was stopped, or
-/// its caller gave up waiting), it leaves nothing behind: its slot is cleared, the status
-/// says stopped unless a failure was shown, and whoever waits for its end is told.
+/// A start in progress, from the moment it reads the card. Dropped before
+/// [`Starting::finish`] (it failed, it was stopped, or its caller gave up waiting), it leaves
+/// nothing behind: its slot is cleared, the status says stopped unless a failure was shown,
+/// and whoever waits for its end is told.
 struct Starting<'a> {
     engine: &'a VoiceEngine,
-    seq: u64,
+    /// Its slot; `None` while it reads the card, when nothing of it is in the state yet.
+    seq: Option<u64>,
     ended: Option<watch::Sender<bool>>,
 }
 
@@ -472,7 +474,13 @@ impl Drop for Starting<'_> {
         };
         {
             let mut state = self.engine.state();
-            if state.slot.as_ref().is_some_and(|slot| slot.seq == self.seq) {
+            let mine = match self.seq {
+                Some(seq) => state.slot.as_ref().is_some_and(|slot| slot.seq == seq),
+                // Given up while it read the card: the status said Starting, and nothing
+                // else can run or start meanwhile (it holds the turn).
+                None => state.slot.is_none(),
+            };
+            if mine {
                 state.slot = None;
                 self.engine.show(&mut state, VoiceEngineStatus::default());
             }
@@ -488,6 +496,9 @@ pub struct VoiceEngine {
     /// One request (or start) at a time, in the order they came: tokio's mutex is fair.
     turn: tokio::sync::Mutex<()>,
     state: StdMutex<State>,
+    /// [`State::stops`], told on each [`Self::stop`]: a start that waits for the card ends
+    /// its wait at once.
+    stopped: watch::Sender<u64>,
 }
 
 impl VoiceEngine {
@@ -510,6 +521,7 @@ impl VoiceEngine {
                 stops: 0,
                 asked_to_give_way: 0,
             }),
+            stopped: watch::Sender::new(0),
         })
     }
 
@@ -577,6 +589,7 @@ impl VoiceEngine {
         {
             let mut state = self.state();
             state.stops = state.stops.wrapping_add(1);
+            self.stopped.send_replace(state.stops);
             self.retire(&mut state, errors::why::ENGINE_STOPPED);
             self.show(&mut state, VoiceEngineStatus::default());
         }
@@ -694,12 +707,46 @@ impl VoiceEngine {
         let files_bytes = model.backbone.size.saturating_add(model.mmproj.size);
         let (ended_tx, ended_rx) = watch::channel(false);
         let stop = StopSignal::new();
+        let mut starting = Starting {
+            engine: self,
+            seq: None,
+            ended: Some(ended_tx),
+        };
+        let mut stopped = self.stopped.subscribe();
         let (seq, placement) = loop {
             // The card is read with nothing of this start in the state yet, so a chat load or
             // a Studio job that comes meanwhile finds nothing to stop. The reading may then be
             // of a card that is theirs now: it is made again (and waits for them).
-            let asked_before = self.state().asked_to_give_way;
-            let card = self.deps.card.now().await;
+            let asked_before = {
+                let mut state = self.state();
+                if state.stops != stops_seen {
+                    return Err(errors::cancelled(errors::why::ENGINE_STOPPED));
+                }
+                // Starting from here: the reading waits for a chat model's load that passed
+                // Studio's gate to take the card, which can last as long as that load.
+                let on_processor = state.run_on == RunOn::Processor;
+                self.show(
+                    &mut state,
+                    status_of(
+                        EngineState::Starting,
+                        &model.id,
+                        if on_processor {
+                            Placement::Processor(None)
+                        } else {
+                            Placement::Card
+                        },
+                    ),
+                );
+                state.asked_to_give_way
+            };
+            // Stop ends the wait at once, in a stop's own words.
+            let card = tokio::select! {
+                biased;
+                _ = stopped.wait_for(|stops| *stops != stops_seen) => {
+                    return Err(errors::cancelled(errors::why::ENGINE_STOPPED));
+                }
+                card = self.deps.card.now() => card,
+            };
             let claimed = {
                 let mut state = self.state();
                 if state.stops != stops_seen {
@@ -733,11 +780,7 @@ impl VoiceEngine {
                 break claimed;
             }
         };
-        let starting = Starting {
-            engine: self,
-            seq,
-            ended: Some(ended_tx),
-        };
+        starting.seq = Some(seq);
 
         let mut placement = placement;
         let server = loop {

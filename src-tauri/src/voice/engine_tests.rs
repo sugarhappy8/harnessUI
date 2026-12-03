@@ -522,9 +522,11 @@ async fn a_model_that_does_not_fit_beside_the_chat_model_runs_on_the_processor_a
     assert!(running.on_processor);
     assert_eq!(fake.starts(), [(KOKORO.to_owned(), false)]);
     let note = Some(ProcessorNote::ChatFillsCard);
+    // Starting while the card is read, then where it starts and why.
     assert_eq!(
         fake.sent(),
         [
+            (EngineState::Starting, false, None),
             (EngineState::Starting, true, note),
             (EngineState::Ready, true, note)
         ]
@@ -959,10 +961,15 @@ async fn a_chat_load_that_comes_while_the_card_is_read_makes_the_engine_read_it_
     };
     settle().await;
     assert_eq!(fake.card_reads.load(Ordering::SeqCst), 1);
-    assert_eq!(engine.status(), VoiceEngineStatus::default());
+    assert_eq!(engine.status().state, EngineState::Starting);
 
     // A chat model's load passes: the engine has nothing on the card yet.
     engine.stop_if_on_card().await;
+    assert_eq!(
+        engine.status().state,
+        EngineState::Starting,
+        "nothing of it was on the card, so the start goes on"
+    );
     fake.set_card(full_card());
     // The read that began before answers now, with the empty card it saw.
     go.notify_one();
@@ -975,6 +982,7 @@ async fn a_chat_load_that_comes_while_the_card_is_read_makes_the_engine_read_it_
     assert_eq!(
         fake.sent(),
         [
+            (EngineState::Starting, false, None),
             (EngineState::Starting, true, note),
             (EngineState::Ready, true, note)
         ]
@@ -1014,6 +1022,106 @@ async fn a_studio_job_that_comes_while_the_card_is_read_makes_the_engine_read_it
     engine.stop().await;
     engine.ensure(&kokoro()).await.unwrap();
     assert_eq!(fake.card_reads.load(Ordering::SeqCst), reads + 1);
+}
+
+/// Before a start reads the card it waits for a chat model's load that passed Studio's gate
+/// to take the card (`AppCard`), which can last as long as that load. The status says
+/// Starting all that time, so the webview shows the engine on its way, never stopped.
+#[tokio::test(start_paused = true)]
+async fn the_status_is_starting_while_a_chat_load_holds_the_card() {
+    let fake = Fake::new();
+    let engine = fake.engine();
+    let go = Arc::new(Notify::new());
+    fake.hold_next_card_read(&go);
+    let starting = {
+        let engine = engine.clone();
+        tokio::spawn(async move { engine.ensure(&kokoro()).await })
+    };
+    settle().await;
+    assert_eq!(
+        fake.card_reads.load(Ordering::SeqCst),
+        1,
+        "the card is read"
+    );
+    let status = engine.status();
+    assert_eq!(status.state, EngineState::Starting);
+    assert_eq!(status.model_id.as_deref(), Some(KOKORO));
+    assert_eq!(fake.sent(), [(EngineState::Starting, false, None)]);
+
+    go.notify_one();
+    let running = starting.await.unwrap().unwrap();
+    assert!(!running.on_processor);
+    assert_eq!(
+        fake.sent(),
+        [
+            (EngineState::Starting, false, None),
+            (EngineState::Ready, false, None)
+        ],
+        "the same Starting is not sent twice"
+    );
+}
+
+/// Stop pressed while a start waits for the card ends the wait at once: the request ends as
+/// a stop ends it, nothing is started, and the status says stopped. The next use starts the
+/// engine again.
+#[tokio::test(start_paused = true)]
+async fn stop_while_the_card_is_awaited_ends_the_request_at_once() {
+    let fake = Fake::new();
+    let engine = fake.engine();
+    // The chat model's load never ends while the test watches.
+    let never = Arc::new(Notify::new());
+    fake.hold_next_card_read(&never);
+    let m = kokoro();
+    let speaking = {
+        let (engine, m) = (engine.clone(), m.clone());
+        tokio::spawn(async move { engine.speak(&m, say("one"), token()).await })
+    };
+    settle().await;
+    assert_eq!(engine.status().state, EngineState::Starting);
+
+    engine.stop().await;
+    let ended = tokio::time::timeout(Duration::from_secs(1), speaking)
+        .await
+        .expect("the wait for the card ended with the stop");
+    let err = ended.unwrap().unwrap_err();
+    assert_eq!(err.code, "voice_cancelled");
+    assert_eq!(err.message, "Speaking was stopped.");
+    assert_eq!(err.details, errors::why::ENGINE_STOPPED);
+    assert_eq!(engine.status(), VoiceEngineStatus::default());
+    assert!(fake.starts().is_empty(), "nothing was started");
+    assert_eq!(fake.spoken(), Vec::<String>::new());
+    assert_eq!(
+        fake.sent(),
+        [
+            (EngineState::Starting, false, None),
+            (EngineState::Stopped, false, None)
+        ]
+    );
+
+    engine.speak(&m, say("two"), token()).await.unwrap();
+    assert_eq!(fake.starts(), [(KOKORO.to_owned(), true)]);
+}
+
+/// A request given up by its caller while its start waits for the card leaves the status as
+/// it was before: stopped, never Starting with nothing on its way.
+#[tokio::test(start_paused = true)]
+async fn a_request_given_up_while_the_card_is_awaited_leaves_the_status_stopped() {
+    let fake = Fake::new();
+    let engine = fake.engine();
+    let never = Arc::new(Notify::new());
+    fake.hold_next_card_read(&never);
+    let cancel = token();
+    let speaking = {
+        let (engine, cancel) = (engine.clone(), cancel.clone());
+        tokio::spawn(async move { engine.speak(&kokoro(), say("one"), cancel).await })
+    };
+    settle().await;
+    assert_eq!(engine.status().state, EngineState::Starting);
+    cancel.cancel();
+    let err = speaking.await.unwrap().unwrap_err();
+    assert_eq!(err.details, errors::why::BY_REQUEST);
+    assert_eq!(engine.status(), VoiceEngineStatus::default());
+    assert!(fake.starts().is_empty());
 }
 
 // ---- stop -------------------------------------------------------------------------------------
