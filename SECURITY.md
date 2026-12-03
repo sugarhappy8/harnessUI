@@ -580,7 +580,8 @@ GitHub, on Linux, Windows and macOS.
   the figures.
 - Logs stay on your computer and contain neither prompt text nor secrets.
 - llama-server listens only on 127.0.0.1, on a random port, with a random key per launch.
-  The sharing proxy, when you switch it on, listens only on 127.0.0.1 too.
+  The sharing proxy, when you switch it on, listens only on 127.0.0.1 too, and so does the
+  voice engine, Voice's own llama-server (0.3.0, see Voice below).
 - On Windows the webview runtime's crash reporter is switched off so a crashed page,
   which can contain chat text, is not uploaded. See the known issues in CHANGELOG.md.
 
@@ -588,6 +589,8 @@ GitHub, on Linux, Windows and macOS.
 
 - Installing an update stops a picture or video being made on this computer, and the update
   box says so before you click. The chat model is loaded again only if the install fails.
+  It stops the voice engine too (0.3.0), which starts again the next time Voice speaks; a clip
+  being made then is marked as failed.
 - From 0.0.8 a release build asks github.com for a newer version shortly after it starts and
   every 6 hours (*Settings → General → Updates* turns that off). As with any visit to a
   website, GitHub sees the computer's IP address with each check and each download; nothing
@@ -729,3 +732,58 @@ weights, and never runs anything in it.
   (XMP `DigitalSourceType = trainedAlgorithmicMedia`, harnessUI's version, the model and
   its revision, a unique id and the date), and never the prompt. Cloud results are kept
   exactly as the company sent them.
+
+## Voice (0.3.0)
+
+Voice turns text into speech with local voice models, and makes voices from your own
+recordings for the models that clone a voice. The text you type, your recordings, the voices
+you make and the clips never leave this computer. The app contacts Hugging Face only to search
+for and download voice models, as the chat's and Studio's Models screens do: when you press
+Search, open a result's page or click Download (ARCHITECTURE.md 13.6). Opening Voice, Get
+models or Settings → Voice sends nothing, and neither does making a clip or reading a reply
+aloud.
+
+- **Consent.** Before a voice is made from recordings, *Make a voice* shows this statement,
+  which you must tick: "This is my voice, or I have the speaker's permission to clone it. I
+  won't use it to pretend to be someone or to deceive people." Beside it: "Cloning a public
+  figure, or anyone who has not agreed, is not allowed." The backend refuses a voice made
+  with any other version of the statement, and keeps the version, its words and the time with
+  the voice. It records what you agreed to; nothing checks whose voice a recording is.
+- **The AI label.** Every clip, and every sound read aloud, is a WAV file that says in itself
+  that it was made by AI: its `LIST` chunk of type `INFO` holds `ISFT` "harnessUI" and `ICMT`
+  "Made with an AI voice". It never holds the text. Voice saves WAV files only.
+- **The voice engine.** Voice runs its models on a second llama-server of the same pinned
+  build, started by the app the way the chat model's is: it listens only on 127.0.0.1, on a
+  random port, with a key made for each launch, and only the app's Rust code talks to it (the
+  window never learns the port or the key). It is given only the model's two files, the text
+  of each piece, and a built-in voice's name or, for a voice of yours, its reference
+  recording. It stops after the minutes set in Settings → Voice (5 by default), when the app
+  quits and before an update installs, and the next start of the app stops one a crash left
+  running.
+- **Your recordings are untrusted input.** *Make a voice* reads MP3, WAV, FLAC or Ogg Vorbis
+  files (not M4A: its sound is AAC, which is not free to use), with Symphonia and rubato,
+  libraries written in Rust, one file at a time in the whole app. Only a real file is opened,
+  never a device or a pipe. A file over 500 MB is turned away before a byte of it is read,
+  reading stops at 30 minutes of sound, a broken stretch of a file costs only itself, and a
+  panic in the readers counts as a broken file. The recordings are not kept: a voice keeps a
+  reference of 5 to 15 seconds built from them, in the Voice folder, and the SHA-256 and
+  length of each recording, never its path or its name. 0.3.0 keeps no transcript.
+- **Logs.** No log line, error, event or debug output holds the text you typed or had read
+  aloud, a voice's name, a transcript, or the path or name of a recording: clips and voices
+  are named by id. The pinned engine's own log holds no request text.
+- **No filter, no tool.** Studio's picture prompt check is about pictures and is not applied
+  to Voice's text. Voice has no tool: a chat model cannot make a clip or a voice or read the
+  Voice folder, and Voice writes no audit row.
+- **Voice model files** are parsed in full by the voice engine, as any model file is by
+  llama-server (Model files above). Before a download or an add, the app reads only their
+  headers, as plain bytes, never run and never used as a path: on Hugging Face the first
+  64 KiB of a speech file, with Range requests on the address pinned to that revision and the
+  token you saved only to huggingface.co. Every file downloaded is pinned to its repository,
+  revision, size and SHA-256. *Add a model file* copies a file into the models folder
+  (`@imported`) or uses it where it is, and never deletes a file you brought.
+- **The Voice folder belongs to one install.** Clips and voices are kept in the Voice folder,
+  by default `harnessUI/voice` in your home folder (Settings → Voice can change it). At
+  start-up the app removes a voice's reference that its own database has no voice for (left
+  when the app closed while saving a voice), once that reference was last written more than
+  10 minutes before. So point only one install at a Voice folder: two installs that share one
+  can remove each other's voices.
