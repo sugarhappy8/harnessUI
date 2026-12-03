@@ -1163,13 +1163,17 @@ fn load_timeout(files_bytes: u64) -> Duration {
     Duration::from_secs((180 + (files_bytes / 1_000_000_000) * 60).min(900))
 }
 
-/// Where one of a voice model's files is: in the models folder, or where the person keeps it.
-/// A downloaded file's relative place is joined one segment at a time, as a download's
-/// destination is, so on Windows both are spelled with the same separators and compare equal
-/// as text; a place recorded whole (from the root) stays as it is, as `Path::join` keeps it.
+/// Where one of a voice model's files is: in the models folder, or where the person keeps it
+/// (exactly as recorded). A downloaded file's relative place is joined one segment at a time,
+/// as a download's destination is, so on Windows both are spelled with the same separators and
+/// compare equal as text; a downloaded file's place recorded from the root is joined as
+/// `Path::join` joins it.
 pub(crate) fn file_path(models_dir: &Path, file: &VoiceFile) -> PathBuf {
+    if file.local {
+        return PathBuf::from(&file.path);
+    }
     let recorded = Path::new(&file.path);
-    if file.local || recorded.has_root() || recorded.is_absolute() {
+    if recorded.has_root() || recorded.is_absolute() {
         return models_dir.join(recorded);
     }
     let mut path = models_dir.to_path_buf();

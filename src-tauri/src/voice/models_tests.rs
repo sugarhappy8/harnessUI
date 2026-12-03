@@ -811,7 +811,11 @@ async fn every_voice_models_files_count_as_in_use_wherever_they_are() {
     };
     t.install("catalog:kokoro", backbone.clone(), speech).await;
 
-    let full = t.models.join(&backbone.path).display().to_string();
+    // Spelled as the download's destination is (on Windows, with `\` throughout).
+    let full = ::models::download::destination(&t.models, FOLDER, "Kokoro-82M-F32.gguf")
+        .unwrap()
+        .display()
+        .to_string();
     assert_eq!(
         voice_model_paths(&t.store, &t.models).await.unwrap(),
         [full.clone(), "/elsewhere/mmproj-own.gguf".to_owned()]
