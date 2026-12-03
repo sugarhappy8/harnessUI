@@ -39,7 +39,10 @@ what tells them apart on Get models' cards, in the model sheet and in the downlo
 its extra files, which say their folders.
 `?cut=1` puts a repository whose four files' names differ in two places far apart first among
 the picture results (`someone/flux-dev-long-names`), so a tile too narrow to show both shows each
-name whole, clipped at its edge with an ellipsis.
+name whole, clipped at its edge with an ellipsis; (Task M1) it also installs four files of one
+repository whose long names differ only at their end (two of them run last, on the model sheet's
+Recent tiles, the others its rows), and downloads two more, so the model sheet and both downloads
+lists show them cut in their middle.
 `?wait=line` makes the loaded model's restart wait for a reply, so the chat header shows the
 waiting line with its Cancel (under the ready line, or under "Not loaded · Load" in a chat on
 another model); `?wait=studio` makes a load wait for a local Studio job, so the header says

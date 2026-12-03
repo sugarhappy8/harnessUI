@@ -222,6 +222,27 @@ const SAME_NAMED_INSTALLED: InstalledLocal[] = sameNames
     ]
   : [];
 
+/** `?cut=1` (Task M1): four installed models, two of them run last, and two downloads, whose
+ *  long names differ only at their end (the quantisation), for the model sheet's rows and Recent
+ *  tiles and both downloads lists. */
+const cutEnds = params.get("cut") === "1";
+const CUT_REPO = "QuantStack/Qwen-Image-Edit-2509-Uncensored-Abliterated-Lightning-GGUF";
+const CUT_QUANTS = ["Q4_K_M", "Q8_0", "Q3_K_S", "Q5_K_S"] as const;
+/** The two of them run last, on the model sheet's Recent tiles; the others are its rows. */
+const CUT_RUN = CUT_QUANTS.slice(0, 2);
+/** The name the backend gives a file of `CUT_REPO`: the repository's, with its quantisation. */
+const cutName = (quant: string) => `Qwen-Image-Edit-2509-Uncensored-Abliterated-Lightning-GGUF (${quant})`;
+const cutId = (quant: string) => `hf:${CUT_REPO}:Qwen-Image-Edit-2509-${quant}.gguf`;
+
+const CUT_INSTALLED: InstalledLocal[] = cutEnds
+  ? CUT_QUANTS.map((quant) => {
+      const base = LOCAL.installed[0]!;
+      const id = cutId(quant);
+      const name = cutName(quant);
+      return { ...base, id, name, source: "search", model: { ...base.model, id, displayName: name }, apart: null };
+    })
+  : [];
+
 export const LOCAL_MODELS: LocalModels = {
   ...LOCAL,
   noticeAccepted,
@@ -232,6 +253,7 @@ export const LOCAL_MODELS: LocalModels = {
     ),
     SDXL_INPAINT,
     ...SAME_NAMED_INSTALLED,
+    ...CUT_INSTALLED,
   ],
   loras: [...LOCAL.loras, ANIME_LORA, GRAIN_LORA],
 };
@@ -373,6 +395,23 @@ export const RUNS: Run[] = [
     finishedAt: now - minutes(55) + 96_000,
     outputs: outputs("balloons", 1, { mime: "video/mp4", width: 1280, height: 720, durationMs: 8000 }),
   }),
+  // `?cut=1` (Task M1): the two models whose names differ only at their end, run last, so the
+  // model sheet's Recent tiles show them too.
+  ...(cutEnds
+    ? CUT_RUN.map((quant, i) =>
+        run(`cut-${i}`, "fox", {
+          ...LOCAL_RUN,
+          id: `cut-${i}`,
+          seq: 60 + i,
+          model: cutId(quant),
+          modelLabel: cutName(quant),
+          createdAt: now - minutes(20 - i),
+          startedAt: now - minutes(20 - i) + 400,
+          finishedAt: now - minutes(20 - i) + 120_000,
+          outputs: outputs(`cut-${i}`, 1),
+        }),
+      )
+    : []),
 ];
 
 /** The run in progress: a local picture, the first of two, step 3 of 4. */
@@ -952,9 +991,28 @@ export function zimageDownload(): DownloadGroup {
   };
 }
 
-/** `?names=1`: two files of the reported repository downloading, which get one model name. */
+/** `?cut=1` (Task M1): two more files of `CUT_REPO` downloading, whose names differ only at
+ *  their end. */
+function cutDownloads(): DownloadGroup[] {
+  if (!cutEnds) return [];
+  return [
+    ["group-cut-q5", "Q5_K_M", 0.64],
+    ["group-cut-q6", "Q6_K", 0.21],
+  ].map(([id, quant, done]) => ({
+    ...zimageDownload(),
+    id: id as string,
+    repo: CUT_REPO,
+    label: cutName(quant as string),
+    bytesTotal: 16 * GIB,
+    bytesDone: Math.round((done as number) * 16 * GIB),
+    genModelId: cutId(quant as string),
+  }));
+}
+
+/** `?names=1`: two files of the reported repository downloading, which get one model name;
+ *  `?cut=1`: two whose names differ only at their end. */
 export function sameNamedDownloads(): DownloadGroup[] {
-  if (!sameNames) return [];
+  if (!sameNames) return cutDownloads();
   const label = "Qwen-Image-2.1-Uncensored-Omni-Quantized";
   const qwen = [
     ["group-fp8", "qwen-image-2.1-step90000-FP8-comfy.safetensors", 0.42],
@@ -979,7 +1037,7 @@ export function sameNamedDownloads(): DownloadGroup[] {
     bytesDone: Math.round(0.6 * 9 * GIB),
     genModelId: `local:${"a".repeat(16)}`,
   };
-  return [...qwen, extras];
+  return [...qwen, extras, ...cutDownloads()];
 }
 
 // ---- the chat side ---------------------------------------------------------------------------------
