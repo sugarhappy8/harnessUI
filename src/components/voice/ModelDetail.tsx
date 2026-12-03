@@ -3,7 +3,7 @@ import { RadioGroup } from "radix-ui";
 import clsx from "clsx";
 import { CircleCheck, RotateCw } from "lucide-react";
 import type { ErrorInfo } from "../../lib/types";
-import { MODEL_DETAIL, SETUP, VOICE } from "../../lib/words";
+import { MODEL_DETAIL, VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { useVoice } from "../../store/voice";
 import { ErrorBanner } from "../ErrorBanner";
@@ -174,7 +174,8 @@ function GatedPage(props: { repo: string; problem: "hf_needs_token" | "hf_needs_
 
 /** A repository read: its verdict, its pairs of files, its licence, and its foot. Task FW1:
  *  `tokenRefused` while reading it again was refused for want of a token (the line over the
- *  page says so): its download would be refused too, so Download is off, with that reason. */
+ *  page says so): its download would be refused too, so Download is off, with a shorter reason
+ *  (Task VB). */
 function RepoPage(props: { page: VoiceRepoDetail; tokenSaved: boolean | null; tokenRefused: boolean }) {
   const { page } = props;
   const downloadRepo = useVoice((s) => s.downloadRepo);
@@ -260,7 +261,8 @@ function RepoPage(props: { page: VoiceRepoDetail; tokenSaved: boolean | null; to
           refused !== null ? (
             <GateLine problem={refused} repo={page.repo} size="sm" />
           ) : props.tokenRefused ? (
-            <Why>{SETUP.problem.hf_needs_token}</Why>
+            // Shorter than the line over the page, which says the whole sentence (Task VB).
+            <Why>{VOICE.detail.needsToken}</Why>
           ) : null
         }
         off={props.tokenRefused}
