@@ -210,6 +210,39 @@ describe("Models → Downloads", () => {
     expect(within(rowOf("chat")).queryByText(/model$/)).toBeNull();
   });
 
+  // 0.3.0 Voice: a voice model's download says so, and is told apart by the voice model it adds
+  // (F8's rule: the id of the model a group adds, `genModelId ?? loraId ?? voiceModelId`). Its id
+  // names no file in a repository, so two downloads of one voice model say nothing more.
+  it("a voice model's download says so", async () => {
+    const group = (id: string, patch: Partial<DownloadGroup>): DownloadGroup => ({
+      id,
+      repo: "ggml-org/Kokoro-82M-GGUF",
+      label: "Kokoro 82M",
+      fileCount: 2,
+      bytesDone: 0,
+      bytesTotal: 270_230_752,
+      status: "queued",
+      error: null,
+      bytesPerSecond: null,
+      unverified: false,
+      ...patch,
+    });
+    ipcMock.listDownloads.mockResolvedValue([
+      group("again", { voiceModelId: "catalog:kokoro-82m-f32" }),
+      group("first", { voiceModelId: "catalog:kokoro-82m-f32", status: "cancelled" }),
+      group("chat", { label: "Kokoro-82M-F32.gguf", fileCount: 1 }),
+    ]);
+    await act(async () => {
+      render(<Downloads />);
+    });
+    const rows = screen.getAllByRole("listitem");
+    for (const row of rows.slice(0, 2)) {
+      within(row).getByText("Voice model");
+      expect(row.querySelector("[data-apart]")).toBeNull();
+    }
+    expect(within(rows[2]!).queryByText(/model$/)).toBeNull();
+  });
+
   it("a Studio import shows its name like a downloaded model, with no empty repository before it", async () => {
     // A model file added from this computer whose set-up downloads its extra files: the group
     // has no repository of its own (the backend's import group), only the model's name.

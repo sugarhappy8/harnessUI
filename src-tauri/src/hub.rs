@@ -20,12 +20,15 @@ use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
 mod compare;
-use compare::{Hub as _, LiveHub};
+// 0.3.0 (V9): Voice's search reads its files through the same session cache.
+pub(crate) use compare::{Hub, LiveHub, is_commit, remember_up_to};
 // 0.3.0 (F7): what the runner makes of one file, from the file's own first bytes.
 pub(crate) mod file_check;
 // 0.3.0 (F7): what a repository's page says of its model and its files before a click.
 mod page;
-use page::{FILE_CHECK_WAIT, RATE_LIMIT, installed_verdict, known_checks, page_checks};
+use page::{installed_verdict, known_checks, page_checks};
+// 0.3.0 (V9): and under the same remembered rate limit and wait.
+pub(crate) use page::{FILE_CHECK_WAIT, RATE_LIMIT, RateLimit};
 pub(crate) use page::{page_kind, template_flags};
 // 0.0.7 (P2): which image file a load uses, ones that could not be read, downloading one.
 pub mod image_file;
@@ -604,14 +607,16 @@ async fn start_group(
             e.to_string(),
         )
     })?;
-    // 0.1.0: a file there that an installed picture or video model uses at another revision
-    // is never replaced: this file then goes to a place of its own.
+    // 0.1.0: a file there that an installed picture or video model (0.3.0: or voice model)
+    // uses at another revision is never replaced: this file then goes to a place of its own.
     let state = app.state::<AppState>();
-    let used = gen_files_used(
+    let mut used = gen_files_used(
         &state.store.list_gen_models().await?,
         &state.store.list_gen_loras().await?,
         None,
     );
+    // 0.3.0: nor one a voice model uses.
+    used.extend(crate::voice::models::voice_files_used(&state.store, &dir).await?);
     let mut files = Vec::new();
     for f in model_files.iter().chain(projector) {
         let dest = download_destination(&dir, repo, &f.path, commit, f.sha256.as_deref(), &used)
@@ -632,6 +637,7 @@ async fn start_group(
         generator: None,
         file_only: false,
         lora: None,
+        voice: None,
     };
     let manager = app.state::<Arc<DownloadManager>>().inner().clone();
     manager.start(app, meta, files).await
@@ -1106,7 +1112,7 @@ pub async fn list_installed_models(
     let all = state.store.list_models().await?;
     let models_dir = models_dir(&app).await;
     let in_use = InUse::of(&all);
-    let gen_files = state.store.gen_model_files().await?;
+    let gen_files = app_model_files(&state.store, &models_dir).await?;
     // 0.3.0 (F7): what each file's own first bytes say about its kind and layout, read once
     // in a session and off this thread; the list never waits for a slow disk.
     let kinds = file_check::local_kinds(
@@ -1191,6 +1197,7 @@ pub(crate) fn download_refusal(s: &ModelSummary, dev_engine: bool) -> Option<App
     match kind.check(dev_engine)? {
         FileCheck::Opens => None,
         FileCheck::Speech => Some(crate::studio::errors::speech_model()),
+        FileCheck::Voice => Some(crate::studio::errors::voice_model()),
         FileCheck::Picture => Some(crate::studio::errors::picture_model()),
         FileCheck::Layout => {
             let mut e = early_layout_refusal();
@@ -1219,13 +1226,15 @@ pub(crate) fn early_layout_refusal() -> AppError {
 /// 0.1.0 Studio: why a file cannot join the chat list as a model: it is a picture or video
 /// model, by its architecture (when it names one) or its own tensor table (most such files
 /// name none), or a speech or sound model, by its architecture (the runner opens some of
-/// those, and the chat then fails on its first message).
+/// those, and the chat then fails on its first message); 0.3.0: one Voice runs says so.
 pub(crate) fn diffusion_import_refusal(
     arch: Option<&str>,
     shapes: &[models::TensorShape],
 ) -> Option<AppError> {
-    if arch.is_some_and(models::arch::is_speech) {
-        return Some(crate::studio::errors::speech_model());
+    match arch.and_then(models::arch::speech_why) {
+        Some(models::arch::Why::Voice) => return Some(crate::studio::errors::voice_model()),
+        Some(_) => return Some(crate::studio::errors::speech_model()),
+        None => {}
     }
     (arch.is_some_and(models::arch::is_diffusion)
         || models::gen_search::looks_like_diffusion(shapes))
@@ -1394,7 +1403,7 @@ async fn remove_installed(
             .into_iter()
             .filter(|m| m.id != rec.id)
             .collect();
-        let gen_files = store.gen_model_files().await?;
+        let gen_files = app_model_files(store, models_dir).await?;
         removal_plan_with(rec, models_dir, |f| used_elsewhere(&others, &gen_files, f))
     } else {
         Removal::default()
@@ -1601,9 +1610,10 @@ fn kept_note(removal: &Removal) -> Option<String> {
 
 /// What Delete with files may not remove from a chat model (0.1.0 Studio): a file another
 /// installed chat model uses ([`used_by_installed`], `others`), or any part file of an
-/// installed picture or video model (`gen_files`, as `Store::gen_model_files` gives them;
-/// FLUX.2 klein's text encoder is the same file as a common chat download). Paths are
-/// compared as [`crate::model_options::same_file`] does.
+/// installed picture or video model (`gen_files`, as [`app_model_files`] gives them; FLUX.2
+/// klein's text encoder is the same file as a common chat download), or (0.3.0) either file
+/// of a voice model, which [`app_model_files`] lists too. Paths are compared as
+/// [`crate::model_options::same_file`] does.
 pub(crate) fn used_elsewhere(
     others: &[store::ModelRecord],
     gen_files: &BTreeSet<String>,
@@ -1614,6 +1624,19 @@ pub(crate) fn used_elsewhere(
         || gen_files
             .iter()
             .any(|g| crate::model_options::same_file(g, &spelled))
+}
+
+/// The files of the installed models that are not chat models (0.3.0): every part file of a
+/// picture or video model (`Store::gen_model_files`) and both files of every voice model, each
+/// where it is (`voice::models::voice_model_paths`): what every delete in the models folder
+/// counts as in use beside the chat models' files ([`used_elsewhere`]'s `gen_files`).
+pub(crate) async fn app_model_files(
+    store: &store::Store,
+    models_dir: &Path,
+) -> AppResult<BTreeSet<String>> {
+    let mut files = store.gen_model_files().await?;
+    files.extend(crate::voice::models::voice_model_paths(store, models_dir).await?);
+    Ok(files)
 }
 
 /// 0.1.0: a file an installed model uses, with the SHA-256 recorded for it (`None` when none
@@ -2293,13 +2316,26 @@ mod tests {
     /// (Kokoro, Moshi): the chat would load it and fail on the first message.
     #[test]
     fn importing_a_speech_model_says_it_can_not_chat() {
-        for arch in ["kokoro", "whisper", "moshi"] {
+        for arch in ["whisper", "moshi", "qwen3-tts"] {
             let e = diffusion_import_refusal(Some(arch), &[]).unwrap();
             assert_eq!(e.code, "speech_model", "{arch}");
             assert_eq!(e.message, "This is a speech or sound model.");
             assert_eq!(
                 e.next_step,
                 "It can't chat, and nothing in this app uses it."
+            );
+        }
+    }
+
+    /// 0.3.0 Voice: a speech model of a family Voice runs says where it goes instead.
+    #[test]
+    fn importing_a_voice_model_says_get_it_in_voice() {
+        for arch in ["kokoro", "tiny-voca", "qwen3tts", "pockettts"] {
+            let e = diffusion_import_refusal(Some(arch), &[]).unwrap();
+            assert_eq!(
+                (e.code.as_str(), e.message.as_str(), e.next_step.as_str()),
+                ("voice_model", "This is a voice model.", "Get it in Voice."),
+                "{arch}"
             );
         }
     }
@@ -2348,6 +2384,10 @@ mod tests {
         // Not for chat: the same words as the page's box and the import's refusal.
         assert_eq!(
             refusal(header_of("kokoro"), false).unwrap().code,
+            "voice_model"
+        );
+        assert_eq!(
+            refusal(header_of("whisper"), false).unwrap().code,
             "speech_model"
         );
         assert_eq!(
@@ -3087,6 +3127,52 @@ mod tests {
             .await
             .unwrap();
         assert!(!encoder.exists());
+    }
+
+    /// 0.3.0 Voice: a voice model's file can be a chat download's file too, in the same repo
+    /// folder. Delete with files of the chat model keeps it while the voice model is installed;
+    /// once it is not, the file goes with the chat model.
+    #[tokio::test]
+    async fn deleting_a_chat_model_keeps_a_file_a_voice_model_uses() {
+        let root = scratch();
+        let models = root.0.join("models");
+        let repo = models.join("ggml-org").join("Kokoro-82M-GGUF");
+        std::fs::create_dir_all(&repo).unwrap();
+        let shared = repo.join("Kokoro-82M-F32.gguf");
+        std::fs::write(&shared, vec![0u8; 700]).unwrap();
+        let chat = downloaded(1, &shared, None);
+        let store = store::Store::open_in_memory().unwrap();
+        let file = |path: &str| store::VoiceFile {
+            path: path.to_owned(),
+            size: 700,
+            sha256: "a".repeat(64),
+            local: false,
+        };
+        store
+            .insert_voice_model(crate::voice::models::tests::row(
+                "catalog:kokoro-82m-f32",
+                file("ggml-org/Kokoro-82M-GGUF/Kokoro-82M-F32.gguf"),
+                file("ggml-org/Kokoro-82M-GGUF/mmproj-Kokoro-82M-F16.gguf"),
+            ))
+            .await
+            .unwrap();
+        let none = || None::<std::future::Ready<()>>;
+        let rec = on_the_list(&store, &chat).await;
+        remove_installed(&store, &rec, true, &models, none())
+            .await
+            .unwrap();
+        assert!(shared.exists(), "the voice model still uses it");
+        assert!(store.get_model(rec.id).await.unwrap().is_none());
+
+        store
+            .delete_voice_model("catalog:kokoro-82m-f32")
+            .await
+            .unwrap();
+        let rec = on_the_list(&store, &chat).await;
+        remove_installed(&store, &rec, true, &models, none())
+            .await
+            .unwrap();
+        assert!(!shared.exists());
     }
 
     async fn on_the_list(store: &store::Store, rec: &store::ModelRecord) -> store::ModelRecord {

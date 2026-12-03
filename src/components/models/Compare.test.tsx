@@ -1112,18 +1112,24 @@ describe("Compare: a model this version can't open yet", () => {
     expect(cant.querySelector("[class*='bg-']")).toBeNull();
   });
 
-  /** The runner may even know the kind (Kokoro, a speech model): an update changes nothing. */
+  /** The runner may even know the kind (Kokoro, a speech model): an update changes nothing.
+   *  0.3.0: a voice model (Kokoro) says the same. */
   it("says it is not a chat model, with no promise of an update, for a picture or speech file", async () => {
     factsFor = (item, ctx) =>
       facts(item, ctx, {
         fit: fit("yellow", { sentence: "Fits with limits." }),
-        fileFacts: fileFacts({ architecture: "kokoro", engineKnows: false, cantOpenWhy: "speech" }),
+        fileFacts: fileFacts({ architecture: "whisper", engineKnows: false, cantOpenWhy: "speech" }),
       });
     useCompare.setState({ entries: [CANT] });
     await show();
     const text = cell("Will it fit on this computer?", 0).textContent;
     expect(text).toBe("Not checked. It is not a chat model.");
     expect(text).not.toMatch(/yet|version|update/i);
+    factsFor = (item, ctx) =>
+      facts(item, ctx, { fileFacts: fileFacts({ architecture: "kokoro", engineKnows: false, cantOpenWhy: "voice" }) });
+    cleanup();
+    await show();
+    expect(cell("Will it fit on this computer?", 0).textContent).toBe("Not checked. It is not a chat model.");
     factsFor = (item, ctx) =>
       facts(item, ctx, { fileFacts: fileFacts({ architecture: "flux", engineKnows: false, cantOpenWhy: "picture" }) });
     cleanup();

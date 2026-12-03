@@ -156,6 +156,11 @@ pub struct GroupMeta {
     /// Absent in every other group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lora: Option<LoraGroup>,
+    /// 0.3.0 (Voice): the voice model this group downloads (`model_files` is empty, and `repo`
+    /// and `commit` are its two files'). When it is done it joins Voice's models
+    /// ([`register_voice_model`]), never the chat's or Studio's. Absent in every other group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<crate::voice::models::VoiceGroup>,
 }
 
 /// The commit `file` of `repo` is downloaded at. The `downloads` table has no commit column:
@@ -539,6 +544,27 @@ pub(crate) async fn gen_model_downloading(
     Ok(false)
 }
 
+/// 0.3.0 (Voice): the download not finished yet (a paused, failed or cancelled one too: it can
+/// go on) of each voice model a download adds, by the voice model's id. A group's metadata
+/// that cannot be read is an error, never taken for another model's.
+pub(crate) async fn voice_downloads(store: &store::Store) -> AppResult<HashMap<String, String>> {
+    let groups: BTreeSet<String> = store
+        .list_downloads(None)
+        .await?
+        .into_iter()
+        .filter(|r| r.status != DownloadStatus::Completed)
+        .map(|r| r.group_id)
+        .collect();
+    let mut downloads = HashMap::new();
+    for group in groups {
+        let meta: Option<GroupMeta> = store.get_setting(&meta_key(&group)).await?;
+        if let Some(voice) = meta.and_then(|m| m.voice) {
+            downloads.insert(voice.voice_model_id, group);
+        }
+    }
+    Ok(downloads)
+}
+
 /// The model part of the picture or video model `meta` downloads.
 fn main_part(meta: &GroupMeta) -> AppResult<&GenGroupPart> {
     meta.generator
@@ -636,11 +662,75 @@ pub(crate) async fn register_lora(
     Ok(())
 }
 
+/// 0.3.0 (Voice): adds the voice model `group` downloaded ([`GroupMeta::voice`]) to Voice's
+/// models once both its files are checked (each row `Verifying` or done, with its pinned
+/// SHA-256 and size): both headers are read from disk and the verdict must be "works"
+/// (`voice::models::register`). A model Voice can't run is refused (`voice_cant_run`, in plain
+/// words): nothing is added, and of its two files only those the group wrote itself
+/// ([`written_by`], as Cancel deletes only those) go, when no installed model uses them and no
+/// other download writes them, with their emptied folders. It never adds a chat model or a
+/// Studio model.
+pub(crate) async fn register_voice_model(
+    store: &store::Store,
+    models_dir: &Path,
+    group: &str,
+    meta: &GroupMeta,
+) -> AppResult<()> {
+    let Some(voice) = &meta.voice else {
+        return Err(AppError::internal("a download without a voice model"));
+    };
+    let rows = store.list_downloads(Some(group.to_string())).await?;
+    let checked = |part: &crate::voice::models::VoiceGroupPart| {
+        rows.iter()
+            .find(|r| r.repo == voice.repo && r.file == part.path)
+            .filter(|r| {
+                matches!(
+                    r.status,
+                    DownloadStatus::Verifying | DownloadStatus::Completed
+                )
+            })
+            .filter(|r| r.sha256.eq_ignore_ascii_case(&part.sha256) && r.size_bytes == part.size)
+            .map(|r| r.dest_path.clone())
+            .ok_or_else(|| AppError::internal("a voice model's file is not checked"))
+    };
+    let backbone = checked(&voice.backbone)?;
+    let mmproj = checked(&voice.mmproj)?;
+    let added = crate::voice::models::register(
+        store,
+        models_dir,
+        voice,
+        Path::new(&backbone),
+        Path::new(&mmproj),
+    )
+    .await?;
+    let Err(refused) = added else {
+        tracing::info!(model = %voice.voice_model_id, "voice model downloaded");
+        return Ok(());
+    };
+    // Only the group's own files: a file already here is never removed.
+    let written = written_by(store, group).await;
+    let files: Vec<PathBuf> = [&backbone, &mmproj]
+        .into_iter()
+        .filter(|f| written.contains(f))
+        .map(PathBuf::from)
+        .collect();
+    let writing = files_being_written(store, Some(group)).await?;
+    let busy = |p: &Path| writing.contains(&p.display().to_string());
+    crate::studio::local_models::remove_unused_files(store, models_dir, &files, &busy).await?;
+    tracing::warn!(
+        model = %voice.voice_model_id,
+        "a downloaded voice model can't run in Voice: {}",
+        refused.details
+    );
+    Err(refused)
+}
+
 /// What a picture or video model's group's task does once every file is fetched and checked
 /// (`DownloadManager::run_group`), for tests that put the files in place themselves: each row
 /// checked (`Verifying`) and its file noted as one the group wrote, the model added
-/// ([`register_gen_model`]; 0.2.0: a LoRA's group adds its LoRA, [`register_lora`]), then every
-/// row done and the note dropped.
+/// ([`register_gen_model`]; 0.2.0: a LoRA's group adds its LoRA, [`register_lora`]; 0.3.0: a
+/// voice model's group adds its voice model, [`register_voice_model`]), then every row done
+/// and the note dropped.
 #[cfg(test)]
 pub(crate) async fn finish_gen_group(
     store: &store::Store,
@@ -677,7 +767,9 @@ pub(crate) async fn finish_gen_group_while(
             )
             .await?;
     }
-    if meta.lora.is_some() {
+    if meta.voice.is_some() {
+        register_voice_model(store, models_dir, group, &meta).await?;
+    } else if meta.lora.is_some() {
         register_lora(store, models_dir, group, &meta, in_use).await?;
     } else {
         register_gen_model(store, models_dir, group, &meta, in_use).await?;
@@ -775,6 +867,11 @@ pub struct DownloadGroupDto {
     /// 0.2.0 (Task S10): the id of the LoRA this group downloads ([`LoraGroup::id`]), so a
     /// finished LoRA download can be offered for use; `None` for any other group.
     pub lora_id: Option<String>,
+    /// 0.3.0 (Voice): the id of the voice model this group downloads
+    /// ([`VoiceGroup::voice_model_id`](crate::voice::models::VoiceGroup)), so Voice shows its
+    /// progress on that suggestion and Downloads names it a voice model; `None` for any other
+    /// group.
+    pub voice_model_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saved_file: Option<SavedFileDto>,
 }
@@ -1198,6 +1295,7 @@ fn plan_start(
             && m.image_file_for == new.image_file_for
             && generator_id(&m) == generator_id(new)
             && lora_id(&m) == lora_id(new)
+            && voice_id(&m) == voice_id(new)
     });
     if !(one_group && all_there && same_kind) {
         return Start::Busy {
@@ -1225,6 +1323,12 @@ fn generator_id(meta: &GroupMeta) -> Option<&str> {
 /// repo's `x.safetensors` and `x.sft`) never join: the second waits for the first.
 fn lora_id(meta: &GroupMeta) -> Option<&str> {
     meta.lora.as_ref().map(|l| l.id.as_str())
+}
+
+/// 0.3.0: the voice model a group downloads, if any. A chat download of a voice model's
+/// backbone never joins the voice model's download.
+fn voice_id(meta: &GroupMeta) -> Option<&str> {
+    meta.voice.as_ref().map(|v| v.voice_model_id.as_str())
 }
 
 /// What a download fetches, for the words of its refusals: a model's files, the image file
@@ -1378,6 +1482,8 @@ fn last_step_error(meta: &GroupMeta, e: &AppError) -> AppError {
         "The model was downloaded, but it could not be added to Studio."
     } else if meta.lora.is_some() {
         "The LoRA was downloaded, but it could not be added to Studio."
+    } else if meta.voice.is_some() {
+        "The voice model was downloaded, but it could not be added to Voice."
     } else {
         "The model was downloaded, but it could not be added to Installed."
     };
@@ -1542,7 +1648,11 @@ async fn clean_up(
     };
     // 0.1.0 Studio: nor a part of an installed picture or video model (*Download again*
     // fetches a damaged shared part again).
-    match (store.list_models().await, store.gen_model_files().await) {
+    // 0.3.0: nor a file of a voice model.
+    match (
+        store.list_models().await.map_err(AppError::from),
+        crate::hub::app_model_files(store, models_dir).await,
+    ) {
         (Ok(mut installed), Ok(gen_files)) => {
             if let Some(model) = deleting_model {
                 installed.retain(|m| !crate::model_options::same_file(&m.path, model));
@@ -1919,6 +2029,10 @@ impl DownloadManager {
                 .as_ref()
                 .and_then(|m| m.lora.as_ref())
                 .map(|l| l.id.clone()),
+            voice_model_id: meta
+                .as_ref()
+                .and_then(|m| m.voice.as_ref())
+                .map(|v| v.voice_model_id.clone()),
         }))
     }
 
@@ -2305,12 +2419,17 @@ impl DownloadManager {
             // model whose diffusion file is another model says so in its own words; its files
             // are gone, so Resume would download them again. 0.2.0: so does a LoRA's file that
             // is not a LoRA.
-            let err =
-                if e.code == studio_errors::NOT_THAT_MODEL || e.code == studio_errors::NOT_A_LORA {
-                    e
-                } else {
-                    last_step_error(&meta, &e)
-                };
+            // 0.3.0: so does a voice model Voice can't run.
+            let refused = [
+                studio_errors::NOT_THAT_MODEL,
+                studio_errors::NOT_A_LORA,
+                crate::voice::errors::CANT_RUN,
+            ];
+            let err = if refused.contains(&e.code.as_str()) {
+                e
+            } else {
+                last_step_error(&meta, &e)
+            };
             mark_failed(&state.store, group, &err).await?;
             return Err(err);
         }
@@ -2378,7 +2497,9 @@ impl DownloadManager {
     }
 
     /// Adds the finished model to the installed list; a picture or video model joins Studio's
-    /// instead ([`register_gen_model`]), and (0.2.0) a LoRA Studio's LoRAs ([`register_lora`]).
+    /// instead ([`register_gen_model`]), (0.2.0) a LoRA Studio's LoRAs ([`register_lora`]), and
+    /// (0.3.0) a voice model Voice's ([`register_voice_model`]), which the main window is told
+    /// (`voice-models-changed`).
     async fn register_model(
         &self,
         app: &AppHandle,
@@ -2386,6 +2507,12 @@ impl DownloadManager {
         meta: &GroupMeta,
     ) -> AppResult<()> {
         let state = app.state::<AppState>();
+        if meta.voice.is_some() {
+            let models_dir = crate::hub::models_dir(app).await;
+            register_voice_model(&state.store, &models_dir, group, meta).await?;
+            let _ = app.emit_to(crate::MAIN_WINDOW, crate::voice::models::MODELS_CHANGED, ());
+            return Ok(());
+        }
         if meta.lora.is_some() {
             let models_dir = crate::hub::models_dir(app).await;
             // A run on this computer may hold the LoRA downloaded again.
@@ -3222,6 +3349,7 @@ mod tests {
             generator: None,
             file_only: false,
             lora: None,
+            voice: None,
         }
     }
 
@@ -6147,5 +6275,181 @@ mod tests {
         assert!(here.is_some());
         assert_eq!((disk.volume)(&not_yet), here);
         assert!((disk.free)(&not_yet).is_some());
+    }
+
+    // ---- 0.3.0 (Voice): a suggested voice model's download -----------------------------------
+
+    /// The bundled catalog's Kokoro 82M, planned into `models` as `voice_download_suggested`
+    /// plans it.
+    fn kokoro_download(models: &Path) -> crate::voice::models::PlannedDownload {
+        let entry = models::voice::voice_catalog(&models::catalog::Catalog::bundled())
+            .entries
+            .into_iter()
+            .find(|e| e.id == "kokoro-82m-f32")
+            .unwrap();
+        crate::voice::models::plan_download(&entry, models, &[]).unwrap()
+    }
+
+    /// A voice model's download is checked for room as any download is (Task F5), and refused
+    /// before anything is recorded; once recorded, Downloads and Voice tell it by its voice
+    /// model's id, and never take it for a picture or video model or a LoRA.
+    #[tokio::test]
+    async fn a_voice_download_that_will_not_fit_is_refused_and_one_that_fits_names_its_model() {
+        let dir = Scratch::new();
+        let planned = kokoro_download(dir.path());
+        let store = store::Store::open_in_memory().unwrap();
+        let manager = DownloadManager::default();
+        let needs: u64 = planned.files.iter().map(|(spec, _)| spec.size).sum();
+        assert_eq!(needs, 270_230_752);
+
+        let free = free_is(Some(needs + SPACE_MARGIN_BYTES - 1));
+        let err = manager
+            .record_on(
+                &store,
+                &on_d(&free, dir.path()),
+                &planned.meta,
+                &planned.files,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (err.code.as_str(), err.message),
+            (
+                "disk_full",
+                format!(
+                    "Not enough disk space: this needs 1.4 GB and 1.3 GB is free on {}.",
+                    place_on_d(dir.path())
+                )
+            )
+        );
+        assert!(store.list_downloads(None).await.unwrap().is_empty());
+
+        let free = free_is(Some(needs + SPACE_MARGIN_BYTES));
+        let group = new_group(
+            manager
+                .record_on(
+                    &store,
+                    &on_d(&free, dir.path()),
+                    &planned.meta,
+                    &planned.files,
+                )
+                .await
+                .unwrap(),
+        );
+        let dto = manager.group_dto(&store, &group).await.unwrap().unwrap();
+        assert_eq!(
+            (
+                dto.voice_model_id.as_deref(),
+                dto.label.as_str(),
+                dto.file_count,
+                dto.generator_kind,
+                dto.gen_model_id,
+                dto.lora_id
+            ),
+            (
+                Some("catalog:kokoro-82m-f32"),
+                "Kokoro 82M",
+                2,
+                None,
+                None,
+                None
+            )
+        );
+        assert_eq!(
+            voice_downloads(&store).await.unwrap(),
+            HashMap::from([("catalog:kokoro-82m-f32".to_owned(), group.clone())])
+        );
+        set_all(&store, &group, S::Completed).await;
+        assert!(voice_downloads(&store).await.unwrap().is_empty(), "done");
+    }
+
+    /// A chat download of the same file never joins a voice model's download (it would add a
+    /// chat model in its place); the voice model asked again follows its own.
+    #[test]
+    fn a_chat_download_never_joins_a_voice_models_download() {
+        let planned = kokoro_download(Path::new("/models"));
+        let dests: Vec<&Path> = planned.files.iter().map(|(_, d)| d.as_path()).collect();
+        let rows: Vec<store::Download> = dests
+            .iter()
+            .map(|d| row("v", d, 1, S::Downloading))
+            .collect();
+        let metas = [("v", planned.meta.clone())];
+        assert_eq!(
+            plan(&group_meta(None), &dests, &rows, &metas, &["v"]),
+            Start::Busy { running: true }
+        );
+        assert_eq!(
+            plan(&planned.meta, &dests, &rows, &metas, &["v"]),
+            Start::Join("v".into())
+        );
+    }
+
+    /// A voice model Voice can't run removes only the files its group wrote; a file the
+    /// download found already in place (and only checked) stays. Its words say why.
+    #[tokio::test]
+    async fn a_refused_voice_model_removes_only_the_files_its_group_wrote() {
+        use models::gguf::testing::Writer;
+        let dir = Scratch::new();
+        let models = dir.path().join("models");
+        let planned = kokoro_download(&models);
+        let store = store::Store::open_in_memory().unwrap();
+        let group = DownloadManager::default()
+            .record_group(&store, &planned.meta, &planned.files)
+            .await
+            .unwrap();
+        let (backbone, mmproj) = (&planned.files[0].1, &planned.files[1].1);
+        let write = |dest: &Path, bytes: Vec<u8>| {
+            std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            std::fs::write(dest, bytes).unwrap();
+        };
+        write(
+            backbone,
+            Writer::new()
+                .str("general.architecture", "kokoro")
+                .str("general.type", "model")
+                .build(),
+        );
+        write(
+            mmproj,
+            Writer::new()
+                .str("general.type", "mmproj")
+                .bool("clip.has_gen_audio_encoder", true)
+                .str("clip.gen.audio.projector_type", "moshi_gen")
+                .build(),
+        );
+        set_all(&store, &group, S::Verifying).await;
+        // The download wrote the mmproj; the backbone was in place already.
+        note_written(&store, &group, &mmproj.display().to_string())
+            .await
+            .unwrap();
+
+        let e = register_voice_model(&store, &models, &group, &planned.meta)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (e.code.as_str(), e.message.as_str()),
+            (
+                "voice_cant_run",
+                "Voice can't run this model: it works only in live conversation."
+            )
+        );
+        assert!(store.voice_models().await.unwrap().is_empty());
+        assert!(!mmproj.exists(), "the file the download wrote goes");
+        assert!(backbone.exists(), "the file found in place stays");
+        assert!(store.list_models().await.unwrap().is_empty());
+        assert!(store.list_gen_models().await.unwrap().is_empty());
+    }
+
+    /// A voice model's files all checked but its last step failed: the row says it could not
+    /// be added to Voice, and Resume tries again.
+    #[test]
+    fn a_voice_models_last_step_says_voice() {
+        let planned = kokoro_download(Path::new("/models"));
+        let err = last_step_error(&planned.meta, &AppError::internal("locked"));
+        assert_eq!(
+            err.message,
+            "The voice model was downloaded, but it could not be added to Voice. Something went wrong inside the app."
+        );
+        assert_eq!(err.code, LAST_STEP_FAILED);
     }
 }

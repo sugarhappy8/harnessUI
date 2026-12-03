@@ -336,6 +336,17 @@ pub fn speech_model() -> AppError {
     )
 }
 
+/// 0.3.0: the file is a speech model of a family Voice runs (`models::arch::speech_why`): it
+/// can't chat, and Voice gets it. The same words as the repository page's box.
+pub fn voice_model() -> AppError {
+    AppError::new(
+        "voice_model",
+        "This is a voice model.",
+        "Get it in Voice.",
+        String::new(),
+    )
+}
+
 /// The settings `spec::validate` refused (or an extra setting no routed company takes), each
 /// in a sentence that names the field by its label.
 pub fn invalid_settings(problems: &[Invalid], model: &MediaModel) -> AppError {
@@ -2161,6 +2172,8 @@ mod tests {
             gallery_full(),
             no_local_engine(),
             picture_model(),
+            speech_model(),
+            voice_model(),
             invalid_settings(&[Invalid::EmptyPrompt], &model(Vec::new())),
             org_verification(),
             disk_full(),

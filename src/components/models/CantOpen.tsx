@@ -4,6 +4,7 @@ import * as ipc from "../../lib/ipc";
 import { listenInEffect } from "../../lib/listen";
 import type { CantOpenWhy, ErrorInfo, UpdateStatus } from "../../lib/types";
 import { CANT_OPEN, cantOpenCardTip, updateLine } from "../../lib/words";
+import { openVoiceModels } from "../../lib/openVoice";
 import { toErrorInfo } from "../../store/app";
 import { Outside, shown } from "./Compare";
 
@@ -95,13 +96,29 @@ export function UpdateCheck(props: { look: "button" | "link" }) {
 }
 
 /**
+ * *Open Voice*: the way to where a voice model is got (0.3.0), beside its words. `look`: a button
+ * (the page's box) or an underlined link (an Installed row), as the update check is.
+ */
+export function OpenVoiceButton(props: { look: "button" | "link" }) {
+  const className =
+    props.look === "button"
+      ? "btn-primary rounded-lg px-3 py-1 text-sm font-medium"
+      : "underline hover:text-fg";
+  return (
+    <button type="button" onClick={openVoiceModels} className={className}>
+      {CANT_OPEN.openVoice}
+    </button>
+  );
+}
+
+/**
  * The one box on the page of a model this version cannot open: what is wrong, that nobody
  * is at fault, and what to do next. The same shape as the app's other notices (nothing is
  * broken: the app stopped on purpose), with the update check beside it. A file that names no
  * kind gets its own sentence and no update to wait for, and a picture, video or speech model says
- * what it is (an update would not change that). A live region, as the app's other notices are:
- * a card click unmounts the card and leaves focus nowhere, and this is the one sentence that
- * says why nothing can be downloaded.
+ * what it is (an update would not change that); a voice model (0.3.0) offers *Open Voice*. A
+ * live region, as the app's other notices are: a card click unmounts the card and leaves focus
+ * nowhere, and this is the one sentence that says why nothing can be downloaded.
  */
 export function CantOpenBox(props: { architecture: string | null; why?: CantOpenWhy | null }) {
   const kind = kindName(props.architecture);
@@ -118,6 +135,11 @@ export function CantOpenBox(props: { architecture: string | null; why?: CantOpen
           {words.title}
         </h4>
         <p>{words.body}</p>
+        {props.why === "voice" && (
+          <div className="pt-1">
+            <OpenVoiceButton look="button" />
+          </div>
+        )}
       </section>
     );
   }
@@ -153,7 +175,8 @@ export function CantOpenBox(props: { architecture: string | null; why?: CantOpen
  * An installed model's row: the same news in one line, with the update check beside it as a
  * link. `id` is the line's, for Use's `aria-describedby`: Use is off, and this says why. A
  * speech or picture model, or a file in an early layout (`why`), gets its page's own words
- * (the box's title, then its body) and no update check: none would change it.
+ * (the box's title, then its body) and no update check: none would change it. A voice model
+ * (0.3.0) gets *Open Voice* beside them.
  */
 export function CantOpenLine(props: {
   id: string;
@@ -182,6 +205,12 @@ export function CantOpenLine(props: {
         <>
           {" "}
           <UpdateCheck look="link" />
+        </>
+      )}
+      {props.why === "voice" && (
+        <>
+          {" "}
+          <OpenVoiceButton look="link" />
         </>
       )}
     </p>

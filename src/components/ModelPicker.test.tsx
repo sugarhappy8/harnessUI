@@ -274,17 +274,21 @@ describe("ModelPicker: a model this version can't open yet", () => {
         { ref: "local:/models/ok.gguf", label: "ok.gguf", source: "local", contextLength: null },
         { ref: "local:/models/new.gguf", label: "new.gguf", source: "local", contextLength: null, cantOpen: true },
         { ref: "local:/models/early.gguf", label: "early.gguf", source: "local", contextLength: null, cantOpen: true, cantOpenWhy: "layout" },
-        { ref: "local:/models/voice.gguf", label: "voice.gguf", source: "local", contextLength: null, cantOpen: true, cantOpenWhy: "speech" },
+        { ref: "local:/models/whisper.gguf", label: "whisper.gguf", source: "local", contextLength: null, cantOpen: true, cantOpenWhy: "speech" },
+        { ref: "local:/models/kokoro.gguf", label: "kokoro.gguf", source: "local", contextLength: null, cantOpen: true, cantOpenWhy: "voice" },
         { ref: "local:/models/flux.gguf", label: "flux.gguf", source: "local", contextLength: null, cantOpen: true, cantOpenWhy: "picture" },
       ],
     });
     await openMenu();
-    const rows = screen.getAllByRole("menuitem").filter((el) => !/^Settings for this model/.test(el.getAttribute("aria-label") ?? ""));
+    const rows = screen
+      .getAllByRole("menuitem")
+      .filter((el) => !/^Settings for this model/.test(el.getAttribute("aria-label") ?? "") && el.textContent !== "Open Voice");
     const row = (name: string) => rows.find((el) => el.textContent?.includes(name)) as HTMLElement;
     for (const [name, reason] of [
       ["new.gguf", "This version can't open this model yet"],
       ["early.gguf", "This file is in an early layout"],
-      ["voice.gguf", "This is a speech or sound model"],
+      ["whisper.gguf", "This is a speech or sound model"],
+      ["kokoro.gguf", "This is a voice model"],
       ["flux.gguf", "This is a picture or video model"],
     ] as const) {
       const dim = row(name);
@@ -302,5 +306,29 @@ describe("ModelPicker: a model this version can't open yet", () => {
     const ok = row("ok.gguf");
     expect(ok.getAttribute("aria-describedby")).toBeNull();
     expect(ok.getAttribute("title")).toBe("/models/ok.gguf");
+  });
+
+  // 0.3.0 Voice: a voice model is not picked for the chat, and its row offers Voice instead.
+  it("offers Open Voice beside a voice model, and only there", async () => {
+    useApp.setState({
+      modelOptions: [
+        { ref: "local:/models/ok.gguf", label: "ok.gguf", source: "local", contextLength: null },
+        { ref: "local:/models/whisper.gguf", label: "whisper.gguf", source: "local", contextLength: null, cantOpen: true, cantOpenWhy: "speech" },
+        { ref: "local:/models/kokoro.gguf", label: "kokoro.gguf", source: "local", contextLength: null, cantOpen: true, cantOpenWhy: "voice" },
+      ],
+    });
+    await openMenu();
+    const open = screen.getAllByRole("menuitem", { name: "Open Voice: kokoro.gguf" });
+    expect(open).toHaveLength(1);
+    expect(screen.queryByRole("menuitem", { name: /Open Voice: (ok|whisper)/ })).toBeNull();
+    const asked = vi.fn();
+    window.addEventListener("app:open-voice", asked);
+    await act(async () => {
+      fireEvent.click(open[0]!);
+    });
+    window.removeEventListener("app:open-voice", asked);
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect((asked.mock.calls[0]![0] as CustomEvent).detail).toBe("models");
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });

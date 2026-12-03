@@ -1,0 +1,346 @@
+//! *Add a model file* in Voice with files in scratch folders: what a person's files are (one
+//! picked, or both), and adding them, copied into the models folder or used where they are,
+//! with the delete that never removes a person's own file.
+
+use std::path::{Path, PathBuf};
+
+use models::gguf::testing::Writer;
+use models::voice::{CantRun, VoiceVerdict};
+use store::{Store, VoiceSource};
+
+use super::*;
+use crate::studio::test_support::Scratch;
+use crate::voice::engine::tests::Fake;
+
+/// A backbone's header: a model file of kind `architecture`.
+fn backbone(architecture: &str) -> Vec<u8> {
+    Writer::new()
+        .str("general.architecture", architecture)
+        .str("general.type", "model")
+        .build()
+}
+
+/// A speech mmproj's header, of family `projector`.
+fn speech(projector: &str) -> Vec<u8> {
+    Writer::new()
+        .str("general.type", "mmproj")
+        .bool("clip.has_gen_audio_encoder", true)
+        .str("clip.gen.audio.projector_type", projector)
+        .build()
+}
+
+/// A vision mmproj's header: no speech part.
+fn vision() -> Vec<u8> {
+    Writer::new()
+        .str("general.type", "mmproj")
+        .bool("clip.has_vision_encoder", true)
+        .build()
+}
+
+fn kokoro_works() -> VoiceVerdict {
+    VoiceVerdict::Works {
+        family: "kokoro".into(),
+        family_name: "Kokoro".into(),
+        clones: false,
+        tried: true,
+    }
+}
+
+struct T {
+    store: Store,
+    /// The models folder.
+    models: PathBuf,
+    /// A folder of the person's, outside the models folder.
+    mine: PathBuf,
+    _dir: Scratch,
+}
+
+impl T {
+    fn new() -> Self {
+        let dir = Scratch::new();
+        let models = dir.path().join("models");
+        let mine = dir.path().join("My Voice Files");
+        std::fs::create_dir_all(&models).unwrap();
+        std::fs::create_dir_all(&mine).unwrap();
+        Self {
+            store: Store::open_in_memory().unwrap(),
+            models,
+            mine,
+            _dir: dir,
+        }
+    }
+
+    /// Writes `bytes` at `name` in the person's folder, padded to `pad` bytes in all.
+    fn mine(&self, name: &str, bytes: &[u8], pad: usize) -> PathBuf {
+        write(&self.mine.join(name), bytes, pad)
+    }
+
+    async fn inspect(&self, paths: &[&Path]) -> AppResult<VoiceFilesInspection> {
+        let paths: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+        inspect(&self.models, &paths).await
+    }
+
+    async fn add(&self, backbone: &Path, mmproj: &Path, mode: ImportMode) -> AppResult<VoiceModel> {
+        add(&self.store, &self.models, backbone, mmproj, mode).await
+    }
+}
+
+fn write(path: &Path, bytes: &[u8], pad: usize) -> PathBuf {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut all = bytes.to_vec();
+    all.resize(pad.max(bytes.len()), 0);
+    std::fs::write(path, all).unwrap();
+    dunce::canonicalize(path).unwrap()
+}
+
+fn shown(path: &Path) -> Option<String> {
+    Some(path.display().to_string())
+}
+
+// ---- what the files are -----------------------------------------------------------------------
+
+/// Both files picked: each is told by its own header, whatever order they come in; the name
+/// comes from the model file's name.
+#[tokio::test]
+async fn two_files_are_told_apart_by_their_headers() {
+    let t = T::new();
+    let b = t.mine("Kokoro-82M-F32.gguf", &backbone("kokoro"), 6_000);
+    // Its name says nothing of what it is: its header does.
+    let m = t.mine("speech-part.gguf", &speech("kokoro"), 2_000);
+    for paths in [[b.as_path(), m.as_path()], [m.as_path(), b.as_path()]] {
+        let found = t.inspect(&paths).await.unwrap();
+        assert_eq!(found.backbone, shown(&b));
+        assert_eq!(found.mmproj, shown(&m));
+        assert_eq!(found.verdict, kokoro_works());
+        assert_eq!(found.name, "Kokoro 82M F32");
+        assert_eq!(found.size_bytes, 8_000);
+        assert!(!found.inside_models);
+    }
+}
+
+/// One file picked: the other half is looked for beside it, by the headers there. Beside a
+/// model file, the speech part (not one that sees pictures, nor a file of another kind); beside
+/// a speech part, the smallest model file.
+#[tokio::test]
+async fn one_file_finds_its_other_half_beside_it() {
+    let t = T::new();
+    let b = t.mine("voice-Q8_0.gguf", &backbone("qwen3"), 3_000);
+    let big = t.mine("voice-F16.gguf", &backbone("qwen3"), 6_000);
+    let pictures = t.mine("mmproj-a-vision.gguf", &vision(), 1_000);
+    let m = t.mine("mmproj-z-speech.gguf", &speech("soprano"), 1_500);
+    t.mine("notes.txt", b"not a model", 10);
+    t.mine("broken.gguf", b"GGUF but not really", 10);
+    let found = t.inspect(&[&b]).await.unwrap();
+    assert_eq!(found.backbone, shown(&b));
+    assert_eq!(found.mmproj, shown(&m));
+    assert_eq!(found.size_bytes, 4_500);
+    assert!(matches!(found.verdict, VoiceVerdict::Works { ref family, .. } if family == "soprano"));
+    assert_eq!(found.name, "voice Q8_0");
+    let found = t.inspect(&[&m]).await.unwrap();
+    assert_eq!(
+        found.backbone,
+        shown(&b),
+        "the smaller of {big:?} and {b:?}"
+    );
+    assert_eq!(found.mmproj, shown(&m));
+    assert!(pictures.exists());
+}
+
+/// A model file alone has no speech part; a speech part alone has no model file to go with it;
+/// a speech part that makes songs says so.
+#[tokio::test]
+async fn half_a_model_says_what_is_missing() {
+    let t = T::new();
+    let b = t.mine("alone/Model-Q8_0.gguf", &backbone("llama"), 100);
+    let found = t.inspect(&[&b]).await.unwrap();
+    assert_eq!(found.backbone, shown(&b));
+    assert_eq!(found.mmproj, None);
+    assert_eq!(
+        found.verdict,
+        VoiceVerdict::CantRun {
+            reason: CantRun::NoSpeechPart,
+            projector: None
+        }
+    );
+    let m = t.mine("other/mmproj-tts.gguf", &speech("kokoro"), 100);
+    let found = t.inspect(&[&m]).await.unwrap();
+    assert_eq!(found.backbone, None);
+    assert_eq!(found.mmproj, shown(&m));
+    assert_eq!(
+        found.verdict,
+        VoiceVerdict::CantRun {
+            reason: CantRun::NoBackbone,
+            projector: Some("kokoro".into())
+        }
+    );
+    assert_eq!(found.name, "tts");
+    let songs = t.mine("songs/mmproj-songs.gguf", &speech("yue2_gen"), 100);
+    let model = t.mine("songs/songs-Q4_K_M.gguf", &backbone("llama"), 100);
+    let found = t.inspect(&[&model, &songs]).await.unwrap();
+    assert_eq!(
+        found.verdict,
+        VoiceVerdict::CantRun {
+            reason: CantRun::Songs,
+            projector: Some("yue2_gen".into())
+        }
+    );
+}
+
+/// Files inside the models folder say so: they are used where they are.
+#[tokio::test]
+async fn files_in_the_models_folder_are_inside() {
+    let t = T::new();
+    let b = write(
+        &t.models.join("o/r/Kokoro-82M-F32.gguf"),
+        &backbone("kokoro"),
+        100,
+    );
+    let m = write(
+        &t.models.join("o/r/mmproj-Kokoro-82M-F16.gguf"),
+        &speech("kokoro"),
+        100,
+    );
+    let found = t.inspect(&[&b]).await.unwrap();
+    assert_eq!(found.mmproj, shown(&m));
+    assert!(found.inside_models);
+    let elsewhere = t.mine("mmproj.gguf", &speech("kokoro"), 100);
+    assert!(!t.inspect(&[&b, &elsewhere]).await.unwrap().inside_models);
+}
+
+/// What is refused, and that no refusal names the person's folders or files.
+#[tokio::test]
+async fn wrong_picks_are_refused_without_naming_the_files() {
+    let t = T::new();
+    let b = t.mine("Secret-Q8_0.gguf", &backbone("llama"), 100);
+    let m = t.mine("mmproj-secret.gguf", &speech("kokoro"), 100);
+    let text = t.mine("secret.txt", b"words", 10);
+    let code = |r: AppResult<VoiceFilesInspection>| {
+        let e = r.unwrap_err();
+        for part in [&e.message, &e.next_step, &e.details] {
+            assert!(
+                !part.contains("ecret") && !part.contains("My Voice"),
+                "{part}"
+            );
+        }
+        e.code
+    };
+    assert_eq!(code(t.inspect(&[]).await), "bad_request");
+    assert_eq!(code(t.inspect(&[&b, &m, &m]).await), "bad_request");
+    assert_eq!(code(t.inspect(&[&text]).await), "voice_not_a_model_file");
+    assert_eq!(
+        code(t.inspect(&[&t.mine.join("missing-secret.gguf")]).await),
+        "not_found"
+    );
+    assert_eq!(code(t.inspect(&[&b, &b]).await), "bad_request");
+}
+
+// ---- adding them --------------------------------------------------------------------------------
+
+/// Copied: both files go into `@imported/<sha16>/` in the models folder and the person's files
+/// stay as they are. The model is the person's own (`import`), named by its file, and deleting
+/// it removes the copies only.
+#[tokio::test]
+async fn copied_files_go_into_the_models_folder_and_their_delete_keeps_the_persons() {
+    let t = T::new();
+    let b = t.mine("Kokoro-82M-F32.gguf", &backbone("kokoro"), 6_000);
+    let m = t.mine("mmproj-Kokoro-82M-F16.gguf", &speech("kokoro"), 2_000);
+    let model = t.add(&b, &m, ImportMode::Copy).await.unwrap();
+    assert!(model.id.starts_with("local:"), "{}", model.id);
+    assert_eq!(model.id.len(), "local:".len() + 16);
+    assert_eq!(model.name, "Kokoro 82M F32");
+    assert_eq!(model.family, "kokoro");
+    assert_eq!(model.source, "import");
+    assert_eq!(model.size_bytes, 8_000);
+    let row = t.store.voice_model(&model.id).await.unwrap().unwrap();
+    assert_eq!(row.source, VoiceSource::Import);
+    assert_eq!(row.repo, None);
+    for (file, original) in [(&row.backbone, &b), (&row.mmproj, &m)] {
+        assert!(!file.local);
+        assert!(file.path.starts_with("@imported/"), "{}", file.path);
+        let sha16 = &file.sha256[..16];
+        let name = original.file_name().unwrap().to_string_lossy();
+        assert_eq!(file.path, format!("@imported/{sha16}/{name}"));
+        let copy = t.models.join(&file.path);
+        assert_eq!(
+            std::fs::read(&copy).unwrap(),
+            std::fs::read(original).unwrap()
+        );
+    }
+    let engine = Fake::new().engine();
+    super::super::models::delete(&t.store, &engine, &t.models, &model.id)
+        .await
+        .unwrap();
+    assert!(b.exists() && m.exists(), "the person's files stay");
+    assert!(!t.models.join(&row.backbone.path).exists());
+    assert!(!t.models.join(&row.mmproj.path).exists());
+}
+
+/// Used where they are: the row names the person's files, marked as theirs, and deleting the
+/// model never removes them; inside the models folder, a copy is never made.
+#[tokio::test]
+async fn files_used_where_they_are_are_never_removed() {
+    let t = T::new();
+    let b = t.mine("Kokoro-82M-F32.gguf", &backbone("kokoro"), 600);
+    let m = t.mine("mmproj-Kokoro-82M-F16.gguf", &speech("kokoro"), 200);
+    let model = t.add(&b, &m, ImportMode::InPlace).await.unwrap();
+    let row = t.store.voice_model(&model.id).await.unwrap().unwrap();
+    assert!(row.backbone.local && row.mmproj.local);
+    assert_eq!(row.backbone.path, b.display().to_string());
+    assert!(!t.models.join("@imported").exists());
+    let engine = Fake::new().engine();
+    super::super::models::delete(&t.store, &engine, &t.models, &model.id)
+        .await
+        .unwrap();
+    assert!(b.exists() && m.exists());
+
+    // Inside the models folder "copy" uses them where they are too.
+    let ib = write(
+        &t.models.join("o/r/Soprano-Q8_0.gguf"),
+        &backbone("qwen3"),
+        300,
+    );
+    let im = write(
+        &t.models.join("o/r/mmproj-Soprano-F16.gguf"),
+        &speech("soprano"),
+        300,
+    );
+    let model = t.add(&ib, &im, ImportMode::Copy).await.unwrap();
+    let row = t.store.voice_model(&model.id).await.unwrap().unwrap();
+    assert_eq!(row.backbone.path, "o/r/Soprano-Q8_0.gguf");
+    assert!(row.backbone.local && row.mmproj.local);
+    assert!(!t.models.join("@imported").exists());
+    super::super::models::delete(&t.store, &engine, &t.models, &model.id)
+        .await
+        .unwrap();
+    assert!(ib.exists() && im.exists());
+}
+
+/// A pair Voice can't run is refused before anything is copied, with the reason.
+#[tokio::test]
+async fn a_pair_voice_cant_run_is_refused_before_a_copy() {
+    let t = T::new();
+    let b = t.mine("Songs-Q8_0.gguf", &backbone("llama"), 100);
+    let m = t.mine("mmproj-songs.gguf", &speech("yue2_gen"), 100);
+    let e = t.add(&b, &m, ImportMode::Copy).await.unwrap_err();
+    assert_eq!(e.code, "voice_cant_run");
+    assert!(!t.models.join("@imported").exists());
+    assert!(t.store.voice_models().await.unwrap().is_empty());
+    // Two speech parts are no pair either.
+    let m2 = t.mine("mmproj-other.gguf", &speech("kokoro"), 100);
+    let e = t.add(&m2, &m2, ImportMode::Copy).await.unwrap_err();
+    assert_eq!(e.code, "bad_request");
+    let e = t.add(&m2, &m, ImportMode::InPlace).await.unwrap_err();
+    assert_eq!(e.code, "voice_cant_run");
+}
+
+/// The same pair added again is the same model: its row is replaced, not doubled.
+#[tokio::test]
+async fn the_same_pair_added_again_is_one_model() {
+    let t = T::new();
+    let b = t.mine("Kokoro-82M-F32.gguf", &backbone("kokoro"), 100);
+    let m = t.mine("mmproj-Kokoro-82M-F16.gguf", &speech("kokoro"), 100);
+    let first = t.add(&b, &m, ImportMode::Copy).await.unwrap();
+    let again = t.add(&b, &m, ImportMode::Copy).await.unwrap();
+    assert_eq!(first.id, again.id);
+    assert_eq!(t.store.voice_models().await.unwrap().len(), 1);
+}

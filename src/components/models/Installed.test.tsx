@@ -702,7 +702,8 @@ describe("Models → Installed: a model this version can't open yet", () => {
   // app refused them), read as fine on its row and failed when it was loaded. The row now says
   // what the model's own page says, and promises no update: none would change it.
   for (const [why, kind, words] of [
-    ["speech", "kokoro", "This is a speech or sound model. It can't chat, and nothing in this app uses it."],
+    ["speech", "whisper", "This is a speech or sound model. It can't chat, and nothing in this app uses it."],
+    ["voice", "kokoro", "This is a voice model. Get it in Voice."],
     ["picture", "flux", "This is a picture or video model. It can't chat. Add it in Studio → Get models."],
     [
       "layout",
@@ -732,6 +733,35 @@ describe("Models → Installed: a model this version can't open yet", () => {
       expect(row.querySelector(`[id="${use.getAttribute("aria-describedby")}"]`)?.textContent).toBe(words);
     });
   }
+
+  // 0.3.0 Voice: a voice model's row sends the person to Voice, beside its line.
+  it("offers Open Voice on a voice model's row, which opens Voice's Get models", async () => {
+    const file: InstalledModel = {
+      ...FUTURE,
+      fileName: "kokoro.gguf",
+      path: "/models/kokoro.gguf",
+      summary: { ...FUTURE.summary!, architecture: "kokoro" },
+      cantOpenWhy: "voice",
+    };
+    ipcMock.listInstalledModels.mockResolvedValue([SMALL, file]);
+    const row = await rowOf(file);
+    const asked = vi.fn();
+    window.addEventListener("app:open-voice", asked);
+    const button = Array.from(row.querySelectorAll("button")).find((b) => b.textContent === "Open Voice");
+    expect(button).toBeTruthy();
+    await act(async () => {
+      button!.click();
+    });
+    window.removeEventListener("app:open-voice", asked);
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect((asked.mock.calls[0]![0] as CustomEvent).detail).toBe("models");
+    // A speech model Voice can't run offers nothing of the kind.
+    cleanup();
+    const other = { ...file, fileName: "whisper.gguf", path: "/models/whisper.gguf", cantOpenWhy: "speech" as const };
+    ipcMock.listInstalledModels.mockResolvedValue([SMALL, other]);
+    const plain = await rowOf(other);
+    expect(Array.from(plain.querySelectorAll("button")).some((b) => b.textContent === "Open Voice")).toBe(false);
+  });
 
   it("leaves a row whose kind nobody knows (null) as it was", async () => {
     const unknown = { ...FUTURE, architectureSupported: null, fileName: "maybe.gguf" };

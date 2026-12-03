@@ -4,7 +4,7 @@ import { Pause, Play, X } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type { DownloadGroup, ErrorInfo } from "../../lib/types";
 import { formatBytes } from "../../lib/format";
-import { DOWNLOAD_KIND_WORDS, LOCAL_MODELS, downloadProgressWords } from "../../lib/words";
+import { DOWNLOAD_KIND_WORDS, DOWNLOAD_VOICE_KIND, LOCAL_MODELS, downloadProgressWords } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { useStudio } from "../../store/studio";
 import { ErrorBanner } from "../ErrorBanner";
@@ -19,7 +19,7 @@ import { tokenAction } from "./gated";
 const NAME_ROOM = 80;
 
 /** Models → Downloads: progress, pause, resume and cancel; a picture or video model's
- *  download (0.1.0 Studio) says which it is. */
+ *  download (0.1.0 Studio) says which it is, and so does a voice model's (0.3.0). */
 export function Downloads() {
   const [groups, setGroups] = useState<DownloadGroup[]>([]);
   const [error, setError] = useState<ErrorInfo | null>(null);
@@ -51,10 +51,11 @@ export function Downloads() {
     };
   }, []);
 
-  // 0.3.0: two picture or video models' downloads of one name each say what tells them apart;
-  // Task M1: a download of an installed Studio model says what tells that model from another
-  // installed one of its name (known once Studio has read its models). Task FW1: on a first
-  // open, before Studio was opened, nothing has read them yet, so this screen asks.
+  // 0.3.0: two picture or video models' downloads of one name each say what tells them apart
+  // (a voice model's too: one model downloaded twice is one model); Task M1: a download of an
+  // installed Studio model says what tells that model from another installed one of its name
+  // (known once Studio has read its models). Task FW1: on a first open, before Studio was
+  // opened, nothing has read them yet, so this screen asks.
   const installed = useStudio((s) => s.local?.installed);
   useEffect(() => {
     useStudio
@@ -65,7 +66,7 @@ export function Downloads() {
   const apart = useMemo(
     () =>
       downloadsApart(
-        groups.map((g) => ({ name: `${g.repo} · ${g.label}`, id: g.genModelId ?? g.loraId })),
+        groups.map((g) => ({ name: `${g.repo} · ${g.label}`, id: g.genModelId ?? g.loraId ?? g.voiceModelId })),
         installedApart(installed ?? []),
       ),
     [groups, installed],
@@ -106,6 +107,8 @@ export function Downloads() {
                     <CutName as="p" mark="download-name" full={names[i] ?? ""} shown={shown[i] ?? names[i] ?? ""} className="font-medium" />
                     {/* 0.1.0 Studio: a picture or video model's download says so. */}
                     {g.generatorKind && <Badge>{DOWNLOAD_KIND_WORDS[g.generatorKind]}</Badge>}
+                    {/* 0.3.0 Voice: so does a voice model's. */}
+                    {g.voiceModelId && <Badge>{DOWNLOAD_VOICE_KIND}</Badge>}
                   </div>
                   {said && <ApartWords apart={apartWords(said)} className="block text-xs break-words" />}
                   {/* 0.1.0 Studio: a picture or video model's row in Get models says it too. */}

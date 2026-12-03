@@ -689,6 +689,35 @@ describe("a long repository name", () => {
   });
 });
 
+/** 0.3.0 Voice (design 6.3): a speech model of a family Voice runs (Kokoro) is not for chat,
+ *  and Voice gets it: the box says so and opens Voice's *Get models*. */
+describe("the page of a voice model", () => {
+  const VOICE: RepoView = { ...CANT_OPEN_VIEW, architecture: "kokoro", cantOpenWhy: "voice", projector: null };
+
+  it("says it is a voice model and opens Voice", async () => {
+    await open(VOICE);
+    const box = screen.getByRole("status", { name: "This is a voice model" });
+    expect(box.textContent).toContain("Get it in Voice.");
+    expect(box.textContent).not.toMatch(/newer|update|runner|yet|Studio|nothing in this app/i);
+    expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
+    const asked = vi.fn();
+    window.addEventListener("app:open-voice", asked);
+    fireEvent.click(within(box).getByRole("button", { name: "Open Voice" }));
+    window.removeEventListener("app:open-voice", asked);
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect((asked.mock.calls[0]![0] as CustomEvent).detail).toBe("models");
+  });
+
+  it("puts 'Not for chat' where Download would be", async () => {
+    await open(VOICE);
+    for (const row of screen.getAllByRole("listitem")) {
+      expect(within(row).getByText("Not for chat")).toBeTruthy();
+      expect(within(row).queryByRole("button", { name: "Download" })).toBeNull();
+    }
+    expect(screen.queryByText(/Fits|Too large|Can't open yet/)).toBeNull();
+  });
+});
+
 describe("the page of a picture or video model", () => {
   const PICTURE: RepoView = { ...CANT_OPEN_VIEW, architecture: "flux", cantOpenWhy: "picture", projector: null };
 
@@ -722,7 +751,7 @@ describe("the page of a picture or video model", () => {
  * it".
  */
 describe("the page of a speech or sound model", () => {
-  const SPEECH: RepoView = { ...CANT_OPEN_VIEW, architecture: "kokoro", cantOpenWhy: "speech", projector: null };
+  const SPEECH: RepoView = { ...CANT_OPEN_VIEW, architecture: "whisper", cantOpenWhy: "speech", projector: null };
 
   it("says what it is, not that an update may open it", async () => {
     await open(SPEECH);

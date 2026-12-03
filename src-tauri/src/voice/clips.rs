@@ -18,10 +18,12 @@
 //!   the model lists the voice's language: Qwen3-TTS refuses any other.
 //! - **The end.** The pieces are joined (`voice::wav::join`) and written with the AI label
 //!   to `<Voice folder>/clips/YYYY-MM/<id>.wav`, through `.partial/`, and the clip is `done`.
-//!   Cancel keeps the pieces made as a `stopped` clip; one stopped before any piece was made
-//!   is forgotten (its card is told it stopped). A failure keeps the pieces as a `failed`
-//!   clip with the error. When the engine gives way to a chat model or a Studio job, the
-//!   piece it was speaking is asked again of the engine started afresh.
+//!   The person's cancel keeps the pieces made as a `stopped` clip; one stopped before any
+//!   piece was made is forgotten (its card is told it stopped). A failure keeps the pieces as
+//!   a `failed` clip with the error. When the engine gives way to a chat model or a Studio
+//!   job, the piece it was speaking is asked again of the engine started afresh, at most
+//!   [`GIVE_WAY_TRIES`] times. A piece cancelled by anything but the person (the engine
+//!   stopped, or it gave way once more) is such a failure, with that error.
 //! - **At start-up** ([`repair`]) a clip the app closed on is `failed`, with "The app closed
 //!   while this was being made."
 //! - **Privacy.** The text, a voice's name and the Voice folder's path never reach a log
@@ -80,6 +82,9 @@ const GIVE_WAY_TRIES: usize = 3;
 
 /// The largest clip the player gets whole: 256 MiB, 93 minutes at 24 kHz.
 pub const PLAY_CAP: u64 = 256 * 1024 * 1024;
+
+/// The most characters one clip's text may have; more is refused before anything starts.
+pub const MAX_CLIP_CHARS: usize = 20_000;
 
 /// Under the Voice folder: the clips, the voices, and what is being written.
 const CLIPS_FOLDER: &str = "clips";
@@ -208,7 +213,12 @@ pub(crate) async fn voice_of(
             Ok(SpokenIn::BuiltIn(name.clone()))
         }
         VoiceChoice::Default => {
-            if model.clones && model.voices.as_ref().is_some_and(Vec::is_empty) {
+            // Known to have none: read when it was loaded, or, before that, by its family.
+            let none_of_its_own = match &model.voices {
+                Some(voices) => voices.is_empty(),
+                None => models::voice::has_no_voices_of_its_own(&model.family),
+            };
+            if model.clones && none_of_its_own {
                 return Err(errors::needs_voice());
             }
             Ok(SpokenIn::Default)
@@ -394,10 +404,15 @@ fn clip_file(id: &str, created_at: &str) -> String {
 }
 
 /// `relative` (a clip's file as the row keeps it) within `folder`; `None` for a path that
-/// would leave it.
+/// would leave it, or one that is not a sound file under `clips/` (a broken row could name a
+/// voice's reference recording), so the player, *Save as…* and delete never touch it.
 fn within(folder: &Path, relative: &str) -> Option<PathBuf> {
-    let mut path = folder.to_path_buf();
-    for part in relative.split('/') {
+    let mut parts = relative.split('/');
+    if parts.next() != Some(CLIPS_FOLDER) || !relative.ends_with(".wav") {
+        return None;
+    }
+    let mut path = folder.join(CLIPS_FOLDER);
+    for part in parts {
         if !safe_id(part) {
             return None;
         }
@@ -413,15 +428,29 @@ fn partial_file(folder: &Path, id: &str) -> PathBuf {
 
 /// Writes `bytes` to `folder`'s `relative`, through `.partial/`.
 fn write_clip(folder: &Path, id: &str, relative: &str, bytes: &[u8]) -> std::io::Result<()> {
+    write_clip_with(folder, id, relative, bytes, |path, bytes| {
+        std::fs::write(path, bytes)
+    })
+}
+
+/// [`write_clip`], with `write` writing the file in `.partial/` (a test fails it halfway).
+fn write_clip_with(
+    folder: &Path,
+    id: &str,
+    relative: &str,
+    bytes: &[u8],
+    write: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let dest = within(folder, relative)
         .ok_or_else(|| std::io::Error::other("the clip's file name is not one the app makes"))?;
     let partial = partial_file(folder, id);
     std::fs::create_dir_all(partial.parent().unwrap_or(folder))?;
-    std::fs::write(&partial, bytes)?;
-    let placed = dest
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::rename(&partial, &dest));
+    // Any error from here on removes what was written in `.partial/`.
+    let placed = write(&partial, bytes).and_then(|()| {
+        dest.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::rename(&partial, &dest))
+    });
     if placed.is_err() {
         let _ = std::fs::remove_file(&partial);
     }
@@ -602,6 +631,9 @@ impl Clips {
         let store = &self.deps.store;
         if text.trim().is_empty() {
             return Err(errors::text_empty());
+        }
+        if text.chars().count() > MAX_CLIP_CHARS {
+            return Err(errors::text_too_long());
         }
         let model = store
             .voice_model(model_id)
@@ -812,7 +844,9 @@ impl Clips {
             .and_then(|bytes| sound_of(&bytes));
             let pcm = match spoken {
                 Ok(pcm) => pcm,
-                Err(e) if e.code == errors::CANCELLED => {
+                // The person's own cancel. Anything else that cancelled the piece (the engine
+                // stopped, or it gave way too many times) fails the clip with that error.
+                Err(e) if e.code == errors::CANCELLED && job.cancel.is_cancelled() => {
                     ended = Ended::Stopped;
                     break;
                 }
@@ -1129,14 +1163,22 @@ fn copy_clip(from: &Path, dest: &Path, id: &str) -> AppResult<()> {
 }
 
 /// At start-up: every clip still marked as working was being made when the app closed. Each
-/// becomes `failed` with [`errors::app_closed`], nothing kept (its pieces were not written),
-/// and the file it was being written to, if any, is removed. Returns how many there were.
+/// becomes `failed` with [`errors::app_closed`], nothing kept (its pieces were not written).
+/// `.partial/` is swept of every clip file in it: no clip is being made yet, so no working
+/// clip owns one (the files the closed-on clips were written to go too, as do those a failed
+/// write could not remove). Returns how many clips there were.
 pub async fn repair(store: &Store, default_folder: &Path) -> AppResult<usize> {
     let working = store.working_voice_clips().await?;
+    let folder = voice_folder(store, default_folder).await;
+    let swept = tokio::task::spawn_blocking(move || sweep_partial(&folder))
+        .await
+        .map_err(AppError::internal)?;
+    if swept > 0 {
+        tracing::info!(files = swept, "clip files left half written were removed");
+    }
     if working.is_empty() {
         return Ok(0);
     }
-    let folder = voice_folder(store, default_folder).await;
     let closed = json_of(&errors::app_closed());
     for row in &working {
         store
@@ -1151,18 +1193,34 @@ pub async fn repair(store: &Store, default_folder: &Path) -> AppResult<usize> {
                 row.notes_json.clone(),
             )
             .await?;
-        if safe_id(&row.id) {
-            let partial = partial_file(&folder, &row.id);
-            tokio::task::spawn_blocking(move || remove_if_there(&partial))
-                .await
-                .map_err(AppError::internal)?;
-        }
     }
     tracing::info!(
         clips = working.len(),
         "clips the app closed on were marked as failed"
     );
     Ok(working.len())
+}
+
+/// Removes the clip files in `folder`'s `.partial/` (`<id>.wav`, as [`partial_file`] names
+/// them; nothing else there, and no folder), as at start-up no clip is being made. Returns
+/// how many were removed.
+fn sweep_partial(folder: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(folder.join(PARTIAL_FOLDER)) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let is_clip = name
+            .to_str()
+            .and_then(|name| name.strip_suffix(".wav"))
+            .is_some_and(safe_id);
+        let is_file = entry.file_type().is_ok_and(|t| t.is_file());
+        if is_clip && is_file && std::fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 #[cfg(test)]

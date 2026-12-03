@@ -30,6 +30,7 @@ import {
   useWaiting,
 } from "../store/modelChange";
 import { useStudio } from "../store/studio";
+import { openVoiceModels } from "../lib/openVoice";
 import { visiblePath } from "./FolderChip";
 import { ModelSettingsHost, openModelSettings, QuestionHost } from "./ModelSettings";
 import { FOCUS_RING } from "./ui/styles";
@@ -548,6 +549,11 @@ function Status() {
                 {why}
               </span>
             )}
+            {runtime.modelPath && dead && cantOpen?.cantOpenWhy === "voice" && (
+              <button type="button" onClick={openVoiceModels} className="shrink-0 underline hover:text-fg">
+                {CANT_OPEN.openVoice}
+              </button>
+            )}
             {runtime.modelPath && dead && (
               <button type="button" onClick={chooseAnotherModel} className="shrink-0 underline hover:text-fg">
                 {CANT_OPEN.chooseAnother}
@@ -622,6 +628,15 @@ function Status() {
       <span aria-hidden className="@max-xl:hidden">
         ·
       </span>
+      {/* 0.3.0 Voice: a voice model is got in Voice; the way there comes first. */}
+      {cantOpen?.cantOpenWhy === "voice" && (
+        <>
+          <button type="button" onClick={openVoiceModels} className="underline hover:text-fg">
+            {CANT_OPEN.openVoice}
+          </button>
+          <span aria-hidden>·</span>
+        </>
+      )}
       <button
         type="button"
         onClick={() => (cantOpen ? chooseAnotherModel() : chatPath && void useApp.getState().pickModel(`local:${chatPath}`))}

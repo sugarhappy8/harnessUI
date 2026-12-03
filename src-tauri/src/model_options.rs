@@ -920,8 +920,8 @@ mod tests {
         let json = serde_json::to_value(&out[1]).unwrap();
         assert_eq!(json["cantOpen"], true);
         // 0.3.0 (F7): and why, when no update would change it (the header says what the
-        // model's page says): a speech model here, nothing for a kind not learned yet.
-        assert_eq!(json["cantOpenWhy"], "speech");
+        // model's page says): a voice model here (0.3.0), nothing for a kind not learned yet.
+        assert_eq!(json["cantOpenWhy"], "voice");
         let json = serde_json::to_value(&out[0]).unwrap();
         assert!(json.get("cantOpen").is_none());
         assert!(json.get("cantOpenWhy").is_none());

@@ -1,6 +1,7 @@
 //! Voice's commands (the Voice contract, `src/components/voice/api.ts`): each one is granted
 //! to the main window alone and checks the calling window first. The commands of this file:
-//! the voice engine's status and its stop, Voice's settings, clips, and read aloud.
+//! the voice engine's status and its stop, Voice's settings, clips, and read aloud (the voices
+//! are in `voices.rs`, the voice models in `models.rs`).
 //!
 //! Every Voice command is named in [`tests::VOICE_COMMANDS`], which a test checks against
 //! `commands.list`, `capabilities/main.json` and `lib.rs`: a command added by a later task
@@ -64,13 +65,19 @@ pub async fn voice_set_prefs(
     set_prefs(&state.store, &engine, patch).await
 }
 
+/// Held by [`set_prefs`] from the load to the engine's update, so a change asked while another
+/// is being saved is made on top of it rather than over it.
+static PREFS_CHANGE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The saved preferences with `patch` applied: checked, saved, and told to the engine, so how
-/// long it stays loaded and where it runs change without a restart of the app.
+/// long it stays loaded and where it runs change without a restart of the app. One change at a
+/// time: two quick ones are made one after the other.
 pub(crate) async fn set_prefs(
     store: &store::Store,
     engine: &VoiceEngine,
     patch: VoicePrefsPatch,
 ) -> AppResult<VoicePrefs> {
+    let _one_at_a_time = PREFS_CHANGE.lock().await;
     let next = prefs::load(store)
         .await
         .apply(patch)
@@ -214,6 +221,15 @@ pub(crate) mod tests {
         "voice_clip_save_as",
         "voice_speak",
         "voice_speak_cancel",
+        "voice_models",
+        "voice_download_suggested",
+        "voice_model_prepare",
+        "voice_model_delete",
+        "voice_search",
+        "voice_repo",
+        "voice_download_repo",
+        "voice_inspect_files",
+        "voice_add_files",
     ];
 
     /// The modules Voice's commands live in, each with its source. A task that puts commands
@@ -221,6 +237,9 @@ pub(crate) mod tests {
     pub(crate) const VOICE_COMMAND_MODULES: &[(&str, &str)] = &[
         ("commands", include_str!("commands.rs")),
         ("voices", include_str!("voices.rs")),
+        ("models", include_str!("models.rs")),
+        ("search", include_str!("search.rs")),
+        ("import", include_str!("import.rs")),
     ];
 
     /// The names of the `#[tauri::command]` functions in `source`'s product code.
@@ -364,5 +383,37 @@ pub(crate) mod tests {
         assert_eq!(engine.status().state, EngineState::Stopped);
         // And its next start is on the processor.
         assert!(engine.ensure(&kokoro()).await.unwrap().on_processor);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn two_quick_changes_both_stay_and_the_engine_uses_both() {
+        let store = store::Store::open_in_memory().unwrap();
+        let fake = Fake::new();
+        let engine = fake.engine();
+        engine.ensure(&kokoro()).await.unwrap();
+
+        // Two switches flicked one after the other: the second is asked before the first is
+        // saved.
+        let (first, second) = tokio::join!(
+            set_prefs(&store, &engine, patch(json!({"keepLoadedMinutes": 1}))),
+            set_prefs(&store, &engine, patch(json!({"readAloud": true}))),
+        );
+        let both = VoicePrefs {
+            keep_loaded_minutes: 1,
+            read_aloud: true,
+            ..VoicePrefs::default()
+        };
+        assert_eq!(first.unwrap().keep_loaded_minutes, 1);
+        assert_eq!(
+            second.unwrap(),
+            both,
+            "the second is made on top of the first"
+        );
+        assert_eq!(prefs::load(&store).await, both);
+
+        // The engine has both too: it stops after the one minute.
+        fake.pass(60_000);
+        next_check().await;
+        assert_eq!(engine.status().state, EngineState::Stopped);
     }
 }

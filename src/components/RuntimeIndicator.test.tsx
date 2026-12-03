@@ -635,6 +635,7 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
     for (const [why, sentence] of [
       ["layout", "This file is in an early layout"],
       ["speech", "This is a speech or sound model"],
+      ["voice", "This is a voice model"],
       ["picture", "This is a picture or video model"],
       [undefined, "This version can't open this model yet"],
     ] as const) {
@@ -654,6 +655,27 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
         expect(ipcMock.loadLocalModel).not.toHaveBeenCalled();
       });
     }
+
+    // 0.3.0 Voice: a voice model's header sends the person to Voice too, failed or not loaded.
+    it("offers Open Voice for a voice model, and for no other", async () => {
+      const opened = vi.fn();
+      window.addEventListener("app:open-voice", opened);
+      options({ cantOpen: true, cantOpenWhy: "voice" });
+      await show(failedWith("model_file_invalid", "The model file couldn't be read."));
+      await click(screen.getByRole("button", { name: "Open Voice" }));
+      expect(screen.getByRole("button", { name: "Choose another model" })).toBeTruthy();
+      cleanup();
+      await show(status({ state: "stopped", modelPath: null, modelName: null, nCtx: null }));
+      expect(text()).toContain("This is a voice model");
+      await click(screen.getByRole("button", { name: "Open Voice" }));
+      window.removeEventListener("app:open-voice", opened);
+      expect(opened).toHaveBeenCalledTimes(2);
+      expect(opened.mock.calls.map((c) => (c[0] as CustomEvent).detail)).toEqual(["models", "models"]);
+      cleanup();
+      options({ cantOpen: true, cantOpenWhy: "speech" });
+      await show(status({ state: "stopped", modelPath: null, modelName: null, nCtx: null }));
+      expect(screen.queryByRole("button", { name: "Open Voice" })).toBeNull();
+    });
 
     it("offers no second try for a kind the runner said it does not know, whatever the list says", async () => {
       // A development build's runner, or the ROCm download: the list could not say beforehand.

@@ -447,6 +447,7 @@ pub(crate) async fn prepare_lora_download(
             size: listed.size,
             sha256,
         }),
+        voice: None,
     };
     Ok(PreparedLora {
         meta,

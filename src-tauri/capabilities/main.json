@@ -288,6 +288,15 @@
     "allow-voice-clip-bytes",
     "allow-voice-clip-save-as",
     "allow-voice-speak",
-    "allow-voice-speak-cancel"
+    "allow-voice-speak-cancel",
+    "allow-voice-models",
+    "allow-voice-download-suggested",
+    "allow-voice-model-prepare",
+    "allow-voice-model-delete",
+    "allow-voice-search",
+    "allow-voice-repo",
+    "allow-voice-download-repo",
+    "allow-voice-inspect-files",
+    "allow-voice-add-files"
   ]
 }

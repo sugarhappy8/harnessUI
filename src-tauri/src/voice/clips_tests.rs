@@ -634,6 +634,50 @@ async fn a_piece_the_engine_gave_way_on_is_asked_again() {
     assert_eq!(s.speaker.inputs(), ["Hello.", "Hello."]);
 }
 
+#[tokio::test]
+async fn a_clip_stopped_by_the_engine_and_not_by_the_person_fails_and_says_why() {
+    // The engine was stopped at the second piece (Stop in Settings, an update), or it gave
+    // way to a chat model at the first piece more times than a piece is asked again.
+    let stopped = errors::cancelled(errors::why::ENGINE_STOPPED);
+    for (answers, done, why) in [
+        (
+            vec![Answer::Sound(PIECE_SECONDS), Answer::Fail(stopped.clone())],
+            1,
+            errors::why::ENGINE_STOPPED,
+        ),
+        (
+            (0..=GIVE_WAY_TRIES).map(|_| Answer::GaveWay).collect(),
+            0,
+            errors::why::GAVE_WAY,
+        ),
+    ] {
+        let mut s = setup().await;
+        s.speaker.answer(answers);
+        let started = s
+            .start("One. Two. Three.", "kokoro", VoiceChoice::Default)
+            .await;
+        let events = s.until_ended(&started.id).await;
+
+        let ended = events.last().unwrap();
+        assert_eq!(
+            (ended.state, ended.pieces_done),
+            (VoiceClipState::Failed, done),
+            "{why}"
+        );
+        let error = ended.error.as_ref().expect("the card says why");
+        assert_eq!(
+            (
+                error.code.as_str(),
+                error.message.as_str(),
+                error.details.as_str()
+            ),
+            (errors::CANCELLED, stopped.message.as_str(), why)
+        );
+        let row = s.row(&started.id).await.expect("the clip is kept");
+        assert_eq!(row.state, ClipState::Failed, "{why}");
+    }
+}
+
 // ---- cancel and failure --------------------------------------------------------------------
 
 #[tokio::test]
@@ -954,6 +998,46 @@ async fn at_start_up_a_clip_the_app_closed_on_becomes_failed() {
 }
 
 #[tokio::test]
+async fn at_start_up_files_left_in_partial_that_no_working_clip_owns_are_removed() {
+    let s = setup().await;
+    let partial = s.folder().join(".partial");
+    std::fs::create_dir_all(&partial).unwrap();
+    // Left by a write that failed when the app could not clean up after it.
+    let left = partial.join("left-behind.wav");
+    std::fs::write(&left, b"half a clip").unwrap();
+    // Not a file the app writes there.
+    let other = partial.join("notes.txt");
+    std::fs::write(&other, b"not the app's").unwrap();
+
+    assert_eq!(repair(&s.store, &s.folder()).await.unwrap(), 0);
+    assert!(!left.exists(), "the half-written clip is gone");
+    assert!(
+        other.exists(),
+        "only files the app writes there are removed"
+    );
+}
+
+#[test]
+fn a_clip_whose_write_fails_halfway_leaves_no_partial_file() {
+    let scratch = Scratch::new();
+    let folder = scratch.path().join("voice");
+    let failed = write_clip_with(
+        &folder,
+        "c1",
+        "clips/2026-12/c1.wav",
+        &sound(1, 1.0),
+        |path, bytes| {
+            // Half of it is written, then the disk is full.
+            std::fs::write(path, &bytes[..bytes.len() / 2])?;
+            Err(std::io::Error::other("the disk is full"))
+        },
+    );
+    assert!(failed.is_err());
+    assert!(!folder.join(".partial").join("c1.wav").exists());
+    assert!(!folder.join("clips").join("2026-12").join("c1.wav").exists());
+}
+
+#[tokio::test]
 async fn save_as_copies_the_clip_to_the_chosen_place_with_its_label() {
     let mut s = setup().await;
     let started = s.start("Hello.", "kokoro", VoiceChoice::Default).await;
@@ -1062,6 +1146,84 @@ async fn bytes_gives_the_clip_s_sound_and_a_missing_file_says_so() {
 }
 
 #[tokio::test]
+async fn a_model_known_to_have_no_voices_needs_one_before_it_was_ever_loaded() {
+    let mut s = setup().await;
+    // Qwen3-TTS installed but never loaded: its voices are not known yet, and its family has
+    // none of its own. Soprano not loaded yet has a voice of its own, so it speaks.
+    let fresh = VoiceModelRow {
+        voices: None,
+        ..model("qwen-fresh", "Qwen3-TTS", "qwen3tts_gen", true)
+    };
+    s.store.insert_voice_model(fresh).await.unwrap();
+
+    let refused = s
+        .clips
+        .start("Hello.", "qwen-fresh", &VoiceChoice::Default)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, "voice_needs_voice");
+    assert!(s.speaker.asked().is_empty());
+    assert!(s.clips.page(None).await.unwrap().clips.is_empty());
+
+    let spoken = s.start("Hello.", "soprano", VoiceChoice::Default).await;
+    let events = s.until_ended(&spoken.id).await;
+    assert_eq!(events.last().unwrap().state, VoiceClipState::Done);
+}
+
+#[tokio::test]
+async fn a_text_of_exactly_twenty_thousand_characters_makes_a_clip() {
+    let mut s = setup().await;
+    s.speaker.answer([Answer::UntilCancelled]);
+    let longest: String = "Ça été. ".chars().cycle().take(MAX_CLIP_CHARS).collect();
+    let started = s.start(&longest, "kokoro", VoiceChoice::Default).await;
+    assert_eq!(started.state, VoiceClipState::Working);
+    s.speaker.until_asked(1).await;
+    s.clips.cancel(&started.id).await.unwrap();
+    s.until_ended(&started.id).await;
+}
+
+#[tokio::test]
+async fn a_clip_row_that_names_a_file_outside_clips_answers_as_a_missing_clip() {
+    let s = setup().await;
+    // A broken row: its file is a voice's reference recording, and another names a file in
+    // the clips folder that is not a sound file.
+    let reference = reference_path(&s.folder(), "mira");
+    let odd = s.folder().join("clips").join("2026-12").join("notes.txt");
+    std::fs::create_dir_all(odd.parent().unwrap()).unwrap();
+    std::fs::write(&odd, b"not a clip").unwrap();
+    for (id, file) in [
+        ("odd-voice", "voices/mira/reference.wav"),
+        ("odd-text", "clips/2026-12/notes.txt"),
+    ] {
+        let row = VoiceClipRow {
+            file: Some(file.into()),
+            ..clip_row(id, "2026-12-02T07:00:00.000Z", ClipState::Done)
+        };
+        s.store.insert_voice_clip(row).await.unwrap();
+    }
+    let out = s.scratch.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+
+    for id in ["odd-voice", "odd-text"] {
+        let bytes = s.clips.bytes(id).await.unwrap_err();
+        assert_eq!(bytes.code, "voice_clip_missing", "{id}");
+        let saved = out.join(format!("{id}.wav"));
+        let save = s
+            .clips
+            .save_as(id, saved.to_str().unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(save.code, "voice_clip_missing", "{id}");
+        assert!(!saved.exists(), "nothing was copied for {id}");
+        s.clips.delete(id).await.unwrap();
+        assert!(s.row(id).await.is_none(), "{id}");
+    }
+    // Deleting the rows left the files they named alone.
+    assert_eq!(std::fs::read(&reference).unwrap(), reference_of("mira"));
+    assert_eq!(std::fs::read(&odd).unwrap(), b"not a clip");
+}
+
+#[tokio::test]
 async fn a_page_holds_thirty_clips_newest_first_and_says_where_the_next_begins() {
     let s = setup().await;
     for n in 0..31 {
@@ -1161,6 +1323,26 @@ async fn each_refusal_says_why_and_records_nothing() {
     let needs = refused("Hello.", "qwen", VoiceChoice::Default).await;
     assert_eq!(needs.message, "This model has no voices of its own.");
     assert_eq!(needs.next_step, "Pick a voice made from your audio.");
+    // A clip's text is at most 20,000 characters (not bytes: each "é" is two).
+    let too_long: String = "Ça été. "
+        .chars()
+        .cycle()
+        .take(MAX_CLIP_CHARS + 1)
+        .collect();
+    let long = refused(&too_long, "kokoro", VoiceChoice::Default).await;
+    assert_eq!(
+        (
+            long.code.as_str(),
+            long.message.as_str(),
+            long.next_step.as_str()
+        ),
+        (
+            "voice_text_too_long",
+            "This text is too long for one clip.",
+            "Split it into clips of up to 20,000 characters."
+        )
+    );
+    assert_eq!(MAX_CLIP_CHARS, 20_000);
 
     assert!(s.clips.page(None).await.unwrap().clips.is_empty());
     assert!(s.speaker.asked().is_empty());

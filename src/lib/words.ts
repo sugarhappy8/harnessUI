@@ -371,12 +371,21 @@ export const CANT_OPEN = {
     body: "It can't chat. Add it in Studio → Get models.",
     short: "Not for chat",
   },
-  /** A speech or sound model: the same, and Studio does not make those either. */
+  /** A speech or sound model Voice can't run: the same, and Studio does not make those either. */
   speech: {
     title: "This is a speech or sound model",
     body: "It can't chat, and nothing in this app uses it.",
     short: "Not for chat",
   },
+  /** 0.3.0: a speech model of a family Voice runs (`models::arch::speech_why`): Voice gets it,
+   *  and the box, the Installed row, the chat header and the model list offer `openVoice`. */
+  voice: {
+    title: "This is a voice model",
+    body: "Get it in Voice.",
+    short: "Not for chat",
+  },
+  /** The button beside a voice model's words: it opens Voice's Get models. */
+  openVoice: "Open Voice",
   /** A file in an early layout of a kind the engine knows (an early Inkling 2 upload): its maker
    *  uploaded it before the format was final. A newer upload of the same model may work. */
   layout: {
@@ -392,6 +401,7 @@ export const CANT_OPEN = {
   compareWhy: {
     picture: "Not checked. It is not a chat model.",
     speech: "Not checked. It is not a chat model.",
+    voice: "Not checked. It is not a chat model.",
     layout: "Not checked. This file is in an early layout this version can't read.",
   },
   /** The chat's model picker, beside a model it will not pick: true of every cause (a kind the
@@ -2935,6 +2945,10 @@ export function downloadProgressWords(g: DownloadGroup, amount: (bytes: number) 
     `${eta ? ` · ${eta}` : ""}${g.unverified ? " · no published checksum" : ""}`
   );
 }
+
+/** Models → Downloads: what a voice model's download is (0.3.0), as a picture model's says
+ *  `DOWNLOAD_KIND_WORDS`. */
+export const DOWNLOAD_VOICE_KIND = "Voice model";
 
 /** Models → Downloads: what a picture or video model's download is (Task B13). */
 export const DOWNLOAD_KIND_WORDS: Record<"image" | "image-edit" | "video", string> = {

@@ -461,7 +461,12 @@ fn remember<T>(map: &mut HashMap<String, (Instant, T)>, key: String, value: T) {
 }
 
 /// Keeps `value` under `key`, and at most `max` entries: the oldest goes first.
-fn remember_up_to<T>(map: &mut HashMap<String, (Instant, T)>, key: String, value: T, max: usize) {
+pub(crate) fn remember_up_to<T>(
+    map: &mut HashMap<String, (Instant, T)>,
+    key: String,
+    value: T,
+    max: usize,
+) {
     if map.len() >= max
         && !map.contains_key(&key)
         && let Some(oldest) = map
@@ -475,7 +480,7 @@ fn remember_up_to<T>(map: &mut HashMap<String, (Instant, T)>, key: String, value
 }
 
 /// A 40-hex commit (listings and headers at a commit never change).
-pub(super) fn is_commit(s: &str) -> bool {
+pub(crate) fn is_commit(s: &str) -> bool {
     s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -496,7 +501,9 @@ impl LiveHub {
             .ok_or_else(|| HfError::Network("no Hugging Face client".into()))
     }
 
-    fn key(&self, repo: &str, rest: &[&str]) -> Option<String> {
+    /// The session cache's key for `repo` and `rest` with this client's endpoint and token
+    /// (0.3.0 V9: Voice's verdicts are kept by it too).
+    pub(crate) fn key(&self, repo: &str, rest: &[&str]) -> Option<String> {
         let c = self.client.as_ref()?;
         Some(format!(
             "{}|{}|{}|{}",

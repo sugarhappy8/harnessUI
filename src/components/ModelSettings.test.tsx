@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ModelBusy, ModelLoadInfo, ModelLoadSettings, OffloadPreview, RuntimeStatus } from "../lib/types";
 import { FINE_LAUNCH_NONE, computerBar, fineFacts, gb, graphicsBar, picture, processorPicture } from "./fine.fixtures";
 
@@ -969,9 +969,19 @@ describe("ModelSettings: a model this version can't open yet", () => {
   });
 
   it("says what a picture or speech model is, with no update to wait for", async () => {
-    await openPanel(cant({ architecture: "kokoro", cantOpenWhy: "speech" }));
+    await openPanel(cant({ architecture: "whisper", cantOpenWhy: "speech" }));
     const box = await screen.findByRole("status", { name: "This is a speech or sound model" });
     expect(box.textContent).not.toMatch(/newer|update/i);
+    expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open Voice" })).toBeNull();
+  });
+
+  // 0.3.0 Voice: the model's settings say what its page says of a voice model, with the way there.
+  it("sends a voice model to Voice", async () => {
+    await openPanel(cant({ architecture: "kokoro", cantOpenWhy: "voice" }));
+    const box = await screen.findByRole("status", { name: "This is a voice model" });
+    expect(box.textContent).toContain("Get it in Voice.");
+    expect(within(box).getByRole("button", { name: "Open Voice" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
   });
 

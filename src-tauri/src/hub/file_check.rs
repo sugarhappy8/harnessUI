@@ -36,8 +36,11 @@ pub enum FileCheck {
     UnknownKind,
     /// A picture or video model: Studio makes those, the chat does not.
     Picture,
-    /// A speech or sound model: it can't chat.
+    /// A speech or sound model Voice cannot run: it can't chat, and nothing in the app uses it.
     Speech,
+    /// 0.3.0: a speech model of a family Voice runs (`models::arch::speech_why`): it can't
+    /// chat, and Voice gets it.
+    Voice,
     /// An early layout of a kind the runner knows: no update changes what the file holds.
     Layout,
 }
@@ -54,6 +57,7 @@ impl FileCheck {
         match self {
             Self::Picture => Some(Why::Picture),
             Self::Speech => Some(Why::Speech),
+            Self::Voice => Some(Why::Voice),
             Self::Layout => Some(Why::Layout),
             Self::Opens | Self::UnknownKind => None,
         }
@@ -106,8 +110,12 @@ impl Kind {
     /// list of the pinned build lacks may open. `None`: not known, because the keys that tell
     /// an early layout may lie beyond what was read.
     pub fn check(&self, dev_engine: bool) -> Option<FileCheck> {
-        if models::arch::is_speech(&self.name) {
-            Some(FileCheck::Speech)
+        if let Some(why) = models::arch::speech_why(&self.name) {
+            Some(if why == Why::Voice {
+                FileCheck::Voice
+            } else {
+                FileCheck::Speech
+            })
         } else if models::arch::is_diffusion(&self.name) {
             Some(FileCheck::Picture)
         } else if self.early_layout {
@@ -249,10 +257,15 @@ mod tests {
         );
         // A development engine may know a kind the list lacks.
         assert_eq!(check(header_of("futurearch"), true), Some(FileCheck::Opens));
-        // Not for chat, whatever the runner knows (it opens kokoro) and whatever the engine.
+        // Not for chat, whatever the runner knows (it opens kokoro and moshi) and whatever the
+        // engine; a kind Voice runs is a voice model (0.3.0).
         for dev_engine in [false, true] {
             assert_eq!(
                 check(header_of("kokoro"), dev_engine),
+                Some(FileCheck::Voice)
+            );
+            assert_eq!(
+                check(header_of("moshi"), dev_engine),
                 Some(FileCheck::Speech)
             );
             assert_eq!(
@@ -280,22 +293,32 @@ mod tests {
     #[test]
     fn a_verdict_says_why_no_update_would_change_it() {
         assert_eq!(FileCheck::Speech.why(), Some(Why::Speech));
+        assert_eq!(FileCheck::Voice.why(), Some(Why::Voice));
         assert_eq!(FileCheck::Picture.why(), Some(Why::Picture));
         assert_eq!(FileCheck::Layout.why(), Some(Why::Layout));
         assert_eq!(FileCheck::UnknownKind.why(), None);
         assert_eq!(FileCheck::Opens.why(), None);
         assert!(FileCheck::Opens.opens());
         assert!(!FileCheck::UnknownKind.opens() && !FileCheck::Layout.opens());
+        assert!(!FileCheck::Voice.opens());
         assert_eq!(
             serde_json::to_value([
                 FileCheck::Opens,
                 FileCheck::UnknownKind,
                 FileCheck::Picture,
                 FileCheck::Speech,
+                FileCheck::Voice,
                 FileCheck::Layout
             ])
             .unwrap(),
-            serde_json::json!(["opens", "unknownKind", "picture", "speech", "layout"])
+            serde_json::json!([
+                "opens",
+                "unknownKind",
+                "picture",
+                "speech",
+                "voice",
+                "layout"
+            ])
         );
     }
 
@@ -334,7 +357,7 @@ mod tests {
             ("inkling2", false, false)
         );
         assert_eq!(known.check(false), None);
-        assert_eq!(cut("kokoro").unwrap().check(false), Some(FileCheck::Speech));
+        assert_eq!(cut("kokoro").unwrap().check(false), Some(FileCheck::Voice));
         assert_eq!(
             cut("futurearch").unwrap().check(false),
             Some(FileCheck::UnknownKind)
@@ -433,7 +456,7 @@ mod tests {
         assert!(bytes.len() as u64 > 8 * FIRST_BYTES);
         let path = dir.file("large.gguf", &bytes);
         let kind = local_kind(&path).expect("the kind is in the first bytes");
-        assert_eq!(kind.check(false), Some(FileCheck::Speech));
+        assert_eq!(kind.check(false), Some(FileCheck::Voice));
         // The same bytes cut at the limit say the same: nothing past it was needed.
         assert_eq!(
             Kind::of_first_bytes(&bytes[..FIRST_BYTES as usize]),
@@ -516,7 +539,7 @@ mod tests {
         let found = local_kinds(paths.clone(), Duration::from_secs(20)).await;
         assert_eq!(found.len(), 2);
         assert_eq!(found[&paths[0]].check(false), Some(FileCheck::Opens));
-        assert_eq!(found[&paths[1]].check(false), Some(FileCheck::Speech));
+        assert_eq!(found[&paths[1]].check(false), Some(FileCheck::Voice));
         assert!(!found.contains_key(&paths[2]));
     }
 }

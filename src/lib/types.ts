@@ -429,8 +429,10 @@ export interface VariantView {
 export type FileChecks = Record<string, FileCheck | null>;
 
 /** Why a model cannot be opened and no update would change it: a picture or video model, a
- *  speech or sound model (neither is for chat), or a file in an early layout of its kind. */
-export type CantOpenWhy = "picture" | "speech" | "layout";
+ *  speech or sound model (neither is for chat), or a file in an early layout of its kind.
+ *  0.3.0: `voice` is a speech model of a family Voice runs (`models::arch::speech_why`), which
+ *  Voice gets; `speech` is every other speech or sound model. */
+export type CantOpenWhy = "picture" | "speech" | "voice" | "layout";
 
 /** [0.3.0 F7] What the chat's model runner makes of one file, from the file's own header
  *  (src-tauri/src/hub/file_check.rs): it opens, its kind is one the runner has not learned
@@ -497,6 +499,10 @@ export interface DownloadGroup {
   /** 0.2.0 Studio: the id of the LoRA this group downloads, so a finished one can be offered
    *  for use; `null` (or left out) for any other group. */
   loraId?: string | null;
+  /** 0.3.0 Voice: the id of the voice model this group downloads (`catalog:<id>` for a
+   *  suggested one), so Voice shows its progress and Downloads names it; `null` (or left out)
+   *  for any other group. */
+  voiceModelId?: string | null;
   savedFile?: { commit: string; path: string };
 }
 

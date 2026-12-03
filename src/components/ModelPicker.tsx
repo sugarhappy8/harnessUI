@@ -5,6 +5,7 @@ import { refreshModelsAfterDownloads, useApp } from "../store/app";
 import { holdsModel } from "../store/modelChange";
 import type { ModelOption } from "../lib/types";
 import { CANT_OPEN, cantOpenReason } from "../lib/words";
+import { openVoiceModels } from "../lib/openVoice";
 import { visiblePath } from "./FolderChip";
 import { openModelSettings } from "./ModelSettings";
 import { FOCUS_RING } from "./ui/styles";
@@ -175,6 +176,16 @@ export function ModelPicker() {
                 <span id={`${reasonId}-${i}`} className="sr-only">
                   {cantOpenReason(o.cantOpenWhy)}
                 </span>
+              )}
+              {/* 0.3.0 Voice: a voice model is not picked here; Voice gets it. */}
+              {o.cantOpen && o.cantOpenWhy === "voice" && (
+                <DropdownMenu.Item
+                  onSelect={openVoiceModels}
+                  aria-label={`${CANT_OPEN.openVoice}: ${entryWords(o)}`}
+                  className="shrink-0 cursor-default rounded-lg px-2 py-1.5 text-xs text-fg-muted underline outline-none data-[highlighted]:bg-bg-muted data-[highlighted]:text-fg"
+                >
+                  {CANT_OPEN.openVoice}
+                </DropdownMenu.Item>
               )}
               <DropdownMenu.Item
                 onSelect={() => {
