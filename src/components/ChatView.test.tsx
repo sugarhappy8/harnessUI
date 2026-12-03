@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ChatDetail, ErrorInfo, MessageDto, RuntimeStatus } from "../lib/types";
+import { HEADER_CONTROL } from "./ui/styles";
 
 // The header's own components talk to the backend; the chat's layout is what is tested here.
 vi.mock("../lib/ipc", () => ({ isTauri: () => false }));
@@ -241,25 +242,38 @@ describe("the header (header-layout)", () => {
     expect(prompt.className).toBe("hidden @5xl:inline");
   });
 
-  // [0.3.0 C4] The header's own buttons are Studio's top-bar buttons: a bordered box on the
-  // surface, 32 pixels high, with the one focus ring; pressed, a toggle takes the accent. The
-  // look only: every name, tooltip and pressed state is as it was.
-  it("draws Thinking, System prompt and Panel as Studio's top-bar buttons, pressed in the accent", () => {
+  // [0.3.0 C4] The header's own buttons share the header's one look (fix 1: one system, quiet
+  // ghost buttons, and only a control that holds a state shows it): the same height, radius,
+  // words, hover ground and focus ring as Tools, the folder chip and the approval mode. Thinking,
+  // the one toggle with a word, keeps its box while it is off; System prompt and Panel are bare
+  // icons; pressed, Thinking and Panel take the accent. The look only: every name, tooltip and
+  // pressed state is as it was.
+  it("draws Thinking, System prompt and Panel in the header's one ghost look, only Thinking boxed, pressed in the accent", () => {
     useApp.setState({ runtime: READY, workbench: { open: true, tab: "artifacts" } });
     const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
     show(detail("local:/models/a.gguf", null, [message(1, "user", "hi"), answered]));
     const thinking = screen.getByRole("button", { name: "Thinking on" });
     const prompt = screen.getByRole("button", { name: "System prompt" });
     const panel = screen.getByRole("button", { name: "Panel" });
-    const box = ["h-8", "rounded-lg", "border", "border-border", "bg-surface", "text-sm", "font-medium", "shadow-soft"];
-    const hover = ["hover:border-border-strong", "hover:bg-bg-muted"];
+    const classes = (e: Element) => e.className.split(" ");
     const pressed = ["aria-pressed:border-accent/40", "aria-pressed:bg-accent/10", "aria-pressed:text-accent", "aria-pressed:shadow-none"];
-    const ring = ["outline-none", "focus-visible:outline-hidden", "focus-visible:ring-2", "focus-visible:ring-accent/40"];
     for (const b of [thinking, prompt, panel]) {
-      for (const c of [...box, ...hover, ...pressed, ...ring]) expect(b.className.split(" "), `${b.title}: ${c}`).toContain(c);
+      for (const c of HEADER_CONTROL.split(" ")) expect(classes(b), `${b.title}: ${c}`).toContain(c);
       // Never a colour of its own for "on": the pressed state alone gives the accent.
       expect(b.className).not.toMatch(/(^| )text-accent( |$)/);
+      for (const c of pressed) expect(classes(b), `${b.title}: ${c}`).toContain(c);
     }
+    // Thinking keeps its box while off: the border, the surface and the soft shadow; pressed,
+    // the accent's border and ground and no shadow.
+    for (const c of ["border", "border-border", "bg-surface", "shadow-soft", "hover:border-border-strong"]) {
+      expect(classes(thinking), c).toContain(c);
+    }
+    // System prompt holds no state: no border, ground or shadow of its own at all.
+    expect(prompt.className).not.toMatch(/(^| )(border|border-border|bg-surface|shadow-soft)( |$)/);
+    // Panel is bare until pressed: an invisible border at rest, so the accent's border it takes
+    // while the panel is open does not move its icon.
+    for (const c of ["border", "border-transparent"]) expect(classes(panel), c).toContain(c);
+    expect(panel.className).not.toMatch(/(^| )(border-border|bg-surface|shadow-soft)( |$)/);
     expect(thinking.getAttribute("aria-pressed")).toBe("true");
     expect(panel.getAttribute("aria-pressed")).toBe("true");
     // System prompt opens a dialog: it is not a toggle.
