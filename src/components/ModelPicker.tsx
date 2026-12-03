@@ -88,7 +88,10 @@ export function ModelPicker() {
             // took its room from the padding and the arrow (2.75rem around the name, as before),
             // so the name keeps its 7rem. A name cut short starts beside the dot (`text-left`: a
             // button centres its words, which left a gap of up to half a letter before the name).
-            "flex h-8 max-w-xs min-w-[9.75rem] items-center gap-1.5 rounded-full bg-bg-muted/70 pr-1 text-left text-sm font-medium " +
+            // [0.3.0 C4 fix 1] A hairline in the border colour for its edge: its ground alone stood
+            // about 1.06 to 1 on Studio's grey; the surface with the soft shadow would have added
+            // nothing in the dark theme.
+            "flex h-8 max-w-xs min-w-[9.75rem] items-center gap-1.5 rounded-full border border-border bg-bg-muted/70 pr-1 text-left text-sm font-medium " +
             "hover:bg-bg-muted aria-expanded:bg-bg-muted data-[state=open]:bg-bg-muted " +
             (dot ? "pl-2 " : "pl-3 ") +
             FOCUS_RING

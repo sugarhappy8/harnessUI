@@ -146,8 +146,12 @@ describe("ModelPicker: the trigger looks like Studio's model chip (0.3.0)", () =
     for (const c of ["h-8", "rounded-full", "bg-bg-muted/70", "hover:bg-bg-muted", "min-w-[9.75rem]", "focus-visible:ring-2"]) {
       expect(button.className.split(" "), c).toContain(c);
     }
-    // No box of its own any more: the pill is the chip.
-    expect(button.className).not.toMatch(/(^| )(border|rounded-lg|shadow-soft)( |$)/);
+    // The pill is the chip, not a box: no corner radius of a box, no surface, no shadow.
+    expect(button.className).not.toMatch(/(^| )(rounded-lg|bg-surface|shadow-soft)( |$)/);
+    // [0.3.0 C4 fix 1] Its edge: a hairline in the border colour, so the soft pill reads on
+    // today's page and on Studio's grey (its ground alone stood about 1.06 to 1 on the grey), in
+    // both themes; the surface with the soft shadow added nothing in the dark theme.
+    for (const c of ["border", "border-border"]) expect(button.className.split(" "), c).toContain(c);
     // A name cut short starts beside the dot all the same: a button centres its words, which put
     // what was left of the cut line on both sides of the name.
     expect(button.className.split(" ")).toContain("text-left");
