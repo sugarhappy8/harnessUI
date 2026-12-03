@@ -32,7 +32,8 @@
 //!   reference, and a reference left half written) and the folder when nothing else is in
 //!   it. A clip spoken in the voice keeps its row and its sound.
 //! - **At start-up** a voice's folder that no row owns (the app closed between writing the
-//!   reference and saving the row) is swept the same way ([`sweep_orphans`]).
+//!   reference and saving the row) is swept the same way ([`sweep_orphans`]), unless its
+//!   reference was written in the last ten minutes: another copy of the app may be saving it.
 //!
 //! **Privacy.** No error, log line or `Debug` output holds a voice's name, a file's name or a
 //! path: a file's problem is a fixed sentence, and the errors are `super::errors`' fixed
@@ -40,6 +41,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
 use tauri::State;
@@ -87,6 +89,11 @@ const REFERENCE_FILE: &str = "reference.wav";
 const PARTIAL_START: &str = ".reference.wav.";
 /// See [`PARTIAL_START`].
 const PARTIAL_END: &str = ".part";
+
+/// Task FW1: how long after its reference (or a half-written one) was last written a folder
+/// no voice owns is left alone at start-up: a voice being made in another copy of the app has
+/// its reference written before its row is saved, so it looks like an orphan for a moment.
+const ORPHAN_QUIET: Duration = Duration::from_secs(10 * 60);
 
 /// What a voice was made from: the one kind there is in 0.3.0.
 const KIND_REFERENCE: &str = "reference";
@@ -742,8 +749,9 @@ pub(crate) async fn reference(store: &store::Store, folder: &Path, id: &str) -> 
 /// app closed between writing a reference and saving its row), and the folder when nothing
 /// else is in it, in the Voice folder the settings name (else `default_folder`). Only a
 /// folder whose name is a voice id (a UUID as the app writes it) and that no row has is
-/// touched; anything else in the Voice folder stays. Returns how many were swept; only that
-/// count is logged.
+/// touched; anything else in the Voice folder stays, and so does one whose reference was
+/// written in the last [`ORPHAN_QUIET`] ([`written_lately`]). Returns how many were swept;
+/// only that count is logged.
 pub(crate) async fn sweep_orphans(store: &store::Store, default_folder: &Path) -> usize {
     let folder = super::clips::voice_folder(store, default_folder).await;
     let owned: std::collections::BTreeSet<String> = match store.voices().await {
@@ -758,6 +766,7 @@ pub(crate) async fn sweep_orphans(store: &store::Store, default_folder: &Path) -
         let Ok(entries) = std::fs::read_dir(&voices) else {
             return 0;
         };
+        let now = SystemTime::now();
         let orphans = entries.flatten().filter(|entry| {
             let name = entry.file_name();
             // Never a link: only a folder of its own is looked into.
@@ -765,6 +774,7 @@ pub(crate) async fn sweep_orphans(store: &store::Store, default_folder: &Path) -
                 && name
                     .to_str()
                     .is_some_and(|id| is_voice_id(id) && !owned.contains(id))
+                && !written_lately(&entry.path(), now)
         });
         orphans
             .filter(|entry| remove_voice_files(&entry.path()).is_ok())
@@ -776,6 +786,34 @@ pub(crate) async fn sweep_orphans(store: &store::Store, default_folder: &Path) -
         tracing::info!(folders = swept, "voice folders no voice owns were swept");
     }
     swept
+}
+
+/// Whether the reference in voice folder `home`, or a half-written one, was written less than
+/// [`ORPHAN_QUIET`] before `now`. A time that cannot be read, or one ahead of `now` (a clock
+/// put back), counts as lately: the folder is left for a later start-up. Only the app's files
+/// are looked at, not the folder's own time, which not every file system keeps.
+fn written_lately(home: &Path, now: SystemTime) -> bool {
+    let Ok(entries) = std::fs::read_dir(home) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            return false;
+        };
+        let ours = name == REFERENCE_FILE
+            || (name.starts_with(PARTIAL_START) && name.ends_with(PARTIAL_END));
+        if !ours {
+            return false;
+        }
+        match entry.metadata().and_then(|meta| meta.modified()) {
+            Ok(written) => match now.duration_since(written) {
+                Ok(age) => age < ORPHAN_QUIET,
+                Err(_) => true,
+            },
+            Err(_) => true,
+        }
+    })
 }
 
 /// Whether `name` is a voice id as the app writes it: a UUID, lowercase, with its hyphens.
