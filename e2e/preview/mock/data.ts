@@ -591,15 +591,16 @@ const HITS: Record<SearchFilter, LocalSearchHit[]> = {
 const SAME_NAMES = "someone/Z-Image-Turbo-two-versions";
 
 /** `?cut=1`: the picture results start with a repository whose four files' names differ in two
- *  places far apart (`v1`/`v2`, then `fp16`/`fp8`), so a tile too narrow to show both and the
- *  extension shows each name whole, clipped at the tile's edge (0.3.0 Task P1, item 13). */
+ *  places far apart (`v1`/`v2`, then `fp16`/`fp8`), each far from its end of the name, so a tile
+ *  too narrow to show both and the extension (at 720 px) shows each name whole, clipped at the
+ *  tile's edge (0.3.0 Task P1, item 13). */
 const longNames = params.get("cut") === "1";
 const LONG_NAMES = "someone/flux-dev-long-names";
 const LONG_NAME_FILES: [string, number][] = [
-  ["flux-dev-v1-trained-on-many-pictures-fp16.safetensors", 23.8],
-  ["flux-dev-v1-trained-on-many-pictures-fp8.safetensors", 11.9],
-  ["flux-dev-v2-trained-on-many-pictures-fp16.safetensors", 23.8],
-  ["flux-dev-v2-trained-on-many-pictures-fp8.safetensors", 11.9],
+  ["flux-dev-community-finetune-v1-trained-on-many-pictures-of-cats-fp16-pruned-emaonly.safetensors", 23.8],
+  ["flux-dev-community-finetune-v1-trained-on-many-pictures-of-cats-fp8-pruned-emaonly.safetensors", 11.9],
+  ["flux-dev-community-finetune-v2-trained-on-many-pictures-of-cats-fp16-pruned-emaonly.safetensors", 23.8],
+  ["flux-dev-community-finetune-v2-trained-on-many-pictures-of-cats-fp8-pruned-emaonly.safetensors", 11.9],
 ];
 
 export function searchFor(filter: SearchFilter): LocalSearchPage {
