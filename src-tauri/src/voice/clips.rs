@@ -418,15 +418,29 @@ fn partial_file(folder: &Path, id: &str) -> PathBuf {
 
 /// Writes `bytes` to `folder`'s `relative`, through `.partial/`.
 fn write_clip(folder: &Path, id: &str, relative: &str, bytes: &[u8]) -> std::io::Result<()> {
+    write_clip_with(folder, id, relative, bytes, |path, bytes| {
+        std::fs::write(path, bytes)
+    })
+}
+
+/// [`write_clip`], with `write` writing the file in `.partial/` (a test fails it halfway).
+fn write_clip_with(
+    folder: &Path,
+    id: &str,
+    relative: &str,
+    bytes: &[u8],
+    write: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let dest = within(folder, relative)
         .ok_or_else(|| std::io::Error::other("the clip's file name is not one the app makes"))?;
     let partial = partial_file(folder, id);
     std::fs::create_dir_all(partial.parent().unwrap_or(folder))?;
-    std::fs::write(&partial, bytes)?;
-    let placed = dest
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::rename(&partial, &dest));
+    // Any error from here on removes what was written in `.partial/`.
+    let placed = write(&partial, bytes).and_then(|()| {
+        dest.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::rename(&partial, &dest))
+    });
     if placed.is_err() {
         let _ = std::fs::remove_file(&partial);
     }
@@ -1134,14 +1148,22 @@ fn copy_clip(from: &Path, dest: &Path, id: &str) -> AppResult<()> {
 }
 
 /// At start-up: every clip still marked as working was being made when the app closed. Each
-/// becomes `failed` with [`errors::app_closed`], nothing kept (its pieces were not written),
-/// and the file it was being written to, if any, is removed. Returns how many there were.
+/// becomes `failed` with [`errors::app_closed`], nothing kept (its pieces were not written).
+/// `.partial/` is swept of every clip file in it: no clip is being made yet, so no working
+/// clip owns one (the files the closed-on clips were written to go too, as do those a failed
+/// write could not remove). Returns how many clips there were.
 pub async fn repair(store: &Store, default_folder: &Path) -> AppResult<usize> {
     let working = store.working_voice_clips().await?;
+    let folder = voice_folder(store, default_folder).await;
+    let swept = tokio::task::spawn_blocking(move || sweep_partial(&folder))
+        .await
+        .map_err(AppError::internal)?;
+    if swept > 0 {
+        tracing::info!(files = swept, "clip files left half written were removed");
+    }
     if working.is_empty() {
         return Ok(0);
     }
-    let folder = voice_folder(store, default_folder).await;
     let closed = json_of(&errors::app_closed());
     for row in &working {
         store
@@ -1156,18 +1178,34 @@ pub async fn repair(store: &Store, default_folder: &Path) -> AppResult<usize> {
                 row.notes_json.clone(),
             )
             .await?;
-        if safe_id(&row.id) {
-            let partial = partial_file(&folder, &row.id);
-            tokio::task::spawn_blocking(move || remove_if_there(&partial))
-                .await
-                .map_err(AppError::internal)?;
-        }
     }
     tracing::info!(
         clips = working.len(),
         "clips the app closed on were marked as failed"
     );
     Ok(working.len())
+}
+
+/// Removes the clip files in `folder`'s `.partial/` (`<id>.wav`, as [`partial_file`] names
+/// them; nothing else there, and no folder), as at start-up no clip is being made. Returns
+/// how many were removed.
+fn sweep_partial(folder: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(folder.join(PARTIAL_FOLDER)) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let is_clip = name
+            .to_str()
+            .and_then(|name| name.strip_suffix(".wav"))
+            .is_some_and(safe_id);
+        let is_file = entry.file_type().is_ok_and(|t| t.is_file());
+        if is_clip && is_file && std::fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 #[cfg(test)]

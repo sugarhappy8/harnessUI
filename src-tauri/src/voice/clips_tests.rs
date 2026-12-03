@@ -954,6 +954,43 @@ async fn at_start_up_a_clip_the_app_closed_on_becomes_failed() {
 }
 
 #[tokio::test]
+async fn at_start_up_files_left_in_partial_that_no_working_clip_owns_are_removed() {
+    let s = setup().await;
+    let partial = s.folder().join(".partial");
+    std::fs::create_dir_all(&partial).unwrap();
+    // Left by a write that failed when the app could not clean up after it.
+    let left = partial.join("left-behind.wav");
+    std::fs::write(&left, b"half a clip").unwrap();
+    // Not a file the app writes there.
+    let other = partial.join("notes.txt");
+    std::fs::write(&other, b"not the app's").unwrap();
+
+    assert_eq!(repair(&s.store, &s.folder()).await.unwrap(), 0);
+    assert!(!left.exists(), "the half-written clip is gone");
+    assert!(other.exists(), "only files the app writes there are removed");
+}
+
+#[test]
+fn a_clip_whose_write_fails_halfway_leaves_no_partial_file() {
+    let scratch = Scratch::new();
+    let folder = scratch.path().join("voice");
+    let failed = write_clip_with(
+        &folder,
+        "c1",
+        "clips/2026-12/c1.wav",
+        &sound(1, 1.0),
+        |path, bytes| {
+            // Half of it is written, then the disk is full.
+            std::fs::write(path, &bytes[..bytes.len() / 2])?;
+            Err(std::io::Error::other("the disk is full"))
+        },
+    );
+    assert!(failed.is_err());
+    assert!(!folder.join(".partial").join("c1.wav").exists());
+    assert!(!folder.join("clips").join("2026-12").join("c1.wav").exists());
+}
+
+#[tokio::test]
 async fn save_as_copies_the_clip_to_the_chosen_place_with_its_label() {
     let mut s = setup().await;
     let started = s.start("Hello.", "kokoro", VoiceChoice::Default).await;
