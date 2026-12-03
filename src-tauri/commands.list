@@ -245,3 +245,11 @@ voice_engine_status
 voice_engine_stop
 voice_prefs
 voice_set_prefs
+voice_clip_start
+voice_clip_cancel
+voice_clips
+voice_clip_delete
+voice_clip_bytes
+voice_clip_save_as
+voice_speak
+voice_speak_cancel

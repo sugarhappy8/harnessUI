@@ -369,6 +369,14 @@ pub fn run() {
             voice::commands::voice_engine_stop,
             voice::commands::voice_prefs,
             voice::commands::voice_set_prefs,
+            voice::commands::voice_clip_start,
+            voice::commands::voice_clip_cancel,
+            voice::commands::voice_clips,
+            voice::commands::voice_clip_delete,
+            voice::commands::voice_clip_bytes,
+            voice::commands::voice_clip_save_as,
+            voice::commands::voice_speak,
+            voice::commands::voice_speak_cancel,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -463,6 +471,30 @@ pub fn run() {
             let voice_engine =
                 voice::engine::VoiceEngine::new(voice::engine::app_deps(handle.clone()));
             voice_engine.set_prefs(&tauri::async_runtime::block_on(voice::prefs::load(&store)));
+            // 0.3.0: clips, made one at a time by the voice engine, and read aloud. A clip the
+            // app closed on while it was being made is marked as failed first.
+            let voice_folder = voice::prefs::default_folder(
+                &app.path()
+                    .home_dir()
+                    .unwrap_or_else(|_| std::path::PathBuf::from(".")),
+                &app.package_info().name,
+            );
+            if let Err(e) =
+                tauri::async_runtime::block_on(voice::clips::repair(&store, &voice_folder))
+            {
+                tracing::warn!("clips the app closed on could not be marked as failed: {e}");
+            }
+            app.manage(voice::clips::Clips::new(voice::clips::ClipDeps {
+                store: store.clone(),
+                speaker: voice_engine.clone(),
+                sink: Arc::new(voice::clips::AppClipSink(handle.clone())),
+                default_folder: voice_folder.clone(),
+            }));
+            app.manage(Arc::new(voice::speak::Reading::new(
+                store.clone(),
+                voice_engine.clone(),
+                voice_folder,
+            )));
             app.manage(voice_engine);
             let skills = Arc::new(tools::SkillsServer::new());
             let pass_through: Vec<String> =

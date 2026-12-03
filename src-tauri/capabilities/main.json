@@ -271,6 +271,14 @@
     "allow-voice-engine-status",
     "allow-voice-engine-stop",
     "allow-voice-prefs",
-    "allow-voice-set-prefs"
+    "allow-voice-set-prefs",
+    "allow-voice-clip-start",
+    "allow-voice-clip-cancel",
+    "allow-voice-clips",
+    "allow-voice-clip-delete",
+    "allow-voice-clip-bytes",
+    "allow-voice-clip-save-as",
+    "allow-voice-speak",
+    "allow-voice-speak-cancel"
   ]
 }
