@@ -836,3 +836,20 @@ describe("mention text", () => {
     expect(chipsInText(chips, "only @calc.py#add").map((c) => c.label)).toEqual(["calc.py#add"]);
   });
 });
+
+// [0.3.0 P1 item 6] The hint under the box wraps in a narrow window instead of being cut short
+// ("…the model asks before it ch…" at 720 px); where it fits it stays on one line.
+describe("the hint under the box (0.3.0 P1)", () => {
+  afterEach(cleanup);
+
+  it("wraps in a narrow window instead of being cut", () => {
+    setup();
+    const hint = screen.getByText(/Enter to send · Shift\+Enter for a new line/);
+    for (const cut of ["truncate", "overflow-hidden", "whitespace-nowrap", "text-ellipsis", "line-clamp-1"]) {
+      expect(hint.classList.contains(cut), cut).toBe(false);
+    }
+    // Its lines of even length when it wraps, still centred under the box.
+    expect(hint.classList.contains("text-balance")).toBe(true);
+    expect(hint.classList.contains("text-center")).toBe(true);
+  });
+});
