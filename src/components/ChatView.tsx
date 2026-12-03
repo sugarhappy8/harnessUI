@@ -3,6 +3,7 @@ import { ArrowDown, Brain, ChevronRight, FileText, PanelRight, Settings2 } from 
 import * as ipc from "../lib/ipc";
 import { aboutWords, CANT_OPEN, COMPOSER_WORDS, switchWaitingReason } from "../lib/words";
 import { NO_REPLY, useApp, toErrorInfo, turnChatId } from "../store/app";
+import { followReplies } from "../store/readAloud";
 import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
 import { MessageItem } from "./MessageItem";
 import { Composer } from "./Composer";
@@ -19,6 +20,7 @@ import { ApprovalModeMenu } from "./AllowAllButton";
 import { FolderChip, visiblePath } from "./FolderChip";
 import { ApprovalCard } from "./ApprovalCard";
 import { Markdown } from "./Markdown";
+import { LiveReadAloud } from "./ReadAloudButton";
 import { EmptyChat, Welcome } from "./Welcome";
 import { BrandMark } from "./Brand";
 import { CARD_BUTTON, PANEL_BUTTON } from "./studio/styles";
@@ -253,6 +255,9 @@ export function ChatView() {
   const switchPath = useWaiting((s) => s.path);
   const visible = usePageVisible();
   const [promptOpen, setPromptOpen] = useState(false);
+  // [0.3.0 W4] Reading aloud follows the chat: the reply being written, with *Read replies
+  // aloud* on, and what stops reading (a new send, Stop, another chat, leaving the chat).
+  useEffect(() => followReplies(), []);
   // Long chats render their latest messages; earlier ones on request.
   const [earlier, setEarlier] = useState<{ chatId: number | null; count: number }>({ chatId: null, count: 0 });
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -684,6 +689,8 @@ export function ChatView() {
                   </div>
                 )
               )}
+              {/* [0.3.0 W4] Read aloud as it is written: getting ready, Stop reading, or why not. */}
+              <LiveReadAloud />
               {live.notes.map((n, i) => (
                 <p key={i} className="text-meta">
                   {n}

@@ -157,6 +157,25 @@ describe("with no model chosen", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("opened by Read aloud in a chat with no voice model, says why over the first run and over Get models (0.3.0 W4)", async () => {
+    useVoice.setState({ getModelsWhy: "Get a voice model to read replies aloud." });
+    await showVoice({ models: models([]) });
+    const firstRun = screen.getByRole("heading", { name: "Get a voice model" }).closest("section")!;
+    within(firstRun).getByText("Get a voice model to read replies aloud.");
+    await click(screen.getByRole("button", { name: "Get models" }));
+    within(screen.getByRole("region", { name: "Get models" })).getByText("Get a voice model to read replies aloud.");
+  });
+
+  it("says nothing of reading aloud once a model is chosen, nor when opened for itself", async () => {
+    await showVoice({ models: models([]) });
+    expect(screen.queryByText("Get a voice model to read replies aloud.")).toBeNull();
+    cleanup();
+    useVoice.setState({ ...INITIAL, getModelsWhy: "Get a voice model to read replies aloud." }, true);
+    await showVoice({ models: models([KOKORO]) });
+    await click(screen.getByRole("button", { name: "Get models" }));
+    expect(screen.queryByText("Get a voice model to read replies aloud.")).toBeNull();
+  });
+
   it("has no text box and no Create: there is nothing to speak with yet", async () => {
     await showVoice();
     expect(screen.queryByRole("textbox", { name: "Text to speak" })).toBeNull();

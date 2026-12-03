@@ -1,0 +1,108 @@
+import { Cpu, Loader2, Square, Volume2 } from "lucide-react";
+import { READ_ALOUD } from "../lib/words";
+import { LIVE, openVoiceForModel, readState, retryLive, useReadAloud, type ReadKey, type ReadState } from "../store/readAloud";
+import { processorNote, useVoice } from "../store/voice";
+import { ErrorBanner } from "./ErrorBanner";
+import { ICON_BUTTON } from "./studio/styles";
+
+// Read aloud in the chat (0.3.0 Task W4, design 6.6): the speaker button after Copy on a finished
+// reply, and what is said under the reply about it (store/readAloud.ts does the reading). The
+// button shows its state: Read aloud (a speaker), "Getting the voice ready…" (a spinner) while
+// the engine starts and the first sentence is made, then Stop reading (a square); pressed while
+// reading, it stops. Under the reply: the processor note while it is read on the processor
+// (design 6.2), or why it could not be read, in the engine's words, with Try again (or Open
+// Voice, for a reply being written while no voice model is installed).
+
+/** The button's words, which are its name and its tooltip. */
+function label(state: ReadState): string {
+  return state === "loading" ? READ_ALOUD.starting : state === "playing" ? READ_ALOUD.stop : READ_ALOUD.read;
+}
+
+function Icon(props: { state: ReadState }) {
+  if (props.state === "loading") return <Loader2 size={14} className="animate-spin" aria-hidden />;
+  if (props.state === "playing") return <Square size={12} fill="currentColor" aria-hidden />;
+  return <Volume2 size={14} aria-hidden />;
+}
+
+/** The speaker button of stored reply `messageId`, whose markdown is `text`; `className` is the
+ *  look of the reply's other small buttons. */
+export function ReadAloudButton(props: { messageId: number; text: string; className: string }) {
+  const state = useReadAloud((s) => readState(s, props.messageId));
+  const reading = state === "loading" || state === "playing";
+  return (
+    <button
+      type="button"
+      aria-label={label(state)}
+      title={label(state)}
+      data-read-aloud={state}
+      onClick={() => {
+        const store = useReadAloud.getState();
+        if (reading) store.stop();
+        else store.play(props.messageId, props.text);
+      }}
+      className={props.className}
+    >
+      <Icon state={state} />
+    </button>
+  );
+}
+
+/** What is said under a reply about reading it aloud: the processor note while it is read, or
+ *  why it could not be read, with what to do (`onRetry` reads it again). */
+export function ReadAloudNote(props: { readKey: ReadKey; onRetry: () => void }) {
+  const state = useReadAloud((s) => readState(s, props.readKey));
+  const error = useReadAloud((s) => s.failed[String(props.readKey)] ?? null);
+  const note = useVoice((s) => processorNote(s.engine));
+  if (state === "error" && error !== null) {
+    const noModel = error.code === "voice_no_model";
+    return (
+      <div className="mt-2">
+        <ErrorBanner
+          error={error}
+          onDismiss={() => useReadAloud.getState().dismiss(props.readKey)}
+          action={
+            noModel
+              ? { label: READ_ALOUD.openVoice, onClick: openVoiceForModel }
+              : { label: READ_ALOUD.tryAgain, onClick: props.onRetry }
+          }
+        />
+      </div>
+    );
+  }
+  if ((state === "loading" || state === "playing") && note !== null) {
+    return (
+      <p role="status" data-processor-note className="mt-1 flex items-start gap-1.5 text-meta">
+        <Cpu size={13} aria-hidden className="mt-0.5 shrink-0" />
+        <span className="min-w-0">{note}</span>
+      </p>
+    );
+  }
+  return null;
+}
+
+/** Under the reply being written, while it is read aloud (*Read replies aloud*): its button,
+ *  getting ready or Stop reading, with its words beside it; and what is said about it. */
+export function LiveReadAloud() {
+  const state = useReadAloud((s) => readState(s, LIVE));
+  if (state === "idle") return null;
+  return (
+    <div data-read-aloud-live>
+      {state !== "error" && (
+        <div className="flex items-center gap-1.5 text-meta">
+          <button
+            type="button"
+            aria-label={label(state)}
+            title={label(state)}
+            data-read-aloud={state}
+            onClick={() => useReadAloud.getState().stop()}
+            className={ICON_BUTTON}
+          >
+            <Icon state={state} />
+          </button>
+          <span aria-hidden>{label(state)}</span>
+        </div>
+      )}
+      <ReadAloudNote readKey={LIVE} onRetry={retryLive} />
+    </div>
+  );
+}

@@ -9,6 +9,7 @@ import { useTokenSaved } from "../studio/ModelCard";
 import { SearchBox } from "../studio/ModelSearch";
 import { MODEL_GRID, SECONDARY_BUTTON } from "../studio/styles";
 import { FOCUS_RING } from "../ui/styles";
+import { GetModelsWhy } from "./EmptyStates";
 import { ResultCard } from "./ModelCard";
 import { ModelDetail } from "./ModelDetail";
 import { SuggestedModels } from "./SuggestedModels";
@@ -104,6 +105,7 @@ export function GetModelsView() {
             {VOICE.getModels.title}
           </h2>
           <p className="text-sm text-fg-muted">{VOICE.getModels.subtitle}</p>
+          <GetModelsWhy />
         </div>
       </div>
       <div className="flex flex-col gap-2">

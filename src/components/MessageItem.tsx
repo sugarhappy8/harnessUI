@@ -4,12 +4,14 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ImageInput, MessageDto } from "../lib/types";
 import { STUDIO_CHAT_LINK } from "../lib/words";
 import { toErrorInfo } from "../store/app";
+import { readState, useReadAloud } from "../store/readAloud";
 import { useStudio } from "../store/studio";
 import { Markdown } from "./Markdown";
 import { useCitations } from "./sources/useCitations";
 import { ErrorBanner } from "./ErrorBanner";
 import { getAttachment, isTauri } from "../lib/ipc";
 import { PinMessageButton } from "./context/PinMessageButton";
+import { ReadAloudButton, ReadAloudNote } from "./ReadAloudButton";
 import { BOX, ICON_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
 import { ATTACHMENT_CHIP, CHIP_REMOVE, PICTURE_REMOVE } from "./chatStyles";
@@ -154,6 +156,8 @@ export const MessageItem = memo(function MessageItem(props: Props) {
   // [0.1.0 B11] *Open in Studio* on its way, and why the last one did not add the picture.
   const [opening, setOpening] = useState(false);
   const [notInStudio, setNotInStudio] = useState<{ why: string; nextStep: string } | null>(null);
+  // [0.3.0 W4] Whether this reply is being read aloud, or could not be.
+  const readAloud = useReadAloud((s) => (m.role === "assistant" ? readState(s, m.id) : "idle"));
 
   /** Puts the attached picture `src` (a `data:` URI) in Studio's Pictures tab, and shows Studio;
    *  says here why when it cannot. */
@@ -382,6 +386,8 @@ export const MessageItem = memo(function MessageItem(props: Props) {
 
   if (m.role !== "assistant") return null;
   const canRegenerate = props.isLastAssistant && !props.busy;
+  // [0.3.0 W4] A finished reply with words can be read aloud.
+  const canRead = m.text !== "" && m.status !== "streaming";
 
   return (
     <div className="group enter">
@@ -422,13 +428,15 @@ export const MessageItem = memo(function MessageItem(props: Props) {
         )}
         {(m.text || canRegenerate) && (
           // The newest reply's buttons stay in sight: it is the one a person copies or asks for
-          // again, and after a reply that failed, Regenerate is the way to try again.
-          <div className={props.isLastAssistant ? ACTIONS_SHOWN : ACTIONS}>
+          // again, and after a reply that failed, Regenerate is the way to try again. [0.3.0 W4]
+          // So do the buttons of a reply being read aloud (its Stop reading), or that could not be.
+          <div className={props.isLastAssistant || readAloud !== "idle" ? ACTIONS_SHOWN : ACTIONS}>
             {m.text && (
               <button type="button" aria-label="Copy message" onClick={() => void copy()} className={ACTION}>
                 {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
               </button>
             )}
+            {canRead && <ReadAloudButton messageId={m.id} text={m.text} className={ACTION} />}
             {canRegenerate && (
               <button
                 type="button"
@@ -443,6 +451,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
           </div>
         )}
       </div>
+      {canRead && <ReadAloudNote readKey={m.id} onRetry={() => useReadAloud.getState().play(m.id, m.text)} />}
     </div>
   );
 });
