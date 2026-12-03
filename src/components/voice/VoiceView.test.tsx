@@ -166,6 +166,8 @@ describe("with no model chosen", () => {
     // Plain words, not the accent a link is drawn in (0.3.0 VP2): it is not something to press.
     expect(why.className).not.toMatch(/text-accent/);
     expect(why.className).toMatch(/\btext-fg\b/);
+    // A little room under the line above it (Task FW1: at 720x480 it sat tight under it).
+    expect(why.className).toMatch(/\bmt-1\b/);
     await click(screen.getByRole("button", { name: "Get models" }));
     within(screen.getByRole("region", { name: "Get models" })).getByText("Get a voice model to read replies aloud.");
   });
