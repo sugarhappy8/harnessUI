@@ -634,6 +634,46 @@ async fn a_piece_the_engine_gave_way_on_is_asked_again() {
     assert_eq!(s.speaker.inputs(), ["Hello.", "Hello."]);
 }
 
+#[tokio::test]
+async fn a_clip_stopped_by_the_engine_and_not_by_the_person_fails_and_says_why() {
+    // The engine was stopped at the second piece (Stop in Settings, an update), or it gave
+    // way to a chat model at the first piece more times than a piece is asked again.
+    let stopped = errors::cancelled(errors::why::ENGINE_STOPPED);
+    for (answers, done, why) in [
+        (
+            vec![Answer::Sound(PIECE_SECONDS), Answer::Fail(stopped.clone())],
+            1,
+            errors::why::ENGINE_STOPPED,
+        ),
+        (
+            (0..=GIVE_WAY_TRIES).map(|_| Answer::GaveWay).collect(),
+            0,
+            errors::why::GAVE_WAY,
+        ),
+    ] {
+        let mut s = setup().await;
+        s.speaker.answer(answers);
+        let started = s
+            .start("One. Two. Three.", "kokoro", VoiceChoice::Default)
+            .await;
+        let events = s.until_ended(&started.id).await;
+
+        let ended = events.last().unwrap();
+        assert_eq!(
+            (ended.state, ended.pieces_done),
+            (VoiceClipState::Failed, done),
+            "{why}"
+        );
+        let error = ended.error.as_ref().expect("the card says why");
+        assert_eq!(
+            (error.code.as_str(), error.message.as_str(), error.details.as_str()),
+            (errors::CANCELLED, stopped.message.as_str(), why)
+        );
+        let row = s.row(&started.id).await.expect("the clip is kept");
+        assert_eq!(row.state, ClipState::Failed, "{why}");
+    }
+}
+
 // ---- cancel and failure --------------------------------------------------------------------
 
 #[tokio::test]

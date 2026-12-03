@@ -18,10 +18,12 @@
 //!   the model lists the voice's language: Qwen3-TTS refuses any other.
 //! - **The end.** The pieces are joined (`voice::wav::join`) and written with the AI label
 //!   to `<Voice folder>/clips/YYYY-MM/<id>.wav`, through `.partial/`, and the clip is `done`.
-//!   Cancel keeps the pieces made as a `stopped` clip; one stopped before any piece was made
-//!   is forgotten (its card is told it stopped). A failure keeps the pieces as a `failed`
-//!   clip with the error. When the engine gives way to a chat model or a Studio job, the
-//!   piece it was speaking is asked again of the engine started afresh.
+//!   The person's cancel keeps the pieces made as a `stopped` clip; one stopped before any
+//!   piece was made is forgotten (its card is told it stopped). A failure keeps the pieces as
+//!   a `failed` clip with the error. When the engine gives way to a chat model or a Studio
+//!   job, the piece it was speaking is asked again of the engine started afresh, at most
+//!   [`GIVE_WAY_TRIES`] times. A piece cancelled by anything but the person (the engine
+//!   stopped, or it gave way once more) is such a failure, with that error.
 //! - **At start-up** ([`repair`]) a clip the app closed on is `failed`, with "The app closed
 //!   while this was being made."
 //! - **Privacy.** The text, a voice's name and the Voice folder's path never reach a log
@@ -831,7 +833,9 @@ impl Clips {
             .and_then(|bytes| sound_of(&bytes));
             let pcm = match spoken {
                 Ok(pcm) => pcm,
-                Err(e) if e.code == errors::CANCELLED => {
+                // The person's own cancel. Anything else that cancelled the piece (the engine
+                // stopped, or it gave way too many times) fails the clip with that error.
+                Err(e) if e.code == errors::CANCELLED && job.cancel.is_cancelled() => {
                     ended = Ended::Stopped;
                     break;
                 }
