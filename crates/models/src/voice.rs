@@ -235,6 +235,34 @@ pub fn judge_mmproj(mmproj: &GgufHeader) -> VoiceVerdict {
     }
 }
 
+/// Whether `header` is a model file a speech part can go with: it names its kind
+/// (`general.architecture`) and is not an mmproj. Its kind does not have to be a speech kind:
+/// Soprano's and Chatterbox's are ordinary chat kinds.
+fn is_backbone(header: &GgufHeader) -> bool {
+    header.get_str("general.type") != Some("mmproj")
+        && header.architecture().is_some_and(|kind| !kind.is_empty())
+}
+
+/// The verdict from both files' headers: the mmproj's ([`judge_mmproj`]) first, then
+/// [`CantRun::NoBackbone`] when the other file is not a model file ([`is_backbone`]).
+pub fn judge_pair(backbone: &GgufHeader, mmproj: &GgufHeader) -> VoiceVerdict {
+    match judge_mmproj(mmproj) {
+        VoiceVerdict::Works { family, .. } if !is_backbone(backbone) => VoiceVerdict::CantRun {
+            reason: CantRun::NoBackbone,
+            projector: Some(family),
+        },
+        verdict => verdict,
+    }
+}
+
+/// The built-in voice an mmproj speaks in when none is chosen
+/// (`clip.gen.audio.default_voice`), when it is a short plain word as every real one is.
+pub fn default_voice(mmproj: &GgufHeader) -> Option<String> {
+    mmproj
+        .get_str("clip.gen.audio.default_voice")
+        .and_then(plain_word)
+}
+
 /// One pinned file of a suggested voice model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -883,6 +911,88 @@ mod tests {
             assert_eq!(
                 serde_json::from_str::<VoiceVerdict>(&written).unwrap(),
                 verdict
+            );
+        }
+    }
+
+    // ---- both files --------------------------------------------------------------------------
+
+    /// The first keys of a real backbone: its kind and type.
+    fn backbone(architecture: &str) -> Writer {
+        Writer::new()
+            .str("general.architecture", architecture)
+            .str("general.type", "model")
+    }
+
+    fn pair(backbone: Writer, mmproj: Writer) -> VoiceVerdict {
+        let (backbone, mmproj) = (backbone.build(), mmproj.build());
+        judge_pair(
+            &read_prefix(&backbone).unwrap(),
+            &read_prefix(&mmproj).unwrap(),
+        )
+    }
+
+    #[test]
+    fn a_pair_works_when_its_mmproj_works_and_its_backbone_is_a_model() {
+        // Soprano's backbone is an ordinary chat kind: it is the mmproj that makes it speak.
+        assert_eq!(
+            pair(backbone("qwen3"), mmproj("soprano")),
+            works("soprano", "Soprano", false, true)
+        );
+        assert_eq!(
+            pair(
+                backbone("qwen3tts"),
+                cloning_mmproj("qwen3tts_gen", "qwen3tts_spkenc")
+            ),
+            works("qwen3tts_gen", "Qwen3-TTS", true, true)
+        );
+        // The mmproj's own refusal comes first.
+        assert_eq!(
+            pair(backbone("yue"), mmproj("yue2_gen")),
+            cant(CantRun::Songs, Some("yue2_gen"))
+        );
+        // A second mmproj, or a file that names no kind, is no model file to go with it.
+        for not_a_model in [mmproj("kokoro"), Writer::new().str("general.type", "model")] {
+            assert_eq!(
+                pair(not_a_model, mmproj("kokoro")),
+                cant(CantRun::NoBackbone, Some("kokoro"))
+            );
+        }
+    }
+
+    #[test]
+    fn the_default_voice_is_the_mmproj_s_own_when_it_is_a_plain_word() {
+        let read = |w: Writer| default_voice(&read_prefix(&w.build()).unwrap());
+        assert_eq!(
+            read(mmproj("kokoro").str("clip.gen.audio.default_voice", "af_heart")),
+            Some("af_heart".to_owned())
+        );
+        assert_eq!(
+            read(
+                mmproj("zonos3_gen")
+                    .str("clip.gen.audio.default_voice", "Savannah_en-American_F_1")
+            ),
+            Some("Savannah_en-American_F_1".to_owned())
+        );
+        assert_eq!(read(mmproj("soprano")), None);
+        assert_eq!(
+            read(mmproj("kokoro").str("clip.gen.audio.default_voice", "")),
+            None
+        );
+        assert_eq!(
+            read(mmproj("kokoro").str("clip.gen.audio.default_voice", "<b>not a name</b>")),
+            None
+        );
+    }
+
+    #[test]
+    fn only_qwen3_tts_is_known_to_have_no_voices_of_its_own() {
+        for f in FAMILIES {
+            assert_eq!(
+                has_no_voices_of_its_own(f.projector),
+                f.projector == "qwen3tts_gen",
+                "{}",
+                f.projector
             );
         }
     }
