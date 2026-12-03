@@ -12,6 +12,7 @@ import { getAttachment, isTauri } from "../lib/ipc";
 import { PinMessageButton } from "./context/PinMessageButton";
 import { BOX, ICON_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
+import { ATTACHMENT_CHIP, CHIP_REMOVE, PICTURE_REMOVE } from "./chatStyles";
 
 // How a message is drawn (0.3.0 Task C2), on the section's grey page with Studio's look. The
 // person's message is a bubble at the right, at most 80% of the column, with its pictures, files
@@ -33,12 +34,6 @@ const ACTIONS = `${ACTIONS_SHOWN} opacity-0 transition-opacity group-hover:opaci
 /** One of a message's small buttons. Off (the first or last version, a reply being written), it
  *  does not answer the pointer. */
 const ACTION = `${ICON_BUTTON} disabled:pointer-events-none`;
-
-/** A file or a mention attached to the person's message: a chip on the page. */
-const CHIP = "inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 text-xs";
-
-/** A chip's own Remove, in the edit box. */
-const CHIP_REMOVE = `-mr-1 grid size-4 shrink-0 place-items-center rounded-full text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`;
 
 /** A `data:` URI's picture as the backend takes one, named `fileName`; `null` for a URI that
  *  is not base64. */
@@ -230,7 +225,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
                           type="button"
                           aria-label={`Remove image ${i + 1}`}
                           onClick={() => setKept((old) => old.filter((k) => k !== id))}
-                          className={`absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full border border-border bg-surface text-fg-muted shadow-soft hover:text-fg ${FOCUS_RING}`}
+                          className={PICTURE_REMOVE}
                         >
                           <X size={12} aria-hidden />
                         </button>
@@ -240,7 +235,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
                 {documents.map(
                   (d) =>
                     kept.includes(d.id) && (
-                      <span key={d.id} className={CHIP}>
+                      <span key={d.id} className={ATTACHMENT_CHIP}>
                         <FileText size={12} className="shrink-0 text-fg-muted" aria-hidden />
                         <span className="truncate">{d.name}</span>
                         <button
@@ -257,7 +252,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
                 {mentions.map(
                   (mention) =>
                     kept.includes(mention.attachmentId) && (
-                      <span key={mention.attachmentId} className={`${CHIP} font-mono`}>
+                      <span key={mention.attachmentId} className={`${ATTACHMENT_CHIP} font-mono`}>
                         <AtSign size={11} className="shrink-0 text-accent" aria-hidden />
                         <span className="truncate">{mention.label}</span>
                         <button
@@ -290,7 +285,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
               <button
                 type="submit"
                 disabled={props.busy || (!draft.trim() && kept.length === 0)}
-                className={`${PRIMARY_BUTTON} ${FOCUS_RING}`}
+                className={PRIMARY_BUTTON}
               >
                 Send
               </button>
@@ -322,7 +317,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
             {(m.documents ?? []).length > 0 && (
               <div className="flex max-w-full flex-wrap justify-end gap-1.5">
                 {m.documents.map((d) => (
-                  <span key={d.id} className={CHIP}>
+                  <span key={d.id} className={ATTACHMENT_CHIP}>
                     <FileText size={12} className="shrink-0 text-fg-muted" aria-hidden />
                     <span className="truncate">{d.name}</span>
                   </span>
@@ -334,7 +329,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
                 {(m.mentions ?? []).map((mention) => (
                   <li
                     key={mention.attachmentId}
-                    className={`${CHIP} font-mono`}
+                    className={`${ATTACHMENT_CHIP} font-mono`}
                     title={
                       mention.kind === "file"
                         ? `${mention.path}${mention.truncated ? " (first part sent)" : ""}`

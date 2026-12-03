@@ -8,13 +8,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowUp, AtSign, FileText, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, AtSign, FileText, Loader2, Paperclip, Square, X } from "lucide-react";
 import type { DocumentInput, ImageInput, MentionHit, MentionInput } from "../lib/types";
 import { COMPOSE_IMAGES_EVENT, type ComposeImagesDetail } from "../lib/composeImages";
 import { resolveMentions, searchMentions } from "../lib/ipc";
 import { COMPOSER_WORDS } from "../lib/words";
 import { type Draft, editDraft, editDraftById, holdDraft, releaseDraft, useDraft } from "../store/drafts";
 import { ApprovalHint } from "./AllowAllButton";
+import { ATTACHMENT_CHIP, CHIP_REMOVE, PICTURE_REMOVE } from "./chatStyles";
 import { messagePlaceholder, useWorkingFolderName } from "./FolderChip";
 import { dropNoteText, useDroppedPrograms } from "./useDroppedPrograms";
 import {
@@ -26,6 +27,8 @@ import {
   optionId,
   removeToken,
 } from "./MentionPicker";
+import { COMPOSER_CHIP } from "./studio/styles";
+import { FOCUS_RING } from "./ui/styles";
 
 /** Mentions in one message at most (the app refuses more). */
 const MAX_MENTIONS = 8;
@@ -381,6 +384,14 @@ export function Composer(props: {
     }
   }
 
+  // [0.3.0 C3] Send's state: off while there is nothing to send or a reason holds it back, and
+  // waiting (its spinner, `aria-busy`) while a message is on its way.
+  const sendOff =
+    (!text.trim() && images.length === 0 && documents.length === 0) ||
+    props.disabledReason !== null ||
+    picturesOff !== null ||
+    sending;
+
   return (
     <div
       // The update box under the header ends above this (UpdateBox.tsx).
@@ -396,58 +407,7 @@ export function Composer(props: {
         }
       }}
     >
-      {(images.length > 0 || documents.length > 0 || draft.problem || draft.cut || draft.filesCut) && (
-        <div
-          role="group"
-          aria-label={COMPOSER_WORDS.attachments}
-          className="mx-auto mb-2 flex max-w-4xl flex-wrap items-center gap-2"
-        >
-          {images.map((img, i) => (
-            <div key={`${img.fileName}-${i}`} className="relative">
-              <img
-                src={`data:${img.mime};base64,${img.data}`}
-                alt={img.fileName}
-                className="h-16 w-16 rounded-md border border-border object-cover"
-              />
-              <button
-                type="button"
-                aria-label={`Remove ${img.fileName}`}
-                // The "8 pictures at most" notice goes too: what is attached now was all kept.
-                onClick={() => setDraft((d) => ({ ...d, images: d.images.filter((_, j) => j !== i), cut: false }))}
-                className="absolute -top-1.5 -right-1.5 rounded-full bg-bg p-0.5 shadow"
-              >
-                <X size={12} aria-hidden />
-              </button>
-            </div>
-          ))}
-          {documents.map((d, i) => (
-            <span key={`${d.fileName}-${i}`} className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs">
-              <FileText size={12} aria-hidden /> {d.fileName}
-              <button
-                type="button"
-                aria-label={`Remove ${d.fileName}`}
-                // The "8 files at most" notice goes too, as for pictures.
-                onClick={() =>
-                  setDraft((d) => ({ ...d, documents: d.documents.filter((_, j) => j !== i), filesCut: false }))
-                }
-              >
-                <X size={11} aria-hidden />
-              </button>
-            </span>
-          ))}
-          {draft.cut && <span className="text-xs text-warning">{COMPOSER_WORDS.tooManyPictures(MAX_IMAGES)}</span>}
-          {draft.filesCut && (
-            <span className="text-xs text-warning">{COMPOSER_WORDS.tooManyFiles(MAX_DOCUMENTS)}</span>
-          )}
-          {draft.problem && <span className="text-xs text-danger">{draft.problem}</span>}
-          {picturesOff !== null && (
-            <span id={reasonId} className="w-full text-xs text-warning">
-              {picturesOff}
-            </span>
-          )}
-        </div>
-      )}
-      <div className="relative mx-auto max-w-4xl">
+      <div className="relative mx-auto w-full max-w-4xl">
         {pickerOpen && (
           <MentionPicker
             id={listId}
@@ -458,27 +418,84 @@ export function Composer(props: {
             onHover={setActive}
           />
         )}
-        <div className="composer flex items-end gap-2 rounded-2xl px-2.5 py-2">
-          <button
-            type="button"
-            aria-label="Attach files"
-            title="Attach images, PDFs or text files"
-            onClick={() => fileInput.current?.click()}
-            className="rounded-xl p-2 text-fg-muted hover:bg-bg-muted hover:text-fg"
-          >
-            <Paperclip size={17} aria-hidden />
-          </button>
-          <input
-            ref={fileInput}
-            type="file"
-            accept={[...IMAGE_TYPES, ...DOCUMENT_EXTENSIONS].join(",")}
-            multiple
-            hidden
-            onChange={(e) => {
-              if (e.target.files) void addFiles([...e.target.files]);
-              e.target.value = "";
-            }}
-          />
+        {/* [0.3.0 C3] One card in two rows, as Studio's composer: what is attached and the text,
+            then the buttons. It reads (and tabs) in the order it is seen. */}
+        <div className="composer flex flex-col gap-2 rounded-2xl p-2.5">
+          {(images.length > 0 || documents.length > 0 || draft.problem || draft.cut || draft.filesCut) && (
+            <div
+              role="group"
+              aria-label={COMPOSER_WORDS.attachments}
+              className="flex flex-wrap items-center gap-2 px-1 pt-1.5"
+            >
+              {images.map((img, i) => (
+                <div key={`${img.fileName}-${i}`} className="relative">
+                  <img
+                    src={`data:${img.mime};base64,${img.data}`}
+                    alt={img.fileName}
+                    className="size-16 rounded-xl border border-border object-cover"
+                  />
+                  <button
+                    type="button"
+                    aria-label={`Remove ${img.fileName}`}
+                    // The "8 pictures at most" notice goes too: what is attached now was all kept.
+                    onClick={() => setDraft((d) => ({ ...d, images: d.images.filter((_, j) => j !== i), cut: false }))}
+                    className={PICTURE_REMOVE}
+                  >
+                    <X size={12} aria-hidden />
+                  </button>
+                </div>
+              ))}
+              {documents.map((d, i) => (
+                <span key={`${d.fileName}-${i}`} className={ATTACHMENT_CHIP}>
+                  <FileText size={12} className="shrink-0 text-fg-muted" aria-hidden />
+                  <span className="truncate">{d.fileName}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${d.fileName}`}
+                    // The "8 files at most" notice goes too, as for pictures.
+                    onClick={() =>
+                      setDraft((d) => ({ ...d, documents: d.documents.filter((_, j) => j !== i), filesCut: false }))
+                    }
+                    className={CHIP_REMOVE}
+                  >
+                    <X size={11} aria-hidden />
+                  </button>
+                </span>
+              ))}
+              {draft.cut && <span className="text-xs text-warning">{COMPOSER_WORDS.tooManyPictures(MAX_IMAGES)}</span>}
+              {draft.filesCut && (
+                <span className="text-xs text-warning">{COMPOSER_WORDS.tooManyFiles(MAX_DOCUMENTS)}</span>
+              )}
+              {draft.problem && <span className="text-xs text-danger">{draft.problem}</span>}
+              {picturesOff !== null && (
+                <span id={reasonId} className="w-full text-xs text-warning">
+                  {picturesOff}
+                </span>
+              )}
+            </div>
+          )}
+          {chips.length > 0 && (
+            <ul aria-label="Mentions" className="flex flex-wrap gap-1.5 px-1">
+              {chips.map((c) => (
+                <li
+                  key={c.label}
+                  className={`${ATTACHMENT_CHIP} font-mono`}
+                  title={c.kind === "file" ? c.input.path : `${c.kind} in ${c.input.path}`}
+                >
+                  <AtSign size={11} className="shrink-0 text-accent" aria-hidden />
+                  <span className="truncate">{c.label}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove mention ${c.label}`}
+                    onClick={() => removeChip(c.label)}
+                    className={CHIP_REMOVE}
+                  >
+                    <X size={11} aria-hidden />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           <label className="sr-only" htmlFor="composer">
             Message
           </label>
@@ -528,7 +545,7 @@ export function Composer(props: {
                   if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     const hit = hits[active] ?? hits[0];
-                  if (hit) choose(hit);
+                    if (hit) choose(hit);
                     return;
                   }
                 }
@@ -538,84 +555,94 @@ export function Composer(props: {
                 void submit();
               }
             }}
+            // [0.3.0 C3] It grows with the text, also with a long line that wraps (as Studio's
+            // prompt does), where the browser can size a field by its content; elsewhere it has
+            // a row for each line written.
             rows={Math.min(8, Math.max(1, text.split("\n").length))}
             placeholder={props.disabledReason ?? messagePlaceholder(workingFolderName)}
-            className="chat-text max-h-48 flex-1 resize-none self-center bg-transparent py-1 outline-none placeholder:text-fg-muted"
+            className="field-sizing-content max-h-48 w-full resize-none bg-transparent px-1.5 py-1 text-[15px] leading-relaxed outline-none placeholder:text-fg-muted"
           />
-          {props.busy ? (
-            <button
-              type="button"
-              onClick={props.onStop}
-              className="enter-fade rounded-xl bg-danger p-2.5 text-white shadow-soft hover:brightness-110"
-              aria-label="Stop"
-              title="Stop"
-            >
-              <Square size={14} fill="currentColor" aria-hidden />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void submit()}
-              disabled={
-                (!text.trim() && images.length === 0 && documents.length === 0) ||
-                props.disabledReason !== null ||
-                picturesOff !== null ||
-                sending
-              }
-              className="btn-primary rounded-xl p-2.5"
-              aria-label="Send"
-              aria-describedby={picturesOff !== null ? reasonId : undefined}
-              title="Send (Enter)"
-            >
-              <ArrowUp size={15} strokeWidth={2.5} aria-hidden />
-            </button>
-          )}
-        </div>
-      </div>
-      {dropped.notes.length > 0 && (
-        <div className="mx-auto mt-1.5 flex max-w-4xl items-start gap-2 px-1 text-xs text-fg-muted" aria-live="polite">
-          <ul className="min-w-0 flex-1 space-y-1">
-            {dropped.notes.map((n, i) => (
-              <li key={`${n.path}-${i}`} className="flex flex-wrap items-center gap-x-2">
-                <span className="min-w-0 break-words">{dropNoteText(n)}</span>
-                {n.kind === "addFolder" && n === dropped.notes.find((x) => x.kind === "addFolder") && (
-                  <button type="button" onClick={() => void dropped.addFolder()} className="text-accent underline">
-                    Add a folder…
-                  </button>
-                )}
-                {n.kind === "turnOn" && (
-                  <button type="button" onClick={dropped.openTools} className="text-accent underline">
-                    Open Tools panel
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-          <button type="button" aria-label="Dismiss" onClick={dropped.dismiss} className="hover:text-fg">
-            <X size={12} aria-hidden />
-          </button>
-        </div>
-      )}
-      {chips.length > 0 && (
-        <ul aria-label="Mentions" className="mx-auto mt-1.5 flex max-w-4xl flex-wrap gap-1.5 px-1">
-          {chips.map((c) => (
-            <li
-              key={c.label}
-              className="flex items-center gap-1 rounded-md border border-border bg-bg-subtle px-2 py-0.5 font-mono text-xs"
-              title={c.kind === "file" ? c.input.path : `${c.kind} in ${c.input.path}`}
-            >
-              <AtSign size={11} className="text-accent" aria-hidden />
-              {c.label}
-              <button type="button" aria-label={`Remove mention ${c.label}`} onClick={() => removeChip(c.label)}>
-                <X size={11} aria-hidden />
+          {dropped.notes.length > 0 && (
+            <div className="flex items-start gap-2 px-1.5 text-xs text-fg-muted" aria-live="polite">
+              <ul className="min-w-0 flex-1 space-y-1">
+                {dropped.notes.map((n, i) => (
+                  <li key={`${n.path}-${i}`} className="flex flex-wrap items-center gap-x-2">
+                    <span className="min-w-0 break-words">{dropNoteText(n)}</span>
+                    {n.kind === "addFolder" && n === dropped.notes.find((x) => x.kind === "addFolder") && (
+                      <button type="button" onClick={() => void dropped.addFolder()} className="text-accent underline">
+                        Add a folder…
+                      </button>
+                    )}
+                    {n.kind === "turnOn" && (
+                      <button type="button" onClick={dropped.openTools} className="text-accent underline">
+                        Open Tools panel
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <button type="button" aria-label="Dismiss" onClick={dropped.dismiss} className="hover:text-fg">
+                <X size={12} aria-hidden />
               </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className="mx-auto mt-1.5 max-w-4xl px-2 text-center text-[11px] text-fg-muted">
-        Enter to send · Shift+Enter for a new line · <ApprovalHint />
-      </p>
+            </div>
+          )}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              aria-label="Attach files"
+              title="Attach images, PDFs or text files"
+              onClick={() => fileInput.current?.click()}
+              className={`${COMPOSER_CHIP} w-8 justify-center px-0 text-fg-muted hover:text-fg`}
+            >
+              <Paperclip size={16} aria-hidden />
+            </button>
+            <input
+              ref={fileInput}
+              type="file"
+              accept={[...IMAGE_TYPES, ...DOCUMENT_EXTENSIONS].join(",")}
+              multiple
+              hidden
+              onChange={(e) => {
+                if (e.target.files) void addFiles([...e.target.files]);
+                e.target.value = "";
+              }}
+            />
+            {props.busy ? (
+              <button
+                type="button"
+                onClick={props.onStop}
+                className={`enter-fade ml-auto grid size-9 shrink-0 place-items-center rounded-full bg-danger text-white shadow-soft hover:brightness-110 ${FOCUS_RING}`}
+                aria-label="Stop"
+                title="Stop"
+              >
+                <Square size={13} fill="currentColor" aria-hidden />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void submit()}
+                disabled={sendOff}
+                aria-busy={sending || undefined}
+                // No focus ring of its own: `.btn-primary`'s shadow would cover it, so it keeps
+                // the page's focus outline.
+                className="btn-primary ml-auto grid size-9 shrink-0 place-items-center rounded-full"
+                aria-label="Send"
+                aria-describedby={picturesOff !== null ? reasonId : undefined}
+                title="Send (Enter)"
+              >
+                {sending ? (
+                  <Loader2 size={16} className="animate-spin" aria-hidden />
+                ) : (
+                  <ArrowUp size={16} strokeWidth={2.5} aria-hidden />
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+        <p className="mt-1.5 truncate px-3 text-center text-meta">
+          Enter to send · Shift+Enter for a new line · <ApprovalHint />
+        </p>
+      </div>
     </div>
   );
 }
