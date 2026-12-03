@@ -281,6 +281,12 @@ describe("Get models' search", () => {
     expect(screen.getByRole("searchbox", { name: "Search Hugging Face for voice models" }).getAttribute("placeholder")).toBe("Search voice models");
   });
 
+  it("takes at most 200 characters, as many as Hugging Face is asked with (0.3.0 FW2)", async () => {
+    await openGetModels();
+    const box = screen.getByRole("searchbox", { name: "Search Hugging Face for voice models" }) as HTMLInputElement;
+    expect(box.maxLength).toBe(200);
+  });
+
   it("Add a model file opens the app's file chooser", async () => {
     const view = await openGetModels();
     await click(view.getByRole("button", { name: "Add a model file" }));

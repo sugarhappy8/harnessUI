@@ -60,6 +60,8 @@ export function SearchBox(props: {
   placeholder: string;
   button: string;
   describedBy: string;
+  /** The most characters the box takes, when the search sends no more. */
+  maxLength?: number;
   onSearch(text: string): void;
 }) {
   const [text, setText] = useState("");
@@ -82,6 +84,7 @@ export function SearchBox(props: {
         aria-label={props.label}
         aria-describedby={props.describedBy}
         placeholder={props.placeholder}
+        maxLength={props.maxLength}
         value={text}
         onChange={(e) => {
           const value = e.target.value;

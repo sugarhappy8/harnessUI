@@ -359,6 +359,10 @@ export const NAME_MAX = 40;
  *  code point: an emoji counts as one). Longer text is refused, so Create says so first. */
 export const CLIP_MAX_CHARS = 20_000;
 
+/** The most characters of typed text a search for voice models sends (the backend cuts the
+ *  rest, `VOICE_SEARCH_TEXT_MOST`), so the search box takes no more (Task FW2). */
+export const SEARCH_MAX_CHARS = 200;
+
 /** A made voice's reference (the backend's, in the Voice contract): at least 5 and at most 15
  *  seconds of speech, in at most 15 parts. */
 export const REFERENCE_LEAST_SECONDS = 5;

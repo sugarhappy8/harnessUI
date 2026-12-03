@@ -1112,6 +1112,7 @@ fn the_limits_are_the_backend_s() {
             voice::reference::MAX_REFERENCE_SECONDS,
         ),
         ("referenceParts", voice::reference::MAX_PARTS as f64),
+        ("searchChars", models::hf::VOICE_SEARCH_TEXT_MOST as f64),
     ]);
     let theirs: BTreeMap<&str, f64> = c["limits"]
         .as_object()

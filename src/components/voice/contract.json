@@ -522,6 +522,7 @@
     "nameChars": 40,
     "referenceLeastSeconds": 5,
     "referenceMostSeconds": 15,
-    "referenceParts": 15
+    "referenceParts": 15,
+    "searchChars": 200
   }
 }

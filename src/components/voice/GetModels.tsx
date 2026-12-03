@@ -3,7 +3,7 @@ import { ArrowLeft, CircleAlert, CloudOff, FilePlus2, Hourglass, RotateCw, Spark
 import type { ErrorInfo } from "../../lib/types";
 import { VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
-import { useVoice } from "../../store/voice";
+import { SEARCH_MAX_CHARS, useVoice } from "../../store/voice";
 import { Quiet, Section } from "../studio/GetModels";
 import { useTokenSaved } from "../studio/ModelCard";
 import { SearchBox } from "../studio/ModelSearch";
@@ -114,6 +114,7 @@ export function GetModelsView() {
           placeholder={VOICE.search.placeholder}
           button={VOICE.search.search}
           describedBy={sendsId}
+          maxLength={SEARCH_MAX_CHARS}
           onSearch={onSearch}
         />
         <p id={sendsId} className="text-meta">

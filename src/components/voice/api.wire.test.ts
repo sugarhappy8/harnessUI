@@ -246,6 +246,7 @@ describe("the limits both halves hold to", () => {
       referenceLeastSeconds: store.REFERENCE_LEAST_SECONDS,
       referenceMostSeconds: store.REFERENCE_MOST_SECONDS,
       referenceParts: store.REFERENCE_MOST_PARTS,
+      searchChars: store.SEARCH_MAX_CHARS,
     }).toEqual(contract.limits);
   });
 });
