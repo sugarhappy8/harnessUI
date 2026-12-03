@@ -357,7 +357,8 @@ describe("a voice model's page", () => {
     vi.mocked(api.voiceRepo).mockRejectedValueOnce(NEEDS_TOKEN);
     await act(async () => useVoice.getState().refreshRepo(REPO));
     await flush();
-    const line = panel.getByText(TOKEN_LINE).closest<HTMLElement>("[data-gate]")!;
+    // The line over the page (the foot says its reason too, beside Download: Task FW1).
+    const line = panel.getAllByText(TOKEN_LINE).find((el) => el.closest("[data-gate]") !== null)!.closest<HTMLElement>("[data-gate]")!;
     within(line).getByRole("button", { name: "Open Settings" });
     // Over the page read before, which stays as it was.
     expect(line.closest("[data-action-bar]")).toBeNull();
@@ -371,6 +372,39 @@ describe("a voice model's page", () => {
     await flush();
     expect(api.voiceRepo).toHaveBeenCalledTimes(3);
     expect(panel.queryByText(TOKEN_LINE)).toBeNull();
+  });
+
+  // Task FW1 (Task VP2's review): the download would be refused for the same want of a token.
+  it("while a page read before is refused for want of a token, the foot's Download is off, with the line's reason beside it", async () => {
+    vi.mocked(api.voiceRepo).mockResolvedValueOnce(repoDetail());
+    await openPage();
+    expect(foot().getByRole<HTMLButtonElement>("button", { name: "Download" }).disabled).toBe(false);
+    vi.mocked(api.voiceRepo).mockRejectedValueOnce(NEEDS_TOKEN);
+    await act(async () => useVoice.getState().refreshRepo(REPO));
+    await flush();
+    const button = foot().getByRole<HTMLButtonElement>("button", { name: "Download" });
+    expect(button.disabled).toBe(true);
+    // Its reason is the gate line's, said beside it and read with it.
+    const why = document.getElementById(button.getAttribute("aria-describedby") ?? "");
+    expect(why?.textContent).toBe(TOKEN_LINE);
+    expect(why?.closest("[data-action-bar]")).not.toBeNull();
+    // Settings closed with a token saved: read again and let through, Download is on again.
+    vi.mocked(api.voiceRepo).mockResolvedValueOnce(repoDetail());
+    await act(async () => {
+      window.dispatchEvent(new Event("app:settings-closed"));
+    });
+    await flush();
+    expect(foot().getByRole<HTMLButtonElement>("button", { name: "Download" }).disabled).toBe(false);
+    expect(foot().queryByText(TOKEN_LINE)).toBeNull();
+  });
+
+  it("while a page read before is refused for its terms, Download stays on: accepted on Hugging Face, the download works", async () => {
+    vi.mocked(api.voiceRepo).mockResolvedValueOnce(repoDetail());
+    await openPage();
+    vi.mocked(api.voiceRepo).mockRejectedValueOnce({ ...NEEDS_TOKEN, code: "hf_needs_terms", message: "This model's terms are not accepted yet." });
+    await act(async () => useVoice.getState().refreshRepo(REPO));
+    await flush();
+    expect(foot().getByRole<HTMLButtonElement>("button", { name: "Download" }).disabled).toBe(false);
   });
 
   it("a page read before and refused when read again for its terms says so over the page, with the model's page and Try again (0.3.0 VP2)", async () => {

@@ -3,7 +3,7 @@ import { RadioGroup } from "radix-ui";
 import clsx from "clsx";
 import { CircleCheck, RotateCw } from "lucide-react";
 import type { ErrorInfo } from "../../lib/types";
-import { MODEL_DETAIL, VOICE } from "../../lib/words";
+import { MODEL_DETAIL, SETUP, VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { useVoice } from "../../store/voice";
 import { ErrorBanner } from "../ErrorBanner";
@@ -103,6 +103,8 @@ export function ModelDetail() {
   const needsToken = gate === "hf_needs_token" || (page !== null && page.gated && unread && tokenSaved !== true);
   // What the page's own foot says of a gate (a gated repository whose files were not read).
   const pageGate = page !== null && page.gated && unread && tokenSaved !== null ? (tokenSaved ? "hf_needs_terms" : "hf_needs_token") : null;
+  // A page read before and refused when read again: what it needs is said over the page.
+  const over = page !== null && gate !== null && gate !== pageGate ? gate : null;
 
   // Settings closed (a token may have been saved there): a repository that could not be read
   // for want of one is read again.
@@ -122,11 +124,14 @@ export function ModelDetail() {
           )}
           {/* A page read before and refused when read again (0.3.0 VP2): what it needs, over the
               page as it was read, unless the page's foot says it already. */}
-          {page !== null && gate !== null && gate !== pageGate && (
-            <Gate problem={gate} repo={detail} wide />
-          )}
+          {over !== null && <Gate problem={over} repo={detail} wide />}
           {page !== null ? (
-            <RepoPage key={`${page.repo}@${page.revision}`} page={page} tokenSaved={tokenSaved} />
+            <RepoPage
+              key={`${page.repo}@${page.revision}`}
+              page={page}
+              tokenSaved={tokenSaved}
+              tokenRefused={over === "hf_needs_token"}
+            />
           ) : gate !== null ? (
             <GatedPage repo={detail} problem={gate} />
           ) : (
@@ -167,8 +172,10 @@ function GatedPage(props: { repo: string; problem: "hf_needs_token" | "hf_needs_
   );
 }
 
-/** A repository read: its verdict, its pairs of files, its licence, and its foot. */
-function RepoPage(props: { page: VoiceRepoDetail; tokenSaved: boolean | null }) {
+/** A repository read: its verdict, its pairs of files, its licence, and its foot. Task FW1:
+ *  `tokenRefused` while reading it again was refused for want of a token (the line over the
+ *  page says so): its download would be refused too, so Download is off, with that reason. */
+function RepoPage(props: { page: VoiceRepoDetail; tokenSaved: boolean | null; tokenRefused: boolean }) {
   const { page } = props;
   const downloadRepo = useVoice((s) => s.downloadRepo);
   // The pair the person chose (`null`: the backend's choice), a download on its way, and why
@@ -249,8 +256,14 @@ function RepoPage(props: { page: VoiceRepoDetail; tokenSaved: boolean | null }) 
       <ActionBar
         total={works && pair !== null ? pair.sizeBytes : null}
         warnings={works && pair?.fit === "tooBig" ? [VOICE.detail.tooBig] : []}
-        why={refused !== null ? <GateLine problem={refused} repo={page.repo} size="sm" /> : null}
-        off={false}
+        why={
+          refused !== null ? (
+            <GateLine problem={refused} repo={page.repo} size="sm" />
+          ) : props.tokenRefused ? (
+            <Why>{SETUP.problem.hf_needs_token}</Why>
+          ) : null
+        }
+        off={props.tokenRefused}
         busy={starting}
         planning={false}
         installed={listed}
