@@ -55,16 +55,25 @@ function readBlocks(nodes: readonly Nodes[], lines: string[]): void {
   }
 }
 
+/** Hold inline code apart from the words around it (0.3.0 VP2): `tidy` leaves what is between
+ *  them as it is written, and takes them out. Characters of Unicode's private use area, which a
+ *  reply's text is cleared of first. */
+const CODE_OPEN = "\uE000";
+const CODE_CLOSE = "\uE001";
+const HELD = /[\uE000\uE001]/g;
+
 function readInline(nodes: readonly PhrasingContent[]): string {
   let out = "";
   for (const node of nodes) {
     switch (node.type) {
       case "text":
         // A line break inside a paragraph is a space when read.
-        out += node.value.replace(/\s*\n\s*/g, " ");
+        out += node.value.replace(HELD, "").replace(/\s*\n\s*/g, " ");
         break;
       case "inlineCode":
-        out += node.value;
+        // A line ending inside a code span is a space (as CommonMark reads it), so the code
+        // never spans two lines.
+        out += CODE_OPEN + node.value.replace(HELD, "").replace(/\s*\n\s*/g, " ") + CODE_CLOSE;
         break;
       case "break":
         out += "\n";
@@ -87,9 +96,21 @@ function readInline(nodes: readonly PhrasingContent[]): string {
 const CITATION = /\s*\[[1-9]\d{0,2}(?:\s*,\s*[1-9]\d{0,2}){0,5}\]/g;
 
 /** One line's marks that the parser left as text, mostly because a reply being written has not
- *  closed them yet ("**very", "`npm", "[a link](https://exa"). */
+ *  closed them yet ("**very", "`npm", "[a link](https://exa"). Only the words around inline code
+ *  are tidied: inline code is read as it is written (0.3.0 VP2: "`a*b*c`", "`[1]`"). */
 function tidy(line: string): string {
-  return line
+  // Words and code by turns: the even pieces are words, the odd ones inline code.
+  const pieces = line.split(new RegExp(`${CODE_OPEN}([^${CODE_CLOSE}]*)${CODE_CLOSE}`));
+  return pieces
+    .map((piece, i) => (i % 2 === 1 ? piece : tidyWords(piece, i === 0)))
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Words' marks taken out; a heading's marks only at the start of the line (`first`). */
+function tidyWords(words: string, first: boolean): string {
+  const tidied = words
     .replace(CITATION, "")
     .replace(/!\[/g, "")
     .replace(/\]\(\S*/g, "")
@@ -97,10 +118,9 @@ function tidy(line: string): string {
     .replace(/[*_]{2,}/g, "")
     .replace(/(^|\s)[*_](?=\S)/g, "$1")
     .replace(/(\S)[*_](?=[\s.,;:!?]|$)/g, "$1")
-    .replace(/^\s*#{1,6}(?=\s|$)/, "")
     .replace(/\s+/g, " ")
-    .replace(/ ([.,;:!?])(?=\s|$)/g, "$1")
-    .trim();
+    .replace(/ ([.,;:!?])(?=\s|$)/g, "$1");
+  return first ? tidied.replace(/^\s*#{1,6}(?=\s|$)/, "") : tidied;
 }
 
 // The end of a sentence: a full stop, question or exclamation mark or an ellipsis, with the

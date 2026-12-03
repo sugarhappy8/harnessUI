@@ -55,6 +55,16 @@ describe("speechText: a reply's markdown as the plain words that are read", () =
     expect(speechText("##")).toBe("");
   });
 
+  it("reads inline code as it is written: its marks and brackets are its words (0.3.0 VP2)", () => {
+    expect(speechText("Multiply with `a*b*c` here.")).toBe("Multiply with a*b*c here.");
+    expect(speechText("Pass `**kwargs` and `*args`.")).toBe("Pass **kwargs and *args.");
+    expect(speechText("Write `[1]` for the first source [1].")).toBe("Write [1] for the first source.");
+    expect(speechText("`# not a heading` and `__init__`")).toBe("# not a heading and __init__");
+    // The marks of the words around it still go; a line ending inside it is a space.
+    expect(speechText("**Run** `x_y` *now*.")).toBe("Run x_y now.");
+    expect(speechText("Call `a\n.b()` once.")).toBe("Call a .b() once.");
+  });
+
   it("gives nothing for a reply with nothing to read", () => {
     expect(speechText("")).toBe("");
     expect(speechText("```\ncode only\n```")).toBe("Code block.");
