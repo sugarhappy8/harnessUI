@@ -1164,16 +1164,17 @@ fn load_timeout(files_bytes: u64) -> Duration {
 }
 
 /// Where one of a voice model's files is: in the models folder, or where the person keeps it.
-/// A downloaded file's place is joined one segment at a time, as a download's destination is,
-/// so on Windows both are spelled with the same separators and compare equal as text.
+/// A downloaded file's relative place is joined one segment at a time, as a download's
+/// destination is, so on Windows both are spelled with the same separators and compare equal
+/// as text; a place recorded whole (from the root) stays as it is, as `Path::join` keeps it.
 pub(crate) fn file_path(models_dir: &Path, file: &VoiceFile) -> PathBuf {
-    if file.local {
-        PathBuf::from(&file.path)
-    } else {
-        let mut path = models_dir.to_path_buf();
-        path.extend(file.path.split('/').filter(|s| !s.is_empty()));
-        path
+    let recorded = Path::new(&file.path);
+    if file.local || recorded.has_root() || recorded.is_absolute() {
+        return models_dir.join(recorded);
     }
+    let mut path = models_dir.to_path_buf();
+    path.extend(file.path.split('/').filter(|s| !s.is_empty()));
+    path
 }
 
 /// The launch of a voice model on `candidate`: the backbone with its speech file as the

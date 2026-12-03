@@ -1791,6 +1791,36 @@ fn a_models_file_is_in_the_models_folder_unless_the_person_keeps_it_elsewhere() 
     );
 }
 
+/// A downloaded file's place is spelled as its download's destination is, separator for
+/// separator (on Windows the two were `models\ggml-org/Kokoro/…` and `models\ggml-org\Kokoro\…`,
+/// so a check by text missed a download writing the file); a place recorded whole stays as is.
+#[test]
+fn a_downloaded_files_place_is_spelled_as_its_downloads_destination() {
+    // Nothing is written: both places are only spelled.
+    let root = std::env::temp_dir().join("voice-file-place");
+    let models_dir = root.join("models");
+    let file = |path: &str| VoiceFile {
+        path: path.to_owned(),
+        size: 1,
+        sha256: "0".repeat(64),
+        local: false,
+    };
+    let dest =
+        ::models::download::destination(&models_dir, "ggml-org/Kokoro", "sub/Kokoro-F32.gguf")
+            .unwrap();
+    assert_eq!(
+        file_path(&models_dir, &file("ggml-org/Kokoro/sub/Kokoro-F32.gguf"))
+            .display()
+            .to_string(),
+        dest.display().to_string()
+    );
+    let whole = root.join("elsewhere").join("k.gguf");
+    assert_eq!(
+        file_path(&models_dir, &file(&whole.display().to_string())),
+        whole
+    );
+}
+
 /// Task FW1: the app's clock for the idle stop is a monotonic one, counted from when the
 /// engine was made, so a system clock put forward (a time zone trip, a sync) cannot stop an
 /// engine in use, and one put back cannot keep an idle one loaded for hours.
