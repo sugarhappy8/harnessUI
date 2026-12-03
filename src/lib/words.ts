@@ -2727,6 +2727,21 @@ export const MODEL_DETAIL = {
   topFolder: "Top folder",
 } as const;
 
+/** Beside a model's name when another model in its list has the same name (0.3.0, known item
+ *  D15): Get models' cards, the model sheet and the downloads lists. A model from a Hugging Face
+ *  search is named after its repository, so two files of one repository can share a name. What
+ *  tells them apart is their folder (as `MODEL_DETAIL` says it), else their file's name, else
+ *  their repository. */
+export const SAME_NAME = {
+  folder: MODEL_DETAIL.folder,
+  topFolder: MODEL_DETAIL.topFolder,
+  file: (name: string) => `File: ${name}`,
+  from: (repo: string) => `From ${repo}`,
+  /** The name with what tells it apart, as a screen reader reads it and a button or a question
+   *  names it: "Qwen-Image (BF16) (Top folder)". */
+  named: (name: string, apart: string | null | undefined) => (apart ? `${name} (${apart})` : name),
+} as const;
+
 /** Studio's downloads (Task U7, design 10.3): a model's or a LoRA's download on its card, in the
  *  detail panel and in the top bar's indicator, with Pause or Resume and Cancel, and *Use it*
  *  once a model is ready. Every size is `formatBytes`'s. */

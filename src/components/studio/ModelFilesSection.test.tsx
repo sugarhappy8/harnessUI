@@ -296,6 +296,49 @@ afterEach(() => {
 });
 
 describe("ModelFilesSection", () => {
+  // Known item D15, fix round 1: two files of one repository, installed, get one model name.
+  it("a file another installed model has names that model with what tells it from another of its name", async () => {
+    const repo = "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized";
+    const name = "Qwen-Image-2.1-Uncensored-Omni-Quantized (BF16)";
+    const twin = (path: string): InstalledLocal => {
+      const id = `hf:${repo}:${path}`;
+      return { ...devCopy, id, name, source: "search", model: { ...devCopy.model, id, displayName: name } };
+    };
+    const top = twin("qwen-image-2.1-step90000-BF16.gguf");
+    const deep = twin("qwen-image-2.1-step90000-BF16/diffusion_pytorch_model.safetensors");
+    await load({ ...LOCAL, installed: [top, deep, ...LOCAL.installed] });
+    const files = (id: string, vae: string): ModelFiles => ({
+      ...OTHER_FILES[devCopy.id]!,
+      genModelId: id,
+      slots: [slot("vae", "installed", part("vae", `/home/me/models/${vae}`, 334_000_000))],
+    });
+    vi.mocked(api.studioModelFiles).mockImplementation(async (id) =>
+      id === sdxl.id ? SDXL_FILES : id === top.id ? files(id, "top-vae.safetensors") : id === deep.id ? files(id, "deep-vae.safetensors") : (OTHER_FILES[id] ?? files(id, "x.safetensors")),
+    );
+    await act(async () => {
+      render(
+        <UiProviders>
+          <ModelFilesSection model={sdxl} />
+        </UiProviders>,
+      );
+    });
+    await flush();
+    press(within(row("Decoder (VAE)")).getByRole("button", { name: "Change" }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "A file on this computer" }));
+    });
+    await flush();
+    const a = await screen.findByRole("menuitem", { name: /top-vae\.safetensors/ });
+    within(a).getByText(`from ${name}`);
+    const said = within(a).getByText("Top folder");
+    expect(said.closest("[data-apart]")!.className).toContain("text-fg-muted");
+    within(screen.getByRole("menuitem", { name: /deep-vae\.safetensors/ })).getByText("Folder: qwen-image-2.1-step90000-BF16");
+    // A name of its own says nothing more.
+    const own = screen.getByRole("menuitem", { name: /sdxl\.vae\.safetensors/ });
+    within(own).getByText("from flux-dev-copy");
+    expect(own.querySelector("[data-apart]")).toBeNull();
+  });
+
   it("Files lists each part with its role in words, and Change offers installed, disk and Hugging Face files", async () => {
     await renderSection();
     expect(api.studioModelFiles).toHaveBeenCalledWith(sdxl.id);

@@ -22,9 +22,11 @@ import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
 import { SelectField } from "../ui/SelectField";
 import { FOCUS_RING, OPTION, POPUP } from "../ui/styles";
+import { ApartWords } from "./ApartWords";
 import { DownloadState, useModelDownload } from "./DownloadState";
 import { GateLine } from "./ModelCard";
 import { Licences, PlanParts, warningsFor } from "./PlanParts";
+import { apartWords, installedApart } from "./sameName";
 import { BOX, GHOST_BUTTON, ICON_BUTTON, PANEL_BUTTON, PANEL_CARD, PANEL_SECTION, PRIMARY_BUTTON } from "./styles";
 import type {
   Gate,
@@ -63,6 +65,9 @@ interface InstalledFile {
   genModelId: string;
   /** The model it belongs to, as listed. */
   model: string;
+  /** What tells that model from another installed model of its name (`sameName`); `null` when
+   *  none has it. */
+  apart: string | null;
   role: PartRole;
   path: string;
   sizeBytes: number;
@@ -81,16 +86,29 @@ async function installedFiles(
   read: (genModelId: string) => Promise<ModelFiles>,
 ): Promise<InstalledFile[]> {
   const others = installed.filter((m) => m.id !== model.id && m.kind === model.kind && !m.needsSetup);
+  const said = installedApart(installed);
   const lists = await Promise.all(
-    others.map((m) =>
-      read(m.id)
+    others.map((m) => {
+      const apart = said.get(m.id);
+      return read(m.id)
         .then((files) =>
           files.slots.flatMap((s) =>
-            s.part ? [{ genModelId: m.id, model: m.name, role: s.role, path: s.part.path, sizeBytes: s.part.sizeBytes }] : [],
+            s.part
+              ? [
+                  {
+                    genModelId: m.id,
+                    model: m.name,
+                    apart: apart ? apartWords(apart) : null,
+                    role: s.role,
+                    path: s.part.path,
+                    sizeBytes: s.part.sizeBytes,
+                  },
+                ]
+              : [],
           ),
         )
-        .catch(() => [] as InstalledFile[]),
-    ),
+        .catch(() => [] as InstalledFile[]);
+    }),
   );
   return lists.flat();
 }
@@ -518,6 +536,7 @@ export function ChangeFileMenu(props: { describedBy: string; actions: ChangeActi
                           <bdi dir="ltr">{visiblePath(fileName(f.path))}</bdi>
                         </span>
                         <span className="truncate text-xs text-fg-muted">{FILES.fromModel(f.model)}</span>
+                        {f.apart && <ApartWords apart={f.apart} className="text-xs break-words" />}
                       </span>
                       <span className="ml-auto shrink-0 pl-2 text-xs text-fg-muted tabular-nums">{formatBytes(f.sizeBytes)}</span>
                     </DropdownMenu.Item>
