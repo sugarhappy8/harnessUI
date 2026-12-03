@@ -6276,4 +6276,160 @@ mod tests {
         assert_eq!((disk.volume)(&not_yet), here);
         assert!((disk.free)(&not_yet).is_some());
     }
+
+    // ---- 0.3.0 (Voice): a suggested voice model's download -----------------------------------
+
+    /// The bundled catalog's Kokoro 82M, planned into `models` as `voice_download_suggested`
+    /// plans it.
+    fn kokoro_download(models: &Path) -> crate::voice::models::PlannedDownload {
+        let entry = models::voice::voice_catalog(&models::catalog::Catalog::bundled())
+            .entries
+            .into_iter()
+            .find(|e| e.id == "kokoro-82m-f32")
+            .unwrap();
+        crate::voice::models::plan_download(&entry, models, &[]).unwrap()
+    }
+
+    /// A voice model's download is checked for room as any download is (Task F5), and refused
+    /// before anything is recorded; once recorded, Downloads and Voice tell it by its voice
+    /// model's id, and never take it for a picture or video model or a LoRA.
+    #[tokio::test]
+    async fn a_voice_download_that_will_not_fit_is_refused_and_one_that_fits_names_its_model() {
+        let dir = Scratch::new();
+        let planned = kokoro_download(dir.path());
+        let store = store::Store::open_in_memory().unwrap();
+        let manager = DownloadManager::default();
+        let needs: u64 = planned.files.iter().map(|(spec, _)| spec.size).sum();
+        assert_eq!(needs, 270_230_752);
+
+        let free = free_is(Some(needs + SPACE_MARGIN_BYTES - 1));
+        let err = manager
+            .record_on(&store, &on_d(&free, dir.path()), &planned.meta, &planned.files)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (err.code.as_str(), err.message),
+            (
+                "disk_full",
+                format!(
+                    "Not enough disk space: this needs 1.4 GB and 1.3 GB is free on {}.",
+                    place_on_d(dir.path())
+                )
+            )
+        );
+        assert!(store.list_downloads(None).await.unwrap().is_empty());
+
+        let free = free_is(Some(needs + SPACE_MARGIN_BYTES));
+        let group = new_group(
+            manager
+                .record_on(&store, &on_d(&free, dir.path()), &planned.meta, &planned.files)
+                .await
+                .unwrap(),
+        );
+        let dto = manager.group_dto(&store, &group).await.unwrap().unwrap();
+        assert_eq!(
+            (
+                dto.voice_model_id.as_deref(),
+                dto.label.as_str(),
+                dto.file_count,
+                dto.generator_kind,
+                dto.gen_model_id,
+                dto.lora_id
+            ),
+            (Some("catalog:kokoro-82m-f32"), "Kokoro 82M", 2, None, None, None)
+        );
+        assert_eq!(
+            voice_downloads(&store).await.unwrap(),
+            HashMap::from([("catalog:kokoro-82m-f32".to_owned(), group.clone())])
+        );
+        set_all(&store, &group, S::Completed).await;
+        assert!(voice_downloads(&store).await.unwrap().is_empty(), "done");
+    }
+
+    /// A chat download of the same file never joins a voice model's download (it would add a
+    /// chat model in its place); the voice model asked again follows its own.
+    #[test]
+    fn a_chat_download_never_joins_a_voice_models_download() {
+        let planned = kokoro_download(Path::new("/models"));
+        let dests: Vec<&Path> = planned.files.iter().map(|(_, d)| d.as_path()).collect();
+        let rows: Vec<store::Download> = dests.iter().map(|d| row("v", d, 1, S::Downloading)).collect();
+        let metas = [("v", planned.meta.clone())];
+        assert_eq!(
+            plan(&group_meta(None), &dests, &rows, &metas, &["v"]),
+            Start::Busy { running: true }
+        );
+        assert_eq!(
+            plan(&planned.meta, &dests, &rows, &metas, &["v"]),
+            Start::Join("v".into())
+        );
+    }
+
+    /// A voice model Voice can't run removes only the files its group wrote; a file the
+    /// download found already in place (and only checked) stays. Its words say why.
+    #[tokio::test]
+    async fn a_refused_voice_model_removes_only_the_files_its_group_wrote() {
+        use models::gguf::testing::Writer;
+        let dir = Scratch::new();
+        let models = dir.path().join("models");
+        let planned = kokoro_download(&models);
+        let store = store::Store::open_in_memory().unwrap();
+        let group = DownloadManager::default()
+            .record_group(&store, &planned.meta, &planned.files)
+            .await
+            .unwrap();
+        let (backbone, mmproj) = (&planned.files[0].1, &planned.files[1].1);
+        let write = |dest: &Path, bytes: Vec<u8>| {
+            std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            std::fs::write(dest, bytes).unwrap();
+        };
+        write(
+            backbone,
+            Writer::new()
+                .str("general.architecture", "kokoro")
+                .str("general.type", "model")
+                .build(),
+        );
+        write(
+            mmproj,
+            Writer::new()
+                .str("general.type", "mmproj")
+                .bool("clip.has_gen_audio_encoder", true)
+                .str("clip.gen.audio.projector_type", "moshi_gen")
+                .build(),
+        );
+        set_all(&store, &group, S::Verifying).await;
+        // The download wrote the mmproj; the backbone was in place already.
+        note_written(&store, &group, &mmproj.display().to_string())
+            .await
+            .unwrap();
+
+        let e = register_voice_model(&store, &models, &group, &planned.meta)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (e.code.as_str(), e.message.as_str()),
+            (
+                "voice_cant_run",
+                "Voice can't run this model: it works only in live conversation."
+            )
+        );
+        assert!(store.voice_models().await.unwrap().is_empty());
+        assert!(!mmproj.exists(), "the file the download wrote goes");
+        assert!(backbone.exists(), "the file found in place stays");
+        assert!(store.list_models().await.unwrap().is_empty());
+        assert!(store.list_gen_models().await.unwrap().is_empty());
+    }
+
+    /// A voice model's files all checked but its last step failed: the row says it could not
+    /// be added to Voice, and Resume tries again.
+    #[test]
+    fn a_voice_models_last_step_says_voice() {
+        let planned = kokoro_download(Path::new("/models"));
+        let err = last_step_error(&planned.meta, &AppError::internal("locked"));
+        assert_eq!(
+            err.message,
+            "The voice model was downloaded, but it could not be added to Voice. Something went wrong inside the app."
+        );
+        assert_eq!(err.code, LAST_STEP_FAILED);
+    }
 }
