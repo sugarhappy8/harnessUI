@@ -336,6 +336,21 @@ describe("with a model chosen", () => {
     expect(useVoice.getState().text).toBe("Good morning.");
   });
 
+  it("keeps the composer out of the scrolling list, beside it, so it never covers the last clip (0.3.0 VP2)", async () => {
+    await showVoice({ models: models([KOKORO, QWEN]), clips: CLIPS });
+    const clips = screen.getByRole("region", { name: "Clips" });
+    const scroller = clips.closest(".overflow-y-auto");
+    expect(scroller, "the clips scroll").not.toBeNull();
+    const composer = screen.getByRole("textbox", { name: "Text to speak" }).closest("[data-voice-composer]");
+    expect(composer).not.toBeNull();
+    expect(scroller!.contains(composer)).toBe(false);
+    // A sibling of the scrolling list: the list ends where the composer starts.
+    const beside = [...scroller!.parentElement!.children];
+    expect(beside.indexOf(scroller!)).toBeGreaterThanOrEqual(0);
+    expect(beside.some((el) => el !== scroller && el.contains(composer))).toBe(true);
+    expect(scroller!.compareDocumentPosition(composer!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("app:focus-voice-text puts the cursor in the text box", async () => {
     await showVoice({ models: models([KOKORO]) });
     const box = screen.getByRole("textbox", { name: "Text to speak" });
