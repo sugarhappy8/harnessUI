@@ -493,6 +493,8 @@ pub fn run() {
             {
                 tracing::warn!("clips the app closed on could not be marked as failed: {e}");
             }
+            // A voice's folder the app closed on before its row was saved goes too.
+            tauri::async_runtime::block_on(voice::voices::sweep_orphans(&store, &voice_folder));
             app.manage(voice::clips::Clips::new(voice::clips::ClipDeps {
                 store: store.clone(),
                 speaker: voice_engine.clone(),
