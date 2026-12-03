@@ -462,12 +462,26 @@ async fn preparing_a_model_loads_it_and_keeps_its_voices_and_the_default_its_spe
         let fake = Fake::new();
         let engine = fake.engine();
 
-        let model = prepare(&t.store, &engine, &t.models, "catalog:kokoro-82m-f32")
-            .await
-            .unwrap();
+        // Task X1: the webview is told the models changed, once, with the voices stored.
+        let told = std::sync::Mutex::new(Vec::new());
+        let model = prepare(
+            &t.store,
+            &engine,
+            &t.models,
+            "catalog:kokoro-82m-f32",
+            |stored: &VoiceModel| told.lock().unwrap().push(stored.clone()),
+        )
+        .await
+        .unwrap();
         let voices = Some(vec!["af_heart".to_owned(), "am_adam".to_owned()]);
         let default = default.map(str::to_owned);
         assert_eq!((&model.voices, &model.default_voice), (&voices, &default));
+        let told = told.into_inner().unwrap();
+        assert_eq!(told.len(), 1);
+        assert_eq!(
+            (&told[0].voices, &told[0].default_voice),
+            (&voices, &default)
+        );
         let stored = t
             .store
             .voice_model("catalog:kokoro-82m-f32")
@@ -507,7 +521,9 @@ async fn a_model_with_no_voices_of_its_own_keeps_an_empty_list_and_no_default() 
     }));
     let engine = fake.engine();
 
-    let model = prepare(&t.store, &engine, &t.models, id).await.unwrap();
+    let model = prepare(&t.store, &engine, &t.models, id, |_: &VoiceModel| {})
+        .await
+        .unwrap();
     assert_eq!(
         (model.voices, model.default_voice),
         (Some(Vec::new()), None)
@@ -523,10 +539,18 @@ async fn a_model_with_no_voices_of_its_own_keeps_an_empty_list_and_no_default() 
 async fn preparing_a_model_that_is_not_installed_says_so() {
     let t = T::new();
     let engine = Fake::new().engine();
-    let e = prepare(&t.store, &engine, &t.models, "catalog:kokoro-82m-f32")
-        .await
-        .unwrap_err();
+    let mut told = false;
+    let e = prepare(
+        &t.store,
+        &engine,
+        &t.models,
+        "catalog:kokoro-82m-f32",
+        |_: &VoiceModel| told = true,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(e.code, "voice_no_model");
+    assert!(!told, "nothing changed, so nothing is told");
     assert_eq!(engine.status().state, EngineState::Stopped);
 }
 

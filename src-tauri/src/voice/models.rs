@@ -123,7 +123,9 @@ pub async fn voice_download_suggested(
 }
 
 /// Loads voice model `id` once, so its built-in voices and the one it speaks in by default
-/// are known, and answers it with them. The engine's status shows meanwhile.
+/// are known, and answers it with them. The engine's status shows meanwhile. Once they are
+/// stored, the webview is told the models changed ([`MODELS_CHANGED`]), so every list that
+/// shows the model reads its voices.
 #[tauri::command]
 pub async fn voice_model_prepare(
     window: tauri::WebviewWindow,
@@ -134,7 +136,10 @@ pub async fn voice_model_prepare(
 ) -> AppResult<VoiceModel> {
     only_main_window(window.label())?;
     let models_dir = crate::hub::models_dir(&app).await;
-    prepare(&state.store, &engine, &models_dir, &id).await
+    prepare(&state.store, &engine, &models_dir, &id, |_: &VoiceModel| {
+        let _ = app.emit_to(crate::MAIN_WINDOW, MODELS_CHANGED, ());
+    })
+    .await
 }
 
 /// Deletes voice model `id` and each of its files nothing else uses.
@@ -439,12 +444,14 @@ pub(crate) async fn save_checked(
 /// its built-in voices, in the engine's order, and the one it speaks in by default: the one its
 /// mmproj names (`clip.gen.audio.default_voice`) when it is among them, else the first. A
 /// family with no voices of its own (Qwen3-TTS) records none and no default. Answers the model
-/// as it now is; `voice_no_model` when it is not installed.
+/// as it now is; `voice_no_model` when it is not installed. `changed` is called once the
+/// voices are stored, with the model as it now is (the command tells the webview).
 pub(crate) async fn prepare(
     store: &store::Store,
     engine: &VoiceEngine,
     models_dir: &Path,
     id: &str,
+    changed: impl FnOnce(&VoiceModel),
 ) -> AppResult<VoiceModel> {
     let row = store.voice_model(id).await?.ok_or_else(errors::no_model)?;
     let running = engine.ensure(&row).await?;
@@ -470,7 +477,9 @@ pub(crate) async fn prepare(
         .set_voice_model_voices(id, voices, default_voice)
         .await?
         .ok_or_else(errors::no_model)?;
-    Ok(model_dto(&row))
+    let model = model_dto(&row);
+    changed(&model);
+    Ok(model)
 }
 
 // ---- delete -----------------------------------------------------------------------------------
