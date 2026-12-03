@@ -100,6 +100,19 @@ describe("Settings → Voice", () => {
     for (let i = 1; i < order.length; i++) expect(before(order[i - 1]!, order[i]!), `${i}`).toBe(true);
   });
 
+  it("names the speed chips by the visible words above them (0.3.0 VP2)", async () => {
+    await shown();
+    // A screen reader hears the same words a sighted person reads: the group is
+    // named by the label on the page, not by a second copy of it.
+    const speed = screen.getByRole("group", { name: "Read-aloud speed" });
+    const by = speed.getAttribute("aria-labelledby");
+    expect(by).toBeTruthy();
+    const label = document.getElementById(by!);
+    expect(label?.textContent).toBe("Read-aloud speed");
+    expect(before(label!, speed)).toBe(true);
+    expect(speed.hasAttribute("aria-label")).toBe(false);
+  });
+
   it("sends each change on its own, once", async () => {
     await shown();
     await click(screen.getByRole("switch", { name: "Read replies aloud" }));
