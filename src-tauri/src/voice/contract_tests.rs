@@ -982,6 +982,22 @@ fn every_command_takes_the_contract_s_arguments_and_answers_its_type() {
 
 /// The product code of every Rust file of the app (`src-tauri/src`), by path: tests left out.
 fn product_sources() -> Vec<(PathBuf, String)> {
+    product_sources_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"))
+}
+
+/// Where a Voice code could be written (Task FW2): the app's product code and the voice and
+/// models crates'.
+fn code_sources() -> Vec<(PathBuf, String)> {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates");
+    let mut out = product_sources();
+    out.extend(product_sources_in(&crates.join("voice/src")));
+    out.extend(product_sources_in(&crates.join("models/src")));
+    out
+}
+
+/// The product code of every Rust file under `dir`, by path: a `*_tests.rs` file, and a file's
+/// lines from its first test-only item on, left out.
+fn product_sources_in(dir: &Path) -> Vec<(PathBuf, String)> {
     fn walk(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -1000,7 +1016,7 @@ fn product_sources() -> Vec<(PathBuf, String)> {
         }
     }
     let mut out = Vec::new();
-    walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut out);
+    walk(dir, &mut out);
     out
 }
 
@@ -1022,11 +1038,27 @@ fn codes_in(source: &str) -> BTreeSet<String> {
     out
 }
 
+/// Each quoted word that is `voice_` and then lower-case letters and `_`, however it is
+/// written (Task FW2).
+fn voice_words_in(source: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for rest in source.split("\"voice_").skip(1) {
+        let Some(end) = rest.find('"') else {
+            continue;
+        };
+        let tail = &rest[..end];
+        if !tail.is_empty() && tail.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+            out.insert(format!("voice_{tail}"));
+        }
+    }
+    out
+}
+
 #[test]
 fn every_voice_code_the_backend_can_answer_is_the_contract_s_and_the_reverse() {
     let c = contract();
     let mut found = BTreeSet::new();
-    for (_, source) in product_sources() {
+    for (_, source) in code_sources() {
         found.extend(codes_in(&source));
     }
     let named: BTreeSet<String> = c["errorCodes"]
@@ -1039,6 +1071,48 @@ fn every_voice_code_the_backend_can_answer_is_the_contract_s_and_the_reverse() {
     for code in c["webviewTests"].as_array().unwrap() {
         assert!(named.contains(code.as_str().unwrap()), "{code}");
     }
+}
+
+/// 0.3.0 (Task FW2): a code written another way than the scan above reads (a field set to it,
+/// a function's answer, in the voice or models crate) is still a quoted word, which the
+/// stricter scan finds.
+#[test]
+fn every_quoted_voice_word_is_found_however_it_is_written() {
+    let source = r#"
+        let e = Thing { code: "voice_sneaky".into(), message: m };
+        fn code() -> &'static str { "voice_answered" }
+        let not_one = "voice-clip"; let prefix = "voice_"; let mixed = "voice_Upper";
+    "#;
+    assert_eq!(
+        voice_words_in(source),
+        BTreeSet::from(["voice_answered".to_owned(), "voice_sneaky".to_owned()])
+    );
+}
+
+/// 0.3.0 (Task FW2): every quoted `"voice_…"` word in the product code of the app and of the
+/// voice and models crates is a command's name or a code in the contract, so a code written
+/// another way than [`codes_in`] reads cannot escape the contract.
+#[test]
+fn no_voice_word_in_the_code_is_outside_the_contract() {
+    let c = contract();
+    let codes: BTreeSet<&str> = c["errorCodes"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let mut stray = Vec::new();
+    for (path, source) in code_sources() {
+        for word in voice_words_in(&source) {
+            if !VOICE_COMMANDS.contains(&word.as_str()) && !codes.contains(word.as_str()) {
+                stray.push(format!("{}: {word}", path.display()));
+            }
+        }
+    }
+    assert!(
+        stray.is_empty(),
+        "not commands nor the contract's codes: {stray:?}"
+    );
 }
 
 #[test]
