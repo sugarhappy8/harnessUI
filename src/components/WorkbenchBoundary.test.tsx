@@ -89,3 +89,19 @@ it("draws the panel on the surface and its tabs as a segmented control, with Clo
     }
   }
 });
+
+// [0.3.0 P1 item 11] At 720 px with the panel open nothing scrolls the page sideways: where the
+// tabs do not fit (a wider font, larger text), they scroll inside their own row, and Close stays.
+it("lets the tabs scroll inside their own row, never the page, with Close always in sight", () => {
+  broken.sources = false;
+  render(<Workbench />);
+  const aside = screen.getByRole("complementary", { name: "Workbench" });
+  const list = within(aside).getByRole("tablist", { name: "Workbench tabs" });
+  const classes = (e: Element) => (e as HTMLElement).className.split(" ");
+  for (const c of ["min-w-0", "overflow-x-auto"]) expect(classes(list), c).toContain(c);
+  // The ring of a focused tab (2 px) fits in the list's own padding, so the scrolling row
+  // never cuts it.
+  expect(classes(list)).toContain("p-0.5");
+  for (const t of within(list).getAllByRole("tab")) expect(classes(t), "shrink-0").toContain("shrink-0");
+  expect(classes(within(aside).getByRole("button", { name: "Close the panel" }))).toContain("shrink-0");
+});

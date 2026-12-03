@@ -27,7 +27,7 @@ const TABS: {
  *  under 28rem (the window at its smallest) the tabs lose their icons and some padding, so the
  *  four names and Close still fit on the row. */
 const TAB =
-  "flex items-center gap-1.5 rounded-md px-3 py-1 text-sm whitespace-nowrap hover:text-fg " +
+  "flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1 text-sm whitespace-nowrap hover:text-fg " +
   "aria-selected:bg-surface aria-selected:font-medium aria-selected:text-fg aria-selected:shadow-soft " +
   "@max-md:px-2 " +
   FOCUS_RING;
@@ -52,7 +52,14 @@ export function Workbench() {
       aria-label="Workbench"
     >
       <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2 @max-md:px-2">
-        <div className="flex gap-0.5 rounded-lg bg-bg-muted p-0.5 text-fg-muted" role="tablist" aria-label="Workbench tabs">
+        {/* [0.3.0 P1] Where the four do not fit (a wider font, larger text), they scroll inside
+            this row and the page never scrolls sideways; a focused tab's ring fits in the 2 px
+            padding, so the row does not cut it. */}
+        <div
+          className="flex min-w-0 gap-0.5 overflow-x-auto rounded-lg bg-bg-muted p-0.5 text-fg-muted"
+          role="tablist"
+          aria-label="Workbench tabs"
+        >
           {TABS.map((t) => (
             <button
               key={t.id}
