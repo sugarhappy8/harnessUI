@@ -324,8 +324,8 @@ export function HardwareChips(props: { hardware: HardwareLine }) {
 }
 
 /** One of the view's sections: an icon heading, an optional quiet note and action, then its
- *  cards. */
-function Section(props: { title: string; icon: LucideIcon; note?: string; action?: ReactNode; children: ReactNode }) {
+ *  cards. Voice's Get models has its sections drawn by it too (0.3.0 Task W5). */
+export function Section(props: { title: string; icon: LucideIcon; note?: string; action?: ReactNode; children: ReactNode }) {
   const id = useId();
   const Icon = props.icon;
   return (
@@ -346,7 +346,7 @@ function Section(props: { title: string; icon: LucideIcon; note?: string; action
 }
 
 /** A quiet line in a section: what is on its way, or that there is nothing. */
-function Quiet(props: { children: ReactNode; status?: boolean }) {
+export function Quiet(props: { children: ReactNode; status?: boolean }) {
   return (
     <p className="text-sm text-fg-muted" role={props.status ? "status" : undefined}>
       {props.children}
