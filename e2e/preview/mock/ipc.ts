@@ -40,8 +40,10 @@ import type {
   VoiceSearchResult,
 } from "../../../src/components/voice/types";
 import {
+  analysis as voiceAnalysis,
   APACHE,
   CHATTERBOX,
+  CONSENT as VOICE_CONSENT,
   CLIPS as VOICE_CLIPS,
   download as voiceDownload,
   ENGINE as VOICE_ENGINE,
@@ -136,7 +138,13 @@ const state = {
  *  "Getting this model's voices…" until the page calls `__preview.releaseVoicePrepare()`.
  *  A clip made with Create is spoken piece by piece by itself; the fixture's working clip
  *  moves only when told (`__preview.stepVoiceClip(id)`, `failVoiceClip(id)`), and
- *  `__preview.failVoiceBytes(id)` makes a clip's sound unreadable until `failVoiceBytes(null)`. */
+ *  `__preview.failVoiceBytes(id)` makes a clip's sound unreadable until `failVoiceBytes(null)`.
+ *
+ *  Task W3, making a voice. *Choose files* in *Make a voice* answers two recordings, one of
+ *  which cannot be read ("voice-memo.ogg"); `__preview.dropFiles(paths)` drops files on the
+ *  window. Reading them takes a moment and finds 74 seconds of speech (`&speech=7`: that many,
+ *  for the hint under 10, or under 5 to keep Next off). A name the person already has is
+ *  refused, as the backend refuses it. `&sample=fail`: the sample after Save cannot be spoken. */
 const voiceQuery = new URLSearchParams(location.search);
 const voiceFlag = voiceQuery.get("voice");
 const voiceInstalled: VoiceModel[] =
@@ -284,15 +292,6 @@ function wavBytes(seconds: number): ArrayBuffer {
     view.setInt16(44 + i * 2, Math.round(32767 * loud * Math.sin(2 * Math.PI * pitch * t)), true);
   }
   return bytes;
-}
-
-/** A waveform's peaks for an added audio file: speech in bursts, with pauses. */
-function voicePeaks(seed: number): number[] {
-  return Array.from({ length: 400 }, (_, i) => {
-    const burst = Math.max(0, Math.sin((i + seed * 37) / 23));
-    const grain = 0.5 + 0.5 * Math.sin(i * 1.7 + seed) * Math.sin(i * 0.31);
-    return Math.round(Math.min(1, burst * (0.35 + 0.65 * grain)) * 100) / 100;
-  });
 }
 
 /** How a clip names the voice it was asked for. */
@@ -542,6 +541,10 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       state.local = { ...state.local, installed: state.local.installed.filter((m) => m.id !== a.genModelId) };
       return null;
     case "plugin:dialog|open":
+      // *Make a voice* asks for recordings (its filter names WAV): two, one unreadable.
+      if (JSON.stringify(a.options?.filters ?? []).includes('"wav"')) {
+        return ["/home/me/Recordings/mira-reading.wav", "/home/me/Recordings/voice-memo.ogg"];
+      }
       return "/home/me/Downloads/my model.safetensors";
     case "studio_local_fit": {
       // A clip's time grows with its size and length (a picture's with its size).
@@ -611,26 +614,24 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       voice.prefs = { ...voice.prefs, ...(a.patch ?? {}) };
       return voice.prefs;
     case "voice_consent":
-      return {
-        version: 1,
-        text: "This is my voice, or I have the speaker's permission to clone it. I won't use it to pretend to be someone or to deceive people.",
-        warning: "Cloning a public figure, or anyone without their consent, is not allowed.",
-      };
+      return VOICE_CONSENT;
     case "voice_voices":
       return voice.voices;
     case "voice_reference_analyze": {
-      await new Promise((r) => setTimeout(r, 300));
-      const paths = (a.paths ?? []) as string[];
-      return {
-        files: paths.map((path, index) => ({ index, name: path.split(/[\\/]/).pop() ?? path, seconds: 42 + index * 17, peaks: voicePeaks(index), error: null })),
-        picked: paths.length > 0 ? [{ file: 0, start: 3.2, end: 12.6 }, { file: 0, start: 21, end: 28.4 }] : [],
-        speechSeconds: paths.length > 0 ? 31.5 : 0,
-        problem: null,
-      };
+      // A file whose name has "memo" in it cannot be read; the clearest speech is picked in the
+      // first one read (9.2 s).
+      await new Promise((r) => setTimeout(r, 600));
+      return voiceAnalysis((a.paths ?? []) as string[], Number(voiceQuery.get("speech")) || 74);
     }
     case "voice_reference_preview":
       return wavBytes(((a.parts ?? []) as { start: number; end: number }[]).reduce((n, p) => n + (p.end - p.start), 0));
     case "voice_create_voice": {
+      await new Promise((r) => setTimeout(r, 500));
+      const asked = String(a.voice?.name ?? "").trim().toLowerCase();
+      if (voice.voices.some((v) => v.name.toLowerCase() === asked)) {
+        // As the backend refuses it: without the name (a voice's name is never in an error).
+        throw { code: "voice_name_taken", message: "There is already a voice with that name.", nextStep: "Pick another name.", details: "" };
+      }
       const made: Voice = {
         id: `voice-new-${++voice.made}`,
         name: String(a.voice?.name ?? "New voice"),
@@ -705,7 +706,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "plugin:clipboard-manager|write_text":
       return null;
     case "voice_speak":
-      await new Promise((r) => setTimeout(r, 400));
+      await new Promise((r) => setTimeout(r, voiceQuery.get("sample") ? 1200 : 400));
+      if (voiceQuery.get("sample") === "fail") throw VOICE_ENGINE_STOPPED;
       return wavBytes(Math.max(1, String(a.text ?? "").length / 15));
     case "voice_speak_cancel":
       return null;
@@ -883,6 +885,8 @@ export function installMocks() {
     releaseVoicePrepare: () => {
       for (const release of voice.releasePrepare.splice(0)) release();
     },
+    /** Files dropped on the window, as the webview reports them (Task W3: *Make a voice*). */
+    dropFiles: (paths: string[]) => emit("tauri://drag-drop", { paths, position: { x: 0, y: 0 } }),
     /** Sends an app event, as the backend would (`studio-progress`, `download-progress`…). */
     emit: (event: string, payload: unknown) => emit(event, payload),
   };

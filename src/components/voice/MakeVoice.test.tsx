@@ -39,7 +39,7 @@ const MEMO = "/home/me/Recordings/voice-memo.ogg";
 
 const REFUSED: ErrorInfo = {
   code: "voice_name_taken",
-  message: "A voice called Ada already exists.",
+  message: "There is already a voice with that name.",
   nextStep: "Pick another name.",
   details: "",
 };
@@ -413,7 +413,7 @@ describe("Make a voice: 3 Name and confirm", () => {
     vi.mocked(api.voiceCreateVoice).mockRejectedValueOnce(REFUSED);
     await save();
     expect(stepNow()).toBe("3Name and confirm");
-    expect(inDialog().getByRole("alert").textContent).toContain("A voice called Ada already exists.");
+    expect(inDialog().getByRole("alert").textContent).toContain("There is already a voice with that name.");
     expect((button("Save") as HTMLButtonElement).disabled).toBe(false);
   });
 });
