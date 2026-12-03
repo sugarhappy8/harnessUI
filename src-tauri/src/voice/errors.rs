@@ -455,6 +455,29 @@ pub fn bad_page_mark() -> AppError {
     )
 }
 
+/// The code of [`cant_run`].
+pub const CANT_RUN: &str = "voice_cant_run";
+
+/// A model Voice can't run: its download finished, both headers were read from disk, and the
+/// verdict was not "works" (design 6.3, in its words). Its files are gone again.
+pub fn cant_run(reason: models::voice::CantRun) -> AppError {
+    use models::voice::CantRun;
+    let why = match reason {
+        CantRun::NoSpeechPart => "it has no speech part",
+        CantRun::NewerEngine => "it was made for a newer version of the app",
+        CantRun::Songs => "it makes songs, not speech",
+        CantRun::LiveOnly => "it works only in live conversation",
+        CantRun::NoBackbone => "it has no model file to go with its speech part",
+        CantRun::NotRead => "its files could not be read",
+    };
+    AppError::new(
+        CANT_RUN,
+        format!("Voice can't run this model: {why}."),
+        "Pick another voice model.",
+        format!("the verdict is can't run: {reason:?}"),
+    )
+}
+
 /// What a clip's card notes under its heading, one sentence each.
 pub mod notes {
     /// A piece of the clip ended at the most frames it was allowed: its end may be missing.
@@ -480,6 +503,7 @@ pub mod why {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use models::voice::CantRun;
 
     /// Every sentence is plain: it ends with a full stop, shouts nothing and names no part of
     /// the machinery.
@@ -524,6 +548,12 @@ mod tests {
             save_place_not_full_path(),
             app_closed(),
             bad_page_mark(),
+            cant_run(CantRun::NoSpeechPart),
+            cant_run(CantRun::NewerEngine),
+            cant_run(CantRun::Songs),
+            cant_run(CantRun::LiveOnly),
+            cant_run(CantRun::NoBackbone),
+            cant_run(CantRun::NotRead),
         ];
         for e in &errors {
             for sentence in [&e.message, &e.next_step] {
@@ -600,6 +630,45 @@ mod tests {
         assert_eq!(needs_voice().code, "voice_needs_voice");
         assert_eq!(reference_unreadable("x").code, "voice_audio_unreadable");
         assert_eq!(sound_unreadable("x").code, "voice_engine_failed");
+        assert_eq!(cant_run(CantRun::Songs).code, "voice_cant_run");
+        assert_eq!(CANT_RUN, "voice_cant_run");
+    }
+
+    /// A model refused after its download says why in the design's words (6.3), one reason
+    /// each, and its details name the reason, never a file.
+    #[test]
+    fn a_model_voice_cannot_run_says_why() {
+        for (reason, message) in [
+            (
+                CantRun::NoSpeechPart,
+                "Voice can't run this model: it has no speech part.",
+            ),
+            (
+                CantRun::NewerEngine,
+                "Voice can't run this model: it was made for a newer version of the app.",
+            ),
+            (
+                CantRun::Songs,
+                "Voice can't run this model: it makes songs, not speech.",
+            ),
+            (
+                CantRun::LiveOnly,
+                "Voice can't run this model: it works only in live conversation.",
+            ),
+            (
+                CantRun::NoBackbone,
+                "Voice can't run this model: it has no model file to go with its speech part.",
+            ),
+            (
+                CantRun::NotRead,
+                "Voice can't run this model: its files could not be read.",
+            ),
+        ] {
+            let e = cant_run(reason);
+            assert_eq!(e.message, message, "{reason:?}");
+            assert_eq!(e.next_step, "Pick another voice model.", "{reason:?}");
+            assert!(e.details.starts_with("the verdict is can't run: "), "{}", e.details);
+        }
     }
 
     /// The words the lane's rulings give: a model with no voices of its own, and a clip the
