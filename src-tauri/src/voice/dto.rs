@@ -103,6 +103,100 @@ pub enum VoiceChoice {
     Default,
 }
 
+/// Where a clip is in its making: `"working"`, `"done"`, `"stopped"` or `"failed"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VoiceClipState {
+    /// Its pieces are being spoken, or wait their turn.
+    Working,
+    /// Every piece was spoken.
+    Done,
+    /// It was stopped; the pieces spoken by then are kept.
+    Stopped,
+    /// It failed; the pieces spoken by then are kept, with the error.
+    Failed,
+}
+
+impl From<store::ClipState> for VoiceClipState {
+    fn from(state: store::ClipState) -> Self {
+        match state {
+            store::ClipState::Working => Self::Working,
+            store::ClipState::Done => Self::Done,
+            store::ClipState::Stopped => Self::Stopped,
+            store::ClipState::Failed => Self::Failed,
+        }
+    }
+}
+
+/// One clip of speech made in Voice: an answer of `voice_clip_start` and `voice_clips`, and
+/// the payload of the `voice-clip` event. `Debug` shows the text by its length only.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceClip {
+    /// Its id.
+    pub id: String,
+    /// Higher for a later state of the same clip: the webview keeps only an update with a
+    /// higher one.
+    pub seq: u64,
+    /// What it says.
+    pub text: String,
+    /// Its first line with something in it, for its card's heading.
+    pub first_line: String,
+    /// The installed model it was made with; `None` once that model is deleted.
+    pub model_id: Option<String>,
+    /// That model's name when the clip was made.
+    pub model_name: String,
+    /// The voices it was spoken in ("Mira", "af_heart", "Mira, Tom"), or "voice deleted"
+    /// once a voice of the person's it was spoken in is deleted.
+    pub voice_label: String,
+    /// Where it is in its making.
+    pub state: VoiceClipState,
+    /// Pieces spoken so far (and kept).
+    pub pieces_done: u32,
+    /// Pieces its text was split into.
+    pub pieces_total: u32,
+    /// Its length so far, in seconds.
+    pub seconds: f64,
+    /// Why it failed; `None` unless it did.
+    pub error: Option<AppError>,
+    /// What its card notes, one sentence each.
+    pub notes: Vec<String>,
+    /// When it was started (RFC 3339, UTC, with milliseconds).
+    pub created_at: String,
+}
+
+impl std::fmt::Debug for VoiceClip {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VoiceClip")
+            .field("id", &self.id)
+            .field("seq", &self.seq)
+            .field(
+                "text",
+                &format_args!("<{} characters>", self.text.chars().count()),
+            )
+            .field("model_id", &self.model_id)
+            .field("state", &self.state)
+            .field("pieces_done", &self.pieces_done)
+            .field("pieces_total", &self.pieces_total)
+            .field("seconds", &self.seconds)
+            .field("error", &self.error.as_ref().map(|e| &e.code))
+            .field("notes", &self.notes.len())
+            .field("created_at", &self.created_at)
+            .finish()
+    }
+}
+
+/// One page of clips, newest first: the answer of `voice_clips`. `next` is the mark of the
+/// next page, `None` after the last.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceClipsPage {
+    /// The clips of this page.
+    pub clips: Vec<VoiceClip>,
+    /// What `voice_clips` takes as `before` for the next page; `None` when there is none.
+    pub next: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -190,6 +284,60 @@ mod tests {
             },
             VoiceEngineStatus::default()
         );
+    }
+
+    #[test]
+    fn a_clip_serialises_as_the_contract_shapes_it() {
+        let clip = VoiceClip {
+            id: "c1".into(),
+            seq: 3,
+            text: "Hello there.\nMira: Hi.".into(),
+            first_line: "Hello there.".into(),
+            model_id: None,
+            model_name: "Chatterbox Turbo".into(),
+            voice_label: "default, Mira".into(),
+            state: VoiceClipState::Failed,
+            pieces_done: 1,
+            pieces_total: 2,
+            seconds: 1.5,
+            error: Some(AppError::new("voice_engine_failed", "M.", "N.", "d")),
+            notes: vec!["A part may have been cut short.".into()],
+            created_at: "2026-12-03T10:00:00.000Z".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&clip).unwrap(),
+            json!({
+                "id": "c1", "seq": 3, "text": "Hello there.\nMira: Hi.", "firstLine": "Hello there.",
+                "modelId": null, "modelName": "Chatterbox Turbo", "voiceLabel": "default, Mira",
+                "state": "failed", "piecesDone": 1, "piecesTotal": 2, "seconds": 1.5,
+                "error": {"code": "voice_engine_failed", "message": "M.", "nextStep": "N.", "details": "d"},
+                "notes": ["A part may have been cut short."], "createdAt": "2026-12-03T10:00:00.000Z"
+            })
+        );
+        for (state, word) in [
+            (store::ClipState::Working, "working"),
+            (store::ClipState::Done, "done"),
+            (store::ClipState::Stopped, "stopped"),
+            (store::ClipState::Failed, "failed"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(VoiceClipState::from(state)).unwrap(),
+                json!(word)
+            );
+        }
+        // The text is never printed.
+        let shown = format!("{clip:?}");
+        assert!(
+            !shown.contains("Hello") && !shown.contains("Mira"),
+            "{shown}"
+        );
+        let page = VoiceClipsPage {
+            clips: vec![clip],
+            next: Some("mark".into()),
+        };
+        let page = serde_json::to_value(&page).unwrap();
+        assert_eq!(page["next"], json!("mark"));
+        assert_eq!(page["clips"][0]["id"], json!("c1"));
     }
 
     #[test]

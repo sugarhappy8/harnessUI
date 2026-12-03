@@ -1,0 +1,201 @@
+//! Read aloud with a fake voice engine: the defaults, what is sent, what comes back, the
+//! limit, cancel, and that nothing is kept.
+
+use std::sync::Arc;
+
+use voice::wav;
+
+use super::*;
+use crate::voice::clips::tests::{Answer, PIECE_SECONDS, RATE, Setup, reference_of, setup, soon};
+use crate::voice::prefs::VoicePrefs;
+
+fn reading(s: &Setup) -> Arc<Reading> {
+    Arc::new(Reading::new(s.store.clone(), s.speaker.clone(), s.folder()))
+}
+
+/// Voice's settings with `model` and `voice` as the defaults.
+async fn defaults(s: &Setup, model: Option<&str>, voice: VoiceChoice) {
+    let saved = VoicePrefs {
+        default_model_id: model.map(str::to_owned),
+        default_voice: voice,
+        ..VoicePrefs::default()
+    };
+    prefs::save(&s.store, &saved).await.unwrap();
+}
+
+#[tokio::test]
+async fn read_aloud_speaks_with_the_defaults_and_keeps_nothing() {
+    let s = setup().await;
+    defaults(
+        &s,
+        Some("kokoro"),
+        VoiceChoice::BuiltIn {
+            name: "am_adam".into(),
+        },
+    )
+    .await;
+    let reading = reading(&s);
+
+    let bytes = reading
+        .speak("r1", "Hello there. How are you?", None, None)
+        .await
+        .unwrap();
+
+    let asked = s.speaker.asked();
+    let inputs: Vec<&str> = asked.iter().map(|(_, r)| r.input.as_str()).collect();
+    assert_eq!(inputs, ["Hello there.", "How are you?"]);
+    for (model, request) in &asked {
+        assert_eq!(model, "kokoro");
+        assert_eq!(request.voice.as_deref(), Some("am_adam"));
+        assert_eq!(request.seed, asked[0].1.seed);
+    }
+    // Both pieces, a quarter second apart, labelled.
+    let pcm = wav::parse(&bytes).unwrap();
+    assert_eq!(pcm.rate, RATE);
+    let seconds = pcm.samples.len() as f64 / f64::from(RATE);
+    assert!(
+        (seconds - (2.0 * PIECE_SECONDS + 0.25)).abs() < 0.001,
+        "{seconds}"
+    );
+    assert_eq!(
+        wav::label(&bytes),
+        Some((wav::SOFTWARE.to_owned(), wav::AI_COMMENT.to_owned()))
+    );
+    // Nothing is kept: no clip, no file.
+    assert!(s.store.voice_clips(None, 0).await.unwrap().is_empty());
+    assert!(!s.folder().join("clips").exists());
+    assert!(!s.folder().join(".partial").exists());
+}
+
+#[tokio::test]
+async fn a_model_or_voice_given_is_used_over_the_defaults() {
+    let s = setup().await;
+    defaults(&s, Some("kokoro"), VoiceChoice::Default).await;
+    let reading = reading(&s);
+
+    reading
+        .speak("r1", "Hello.", Some("soprano"), None)
+        .await
+        .unwrap();
+    let mira = VoiceChoice::Own {
+        voice_id: "mira".into(),
+    };
+    // Names are words when reading aloud: "Mira:" is read as written, in the voice asked.
+    reading
+        .speak("r2", "Tom: Hello.", Some("chatterbox"), Some(&mira))
+        .await
+        .unwrap();
+
+    let asked = s.speaker.asked();
+    assert_eq!(asked[0].0, "soprano");
+    assert_eq!(asked[0].1.voice, None);
+    assert_eq!(asked[1].0, "chatterbox");
+    assert_eq!(asked[1].1.input, "Tom: Hello.");
+    assert_eq!(asked[1].1.speaker_ref_wav, Some(reference_of("mira")));
+    assert_eq!(asked[1].1.speaker_ref_text, None);
+    assert_eq!(asked[1].1.lang.as_deref(), Some("en"));
+    assert!(asked[1].1.n_predict.is_some());
+}
+
+#[tokio::test]
+async fn read_aloud_without_a_model_says_so() {
+    let s = setup().await;
+    let reading = reading(&s);
+    let none_chosen = reading.speak("r1", "Hello.", None, None).await.unwrap_err();
+    assert_eq!(none_chosen.code, "voice_no_model");
+
+    // The default was deleted.
+    defaults(&s, Some("deleted-model"), VoiceChoice::Default).await;
+    let gone = reading.speak("r2", "Hello.", None, None).await.unwrap_err();
+    assert_eq!(gone.code, "voice_no_model");
+    assert!(s.speaker.asked().is_empty());
+}
+
+#[tokio::test]
+async fn read_aloud_refuses_what_it_cannot_speak() {
+    let s = setup().await;
+    defaults(&s, Some("kokoro"), VoiceChoice::Default).await;
+    let reading = reading(&s);
+
+    let empty = reading.speak("r1", " \n ", None, None).await.unwrap_err();
+    assert_eq!(empty.code, "voice_text_empty");
+    let marks = reading.speak("r1", "***", None, None).await.unwrap_err();
+    assert_eq!(marks.code, "voice_text_empty");
+    let mira = VoiceChoice::Own {
+        voice_id: "mira".into(),
+    };
+    let not_cloning = reading
+        .speak("r1", "Hello.", None, Some(&mira))
+        .await
+        .unwrap_err();
+    assert_eq!(not_cloning.code, "voice_not_cloning");
+    let no_voice = reading
+        .speak("r1", "Hello.", Some("qwen"), Some(&VoiceChoice::Default))
+        .await
+        .unwrap_err();
+    assert_eq!(no_voice.code, "voice_needs_voice");
+    assert!(s.speaker.asked().is_empty());
+}
+
+#[tokio::test]
+async fn read_aloud_takes_at_most_two_thousand_characters() {
+    let s = setup().await;
+    defaults(&s, Some("kokoro"), VoiceChoice::Default).await;
+    let reading = reading(&s);
+
+    let sentence = "This sentence is read. ";
+    let mut text = sentence.repeat(2000 / sentence.len() + 1);
+    text.truncate(2000);
+    assert_eq!(text.chars().count(), MAX_READ_CHARS);
+    reading.speak("r1", &text, None, None).await.unwrap();
+    assert!(s.speaker.asked().len() > 1, "the text was read in pieces");
+
+    let too_long = format!("{text}a");
+    let refused = reading
+        .speak("r2", &too_long, None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, "bad_request");
+    assert_eq!(
+        refused.message,
+        "Read aloud takes up to 2,000 characters at a time."
+    );
+}
+
+#[tokio::test]
+async fn cancelling_a_read_aloud_request_ends_it_as_cancelled() {
+    let s = setup().await;
+    defaults(&s, Some("kokoro"), VoiceChoice::Default).await;
+    let reading = reading(&s);
+    s.speaker
+        .answer([Answer::UntilCancelled, Answer::UntilCancelled]);
+
+    let first = tokio::spawn({
+        let reading = reading.clone();
+        async move { reading.speak("r1", "One. Two.", None, None).await }
+    });
+    let second = tokio::spawn({
+        let reading = reading.clone();
+        async move { reading.speak("r2", "Three.", None, None).await }
+    });
+    s.speaker.until_asked(2).await;
+
+    // Another id, or none being read, changes nothing.
+    reading.cancel(Some("r9"));
+    reading.cancel(Some("r1"));
+    let cancelled = soon(first).await.unwrap().unwrap_err();
+    assert_eq!(cancelled.code, "voice_cancelled");
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    assert!(!second.is_finished(), "only the request asked is cancelled");
+    // The first's second piece is never asked.
+    assert_eq!(s.speaker.asked().len(), 2);
+
+    reading.cancel(None);
+    let cancelled = soon(second).await.unwrap().unwrap_err();
+    assert_eq!(cancelled.code, "voice_cancelled");
+
+    // A cancel does not outlive the request: the same id reads again.
+    reading.speak("r1", "Again.", None, None).await.unwrap();
+}
