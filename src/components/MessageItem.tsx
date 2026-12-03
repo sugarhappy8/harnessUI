@@ -201,8 +201,9 @@ export const MessageItem = memo(function MessageItem(props: Props) {
     return (
       // The message at the right; beside it, at its last line, its versions and then its small
       // buttons, each further from it than the one before. In the page they come after the
-      // message in that order, which is the order the keyboard reaches them in.
-      <div className="group enter flex flex-row-reverse items-end gap-1">
+      // message in that order, which is the order the keyboard reaches them in. Where the column
+      // is too narrow for both, they go under the message instead of squeezing it.
+      <div className="group enter flex flex-row-reverse flex-wrap items-end gap-1">
         {editing ? (
           <form
             // A card, as Studio's: the message's attachments, its text in a field, then the buttons.
