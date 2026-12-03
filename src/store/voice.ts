@@ -454,6 +454,9 @@ export const useVoice = create<VoiceState>()((set, get) => {
     const asked = ++modelsAsked;
     let models = await api.voiceModels();
     if (asked !== modelsAsked) return;
+    // A model listed before and not now was deleted: what said it was installed is let go.
+    const listed = new Set(models.installed.map((m) => m.id));
+    forget((get().models?.installed ?? []).map((m) => m.id).filter((id) => !listed.has(id)));
     // A model's voices, once a load found them, stay known: a read asked before the load ended
     // may still say they are not.
     const held = new Map(get().models?.installed.map((m) => [m.id, m]));
@@ -474,6 +477,24 @@ export const useVoice = create<VoiceState>()((set, get) => {
       doneDownloads: used.size === 0 ? s.doneDownloads : s.doneDownloads.filter((g) => !used.has(g)),
     }));
     if (modelId !== null && modelId !== before) saveDefault(modelId, get().prefs, models);
+  }
+
+  /** Models `gone` were deleted (0.3.0 VP2): a page read before no longer says it is installed,
+   *  and their finished downloads have nothing left to offer (no "Ready" for a model that is no
+   *  longer here). */
+  function forget(gone: readonly string[]): void {
+    if (gone.length === 0) return;
+    const drop = new Set(gone.flatMap((id) => [...downloadsOf(id)]));
+    set((s) => {
+      const pages = Object.entries(s.repos);
+      const stale = pages.some(([, page]) => page.installedId !== null && gone.includes(page.installedId));
+      return {
+        repos: stale
+          ? Object.fromEntries(pages.map(([repo, page]) => [repo, page.installedId !== null && gone.includes(page.installedId) ? { ...page, installedId: null } : page]))
+          : s.repos,
+        doneDownloads: drop.size === 0 ? s.doneDownloads : s.doneDownloads.filter((g) => !drop.has(g)),
+      };
+    });
   }
 
   /** Reads the engine's status, unless its event said something newer meanwhile. */
@@ -647,6 +668,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
     },
     deleteModel: async (id) => {
       await api.voiceModelDelete(id);
+      forget([id]);
       await readModels();
     },
     refreshEngine: () => readEngine(),

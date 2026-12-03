@@ -168,10 +168,11 @@ function RepoPage(props: { page: VoiceRepoDetail; tokenSaved: boolean | null }) 
   const [problem, setProblem] = useState<ErrorInfo | null>(null);
   const { group, usable } = useRepoDownload(page.repo);
   const installedId = page.installedId;
-  // Installed, and not the model Voice speaks with now (*Use it* would do what has happened).
-  const installedHere = useVoice(
-    (s) => installedId !== null && installedId !== s.modelId && (s.models?.installed.some((m) => m.id === installedId) ?? false),
-  );
+  // Installed while the models list still holds it: a model deleted since the page was read is
+  // not (its Download is offered again).
+  const listed = useVoice((s) => installedId !== null && (s.models?.installed.some((m) => m.id === installedId) ?? false));
+  // And not the model Voice speaks with now (*Use it* would do what has happened).
+  const installedHere = useVoice((s) => listed && installedId !== s.modelId);
   const index = picked ?? page.chosen ?? 0;
   const pair = page.pairs[index] ?? page.pairs[0] ?? null;
   const works = page.verdict.kind === "works";
@@ -238,7 +239,7 @@ function RepoPage(props: { page: VoiceRepoDetail; tokenSaved: boolean | null }) 
         off={false}
         busy={starting}
         planning={false}
-        installed={installedId !== null}
+        installed={listed}
         group={group}
         name={visiblePath(pair ? nameOf(pair.backbone) : page.repo)}
         onUse={

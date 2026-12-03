@@ -59,6 +59,13 @@ const NEEDS_TOKEN: ErrorInfo = {
 
 const TOKEN_LINE = "This model is gated. Add a Hugging Face token in Settings → Hugging Face first.";
 
+const OFFLINE: ErrorInfo = {
+  code: "network",
+  message: "Hugging Face could not be reached.",
+  nextStep: "Check your connection. Everything else in the app works offline.",
+  details: "",
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   useStudio.setState(STUDIO, true);
@@ -192,6 +199,55 @@ describe("a voice model's page", () => {
     expect(foot().queryByRole("button", { name: "Download" })).toBeNull();
     await click(foot().getByRole("button", { name: "Use it" }));
     expect(useVoice.getState().modelId).toBe(DOWNLOADED.id);
+  });
+
+  it("a page read after its download, its model deleted since, and read again refused: the foot offers Download (0.3.0 VP2)", async () => {
+    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail());
+    vi.mocked(api.voiceDownloadRepo).mockResolvedValue("voice-group-chatterbox");
+    const group = download({ id: "voice-group-chatterbox", repo: REPO, label: "chatterbox-turbo", voiceModelId: DOWNLOADED.id });
+    await openPage();
+    ipc.listDownloads.mockResolvedValue([group]);
+    await click(foot().getByRole("button", { name: "Download" }));
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO, DOWNLOADED]));
+    await act(async () => events.download!({ ...group, status: "done", bytesDone: group.bytesTotal }));
+    await flush();
+    foot().getByText("Ready");
+    // Deleted from the model sheet; the page closed and opened again, and its read refused.
+    vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    await act(async () => useVoice.getState().deleteModel(DOWNLOADED.id));
+    await act(async () => useVoice.getState().closeRepo());
+    vi.mocked(api.voiceRepo).mockRejectedValue(OFFLINE);
+    await act(async () => {
+      void useVoice.getState().openRepo(REPO);
+    });
+    await flush();
+    within(screen.getByRole("dialog")).getByText(OFFLINE.message);
+    expect(foot().queryByText("Ready")).toBeNull();
+    expect(foot().queryByText("Installed")).toBeNull();
+    foot().getByRole("button", { name: "Download" });
+  });
+
+  it("a page read as installed, its model deleted since, and read again refused: the foot offers Download, never Installed (0.3.0 VP2)", async () => {
+    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail({ installedId: DOWNLOADED.id }));
+    await openPage([KOKORO, DOWNLOADED]);
+    foot().getByText("Installed");
+    vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    await act(async () => useVoice.getState().deleteModel(DOWNLOADED.id));
+    vi.mocked(api.voiceRepo).mockRejectedValue(OFFLINE);
+    await act(async () => useVoice.getState().refreshRepo(REPO));
+    await flush();
+    expect(foot().queryByText("Installed")).toBeNull();
+    foot().getByRole("button", { name: "Download" });
+  });
+
+  it("says Installed only while the models list holds the model the page names (0.3.0 VP2)", async () => {
+    // Read before the models list knew it was gone (deleted while the page was on its way).
+    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail({ installedId: DOWNLOADED.id }));
+    await openPage([KOKORO]);
+    expect(foot().queryByText("Installed")).toBeNull();
+    foot().getByRole("button", { name: "Download" });
   });
 
   it("a pair that may not fit says so as a warning, and Download stays offered", async () => {
