@@ -311,11 +311,16 @@ function startingVoice(prefs: VoicePrefs, model: VoiceModel | undefined): VoiceC
   return model.voices.includes(voice.name) ? voice : { kind: "default" };
 }
 
+/** The label the backend gives a clip whose voice of the person's was deleted. */
+const DELETED_VOICE = "voice deleted";
+
 /** The voice `clip`'s label names, among the person's voices and `model`'s built-in ones (the
  *  model the composer then holds): "Mira", "af_heart", or the first of "Mira, Tom" that is
  *  found. A clip made with its model's own voice is named by that voice or by the model.
  *  `null` when it cannot be found ("voice deleted", or a voice renamed since). The clip
- *  records the voice by its label only. */
+ *  records the voice by its label only. A model whose voices are not known yet (never loaded)
+ *  is taken at the label's word: one name that is no voice of the person's is its built-in
+ *  voice, kept by that name. */
 function voiceOfClip(clip: VoiceClip, voices: Voice[], model: VoiceModel | undefined): VoiceChoice | null {
   const label = clip.voiceLabel;
   const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -325,7 +330,11 @@ function voiceOfClip(clip: VoiceClip, voices: Voice[], model: VoiceModel | undef
     const builtIn = model?.voices?.find((v) => same(v, name));
     if (builtIn !== undefined) return { kind: "builtIn", name: builtIn };
   }
-  return label.trim() === "" || same(label, clip.modelName) ? { kind: "default" } : null;
+  if (label.trim() === "" || same(label, clip.modelName)) return { kind: "default" };
+  if (model !== undefined && model.voices === null && !label.includes(",") && !same(label, DELETED_VOICE)) {
+    return { kind: "builtIn", name: label.trim() };
+  }
+  return null;
 }
 
 /** The longest a voice's name may be, in characters as a person counts them. */

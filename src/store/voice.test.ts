@@ -839,6 +839,20 @@ describe("one sound at a time", () => {
     stopAllPlayback();
     expect(first).toHaveBeenCalledTimes(1);
   });
+
+  it("a clip whose model's voices are not known yet keeps its built-in voice by its name; a deleted voice is still not found", async () => {
+    const unloaded = { ...KOKORO, voices: null, defaultVoice: null };
+    saved({ models: models([unloaded]) });
+    await useVoice.getState().load();
+    expect(useVoice.getState().makeAgain(clip({ voiceLabel: "bm_george" }))).toEqual({ model: true, voice: true });
+    expect(useVoice.getState().voice).toEqual({ kind: "builtIn", name: "bm_george" });
+    // A voice of the person's is still found as theirs.
+    expect(useVoice.getState().makeAgain(clip({ voiceLabel: "Mira" }))).toEqual({ model: true, voice: true });
+    expect(useVoice.getState().voice).toEqual({ kind: "own", voiceId: "voice-mira" });
+    // A voice that was deleted is no built-in voice, known or not.
+    expect(useVoice.getState().makeAgain(clip({ voiceLabel: "voice deleted" }))).toEqual({ model: true, voice: false });
+    expect(useVoice.getState().voice).toEqual({ kind: "default" });
+  });
 });
 
 describe("making a voice (Task W3)", () => {

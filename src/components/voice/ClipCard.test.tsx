@@ -324,6 +324,17 @@ describe("a finished clip", () => {
     expect(screen.queryByText(/was not found/)).toBeNull();
   });
 
+  it("Make again with a model whose voices are not known yet keeps the built-in voice by its name, and says nothing is missing", async () => {
+    const unloaded = { ...KOKORO, voices: null, defaultVoice: null };
+    await withClips({ models: models([unloaded, QWEN]) });
+    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Make again" }));
+    expect(box().value).toBe(DONE.text);
+    expect(useVoice.getState().voice).toEqual({ kind: "builtIn", name: "bm_george" });
+    expect(screen.getByRole("button", { name: /^Voice: / }).getAttribute("aria-label")).toBe("Voice: bm_george");
+    expect(within(card(DONE.firstLine)).queryByText(/was not found/)).toBeNull();
+    expect(within(card(DONE.firstLine)).queryByRole("status")).toBeNull();
+  });
+
   it("Delete asks first, and deletes only on OK; the card then goes", async () => {
     await withClips();
     vi.mocked(api.voiceClipDelete).mockResolvedValue(undefined);
