@@ -3001,6 +3001,10 @@ export const VOICE = {
   firstRun: {
     title: "Get a voice model",
     intro: "A voice model speaks your text on this computer: free, and nothing is sent.",
+    /** Task WW1: with clips made and no model left, a strip over the clips in the composer's
+     *  place: one line, and the button that opens Get models. */
+    clipsStay: "Your clips stay here. To make new ones, get a voice model.",
+    choose: "Choose a model",
   },
   /** Get models: the top bar's button, and the view it opens. */
   getModels: {

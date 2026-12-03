@@ -19,7 +19,7 @@ vi.mock("./api");
 vi.mock("../studio/api");
 
 const api = await import("./api");
-const { CLIPS, download, ENGINE, KOKORO, models, PREFS, QWEN } = await import("./testing/fixtures");
+const { clip, CLIPS, download, ENGINE, KOKORO, models, PREFS, QWEN } = await import("./testing/fixtures");
 const { click, downloadListener, flush, heard, showVoice } = await import("./testing/voice");
 const { useStudio } = await import("../../store/studio");
 const { useVoice } = await import("../../store/voice");
@@ -208,6 +208,72 @@ describe("with no model chosen", () => {
     expect(screen.queryByRole("textbox", { name: "Text to speak" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Make a clip" })).toBeNull();
+  });
+});
+
+describe("with clips made and no model left (WW1 R2-01)", () => {
+  /** The strip that says to get a model, over the clips. */
+  function strip(): HTMLElement {
+    return screen.getByRole("region", { name: "Get a voice model" });
+  }
+
+  it("keeps every clip, under a short strip that says to get a model, with no composer and no suggested models", async () => {
+    await showVoice({ models: models([]), clips: CLIPS.slice(1) });
+    const clips = screen.getByRole("region", { name: "Clips" });
+    expect(within(clips).getAllByRole("article").map((a) => a.getAttribute("data-voice-clip"))).toEqual(["clip-3", "clip-2", "clip-1"]);
+    within(strip()).getByText("Your clips stay here. To make new ones, get a voice model.");
+    // The strip sits over the clips, and the first run's cards are not drawn.
+    expect(strip().compareDocumentPosition(clips) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("article", { name: "Kokoro 82M" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Text to speak" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
+    // A clip can still be saved, copied and deleted; Make again would fill a composer that is not there.
+    const done = within(screen.getByRole("article", { name: "Chapter one. The house stood at the end of the lane." }));
+    expect(done.getByRole("button", { name: "Save as…" })).toBeTruthy();
+    expect(done.getByRole("button", { name: "Copy text" })).toBeTruthy();
+    expect(done.getByRole("button", { name: "Delete" })).toBeTruthy();
+    expect(done.queryByRole("button", { name: "Make again" })).toBeNull();
+  });
+
+  it("the strip's button opens Get models", async () => {
+    await showVoice({ models: models([]), clips: CLIPS.slice(1) });
+    await click(within(strip()).getByRole("button", { name: "Choose a model" }));
+    expect(screen.getByRole("region", { name: "Get models" })).toBeTruthy();
+  });
+
+  it("with only an older page of clips, still shows the clips' Show older, not the first run", async () => {
+    await showVoice({ models: models([]), clips: [], next: "cursor-30" });
+    expect(strip()).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Clips" })).getByRole("button", { name: "Show older" })).toBeTruthy();
+    expect(screen.queryByText("Nothing made yet.")).toBeNull();
+    expect(screen.queryByRole("article", { name: "Kokoro 82M" })).toBeNull();
+  });
+
+  it("deleting the only model keeps the clips it made in sight", async () => {
+    await showVoice({ models: models([KOKORO]), clips: CLIPS.slice(1) });
+    vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
+    vi.mocked(api.voiceModels).mockResolvedValue(models([]));
+    await act(async () => useVoice.getState().deleteModel(KOKORO.id));
+    await flush();
+    expect(within(screen.getByRole("region", { name: "Clips" })).getAllByRole("article")).toHaveLength(3);
+    expect(strip()).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Text to speak" })).toBeNull();
+  });
+
+  it("the last clip deleted with no model brings the first run back", async () => {
+    await showVoice({ models: models([]), clips: [clip({ id: "only" })] });
+    vi.mocked(api.voiceClipDelete).mockResolvedValue(undefined);
+    await act(async () => useVoice.getState().deleteClip("only"));
+    await flush();
+    expect(screen.queryByRole("region", { name: "Clips" })).toBeNull();
+    expect(screen.getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toContain("Kokoro 82M");
+  });
+
+  it("says why it was opened, when Read aloud opened it", async () => {
+    useStudio.getState().showChat();
+    useVoice.getState().explainGetModels("Get a voice model to read replies aloud.");
+    await showVoice({ models: models([]), clips: CLIPS.slice(1) });
+    within(strip()).getByText("Get a voice model to read replies aloud.");
   });
 });
 

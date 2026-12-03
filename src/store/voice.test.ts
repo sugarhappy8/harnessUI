@@ -369,6 +369,22 @@ describe("the first run", () => {
     expect(isFirstRun(useVoice.getState())).toBe(false);
   });
 
+  it("is not shown while clips are held or an older page of them exists, though no model is left (WW1 R2-01)", async () => {
+    saved({ models: models([KOKORO]), clips: [clip()] });
+    await useVoice.getState().load();
+    vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
+    vi.mocked(api.voiceModels).mockResolvedValue(models());
+    await useVoice.getState().deleteModel(KOKORO.id);
+    expect(useVoice.getState().modelId).toBeNull();
+    expect(isFirstRun(useVoice.getState())).toBe(false);
+    // Only an older page: the clips are still there to be read.
+    useVoice.setState({ clips: [], next: "cursor-30" });
+    expect(isFirstRun(useVoice.getState())).toBe(false);
+    // A clip stopped before any piece was made has no card: it is not a clip to keep in sight.
+    useVoice.setState({ clips: [clip({ state: "stopped", piecesDone: 0 })], next: null });
+    expect(isFirstRun(useVoice.getState())).toBe(true);
+  });
+
   it("never shows with a model installed, whichever read found it, and is back when the last model is deleted", async () => {
     saved({ models: models([KOKORO]) });
     await useVoice.getState().load();

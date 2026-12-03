@@ -259,8 +259,16 @@ function startingModel(models: VoiceModels | null, prefs: VoicePrefs | null): st
 /** The first run's rule, in one place: "Get a voice model" shows while no model is chosen and
  *  none is installed. With one installed and none chosen the store chooses one as it reads the
  *  models (`modelId`), so the two never disagree: the composer is there exactly when a model
- *  is chosen. */
-export function isFirstRun(s: Pick<VoiceState, "modelId" | "models">): boolean {
+ *  is chosen. Task WW1 (R2-01): clips held (a card each: not `forgotten`), or an older page of
+ *  them, are no first run, though no model is left (the only one deleted, whose box says its
+ *  clips stay): the clips stay in sight under a short strip that says to get a model. */
+export function isFirstRun(s: Pick<VoiceState, "modelId" | "models" | "clips" | "next">): boolean {
+  return noModelLeft(s) && s.next === null && !s.clips.some((c) => !forgotten(c));
+}
+
+/** No model chosen and none installed: nothing to make a clip with, so there is no composer
+ *  (the first run, or clips kept with no model left: Task WW1). */
+export function noModelLeft(s: Pick<VoiceState, "modelId" | "models">): boolean {
   return s.modelId === null && (s.models?.installed.length ?? 0) === 0;
 }
 

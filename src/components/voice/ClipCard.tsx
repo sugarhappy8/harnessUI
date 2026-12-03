@@ -8,7 +8,7 @@ import * as ipc from "../../lib/ipc";
 import type { ErrorInfo } from "../../lib/types";
 import { VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
-import { useVoice } from "../../store/voice";
+import { noModelLeft, useVoice } from "../../store/voice";
 import { SavedTo } from "../studio/results";
 import { CARD_BUTTON, GHOST_BUTTON, RUN_CARD } from "../studio/styles";
 import { clock } from "../studio/Working";
@@ -31,7 +31,8 @@ import { chosenModel, voiceName, voiceWords } from "./VoicePicker";
 //   and its details when asked for (a failure the backend gave no reason for still says so).
 // At its foot, a clip's actions, always in one order: *Save as…* (the app's save dialog, then
 // the backend copies the file), *Copy text* (the whole text), *Make again* (puts the text, the
-// voice and the model back in the composer, with the cursor there; it starts nothing) and
+// voice and the model back in the composer, with the cursor there; it starts nothing; with no
+// model left there is no composer, and no Make again: Task WW1) and
 // *Delete* (asked first, through the app's confirm box). Each button says which clip it acts
 // on (the card's heading, read out with its name). An action that fails is said on the card
 // with its next step, never only on the section's banner.
@@ -86,6 +87,8 @@ export function ClipCard(props: { clip: VoiceClip }) {
   const headingId = useId();
   // While the engine starts, a clip's first piece is not being spoken yet.
   const engineStarting = useVoice((s) => s.engine?.state === "starting");
+  // Make again fills the composer, which is not there with no model left (Task WW1).
+  const composing = !useVoice(noModelLeft);
   // An action on its way (the card's buttons wait), why the last one failed, and what the last
   // one has to say (where the file was saved; what Make again could not put back).
   const [busy, setBusy] = useState(false);
@@ -298,10 +301,12 @@ export function ClipCard(props: { clip: VoiceClip }) {
             {copied ? <Check size={14} aria-hidden className="text-success" /> : <Copy size={14} aria-hidden />}
             {copied ? VOICE.clip.copied : VOICE.clip.copyText}
           </button>
-          <button type="button" className={CARD_ACTION} aria-describedby={headingId} onClick={makeAgain}>
-            <RotateCcw size={14} aria-hidden />
-            {VOICE.clip.makeAgain}
-          </button>
+          {composing && (
+            <button type="button" className={CARD_ACTION} aria-describedby={headingId} onClick={makeAgain}>
+              <RotateCcw size={14} aria-hidden />
+              {VOICE.clip.makeAgain}
+            </button>
+          )}
           <button type="button" className={CARD_ACTION} aria-describedby={headingId} disabled={busy} onClick={remove}>
             <Trash2 size={14} aria-hidden />
             {VOICE.clip.delete}

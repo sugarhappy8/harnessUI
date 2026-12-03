@@ -2,12 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as ipc from "../../lib/ipc";
 import { VOICE } from "../../lib/words";
 import { useStudio } from "../../store/studio";
-import { followVoice, isFirstRun, useVoice, voicesUnsure } from "../../store/voice";
+import { followVoice, isFirstRun, noModelLeft, useVoice, voicesUnsure } from "../../store/voice";
 import { ErrorBanner } from "../ErrorBanner";
 import { AddFiles } from "./AddFiles";
 import { Clips } from "./Clips";
 import { Composer } from "./Composer";
-import { FirstRun } from "./EmptyStates";
+import { FirstRun, NoModelStrip } from "./EmptyStates";
 import { GetModelsView } from "./GetModels";
 import { MakeVoice } from "./MakeVoice";
 import { ProcessorNote, TopBar } from "./TopBar";
@@ -28,6 +28,8 @@ import type { VoiceEngineStatus } from "./types";
 // run has no text box and nothing to press but the models' own buttons. A model that finishes
 // installing is chosen by the store as it reads the models, whether Voice is shown then (the
 // composer takes the first run's place, with the cursor in its text box) or shown again later.
+// Task WW1 (R2-01): with clips made and no model left, the clips stay in sight, and a short strip
+// over them takes the composer's place (EmptyStates.tsx `NoModelStrip`).
 //
 // A model that clones and was never loaded may have a voice of its own or none, and until that
 // is known the composer cannot say what Create would speak with. So shown with such a model
@@ -53,6 +55,7 @@ export function VoiceView() {
   const shown = useStudio((s) => s.view === "voice");
   const loaded = useVoice((s) => s.loaded);
   const firstRun = useVoice(isFirstRun);
+  const noModel = useVoice(noModelLeft);
   const getModelsOpen = useVoice((s) => s.getModelsOpen);
   const startedClip = useVoice((s) => s.startedClip);
   const makeVoiceOpen = useVoice((s) => s.makeVoiceOpen);
@@ -136,14 +139,17 @@ export function VoiceView() {
                     <FirstRun />
                   </div>
                 ) : (
-                  <Clips />
+                  <>
+                    {noModel && <NoModelStrip />}
+                    <Clips />
+                  </>
                 ))}
             </div>
           )}
         </main>
-        {/* Only once a model is chosen: the first run has no text box. Get models is a full
-            view: no composer under it. */}
-        {loaded && !getModelsOpen && !firstRun && (
+        {/* Only once a model is chosen: the first run has no text box, nor have clips kept
+            with no model left. Get models is a full view: no composer under it. */}
+        {loaded && !getModelsOpen && !firstRun && !noModel && (
           <div className="shrink-0 px-4 pt-1 pb-3">
             <Composer onMakeVoice={openMakeVoice} onManageVoices={openVoices} />
           </div>
