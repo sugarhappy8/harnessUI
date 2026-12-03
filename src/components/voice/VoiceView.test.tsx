@@ -158,12 +158,37 @@ describe("with no model chosen", () => {
   });
 
   it("opened by Read aloud in a chat with no voice model, says why over the first run and over Get models (0.3.0 W4)", async () => {
-    useVoice.setState({ getModelsWhy: "Get a voice model to read replies aloud." });
+    useStudio.getState().showChat();
+    useVoice.getState().explainGetModels("Get a voice model to read replies aloud.");
     await showVoice({ models: models([]) });
     const firstRun = screen.getByRole("heading", { name: "Get a voice model" }).closest("section")!;
-    within(firstRun).getByText("Get a voice model to read replies aloud.");
+    const why = within(firstRun).getByText("Get a voice model to read replies aloud.");
+    // Plain words, not the accent a link is drawn in (0.3.0 VP2): it is not something to press.
+    expect(why.className).not.toMatch(/text-accent/);
+    expect(why.className).toMatch(/\btext-fg\b/);
     await click(screen.getByRole("button", { name: "Get models" }));
     within(screen.getByRole("region", { name: "Get models" })).getByText("Get a voice model to read replies aloud.");
+  });
+
+  it("lets go of why Read aloud opened it once Voice is left: opened again, it says nothing of reading aloud (0.3.0 VP2)", async () => {
+    useStudio.getState().showChat();
+    useVoice.getState().explainGetModels("Get a voice model to read replies aloud.");
+    await showVoice({ models: models([]) });
+    screen.getByText("Get a voice model to read replies aloud.");
+    await act(async () => useStudio.getState().showChat());
+    await act(async () => useStudio.getState().showVoice());
+    await flush();
+    expect(screen.queryByText("Get a voice model to read replies aloud.")).toBeNull();
+  });
+
+  it("opened by anything but Read aloud, says nothing of reading aloud, even with a reason left from before (0.3.0 VP2)", async () => {
+    useStudio.getState().showChat();
+    // Left from before (asked while Voice was shown, never let go): not this opening's reason.
+    useVoice.setState({ getModelsWhy: "Get a voice model to read replies aloud." });
+    await showVoice({ models: models([]) });
+    expect(screen.queryByText("Get a voice model to read replies aloud.")).toBeNull();
+    await click(screen.getByRole("button", { name: "Get models" }));
+    expect(screen.queryByText("Get a voice model to read replies aloud.")).toBeNull();
   });
 
   it("says nothing of reading aloud once a model is chosen, nor when opened for itself", async () => {
@@ -309,6 +334,21 @@ describe("with a model chosen", () => {
     fireEvent.change(box, { target: { value: "Good morning." } });
     expect(box.value).toBe("Good morning.");
     expect(useVoice.getState().text).toBe("Good morning.");
+  });
+
+  it("keeps the composer out of the scrolling list, beside it, so it never covers the last clip (0.3.0 VP2)", async () => {
+    await showVoice({ models: models([KOKORO, QWEN]), clips: CLIPS });
+    const clips = screen.getByRole("region", { name: "Clips" });
+    const scroller = clips.closest(".overflow-y-auto");
+    expect(scroller, "the clips scroll").not.toBeNull();
+    const composer = screen.getByRole("textbox", { name: "Text to speak" }).closest("[data-voice-composer]");
+    expect(composer).not.toBeNull();
+    expect(scroller!.contains(composer)).toBe(false);
+    // A sibling of the scrolling list: the list ends where the composer starts.
+    const beside = [...scroller!.parentElement!.children];
+    expect(beside.indexOf(scroller!)).toBeGreaterThanOrEqual(0);
+    expect(beside.some((el) => el !== scroller && el.contains(composer))).toBe(true);
+    expect(scroller!.compareDocumentPosition(composer!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("app:focus-voice-text puts the cursor in the text box", async () => {

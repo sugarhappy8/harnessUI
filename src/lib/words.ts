@@ -3086,7 +3086,6 @@ export const VOICE = {
     delete: (name: string) => `Delete ${name}`,
     confirmDelete: (name: string) =>
       `Delete ${name}? The files the app downloaded or copied for it are removed. Clips made with it stay.`,
-    getMore: MODEL_SHEET.getMore,
   },
   /** A clip's card (design 6.5): its progress while it is spoken, what it says once stopped,
    *  and its actions. Why a clip failed and its notes are the backend's words. */
@@ -3260,7 +3259,8 @@ export const VOICE = {
    *  it could not ask (Hugging Face limiting requests, or not reached) is the backend's words. */
   search: {
     label: "Search Hugging Face for voice models",
-    placeholder: "Search Hugging Face: Kokoro, Chatterbox, or a repo name",
+    // Short enough not to be cut at 720 wide (0.3.0 VP2); the field's name says where it searches.
+    placeholder: "Search voice models",
     search: GET_MODELS.search,
     sends: GET_MODELS.searchSends,
     results: GET_MODELS.results,
@@ -3296,6 +3296,8 @@ export const VOICE = {
   result: {
     licence: (id: string) => `Licence: ${id}`,
     noLicence: "No licence named",
+    /** A gated repository's card while whether a token is saved is not known yet (0.3.0 VP2). */
+    gated: "Gated",
   },
   /** A model's page (Task W5): its pairs of files (a model file and its speech part), each with
    *  its size and fit here, and a warning for one that may not fit (a warning, never a refusal). */
@@ -3312,6 +3314,8 @@ export const VOICE = {
     } satisfies Record<VoicePair["fit"], string>,
     tooBig: "This model may not fit this computer. It may fail or be very slow.",
     noPairs: "This repository has no model file and speech part to download together.",
+    /** Under a gated repository's gate line, on the page of one that was not read (0.3.0 VP2). */
+    gatedBody: "Its files are shown once Hugging Face lets this app read them.",
     tryAgain: GET_MODELS.retry,
   },
   /** *Add a model file* (Task W5): a voice model's two files from disk, picked together or one
@@ -3319,7 +3323,6 @@ export const VOICE = {
    *  where they are. */
   add: {
     title: IMPORT.title,
-    choose: "Choose a voice model's two .gguf files: the model file and its speech part. One is enough when the other is beside it.",
     /** The file chooser's filter. */
     fileType: "Voice model",
     tooMany: "Choose one or two files: the model file and its speech part.",

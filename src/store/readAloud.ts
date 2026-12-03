@@ -56,7 +56,9 @@ const SECOND_PIECE = 400;
 
 /** One reading: the sentences still to ask for, and what is on its way. */
 interface Session {
-  key: ReadKey;
+  /** What it reads; `null` once no reply on screen shows it (a reply being written that ended
+   *  with nothing stored: what was queued is read to its end, under no button). */
+  key: ReadKey | null;
   queue: string[];
   /** More sentences may come (the reply is still being written). */
   open: boolean;
@@ -79,6 +81,8 @@ let element: HTMLAudioElement | null = null;
 /** Following the reply being written, while it is read (`followReplies`). */
 interface Following {
   chatId: number;
+  /** The newest message stored when the reply began: its stored reply comes after it. */
+  after: number;
   /** Its text as last seen. */
   text: string;
   /** How many of its sentences were queued. */
@@ -131,7 +135,7 @@ useVoice.subscribe((now, before) => {
 
 /** Opens Voice, which says that reading aloud needs a voice model (design 6.6). */
 export function openVoiceForModel(): void {
-  useVoice.setState({ getModelsWhy: READ_ALOUD.noModel });
+  useVoice.getState().explainGetModels(READ_ALOUD.noModel);
   window.dispatchEvent(new CustomEvent("app:open-voice"));
 }
 
@@ -283,9 +287,12 @@ function end(s: Session, error?: ErrorInfo): void {
   playbackEnded(s.interrupt);
   const current = session === s;
   if (current) session = null;
+  // A failure is said under its reply; with none on screen, only its code is kept, in the log.
+  if (error && s.key === null) console.warn("Read aloud: a reading under no reply failed", error.code);
+  const key = s.key;
   useReadAloud.setState((st) => ({
     ...(current ? { reading: null, playing: false } : {}),
-    ...(error ? { failed: { ...st.failed, [String(s.key)]: error } } : {}),
+    ...(error && key !== null ? { failed: { ...st.failed, [String(key)]: error } } : {}),
   }));
 }
 
@@ -297,7 +304,7 @@ function failed(s: Session, e: unknown): void {
   if (error.code === "voice_no_model") {
     // Pressed by the person: Voice opens and says why. While a reply is written, it is said
     // under the reply instead, with Open Voice: the chat does not change under the person.
-    if (s.key === LIVE) return end(s, failure(READ_ALOUD.noModel, error.code));
+    if (s.key === LIVE || s.key === null) return end(s, failure(READ_ALOUD.noModel, error.code));
     end(s);
     return openVoiceForModel();
   }
@@ -338,20 +345,24 @@ function followText(text: string): void {
 }
 
 /** The reply was written to its end: its last sentences are read, and the reading goes on under
- *  the stored reply's id (its button stops it); a failure moves there too. */
+ *  the stored reply's id (its button stops it); a failure moves there too. With no stored reply
+ *  for it (never an older one: 0.3.0 VP2), what was queued is read to its end, then the reading
+ *  ends; it is no longer the reply being written's. */
 function turnEnded(): void {
   if (following === null) return;
   queueLive(readySentences(following.text, true));
+  const after = following.after;
   following = null;
-  const last = [...(useApp.getState().detail?.messages ?? [])].reverse().find((m) => m.role === "assistant" && m.text);
+  const last = [...(useApp.getState().detail?.messages ?? [])]
+    .reverse()
+    .find((m) => m.role === "assistant" && m.text && m.id > after);
   const s = session?.key === LIVE ? session : null;
   if (s) {
     s.open = false;
     s.wake?.();
-    if (last) {
-      s.key = last.id;
-      useReadAloud.setState((st) => ({ reading: st.reading === LIVE ? last.id : st.reading }));
-    }
+    const key = last ? last.id : null;
+    s.key = key;
+    useReadAloud.setState((st) => ({ reading: st.reading === LIVE ? key : st.reading }));
   }
   const failedLive = useReadAloud.getState().failed[LIVE];
   if (failedLive && last) {
@@ -378,9 +389,14 @@ function turnStarted(g: Generation): void {
   useReadAloud.setState((st) => ({ failed: without(st.failed, LIVE) }));
   const open = useApp.getState().detail?.chat.id === g.chatId;
   if (useVoice.getState().prefs?.readAloud && open && useStudio.getState().view === "chat") {
-    following = { chatId: g.chatId, text: "", queued: 0 };
+    following = { chatId: g.chatId, after: newestStored(), text: "", queued: 0 };
     followText(g.text);
   }
+}
+
+/** The id of the newest message the open chat has stored (0 with none). */
+function newestStored(): number {
+  return Math.max(0, ...(useApp.getState().detail?.messages ?? []).map((m) => m.id));
 }
 
 /** *Try again* under the reply being written: reads it again from its start. */
@@ -388,7 +404,7 @@ export function retryLive(): void {
   useReadAloud.getState().dismiss(LIVE);
   const { generation, detail } = useApp.getState();
   if (generation === null || detail?.chat.id !== generation.chatId) return;
-  following = { chatId: generation.chatId, text: "", queued: 0 };
+  following = { chatId: generation.chatId, after: newestStored(), text: "", queued: 0 };
   followText(generation.text);
 }
 

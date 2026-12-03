@@ -1,6 +1,6 @@
 import { useId } from "react";
 import clsx from "clsx";
-import { CircleSlash, Download, Heart, History } from "lucide-react";
+import { CircleSlash, Download, Heart, History, LockKeyhole } from "lucide-react";
 import type { DownloadGroup } from "../../lib/types";
 import { GET_MODELS, updatedWhen, VOICE } from "../../lib/words";
 import { useDownloads } from "../../store/downloads";
@@ -34,6 +34,21 @@ const ONE_VOICE = new Set(["soprano"]);
 export function reasonWords(reason: CantRunReason): string {
   return (VOICE.verdict.reasons as Record<string, string>)[reason] ?? VOICE.verdict.reasons.notRead;
 }
+
+/** Why a model cannot run, as its card and its page's foot both say it (0.3.0 VP2): the slash
+ *  in red, then the reason. */
+export function CantRunLine(props: { reason: CantRunReason; id?: string }) {
+  return (
+    <p id={props.id} data-voice-cant-run className="flex items-start gap-1.5 text-sm text-fg-muted">
+      <CircleSlash size={14} aria-hidden className="mt-0.5 shrink-0 text-danger" />
+      {reasonWords(props.reason)}
+    </p>
+  );
+}
+
+/** A small pill under a result (its licence; "Gated" while whether a token is saved is not
+ *  known). */
+const PILL = "inline-flex max-w-full items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs text-fg-muted";
 
 /** A verdict in the design's words (6.3): "Works in Voice · Clones voices", "Works in Voice ·
  *  Built-in voices", "Works in Voice · One voice", "Should work in Voice · not tried yet",
@@ -115,7 +130,10 @@ export function ResultCard(props: { result: VoiceSearchResult; tokenSaved: boole
   const name = slash < 0 ? repo : repo.slice(slash + 1);
   const author = slash < 0 ? "" : repo.slice(0, slash);
   const updated = result.updated === null ? Number.NaN : Date.parse(result.updated);
-  const gated = (page?.gated ?? result.gated) && props.tokenSaved === false;
+  // Gated: the full line, with *Open Settings*, once it is known no token is saved; a plain
+  // "Gated" pill while that is not known yet (nothing to press that may not be needed).
+  const gatedRepo = page?.gated ?? result.gated;
+  const gated = gatedRepo && props.tokenSaved === false;
   return (
     <article aria-label={repo} data-voice-result-card className={RESULT_CARD}>
       {/* Above the button's area, so its tooltip shows on hover too. */}
@@ -146,12 +164,7 @@ export function ResultCard(props: { result: VoiceSearchResult; tokenSaved: boole
           </p>
         )}
       </div>
-      {verdict?.kind === "cantRun" && (
-        <p id={reasonId} className="flex items-start gap-1.5 text-sm text-fg-muted">
-          <CircleSlash size={14} aria-hidden className="mt-0.5 shrink-0 text-danger" />
-          {reasonWords(verdict.reason)}
-        </p>
-      )}
+      {verdict?.kind === "cantRun" && <CantRunLine id={reasonId} reason={verdict.reason} />}
       <p className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-fg-muted">
         <span className="inline-flex items-center gap-1">
           <Download size={12} aria-hidden />
@@ -169,14 +182,17 @@ export function ResultCard(props: { result: VoiceSearchResult; tokenSaved: boole
         )}
       </p>
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <span
-          data-voice-licence={result.licence === null ? "none" : "named"}
-          className="inline-flex max-w-full items-center rounded-full border border-border px-2 py-0.5 text-xs text-fg-muted"
-        >
+        <span data-voice-licence={result.licence === null ? "none" : "named"} className={PILL}>
           <span className="truncate">
             <bdi dir="ltr">{result.licence === null ? VOICE.result.noLicence : VOICE.result.licence(visiblePath(result.licence))}</bdi>
           </span>
         </span>
+        {gatedRepo && props.tokenSaved === null && !group && (
+          <span data-voice-gated className={PILL}>
+            <LockKeyhole size={11} aria-hidden className="shrink-0" />
+            {VOICE.result.gated}
+          </span>
+        )}
       </div>
       {gated && !group && <GateLine problem="hf_needs_token" repo={result.repo} />}
       {group && (

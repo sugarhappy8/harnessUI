@@ -19,7 +19,8 @@ import type { VoiceFilesInspection, VoiceModel } from "./types";
 // question, imported, not copied). It is open while the store's `addFilesOpen` is, from Get
 // models' header and the model sheet's foot. Its steps:
 // 1. the app's file chooser opens at once, for one or two .gguf files (a voice model is a model
-//    file and its speech part); closed without a file, so does the dialog;
+//    file and its speech part); the dialog opens only once files are chosen (0.3.0 VP2: closed
+//    without a file, nothing of the app's showed behind it);
 // 2. the files are read (`voice_inspect_files`; with one file, the backend looks beside it for the
 //    other half), and what was found is said: the model's name and size, its verdict in the
 //    design's words, and the two files (or "Not found");
@@ -35,7 +36,7 @@ import type { VoiceFilesInspection, VoiceModel } from "./types";
 
 /** Where the dialog is. */
 type Step =
-  /** The file chooser is open. */
+  /** The file chooser is open, the first time: the dialog is not shown yet. */
   | { at: "choosing" }
   /** More than two files were chosen: none is read. */
   | { at: "tooMany" }
@@ -131,6 +132,7 @@ export function AddFiles() {
   const files = step.at === "read" || step.at === "adding" || step.at === "done" ? step.files : null;
   const works = files !== null && files.verdict.kind === "works" && files.backbone !== null && files.mmproj !== null;
   const canAdd = step.at === "read" && works;
+  if (step.at === "choosing") return null;
 
   return (
     <Dialog.Root open onOpenChange={(o) => !o && !adding && close()}>
@@ -149,14 +151,15 @@ export function AddFiles() {
           }}
           className={DIALOG_PANEL}
         >
-          <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3">
+          <div className="flex items-center justify-between gap-3 px-5 pt-3.5 pb-2">
             <Dialog.Title className="text-title">{VOICE.add.title}</Dialog.Title>
             <Dialog.Close aria-label={UI.close} disabled={adding} className={DIALOG_CLOSE}>
               <X className="size-4" aria-hidden />
             </Dialog.Close>
           </div>
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pb-4">
-            {step.at === "choosing" && <p className="text-sm text-fg-muted">{VOICE.add.choose}</p>}
+          {/* Spaced tighter than Studio's (0.3.0 VP2), so a model's two files and both ways to add
+              it fit a 720x480 window without scrolling. */}
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pb-2">
             {step.at === "tooMany" && <Problem error={said(VOICE.add.tooMany)} />}
             {(step.at === "reading" || step.at === "failed") &&
               step.paths.map((p) => <FileHead key={p} name={visiblePath(nameOf(p))} meta={null} tone="muted" />)}
@@ -184,7 +187,7 @@ export function AddFiles() {
               </p>
             )}
           </div>
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-3">
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-2.5">
             {(step.at === "failed" || step.at === "tooMany" || (step.at === "read" && !canAdd)) && (
               <button type="button" onClick={() => void choose(false)} className={`${SECONDARY_BUTTON} mr-auto`}>
                 {VOICE.add.chooseOther}
@@ -224,13 +227,13 @@ function Found(props: { files: VoiceFilesInspection }) {
     [VOICE.detail.speech, props.files.mmproj],
   ];
   return (
-    <section aria-labelledby={id} className="flex flex-col gap-1.5">
+    <section aria-labelledby={id} className="flex flex-col gap-1">
       <h3 id={id} className="text-section">
         {VOICE.add.found}
       </h3>
       <dl className="flex flex-col divide-y divide-border rounded-xl border border-border">
         {rows.map(([label, path]) => (
-          <div key={label} className="flex items-center justify-between gap-3 px-3 py-1.5 text-sm">
+          <div key={label} className="flex items-center justify-between gap-3 px-3 py-1 text-sm">
             <dt className="shrink-0 text-fg-muted">{label}</dt>
             <dd className={path === null ? "text-warning" : "min-w-0 truncate"} title={path === null ? undefined : visiblePath(path)}>
               {path === null ? VOICE.add.notFound : <bdi dir="ltr">{visiblePath(nameOf(path))}</bdi>}

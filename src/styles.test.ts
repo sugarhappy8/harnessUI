@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { SwitchField } from "./components/ui/SwitchField";
 
 // [0.3.0 P1 items 8 and 10] The theme's colours and the primary button's focus mark, read from
 // styles.css as text: jsdom draws nothing and knows no cascade layers. The ratios are WCAG's.
@@ -102,5 +105,37 @@ describe("the primary button's focus mark (0.3.0 P1)", () => {
     const rule = css.slice(at, css.indexOf("}", at));
     expect(rule).toMatch(/outline:\s*2px solid var\(--focus\);/);
     expect(rule).toMatch(/outline-offset:\s*2px;/);
+  });
+});
+
+// [0.3.0 VP2 item 15] A switch that is off was a track of --bg-muted on the dialog's white or
+// near-black: 1.2:1 in light and 1.1:1 in dark, so in dark the switch all but vanished, and its
+// thumb (the dialog's own colour) with it. The off track is filled with --switch-off, 3:1 or more
+// against the page, the grey and a dialog (WCAG 1.4.11), and the thumb stands out from it the same.
+describe("an off switch (0.3.0 VP2)", () => {
+  afterEach(cleanup);
+  const grounds = (theme: string) => ["bg", "bg-subtle", "surface"].map((name) => [name, rgb(token(theme, name))] as const);
+
+  it("has a track at 3:1 or more against the page, the grey and a dialog, in both themes", () => {
+    for (const [theme, decls] of [["light", LIGHT], ["dark", DARK]] as const) {
+      const off = rgb(token(decls, "switch-off"));
+      for (const [name, ground] of grounds(decls)) {
+        expect(ratio(off, ground), `${theme} off track on --${name}`).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+
+  it("keeps the dark one the same whether the system or the person picked it", () => {
+    expect(token(DARK_BY_SYSTEM, "switch-off")).toBe(token(DARK, "switch-off"));
+    expect(css).toMatch(/--color-switch-off:\s*var\(--switch-off\);/);
+  });
+
+  it("is what SwitchField's track is filled with while off, its thumb in the dialog's colour on it", () => {
+    render(createElement(SwitchField, { label: "Read replies aloud", checked: false, onChange: () => undefined }));
+    const track = screen.getByRole("switch", { name: "Read replies aloud" });
+    expect(track.className).toMatch(/(^|\s)bg-switch-off(\s|$)/);
+    expect(track.className).not.toMatch(/(^|\s)bg-bg-muted(\s|$)/);
+    expect(track.className).toMatch(/data-\[state=checked\]:bg-accent/);
+    expect(track.firstElementChild!.className).toMatch(/(^|\s)bg-surface(\s|$)/);
   });
 });

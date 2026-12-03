@@ -787,6 +787,17 @@ describe("Read aloud (0.3.0 W4)", () => {
     screen.getByRole("button", { name: "Getting the voice ready…" });
   });
 
+  it("a reply with no words to read says so in a plain note, with no Try again (0.3.0 VP2)", async () => {
+    await shown(reply({ text: "<br>\n\n---" }));
+    await press("Read aloud");
+    expect(asked).toEqual([]);
+    const note = screen.getByText("This reply has no words to read aloud.");
+    // A note, not a failure: nothing went wrong, and reading it again would find nothing again.
+    expect(note.closest("[role=alert]")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
   it("says why Voice runs on the processor under the reply from the moment it gets ready (design 6.2)", async () => {
     // In the app, where the engine's status can be read.
     ipcMock.isTauri.mockReturnValue(true);

@@ -1053,6 +1053,40 @@ describe("Get models: a repository's page, its download, and adding files (Task 
     stop();
   });
 
+  it("a model deleted: a page read before no longer says it is installed, and its finished download offers nothing (0.3.0 VP2)", async () => {
+    const DOWNLOADED = { ...CHATTERBOX, id: "repo:0123456789abcdef", source: "search" as const };
+    saved({ models: models([KOKORO]) });
+    await useVoice.getState().load();
+    const stop = followVoice();
+    await flush();
+    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail());
+    await useVoice.getState().openRepo(REPO);
+    const done = download({ id: "voice-group-chatterbox", repo: REPO, status: "done", voiceModelId: DOWNLOADED.id });
+    useDownloads.setState({ groups: [done] });
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO, DOWNLOADED]));
+    heard.download!(done);
+    await flush();
+    expect(useVoice.getState().repos[REPO]?.installedId).toBe(DOWNLOADED.id);
+    expect(useVoice.getState().doneDownloads).toEqual(["voice-group-chatterbox"]);
+    vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    await useVoice.getState().deleteModel(DOWNLOADED.id);
+    expect(useVoice.getState().repos[REPO]?.installedId).toBeNull();
+    expect(useVoice.getState().doneDownloads).toEqual([]);
+    stop();
+  });
+
+  it("a model gone from the models list as they are read again (deleted elsewhere) is forgotten the same way (0.3.0 VP2)", async () => {
+    const DOWNLOADED = { ...CHATTERBOX, id: "repo:0123456789abcdef", source: "search" as const };
+    saved({ models: models([KOKORO, DOWNLOADED]) });
+    await useVoice.getState().load();
+    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail({ installedId: DOWNLOADED.id }));
+    await useVoice.getState().openRepo(REPO);
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    await useVoice.getState().refreshModels();
+    expect(useVoice.getState().repos[REPO]?.installedId).toBeNull();
+  });
+
   it("opens and closes Add a model file", () => {
     expect(useVoice.getState().addFilesOpen).toBe(false);
     useVoice.getState().showAddFiles(true);

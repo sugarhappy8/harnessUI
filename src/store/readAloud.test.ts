@@ -368,6 +368,52 @@ describe("Read replies aloud: the reply being written", () => {
     expect(readState(useReadAloud.getState(), 5)).toBe("idle");
   });
 
+  it("a reply that ends with nothing stored: what was queued is read to its end, then the reading ends, no longer under the reply being written (0.3.0 VP2)", async () => {
+    useVoice.setState({ prefs: { ...PREFS, readAloud: true } });
+    unfollow = followReplies();
+    await send();
+    emit({ type: "content", text: "One sentence here. Two sentences here. Three" });
+    await flush();
+    asked[0]!.answer();
+    await flush();
+    expect(readState(useReadAloud.getState(), LIVE)).toBe("playing");
+    // It ends, and the chat as stored holds no reply for it.
+    emit({ type: "finished", status: "complete", message: null });
+    await flush();
+    expect(useApp.getState().generation).toBeNull();
+    expect(useReadAloud.getState().reading).not.toBe(LIVE);
+    expect(readState(useReadAloud.getState(), LIVE)).toBe("idle");
+    // The sentences already queued are still read...
+    asked[1]!.answer();
+    await flush();
+    await ended();
+    asked[2]!.answer();
+    await flush();
+    await ended();
+    expect(sentencesSaid()).toEqual(["One sentence here.", "Two sentences here.", "Three"]);
+    await ended();
+    // ...and then it is over: nothing is asked or played any more.
+    expect(useReadAloud.getState().reading).toBeNull();
+    expect(asked).toHaveLength(3);
+    expect(audio().paused).toBe(true);
+  });
+
+  it("a reply that ends with nothing stored never moves its reading onto an older reply (0.3.0 VP2)", async () => {
+    useVoice.setState({ prefs: { ...PREFS, readAloud: true } });
+    stored = chat(1, [message(2, "user", "Hello"), message(3, "assistant", "Hello there. How can I help?")]);
+    useApp.setState({ detail: stored });
+    unfollow = followReplies();
+    await send();
+    emit({ type: "content", text: "One sentence here. Two" });
+    await flush();
+    asked[0]!.answer();
+    await flush();
+    emit({ type: "finished", status: "complete", message: null });
+    await flush();
+    expect(readState(useReadAloud.getState(), 3)).toBe("idle");
+    expect(readState(useReadAloud.getState(), LIVE)).toBe("idle");
+  });
+
   it("drops an attempt the app threw away, and reads the one that replaced it", async () => {
     useVoice.setState({ prefs: { ...PREFS, readAloud: true } });
     unfollow = followReplies();

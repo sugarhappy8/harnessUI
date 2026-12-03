@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { RadioGroup } from "radix-ui";
+import clsx from "clsx";
 import { CircleCheck, RotateCw } from "lucide-react";
 import type { ErrorInfo } from "../../lib/types";
 import { MODEL_DETAIL, VOICE } from "../../lib/words";
@@ -14,7 +15,7 @@ import { SECONDARY_BUTTON } from "../studio/styles";
 import type { Gate } from "../studio/types";
 import { SlideOver } from "../ui/SlideOver";
 import { FOCUS_RING } from "../ui/styles";
-import { useRepoDownload, reasonWords, VerdictBadge } from "./ModelCard";
+import { CantRunLine, useRepoDownload, VerdictBadge } from "./ModelCard";
 import { pickModelAndFocus } from "./SuggestedModels";
 import type { VoicePair, VoiceRepoDetail } from "./types";
 
@@ -58,6 +59,22 @@ function gateCode(e: ErrorInfo | null): "hf_needs_token" | "hf_needs_terms" | nu
   return e?.code === "hf_needs_token" || e?.code === "hf_needs_terms" ? e.code : null;
 }
 
+/** What a gated repository needs: Studio's gate line (*Open Settings* for a token, the model's
+ *  page for its terms), with *Try again* for the terms (accepted on Hugging Face, nothing in the
+ *  app says so). */
+function Gate(props: { problem: "hf_needs_token" | "hf_needs_terms"; repo: string; wide?: boolean }) {
+  return (
+    <div className={clsx("flex flex-col gap-2", props.wide ? "items-stretch" : "items-start")}>
+      <GateLine problem={props.problem} repo={props.repo} size="sm" />
+      {props.problem === "hf_needs_terms" && (
+        <div>
+          <TryAgain repo={props.repo} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** *Try again*: the repository is read again. */
 function TryAgain(props: { repo: string }) {
   return (
@@ -84,6 +101,8 @@ export function ModelDetail() {
   // Whether a Hugging Face token is saved: asked while a gated repository is shown.
   const tokenSaved = useTokenSaved(detail !== null && (gate !== null || (page?.gated ?? false)));
   const needsToken = gate === "hf_needs_token" || (page !== null && page.gated && unread && tokenSaved !== true);
+  // What the page's own foot says of a gate (a gated repository whose files were not read).
+  const pageGate = page !== null && page.gated && unread && tokenSaved !== null ? (tokenSaved ? "hf_needs_terms" : "hf_needs_token") : null;
 
   // Settings closed (a token may have been saved there): a repository that could not be read
   // for want of one is read again.
@@ -100,6 +119,11 @@ export function ModelDetail() {
         <div className="flex min-h-full flex-col gap-4">
           {detailError && gate === null && (
             <ErrorBanner error={detailError} action={{ label: VOICE.detail.tryAgain, onClick: () => void useVoice.getState().refreshRepo(detail) }} />
+          )}
+          {/* A page read before and refused when read again (0.3.0 VP2): what it needs, over the
+              page as it was read, unless the page's foot says it already. */}
+          {page !== null && gate !== null && gate !== pageGate && (
+            <Gate problem={gate} repo={detail} wide />
           )}
           {page !== null ? (
             <RepoPage key={`${page.repo}@${page.revision}`} page={page} tokenSaved={tokenSaved} />
@@ -119,13 +143,12 @@ export function ModelDetail() {
 }
 
 /** A repository Hugging Face would not let be read: what it is as far as that goes (its files
- *  not checked, who published it, a link to its files), and what it needs where Download would
- *  be. */
+ *  not checked, who published it, a link to its files), then at once what it needs and one line
+ *  on why nothing more is shown (0.3.0 VP2: no foot far below an empty body). */
 function GatedPage(props: { repo: string; problem: "hf_needs_token" | "hf_needs_terms" }) {
   const slash = props.repo.indexOf("/");
   return (
-    // It fills the panel, so its foot sits at the bottom of a short page.
-    <div className="flex flex-1 flex-col gap-6">
+    <div className="flex flex-col gap-4">
       <Summary
         badge={<VerdictBadge verdict={null} />}
         by={slash < 0 ? "" : visiblePath(props.repo.slice(0, slash))}
@@ -133,26 +156,13 @@ function GatedPage(props: { repo: string; problem: "hf_needs_token" | "hf_needs_
         note={null}
         link={<FilesLink repo={{ repo: props.repo, commit: "main" }} />}
       />
-      <ActionBar
-        total={null}
-        warnings={[]}
-        why={null}
-        off
-        busy={false}
-        planning={false}
-        installed={false}
-        group={null}
-        name={visiblePath(props.repo)}
-        error={null}
-        onDismiss={() => undefined}
-        onDownload={() => undefined}
-        instead={
-          <div className="flex flex-col items-start gap-2">
-            <GateLine problem={props.problem} repo={props.repo} size="sm" />
-            {props.problem === "hf_needs_terms" && <TryAgain repo={props.repo} />}
-          </div>
-        }
-      />
+      <GateLine problem={props.problem} repo={props.repo} size="sm" />
+      <p className="text-sm text-fg-muted">{VOICE.detail.gatedBody}</p>
+      {props.problem === "hf_needs_terms" && (
+        <div>
+          <TryAgain repo={props.repo} />
+        </div>
+      )}
     </div>
   );
 }
@@ -168,10 +178,11 @@ function RepoPage(props: { page: VoiceRepoDetail; tokenSaved: boolean | null }) 
   const [problem, setProblem] = useState<ErrorInfo | null>(null);
   const { group, usable } = useRepoDownload(page.repo);
   const installedId = page.installedId;
-  // Installed, and not the model Voice speaks with now (*Use it* would do what has happened).
-  const installedHere = useVoice(
-    (s) => installedId !== null && installedId !== s.modelId && (s.models?.installed.some((m) => m.id === installedId) ?? false),
-  );
+  // Installed while the models list still holds it: a model deleted since the page was read is
+  // not (its Download is offered again).
+  const listed = useVoice((s) => installedId !== null && (s.models?.installed.some((m) => m.id === installedId) ?? false));
+  // And not the model Voice speaks with now (*Use it* would do what has happened).
+  const installedHere = useVoice((s) => listed && installedId !== s.modelId);
   const index = picked ?? page.chosen ?? 0;
   const pair = page.pairs[index] ?? page.pairs[0] ?? null;
   const works = page.verdict.kind === "works";
@@ -197,13 +208,11 @@ function RepoPage(props: { page: VoiceRepoDetail; tokenSaved: boolean | null }) 
   if (page.verdict.kind === "cantRun") {
     instead =
       gate !== null ? (
-        <div className="flex flex-col items-start gap-2">
-          <GateLine problem={gate} repo={page.repo} size="sm" />
-          {gate === "hf_needs_terms" && <TryAgain repo={page.repo} />}
-        </div>
+        <Gate problem={gate} repo={page.repo} />
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <Why>{reasonWords(page.verdict.reason)}</Why>
+          {/* As the card says it (0.3.0 VP2): one look for why a model cannot run. */}
+          <CantRunLine reason={page.verdict.reason} />
           {unread && <TryAgain repo={page.repo} />}
         </div>
       );
@@ -211,9 +220,13 @@ function RepoPage(props: { page: VoiceRepoDetail; tokenSaved: boolean | null }) 
     instead = <Why>{VOICE.detail.noPairs}</Why>;
   }
 
+  // A model that cannot run, with no files to choose and no licence named, has nothing between
+  // its summary and its foot (0.3.0 VP2): the foot follows the summary, as a gated page's line does.
+  const body = page.pairs.length > 0 || page.licence !== null || page.verdict.kind !== "cantRun";
+
   return (
-    // It fills the panel, so its foot sits at the bottom of a short page.
-    <div className="flex flex-1 flex-col gap-6">
+    // With a body, it fills the panel, so its foot sits at the bottom of a short page.
+    <div className={clsx("flex flex-col gap-6", body && "flex-1")}>
       <Summary
         badge={<VerdictBadge verdict={page.verdict} />}
         by={slash < 0 ? "" : visiblePath(page.repo.slice(0, slash))}
@@ -229,7 +242,9 @@ function RepoPage(props: { page: VoiceRepoDetail; tokenSaved: boolean | null }) 
         pageRepo={page.repo}
         engineBytes={null}
         engineLicence=""
-        none={MODEL_DETAIL.noLicence}
+        // A model that cannot run is not offered (0.3.0 VP2): a warning about its licence would
+        // only alarm. A licence it names is still shown.
+        none={page.verdict.kind === "cantRun" ? undefined : MODEL_DETAIL.noLicence}
       />
       <ActionBar
         total={works && pair !== null ? pair.sizeBytes : null}
@@ -238,7 +253,7 @@ function RepoPage(props: { page: VoiceRepoDetail; tokenSaved: boolean | null }) 
         off={false}
         busy={starting}
         planning={false}
-        installed={installedId !== null}
+        installed={listed}
         group={group}
         name={visiblePath(pair ? nameOf(pair.backbone) : page.repo)}
         onUse={

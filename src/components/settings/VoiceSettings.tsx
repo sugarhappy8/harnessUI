@@ -360,6 +360,7 @@ function Speed(props: { value: number; error: ErrorInfo | null; onChange: (v: nu
       </p>
       <ChipGroup
         label={VOICE_SETTINGS.speed}
+        labelledBy={labelId}
         value={String(props.value)}
         options={speeds.map((s) => ({ value: String(s), label: VOICE_SETTINGS.times(s) }))}
         onChange={(v) => props.onChange(Number(v))}

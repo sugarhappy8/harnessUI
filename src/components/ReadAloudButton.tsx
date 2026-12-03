@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Cpu, Loader2, Square, Volume2 } from "lucide-react";
+import { Cpu, Info, Loader2, Square, Volume2 } from "lucide-react";
 import { READ_ALOUD } from "../lib/words";
 import { LIVE, openVoiceForModel, readState, retryLive, useReadAloud, type ReadKey, type ReadState } from "../store/readAloud";
 import { processorNote, useVoice } from "../store/voice";
@@ -12,7 +12,11 @@ import { ICON_BUTTON } from "./studio/styles";
 // the engine starts and the first sentence is made, then Stop reading (a square); pressed while
 // reading, it stops. Under the reply: the processor note while it is read on the processor
 // (design 6.2), or why it could not be read, in the engine's words, with Try again (or Open
-// Voice, for a reply being written while no voice model is installed).
+// Voice, for a reply being written while no voice model is installed). A reply with no words to
+// read says so in a plain note (0.3.0 VP2): nothing failed, and reading it again finds nothing.
+
+/** The code of a reply that has no words to read (store/readAloud.ts `read`). */
+const NOTHING = "read_aloud_nothing";
 
 /** The button's words, which are its name and its tooltip. */
 function label(state: ReadState): string {
@@ -61,6 +65,16 @@ export function ReadAloudNote(props: { readKey: ReadKey; onRetry: () => void }) 
   useEffect(() => {
     if (failed) failure.current?.scrollIntoView?.({ block: "nearest" });
   }, [failed, error]);
+  if (failed && error.code === NOTHING) {
+    return (
+      <div ref={failure}>
+        <p role="status" data-read-aloud-nothing className="mt-1 flex items-start gap-1.5 text-meta">
+          <Info size={13} aria-hidden className="mt-0.5 shrink-0" />
+          <span className="min-w-0">{error.message}</span>
+        </p>
+      </div>
+    );
+  }
   if (failed) {
     const noModel = error.code === "voice_no_model";
     return (
@@ -94,7 +108,9 @@ export function LiveReadAloud() {
   const state = useReadAloud((s) => readState(s, LIVE));
   if (state === "idle") return null;
   return (
-    <div data-read-aloud-live>
+    // Kept a little further from the message box below it (0.3.0 VP2: at 720x480 the row sat
+    // close on top of it).
+    <div data-read-aloud-live className="mb-3">
       {state !== "error" && (
         <div className="flex items-center gap-1.5 text-meta">
           <button

@@ -183,7 +183,10 @@ const state = {
  *  `__preview.finishVoiceRepoDownload(repo)` finishes it. *Add a model file* answers a voice
  *  model's two files (`&addfiles=one`: the model file alone, its speech part found beside it;
  *  `&addfiles=cant`: a file with no speech part; `&addfiles=inside`: two files already in the
- *  models folder; `&addfiles=many`: three files).
+ *  models folder; `&addfiles=many`: three files; `&addfiles=cancel`: the chooser is closed after
+ *  a moment, with no file). Task VP2: `&hftoken=wait` never tells whether a token is saved;
+ *  `__preview.refuseVoiceRepo(how)` refuses every page read from then on, and
+ *  `__preview.deleteVoiceModel(id)` deletes an installed model.
  *
  *  Task W4, reading aloud. A reply's Read aloud speaks each piece in a moment (`&speak=hold`: each
  *  stays at "Getting the voice ready…" until the page calls `__preview.releaseVoiceSpeak()`, or
@@ -276,6 +279,8 @@ const voice = {
   releasePrepare: [] as (() => void)[],
   /** The pieces read aloud that `&speak=hold` holds: what lets each answer, or cancels it. */
   heldSpeak: [] as { requestId: string; go: () => void; cancel: () => void }[],
+  /** How `voice_repo` refuses every read from now on (`refuseVoiceRepo`); `null` reads. */
+  repoRefused: null as "offline" | "token" | "terms" | null,
 };
 
 /** What the engine says when it stops under a clip. */
@@ -447,6 +452,7 @@ const HF_ERRORS = {
   limited: { code: "hf_rate_limited", message: "Hugging Face is limiting requests from this network.", nextStep: "Wait a minute, then try again.", details: "429 Too Many Requests" },
   offline: { code: "network", message: "Hugging Face could not be reached.", nextStep: "Check your connection. Everything else in the app works offline.", details: "dns error: failed to lookup address information" },
   token: { code: "hf_needs_token", message: "This model is gated.", nextStep: "Add a Hugging Face token in Settings → Hugging Face.", details: "401 Unauthorized" },
+  terms: { code: "hf_needs_terms", message: "This model's terms are not accepted yet.", nextStep: "Accept them on its Hugging Face page.", details: "403 Forbidden" },
 };
 
 /** A repository's page: the fixture's for Chatterbox Turbo; for the others, pairs named after
@@ -678,7 +684,14 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         return ["/home/me/Recordings/mira-reading.wav", "/home/me/Recordings/voice-memo.ogg"];
       }
       // Voice's *Add a model file* asks for a voice model's .gguf files (Task W5).
-      if (JSON.stringify(a.options?.filters ?? []).includes('"Voice model"')) return voiceFilesChosen();
+      if (JSON.stringify(a.options?.filters ?? []).includes('"Voice model"')) {
+        // `&addfiles=cancel`: the person looks for a while, then closes the chooser.
+        if (voiceQuery.get("addfiles") === "cancel") {
+          await new Promise((r) => setTimeout(r, 1500));
+          return null;
+        }
+        return voiceFilesChosen();
+      }
       return "/home/me/Downloads/my model.safetensors";
     case "studio_local_fit": {
       // A clip's time grows with its size and length (a picture's with its size).
@@ -874,10 +887,13 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       const hit = VOICE_SEARCH.find((r) => r.repo === repo);
       // A repository whose files were not read yet takes a while.
       await new Promise((r) => setTimeout(r, hit && hit.verdict === null && !hit.gated ? 3000 : 500));
+      if (voice.repoRefused !== null) throw HF_ERRORS[voice.repoRefused];
       if (hit?.gated && voiceQuery.get("hftoken") !== "1") throw HF_ERRORS.token;
       return voiceRepoFor(repo);
     }
     case "hub_token_status":
+      // `&hftoken=wait`: whether a token is saved is never told.
+      if (voiceQuery.get("hftoken") === "wait") return new Promise(() => undefined);
       return voiceQuery.get("hftoken") === "1" ? { saved: true, account: "me" } : { saved: false, account: null };
     case "voice_download_repo": {
       const repo = String(a.repo);
@@ -1120,6 +1136,16 @@ export function installMocks() {
     finishVoiceDownload,
     /** Get models (Task W5): a repository's download finished at once. */
     finishVoiceRepoDownload,
+    /** Get models (Task VP2): every repository's page read from now on is refused, for want of
+     *  a connection ("offline"), a token ("token") or the model's terms ("terms"); `null` reads. */
+    refuseVoiceRepo: (how: "offline" | "token" | "terms" | null) => {
+      voice.repoRefused = how;
+    },
+    /** Get models (Task VP2): installed model `id` deleted, as the backend says it. */
+    deleteVoiceModel: (id: string) => {
+      voice.installed = voice.installed.filter((m) => m.id !== id);
+      void emit("voice-models-changed", null);
+    },
     /** Making clips (Task W2): a working clip's next piece, its failure, a clip whose sound
      *  cannot be read (`null` clears them), and a held model load let go. */
     stepVoiceClip,

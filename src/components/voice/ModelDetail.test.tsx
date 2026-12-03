@@ -59,6 +59,13 @@ const NEEDS_TOKEN: ErrorInfo = {
 
 const TOKEN_LINE = "This model is gated. Add a Hugging Face token in Settings → Hugging Face first.";
 
+const OFFLINE: ErrorInfo = {
+  code: "network",
+  message: "Hugging Face could not be reached.",
+  nextStep: "Check your connection. Everything else in the app works offline.",
+  details: "",
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   useStudio.setState(STUDIO, true);
@@ -194,6 +201,55 @@ describe("a voice model's page", () => {
     expect(useVoice.getState().modelId).toBe(DOWNLOADED.id);
   });
 
+  it("a page read after its download, its model deleted since, and read again refused: the foot offers Download (0.3.0 VP2)", async () => {
+    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail());
+    vi.mocked(api.voiceDownloadRepo).mockResolvedValue("voice-group-chatterbox");
+    const group = download({ id: "voice-group-chatterbox", repo: REPO, label: "chatterbox-turbo", voiceModelId: DOWNLOADED.id });
+    await openPage();
+    ipc.listDownloads.mockResolvedValue([group]);
+    await click(foot().getByRole("button", { name: "Download" }));
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO, DOWNLOADED]));
+    await act(async () => events.download!({ ...group, status: "done", bytesDone: group.bytesTotal }));
+    await flush();
+    foot().getByText("Ready");
+    // Deleted from the model sheet; the page closed and opened again, and its read refused.
+    vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    await act(async () => useVoice.getState().deleteModel(DOWNLOADED.id));
+    await act(async () => useVoice.getState().closeRepo());
+    vi.mocked(api.voiceRepo).mockRejectedValue(OFFLINE);
+    await act(async () => {
+      void useVoice.getState().openRepo(REPO);
+    });
+    await flush();
+    within(screen.getByRole("dialog")).getByText(OFFLINE.message);
+    expect(foot().queryByText("Ready")).toBeNull();
+    expect(foot().queryByText("Installed")).toBeNull();
+    foot().getByRole("button", { name: "Download" });
+  });
+
+  it("a page read as installed, its model deleted since, and read again refused: the foot offers Download, never Installed (0.3.0 VP2)", async () => {
+    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail({ installedId: DOWNLOADED.id }));
+    await openPage([KOKORO, DOWNLOADED]);
+    foot().getByText("Installed");
+    vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    await act(async () => useVoice.getState().deleteModel(DOWNLOADED.id));
+    vi.mocked(api.voiceRepo).mockRejectedValue(OFFLINE);
+    await act(async () => useVoice.getState().refreshRepo(REPO));
+    await flush();
+    expect(foot().queryByText("Installed")).toBeNull();
+    foot().getByRole("button", { name: "Download" });
+  });
+
+  it("says Installed only while the models list holds the model the page names (0.3.0 VP2)", async () => {
+    // Read before the models list knew it was gone (deleted while the page was on its way).
+    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail({ installedId: DOWNLOADED.id }));
+    await openPage([KOKORO]);
+    expect(foot().queryByText("Installed")).toBeNull();
+    foot().getByRole("button", { name: "Download" });
+  });
+
   it("a pair that may not fit says so as a warning, and Download stays offered", async () => {
     const detail = repoDetail();
     vi.mocked(api.voiceRepo).mockResolvedValue({
@@ -222,7 +278,32 @@ describe("a voice model's page", () => {
     foot().getByText("It makes songs, not speech.");
     expect(panel.queryByRole("button", { name: "Download" })).toBeNull();
     expect(panel.queryByText(/Total to download/)).toBeNull();
-    // Its licence is said all the same: here, that it names none.
+  });
+
+  it("a model that cannot run gives no licence warning, and says why in the card's look: red, with the slash (0.3.0 VP2)", async () => {
+    vi.mocked(api.voiceRepo).mockResolvedValue(
+      repoDetail({
+        repo: "ggml-org/YuE2-GGUF",
+        verdict: { kind: "cantRun", reason: "songs", projector: "yue2_gen" },
+        pairs: [],
+        chosen: null,
+        licence: null,
+      }),
+    );
+    const panel = await openPage([KOKORO], "ggml-org/YuE2-GGUF");
+    // The person cannot use it anyway: its licence's red warning would only alarm.
+    expect(panel.queryByText(/This repository names no licence/)).toBeNull();
+    expect(panel.queryByRole("region", { name: "Licences" })).toBeNull();
+    const reason = foot().getByText("It makes songs, not speech.").closest("[data-voice-cant-run]");
+    expect(reason).not.toBeNull();
+    expect(reason!.querySelector("svg.lucide-circle-slash.text-danger")).not.toBeNull();
+    // Not Studio's amber warning.
+    expect(reason!.className).not.toMatch(/text-warning/);
+  });
+
+  it("a model that can run still says its repository names no licence (0.3.0 VP2)", async () => {
+    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail({ licence: null }));
+    const panel = await openPage();
     within(panel.getByRole("region", { name: "Licences" })).getByText(/This repository names no licence/);
   });
 
@@ -255,6 +336,55 @@ describe("a voice model's page", () => {
     await flush();
     expect(api.voiceRepo).toHaveBeenCalledTimes(2);
     expect(panel.queryByText(TOKEN_LINE)).toBeNull();
+    foot().getByRole("button", { name: "Download" });
+  });
+
+  it("a gated repository refused draws its gate line directly under its summary, with no empty foot below (0.3.0 VP2)", async () => {
+    vi.mocked(api.voiceRepo).mockRejectedValueOnce(NEEDS_TOKEN);
+    const panel = await openPage([KOKORO], "someone/voice-experiments-GGUF");
+    const line = panel.getByText(TOKEN_LINE).closest<HTMLElement>("[data-gate]")!;
+    // The summary, then the line: nothing between them, and no foot holding it far below.
+    expect(line.closest("[data-action-bar]")).toBeNull();
+    expect(screen.getByRole("dialog").querySelector("[data-action-bar]")).toBeNull();
+    const summary = panel.getByText("by someone").closest<HTMLElement>(".flex-col")!;
+    expect(summary.nextElementSibling).toBe(line);
+    panel.getByText("Its files are shown once Hugging Face lets this app read them.");
+  });
+
+  it("a page read before and refused when read again for want of a token says so over the page, with Open Settings (0.3.0 VP2)", async () => {
+    vi.mocked(api.voiceRepo).mockResolvedValueOnce(repoDetail());
+    const panel = await openPage();
+    vi.mocked(api.voiceRepo).mockRejectedValueOnce(NEEDS_TOKEN);
+    await act(async () => useVoice.getState().refreshRepo(REPO));
+    await flush();
+    const line = panel.getByText(TOKEN_LINE).closest<HTMLElement>("[data-gate]")!;
+    within(line).getByRole("button", { name: "Open Settings" });
+    // Over the page read before, which stays as it was.
+    expect(line.closest("[data-action-bar]")).toBeNull();
+    expect(line.compareDocumentPosition(panel.getByText("Works in Voice · Clones voices")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    foot().getByRole("button", { name: "Download" });
+    // Settings closed: read again, and let through, the line goes.
+    vi.mocked(api.voiceRepo).mockResolvedValueOnce(repoDetail());
+    await act(async () => {
+      window.dispatchEvent(new Event("app:settings-closed"));
+    });
+    await flush();
+    expect(api.voiceRepo).toHaveBeenCalledTimes(3);
+    expect(panel.queryByText(TOKEN_LINE)).toBeNull();
+  });
+
+  it("a page read before and refused when read again for its terms says so over the page, with the model's page and Try again (0.3.0 VP2)", async () => {
+    vi.mocked(api.voiceRepo).mockResolvedValueOnce(repoDetail());
+    const panel = await openPage();
+    vi.mocked(api.voiceRepo).mockRejectedValueOnce({ ...NEEDS_TOKEN, code: "hf_needs_terms", message: "This model's terms are not accepted yet." });
+    await act(async () => useVoice.getState().refreshRepo(REPO));
+    await flush();
+    const line = panel.getByText("Accept this model's terms on its Hugging Face page first.").closest<HTMLElement>("[data-gate]")!;
+    within(line).getByRole("link", { name: "Open the model page" });
+    expect(line.closest("[data-action-bar]")).toBeNull();
+    vi.mocked(api.voiceRepo).mockResolvedValueOnce(repoDetail());
+    await click(panel.getByRole("button", { name: "Try again" }));
+    expect(panel.queryByText("Accept this model's terms on its Hugging Face page first.")).toBeNull();
     foot().getByRole("button", { name: "Download" });
   });
 

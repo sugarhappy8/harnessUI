@@ -54,6 +54,7 @@ import type { ErrorInfo } from "../lib/types";
 import { VOICE } from "../lib/words";
 import { toErrorInfo } from "./app";
 import { followDownloads, useDownloads } from "./downloads";
+import { useStudio } from "./studio";
 
 export interface VoiceState {
   /** Whether what Voice has saved was read (when Voice is first shown). */
@@ -110,7 +111,8 @@ export interface VoiceState {
   /** Whether *Add a model file* is open. */
   addFilesOpen: boolean;
   /** Why Voice was opened on its way to a model (Task W4: a reply read aloud with no voice model
-   *  yet), said over the first run and Get models while no model is chosen; `null` otherwise. */
+   *  yet), said over the first run and Get models while no model is chosen; `null` otherwise.
+   *  Set by `explainGetModels`, for the opening that follows only (0.3.0 VP2). */
   getModelsWhy: string | null;
 
   /** Reads everything Voice has saved, in five reads; rejects, with nothing marked read, when
@@ -123,6 +125,10 @@ export interface VoiceState {
   fail(e: unknown): void;
   dismissError(): void;
   showGetModels(open: boolean): void;
+  /** Says `why` Voice is being opened (on its way to a model): kept for the opening of Voice that
+   *  follows (or while Voice is shown already), let go once Voice is left, and never said when
+   *  Voice is opened another way (0.3.0 VP2). */
+  explainGetModels(why: string): void;
   /** *Use it*, and a model picked in the model sheet: installed model `id` is the one Voice
    *  speaks with, and Get models closes. While the preferences have no default model that is
    *  installed, it becomes the default too, so reading aloud in a chat has a model without a
@@ -424,6 +430,9 @@ export function stopAllPlayback(): void {
   stop?.();
 }
 
+/** Whether `getModelsWhy` waits for the opening of Voice that `explainGetModels` asked for. */
+let whyArmed = false;
+
 /** The ids of the downloads that installed model `id`, among the app's download groups. */
 function downloadsOf(id: string | null): Set<string> {
   if (id === null) return new Set();
@@ -454,6 +463,9 @@ export const useVoice = create<VoiceState>()((set, get) => {
     const asked = ++modelsAsked;
     let models = await api.voiceModels();
     if (asked !== modelsAsked) return;
+    // A model listed before and not now was deleted: what said it was installed is let go.
+    const listed = new Set(models.installed.map((m) => m.id));
+    forget((get().models?.installed ?? []).map((m) => m.id).filter((id) => !listed.has(id)));
     // A model's voices, once a load found them, stay known: a read asked before the load ended
     // may still say they are not.
     const held = new Map(get().models?.installed.map((m) => [m.id, m]));
@@ -474,6 +486,24 @@ export const useVoice = create<VoiceState>()((set, get) => {
       doneDownloads: used.size === 0 ? s.doneDownloads : s.doneDownloads.filter((g) => !used.has(g)),
     }));
     if (modelId !== null && modelId !== before) saveDefault(modelId, get().prefs, models);
+  }
+
+  /** Models `gone` were deleted (0.3.0 VP2): a page read before no longer says it is installed,
+   *  and their finished downloads have nothing left to offer (no "Ready" for a model that is no
+   *  longer here). */
+  function forget(gone: readonly string[]): void {
+    if (gone.length === 0) return;
+    const drop = new Set(gone.flatMap((id) => [...downloadsOf(id)]));
+    set((s) => {
+      const pages = Object.entries(s.repos);
+      const stale = pages.some(([, page]) => page.installedId !== null && gone.includes(page.installedId));
+      return {
+        repos: stale
+          ? Object.fromEntries(pages.map(([repo, page]) => [repo, page.installedId !== null && gone.includes(page.installedId) ? { ...page, installedId: null } : page]))
+          : s.repos,
+        doneDownloads: drop.size === 0 ? s.doneDownloads : s.doneDownloads.filter((g) => !drop.has(g)),
+      };
+    });
   }
 
   /** Reads the engine's status, unless its event said something newer meanwhile. */
@@ -552,6 +582,10 @@ export const useVoice = create<VoiceState>()((set, get) => {
     dismissError: () => set({ error: null }),
     // Closed, Get models takes its detail panel with it.
     showGetModels: (open) => set(open ? { getModelsOpen: true } : { getModelsOpen: false, detail: null, detailError: null }),
+    explainGetModels: (why) => {
+      whyArmed = useStudio.getState().view !== "voice";
+      set({ getModelsWhy: why });
+    },
     pickModel: (id) => {
       const its = downloadsOf(id);
       set((s) => ({
@@ -647,6 +681,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
     },
     deleteModel: async (id) => {
       await api.voiceModelDelete(id);
+      forget([id]);
       await readModels();
     },
     refreshEngine: () => readEngine(),
@@ -710,6 +745,15 @@ export const useVoice = create<VoiceState>()((set, get) => {
       return model;
     },
   };
+});
+
+// Why Voice was opened is said for that opening only (0.3.0 VP2): Voice left, or opened by
+// anything but the opening `explainGetModels` asked for, lets it go.
+useStudio.subscribe((now, before) => {
+  if (now.view === before.view) return;
+  const kept = now.view === "voice" && whyArmed;
+  whyArmed = false;
+  if (!kept && useVoice.getState().getModelsWhy !== null) useVoice.setState({ getModelsWhy: null });
 });
 
 /** Follows Voice's backend: `voice-engine`, `voice-clip` and `voice-models-changed` (which reads

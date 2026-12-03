@@ -72,6 +72,28 @@ describe("Add a model file", () => {
     expect(useVoice.getState().addFilesOpen).toBe(false);
   });
 
+  it("opens no dialog while the chooser is open, and none at all when it is closed without a file (0.3.0 VP2)", async () => {
+    let answer!: (chosen: string[] | null) => void;
+    dialog.open.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    await showVoice({ models: models([KOKORO]) });
+    await click(screen.getByRole("button", { name: "Get models" }));
+    await click(within(screen.getByRole("region", { name: "Get models" })).getByRole("button", { name: "Add a model file" }));
+    await flush();
+    expect(dialog.open).toHaveBeenCalledTimes(1);
+    // The system's chooser is all there is: nothing of the app's flashes behind it.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => answer(null));
+    await flush();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(useVoice.getState().addFilesOpen).toBe(false);
+  });
+
+  it("opens the dialog once files are chosen, while they are read (0.3.0 VP2)", async () => {
+    vi.mocked(api.voiceInspectFiles).mockReturnValue(new Promise(() => undefined));
+    await addFrom([BACKBONE]);
+    box().getByText("Reading the files…");
+  });
+
   it("with one file, shows what was found beside it and the verdict; outside the models folder it asks how to add it", async () => {
     vi.mocked(api.voiceInspectFiles).mockResolvedValue(inspection());
     await addFrom([BACKBONE]);

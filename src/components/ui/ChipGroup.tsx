@@ -2,9 +2,11 @@ import { ToggleGroup } from "radix-ui";
 import { FOCUS_RING } from "./styles";
 
 /** A row of chips of which one is pressed at a time. Pressing the pressed one keeps it.
- *  `size` "md" draws them at body size, for a page's main filter (Get models). */
+ *  `size` "md" draws them at body size, for a page's main filter (Get models).
+ *  `labelledBy` names them by a visible label on the page instead of by `label`. */
 export function ChipGroup<T extends string>(props: {
   label: string;
+  labelledBy?: string;
   value: T;
   options: { value: T; label: string }[];
   onChange(v: T): void;
@@ -14,7 +16,8 @@ export function ChipGroup<T extends string>(props: {
     <ToggleGroup.Root
       type="single"
       role="group"
-      aria-label={props.label}
+      aria-label={props.labelledBy ? undefined : props.label}
+      aria-labelledby={props.labelledBy}
       value={props.value}
       onValueChange={(v) => {
         if (v) props.onChange(v as T);
