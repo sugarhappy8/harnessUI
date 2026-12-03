@@ -5,6 +5,9 @@
 //!   model that clones), and the clip is recorded as `working` before any sound exists. The
 //!   work goes on in the background.
 //! - **One clip at a time**, in the order they were started: the others wait their turn.
+//!   When its turn comes, its model and the person's voices it is spoken in are looked up
+//!   again: one deleted while it waited fails it with `voice_no_model` or "That voice is no
+//!   longer on this computer.".
 //! - **Each piece** is one request to the voice engine ([`Speaker`]) with the clip's seed:
 //!   a voice of the person's sends its reference recording (`<Voice folder>/voices/<id>/
 //!   reference.wav`), one of the model's own voices its name, and the model's default voice
@@ -805,6 +808,13 @@ impl Clips {
         let mut made: Vec<(Pcm, bool)> = Vec::new();
         let mut notes = job.notes.clone();
 
+        // The model and the person's voices may have been deleted while it waited its turn:
+        // it then says so, not that a file is missing (Task RW1).
+        if let Err(e) = self.still_there(&job).await {
+            self.finish(&job, made, notes, Ended::Failed(e)).await;
+            return;
+        }
+
         // The reference recordings of the person's voices it is spoken in, read once.
         let mut references: Vec<Option<Vec<u8>>> = Vec::with_capacity(job.voices.len());
         for voice in &job.voices {
@@ -894,6 +904,20 @@ impl Clips {
             }
         }
         self.finish(&job, made, notes, ended).await;
+    }
+
+    /// Refused when clip `job`'s model (`voice_no_model`) or a voice of the person's it is
+    /// spoken in ([`errors::voice_gone`]) is no longer there.
+    async fn still_there(&self, job: &Job) -> AppResult<()> {
+        let store = &self.deps.store;
+        store
+            .voice_model(&job.model.id)
+            .await?
+            .ok_or_else(errors::no_model)?;
+        for id in job.voices.iter().filter_map(SpokenIn::own_id) {
+            store.voice(id).await?.ok_or_else(errors::voice_gone)?;
+        }
+        Ok(())
     }
 
     /// Ends clip `job` with the pieces `made`: joined and written once there is one, and

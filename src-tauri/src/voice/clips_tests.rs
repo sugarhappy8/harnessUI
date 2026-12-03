@@ -900,6 +900,76 @@ async fn a_voice_whose_recording_is_missing_fails_the_clip_before_speaking() {
     assert_eq!(s.row(&started.id).await.unwrap().file, None);
 }
 
+/// Clip B, queued behind clip A (held at its first piece), once `meanwhile` has run and A has
+/// ended: the events of B until it ended, and what the engine was asked.
+async fn queued_behind_a_clip_while(
+    s: &mut Setup,
+    model: &str,
+    voice: VoiceChoice,
+    meanwhile: impl AsyncFnOnce(&Setup),
+) -> (Vec<VoiceClip>, Vec<String>) {
+    let go = Arc::new(Notify::new());
+    s.speaker.answer([Answer::Hold(go.clone())]);
+    let first = s.start("A one.", "kokoro", VoiceChoice::Default).await;
+    s.speaker.until_asked(1).await;
+    let second = s.start("B one. B two.", model, voice).await;
+    meanwhile(s).await;
+    go.notify_one();
+    s.until_ended(&first.id).await;
+    let events = s.until_ended(&second.id).await;
+    (events, s.speaker.inputs())
+}
+
+#[tokio::test]
+async fn a_queued_clip_whose_model_was_deleted_meanwhile_fails_as_no_model() {
+    let mut s = setup().await;
+    let (events, asked) =
+        queued_behind_a_clip_while(&mut s, "soprano", VoiceChoice::Default, async |s| {
+            s.store.delete_voice_model("soprano").await.unwrap();
+        })
+        .await;
+
+    assert_eq!(
+        asked,
+        ["A one."],
+        "nothing is asked of a model that is gone"
+    );
+    let failed = events.last().unwrap();
+    assert_eq!(failed.state, VoiceClipState::Failed);
+    assert_eq!(failed.pieces_done, 0);
+    let error = failed.error.as_ref().unwrap();
+    assert_eq!(error.code, "voice_no_model");
+    assert_eq!(error.message, errors::no_model().message);
+}
+
+#[tokio::test]
+async fn a_queued_clip_whose_voice_was_deleted_meanwhile_fails_as_voice_gone() {
+    let mut s = setup().await;
+    let (events, asked) = queued_behind_a_clip_while(&mut s, "chatterbox", own("tom"), async |s| {
+        // As deleting a voice does: its row, then its folder.
+        s.store.delete_voice("tom").await.unwrap();
+        let folder = reference_path(&s.folder(), "tom");
+        std::fs::remove_dir_all(folder.parent().unwrap()).unwrap();
+    })
+    .await;
+
+    assert_eq!(
+        asked,
+        ["A one."],
+        "nothing is asked in a voice that is gone"
+    );
+    let failed = events.last().unwrap();
+    assert_eq!(failed.state, VoiceClipState::Failed);
+    let error = failed.error.as_ref().unwrap();
+    assert_eq!(
+        (error.code.as_str(), error.message.as_str()),
+        ("not_found", errors::voice_gone().message.as_str()),
+        "not that the recording could not be read"
+    );
+    let said = serde_json::to_string(error).unwrap();
+    assert!(!said.contains("Tom") && !said.contains("tom"), "{said}");
+}
+
 // ---- one at a time -------------------------------------------------------------------------
 
 #[tokio::test]
