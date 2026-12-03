@@ -5,6 +5,9 @@
 //!   gives way to a chat model's load and to a Studio job, stops when it was not used for a
 //!   while, and is started again once after a crash.
 //! - [`prefs`]: Voice's settings, one saved setting with a version.
+//! - [`clips`]: clips, a text spoken in a voice and kept as a WAV file in the Voice folder,
+//!   made one at a time in the background.
+//! - [`speak`]: read aloud, a text spoken and handed back, with nothing kept.
 //! - [`dto`]: the shapes the webview reads (`src/components/voice/types.ts`).
 //! - [`errors`]: every sentence a Voice error shows.
 //! - [`commands`]: the commands, each for the main window alone.
@@ -15,12 +18,14 @@
 //! file never reach a log line, an error or an event: things are named by id, and a model's
 //! files by their file names.
 
+pub mod clips;
 pub mod commands;
 pub mod dto;
 pub mod engine;
 pub mod errors;
 pub mod prefs;
 pub mod voices;
+pub mod speak;
 
 use std::sync::Arc;
 

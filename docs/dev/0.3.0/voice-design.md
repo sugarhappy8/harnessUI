@@ -107,7 +107,18 @@ A leaves room for training: a saved voice records its kind (`reference` now, `we
 
 ### 5.1 The cloning check
 
-Before the cloning screens were built, Chatterbox Turbo, Qwen3-TTS and Chatterbox Multilingual were loaded in the real b12774 server and asked to clone a reference clip. The results are recorded here by the build (Task V7) from `recon-clone.md`: which load, the sample rate, how long a reference may be, whether `speaker_ref_text` matters, what `lang` accepts, how long one request may be, and whether closing the connection stops the work. Until then, the design assumes what the engine's docs say, and Task V7 changes this section and the code's limits to what was seen.
+Before the clips were built, Chatterbox Turbo, Qwen3-TTS and Chatterbox Multilingual were loaded in the real b12774 server with the app's own launch flags and one or two threads, and asked to speak with and without a reference clip *(run)*. The 4-core machine was shared with builds, so every time here is rough.
+
+- **They load and clone.** All three load with the app's flags. Chatterbox Multilingual needs `-np 1`, which the app passes; the engine's docs, which say the server cannot run it, are out of date. With a woman's and a man's 10-second reference, the pitch of the speech followed the reference each time. The same reference and seed give the same bytes. So Chatterbox and Qwen3-TTS count as tried.
+- **Their own voices.** Both Chatterbox models list one voice, `default`, and speak in it without a reference. Qwen3-TTS lists none: without a reference it picks a voice at random from the seed. So a model with no voices of its own speaks only in a voice made from the person's audio, and *the model's voice* is refused with "This model has no voices of its own. Pick a voice made from your audio."
+- **The sound** is 24 kHz mono 16-bit for all three.
+- **The reference.** A multipart `speaker_ref` file and `speaker_ref_b64` give the same bytes; Voice sends the file. Every length from 1 to 40 seconds was accepted, and so was 44.1 kHz stereo. With a reference under about 5 seconds Chatterbox Turbo did not stop until its frame limit; from 5 seconds on it ended where the text did. The reference is encoded before any sound is made, at about half a second per second of reference. So a reference is 5 to 15 seconds (6.4). A file that is not a WAV is a 400.
+- **`speaker_ref_text` does nothing** with the catalog's Qwen3-TTS files. Their mmproj has no reference encoder, so the voice is copied from the speaker embedding alone: the right words, wrong words and none gave the same bytes. Voice never sends it.
+- **`lang`.** Chatterbox Turbo ignores it. Qwen3-TTS takes only `zh en de it pt es ja ko fr ru` (and their English names); anything else, even `EN` or `en-US`, is a 500, and none means English. Chatterbox Multilingual speaks differently for each code. So Voice sends `lang` only when the model's own list of languages holds the voice's language.
+- **One request stops at 512 frames** unless `n_predict` says otherwise, silently and mid-word: 20.48 seconds for Chatterbox, which makes 25 frames a second, and 40.96 seconds for Qwen3-TTS, which makes 12.5. A 300-character piece can take longer than that. So each piece for these two families gets `n_predict`: its characters divided by 12 is the seconds it should take, 2.5 times that plus 5 seconds is the most it may take, at the family's frame rate, and never more than 1500 frames (both took 1500 without an error). A family whose frame rate is not known keeps its own limit. When a piece's sound ends within 0.2 seconds of its limit, the clip notes "A part may have been cut short."
+- **Speed** on the busy processor: Chatterbox Turbo made speech at 0.2 to 0.3 times real time with two threads, Qwen3-TTS about the same, and Chatterbox Multilingual at 0.02 to 0.05 with one thread. So a clip shows each piece as it is made, and a request is given ten minutes plus a minute for each second its text may last before it is given up.
+- **Cancel** is closing the connection. The server frees the request within about a second, or once the reference is encoded (up to about 10 seconds).
+- **Two requests** to one server wait in its queue, and each gives the same sound as alone.
 
 ## 6. The design
 
@@ -174,19 +185,19 @@ Each entry pins the repository, the 40-hex revision, the file names, sizes and S
 
 **1. Add audio.**
 - Pick or drop one or more MP3, WAV, FLAC or OGG Vorbis files.
-- Limits: at least 10 seconds of speech in total, at most 30 minutes, at most 500 MB a file. The dialog recommends 1 to 2 minutes of clear speech by one person, with no music.
+- Limits: at least 5 seconds of speech in total (a reference needs that much), at most 30 minutes, at most 500 MB a file. The dialog recommends 1 to 2 minutes of clear speech by one person, with no music. With less than 10 seconds of speech it only hints that more would make a better voice.
 - Files are decoded in the app with Symphonia and resampled to 24 kHz mono with rubato.
 - A file that cannot be decoded, or holds less than one second of sound, is named with the reason. It does not stop the others.
 
 **2. Choose the clip.**
-- The app finds the clearest speech. It scores short windows by speech energy, silence and clipping, and builds a reference of up to 20 seconds from the best stretches, joined with 0.2-second gaps.
+- The app finds the clearest speech. It scores short windows by speech energy, silence and clipping, and builds a reference of 5 to 15 seconds from the best stretches, joined with 0.2-second gaps.
 - It shows one waveform per file with the chosen parts highlighted. The person can drag a highlight's ends, add one, or remove one. *Play the reference* plays exactly what the engine will hear.
 - The reference is peak-normalised and trimmed of leading and trailing silence.
 
 **3. Name and confirm.**
 - **The name** is used in "Name:" lines, so it is unique among the person's voices (case-insensitive), 1 to 40 characters, and has no colon.
 - **A language**, for models that take one.
-- **What the clip says** (optional). Some models copy a voice better when they know the reference's words.
+- **What the clip says** (optional). Some models copy a voice better when they know the reference's words; the suggested ones do not use them yet (5.1), so they are kept for later.
 - **A required tick:** "This is my voice, or I have the speaker's permission to clone it. I won't use it to pretend to be someone or to deceive people." The dialog also says plainly that cloning a public figure, or anyone without their consent, is not allowed.
 - **Save** is off until the tick.
 - **On Save** the app writes the reference WAV and a record, then speaks a fixed sample sentence with the chosen cloning model. If no cloning model is installed it offers the two suggested ones.
@@ -199,7 +210,7 @@ Each entry pins the repository, the 40-hex revision, the file names, sizes and S
 
 **Splitting.** Text is split at sentence ends (`. ! ? …` and line breaks) into pieces of at most 300 characters. A longer sentence is split at a comma, then at a space. Each piece is one `/tts` request with `response_format: wav`.
 
-**Requests.** `seed` is fixed per clip. `n_predict` is left to the model unless the cloning check shows a piece can be cut short. The pieces are joined with 0.25 seconds of silence after a sentence and 0.6 seconds after a paragraph.
+**Requests.** `seed` is fixed per clip. `n_predict` is sized from each piece's length for the families the cloning check found cutting a request short, and left to the model for the others (5.1). The pieces are joined with 0.25 seconds of silence after a sentence and 0.6 seconds after a paragraph.
 
 **Progress.** The card shows "Speaking 3 of 12…" with Cancel. Cancel keeps the pieces already made as a shorter clip, labelled "stopped". A failure keeps them too and shows the error on the card.
 
@@ -247,7 +258,7 @@ One new migration, `V5`, appended: `voice_models` (the two files with their SHA-
 
 1. Voice is its own section beside Chat and Studio, with Ctrl+J.
 2. Files only, no microphone recording.
-3. The reference is up to 20 seconds, picked automatically and adjustable.
+3. The reference is 5 to 15 seconds, picked automatically and adjustable.
 4. The four suggested models are Kokoro (the default for reading aloud), Soprano, Qwen3-TTS and Chatterbox Turbo.
 5. Voice never unloads the chat model and never waits: it runs on the processor when the graphics memory is taken, and says so.
 6. *Read replies aloud* is off by default.

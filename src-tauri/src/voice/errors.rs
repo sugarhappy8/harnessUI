@@ -280,6 +280,182 @@ pub fn reference_not_removed(details: impl Into<String>) -> AppError {
     )
 }
 
+/// There is nothing to speak: the text is empty, or holds no letter and no digit.
+pub fn text_empty() -> AppError {
+    AppError::new(
+        "voice_text_empty",
+        "There is nothing to speak.",
+        "Type some words first.",
+        "the text has no letter and no digit",
+    )
+}
+
+/// Read aloud was asked for more than [`super::speak::MAX_READ_CHARS`] characters at once.
+pub fn too_long_to_read() -> AppError {
+    AppError::new(
+        "bad_request",
+        "Read aloud takes up to 2,000 characters at a time.",
+        "Read a shorter part.",
+        "the text is longer than 2,000 characters",
+    )
+}
+
+/// No voice model to speak with: none is chosen, or the one asked for is not installed (any
+/// more).
+pub fn no_model() -> AppError {
+    AppError::new(
+        "voice_no_model",
+        "There is no voice model to speak with.",
+        "Get a voice model in Voice, or pick another one.",
+        "the voice model is not installed",
+    )
+}
+
+/// A voice of the person's was asked of a model that does not clone.
+pub fn not_cloning() -> AppError {
+    AppError::new(
+        "voice_not_cloning",
+        "This model can't use your voices.",
+        "Pick a model that clones, or one of its own voices.",
+        "the model does not clone",
+    )
+}
+
+/// The model's own voice was asked of a model that has none (Qwen3-TTS): without a
+/// reference it picks a voice at random.
+pub fn needs_voice() -> AppError {
+    AppError::new(
+        "voice_needs_voice",
+        "This model has no voices of its own.",
+        "Pick a voice made from your audio.",
+        "the model has no built-in voices",
+    )
+}
+
+/// The voice of the person's that was asked for is no longer on this computer.
+pub fn voice_gone() -> AppError {
+    AppError::new(
+        "not_found",
+        "That voice is no longer on this computer.",
+        "Pick another voice.",
+        "no voice has that id",
+    )
+}
+
+/// One of the model's own voices was asked for by a name the model does not have.
+pub fn no_such_built_in_voice() -> AppError {
+    AppError::new(
+        "bad_request",
+        "This model has no voice by that name.",
+        "Pick one of its voices.",
+        "the model's voices do not have that name",
+    )
+}
+
+/// The recording a voice of the person's was made from is missing or cannot be read.
+/// `details` say how, without the path.
+pub fn reference_unreadable(details: impl Into<String>) -> AppError {
+    AppError::new(
+        "voice_audio_unreadable",
+        "The recording this voice was made from could not be read.",
+        "Make the voice again from your audio.",
+        details,
+    )
+}
+
+/// The engine answered with sound that is not a WAV file this app reads, or pieces that do
+/// not join. `details` say what is wrong with it.
+pub fn sound_unreadable(details: impl Into<String>) -> AppError {
+    AppError::new(
+        ENGINE_FAILED,
+        "The voice engine's sound could not be read.",
+        "Try again. If it keeps happening, try another model.",
+        details,
+    )
+}
+
+/// A clip's sound file is missing or cannot be read.
+pub fn clip_missing() -> AppError {
+    AppError::new(
+        "voice_clip_missing",
+        "This clip's sound file could not be read.",
+        "Try again, or make the clip again.",
+        "the clip's file is missing or cannot be read",
+    )
+}
+
+/// A clip's file is larger than the player takes (`super::clips::PLAY_CAP`).
+pub fn clip_too_big() -> AppError {
+    AppError::new(
+        "voice_clip_too_big",
+        "This clip is too long to play here.",
+        "Save it and play it in another app.",
+        "the clip's file is larger than 256 MiB",
+    )
+}
+
+/// A clip's sound could not be written to the Voice folder. `details` say how, without the
+/// path.
+pub fn clip_not_written(details: impl Into<String>) -> AppError {
+    AppError::new(
+        "voice_clip_not_saved",
+        "The clip's sound could not be saved.",
+        "Check that the Voice folder has room, then make it again.",
+        details,
+    )
+}
+
+/// *Save as…* could not copy a clip to the place chosen. `details` say how, without the path.
+pub fn clip_not_copied(details: impl Into<String>) -> AppError {
+    AppError::new(
+        "voice_clip_not_saved",
+        "The clip could not be saved there.",
+        "Choose another place and try again.",
+        details,
+    )
+}
+
+/// *Save as…* was given a place that is not a full path.
+pub fn save_place_not_full_path() -> AppError {
+    AppError::new(
+        "bad_request",
+        "The clip could not be saved there.",
+        "Choose where to save it again.",
+        "the place to save to is not a full path",
+    )
+}
+
+/// The app closed while a clip was being made: found at the next start.
+pub fn app_closed() -> AppError {
+    AppError::new(
+        "voice_interrupted",
+        "The app closed while this was being made.",
+        "Make it again.",
+        "the clip was still being made when the app closed",
+    )
+}
+
+/// The place a page of clips starts after could not be read.
+pub fn bad_page_mark() -> AppError {
+    AppError::new(
+        "bad_request",
+        "The list of clips could not be read further.",
+        "Open Voice again.",
+        "the page mark is not one a page of clips gave",
+    )
+}
+
+/// What a clip's card notes under its heading, one sentence each.
+pub mod notes {
+    /// A piece of the clip ended at the most frames it was allowed: its end may be missing.
+    pub const CUT_SHORT: &str = "A part may have been cut short.";
+
+    /// A "Name:" line whose name is no voice of the person's: it was read as written.
+    pub fn no_voice_called(name: &str) -> String {
+        format!("No voice called '{name}', so that line was read as written.")
+    }
+}
+
 /// What stopped a request ([`cancelled`]'s details).
 pub mod why {
     /// The caller cancelled its own request.
@@ -321,6 +497,22 @@ mod tests {
             voice_not_saved("No space left on device (os error 28)"),
             reference_missing(),
             reference_not_removed("Permission denied (os error 13)"),
+            text_empty(),
+            too_long_to_read(),
+            no_model(),
+            not_cloning(),
+            needs_voice(),
+            voice_gone(),
+            no_such_built_in_voice(),
+            reference_unreadable("not found"),
+            sound_unreadable("not a WAV file"),
+            clip_missing(),
+            clip_too_big(),
+            clip_not_written("disk full"),
+            clip_not_copied("permission denied"),
+            save_place_not_full_path(),
+            app_closed(),
+            bad_page_mark(),
         ];
         for e in &errors {
             for sentence in [&e.message, &e.next_step] {
@@ -345,6 +537,8 @@ mod tests {
             FILE_NO_SOUND,
             FILE_OVER_TOTAL,
             TOO_LITTLE_SPEECH,
+            notes::CUT_SHORT,
+            &notes::no_voice_called("Bob"),
         ] {
             assert!(rule.ends_with('.') && !rule.contains('!'), "{rule}");
         }
@@ -388,6 +582,31 @@ mod tests {
         assert_eq!(request_refused("x").code, "voice_engine_failed");
         assert_eq!(cancelled(why::GAVE_WAY).code, "voice_cancelled");
         assert_eq!(folder_not_full_path().code, "bad_request");
+        assert_eq!(text_empty().code, "voice_text_empty");
+        assert_eq!(no_model().code, "voice_no_model");
+        assert_eq!(not_cloning().code, "voice_not_cloning");
+        assert_eq!(needs_voice().code, "voice_needs_voice");
+        assert_eq!(reference_unreadable("x").code, "voice_audio_unreadable");
+        assert_eq!(sound_unreadable("x").code, "voice_engine_failed");
+    }
+
+    /// The words the lane's rulings give: a model with no voices of its own, and a clip the
+    /// app closed on.
+    #[test]
+    fn the_rulings_words_are_kept() {
+        let e = needs_voice();
+        assert_eq!(
+            (e.message.as_str(), e.next_step.as_str()),
+            (
+                "This model has no voices of its own.",
+                "Pick a voice made from your audio."
+            )
+        );
+        assert_eq!(
+            app_closed().message,
+            "The app closed while this was being made."
+        );
+        assert_eq!(notes::CUT_SHORT, "A part may have been cut short.");
     }
 
     /// The words a model that cannot speak gets say that its speech part did not load.

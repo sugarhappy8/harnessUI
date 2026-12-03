@@ -254,3 +254,11 @@ voice_create_voice
 voice_rename_voice
 voice_delete_voice
 voice_voice_reference
+voice_clip_start
+voice_clip_cancel
+voice_clips
+voice_clip_delete
+voice_clip_bytes
+voice_clip_save_as
+voice_speak
+voice_speak_cancel

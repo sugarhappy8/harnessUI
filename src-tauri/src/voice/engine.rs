@@ -70,9 +70,28 @@ pub const ENGINE_EVENT: &str = "voice-engine";
 /// How often a running engine is checked against its last use.
 pub const IDLE_CHECK_EVERY: Duration = Duration::from_secs(10);
 
-/// How long one request for speech may take. One sentence is asked at a time; a cloning model
-/// on a busy processor can be several times slower than real time.
+/// How long one request for speech may take at least: ten minutes, to which
+/// [`speak_timeout`] adds time for the length of its text.
 const SPEAK_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Characters a second of speech, roughly, for how long a text takes to say.
+pub const CHARS_PER_SECOND: f64 = 12.0;
+
+/// The longest a text of `chars` characters (`char`s) may take to say, in seconds: two and a
+/// half times its estimate (`chars` / [`CHARS_PER_SECOND`]), plus 5 seconds. A slow reader, a
+/// pause or a number read out in words fits; a model that does not stop does not.
+pub fn longest_seconds(chars: usize) -> f64 {
+    chars as f64 / CHARS_PER_SECOND * 2.5 + 5.0
+}
+
+/// How long `request` may take: [`SPEAK_TIMEOUT`], plus a minute for each second its text
+/// may take to say ([`longest_seconds`]). With the pinned server, cloning on a busy processor
+/// of 4 cores was 20 to 50 times slower than real time, and a reference clip of 10 seconds
+/// took up to 50 seconds before the first frame; a piece of 300 characters gets 77 minutes.
+/// It is a backstop: Cancel and a stop of the engine end a request at once.
+fn speak_timeout(request: &TtsRequest) -> Duration {
+    SPEAK_TIMEOUT + Duration::from_secs_f64(60.0 * longest_seconds(request.input.chars().count()))
+}
 
 /// The most a stop is waited for (the server gets three seconds to end by itself before its
 /// process tree is killed). Past it the caller goes on: nothing waits for Voice longer.
@@ -885,7 +904,7 @@ impl VoiceEngine {
                     &live.running.base_url,
                     &live.running.api_key,
                     request,
-                    SPEAK_TIMEOUT,
+                    speak_timeout(request),
                 ) => Some(answer),
             };
             match answer {

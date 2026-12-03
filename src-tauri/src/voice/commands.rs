@@ -1,6 +1,6 @@
 //! Voice's commands (the Voice contract, `src/components/voice/api.ts`): each one is granted
 //! to the main window alone and checks the calling window first. The commands of this file:
-//! the voice engine's status and its stop, and Voice's settings.
+//! the voice engine's status and its stop, Voice's settings, clips, and read aloud.
 //!
 //! Every Voice command is named in [`tests::VOICE_COMMANDS`], which a test checks against
 //! `commands.list`, `capabilities/main.json` and `lib.rs`: a command added by a later task
@@ -10,9 +10,11 @@ use std::sync::Arc;
 
 use tauri::State;
 
-use super::dto::VoiceEngineStatus;
+use super::clips::Clips;
+use super::dto::{VoiceChoice, VoiceClip, VoiceClipsPage, VoiceEngineStatus};
 use super::engine::VoiceEngine;
 use super::prefs::{self, VoicePrefs, VoicePrefsPatch};
+use super::speak::Reading;
 use crate::commands::only_main_window;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -78,6 +80,109 @@ pub(crate) async fn set_prefs(
     Ok(next)
 }
 
+/// Records a clip of `text` spoken with the model `model_id` in the voice `voice`, and answers
+/// it as `working`. It is made in the background, after the clips started before it; each
+/// piece, and its end, come as the `voice-clip` event.
+#[tauri::command]
+pub async fn voice_clip_start(
+    window: tauri::WebviewWindow,
+    clips: State<'_, Arc<Clips>>,
+    text: String,
+    model_id: String,
+    voice: VoiceChoice,
+) -> AppResult<VoiceClip> {
+    only_main_window(window.label())?;
+    clips.start(&text, &model_id, &voice).await
+}
+
+/// Cancels clip `id`: what was made so far is kept as a shorter clip.
+#[tauri::command]
+pub async fn voice_clip_cancel(
+    window: tauri::WebviewWindow,
+    clips: State<'_, Arc<Clips>>,
+    id: String,
+) -> AppResult<()> {
+    only_main_window(window.label())?;
+    clips.cancel(&id).await
+}
+
+/// One page of clips, newest first, after `before` (the page before's `next`).
+#[tauri::command]
+pub async fn voice_clips(
+    window: tauri::WebviewWindow,
+    clips: State<'_, Arc<Clips>>,
+    before: Option<String>,
+) -> AppResult<VoiceClipsPage> {
+    only_main_window(window.label())?;
+    clips.page(before.as_deref()).await
+}
+
+/// Deletes clip `id` and the file the app made for it.
+#[tauri::command]
+pub async fn voice_clip_delete(
+    window: tauri::WebviewWindow,
+    clips: State<'_, Arc<Clips>>,
+    id: String,
+) -> AppResult<()> {
+    only_main_window(window.label())?;
+    clips.delete(&id).await
+}
+
+/// Clip `id`'s sound, as the bytes of its WAV file, for the player.
+#[tauri::command]
+pub async fn voice_clip_bytes(
+    window: tauri::WebviewWindow,
+    clips: State<'_, Arc<Clips>>,
+    id: String,
+) -> AppResult<tauri::ipc::Response> {
+    only_main_window(window.label())?;
+    Ok(tauri::ipc::Response::new(clips.bytes(&id).await?))
+}
+
+/// *Save as…*: copies clip `id`'s file, label and all, to `path`, chosen in the save dialog.
+#[tauri::command]
+pub async fn voice_clip_save_as(
+    window: tauri::WebviewWindow,
+    clips: State<'_, Arc<Clips>>,
+    id: String,
+    path: String,
+) -> AppResult<()> {
+    only_main_window(window.label())?;
+    clips.save_as(&id, &path).await
+}
+
+/// Speaks `text` and answers the WAV file; nothing is kept. `None` for the model or the voice
+/// means the one in Voice's settings. `request_id` names the request for
+/// [`voice_speak_cancel`].
+#[tauri::command]
+pub async fn voice_speak(
+    window: tauri::WebviewWindow,
+    reading: State<'_, Arc<Reading>>,
+    request_id: String,
+    text: String,
+    model_id: Option<String>,
+    voice: Option<VoiceChoice>,
+) -> AppResult<tauri::ipc::Response> {
+    only_main_window(window.label())?;
+    let bytes = reading
+        .speak(&request_id, &text, model_id.as_deref(), voice.as_ref())
+        .await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Stops the read-aloud requests named `request_id`, or every one for `None`; each ends with
+/// `voice_cancelled`.
+#[tauri::command]
+pub async fn voice_speak_cancel(
+    window: tauri::WebviewWindow,
+    reading: State<'_, Arc<Reading>>,
+    request_id: Option<String>,
+) -> AppResult<()> {
+    only_main_window(window.label())?;
+    reading.cancel(request_id.as_deref());
+    Ok(())
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use serde_json::json;
@@ -101,6 +206,14 @@ pub(crate) mod tests {
         "voice_rename_voice",
         "voice_delete_voice",
         "voice_voice_reference",
+        "voice_clip_start",
+        "voice_clip_cancel",
+        "voice_clips",
+        "voice_clip_delete",
+        "voice_clip_bytes",
+        "voice_clip_save_as",
+        "voice_speak",
+        "voice_speak_cancel",
     ];
 
     /// The modules Voice's commands live in, each with its source. A task that puts commands

@@ -76,9 +76,11 @@ pub const FAMILIES: &[Family] = &[
     speech("kokoro", "Kokoro", TRIED),
     speech("soprano", "Soprano", TRIED),
     speech("tiny_voca", "Tiny Voca", TRIED),
-    speech("qwen3tts_gen", "Qwen3-TTS", NOT_TRIED),
-    // Chatterbox Turbo and Chatterbox Multilingual share it.
-    speech("chatterbox", "Chatterbox", NOT_TRIED),
+    // Run by hand at b12774 (design 5.1): it loads with the app's flags and clones.
+    speech("qwen3tts_gen", "Qwen3-TTS", TRIED),
+    // Chatterbox Turbo and Chatterbox Multilingual share it; both were run by hand at b12774
+    // (design 5.1), and both load with the app's flags and clone.
+    speech("chatterbox", "Chatterbox", TRIED),
     speech("zonos3_gen", "ZONOS3", NOT_TRIED),
     speech("lfm3a_gen", "LFM3-Audio", NOT_TRIED),
     speech("fish_s2_gen", "Fish Audio S2 Pro", NOT_TRIED),
@@ -440,8 +442,8 @@ mod tests {
         ("kokoro", "Kokoro", Speech, true),
         ("soprano", "Soprano", Speech, true),
         ("tiny_voca", "Tiny Voca", Speech, true),
-        ("qwen3tts_gen", "Qwen3-TTS", Speech, false),
-        ("chatterbox", "Chatterbox", Speech, false),
+        ("qwen3tts_gen", "Qwen3-TTS", Speech, true),
+        ("chatterbox", "Chatterbox", Speech, true),
         ("zonos3_gen", "ZONOS3", Speech, false),
         ("lfm3a_gen", "LFM3-Audio", Speech, false),
         ("fish_s2_gen", "Fish Audio S2 Pro", Speech, false),
@@ -557,7 +559,7 @@ mod tests {
             .u32("clip.audio.num_mel_bins", 128)
             .u32("clip.gen.audio.embedding_length", 1024)
             .u32("clip.gen.audio.block_count", 5);
-        assert_eq!(judge(w), works("qwen3tts_gen", "Qwen3-TTS", true, false));
+        assert_eq!(judge(w), works("qwen3tts_gen", "Qwen3-TTS", true, true));
     }
 
     #[test]
@@ -567,7 +569,7 @@ mod tests {
             .u32("clip.audio.num_mel_bins", 80)
             .u32("clip.audio.block_count", 0)
             .u32("clip.gen.audio.block_count", 6);
-        assert_eq!(judge(w), works("chatterbox", "Chatterbox", true, false));
+        assert_eq!(judge(w), works("chatterbox", "Chatterbox", true, true));
     }
 
     /// Chatterbox Multilingual's mmproj is the same kind as Turbo's: what sets it apart
@@ -575,7 +577,7 @@ mod tests {
     #[test]
     fn chatterbox_multilingual_reads_as_chatterbox_from_its_mmproj() {
         let w = cloning_mmproj("chatterbox", "chatterbox_spkenc").str("general.name", "chatterbox");
-        assert_eq!(judge(w), works("chatterbox", "Chatterbox", true, false));
+        assert_eq!(judge(w), works("chatterbox", "Chatterbox", true, true));
     }
 
     #[test]
@@ -754,8 +756,8 @@ mod tests {
         let typed = || Writer::new().str("general.type", "mmproj");
         let encoder =
             |w: Writer| -> Writer { w.str("clip.audio.projector_type", "qwen3tts_spkenc") };
-        let clones = works("qwen3tts_gen", "Qwen3-TTS", true, false);
-        let speaks = works("qwen3tts_gen", "Qwen3-TTS", false, false);
+        let clones = works("qwen3tts_gen", "Qwen3-TTS", true, true);
+        let speaks = works("qwen3tts_gen", "Qwen3-TTS", false, true);
         assert_eq!(
             with(typed().u32("clip.has_gen_audio_encoder", 1), |w| {
                 w.u32("clip.has_audio_encoder", 1)
@@ -784,7 +786,7 @@ mod tests {
     /// encoder. Hibiki and the models that hear set the first without the second.
     #[test]
     fn cloning_needs_the_encoder_on_and_a_voice_encoder() {
-        let speaks = works("chatterbox", "Chatterbox", false, false);
+        let speaks = works("chatterbox", "Chatterbox", false, true);
         // No encoder key and no kind.
         assert_eq!(judge(mmproj("chatterbox")), speaks);
         // Switched on, with no kind or another kind.
@@ -863,7 +865,7 @@ mod tests {
             );
         }
         for verdict in [
-            works("qwen3tts_gen", "Qwen3-TTS", true, false),
+            works("qwen3tts_gen", "Qwen3-TTS", true, true),
             cant(CantRun::Songs, Some("yue2_gen")),
             cant(CantRun::NotRead, None),
         ] {
@@ -922,17 +924,17 @@ mod tests {
             (
                 "mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf",
                 446_422_912,
-                works("qwen3tts_gen", "Qwen3-TTS", true, false),
+                works("qwen3tts_gen", "Qwen3-TTS", true, true),
             ),
             (
                 "mmproj-chatterbox-turbo-F16.gguf",
                 555_371_392,
-                works("chatterbox", "Chatterbox", true, false),
+                works("chatterbox", "Chatterbox", true, true),
             ),
             (
                 "mmproj-chatterbox-F16.gguf",
                 595_185_120,
-                works("chatterbox", "Chatterbox", true, false),
+                works("chatterbox", "Chatterbox", true, true),
             ),
         ] {
             let Some(path) = real_file(name, size) else {

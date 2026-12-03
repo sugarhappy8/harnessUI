@@ -71,6 +71,8 @@ pub(crate) struct Fake {
     answers: StdMutex<VecDeque<Answer>>,
     /// The texts that reached a server, in the order they came.
     spoken: StdMutex<Vec<String>>,
+    /// The time each request that reached a server was given, in the order they came.
+    timeouts: StdMutex<Vec<Duration>>,
     speaking: AtomicUsize,
     most_at_once: AtomicUsize,
 }
@@ -97,6 +99,7 @@ impl Fake {
             processes: StdMutex::new(Vec::new()),
             answers: StdMutex::new(VecDeque::new()),
             spoken: StdMutex::new(Vec::new()),
+            timeouts: StdMutex::new(Vec::new()),
             speaking: AtomicUsize::new(0),
             most_at_once: AtomicUsize::new(0),
         })
@@ -216,7 +219,7 @@ impl Servers for Fake {
         base_url: &str,
         _api_key: &str,
         request: &TtsRequest,
-        _timeout: Duration,
+        timeout: Duration,
     ) -> Result<Vec<u8>, TtsError> {
         let n: usize = base_url
             .strip_prefix("http://fake/")
@@ -228,6 +231,7 @@ impl Servers for Fake {
             return Err(TtsError::Io("connection refused".into()));
         }
         self.spoken.lock().unwrap().push(request.input.clone());
+        self.timeouts.lock().unwrap().push(timeout);
         let _speaking = Speaking::begin(self);
         let planned = self.answers.lock().unwrap().pop_front();
         match planned {
@@ -1118,6 +1122,42 @@ async fn requests_are_spoken_one_at_a_time_in_the_order_they_came() {
     assert_eq!(fake.spoken(), ["one", "two", "three"]);
     assert_eq!(fake.most_at_once.load(Ordering::SeqCst), 1);
     assert_eq!(fake.starts().len(), 1, "one engine for all of them");
+}
+
+/// A cloning model on a busy processor was 20 to 50 times slower than real time, so a request
+/// gets ten minutes plus a minute for each second its text may take to say: the longest a
+/// piece may last is its characters / 12, times 2.5, plus 5 seconds.
+#[tokio::test(start_paused = true)]
+async fn a_longer_piece_gets_longer_to_be_spoken() {
+    assert_eq!(longest_seconds(0), 5.0);
+    assert_eq!(longest_seconds(12), 7.5);
+    assert_eq!(longest_seconds(300), 67.5);
+    let fake = Fake::new();
+    let engine = fake.engine();
+    let m = kokoro();
+    engine.speak(&m, say(""), token()).await.unwrap();
+    engine
+        .speak(&m, say(&"a".repeat(12)), token())
+        .await
+        .unwrap();
+    engine
+        .speak(&m, say(&"a".repeat(300)), token())
+        .await
+        .unwrap();
+    // Characters, not bytes: 12 letters of two bytes each are 12 characters.
+    engine
+        .speak(&m, say(&"é".repeat(12)), token())
+        .await
+        .unwrap();
+    assert_eq!(
+        *fake.timeouts.lock().unwrap(),
+        [
+            Duration::from_secs(600 + 5 * 60),
+            Duration::from_secs(600 + 450),
+            Duration::from_secs(600 + 4050),
+            Duration::from_secs(600 + 450),
+        ]
+    );
 }
 
 #[tokio::test(start_paused = true)]
