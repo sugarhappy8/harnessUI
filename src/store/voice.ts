@@ -733,7 +733,9 @@ export const useVoice = create<VoiceState>()((set, get) => {
       }));
       // Task X1: the backend labels a clip spoken in a voice that is gone "voice deleted" as it
       // reads it, so the clips held are read again, as many pages as hold them. The voice is
-      // deleted whatever this read does; a read that fails is said on the banner.
+      // deleted whatever this read does; a read that fails is said on the banner. Task FW2: only
+      // the clips held take what is read, and the place the person had in the list (`next`)
+      // stays, so the delete adds no clip and Show older reads on from where they were.
       try {
         const held = get().clips.length;
         const read: VoiceClip[] = [];
@@ -743,7 +745,10 @@ export const useVoice = create<VoiceState>()((set, get) => {
           read.push(...page.clips);
           next = page.next;
         } while (next !== null && read.length < held);
-        set((s) => ({ clips: withClips(s.clips, read, true), next }));
+        set((s) => {
+          const ids = new Set(s.clips.map((c) => c.id));
+          return { clips: withClips(s.clips, read.filter((c) => ids.has(c.id)), true) };
+        });
       } catch (e) {
         get().fail(e);
       }
