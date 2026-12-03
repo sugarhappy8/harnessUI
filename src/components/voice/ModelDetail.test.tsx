@@ -263,6 +263,33 @@ describe("a voice model's page", () => {
     foot().getByRole("button", { name: "Download" });
   });
 
+  // Task X1 (carried item 7): when no pair fits, the backend still chooses one (the smallest), so
+  // the page warns of the pair chosen among several, and the warning follows the pair picked.
+  it("a chosen pair that may not fit, among several, says so; picking one that fits takes the warning away", async () => {
+    const detail = repoDetail();
+    const [small, large] = [detail.pairs[0]!, detail.pairs[1]!];
+    vi.mocked(api.voiceRepo).mockResolvedValue({ ...detail, pairs: [small, { ...large, fit: "tooBig" }], chosen: 1 });
+    const panel = await openPage();
+    expect(panel.getByRole("radio", { name: /Q8_0/ }).getAttribute("aria-checked")).toBe("true");
+    within(panel.getByRole("radio", { name: /Q8_0/ })).getByText("May not fit");
+    const warning = "This model may not fit this computer. It may fail or be very slow.";
+    foot().getByText(warning);
+    foot().getByRole("button", { name: "Download" });
+    await click(panel.getByRole("radio", { name: /Q4_K_M/ }));
+    expect(foot().queryByText(warning)).toBeNull();
+  });
+
+  // Task X1 (carried item 8): `tried: false` reads on the page as it does on the card.
+  it("a model of a family not tried yet says it should work, not tried yet, and still offers Download", async () => {
+    vi.mocked(api.voiceRepo).mockResolvedValue(
+      repoDetail({ verdict: { kind: "works", family: "zonos3", familyName: "Zonos 3", clones: false, tried: false } }),
+    );
+    const panel = await openPage();
+    panel.getByText("Should work in Voice · not tried yet");
+    expect(panel.queryByText(/^Works in Voice/)).toBeNull();
+    foot().getByRole("button", { name: "Download" });
+  });
+
   it("a model that cannot run never offers Download: its reason stands there", async () => {
     vi.mocked(api.voiceRepo).mockResolvedValue(
       repoDetail({
