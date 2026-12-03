@@ -175,7 +175,15 @@ const state = {
  *  `__preview.finishVoiceRepoDownload(repo)` finishes it. *Add a model file* answers a voice
  *  model's two files (`&addfiles=one`: the model file alone, its speech part found beside it;
  *  `&addfiles=cant`: a file with no speech part; `&addfiles=inside`: two files already in the
- *  models folder; `&addfiles=many`: three files). */
+ *  models folder; `&addfiles=many`: three files).
+ *
+ *  Task W4, reading aloud. A reply's Read aloud speaks each piece in a moment (`&speak=hold`: each
+ *  stays at "Getting the voice ready…" until the page calls `__preview.releaseVoiceSpeak()`, or
+ *  Stop reading cancels it, as the backend does; `&speak=fail`: the voice engine stops while it
+ *  speaks, in its own words). With no voice model installed (`?voice=none`) it is refused as the
+ *  backend refuses it. `&readaloud=1`: *Read replies aloud* is on, so a reply is read as it is
+ *  written (with `?hold=1` it stays being written). `&voiceengine=processor`: the voice engine
+ *  runs on the processor while Studio is working, so its note shows. */
 const voiceQuery = new URLSearchParams(location.search);
 const voiceFlag = voiceQuery.get("voice");
 const voiceInstalled: VoiceModel[] =
@@ -226,8 +234,11 @@ const voice = {
   prefs: {
     ...VOICE_PREFS,
     defaultModelId: voiceInstalled.find((m) => m.id === `catalog:${voiceQuery.get("model")}`)?.id ?? voiceInstalled[0]?.id ?? null,
+    readAloud: voiceQuery.get("readaloud") === "1",
   } as VoicePrefs,
-  engine: { ...VOICE_ENGINE } as VoiceEngineStatus,
+  engine: (voiceQuery.get("voiceengine") === "processor"
+    ? { state: "ready", modelId: voiceInstalled[0]?.id ?? null, onProcessor: true, note: "studioWorking", error: null }
+    : { ...VOICE_ENGINE }) as VoiceEngineStatus,
   /** The download group of each suggested model that downloads, by catalog id. */
   downloading: {} as Record<string, string>,
   made: 0,
@@ -235,6 +246,8 @@ const voice = {
   unreadable: new Set<string>(),
   /** What lets a held `voice_model_prepare` answer (`&prepare=hold`). */
   releasePrepare: [] as (() => void)[],
+  /** The pieces read aloud that `&speak=hold` holds: what lets each answer, or cancels it. */
+  heldSpeak: [] as { requestId: string; go: () => void; cancel: () => void }[],
 };
 
 /** What the engine says when it stops under a clip. */
@@ -244,6 +257,15 @@ const VOICE_ENGINE_STOPPED = {
   nextStep: "Make it again. If it keeps happening, try a smaller model.",
   details: "llama-server exited with status 1",
 };
+
+/** What the backend says to a piece read aloud with no voice model, and to one cancelled. */
+const VOICE_NO_MODEL = {
+  code: "voice_no_model",
+  message: "No voice model is installed.",
+  nextStep: "Get a voice model in Voice.",
+  details: "",
+};
+const VOICE_CANCELLED = { code: "voice_cancelled", message: "Stopped.", nextStep: "", details: "" };
 
 /** A suggested model as it is once installed: never loaded, so its voices are not known yet. */
 function voiceModelOf(entry: SuggestedVoiceModel): VoiceModel {
@@ -789,12 +811,26 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return "/home/me/Music/Chapter one.wav";
     case "plugin:clipboard-manager|write_text":
       return null;
-    case "voice_speak":
-      await new Promise((r) => setTimeout(r, voiceQuery.get("sample") ? 1200 : 400));
-      if (voiceQuery.get("sample") === "fail") throw VOICE_ENGINE_STOPPED;
+    case "voice_speak": {
+      // With no model named, the preferences' default speaks; with none installed, nothing does.
+      const model = a.modelId ?? voice.prefs.defaultModelId;
+      if (!voice.installed.some((m) => m.id === model)) throw VOICE_NO_MODEL;
+      const requestId = String(a.requestId);
+      if (voiceQuery.get("speak") === "hold") {
+        await new Promise<void>((go, cancel) => voice.heldSpeak.push({ requestId, go, cancel: () => cancel(VOICE_CANCELLED) }));
+      } else {
+        await new Promise((r) => setTimeout(r, voiceQuery.get("sample") ? 1200 : 400));
+      }
+      if (voiceQuery.get("sample") === "fail" || voiceQuery.get("speak") === "fail") throw VOICE_ENGINE_STOPPED;
       return wavBytes(Math.max(1, String(a.text ?? "").length / 15));
-    case "voice_speak_cancel":
+    }
+    case "voice_speak_cancel": {
+      // `null` cancels every piece on its way.
+      const cancelled = voice.heldSpeak.filter((h) => a.requestId == null || h.requestId === a.requestId);
+      voice.heldSpeak = voice.heldSpeak.filter((h) => !cancelled.includes(h));
+      for (const h of cancelled) h.cancel();
       return null;
+    }
     case "voice_search": {
       const how = voiceQuery.get("search");
       await new Promise((r) => setTimeout(r, how === "slow" ? 4000 : 350));
@@ -1054,6 +1090,10 @@ export function installMocks() {
     },
     releaseVoicePrepare: () => {
       for (const release of voice.releasePrepare.splice(0)) release();
+    },
+    /** Reading aloud (Task W4): the pieces `&speak=hold` holds are let go. */
+    releaseVoiceSpeak: () => {
+      for (const held of voice.heldSpeak.splice(0)) held.go();
     },
     /** Files dropped on the window, as the webview reports them (Task W3: *Make a voice*). */
     dropFiles: (paths: string[]) => emit("tauri://drag-drop", { paths, position: { x: 0, y: 0 } }),
