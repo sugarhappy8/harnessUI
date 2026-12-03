@@ -143,7 +143,9 @@ impl Reading {
                 return Err(errors::cancelled(why::BY_REQUEST));
             }
             let request = clips::request(&model, &spoken, reference.as_deref(), &piece.text, seed);
-            let bytes = speak_piece(self.speaker.as_ref(), &model, &request, &live.cancel).await?;
+            let bytes = speak_piece(self.speaker.as_ref(), &model, &request, &live.cancel)
+                .await
+                .map_err(errors::for_read_aloud)?;
             let pcm = sound_of(&bytes)?;
             if made
                 .first()

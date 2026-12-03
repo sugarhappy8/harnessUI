@@ -65,15 +65,35 @@ pub fn no_speech_part() -> AppError {
     )
 }
 
+/// A clip's next step when the engine stopped while it was speaking.
+const MAKE_IT_AGAIN: &str = "Make it again. If it keeps happening, try a smaller model.";
+
+/// Read aloud's next step for the same: a reply is not made again, it is read again.
+const READ_IT_AGAIN: &str = "Try again. If it keeps happening, try a smaller model.";
+
 /// The voice engine stopped by itself while it was speaking, a second time: it was started
-/// again once already for this request. `details` are the engine's own last lines.
+/// again once already for this request. `details` are the engine's own last lines. Read aloud
+/// says it with its own next step ([`for_read_aloud`]).
 pub fn engine_stopped_speaking(details: impl Into<String>) -> AppError {
     AppError::new(
         ENGINE_FAILED,
         "The voice engine stopped while it was speaking.",
-        "Make it again. If it keeps happening, try a smaller model.",
+        MAKE_IT_AGAIN,
         details,
     )
+}
+
+/// An error of the voice engine as read aloud says it: one whose next step is a clip's ("Make
+/// it again") takes read aloud's ("Try again"); any other is as it was.
+pub fn for_read_aloud(e: AppError) -> AppError {
+    if e.next_step == MAKE_IT_AGAIN {
+        AppError {
+            next_step: READ_IT_AGAIN.to_owned(),
+            ..e
+        }
+    } else {
+        e
+    }
 }
 
 /// The engine runs, but no whole answer came for this request (it took too long, or the
@@ -82,7 +102,7 @@ pub fn speech_not_finished(details: impl Into<String>) -> AppError {
     AppError::new(
         ENGINE_FAILED,
         "The voice engine could not finish speaking.",
-        "Try again. If it keeps happening, try a smaller model.",
+        READ_IT_AGAIN,
         details,
     )
 }

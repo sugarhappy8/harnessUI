@@ -291,6 +291,13 @@ const VOICE_ENGINE_STOPPED = {
   details: "llama-server exited with status 1",
 };
 
+/** What the engine says when it stops under a piece read aloud (or a sample): read aloud's own
+ *  next step, as the backend gives it (errors.rs `for_read_aloud`). */
+const VOICE_READ_STOPPED = {
+  ...VOICE_ENGINE_STOPPED,
+  nextStep: "Try again. If it keeps happening, try a smaller model.",
+};
+
 /** What the backend says to a piece read aloud with no voice model, and to one cancelled. */
 const VOICE_NO_MODEL = {
   code: "voice_no_model",
@@ -864,7 +871,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       } else {
         await new Promise((r) => setTimeout(r, voiceQuery.get("sample") ? 1200 : 400));
       }
-      if (voiceQuery.get("sample") === "fail" || voiceQuery.get("speak") === "fail") throw VOICE_ENGINE_STOPPED;
+      if (voiceQuery.get("sample") === "fail" || voiceQuery.get("speak") === "fail") throw VOICE_READ_STOPPED;
       return wavBytes(Math.max(1, String(a.text ?? "").length / 15));
     }
     case "voice_speak_cancel": {

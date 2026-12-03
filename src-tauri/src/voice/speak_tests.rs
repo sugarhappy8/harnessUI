@@ -199,3 +199,27 @@ async fn cancelling_a_read_aloud_request_ends_it_as_cancelled() {
     // A cancel does not outlive the request: the same id reads again.
     reading.speak("r1", "Again.", None, None).await.unwrap();
 }
+
+/// Task X1: the engine stopping while it speaks, a second time, has read aloud's own next step:
+/// a reply is not "made again", it is read again. Its message and details are the engine's.
+#[tokio::test]
+async fn the_engine_stopping_while_reading_aloud_says_to_try_again() {
+    let s = setup().await;
+    defaults(&s, Some("kokoro"), VoiceChoice::Default).await;
+    let reading = reading(&s);
+    let stopped = errors::engine_stopped_speaking("the engine's last lines");
+    s.speaker.answer([Answer::Fail(stopped.clone())]);
+
+    let failed = reading.speak("r1", "Hello.", None, None).await.unwrap_err();
+
+    assert_eq!(failed.code, stopped.code);
+    assert_eq!(
+        failed.message,
+        "The voice engine stopped while it was speaking."
+    );
+    assert_eq!(
+        failed.next_step,
+        "Try again. If it keeps happening, try a smaller model."
+    );
+    assert_eq!(failed.details, "the engine's last lines");
+}

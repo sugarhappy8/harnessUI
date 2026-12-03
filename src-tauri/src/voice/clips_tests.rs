@@ -634,6 +634,33 @@ async fn a_piece_the_engine_gave_way_on_is_asked_again() {
     assert_eq!(s.speaker.inputs(), ["Hello.", "Hello."]);
 }
 
+/// Task X1: the engine stopping while it speaks a clip, a second time, keeps the clip's own
+/// next step (read aloud has another, speak_tests.rs).
+#[tokio::test]
+async fn the_engine_stopping_while_speaking_a_clip_says_to_make_it_again() {
+    let mut s = setup().await;
+    let stopped = errors::engine_stopped_speaking("the engine's last lines");
+    s.speaker.answer([Answer::Fail(stopped.clone())]);
+    let started = s.start("Hello.", "kokoro", VoiceChoice::Default).await;
+    let events = s.until_ended(&started.id).await;
+
+    let error = events
+        .last()
+        .unwrap()
+        .error
+        .clone()
+        .expect("the card says why");
+    assert_eq!(error.code, stopped.code);
+    assert_eq!(
+        error.message,
+        "The voice engine stopped while it was speaking."
+    );
+    assert_eq!(
+        error.next_step,
+        "Make it again. If it keeps happening, try a smaller model."
+    );
+}
+
 #[tokio::test]
 async fn a_clip_stopped_by_the_engine_and_not_by_the_person_fails_and_says_why() {
     // The engine was stopped at the second piece (Stop in Settings, an update), or it gave
