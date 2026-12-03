@@ -354,7 +354,7 @@ export function Waveform(props: {
                 onKeyDown={(e) => onKey(e, i, "move")}
                 className={`absolute inset-0 cursor-grab overflow-hidden rounded-md border-2 border-accent/80 bg-accent/10 active:cursor-grabbing ${FOCUS_RING}`}
               >
-                <span aria-hidden className="block px-1 text-[10px] leading-4 font-semibold text-accent">
+                <span aria-hidden className="block pt-0.5 pl-2.5 text-[10px] leading-4 font-semibold text-accent">
                   {n}
                 </span>
               </div>

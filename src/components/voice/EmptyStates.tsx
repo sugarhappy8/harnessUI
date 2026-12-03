@@ -47,7 +47,7 @@ export function NothingMade() {
   return (
     <div className={`${NOTICE_CARD} flex flex-wrap items-center gap-3.5`}>
       <IconTile />
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <div className="flex min-w-56 flex-1 flex-col gap-0.5">
         <p className="text-title">{VOICE.clips.none}</p>
         {offer && <p className="text-sm text-fg-muted">{VOICE.make.offer}</p>}
       </div>
