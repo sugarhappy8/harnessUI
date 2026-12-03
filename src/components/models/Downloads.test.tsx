@@ -71,6 +71,52 @@ describe("Models → Downloads", () => {
     expect(rows[2]!.querySelector("[data-apart]")).toBeNull();
   });
 
+  // Task M1 (Task F8's minor): a long name was cut at its end, so two files of one repository
+  // that differ only there (their quantisation) read the same.
+  it("cuts long names that differ at their end in their middle, each whole in its tooltip and read whole", async () => {
+    const repo = "QuantStack/Qwen-Image-Edit-2509-Uncensored-Abliterated-Lightning-GGUF";
+    const label = (quant: string) => `Qwen-Image-Edit-2509-Uncensored-Abliterated-Lightning-GGUF (${quant})`;
+    const group = (id: string, quant: string): DownloadGroup => ({
+      id,
+      repo,
+      label: label(quant),
+      fileCount: 1,
+      bytesDone: 0,
+      bytesTotal: 1_000_000_000,
+      status: "queued",
+      error: null,
+      bytesPerSecond: null,
+      unverified: false,
+      generatorKind: "image",
+      genModelId: `hf:${repo}:${quant}.gguf`,
+    });
+    ipcMock.listDownloads.mockResolvedValue([group("a", "Q5_K_M"), group("b", "Q6_K"), { ...group("c", "x"), repo: "", label: "chroma.gguf" }]);
+    await act(async () => {
+      render(<Downloads />);
+    });
+    const rows = screen.getAllByRole("listitem");
+    const line = (row: HTMLElement) => row.querySelector<HTMLElement>("[data-cut]")!;
+    /** What a name's line draws: its words but those only a screen reader hears. */
+    const drawn = (row: HTMLElement) => {
+      const copy = line(row).cloneNode(true) as HTMLElement;
+      copy.querySelectorAll(".sr-only").forEach((n) => n.remove());
+      return copy.textContent ?? "";
+    };
+    const [a, b] = [drawn(rows[0]!), drawn(rows[1]!)];
+    expect(a).not.toBe(b);
+    expect(a).toMatch(/^QuantStack\/.*….*Q5_K_M\)$/u);
+    expect(b).toMatch(/^QuantStack\/.*….*Q6_K\)$/u);
+    for (const [i, quant] of ["Q5_K_M", "Q6_K"].entries()) {
+      const whole = `${repo} · ${label(quant)}`;
+      expect(line(rows[i]!).getAttribute("title")).toBe(whole);
+      // A screen reader reads it whole.
+      expect(within(rows[i]!).getByText(whole).className).toContain("sr-only");
+    }
+    // A name with room for it is as it was.
+    expect(drawn(rows[2]!)).toBe("chroma.gguf");
+    expect(line(rows[2]!).getAttribute("title")).toBe("chroma.gguf");
+  });
+
   it("[0.0.7 P6b] says when it is checking a file, with no time left to wait", async () => {
     ipcMock.listDownloads.mockResolvedValue([
       {

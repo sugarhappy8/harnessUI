@@ -9,6 +9,7 @@ import { canPick, useStudio } from "../../store/studio";
 import { visiblePath } from "../FolderChip";
 import { FOCUS_RING } from "../ui/styles";
 import { ApartWords } from "./ApartWords";
+import { CutName, useCutNames } from "./CutName";
 import { DownloadState, isRunning, isStudioDownload, pickNewModelAndFocus } from "./DownloadState";
 import { apartWords, downloadsApart, installedApart, type ModelApart } from "./sameName";
 
@@ -139,29 +140,41 @@ export function DownloadIndicator() {
               </button>
             )}
           </div>
-          <ul className="min-h-0 divide-y divide-border overflow-y-auto">
-            {listed.map((g, i) => (
-              <Row
-                key={g.id}
-                group={g}
-                apart={apart[i] ?? null}
-                onUsed={() => {
-                  used.current = true;
-                  setOpen(false);
-                }}
-              />
-            ))}
-          </ul>
+          <Rows
+            groups={listed}
+            apart={apart}
+            onUsed={() => {
+              used.current = true;
+              setOpen(false);
+            }}
+          />
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
   );
 }
 
+/** [Task M1] The room, in characters, a download's name has where nothing is laid out. */
+const NAME_ROOM = 36;
+
+/** The list's rows, their names cut in their middle where they have no room, together
+ *  (`useCutNames`): measured here, inside the popover, once it is on the page. */
+function Rows(props: { groups: DownloadGroup[]; apart: (ModelApart | null)[]; onUsed(): void }) {
+  const list = useRef<HTMLUListElement>(null);
+  const shown = useCutNames(list, "download-name", props.groups.map((g) => visiblePath(g.label)), NAME_ROOM);
+  return (
+    <ul ref={list} className="min-h-0 divide-y divide-border overflow-y-auto">
+      {props.groups.map((g, i) => (
+        <Row key={g.id} group={g} apart={props.apart[i] ?? null} shown={shown[i]} onUsed={props.onUsed} />
+      ))}
+    </ul>
+  );
+}
+
 /** One download in the list: its name and what it is (with what tells it from another download of
  *  that name, `apart`, under it), then its state; a finished model that its tab can use offers
  *  *Use it*, which closes the list. */
-function Row(props: { group: DownloadGroup; apart: ModelApart | null; onUsed(): void }) {
+function Row(props: { group: DownloadGroup; apart: ModelApart | null; shown?: string; onUsed(): void }) {
   const { group: g } = props;
   const pickable = useStudio((s) => g.genModelId != null && g.status === "done" && canPick(s.local, g.genModelId));
   // A name from a search can hold any character: shown with invisible ones as codes. With what
@@ -177,9 +190,8 @@ function Row(props: { group: DownloadGroup; apart: ModelApart | null; onUsed(): 
   return (
     <li data-download-row={g.id} className="flex flex-col gap-1.5 px-4 py-3">
       <div className="flex min-w-0 items-baseline justify-between gap-3">
-        <p className="min-w-0 truncate text-sm font-medium">
-          <bdi dir="ltr">{shownName}</bdi>
-        </p>
+        {/* [Task M1] A long name is cut in its middle, its whole name its tooltip. */}
+        <CutName as="p" mark="download-name" full={shownName} shown={props.shown ?? shownName} className="text-sm font-medium" />
         {kind && <span className="text-meta shrink-0">{kind}</span>}
       </div>
       {apart && <ApartWords apart={apart} className="-mt-1 block text-xs break-words" />}

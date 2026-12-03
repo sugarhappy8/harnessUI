@@ -35,6 +35,12 @@ function widthIn(font: string): Width | null {
  * out, and again when the container or a line changes size; until then, and where nothing is
  * laid out, `unmeasured` characters. `lines` says which lines there are: it changes when they
  * do.
+ *
+ * [Task M1] A line as wide as its own name, up to the room the page gives it (a model sheet's
+ * row, a downloads list's), holds a hidden copy of the whole name (`data-cut-sizer`, `CutName`)
+ * that keeps it that wide whatever is drawn: such a line whose copy is not clipped has room for
+ * its name, and sets no room (with none clipped, the room has no end). A line of two lines
+ * (`data-cut-lines="2"`) has room for twice as much, less a character for the place it wraps.
  */
 export function useRoom(container: RefObject<HTMLElement | null>, mark: string, unmeasured: number, lines: string): Room {
   const [measured, setMeasured] = useState<{ room: number; font: string } | null>(null);
@@ -45,14 +51,26 @@ export function useRoom(container: RefObject<HTMLElement | null>, mark: string, 
     const measure = () => {
       let room = Infinity;
       let font = "";
+      let laidOut = false;
       for (const line of marked()) {
         const style = getComputedStyle(line);
         const inside = line.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
         if (inside <= 0) continue;
-        room = Math.min(room, inside);
+        laidOut = true;
+        const sizer = line.querySelector<HTMLElement>("[data-cut-sizer]");
+        const count = Number(line.dataset.cutLines) || 1;
+        if (sizer) {
+          const size = parseFloat(style.fontSize) || 0;
+          const high = parseFloat(style.lineHeight) || size * 1.5;
+          const fits = count > 1 ? sizer.scrollHeight <= count * high + 1 : sizer.scrollWidth <= sizer.clientWidth + 1;
+          if (fits) continue;
+          room = Math.min(room, count * (inside - SLACK) - (count - 1) * size);
+        } else {
+          room = Math.min(room, inside - SLACK);
+        }
         font ||= style.font || `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
       }
-      const next = Number.isFinite(room) ? { room: room - SLACK, font } : null;
+      const next = laidOut ? { room, font } : null;
       setMeasured((now) => (now?.room === next?.room && now?.font === next?.font ? now : next));
     };
     measure();
@@ -63,6 +81,8 @@ export function useRoom(container: RefObject<HTMLElement | null>, mark: string, 
     return () => observer.disconnect();
   }, [container, mark, lines]);
   return useMemo(() => {
+    // Every line has room for its name: none is cut, however wide.
+    if (measured && !Number.isFinite(measured.room)) return { room: Infinity, width: unitCount };
     const width = measured ? widthIn(measured.font) : null;
     return measured && width ? { room: measured.room, width } : { room: unmeasured, width: unitCount };
   }, [measured, unmeasured]);

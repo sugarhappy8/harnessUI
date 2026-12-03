@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Pause, Play, X } from "lucide-react";
 import * as ipc from "../../lib/ipc";
@@ -10,9 +10,13 @@ import { useStudio } from "../../store/studio";
 import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
 import { ApartWords } from "../studio/ApartWords";
+import { CutName, useCutNames } from "../studio/CutName";
 import { apartWords, downloadsApart, installedApart } from "../studio/sameName";
 import { Badge } from "./Badge";
 import { tokenAction } from "./gated";
+
+/** [Task M1] The room, in characters, a download's name has where nothing is laid out. */
+const NAME_ROOM = 80;
 
 /** Models → Downloads: progress, pause, resume and cancel; a picture or video model's
  *  download (0.1.0 Studio) says which it is. */
@@ -60,6 +64,11 @@ export function Downloads() {
     [groups, installed],
   );
 
+  // [Task M1] Each name cut in its middle where it has no room, the list's together.
+  const list = useRef<HTMLUListElement>(null);
+  const names = groups.map((g) => (g.repo ? `${visiblePath(g.repo)} · ${visiblePath(g.label)}` : visiblePath(g.label)));
+  const shown = useCutNames(list, "download-name", names, NAME_ROOM);
+
   async function act(f: () => Promise<void>) {
     try {
       await f();
@@ -72,7 +81,7 @@ export function Downloads() {
     <div className="space-y-2">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
       {groups.length === 0 && <p className="text-sm text-fg-muted">No downloads.</p>}
-      <ul className="space-y-2">
+      <ul ref={list} className="space-y-2">
         {groups.map((g, i) => {
           const savedPath = g.savedFile?.path;
           const said = apart[i];
@@ -83,12 +92,11 @@ export function Downloads() {
               <div className="flex items-center gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-center gap-2">
-                    <p className="truncate font-medium">
-                      {/* 0.2.0 Studio: a model file added from this computer has no repository
-                          (its group fetches the extra files): its name alone, as a downloaded
-                          model's after its repository. */}
-                      <bdi dir="ltr">{g.repo ? `${visiblePath(g.repo)} · ${visiblePath(g.label)}` : visiblePath(g.label)}</bdi>
-                    </p>
+                    {/* 0.2.0 Studio: a model file added from this computer has no repository (its
+                        group fetches the extra files): its name alone, as a downloaded model's
+                        after its repository. [Task M1] A long one is cut in its middle, its
+                        whole name its tooltip. */}
+                    <CutName as="p" mark="download-name" full={names[i] ?? ""} shown={shown[i] ?? names[i] ?? ""} className="font-medium" />
                     {/* 0.1.0 Studio: a picture or video model's download says so. */}
                     {g.generatorKind && <Badge>{DOWNLOAD_KIND_WORDS[g.generatorKind]}</Badge>}
                   </div>

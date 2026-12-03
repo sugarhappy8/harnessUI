@@ -1150,6 +1150,37 @@ describe("Use it (Task U7)", () => {
     within(row("group-1")).getByRole("button", { name: "Pause downloading Z-Image Turbo" });
   });
 
+  // Task M1 (Task F8's minor): a long name was cut at its end, so two files that differ only
+  // there (their quantisation) read the same in the indicator's list.
+  it("cuts long names that differ at their end in its middle in the indicator, each whole in its tooltip and read whole", async () => {
+    const repo = "QuantStack/Qwen-Image-Edit-2509-Uncensored-Abliterated-Lightning-GGUF";
+    const label = (quant: string) => `Qwen-Image-Edit-2509-Uncensored-Abliterated-Lightning-GGUF (${quant})`;
+    const long = (id: string, quant: string) => group({ id, repo, label: label(quant), genModelId: `hf:${repo}:${quant}.gguf` });
+    ipc.listDownloads.mockResolvedValue([long("g-q5", "Q5_K_M"), long("g-q6", "Q6_K"), group()]);
+    await showLocal();
+    await click(within(screen.getByRole("banner")).getByRole("button", { name: "3 downloading" }));
+    const list = screen.getByRole("dialog", { name: "Downloads" });
+    const line = (id: string) => list.querySelector<HTMLElement>(`[data-download-row="${id}"] [data-cut]`)!;
+    /** What a name's line draws: its words but those only a screen reader hears. */
+    const drawn = (id: string) => {
+      const copy = line(id).cloneNode(true) as HTMLElement;
+      copy.querySelectorAll(".sr-only").forEach((n) => n.remove());
+      return copy.textContent ?? "";
+    };
+    expect(drawn("g-q5")).not.toBe(drawn("g-q6"));
+    expect(drawn("g-q5")).toMatch(/^Qwen.*….*Q5_K_M\)$/u);
+    expect(drawn("g-q6")).toMatch(/^Qwen.*….*Q6_K\)$/u);
+    for (const [id, quant] of [
+      ["g-q5", "Q5_K_M"],
+      ["g-q6", "Q6_K"],
+    ] as const) {
+      expect(line(id).getAttribute("title")).toBe(label(quant));
+      expect(within(line(id)).getByText(label(quant)).className).toContain("sr-only");
+    }
+    // A name with room for it is as it was.
+    expect(drawn("group-1")).toBe("Z-Image Turbo");
+  });
+
   it("a LoRA's download shows in the indicator, and once done the LoRAs are read again, with no Use it", async () => {
     const lora: Lora = { ...LOCAL.loras[0]!, id: "hf:XLabs-AI/flux-lora-collection:anime.safetensors", name: "anime", repo: "XLabs-AI/flux-lora-collection", source: "search" };
     const loraGroup = group({
