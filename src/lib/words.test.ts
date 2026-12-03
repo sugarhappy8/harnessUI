@@ -1445,8 +1445,9 @@ describe("Voice's words (0.3.0)", () => {
     expect(VOICE.card.from("ggml-org/Kokoro-82M-GGUF")).toBe("ggml-org/Kokoro-82M-GGUF on Hugging Face");
     expect(VOICE.card.download).toBe("Download");
     expect(VOICE.card.installed).toBe("Installed");
-    expect(VOICE.clips).toEqual({ title: "Clips", none: "Nothing made yet." });
-    expect(VOICE.composer).toEqual({ text: "Text to speak", placeholder: "Type what the voice should say…" });
+    expect(VOICE.clips).toEqual({ title: "Clips", none: "Nothing made yet.", showOlder: "Show older" });
+    expect(VOICE.composer.text).toBe("Text to speak");
+    expect(VOICE.composer.placeholder).toBe("Type what the voice should say…");
     expect(VOICE.tryAgain).toBe("Try again");
     const all = [
       ...Object.values(VOICE.firstRun),
@@ -1455,8 +1456,252 @@ describe("Voice's words (0.3.0)", () => {
       VOICE.card.download,
       VOICE.card.installed,
       ...Object.values(VOICE.clips),
-      ...Object.values(VOICE.composer),
+      VOICE.composer.text,
+      VOICE.composer.placeholder,
       VOICE.tryAgain,
+    ];
+    for (const text of all) plain(text);
+  });
+
+  // Task W2: the composer, the pickers, the clips and their player.
+  it("keeps the composer's words: Create, the count, why Create is off, and the hints about lines with a name", async () => {
+    const { VOICE } = await import("./words");
+    const c = VOICE.composer;
+    expect(c.region).toBe("Make a clip");
+    expect(c.toolbar).toBe("Voice and model");
+    expect(c.create).toBe("Create");
+    expect(c.count(0)).toBe("0 characters");
+    expect(c.count(1)).toBe("1 character");
+    expect(c.count(12_345)).toBe("12,345 characters");
+    expect(c.noText).toBe("Type some text first.");
+    expect(c.noModel).toBe("Pick a voice model first.");
+    // Design 6.4, word for word.
+    expect(c.notCloning).toBe("This model can't use your voices. Pick a model that clones.");
+    // A model that clones and has no voice of its own, with none of the person's chosen.
+    expect(c.pickVoice).toBe("Pick a voice first.");
+    expect(c.namesHint("Mira", "Tom")).toBe(
+      'Start a line with a voice\'s name, like "Mira:" or "Tom:", and that voice speaks the line.',
+    );
+    expect(c.namesPlain("Mira")).toBe(
+      'Lines that start with a voice\'s name, like "Mira:", need a model that clones. This model reads them as plain text.',
+    );
+    expect(c.privacy).toBe("On this computer: your text and voices stay here");
+    const all = [
+      c.region, c.toolbar, c.create, c.count(2), c.noText, c.noModel, c.notCloning, c.pickVoice,
+      c.namesHint("Mira", "Tom"), c.namesPlain("Mira"), c.privacy,
+    ];
+    for (const text of all) plain(text);
+  });
+
+  it("keeps the voice picker's and the model sheet's words", async () => {
+    const { VOICE } = await import("./words");
+    const p = VOICE.picker;
+    expect(p.chip("Mira")).toBe("Voice: Mira");
+    expect(p.yours).toBe("Your voices");
+    // Design 6.4, word for word.
+    expect(p.cantUseYours).toBe("This model can't use your voices. Pick a model that clones.");
+    expect(p.getting).toBe("Getting this model's voices…");
+    // The same, on the chip.
+    expect(p.gettingShort).toBe("Getting voices…");
+    // The chip with nothing chosen that the model can use; a model's one voice named "default";
+    // and a model with one voice and nothing to pick.
+    expect(p.pick).toBe("Pick a voice");
+    // The same, while there is no voice to pick: nothing is offered that cannot be done.
+    expect(p.none).toBe("No voices yet");
+    expect(p.defaultVoice).toBe("Default voice");
+    expect(p.oneVoice).toBe("One voice");
+    // A model that clones and has no voice of its own, while the person has none either: with
+    // the way to make one in the list, and without it (nothing points at a button that is not there).
+    expect(p.noVoices).toBe("This model has no voices of its own. Make a voice from your audio to use it.");
+    expect(p.noVoicesYet).toBe("This model has no voices of its own. It needs a voice made from your audio.");
+    expect(p.make).toBe("Make a voice from your audio");
+    expect(p.tryAgain).toBe("Try again");
+    const m = VOICE.models;
+    expect(m.chip("Kokoro 82M")).toBe("Model: Kokoro 82M");
+    expect(m.choose).toBe("Choose a model");
+    expect(m.sheet).toBe("Voice models");
+    expect(m.here).toBe("On this computer");
+    expect(m.tag).toBe("free · private · nothing is sent");
+    // What a model does, in the verdict's words (design 6.3).
+    expect(m.clones).toBe("Clones voices");
+    expect(m.builtIn).toBe("Built-in voices");
+    expect(m.oneVoice).toBe("One voice");
+    expect(m.voices(54)).toBe("54 voices");
+    expect(m.languages(10)).toBe("10 languages");
+    expect(m.delete("Kokoro 82M")).toBe("Delete Kokoro 82M");
+    expect(m.confirmDelete("Kokoro 82M")).toBe(
+      "Delete Kokoro 82M? The files the app downloaded or copied for it are removed. Clips made with it stay.",
+    );
+    expect(m.getMore).toBe("Get more models");
+    const all = [
+      p.chip("Mira"), p.yours, p.cantUseYours, p.getting, p.gettingShort, p.pick, p.none, p.defaultVoice, p.oneVoice, p.noVoices, p.noVoicesYet,
+      p.make, p.tryAgain,
+      m.chip("Kokoro 82M"), m.choose, m.sheet, m.here, m.tag, m.clones, m.builtIn, m.oneVoice, m.voices(54), m.languages(10),
+      m.delete("Kokoro 82M"), m.confirmDelete("Kokoro 82M"), m.getMore,
+    ];
+    for (const text of all) plain(text);
+  });
+
+  it("keeps a clip card's and the player's words", async () => {
+    const { VOICE } = await import("./words");
+    const c = VOICE.clip;
+    // Design 6.5: "Speaking 3 of 12…".
+    expect(c.speaking(3, 12)).toBe("Speaking 3 of 12…");
+    expect(c.starting).toBe("Getting the voice ready…");
+    // How long it has been spoken for, as Studio says it of a run.
+    expect(c.soFar("0:42")).toBe("0:42 so far");
+    expect(c.progress).toBe("Progress");
+    expect(c.cancel).toBe("Cancel");
+    expect(c.stopped(1, 2)).toBe("Stopped at 1 of 2");
+    expect(c.stoppedEarly).toBe("Stopped before anything was made");
+    expect(c.saveAs).toBe("Save as…");
+    expect(c.copyText).toBe("Copy text");
+    expect(c.copied).toBe("Copied");
+    expect(c.noCopy).toBe("The text could not be copied.");
+    expect(c.makeAgain).toBe("Make again");
+    expect(c.delete).toBe("Delete");
+    expect(c.confirmDelete).toBe(
+      "Delete this clip? Its sound is removed from this computer. A copy you saved elsewhere stays.",
+    );
+    expect(c.details).toBe("Details");
+    // A failed clip the backend gave no reason for: it still says so.
+    expect(c.failed).toBe("This clip could not be made.");
+    expect(c.failedNext).toBe("Try making it again.");
+    expect(c.fileType).toBe("WAV audio");
+    expect(c.fileName).toBe("Voice clip");
+    expect(c.modelGone).toBe("The model it was made with is no longer on this computer, so the model chosen was left as it is.");
+    // The voice could not be put back: what is chosen in its place, or that one must be picked
+    // (a model with no voice of its own).
+    expect(c.voiceGone).toBe("The voice it was made with was not found, so the model's default voice is chosen.");
+    expect(c.voiceGonePick).toBe("The voice it was made with was not found. Pick another voice.");
+    expect(c.joiner).toBe(" · ");
+    const p = VOICE.player;
+    expect(p.name).toBe("Player");
+    expect(p.play).toBe("Play");
+    expect(p.pause).toBe("Pause");
+    expect(p.loading).toBe("Getting the clip…");
+    expect(p.position).toBe("Position");
+    expect(p.at("0:03", "0:42")).toBe("0:03 of 0:42");
+    expect(p.shown("0:03", "0:42")).toBe("0:03 / 0:42");
+    expect(p.speed("1.25×")).toBe("Speed: 1.25×");
+    expect([0.75, 1, 1.25, 1.5].map(p.times)).toEqual(["0.75×", "1×", "1.25×", "1.5×"]);
+    expect(p.cantPlay).toBe("This clip could not be played.");
+    expect(p.tryAgain).toBe("Try again");
+    const all = [
+      c.speaking(3, 12), c.starting, c.soFar("0:42"), c.progress, c.cancel, c.stopped(1, 2), c.stoppedEarly, c.saveAs, c.copyText,
+      c.copied, c.noCopy, c.makeAgain, c.delete, c.confirmDelete, c.details, c.failed, c.failedNext, c.fileType, c.fileName, c.modelGone,
+      c.voiceGone, c.voiceGonePick, p.name, p.play, p.pause, p.loading, p.position, p.at("0:03", "0:42"), p.shown("0:03", "0:42"),
+      p.speed("1×"), p.times(1.5), p.cantPlay, p.tryAgain,
+    ];
+    for (const text of all) plain(text);
+  });
+});
+
+// 0.3.0 Voice (Task W3): the Make a voice dialog, the person's voices, and a sound's own button.
+// The rulings give the gates' words; they are pinned word for word.
+describe("Make a voice's words (0.3.0)", () => {
+  it("keeps the dialog's steps, its limits and its gates", async () => {
+    const { VOICE } = await import("./words");
+    const m = VOICE.make;
+    expect(m.title).toBe("Make a voice");
+    expect(m.subtitle).toBe("From your own recordings, on this computer: nothing is sent.");
+    expect(m.steps).toEqual({ add: "Add audio", choose: "Choose the clip", confirm: "Name and confirm" });
+    expect(m.stepsLabel).toBe("Steps");
+    expect([m.back, m.next, m.cancel, m.save]).toEqual(["Back", "Next", "Cancel", "Save"]);
+    // 1. Add audio: the kinds of file (M4A is off in this version), the limits, the advice.
+    expect(m.drop).toBe("Drop audio files here");
+    expect(m.choose).toBe("Choose files");
+    expect(m.fileType).toBe("Audio");
+    expect(m.kinds).toBe("MP3, WAV, FLAC or OGG, up to 500 MB and 30 minutes a file.");
+    expect(m.advice).toBe("1 to 2 minutes of clear speech by one person, with no music, makes the best voice.");
+    expect(m.files).toBe("Files");
+    expect(m.reading).toBe("Reading…");
+    expect(m.readingAll).toBe("Reading the files…");
+    expect(m.notAudio).toBe("This kind of file can't be read. Use MP3, WAV, FLAC or OGG.");
+    expect(m.remove).toBe("Remove");
+    expect(m.speechFound(0)).toBe("0 seconds of speech found.");
+    expect(m.speechFound(1.4)).toBe("1 second of speech found.");
+    expect(m.speechFound(31.5)).toBe("31 seconds of speech found.");
+    expect(m.speechFound(150)).toBe("About 3 minutes of speech found.");
+    expect(m.speechFound(70)).toBe("About 1 minute of speech found.");
+    expect(m.noFiles).toBe("Add an audio file first.");
+    expect(m.tooLittleSpeech).toBe("The files need at least 5 seconds of speech in all.");
+    // The ruling's hint between 5 and 10 seconds of speech, word for word.
+    expect(m.moreSpeech).toBe("More speech makes a better voice. 1 to 2 minutes of clear speech is best.");
+    expect(m.tryAgain).toBe("Try again");
+    // 2. Choose the clip.
+    expect(m.chooseIntro).toBe(
+      "The clearest speech is picked for you. Drag a part's ends or its middle to change it, or drag across a waveform to add a part.",
+    );
+    expect(m.keys).toBe("Arrow keys move it by a tenth of a second. Delete removes it.");
+    expect(m.part(2)).toBe("Part 2");
+    expect(m.partStart(2)).toBe("Start of part 2");
+    expect(m.partEnd(2)).toBe("End of part 2");
+    expect(m.removePart(2)).toBe("Remove part 2");
+    expect(m.span("0:03.2", "0:12.6")).toBe("0:03.2 to 0:12.6");
+    expect(m.addPart).toBe("Add a part");
+    expect(m.picked("9.4")).toBe("9.4 of 15 seconds picked");
+    // The ruling's limits: at most 15 seconds, at least 5.
+    expect(m.tooLong).toBe("Pick at most 15 seconds of speech.");
+    expect(m.tooShort).toBe("Pick at least 5 seconds of speech.");
+    expect(m.play).toBe("Play the reference");
+    // 3. Name and confirm: the name's rules as the person types.
+    expect(m.name).toBe("Name");
+    expect(m.nameRules).toBe('Used in "Name:" lines. 1 to 40 characters, no colon.');
+    expect(m.nameTaken("Mira")).toBe("You already have a voice called Mira.");
+    expect(m.nameColon).toBe("A name can't have a colon in it.");
+    expect(m.nameLong(41)).toBe("At most 40 characters. This has 41.");
+    expect(m.needName).toBe("Name the voice first.");
+    expect(m.language).toBe("Language");
+    expect(m.notSet).toBe("Not set");
+    expect(m.consentLoading).toBe("Getting the statement…");
+    expect(m.needConsent).toBe("The statement has to be shown first.");
+    expect(m.needTick).toBe("Tick the box to confirm.");
+    expect(m.saving).toBe("Making the voice…");
+    // After Save.
+    expect(m.made("Ada")).toBe("Ada is ready.");
+    expect(m.madeNote).toBe("It is saved on this computer with your other voices.");
+    expect(m.sampleText).toBe("Hello. This is my new voice, made from my own recording.");
+    expect(m.speaking("Chatterbox Turbo")).toBe("Speaking a sample with Chatterbox Turbo…");
+    expect(m.playSample).toBe("Play the sample");
+    expect(m.sampleFailed).toBe("The voice was made, but the sample could not be spoken.");
+    expect(m.needCloner).toBe("To hear it, get a model that clones voices.");
+    expect(m.useIt).toBe("Use this voice");
+    expect(m.done).toBe("Done");
+    const all = [
+      m.title, m.subtitle, ...Object.values(m.steps), m.stepsLabel, m.back, m.next, m.cancel, m.save, m.drop, m.choose,
+      m.fileType, m.kinds, m.advice, m.files, m.reading, m.readingAll, m.notAudio, m.remove, m.speechFound(31.5),
+      m.speechFound(150), m.noFiles, m.tooLittleSpeech, m.moreSpeech, m.tryAgain, m.chooseIntro, m.keys, m.part(1),
+      m.partStart(1), m.partEnd(1), m.removePart(1), m.span("0:01.0", "0:02.0"), m.addPart, m.picked("9.4"), m.tooLong,
+      m.tooShort, m.play, m.name, m.nameRules, m.nameTaken("Mira"), m.nameColon, m.nameLong(41), m.needName, m.language,
+      m.notSet, m.consentLoading, m.needConsent, m.needTick, m.saving, m.made("Ada"), m.madeNote, m.sampleText,
+      m.speaking("Chatterbox Turbo"), m.playSample, m.sampleFailed, m.needCloner, m.useIt, m.done,
+    ];
+    for (const text of all) plain(text);
+  });
+
+  it("keeps the person's voices' words, the picker's Manage voices, the empty state's offer, and a sound's button", async () => {
+    const { VOICE } = await import("./words");
+    const v = VOICE.voices;
+    expect(v.title).toBe("Your voices");
+    expect(v.none).toBe("No voices yet.");
+    expect(v.noneHint).toBe("Make one from a recording of your own.");
+    expect(v.play).toBe("Play");
+    expect(v.rename).toBe("Rename");
+    expect(v.newName("Mira")).toBe("New name for Mira");
+    expect(v.save).toBe("Save");
+    expect(v.cancel).toBe("Cancel");
+    expect(v.delete).toBe("Delete");
+    expect(v.confirmDelete("Mira")).toBe(
+      'Delete Mira? Its recording is removed from this computer. Clips made with it stay, marked "voice deleted".',
+    );
+    expect(VOICE.picker.manage).toBe("Manage voices");
+    // Beside "Nothing made yet." with a model that clones and no voice of the person's.
+    expect(VOICE.make.offer).toBe("This model can copy a voice from a recording of your own.");
+    expect(VOICE.sound).toEqual({ stop: "Stop", cantPlay: "The sound could not be played." });
+    const all = [
+      v.title, v.none, v.noneHint, v.play, v.rename, v.newName("Mira"), v.save, v.cancel, v.delete, v.confirmDelete("Mira"),
+      VOICE.picker.manage, VOICE.make.offer, VOICE.sound.stop, VOICE.sound.cantPlay,
     ];
     for (const text of all) plain(text);
   });

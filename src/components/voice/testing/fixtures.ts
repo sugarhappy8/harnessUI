@@ -2,9 +2,15 @@
 // Voice contract (../types.ts): the four suggested models of design 6.3, Kokoro and Qwen3-TTS as
 // installed models, two voices a person made, the preferences as they start, the engine at rest,
 // and a clip in each state. Made up by hand until the Rust side writes a fixture (Task X1).
+// Task W2 adds a model of each kind of voices, as the real engine has them: many named voices
+// (Kokoro), one voice named "default" and cloning (Chatterbox Turbo), no voice of its own and
+// cloning (Qwen3-TTS, once loaded), one voice and no cloning (Soprano).
+// Task W3 adds what reading a person's recordings answers (`analysis`) and the consent statement.
 import type { DownloadGroup } from "../../../lib/types";
 import type { Licence } from "../../studio/types";
 import type {
+  Consent,
+  ReferenceAnalysis,
   SuggestedVoiceModel,
   Voice,
   VoiceClip,
@@ -126,6 +132,40 @@ export const QWEN: VoiceModel = {
   defaultVoice: null,
   languages: ["zh", "en", "de", "it", "pt", "es", "ja", "ko", "fr", "ru"],
   sizeBytes: 1_500_000_000,
+  source: "catalog",
+};
+
+/** Qwen3-TTS loaded once: it clones, and has no voice of its own (without one of the person's
+ *  it would speak in a voice that changes with every clip). */
+export const QWEN_READY: VoiceModel = { ...QWEN, voices: [], defaultVoice: null };
+
+/** Chatterbox Turbo, loaded once: it clones, and has one voice of its own, named "default". */
+export const CHATTERBOX: VoiceModel = {
+  id: "catalog:chatterbox-turbo",
+  name: "Chatterbox Turbo",
+  family: "chatterbox",
+  familyName: "Chatterbox",
+  clones: true,
+  tried: true,
+  voices: ["default"],
+  defaultVoice: "default",
+  languages: ["en"],
+  sizeBytes: 1_000_000_000,
+  source: "catalog",
+};
+
+/** Soprano, loaded once: one voice with no name, and no cloning. There is nothing to pick. */
+export const SOPRANO: VoiceModel = {
+  id: "catalog:soprano-1.1-80m",
+  name: "Soprano 1.1 80M",
+  family: "soprano",
+  familyName: "Soprano",
+  clones: false,
+  tried: true,
+  voices: [],
+  defaultVoice: null,
+  languages: ["en"],
+  sizeBytes: 145_742_432,
   source: "catalog",
 };
 
@@ -254,3 +294,46 @@ export function download(patch: Partial<VoiceDownloadGroup> = {}): DownloadGroup
   };
   return group;
 }
+
+/** Why a recording could not be read, as the backend says it. */
+export const UNREADABLE = "This file could not be read. It may be damaged.";
+
+/** A file's sound as peaks from 0 to 1: speech in bursts, with quiet between them. */
+export function peaks(seed: number, count = 420): number[] {
+  return Array.from({ length: count }, (_, i) => {
+    const quiet = (i + seed * 13) % 60 > 47;
+    const level = 0.2 + 0.75 * Math.abs(Math.sin(i * 0.37 + seed) * Math.cos(i * 0.11 + seed * 2));
+    return Math.round((quiet ? level * 0.08 : level) * 1000) / 1000;
+  });
+}
+
+/** What `voice_reference_analyze` answers for `paths` (Task W3): a file whose name has "memo" in
+ *  it could not be read; every other one is 42 seconds long. The clearest speech is picked in
+ *  the first file read: 3.7 s and 5.5 s, 9.2 s in all. `speechSeconds` is the speech found in
+ *  all the files read. */
+export function analysis(paths: string[], speechSeconds = 42): ReferenceAnalysis {
+  const files = paths.map((path, index) => {
+    const name = path.split(/[\\/]/).pop() ?? path;
+    const broken = name.includes("memo");
+    return { index, name, seconds: broken ? 0 : 42, peaks: broken ? [] : peaks(index), error: broken ? UNREADABLE : null };
+  });
+  const first = files.find((f) => f.error === null);
+  return {
+    files,
+    picked: first
+      ? [
+          { file: first.index, start: 2.4, end: 6.1 },
+          { file: first.index, start: 8, end: 13.5 },
+        ]
+      : [],
+    speechSeconds: first ? speechSeconds : 0,
+    problem: null,
+  };
+}
+
+/** The consent statement, as the backend words it (`voice_consent`). */
+export const CONSENT: Consent = {
+  version: 1,
+  text: "This is my voice, or I have the speaker's permission to clone it. I won't use it to pretend to be someone or to deceive people.",
+  warning: "Cloning a public figure, or anyone who has not agreed, is not allowed.",
+};
