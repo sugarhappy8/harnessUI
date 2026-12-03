@@ -98,6 +98,16 @@ pub fn family(projector: &str) -> Option<&'static Family> {
     FAMILIES.iter().find(|f| f.projector == projector)
 }
 
+/// The families known to have no voices of their own: they speak only in a voice made from a
+/// person's recording (Qwen3-TTS Base, run by hand at b12774, design 5.1).
+const NO_VOICES_OF_THEIR_OWN: &[&str] = &["qwen3tts_gen"];
+
+/// Whether family `projector` is known to have no voices of its own, so it needs a voice made
+/// from a person's recording even before a model of it was ever loaded.
+pub fn has_no_voices_of_its_own(projector: &str) -> bool {
+    NO_VOICES_OF_THEIR_OWN.contains(&projector)
+}
+
 /// Why a model can't run in Voice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

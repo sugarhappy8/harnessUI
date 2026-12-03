@@ -1139,6 +1139,31 @@ async fn bytes_gives_the_clip_s_sound_and_a_missing_file_says_so() {
 }
 
 #[tokio::test]
+async fn a_model_known_to_have_no_voices_needs_one_before_it_was_ever_loaded() {
+    let mut s = setup().await;
+    // Qwen3-TTS installed but never loaded: its voices are not known yet, and its family has
+    // none of its own. Soprano not loaded yet has a voice of its own, so it speaks.
+    let fresh = VoiceModelRow {
+        voices: None,
+        ..model("qwen-fresh", "Qwen3-TTS", "qwen3tts_gen", true)
+    };
+    s.store.insert_voice_model(fresh).await.unwrap();
+
+    let refused = s
+        .clips
+        .start("Hello.", "qwen-fresh", &VoiceChoice::Default)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, "voice_needs_voice");
+    assert!(s.speaker.asked().is_empty());
+    assert!(s.clips.page(None).await.unwrap().clips.is_empty());
+
+    let spoken = s.start("Hello.", "soprano", VoiceChoice::Default).await;
+    let events = s.until_ended(&spoken.id).await;
+    assert_eq!(events.last().unwrap().state, VoiceClipState::Done);
+}
+
+#[tokio::test]
 async fn a_text_of_exactly_twenty_thousand_characters_makes_a_clip() {
     let mut s = setup().await;
     s.speaker.answer([Answer::UntilCancelled]);

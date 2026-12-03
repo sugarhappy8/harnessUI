@@ -213,7 +213,12 @@ pub(crate) async fn voice_of(
             Ok(SpokenIn::BuiltIn(name.clone()))
         }
         VoiceChoice::Default => {
-            if model.clones && model.voices.as_ref().is_some_and(Vec::is_empty) {
+            // Known to have none: read when it was loaded, or, before that, by its family.
+            let none_of_its_own = match &model.voices {
+                Some(voices) => voices.is_empty(),
+                None => models::voice::has_no_voices_of_its_own(&model.family),
+            };
+            if model.clones && none_of_its_own {
                 return Err(errors::needs_voice());
             }
             Ok(SpokenIn::Default)
