@@ -349,6 +349,59 @@ pub struct VoiceClipsPage {
     pub next: Option<String>,
 }
 
+/// An installed voice model, as `voice_models` lists it and `voice_model_prepare` answers it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceModel {
+    /// `catalog:<id>`, `repo:<sha16>` or `local:<sha16>`.
+    pub id: String,
+    pub name: String,
+    /// The projector type, for example `kokoro`.
+    pub family: String,
+    /// The family's proper name ("Kokoro").
+    pub family_name: String,
+    pub clones: bool,
+    pub tried: bool,
+    /// Its built-in voices; `None` until the model has been loaded once.
+    pub voices: Option<Vec<String>>,
+    pub default_voice: Option<String>,
+    /// Language codes; empty when unknown.
+    pub languages: Vec<String>,
+    pub size_bytes: u64,
+    /// `catalog`, `search` or `import`.
+    pub source: String,
+}
+
+/// A voice model the signed catalog suggests, with the installed model it became and the
+/// download that fetches it, when there are.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestedVoiceModel {
+    pub catalog_id: String,
+    pub name: String,
+    pub family_name: String,
+    pub repo: String,
+    pub clones: bool,
+    pub voices_note: String,
+    pub languages_note: String,
+    pub why: String,
+    pub size_bytes: u64,
+    pub licence: crate::dto::LicenceDto,
+    /// The [`VoiceModel`] id when it is installed.
+    pub installed_id: Option<String>,
+    /// The download group while it downloads (paused or failed too: it can go on).
+    pub download_group: Option<String>,
+}
+
+/// The answer of `voice_models`: the installed models, newest first, and the catalog's
+/// suggestions in its order.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceModels {
+    pub installed: Vec<VoiceModel>,
+    pub suggested: Vec<SuggestedVoiceModel>,
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -606,6 +659,78 @@ mod tests {
         let without: NewVoice =
             serde_json::from_value(json!({"name": "Mira", "paths": [], "parts": []})).unwrap();
         assert_eq!(without.consent_version, None);
+    }
+
+    #[test]
+    fn the_voice_models_serialise_as_the_contract_shapes_them() {
+        let installed = VoiceModel {
+            id: "catalog:kokoro-82m-f32".into(),
+            name: "Kokoro 82M".into(),
+            family: "kokoro".into(),
+            family_name: "Kokoro".into(),
+            clones: false,
+            tried: true,
+            voices: None,
+            default_voice: None,
+            languages: vec!["en".into()],
+            size_bytes: 270_230_752,
+            source: "catalog".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&installed).unwrap(),
+            json!({
+                "id": "catalog:kokoro-82m-f32", "name": "Kokoro 82M", "family": "kokoro",
+                "familyName": "Kokoro", "clones": false, "tried": true, "voices": null,
+                "defaultVoice": null, "languages": ["en"], "sizeBytes": 270_230_752_u64,
+                "source": "catalog"
+            })
+        );
+        let suggested = SuggestedVoiceModel {
+            catalog_id: "kokoro-82m-f32".into(),
+            name: "Kokoro 82M".into(),
+            family_name: "Kokoro".into(),
+            repo: "ggml-org/Kokoro-82M-GGUF".into(),
+            clones: false,
+            voices_note: "54 voices".into(),
+            languages_note: "English".into(),
+            why: "Reading aloud".into(),
+            size_bytes: 270_230_752,
+            licence: crate::dto::LicenceDto {
+                id: "apache-2.0".into(),
+                name: "Apache 2.0".into(),
+                url: "https://example.org/licence".into(),
+                sha256: "0".repeat(64),
+                badge: "green".into(),
+                commercial: "yes".into(),
+                revenue_limit_usd: None,
+                plain_words: "Free for any use.".into(),
+                obligations: Vec::new(),
+                excluded_regions: Vec::new(),
+            },
+            installed_id: Some("catalog:kokoro-82m-f32".into()),
+            download_group: None,
+        };
+        let value = serde_json::to_value(VoiceModels {
+            installed: vec![installed],
+            suggested: vec![suggested],
+        })
+        .unwrap();
+        let keys = |v: &serde_json::Value| -> Vec<String> {
+            let mut keys: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+            keys.sort();
+            keys
+        };
+        assert_eq!(keys(&value), ["installed", "suggested"]);
+        assert_eq!(
+            keys(&value["suggested"][0]),
+            [
+                "catalogId", "clones", "downloadGroup", "familyName", "installedId",
+                "languagesNote", "licence", "name", "repo", "sizeBytes", "voicesNote", "why"
+            ]
+        );
+        assert_eq!(value["suggested"][0]["installedId"], "catalog:kokoro-82m-f32");
+        assert_eq!(value["suggested"][0]["downloadGroup"], serde_json::Value::Null);
+        assert_eq!(value["suggested"][0]["licence"]["plainWords"], "Free for any use.");
     }
 
     /// A voice's name, a file's name and the paths of a person's recordings never show in a
