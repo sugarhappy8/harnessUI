@@ -60,9 +60,10 @@ export function ReadAloudButton(props: { messageId: number; text: string; classN
   );
 }
 
-/** What is said under a reply about reading it aloud: that it waits behind a clip, or the
- *  processor note, while it is read, or why it could not be read, with what to do (`onRetry`
- *  reads it again). */
+/** What is said under a reply about reading it aloud: that it waits behind a clip while it
+ *  gets ready (not once it plays: a later part that waits then is not what is heard, Task RW3),
+ *  or the processor note while it is read, or why it could not be read, with what to do
+ *  (`onRetry` reads it again). */
 export function ReadAloudNote(props: { readKey: ReadKey; onRetry: () => void }) {
   const state = useReadAloud((s) => readState(s, props.readKey));
   const error = useReadAloud((s) => s.failed[String(props.readKey)] ?? null);
@@ -102,7 +103,7 @@ export function ReadAloudNote(props: { readKey: ReadKey; onRetry: () => void }) 
       </div>
     );
   }
-  if ((state === "loading" || state === "playing") && behindClip) {
+  if (state === "loading" && behindClip) {
     return (
       <p role="status" data-behind-clip className="mt-1 flex items-start gap-1.5 text-meta">
         <Hourglass size={13} aria-hidden className="mt-0.5 shrink-0" />

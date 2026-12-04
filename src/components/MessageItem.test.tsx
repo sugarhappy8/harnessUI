@@ -852,6 +852,35 @@ describe("Read aloud (0.3.0 W4)", () => {
     }
   });
 
+  it("says nothing of a clip under a reply already playing, while its next part waits behind one (Task RW3)", async () => {
+    ipcMock.isTauri.mockReturnValue(true);
+    const engine: VoiceEngineStatus = {
+      state: "ready",
+      modelId: "catalog:qwen3-tts",
+      onProcessor: false,
+      note: null,
+      error: null,
+      behindClip: false,
+    };
+    vi.mocked(voiceApi.voiceEngineStatus).mockResolvedValue(engine);
+    try {
+      await shown(reply());
+      await press("Read aloud");
+      await act(async () => asked[0]!.answer());
+      await act(async () => {
+        for (let i = 0; i < 20; i++) await Promise.resolve();
+      });
+      screen.getByRole("button", { name: "Stop reading" });
+      // The reply's next part waits behind a clip: the part being played is not waiting.
+      await act(async () => useVoice.setState({ engine: { ...engine, behindClip: true } }));
+      expect(screen.queryByText("Waiting for the clip being made in Voice to finish.")).toBeNull();
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      ipcMock.isTauri.mockReturnValue(false);
+      useVoice.setState({ engine: null });
+    }
+  });
+
   it("with no voice model, opens Voice", async () => {
     const opened = vi.fn();
     window.addEventListener("app:open-voice", opened);
