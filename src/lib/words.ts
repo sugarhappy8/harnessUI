@@ -1956,6 +1956,9 @@ export const CHAT_WORDS = {
   app: APP_NAME,
   /** [R2-21] The names of the blocks that scroll, which the keyboard can reach and scroll. */
   code: "Code",
+  /** [WW4] A code block's name with its fence's language, as its head line shows it ("Code,
+   *  rust"); "Code" alone for a fence that names none. */
+  codeIn: (language: string | null) => (language ? `Code, ${language}` : "Code"),
   table: "Table",
   /** An approval card's action as the app will run it. */
   action: "The action in full",

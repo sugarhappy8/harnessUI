@@ -178,6 +178,15 @@ describe("Markdown blocks that scroll, for the keyboard (WW2 R2-21)", () => {
     expect(code.textContent).toBe("x".repeat(400) + "\n");
   });
 
+  // Task WW4 (P-7): every code block was a region named "Code", so a list of regions read
+  // "Code, Code, Code"; its head line already shows the fence's language.
+  it("names a code block's region with the fence's language, as its head line shows it, and Code alone without one (Task WW4, P-7)", () => {
+    const { container } = render(<Markdown text={"```rust\nfn main() {}\n```\n\n```\nplain\n```"} />);
+    const regions = within(container).getAllByRole("region");
+    expect(regions.map((r) => r.getAttribute("aria-label"))).toEqual(["Code, rust", "Code"]);
+    expect(container.querySelector("[data-code-language]")!.textContent).toBe("rust");
+  });
+
   it("lets the keyboard reach a table's frame", () => {
     const { container } = render(<Markdown text={"| a | b |\n| --- | --- |\n| 1 | 2 |"} />);
     const frame = within(container).getByRole("region", { name: "Table" });

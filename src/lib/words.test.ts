@@ -1868,6 +1868,9 @@ describe("the chat's words (WW2)", () => {
     expect(CHAT_WORDS.you).toBe("You");
     expect(CHAT_WORDS.app).toBe("harnessUI");
     expect(CHAT_WORDS.code).toBe("Code");
+    // Task WW4 (P-7): a code block's region is named with its fence's language, when it has one.
+    expect(CHAT_WORDS.codeIn("rust")).toBe("Code, rust");
+    expect(CHAT_WORDS.codeIn(null)).toBe("Code");
     expect(CHAT_WORDS.table).toBe("Table");
     expect(CHAT_WORDS.action).toBe("The action in full");
     for (const n of [1, 2]) plain(CHAT_WORDS.approvalsWaiting(n));
