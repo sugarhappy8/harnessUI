@@ -75,6 +75,9 @@ pub(crate) struct Fake {
     timeouts: StdMutex<Vec<Duration>>,
     speaking: AtomicUsize,
     most_at_once: AtomicUsize,
+    /// Set by a test: the models folder, so each start finds the model's two files as the app's
+    /// servers do ([`launch_files`]) and fails as they do when one is not there.
+    models_dir: StdMutex<Option<std::path::PathBuf>>,
 }
 
 impl Fake {
@@ -102,6 +105,7 @@ impl Fake {
             timeouts: StdMutex::new(Vec::new()),
             speaking: AtomicUsize::new(0),
             most_at_once: AtomicUsize::new(0),
+            models_dir: StdMutex::new(None),
         })
     }
 
@@ -198,6 +202,10 @@ impl Servers for Fake {
             .lock()
             .unwrap()
             .push((launch.model_id.clone(), launch.on_card));
+        let models_dir = self.models_dir.lock().unwrap().clone();
+        if let Some(models_dir) = models_dir {
+            launch_files(&models_dir, launch)?;
+        }
         let planned = self.start_plan.lock().unwrap().pop_front();
         match planned {
             Some(Start::Fails) => {
@@ -1834,6 +1842,62 @@ fn a_downloaded_files_place_is_spelled_as_its_downloads_destination() {
         file_path(&models_dir, &file(&whole.display().to_string())),
         whole
     );
+}
+
+/// Task RW3 (R5-1): a file is found by the shape of its recorded path, whatever `local` says: a
+/// whole path as it is, a relative one in the models folder. A person's file picked inside the
+/// models folder was recorded relative and `local`, and was looked for relative to the app's own
+/// working folder, so its model never loaded.
+#[test]
+fn a_files_place_follows_the_shape_of_its_path_whatever_local_says() {
+    let models = std::path::Path::new("/home/mira/harnessUI/models");
+    let file = |path: &str, local: bool| VoiceFile {
+        path: path.to_owned(),
+        size: 1,
+        sha256: "0".repeat(64),
+        local,
+    };
+    let inside = models.join("o").join("r").join("Soprano-Q8_0.gguf");
+    assert_eq!(
+        file_path(models, &file("o/r/Soprano-Q8_0.gguf", true)),
+        inside
+    );
+    assert_eq!(
+        file_path(models, &file("o/r/Soprano-Q8_0.gguf", false)),
+        inside
+    );
+    let whole = inside.display().to_string();
+    assert_eq!(file_path(models, &file(&whole, false)), inside);
+    assert_eq!(file_path(models, &file(&whole, true)), inside);
+}
+
+/// Task RW3 (R5-1): a model whose files a person picked inside the models folder (recorded
+/// relative, and `local`) starts: its files are found where they are, as the app's servers find
+/// them.
+#[tokio::test(start_paused = true)]
+async fn a_model_of_the_persons_files_inside_the_models_folder_starts() {
+    let dir = crate::studio::test_support::Scratch::new();
+    let models_dir = dir.path().join("models");
+    for name in ["Soprano-Q8_0.gguf", "mmproj-Soprano-F16.gguf"] {
+        let path = models_dir.join("o").join("r").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"gguf").unwrap();
+    }
+    let mut row = kokoro();
+    for (file, name) in [
+        (&mut row.backbone, "Soprano-Q8_0.gguf"),
+        (&mut row.mmproj, "mmproj-Soprano-F16.gguf"),
+    ] {
+        file.path = format!("o/r/{name}");
+        file.local = true;
+    }
+    let fake = Fake::new();
+    *fake.models_dir.lock().unwrap() = Some(models_dir);
+    let engine = fake.engine();
+
+    let started = engine.ensure(&row).await;
+    assert!(started.is_ok(), "{:?}", started.err().map(|e| e.code));
+    assert_eq!(engine.status().state, EngineState::Ready);
 }
 
 /// Task FW1: the app's clock for the idle stop is a monotonic one, counted from when the

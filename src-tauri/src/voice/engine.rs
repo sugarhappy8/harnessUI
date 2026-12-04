@@ -1450,15 +1450,12 @@ pub(crate) fn load_timeout(files_bytes: u64) -> Duration {
     Duration::from_secs((180 + (files_bytes / 1_000_000_000) * 60).min(900))
 }
 
-/// Where one of a voice model's files is: in the models folder, or where the person keeps it
-/// (exactly as recorded). A downloaded file's relative place is joined one segment at a time,
-/// as a download's destination is, so on Windows both are spelled with the same separators and
-/// compare equal as text; a downloaded file's place recorded from the root is joined as
-/// `Path::join` joins it.
+/// Where one of a voice model's files is, by the shape of its recorded path whatever `local`
+/// says (Task RW3): a path recorded from the root is joined as `Path::join` joins it (a whole
+/// path stays as it is); a relative one (a row recorded before Task RW3) is in the models
+/// folder, joined one segment at a time, as a download's destination is, so on Windows both are
+/// spelled with the same separators and compare equal as text.
 pub(crate) fn file_path(models_dir: &Path, file: &VoiceFile) -> PathBuf {
-    if file.local {
-        return PathBuf::from(&file.path);
-    }
     let recorded = Path::new(&file.path);
     if recorded.has_root() || recorded.is_absolute() {
         return models_dir.join(recorded);
@@ -1507,6 +1504,19 @@ fn last_lines(tail: &[String], files: &[PathBuf; 2]) -> String {
         &tail[from..].join("\n"),
         &[files[0].as_path(), files[1].as_path()],
     )
+}
+
+/// Where `launch`'s two files are ([`file_path`]), or why it cannot start when one of them is not
+/// there ([`missing_files`]): what the app's servers find before a start.
+pub(crate) fn launch_files(models_dir: &Path, launch: &Launch) -> AppResult<[PathBuf; 2]> {
+    let files = [
+        file_path(models_dir, &launch.backbone),
+        file_path(models_dir, &launch.mmproj),
+    ];
+    match missing_files(launch, &files) {
+        Some(missing) => Err(missing),
+        None => Ok(files),
+    }
 }
 
 /// Why `launch` cannot start when one of its two `files` (where [`file_path`] finds them) is
@@ -1566,13 +1576,7 @@ impl Servers for AppServers {
             return Err(errors::engine_not_started("the app is still starting"));
         };
         let models_dir = crate::hub::models_dir(&self.0).await;
-        let files = [
-            file_path(&models_dir, &launch.backbone),
-            file_path(&models_dir, &launch.mmproj),
-        ];
-        if let Some(missing) = missing_files(launch, &files) {
-            return Err(missing);
-        }
+        let files = launch_files(&models_dir, launch)?;
         // The probes a chat load reads: cached, so nothing is probed here but the first time,
         // and again when the cache holds no backend to start on.
         let candidate = voice_candidate(launch.on_card, |reprobe| {

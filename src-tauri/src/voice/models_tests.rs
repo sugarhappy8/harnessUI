@@ -920,3 +920,36 @@ async fn every_voice_models_files_count_as_in_use_wherever_they_are() {
         ]
     );
 }
+
+/// Task RW3 (R5-1): a person's files picked inside the models folder (recorded relative, and
+/// `local`, before Task RW3) count as in use where they are, spelled as a download's destination
+/// is, so a chat or Studio delete of the same file is refused.
+#[tokio::test]
+async fn a_persons_files_inside_the_models_folder_count_as_in_use_where_they_are() {
+    let t = T::new();
+    let own = |name: &str| VoiceFile {
+        local: true,
+        ..t.file(&format!("o/r/{name}"))
+    };
+    t.install(
+        "local:soprano",
+        own("Soprano-Q8_0.gguf"),
+        own("mmproj-Soprano-F16.gguf"),
+    )
+    .await;
+    let at = |name: &str| {
+        ::models::download::destination(&t.models, "o/r", name)
+            .unwrap()
+            .display()
+            .to_string()
+    };
+    assert_eq!(
+        voice_model_paths(&t.store, &t.models).await.unwrap(),
+        [at("Soprano-Q8_0.gguf"), at("mmproj-Soprano-F16.gguf")]
+    );
+    let used = crate::hub::app_model_files(&t.store, &t.models)
+        .await
+        .unwrap();
+    let file = t.models.join("o").join("r").join("Soprano-Q8_0.gguf");
+    assert!(crate::hub::used_elsewhere(&[], &used, &file));
+}
