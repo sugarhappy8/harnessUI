@@ -358,7 +358,10 @@ fn file_problem(path: &Path, error: DecodeError) -> &'static str {
         DecodeError::TooBig => errors::FILE_TOO_BIG,
         DecodeError::TooLong => errors::FILE_TOO_LONG,
         DecodeError::TooShort => errors::FILE_TOO_SHORT,
-        DecodeError::Unreadable if !path.is_file() => errors::FILE_MISSING,
+        DecodeError::Unreadable | DecodeError::Unopenable if !path.is_file() => {
+            errors::FILE_MISSING
+        }
+        DecodeError::Unopenable => errors::FILE_UNOPENABLE,
         DecodeError::Unreadable => {
             let kind = path
                 .extension()

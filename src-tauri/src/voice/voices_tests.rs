@@ -1071,6 +1071,24 @@ async fn a_read_dropped_while_its_file_is_decoded_keeps_the_next_from_starting_b
     assert_eq!(most.load(Ordering::SeqCst), 1);
 }
 
+/// Review round 3 (R3-31): a recording that is there but cannot be opened says so, and what to
+/// do, instead of calling a good recording damaged.
+#[tokio::test]
+async fn a_recording_that_cannot_be_opened_says_to_close_the_program_using_it() {
+    let dir = Scratch::new();
+    let held = dir.write("held-by-the-recorder.wav", &wav_of(speech(6.0)));
+    let answer = hear_with(held, |_| Err(DecodeError::Unopenable)).await;
+    assert_eq!(answer.err(), Some(errors::FILE_UNOPENABLE));
+    assert_eq!(
+        errors::FILE_UNOPENABLE,
+        "This file can't be opened. Close the program using it, or copy it to this computer."
+    );
+    // One that went meanwhile is still called missing.
+    let gone = dir.path().join("gone.wav");
+    let answer = hear_with(gone, |_| Err(DecodeError::Unopenable)).await;
+    assert_eq!(answer.err(), Some(errors::FILE_MISSING));
+}
+
 /// At start-up a folder of `voices` that no voice owns (the app closed between writing a
 /// reference and saving its row) is swept; a voice's folder, a folder whose name is no
 /// voice's id and a file stay.

@@ -126,9 +126,12 @@ pub struct Decoded {
 /// Why a file gave no sound. It says nothing about which file: no name and no path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecodeError {
-    /// The file cannot be opened, it is not sound this app reads, or it is too broken to
-    /// give a second of sound.
+    /// The file is not there, it is not sound this app reads, or it is too broken to give a
+    /// second of sound.
     Unreadable,
+    /// The file is there but could not be opened: no permission, another program holds it,
+    /// or it is a cloud file that is not on the disk (Task RW3).
+    Unopenable,
     /// Less than [`MIN_SECONDS`] of sound.
     TooShort,
     /// More than [`MAX_SECONDS`] of sound.
@@ -141,6 +144,7 @@ impl std::fmt::Display for DecodeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Unreadable => "the file could not be read as sound",
+            Self::Unopenable => "the file is there but could not be opened",
             Self::TooShort => "the file holds less than one second of sound",
             Self::TooLong => "the file holds more than 30 minutes of sound",
             Self::TooBig => "the file is larger than 500 MB",
@@ -167,7 +171,8 @@ const LIMITS: Limits = Limits {
 /// The file may be MP3, WAV, FLAC or Ogg Vorbis. What it is is found from its bytes; its
 /// name only says where to look first. It may be at most [`MAX_FILE_BYTES`] on disk and hold
 /// [`MIN_SECONDS`] to [`MAX_SECONDS`] of sound. Any other kind of file, an M4A file among
-/// them, is [`DecodeError::Unreadable`].
+/// them, is [`DecodeError::Unreadable`]; one that is there but cannot be opened is
+/// [`DecodeError::Unopenable`].
 ///
 /// This reads the whole file and can take seconds, so it must not run on a thread that
 /// other work waits for.
@@ -180,10 +185,9 @@ fn decode_file_within(path: &Path, limits: &Limits) -> Result<Decoded, DecodeErr
     // Asked of the path first: opening a pipe would wait for its other end.
     let is_file = |about: std::fs::Metadata| about.is_file().then_some(about);
     std::fs::metadata(path)
-        .ok()
-        .and_then(is_file)
-        .ok_or(DecodeError::Unreadable)?;
-    let file = File::open(path).map_err(|_| DecodeError::Unreadable)?;
+        .map_err(|e| open_problem(&e))
+        .and_then(|about| is_file(about).ok_or(DecodeError::Unreadable))?;
+    let file = File::open(path).map_err(|e| open_problem(&e))?;
     // Asked again of what was opened, which is the file that is read.
     let length = file
         .metadata()
@@ -196,6 +200,18 @@ fn decode_file_within(path: &Path, limits: &Limits) -> Result<Decoded, DecodeErr
     }
     let extension = path.extension().and_then(|extension| extension.to_str());
     decode_source(Box::new(Capped { file, length }), extension, limits)
+}
+
+/// What a failed open or look at a file that was asked for means: one not there (gone since
+/// it was picked) is unreadable, as before; any other failure is a file that is there but
+/// could not be opened (no permission, another program holds it, a cloud file that is not on
+/// the disk), which is not the sound's fault (Task RW3).
+fn open_problem(error: &std::io::Error) -> DecodeError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        DecodeError::Unreadable
+    } else {
+        DecodeError::Unopenable
+    }
 }
 
 /// A file read no further than the length it had when it was opened, so one that grows
@@ -1778,6 +1794,7 @@ mod tests {
         );
         for error in [
             DecodeError::Unreadable,
+            DecodeError::Unopenable,
             DecodeError::TooShort,
             DecodeError::TooLong,
             DecodeError::TooBig,
@@ -1802,7 +1819,43 @@ mod tests {
             DecodeError::TooBig.to_string(),
             "the file is larger than 500 MB"
         );
-        // The error is one of four words and holds nothing else.
+        // The error is one of five words and holds nothing else.
         assert_eq!(std::mem::size_of::<DecodeError>(), 1);
+        assert_eq!(
+            DecodeError::Unopenable.to_string(),
+            "the file is there but could not be opened"
+        );
+    }
+
+    /// Review round 3 (R3-31): a file that is there but cannot be opened (no permission, held
+    /// by another program, a cloud file that is not on the disk) is not called unreadable
+    /// sound, so the person is not told a good recording is damaged. A file gone between the
+    /// check and the open is unreadable as before.
+    #[test]
+    fn a_file_that_cannot_be_opened_is_told_apart_from_one_that_cannot_be_read() {
+        use std::io::{Error, ErrorKind};
+        for kind in [
+            ErrorKind::PermissionDenied,
+            ErrorKind::ResourceBusy,
+            ErrorKind::Other,
+        ] {
+            assert_eq!(
+                open_problem(&Error::from(kind)),
+                DecodeError::Unopenable,
+                "{kind:?}"
+            );
+        }
+        // Windows: a file another program holds (ERROR_SHARING_VIOLATION), and a cloud file
+        // whose provider cannot fetch it (ERROR_CLOUD_FILE_PROVIDER_NOT_RUNNING).
+        for code in [32, 362] {
+            assert_eq!(
+                open_problem(&Error::from_raw_os_error(code)),
+                DecodeError::Unopenable
+            );
+        }
+        assert_eq!(
+            open_problem(&Error::from(ErrorKind::NotFound)),
+            DecodeError::Unreadable
+        );
     }
 }

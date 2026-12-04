@@ -227,6 +227,10 @@ pub const FILE_OGG_UNREADABLE: &str = "This file can't be read. It may be damage
 pub const FILE_OPUS: &str = "Opus files can't be read. Use MP3, WAV, FLAC or OGG (Vorbis).";
 /// A file that is not there any more, or is not a file.
 pub const FILE_MISSING: &str = "This file can't be opened. It may have been moved or deleted.";
+/// A file that is there but could not be opened: no permission, another program holds it, or
+/// a cloud file that is not on this computer (Task RW3).
+pub const FILE_UNOPENABLE: &str =
+    "This file can't be opened. Close the program using it, or copy it to this computer.";
 /// A file with less than a second of sound (`voice::decode::MIN_SECONDS`).
 pub const FILE_TOO_SHORT: &str = "This file has less than a second of sound.";
 /// A file with more than 30 minutes of sound (`voice::decode::MAX_SECONDS`).
