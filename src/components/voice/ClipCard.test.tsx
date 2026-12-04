@@ -286,6 +286,22 @@ describe("a finished clip", () => {
     expect(vi.mocked(dialog.save).mock.calls[1]![0]?.defaultPath).toBe("Voice clip.wav");
   });
 
+  it("cuts the file's name at 60 characters a person sees, never inside an emoji or a letter's mark (Task WW3)", async () => {
+    const { fileNameOf } = await import("./ClipCard");
+    const words = "a".repeat(59);
+    // An emoji of two UTF-16 units at the cut: whole, never half of it (a lone surrogate, which
+    // the save dialog's call refuses).
+    const name = fileNameOf(`${words}😀 and more`);
+    expect(name).toBe(`${words}😀.wav`);
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(name)).toBe(false);
+    // A family emoji (several code points joined) and a letter with its combining mark stay whole.
+    expect(fileNameOf(`${words}👩‍👩‍👧 after`)).toBe(`${words}👩‍👩‍👧.wav`);
+    expect(fileNameOf(`${words}é after`)).toBe(`${words}é.wav`);
+    // Sixty characters of a CJK extension (two units each) are kept, not thirty.
+    const wide = "𠀀".repeat(70);
+    expect(fileNameOf(wide)).toBe(`${"𠀀".repeat(60)}.wav`);
+  });
+
   it("Save as… left without a file chosen saves nothing and says nothing", async () => {
     await withClips({ clips: [DONE] });
     vi.mocked(dialog.save).mockResolvedValue(null);

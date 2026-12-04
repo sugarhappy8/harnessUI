@@ -9,6 +9,7 @@ import type { ErrorInfo } from "../../lib/types";
 import { VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { noModelLeft, useVoice, waitsItsTurn } from "../../store/voice";
+import { units } from "../studio/middleCut";
 import { SavedTo } from "../studio/results";
 import { CARD_BUTTON, GHOST_BUTTON, RUN_CARD } from "../studio/styles";
 import { clock } from "../studio/Working";
@@ -86,16 +87,20 @@ function madeWith(clip: VoiceClip): string {
   return `${voices}${VOICE.clip.joiner}${clip.modelName}`;
 }
 
+/** The most characters of a clip's first line its file's name holds. */
+const FILE_NAME_CHARS = 60;
+
 /** The name *Save as…* offers for a clip's file: its first line without the marks a file name
- *  cannot hold, at most 60 characters, or "Voice clip" when nothing is left. */
+ *  cannot hold, at most 60 characters a person sees, or "Voice clip" when nothing is left. The
+ *  cut never lands inside one of them (Task WW3): half an emoji is a lone surrogate, which the
+ *  save dialog's call refuses. */
 export function fileNameOf(firstLine: string): string {
-  const name = Array.from(firstLine.replace(/[\\/]+/g, " "))
+  const kept = Array.from(firstLine.replace(/[\\/]+/g, " "))
     .filter((c) => c.charCodeAt(0) >= 32 && !'<>:"|?*'.includes(c))
     .join("")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 60)
-    .replace(/[. ]+$/, "");
+    .trim();
+  const name = units(kept).slice(0, FILE_NAME_CHARS).join("").replace(/[. ]+$/, "");
   return `${name || VOICE.clip.fileName}.wav`;
 }
 
