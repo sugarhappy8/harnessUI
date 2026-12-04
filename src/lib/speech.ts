@@ -4,7 +4,7 @@
 // cut into sentences, never longer than one `voice_speak` request takes (Task V7: 2,000
 // characters), and a reply still being written gives only the sentences that cannot change any
 // more: never half of one until the reply ends.
-import type { Nodes, PhrasingContent } from "mdast";
+import type { Nodes, PhrasingContent, Root } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -20,8 +20,18 @@ const parser = unified().use(remarkParse).use(remarkGfm);
  *  picture as its description; no marks, no HTML, no source numbers. */
 export function speechText(markdown: string): string {
   if (!markdown.trim()) return "";
+  return speechLines(parseMarkdown(markdown).children);
+}
+
+/** The markdown parser's tree of `markdown`. */
+export function parseMarkdown(markdown: string): Root {
+  return parser.parse(markdown);
+}
+
+/** `speechText` of blocks the parser gave. */
+function speechLines(nodes: readonly Nodes[]): string {
   const lines: string[] = [];
-  readBlocks(parser.parse(markdown).children, lines);
+  readBlocks(nodes, lines);
   return lines
     .map(tidy)
     .filter((line) => line !== "")
@@ -259,10 +269,85 @@ export function readySentences(markdown: string, done: boolean): string[] {
 /** `readySentences`, each marked where a line of the reply starts. */
 export function readySentenceList(markdown: string, done: boolean): Sentence[] {
   if (done) return sentenceList(speechText(markdown));
+  const settled = settledText(markdown);
+  return lastHeldBack(settled, sentenceList(speechText(settled)));
+}
+
+/** What of a reply being written the parser reads: all but a table being written at its end. */
+function settledText(markdown: string): string {
   const lines = markdown.split("\n");
   let keep = lines.length;
   while (keep > 0 && /^\s*\|/.test(lines[keep - 1] ?? "")) keep--;
-  const settled = lines.slice(0, keep).join("\n") + (keep < lines.length ? "\n" : "");
-  const all = sentenceList(speechText(settled));
+  return lines.slice(0, keep).join("\n") + (keep < lines.length ? "\n" : "");
+}
+
+/** `all`, the sentences of `settled`, but the last, which may still grow, unless the reply stands
+ *  at an empty line. */
+function lastHeldBack(settled: string, all: Sentence[]): Sentence[] {
   return /\n[ \t]*\n\s*$/.test(settled) ? all : all.slice(0, -1);
+}
+
+/** A link's or a footnote's definition ("[1]: https://…", "[^1]: …"), or what may be one: it
+ *  names what a reference anywhere in the reply reads, before it or after it. */
+const MAY_DEFINE = /\]:/;
+
+/** `readySentenceList(markdown, false)` for a reply read aloud as it is written, called again each
+ *  time it grows (Task WW3, R3-11). The blocks the parser has closed, because a block began after
+ *  them, cannot change any more: they are read once and kept, and each addition parses only the
+ *  text from the block still open on, not the whole reply again (about 30 times a second while a
+ *  reply is written). Of a list still open, so are its items before its last.
+ *  A reply that is not the one before with more at its end is read from its start again; one with
+ *  a definition in it (which a reference before it reads) is parsed whole each time. `parse` is
+ *  the markdown parser, which a test watches. */
+export function followReply(parse: (markdown: string) => Root = parseMarkdown): (markdown: string) => Sentence[] {
+  // The reply's start that is read, and its sentences.
+  let kept = "";
+  let keptSentences: Sentence[] = [];
+  return (markdown) => {
+    const settled = settledText(markdown);
+    if (!settled.startsWith(kept) || MAY_DEFINE.test(settled)) {
+      kept = "";
+      keptSentences = [];
+    }
+    const rest = settled.slice(kept.length);
+    if (!rest.trim()) return lastHeldBack(settled, keptSentences);
+    const { closed, open, from } = openPart(rest, parse(rest).children);
+    const closedSentences = sentenceList(speechLines(closed));
+    const all = [...keptSentences, ...closedSentences, ...sentenceList(speechLines(open))];
+    kept += rest.slice(0, from);
+    keptSentences = [...keptSentences, ...closedSentences];
+    return lastHeldBack(settled, all);
+  };
+}
+
+/** Of `blocks`, the parser's tree of `text`, those closed and those that may still change, and
+ *  where in `text` the line the first of those starts on starts. A paragraph or a heading is
+ *  closed once a block after it starts on a whole line after an empty line; so is a list item that
+ *  ends with a paragraph, of a last list. Only then does what comes after read as it does alone:
+ *  on a line still being written, what it starts may still change ("```" opens a code block,
+ *  "```a`" does not, and the paragraph before it goes on); and a block on the line after a
+ *  paragraph, or after an indented code block and an empty line, may read otherwise than alone
+ *  ("- 2. a" after a paragraph is an item that reads "2. a"; alone, a list in an item that reads
+ *  "a"). */
+function openPart(text: string, blocks: readonly Nodes[]): { closed: Nodes[]; open: Nodes[]; from: number } {
+  const last = blocks.at(-1);
+  const parts: Nodes[] =
+    last?.type === "list" && last.children.length > 1 ? [...blocks.slice(0, -1), ...last.children] : [...blocks];
+  const lastLine = text.lastIndexOf("\n") + 1;
+  for (let j = parts.length - 1; j > 0; j--) {
+    const at = parts[j]!.position?.start.offset;
+    if (at === undefined) break;
+    const from = text.lastIndexOf("\n", at - 1) + 1;
+    const lineBefore = text.slice(text.lastIndexOf("\n", from - 2) + 1, Math.max(from - 1, 0));
+    if (from > 0 && from < lastLine && /^[ \t]*$/.test(lineBefore) && endsWithWords(parts[j - 1]!)) {
+      return { closed: parts.slice(0, j), open: parts.slice(j), from };
+    }
+  }
+  return { closed: [], open: parts, from: 0 };
+}
+
+/** Whether `block` is a paragraph or a heading, or a list item that ends with a paragraph. */
+function endsWithWords(block: Nodes): boolean {
+  if (block.type === "paragraph" || block.type === "heading") return true;
+  return block.type === "listItem" && block.children.at(-1)?.type === "paragraph";
 }
