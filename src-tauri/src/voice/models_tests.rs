@@ -894,10 +894,17 @@ async fn a_delete_removes_the_row_before_it_stops_the_engine() {
 
 #[tokio::test]
 async fn every_voice_models_files_count_as_in_use_wherever_they_are() {
+    // A whole path on this system: on Windows one with a drive, since a path that starts at
+    // the root without one is read on the models folder's drive.
+    let elsewhere = if cfg!(windows) {
+        r"C:\elsewhere\mmproj-own.gguf"
+    } else {
+        "/elsewhere/mmproj-own.gguf"
+    };
     let t = T::new();
     let backbone = t.file(&format!("{FOLDER}/Kokoro-82M-F32.gguf"));
     let speech = VoiceFile {
-        path: "/elsewhere/mmproj-own.gguf".into(),
+        path: elsewhere.into(),
         sha256: "b".repeat(64),
         local: true,
         ..backbone.clone()
@@ -911,7 +918,7 @@ async fn every_voice_models_files_count_as_in_use_wherever_they_are() {
         .to_string();
     assert_eq!(
         voice_model_paths(&t.store, &t.models).await.unwrap(),
-        [full.clone(), "/elsewhere/mmproj-own.gguf".to_owned()]
+        [full.clone(), elsewhere.to_owned()]
     );
     assert_eq!(
         voice_files_used(&t.store, &t.models).await.unwrap(),
@@ -921,7 +928,7 @@ async fn every_voice_models_files_count_as_in_use_wherever_they_are() {
                 sha256: Some("a".repeat(64)),
             },
             crate::hub::UsedFile {
-                path: "/elsewhere/mmproj-own.gguf".into(),
+                path: elsewhere.into(),
                 sha256: Some("b".repeat(64)),
             },
         ]
