@@ -1833,6 +1833,17 @@ describe("the message box's words (0.3.0 F3)", () => {
   });
 });
 
+// [WW2] The chat's own words that are not the message box's, pinned word for word.
+describe("the chat's words (WW2)", () => {
+  it("say a model did not load, and the step that can fix it", async () => {
+    const { CHAT_WORDS } = await import("./words");
+    expect(CHAT_WORDS.loadFailed("Restart the app.")).toBe("The model didn't load. Restart the app.");
+    expect(CHAT_WORDS.loadAgain).toBe("Choose Try again at the top.");
+    expect(CHAT_WORDS.loadAnother).toBe("Choose another model at the top.");
+    for (const words of [CHAT_WORDS.loadFailed(CHAT_WORDS.loadAgain), CHAT_WORDS.loadAnother]) plain(words);
+  });
+});
+
 // 0.3.0 Task W4: Read aloud in the chat (design 6.6) and Settings → Voice (design 6.7). The
 // button's three names, the line Voice shows when it is opened for a model, and the page's
 // controls are pinned word for word.

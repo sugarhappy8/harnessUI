@@ -1931,6 +1931,18 @@ export const NO_REPLY_WORDS = {
   nextStep: "Choose Continue to ask for the reply again.",
 } as const;
 
+/** [WW2] The chat's own words that are not the message box's. */
+export const CHAT_WORDS = {
+  /** [R2-17] The message box after the chat's own model failed to load: the failure's own next
+   *  step (`nextStep`), else what the header offers for it. */
+  loadFailed: (nextStep: string) => `The model didn't load. ${nextStep}`,
+  /** The header offers Try again: a new load may work (out of memory, a port in use). */
+  loadAgain: "Choose Try again at the top.",
+  /** The header offers another model: a new load fails the same way (an unreadable file, a kind
+   *  of model this runner has not learned). */
+  loadAnother: "Choose another model at the top.",
+} as const;
+
 /** A result's name in Studio's gallery: "picture 2 of 4" among a run's results, "video" alone. */
 function resultName(kind: MediaKind, n: number, of: number): string {
   const noun = kind === "video" ? "video" : "picture";

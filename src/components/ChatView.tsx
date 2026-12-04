@@ -1,7 +1,7 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Brain, ChevronRight, FileText, PanelRight, Settings2 } from "lucide-react";
 import * as ipc from "../lib/ipc";
-import { aboutWords, CANT_OPEN, COMPOSER_WORDS, switchWaitingReason } from "../lib/words";
+import { aboutWords, CANT_OPEN, CHAT_WORDS, COMPOSER_WORDS, retryCanWork, switchWaitingReason } from "../lib/words";
 import { NO_REPLY, useApp, toErrorInfo, turnChatId } from "../store/app";
 import { followReplies } from "../store/readAloud";
 import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
@@ -449,6 +449,12 @@ export function ChatView() {
     disabledReason = "The model is still loading…";
   else if (modelRef.startsWith("local:") && runtime?.state === "stopped" && runtime.unloadedPath)
     disabledReason = "The model was unloaded to free memory. Choose Load at the top to load it again.";
+  // [WW2, R2-17] The chat's own model failed to load: the step that can fix it, the failure's
+  // own, else what the header offers (RuntimeIndicator: no Try again when it cannot work).
+  else if (mine && runtime?.state === "failed")
+    disabledReason = CHAT_WORDS.loadFailed(
+      runtime.error?.nextStep || (retryCanWork(runtime.loadFailure) ? CHAT_WORDS.loadAgain : CHAT_WORDS.loadAnother),
+    );
   else if (modelRef.startsWith("local:") && runtime?.state !== "ready")
     disabledReason = "The model is not loaded. Pick it again from the list above.";
   // [0.0.7 P6] The app writes one reply at a time; the line above the box names the chat.
