@@ -167,7 +167,13 @@ pub async fn voice_create_voice(
 ) -> AppResult<Voice> {
     only_main_window(window.label())?;
     let folder = prefs::voice_folder(&app, &prefs::load(&state.store).await);
-    create(&state.store, &folder, &folder, voice).await
+    create(
+        &state.store,
+        &folder,
+        &prefs::app_default_folder(&app),
+        voice,
+    )
+    .await
 }
 
 /// Gives a voice another name, by the same rules as a new one.

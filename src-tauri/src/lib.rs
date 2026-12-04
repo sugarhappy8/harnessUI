@@ -491,12 +491,7 @@ pub fn run() {
             voice_engine.set_prefs(&tauri::async_runtime::block_on(voice::prefs::load(&store)));
             // 0.3.0: clips, made one at a time by the voice engine, and read aloud. A clip the
             // app closed on while it was being made is marked as failed first.
-            let voice_folder = voice::prefs::default_folder(
-                &app.path()
-                    .home_dir()
-                    .unwrap_or_else(|_| std::path::PathBuf::from(".")),
-                &app.package_info().name,
-            );
+            let voice_folder = voice::prefs::app_default_folder(&handle);
             if let Err(e) =
                 tauri::async_runtime::block_on(voice::clips::repair(&store, &voice_folder))
             {

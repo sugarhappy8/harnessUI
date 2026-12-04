@@ -305,7 +305,9 @@ fn read_fields(saved: &serde_json::Map<String, serde_json::Value>) -> VoicePrefs
     }
 }
 
-/// Saves every preference of `prefs` ([`save_fields`] with all of [`FIELDS`]).
+/// Saves every preference of `prefs` ([`save_fields`] with all of [`FIELDS`]), as the tests
+/// set the settings up; a change from the webview saves only what it sends.
+#[cfg(test)]
 pub async fn save(store: &store::Store, prefs: &VoicePrefs) -> AppResult<()> {
     save_fields(store, prefs, &FIELDS).await
 }
@@ -457,11 +459,16 @@ pub fn default_folder(home: &Path, app_name: &str) -> PathBuf {
 pub fn voice_folder(app: &AppHandle, prefs: &VoicePrefs) -> PathBuf {
     match &prefs.folder {
         Some(folder) => PathBuf::from(folder),
-        None => default_folder(
-            &app.path().home_dir().unwrap_or_else(|_| PathBuf::from(".")),
-            &app.package_info().name,
-        ),
+        None => app_default_folder(app),
     }
+}
+
+/// [`default_folder`] for this app: the folder the app makes when it is not there.
+pub fn app_default_folder(app: &AppHandle) -> PathBuf {
+    default_folder(
+        &app.path().home_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        &app.package_info().name,
+    )
 }
 
 #[cfg(test)]
