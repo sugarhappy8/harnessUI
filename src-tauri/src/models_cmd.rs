@@ -174,12 +174,8 @@ pub async fn load_local_model(
     // model, an early layout: what the model list dims) is refused before anything is stopped:
     // the model that works stays loaded, and the words say what is true (not "download it
     // again"). The file's first bytes are read here, when it is opened, and remembered.
-    if let Some(refusal) = unknown_kind_refusal(
-        &model,
-        plan.resolved.backend.as_deref(),
-        crate::hub::dev_engine(),
-    )
-    .await
+    if let Some(refusal) =
+        unknown_kind_refusal(&model, plan.machine.backend, crate::hub::dev_engine()).await
     {
         state.runtime.cancel_waiting();
         return Err(refusal);
@@ -209,33 +205,36 @@ pub async fn load_local_model(
 /// (the runner opens some speech kinds, and the chat then fails on its first message) and a
 /// file in an early layout get the page's words for them, whatever the engine. Left to the
 /// load itself: a file whose first bytes cannot be read or name no kind, and for a kind the
-/// list lacks, a development engine (`dev_engine`: it may know more) and the ROCm download
-/// (its build is newer than the list's, so it may know kinds the list lacks). The first bytes
+/// list lacks, a development engine (`dev_engine`: it may know more) and a load that starts on
+/// the ROCm download (`backend`, the plan's: its build is newer than the list's), by the rule
+/// the list and the rows keep too ([`crate::hub::file_check::newer_kinds_may_open`]). The first bytes
 /// are read on a blocking thread, as the model list reads them (once in a session: the second
 /// check of a load finds them remembered).
 async fn unknown_kind_refusal(
     model: &std::path::Path,
-    backend: Option<&str>,
+    backend: Option<runtime::BackendKind>,
     dev_engine: bool,
 ) -> Option<AppError> {
-    use crate::hub::file_check::FileCheck;
+    use crate::hub::file_check::{FileCheck, newer_kinds_may_open};
     let kind = crate::hub::file_check::local_kind_off_thread(model.to_path_buf()).await?;
-    Some(match kind.check(dev_engine || backend == Some("rocm"))? {
-        FileCheck::Opens => return None,
-        FileCheck::Speech => crate::studio::errors::speech_model(),
-        FileCheck::Voice => crate::studio::errors::voice_model(),
-        FileCheck::Picture => crate::studio::errors::picture_model(),
-        FileCheck::Layout => crate::hub::early_layout_refusal(),
-        FileCheck::UnknownKind => {
-            let failure = runtime::LoadFailure::UnknownArchitecture;
-            AppError::new(
-                "load_failed",
-                failure.user_message(),
-                failure.next_step(),
-                format!("unknown model architecture: {}", kind.name),
-            )
-        }
-    })
+    Some(
+        match kind.check(newer_kinds_may_open(dev_engine, backend))? {
+            FileCheck::Opens => return None,
+            FileCheck::Speech => crate::studio::errors::speech_model(),
+            FileCheck::Voice => crate::studio::errors::voice_model(),
+            FileCheck::Picture => crate::studio::errors::picture_model(),
+            FileCheck::Layout => crate::hub::early_layout_refusal(),
+            FileCheck::UnknownKind => {
+                let failure = runtime::LoadFailure::UnknownArchitecture;
+                AppError::new(
+                    "load_failed",
+                    failure.user_message(),
+                    failure.next_step(),
+                    format!("unknown model architecture: {}", kind.name),
+                )
+            }
+        },
+    )
 }
 
 /// Unloads the model ("Unload to free memory"), and remembers it in `unloaded_path` for
@@ -335,7 +334,11 @@ fn info_from(state: &AppState, path: &str, plan: &Plan, facts: &load::ModelFacts
         &plan.machine,
         loaded.as_ref(),
     );
-    let kind = file_kind(std::path::Path::new(path), crate::hub::dev_engine());
+    let newer = crate::hub::file_check::newer_kinds_may_open(
+        crate::hub::dev_engine(),
+        plan.machine.backend,
+    );
+    let kind = file_kind(std::path::Path::new(path), newer);
     info.architecture = kind.architecture;
     info.architecture_supported = kind.supported;
     info.cant_open_why = kind.why;
@@ -347,13 +350,14 @@ fn info_from(state: &AppState, path: &str, plan: &Plan, facts: &load::ModelFacts
 #[derive(Debug, PartialEq, Eq)]
 struct FileKind {
     architecture: Option<String>,
-    /// `Some(false)`: it cannot; `None`: not read, or a development engine that may know more.
+    /// `Some(false)`: it cannot; `None`: not read, or an engine that may know more.
     supported: Option<bool>,
     why: Option<models::arch::Why>,
 }
 
-/// [`FileKind`] of the file at `path`, judged as the Installed row and the load judge it.
-fn file_kind(path: &std::path::Path, dev_engine: bool) -> FileKind {
+/// [`FileKind`] of the file at `path`, judged as the Installed row and the load judge it:
+/// `newer_kinds` is [`crate::hub::file_check::newer_kinds_may_open`] for the load's backend.
+fn file_kind(path: &std::path::Path, newer_kinds: bool) -> FileKind {
     let Ok(header) = models::read_file(path) else {
         return FileKind {
             architecture: None,
@@ -368,9 +372,9 @@ fn file_kind(path: &std::path::Path, dev_engine: bool) -> FileKind {
         .filter(|k| !k.is_empty());
     let judged =
         models::arch::page_architecture(kind, None, None).with_layout(summary.older_layout);
-    // A development engine may open a kind the list lacks; it never opens a speech or picture
-    // model as a chat, nor an early layout.
-    let supported = if dev_engine && judged.why.is_none() {
+    // A development engine or the ROCm build may open a kind the list lacks; neither opens a
+    // speech or picture model as a chat, nor an early layout.
+    let supported = if newer_kinds && judged.why.is_none() {
         None
     } else {
         judged.supported
@@ -542,13 +546,11 @@ pub async fn list_model_options(
     .then_some(status.model_path)
     .flatten();
     let chat = chat_model.as_deref().and_then(|r| r.strip_prefix("local:"));
-    let local = local_model_options(
-        &state.store,
-        loaded.as_deref(),
-        chat,
-        crate::hub::dev_engine(),
-    )
-    .await?;
+    // A kind the pinned list lacks: judged as a load would judge it (Task RW2).
+    let newer =
+        crate::hub::newer_kinds_for_lists(&state.store, state.runtime.probed_backends().as_deref())
+            .await;
+    let local = local_model_options(&state.store, loaded.as_deref(), chat, newer).await?;
     let mut endpoints = Vec::new();
     for p in state.store.list_providers().await? {
         let cached: Vec<ModelOptionDto> = state
@@ -570,21 +572,22 @@ pub async fn list_model_options(
 /// GGUF file…* is in no installed row, and a row saved before the app kept kinds has none, so
 /// neither was dimmed and a pick was refused only after the click. The files are read once in
 /// a session, off this thread, and the list never waits for a slow disk
-/// (`hub::file_check::local_kinds`).
+/// (`hub::file_check::local_kinds`). `newer_kinds`: whether a kind the pinned list lacks may
+/// open ([`crate::hub::newer_kinds_for_lists`]), as the load judges it.
 async fn local_model_options(
     store: &store::Store,
     loaded: Option<&str>,
     chat: Option<&str>,
-    dev_engine: bool,
+    newer_kinds: bool,
 ) -> Result<Vec<crate::model_options::ModelOptionEntry>, store::StoreError> {
-    let mut local = crate::model_options::local_options(store, loaded, chat).await?;
+    let mut local = crate::model_options::local_options(store, loaded, chat, newer_kinds).await?;
     let paths = local
         .iter()
         .filter_map(|e| e.option.reference.strip_prefix("local:"))
         .map(str::to_owned)
         .collect();
     let kinds = crate::hub::file_check::local_kinds(paths, crate::hub::file_check::LIST_WAIT).await;
-    mark_from_files(&mut local, &kinds, dev_engine);
+    mark_from_files(&mut local, &kinds, newer_kinds);
     Ok(local)
 }
 
@@ -594,7 +597,7 @@ async fn local_model_options(
 fn mark_from_files(
     entries: &mut [crate::model_options::ModelOptionEntry],
     kinds: &std::collections::HashMap<String, crate::hub::file_check::Kind>,
-    dev_engine: bool,
+    newer_kinds: bool,
 ) {
     for entry in entries {
         let Some(check) = entry
@@ -602,7 +605,7 @@ fn mark_from_files(
             .reference
             .strip_prefix("local:")
             .and_then(|path| kinds.get(path))
-            .and_then(|kind| kind.check(dev_engine))
+            .and_then(|kind| kind.check(newer_kinds))
         else {
             continue;
         };
@@ -1019,7 +1022,7 @@ mod tests {
     async fn a_kind_the_runner_does_not_know_is_refused_before_anything_stops() {
         async fn refusal(
             kind: Option<&str>,
-            backend: Option<&str>,
+            backend: Option<runtime::BackendKind>,
             dev: bool,
         ) -> Option<crate::error::AppError> {
             let path = model_of(kind);
@@ -1035,16 +1038,20 @@ mod tests {
         // Models the runner opens, and ones the load itself judges.
         assert!(refusal(Some("qwen3"), None, false).await.is_none());
         assert!(
-            refusal(Some("inkling2_loop"), Some("vulkan"), false)
-                .await
-                .is_none()
+            refusal(
+                Some("inkling2_loop"),
+                Some(runtime::BackendKind::Vulkan),
+                false
+            )
+            .await
+            .is_none()
         );
         assert!(
             refusal(None, None, false).await.is_none(),
             "no kind: llama.cpp says so itself"
         );
         assert!(
-            refusal(Some("futurearch"), Some("rocm"), false)
+            refusal(Some("futurearch"), Some(runtime::BackendKind::Rocm), false)
                 .await
                 .is_none(),
             "ROCm may know it"
@@ -1082,7 +1089,7 @@ mod tests {
     async fn what_the_model_list_dims_is_refused_before_anything_stops() {
         async fn refusal(
             w: models::gguf::testing::Writer,
-            backend: Option<&str>,
+            backend: Option<runtime::BackendKind>,
             dev: bool,
         ) -> Option<crate::error::AppError> {
             let path = std::env::temp_dir().join(format!("kind-{}.gguf", uuid::Uuid::new_v4()));
@@ -1096,7 +1103,11 @@ mod tests {
                 .str("general.architecture", kind)
                 .u32(&format!("{kind}.block_count"), 8)
         };
-        for (backend, dev) in [(None, false), (Some("rocm"), false), (None, true)] {
+        for (backend, dev) in [
+            (None, false),
+            (Some(runtime::BackendKind::Rocm), false),
+            (None, true),
+        ] {
             let e = refusal(header("kokoro"), backend, dev).await.unwrap();
             assert_eq!(e.code, "voice_model", "{backend:?} {dev}");
             let e = refusal(header("moshi"), backend, dev).await.unwrap();
@@ -1232,6 +1243,125 @@ mod tests {
         let json = serde_json::to_value(&out[2]).unwrap();
         assert_eq!(json["cantOpen"], true);
         assert_eq!(json["cantOpenWhy"], "layout");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 0.3.0 (Task RW2, R2-16): a file of a kind the pinned list lacks, which the newer ROCm
+    /// build may know, gets one answer from the chat's model list, its Installed row, its
+    /// settings and the load: let through where a load starts on ROCm, dimmed and refused
+    /// where it starts on the processor. Before, the load let it through on ROCm while the list
+    /// dimmed it and its row said it cannot open, so it could never be picked.
+    #[tokio::test]
+    async fn a_kind_rocm_may_know_gets_one_answer_on_the_list_its_row_and_the_load() {
+        use runtime::BackendKind;
+        let dir = std::env::temp_dir().join(format!("rocm-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("next.gguf");
+        let header = models::gguf::testing::Writer::new()
+            .str("general.architecture", "futurearch")
+            .u32("futurearch.block_count", 8)
+            .build();
+        std::fs::write(&path, &header).unwrap();
+        let text = path.to_string_lossy().into_owned();
+        let store = store::Store::open_in_memory().unwrap();
+        store
+            .set_setting(
+                crate::settings::RECENT_LOCAL_MODELS,
+                &serde_json::json!([text]),
+            )
+            .await
+            .unwrap();
+        let kind = crate::hub::file_check::Kind::of_first_bytes(&header).unwrap();
+        let probed = |kind: BackendKind, device: &str| {
+            let backend = runtime::Backend {
+                kind,
+                dir: "/b".into(),
+                server: "/b/llama-server".into(),
+                fit_params: None,
+                build: "b1".into(),
+                source: runtime::BackendSource::Installed,
+            };
+            let probe = runtime::ProbeResult {
+                backend_kind: kind,
+                devices: vec![runtime::Device {
+                    name: device.into(),
+                    description: device.into(),
+                    total_mib: 16_000,
+                    free_mib: 16_000,
+                }],
+                error: None,
+                output: Vec::new(),
+            };
+            (backend, probe)
+        };
+        let found = [
+            probed(BackendKind::Rocm, "ROCm0"),
+            probed(BackendKind::Cpu, "CPU"),
+        ];
+        // The person's choice (ROCm, the processor) and Auto, which never picks ROCm.
+        for (choice, starts_on) in [
+            (Some("rocm"), BackendKind::Rocm),
+            (None, BackendKind::Cpu),
+            (Some("cpu"), BackendKind::Cpu),
+        ] {
+            let defaults = crate::dto::LocalModelSettings {
+                backend: choice.map(str::to_owned),
+                ..Default::default()
+            };
+            store
+                .set_setting(
+                    crate::settings::LOCAL_MODEL,
+                    &serde_json::to_value(&defaults).unwrap(),
+                )
+                .await
+                .unwrap();
+            // The lists have no load plan: the backend a load with the saved defaults starts on.
+            assert_eq!(
+                crate::load_settings::start_backend(&defaults, Some(&found)),
+                Some(starts_on),
+                "{choice:?}"
+            );
+            let listed = crate::hub::newer_kinds_for_lists(&store, Some(&found)).await;
+            // The load and the model's settings start on the plan's machine.
+            let machine = crate::load_settings::Machine::from_probes(
+                &found,
+                defaults.backend.as_deref(),
+                None,
+                0,
+                &Default::default(),
+            );
+            assert_eq!(machine.backend, Some(starts_on), "{choice:?}");
+            let planned = crate::hub::file_check::newer_kinds_may_open(false, machine.backend);
+            let load = super::unknown_kind_refusal(&path, machine.backend, false)
+                .await
+                .is_none();
+            let list = !super::local_model_options(&store, None, None, listed)
+                .await
+                .unwrap()[0]
+                .cant_open;
+            let row = crate::hub::installed_verdict(Some("futurearch"), Some(&kind), listed).0
+                != Some(false);
+            let settings = super::file_kind(&path, planned).supported != Some(false);
+            let opens = starts_on == BackendKind::Rocm;
+            assert_eq!(
+                [load, list, row, settings],
+                [opens; 4],
+                "{choice:?}: the load, the list, the row, the settings"
+            );
+        }
+        // Before the first probe a backend chosen by hand is taken as it is; Auto is none yet.
+        let rocm = crate::dto::LocalModelSettings {
+            backend: Some("rocm".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            crate::load_settings::start_backend(&rocm, None),
+            Some(BackendKind::Rocm)
+        );
+        assert_eq!(
+            crate::load_settings::start_backend(&Default::default(), None),
+            None
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

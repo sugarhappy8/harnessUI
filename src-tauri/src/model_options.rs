@@ -144,12 +144,13 @@ impl ModelOptionEntry {
 /// architecture saved with each installed row, by path; a file not in it is not marked here:
 /// `models_cmd::local_model_options` then judges every listed file by its own first bytes). A
 /// speech or picture kind is not for chat whatever the list says, and the entry says so
-/// (`cant_open_why`); with a development engine (`dev_engine`) a kind the list lacks may open,
-/// so only those stay marked.
+/// (`cant_open_why`); when a kind the list lacks may open (`newer_kinds`: a development engine,
+/// or a load that starts on the ROCm build, by `hub::file_check::newer_kinds_may_open`), only
+/// those stay marked.
 pub fn mark_cant_open(
     entries: &mut [ModelOptionEntry],
     kinds: &HashMap<String, String>,
-    dev_engine: bool,
+    newer_kinds: bool,
 ) {
     for entry in entries {
         let Some(path) = entry.option.reference.strip_prefix("local:") else {
@@ -159,7 +160,7 @@ pub fn mark_cant_open(
             continue;
         };
         let not_chat = models::arch::not_for_chat(Some(kind), None);
-        let unknown = !dev_engine && !kind.is_empty() && !models::arch::is_supported(kind);
+        let unknown = !newer_kinds && !kind.is_empty() && !models::arch::is_supported(kind);
         entry.cant_open = not_chat.is_some() || unknown;
         entry.cant_open_why = not_chat;
     }
@@ -451,11 +452,13 @@ async fn read_recent(store: &store::Store) -> Vec<String> {
 
 /// "On this computer", read from the store and this computer's files; `loaded` is the
 /// path of the model loaded or loading now, `chat` the asking chat's model file (see
-/// [`local_entries`]).
+/// [`local_entries`]); `newer_kinds`, whether a kind the pinned list lacks may open on the
+/// backend a load would start on (`hub::newer_kinds_for_lists`, the load's rule).
 pub async fn local_options(
     store: &store::Store,
     loaded: Option<&str>,
     chat: Option<&str>,
+    newer_kinds: bool,
 ) -> Result<Vec<ModelOptionEntry>, store::StoreError> {
     let recent = read_recent(store).await;
     let rows = store.list_models().await?;
@@ -476,7 +479,7 @@ pub async fn local_options(
         PathRule::this_system(),
         locate,
     );
-    mark_cant_open(&mut entries, &kinds, crate::hub::dev_engine());
+    mark_cant_open(&mut entries, &kinds, newer_kinds);
     Ok(entries)
 }
 
@@ -1442,7 +1445,7 @@ mod tests {
             .await
             .unwrap();
 
-        let out = local_options(&store, None, None).await.unwrap();
+        let out = local_options(&store, None, None, false).await.unwrap();
         assert_eq!(
             refs(&out),
             [
@@ -1500,7 +1503,7 @@ mod tests {
                 .unwrap();
             assert_eq!(recent, vec![canonical.clone()]);
         }
-        let out = local_options(&store, None, None).await.unwrap();
+        let out = local_options(&store, None, None, false).await.unwrap();
         assert_eq!(out.len(), 1, "{:?}", refs(&out));
         assert_eq!(out[0].hint, None);
         // The row spelled as the file's real path, not the link's.
@@ -1508,7 +1511,9 @@ mod tests {
         assert_eq!(out[0].option.label, "m.gguf");
         // The chat that names it the other way sees that spelling, once.
         let own = own.to_string_lossy().into_owned();
-        let out = local_options(&store, None, Some(&own)).await.unwrap();
+        let out = local_options(&store, None, Some(&own), false)
+            .await
+            .unwrap();
         assert_eq!(refs(&out), [format!("local:{own}")]);
         // Its Installed row is found under any spelling: the row with that very path (the
         // link is a row too on Unix), else the one spelled as its real path. The spellings
@@ -1601,7 +1606,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(recent, vec![link.to_string_lossy().into_owned()]);
-        let out = local_options(&store, None, None).await.unwrap();
+        let out = local_options(&store, None, None, false).await.unwrap();
         assert_eq!(refs(&out), [format!("local:{}", link.display())]);
         assert_eq!(out[0].option.label, "Qwen-Q4_K_M.gguf");
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1624,7 +1629,7 @@ mod tests {
         let model = store.list_models().await.unwrap().remove(0);
         store.delete_model(model.id).await.unwrap();
         forget(&store, &file.to_string_lossy()).await;
-        let out = local_options(&store, None, None).await.unwrap();
+        let out = local_options(&store, None, None, false).await.unwrap();
         assert_eq!(refs(&out), [format!("local:{}", other.display())]);
         assert!(file.exists());
         // Forgetting a file that is not on the list writes nothing new.
@@ -1642,12 +1647,16 @@ mod tests {
             std::os::unix::fs::symlink(&other, &link).unwrap();
             let link = link.to_string_lossy().into_owned();
             remember(&store, &link).await;
-            let out = local_options(&store, Some(&link), None).await.unwrap();
+            let out = local_options(&store, Some(&link), None, false)
+                .await
+                .unwrap();
             assert_eq!(refs(&out), [format!("local:{link}")]);
-            let out = local_options(&store, None, None).await.unwrap();
+            let out = local_options(&store, None, None, false).await.unwrap();
             assert_eq!(refs(&out), [format!("local:{}", other.display())]);
             // Not loaded any more: the chat that names it by the link still sees the link.
-            let out = local_options(&store, None, Some(&link)).await.unwrap();
+            let out = local_options(&store, None, Some(&link), false)
+                .await
+                .unwrap();
             assert_eq!(refs(&out), [format!("local:{link}")]);
         }
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1665,7 +1674,7 @@ mod tests {
             .set_setting(RECENT_LOCAL_MODELS, &serde_json::json!({"not": "a list"}))
             .await
             .unwrap();
-        let out = local_options(&store, None, None).await.unwrap();
+        let out = local_options(&store, None, None, false).await.unwrap();
         assert_eq!(refs(&out), [format!("local:{}", file.display())]);
         remember(&store, &file.to_string_lossy()).await;
         let recent: Vec<String> = store

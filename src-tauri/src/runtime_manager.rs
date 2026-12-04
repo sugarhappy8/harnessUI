@@ -328,6 +328,12 @@ impl RuntimeManager {
         });
     }
 
+    /// The backend probes made so far, without waiting for one: `None` before the first, or
+    /// while one runs. For lists that must not wait for a probe (Task RW2).
+    pub fn probed_backends(&self) -> Option<Vec<(Backend, ProbeResult)>> {
+        self.probes.try_lock().ok().and_then(|cache| cache.clone())
+    }
+
     /// Probes every backend found on disk (cached unless `reprobe`).
     pub async fn backends(&self, reprobe: bool) -> Vec<(Backend, ProbeResult)> {
         let mut cache = self.probes.lock().await;
