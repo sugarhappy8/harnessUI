@@ -18,7 +18,9 @@
 //!   and not to its end.
 //! - **Memory stays near the size of the answer.** The sound is brought to one channel and
 //!   to the new rate a small block at a time, so the most this holds is the answer itself:
-//!   30 minutes at 24 kHz are 43 million samples, about 170 MB.
+//!   30 minutes at 24 kHz are 43 million samples, about 170 MB. The room set aside for the
+//!   length a header says is given back once the sound is read, so a file that holds less
+//!   than it says keeps only the room of what it holds.
 //! - **A file's rate cannot make the work large.** A file may be at any rate from 4 kHz to
 //!   384 kHz. The usual rates are changed by FFT, in blocks of a few thousand samples. A
 //!   rate that shares too little with the new rate for such blocks is changed by sinc
@@ -267,6 +269,9 @@ fn sound_from(
             DecodeError::Unreadable
         });
     }
+    // The room set aside for what the header said, and for growth, is given back: the
+    // answer is kept while others are read (Task RW2).
+    samples.shrink_to_fit();
     Ok(Decoded { samples, seconds })
 }
 
@@ -1250,6 +1255,22 @@ mod tests {
             Err(DecodeError::TooLong)
         );
         assert!(from_bytes(&claim(1_800 * 8_000)).is_ok());
+    }
+
+    /// 0.3.0 (Task RW2, R2-27): a file whose header says far more than it holds (29 minutes
+    /// said, two seconds there, as a download cut short) gives sound that holds no more room
+    /// than its two seconds: what was set aside for the 29 minutes is given back.
+    #[test]
+    fn a_file_that_holds_less_than_it_says_keeps_no_room_for_the_rest() {
+        let data = encode(&tone(RATE, 1, 2.0, 440.0, 0.5), Depth::I16);
+        let file = wav_claiming(Depth::I16, 1, RATE, &data, 1_740 * RATE * 2);
+        let sound = from_bytes(&file).unwrap();
+        assert_eq!(sound.seconds, 2.0);
+        let spare = sound.samples.capacity() - sound.samples.len();
+        assert!(
+            spare <= REFERENCE_RATE as usize,
+            "room for {spare} more samples is kept"
+        );
     }
 
     /// A source that notes how far into it anything was read, and that can go on for ever:
