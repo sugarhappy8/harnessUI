@@ -25,6 +25,8 @@ import { useClipUrl } from "./useClipUrl";
 // was. Task WW4: the element, told to drop the sound, goes back to 0 and says so; the card keeps
 // where it was, and the next Play plays the sound read again once the element has read it (a
 // browser loads a new address a moment after it is set, and refuses a play asked for before then).
+// Task WW5: so does any sound given to an element that held one before, also one read again after
+// a read that failed; and Try again always reads the sound again, also one let go meanwhile.
 
 /** How long a clip that stopped playing keeps its sound before it is let go. */
 const RELEASE_MS = 30_000;
@@ -60,8 +62,10 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
   // What waits for the sound to be read: Play was pressed; the bar was moved to a time.
   const playWhenRead = useRef(false);
   const seekWhenRead = useRef<number | null>(null);
-  // Whether the element dropped a sound it held (`load()` with no address), until one is loaded.
-  const dropped = useRef(false);
+  // Whether the element has been given a sound before (Task WW5). It is never fresh again: a
+  // sound given to it later is played once it has read it (`onLoadedMetadata`). A fact about the
+  // element, so no failure or Try again can leave it out of step.
+  const hadSound = useRef(false);
 
   const total = Math.max(length ?? clip.seconds, 0.1);
   const loading = wanted && url === null && error === null;
@@ -85,13 +89,17 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
     [speed],
   );
 
-  // Once the sound is read: Play, pressed before, plays it. A sound read again after the element
-  // dropped the one before plays once the element has read it (`onLoadedMetadata`, Task WW4):
-  // Chromium loads a new address a moment after it is set, and that load refuses a play asked
-  // for before it (AbortError, even after a `load()`), so the Play would do nothing.
+  // Once the sound is read: Play, pressed before, plays it. A sound given to an element that held
+  // one before (read again after it was let go, or after a read that failed) plays once the
+  // element has read it (`onLoadedMetadata`, Tasks WW4 and WW5): Chromium loads a new address on
+  // such an element a moment after it is set, and that load refuses a play asked for before it
+  // (AbortError, even after a `load()`), so the Play would do nothing.
   useEffect(() => {
     const el = audio.current;
-    if (url === null || !el || !playWhenRead.current || dropped.current) return;
+    if (url === null || !el) return;
+    const first = !hadSound.current;
+    hadSound.current = true;
+    if (!first || !playWhenRead.current) return;
     playWhenRead.current = false;
     play(el);
   }, [url, play]);
@@ -113,10 +121,7 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
   const held = useRef(false);
   useEffect(() => {
     const el = audio.current;
-    if (url === null && held.current && el) {
-      el.load();
-      dropped.current = true;
-    }
+    if (url === null && held.current && el) el.load();
     held.current = url !== null;
   }, [url]);
 
@@ -167,11 +172,15 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
     } else el.currentTime = to;
   };
 
-  /** Try again: reads the sound afresh, and plays it when it was Play that failed. */
+  /** Try again: reads the sound afresh, and plays it when it was Play that failed, from where it
+   *  was. It asks for the sound again (Task WW5): a sound the webview could not play is let go
+   *  like any other while the alert stays, and the Play would be lost. */
   const again = () => {
     if (broken) playWhenRead.current = true;
+    if (seekWhenRead.current === null && time > 0 && time < total - 0.05) seekWhenRead.current = time;
     setBroken(false);
     setLength(null);
+    setWanted(true);
     retry();
   };
 
@@ -225,13 +234,11 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
             el.currentTime = seekWhenRead.current;
             seekWhenRead.current = null;
           }
-          // A sound read again after one was dropped: the Play that waits for it plays it now.
-          if (dropped.current) {
-            dropped.current = false;
-            if (playWhenRead.current) {
-              playWhenRead.current = false;
-              play(el);
-            }
+          // A sound given to an element that held one before: the Play that waits for it plays it
+          // now. (The element's first sound played as soon as it was read.)
+          if (playWhenRead.current) {
+            playWhenRead.current = false;
+            play(el);
           }
         }}
         onError={() => {

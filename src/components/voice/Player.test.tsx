@@ -454,6 +454,110 @@ describe("a played clip's sound is let go (Task WW3)", () => {
   });
 });
 
+describe("a sound read again after it was let go, that fails (Task WW5, Q-3)", () => {
+  /** Plays the news to 2.3 s, pauses it, and lets half a minute go, so its sound is let go. */
+  async function letGoAt23() {
+    await withClips();
+    await playNews();
+    const audio = audioOf(NEWS.firstLine);
+    await sound.loaded(audio, 4.2);
+    await sound.at(audio, 2.3);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await click(news().getByRole("button", { name: "Pause" }));
+      act(() => vi.advanceTimersByTime(31_000));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(sound.revoked).toEqual(["blob:clip-1"]);
+    return audio;
+  }
+
+  /** From now on a play asked for before the element has read its address is refused, as
+   *  Chromium refuses it on an element that held a sound before (Task WW4). `read(audio)` says
+   *  the element has read the address it has now. */
+  function refusePlayBeforeRead() {
+    let readSrc: string | null = null;
+    const plays = sound.play.getMockImplementation()!;
+    sound.play.mockImplementation(function (this: HTMLMediaElement) {
+      if (this.getAttribute("src") !== readSrc) return Promise.reject(new DOMException("The play() request was interrupted by a new load request.", "AbortError"));
+      return plays.call(this);
+    });
+    return (audio: HTMLMediaElement) => {
+      readSrc = audio.getAttribute("src");
+    };
+  }
+
+  it("Play whose read fails says so; Try again reads it, and plays from where it was once the element has read it", async () => {
+    const audio = await letGoAt23();
+    const read = refusePlayBeforeRead();
+    vi.mocked(api.voiceClipBytes).mockRejectedValueOnce(GONE);
+    await click(news().getByRole("button", { name: "Play" }));
+    await flush();
+    const said = news().getByRole("alert");
+    await click(within(said).getByRole("button", { name: "Try again" }));
+    await flush();
+    expect(api.voiceClipBytes).toHaveBeenCalledTimes(3);
+    expect(audio.getAttribute("src")).toBe("blob:clip-2");
+    read(audio);
+    await sound.loaded(audio, 4.2);
+    await flush();
+    expect(news().getByRole("button", { name: "Pause" })).toBeTruthy();
+    expect(audio.currentTime).toBeCloseTo(2.3, 1);
+    // The next Play, after a pause, plays too.
+    await click(news().getByRole("button", { name: "Pause" }));
+    await click(news().getByRole("button", { name: "Play" }));
+    expect(news().getByRole("button", { name: "Pause" })).toBeTruthy();
+  });
+
+  it("a sound the webview cannot play says so; Try again reads it afresh, and plays from where it was", async () => {
+    const audio = await letGoAt23();
+    const read = refusePlayBeforeRead();
+    await click(news().getByRole("button", { name: "Play" }));
+    await flush();
+    expect(audio.getAttribute("src")).toBe("blob:clip-2");
+    // The webview fails to read it, before it has read how long it is.
+    await act(async () => {
+      audio.dispatchEvent(new Event("error"));
+    });
+    await click(within(news().getByRole("alert")).getByRole("button", { name: "Try again" }));
+    await flush();
+    expect(audio.getAttribute("src")).toBe("blob:clip-3");
+    read(audio);
+    await sound.loaded(audio, 4.2);
+    await flush();
+    expect(news().getByRole("button", { name: "Pause" })).toBeTruthy();
+    expect(audio.currentTime).toBeCloseTo(2.3, 1);
+  });
+
+  it("Try again more than half a minute after the alert still reads the sound and plays it from where it was", async () => {
+    const audio = await letGoAt23();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await click(news().getByRole("button", { name: "Play" }));
+      await flush();
+      await act(async () => {
+        audio.dispatchEvent(new Event("error"));
+      });
+      expect(news().getByRole("alert")).toBeTruthy();
+      // The alert stays: the sound that could not be played is let go meanwhile.
+      act(() => vi.advanceTimersByTime(31_000));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(sound.revoked).toEqual(["blob:clip-1", "blob:clip-2"]);
+    await click(within(news().getByRole("alert")).getByRole("button", { name: "Try again" }));
+    await flush();
+    // The Play that failed is not lost: the sound is read again, and plays once it is read.
+    expect(api.voiceClipBytes).toHaveBeenCalledTimes(3);
+    expect(audio.getAttribute("src")).toBe("blob:clip-3");
+    await sound.loaded(audio, 4.2);
+    await flush();
+    expect(news().getByRole("button", { name: "Pause" })).toBeTruthy();
+    expect(audio.currentTime).toBeCloseTo(2.3, 1);
+  });
+});
+
 describe("the keyboard's place (Task WW3)", () => {
   it("a Play that fails puts focus on Try again, and a Try again that works puts it back on the play button", async () => {
     await withClips();
