@@ -894,7 +894,10 @@ describe("the focus around Edit and resend (WW2 R2-19)", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit and resend" }));
   });
 
-  it("goes to the message box once the app took the edited message, and stays in a box it refused", async () => {
+  // [WW4 P-4] The message box takes the focus from the resend path itself (ChatView's
+  // `editResend`, tested with the real store in ChatView.send.test.tsx), as this row may have
+  // left the list by then: the row only closes its box, and gives the focus nowhere else.
+  it("closes the box once the app took the edited message, leaving the focus to the resend path, and stays in a box it refused", async () => {
     const asked = vi.fn();
     window.addEventListener("app:focus-input", asked);
     try {
@@ -903,12 +906,14 @@ describe("the focus around Edit and resend (WW2 R2-19)", () => {
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Send" }));
       });
-      expect(asked).not.toHaveBeenCalled();
       expect(screen.getByRole("textbox", { name: "Edit message" })).toBeTruthy();
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Send" }));
       });
-      expect(asked).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull();
+      // Not back on Edit (off while the new reply is written), and not asked twice.
+      expect(document.activeElement).not.toBe(screen.getByRole("button", { name: "Edit and resend" }));
+      expect(asked).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener("app:focus-input", asked);
     }

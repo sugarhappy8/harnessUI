@@ -668,6 +668,35 @@ describe("the focus after Regenerate, Send and Stop (WW2 R2-19)", () => {
     expect(document.activeElement).toBe(box());
   });
 
+  // Task WW4 (P-4): the edited row moved the focus from its own effect, once the app took the
+  // edit; by then the row may have left the list (the chat shows the edit's branch), and the
+  // focus fell to the page.
+  it("goes to the message box after an Edit and resend the app took, though the edited row left the list (Task WW4, P-4)", async () => {
+    show(chat(1, `local:${A}`, [message(1, "user", "What is 2 + 2?"), message(2, "assistant", "4")]));
+    // The app stores the edit as another version of the first message, and the chat read again
+    // shows that version's branch, without the row that was edited.
+    ipcMock.sendMessage.mockImplementation((_opts, onEvent) => {
+      fixtures.details.set(
+        1,
+        chat(1, `local:${A}`, [{ ...message(3, "user", "What is 3 + 3?"), parentId: null, siblingIds: [1, 3] }]),
+      );
+      onEvent({ type: "started", userMessageId: 3 });
+      return new Promise<void>(() => undefined);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Edit and resend" }));
+    });
+    const edit = screen.getByRole("textbox", { name: "Edit message" });
+    expect(document.activeElement).toBe(edit);
+    fireEvent.change(edit, { target: { value: "What is 3 + 3?" } });
+    await act(async () => {
+      fireEvent.click(within(edit.closest("form")!).getByRole("button", { name: "Send" }));
+    });
+    await waitFor(() => expect(screen.queryByText("What is 2 + 2?")).toBeNull());
+    screen.getByText("What is 3 + 3?");
+    expect(document.activeElement).toBe(box());
+  });
+
   it("goes to the message box after Send, and after Stop", async () => {
     ipcMock.sendMessage.mockImplementation(endless);
     show(chat(1, `local:${A}`));

@@ -493,16 +493,22 @@ export function ChatView() {
   // Stable callbacks, so the memoised messages are not rendered again for every token.
   // [0.0.7 P6] The new message keeps the attachments left in the edit box. [0.3.0 F3] The edit
   // box hears whether the app took the message, and stays open with the edit when it did not.
+  // [WW4 P-4] An edit the app took sends the keyboard to the message box from here: the edited
+  // row may have left the list by then (the chat shows the edit's branch), with its edit box
+  // and the focus in it.
   const editResend = useCallback(
-    (m: MessageDto, text: string, attachmentIds: number[]) =>
-      send(
+    async (m: MessageDto, text: string, attachmentIds: number[]) => {
+      const taken = await send(
         text,
         m.parentId,
         undefined,
         undefined,
         undefined,
         attachmentIds.length > 0 ? { messageId: m.id, attachmentIds } : undefined,
-      ),
+      );
+      if (taken) window.dispatchEvent(new Event("app:focus-input"));
+      return taken;
+    },
     [send],
   );
   // [WW2 R2-19] Regenerate goes away while the new reply is written: the message box takes the
