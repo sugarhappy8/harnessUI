@@ -289,7 +289,8 @@ async fn analyze_within(paths: &[String], max_total: f64) -> ReferenceAnalysis {
 static ANALYSED: std::sync::Mutex<Analysed> = std::sync::Mutex::new(Analysed::new());
 
 /// How long the sound an analysis kept stays unused before it is let go on its own: ten
-/// minutes, as for the other things the app keeps for a while (Task RW4).
+/// minutes (Task RW4). *Make a voice* uses it with each file added and each part moved, and
+/// saving a voice reads the files again anyway, so letting it go costs at most a read.
 const ANALYSED_IDLE: Duration = Duration::from_secs(10 * 60);
 
 /// What earlier analyses learned of each file, by [`FileKey`].
