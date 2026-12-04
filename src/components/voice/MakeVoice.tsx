@@ -66,7 +66,7 @@ import { Waveform } from "./Waveform";
 // (or Escape) once there are picks or a name, it asks first (`confirmBox`).
 
 /** The kinds of file the app reads (the backend's decoders). */
-const KINDS = ["mp3", "wav", "flac", "ogg"];
+const KINDS = ["mp3", "wav", "flac", "ogg", "oga"];
 /** The reference's limits, in seconds (the backend's, in the Voice contract): at most 15, at
  *  least 5. */
 const MOST = REFERENCE_MOST_SECONDS;

@@ -262,7 +262,7 @@ describe("Make a voice: 1 Add audio", () => {
     await openMakeVoice();
     await click(button("Choose files"));
     expect(dialog.open).toHaveBeenCalledWith(
-      expect.objectContaining({ multiple: true, filters: [{ name: "Audio", extensions: ["mp3", "wav", "flac", "ogg"] }] }),
+      expect.objectContaining({ multiple: true, filters: [{ name: "Audio", extensions: ["mp3", "wav", "flac", "ogg", "oga"] }] }),
     );
     expect(api.voiceReferenceAnalyze).toHaveBeenCalledWith([MEMO, READING]);
     expect(rows().map((r) => r.querySelector("[data-file-name]")?.textContent)).toEqual(["voice-memo.ogg", "mira-reading.wav"]);
@@ -296,6 +296,14 @@ describe("Make a voice: 1 Add audio", () => {
     expect(api.voiceReferenceAnalyze).toHaveBeenCalledWith([READING]);
     expect(row("voice-note.opus").textContent).toContain("Opus files can't be read. Use MP3, WAV, FLAC or OGG (Vorbis).");
     expect(row("voice-note.opus").textContent).not.toContain("This kind of file");
+  });
+
+  it("sends a dropped .oga file to be read, as an .ogg file is (Task RW3)", async () => {
+    await openMakeVoice();
+    await act(async () => dropped?.(["/home/me/voice-note.oga", READING]));
+    await flush();
+    expect(api.voiceReferenceAnalyze).toHaveBeenCalledWith(["/home/me/voice-note.oga", READING]);
+    expect(row("voice-note.oga").textContent).not.toContain("This kind of file");
   });
 
   it("takes a file off the list with Remove, and reads the rest again", async () => {
