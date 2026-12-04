@@ -190,3 +190,21 @@ describe("ToolCallCard: a computer tool refused because this window was in the w
     expect(screen.queryByRole("button", { name: "Minimise this window while the agent works" })).toBeNull();
   });
 });
+
+// WW2 R2-25: a tool name of one long word pushed the status out of a narrow card.
+describe("ToolCallCard: a long tool name", () => {
+  afterEach(cleanup);
+  const NAME = "github__list_pull_requests_for_repository";
+
+  it("is cut short with an ellipsis and says itself in full on hover, so the status always shows", () => {
+    render(<ToolCallCard call={call({ name: NAME, status: "ok", arguments: { repo: "a/b" } })} />);
+    const name = screen.getByText(NAME);
+    expect(name.getAttribute("title")).toBe(NAME);
+    // `truncate` is overflow hidden, an ellipsis and no wrapping; `min-w-0` lets it shrink.
+    expect(name.className.split(" ")).toEqual(expect.arrayContaining(["min-w-0", "truncate"]));
+    // The status icon and words never give up their room.
+    const icon = screen.getByLabelText("Done");
+    expect(icon.getAttribute("class")?.split(" ")).toContain("shrink-0");
+    expect(screen.getAllByText("Done").find((e) => e.tagName === "SPAN")?.className.split(" ")).toContain("shrink-0");
+  });
+});

@@ -52,17 +52,17 @@ function argSummary(args: Record<string, unknown>): string {
 function StatusIcon(props: { status: string }) {
   switch (props.status) {
     case "running":
-      return <Loader2 size={14} className="animate-spin text-fg-muted" aria-label="Running" />;
+      return <Loader2 size={14} className="shrink-0 animate-spin text-fg-muted" aria-label="Running" />;
     case "waiting":
-      return <Hand size={14} className="text-warning" aria-label="Waiting for your answer" />;
+      return <Hand size={14} className="shrink-0 text-warning" aria-label="Waiting for your answer" />;
     case "ok":
-      return <CheckCircle2 size={14} className="text-success" aria-label="Done" />;
+      return <CheckCircle2 size={14} className="shrink-0 text-success" aria-label="Done" />;
     case "denied":
     case "cancelled":
     case "refused":
-      return <Ban size={14} className="text-fg-muted" aria-label={props.status} />;
+      return <Ban size={14} className="shrink-0 text-fg-muted" aria-label={props.status} />;
     default:
-      return <XCircle size={14} className="text-danger" aria-label="Failed" />;
+      return <XCircle size={14} className="shrink-0 text-danger" aria-label="Failed" />;
   }
 }
 
@@ -237,10 +237,13 @@ export function ToolCallCard(props: { call: ToolCallView }) {
         <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent">
           <Wrench size={14} aria-hidden />
         </span>
-        <span className="font-medium">{c.name}</span>
+        {/* WW2 R2-25: a name of one long word is cut short, so the status always shows. */}
+        <span className="min-w-0 truncate font-medium" title={c.name}>
+          {c.name}
+        </span>
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg-muted">{argSummary(c.arguments)}</span>
         <StatusIcon status={c.status} />
-        <span className="text-meta whitespace-nowrap">{STATUS_TEXT[c.status] ?? c.status}</span>
+        <span className="shrink-0 text-meta whitespace-nowrap">{STATUS_TEXT[c.status] ?? c.status}</span>
       </button>
       {helperNow && !open && (
         // Under the tool's name: past the chevron and the icon.
