@@ -589,6 +589,17 @@ pub fn one_or_two_files() -> AppError {
     )
 }
 
+/// A file a person picked in *Add a model file* is not there any more, or is a folder: the
+/// dialog has no list to refresh, so the next step is to pick it again (Task RW2).
+pub fn picked_file_missing() -> AppError {
+    AppError::new(
+        "not_found",
+        FILE_MISSING,
+        "Pick the file again.",
+        "the picked file is missing or is not a file",
+    )
+}
+
 /// A file a person picked is not a model file Voice reads (by its name).
 pub fn not_a_voice_file() -> AppError {
     AppError::new(

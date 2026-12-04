@@ -109,7 +109,7 @@ const LABEL_EXTENSIONS: [&str; 3] = [".gguf", ".safetensors", ".sft"];
 /// its extension (`.gguf`, `.safetensors` or `.sft`, in any case) and a split file's shard
 /// number; the last match wins ("Llama-3-8B-Q4_K_M" has the quant at the end), and the
 /// folders are read when the name has none ("Q4_K_M/model-00001-of-00003.gguf").
-pub(crate) fn quant_span(path: &str) -> Option<(usize, usize)> {
+pub fn quant_span(path: &str) -> Option<(usize, usize)> {
     let name = file_name(path);
     let at = path.len() - name.len();
     let stem = SHARD
