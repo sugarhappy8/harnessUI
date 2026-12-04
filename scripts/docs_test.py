@@ -1137,10 +1137,12 @@ class VoiceDocs(unittest.TestCase):
 
     def test_the_voice_crate_row_says_what_it_depends_on(self):
         row = paragraph(architecture(), "| `voice` (0.3.0) |")
-        for words in ("none of the others", "Symphonia", "rubato"):
+        for words in ("none of the others", "Symphonia", "rubato", "unicode-normalization"):
             self.assertIn(words, row)
         deps = read("crates/voice/Cargo.toml").split("[dependencies]", 1)[1].split("\n[", 1)[0]
-        self.assertEqual(sorted(re.findall(r"^([\w-]+)\s*=", deps, re.M)), ["rubato", "symphonia"])
+        self.assertEqual(
+            sorted(re.findall(r"^([\w-]+)\s*=", deps, re.M)), ["rubato", "symphonia", "unicode-normalization"]
+        )
         self.assertIn("| `llama-server` for Voice (0.3.0) |", read("ARCHITECTURE.md"))
 
     def test_the_voice_section_writes_down_the_known_limit_of_finding_a_speech_part(self):

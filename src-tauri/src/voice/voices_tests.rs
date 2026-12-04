@@ -774,6 +774,28 @@ async fn a_voice_makes_the_default_voice_folder_when_it_is_not_there() {
 
 // ---- rename, delete and the reference ---------------------------------------------------
 
+/// Review round 3 (R3-08): a name is kept in one Unicode form (NFC), so one typed with an
+/// accent apart from its letter (as a macOS file name has it) is the same name: it is taken by
+/// the same name typed the other way, and counts its characters as a person sees them.
+#[tokio::test]
+async fn a_name_is_kept_in_one_unicode_form_and_taken_however_its_accents_are_typed() {
+    let bench = Bench::new();
+    let made = bench.make("Jose\u{301}").await.unwrap();
+    assert_eq!(made.name, "Jos\u{E9}");
+    assert_eq!(
+        bench.make("JOS\u{C9}").await.unwrap_err().code,
+        "voice_name_taken"
+    );
+    // Forty letters with their accents typed apart are eighty characters, and forty once kept.
+    let forty = "e\u{301}".repeat(40);
+    let made = bench.make(&forty).await.unwrap();
+    assert_eq!(made.name, "\u{E9}".repeat(40));
+    let renamed = rename(&bench.store, &made.id, "Rene\u{301}e")
+        .await
+        .unwrap();
+    assert_eq!(renamed.name, "Ren\u{E9}e");
+}
+
 #[tokio::test]
 async fn a_rename_keeps_the_rules_of_a_name() {
     let bench = Bench::new();

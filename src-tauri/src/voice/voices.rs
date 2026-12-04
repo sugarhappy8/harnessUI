@@ -551,10 +551,14 @@ fn hex(bytes: &[u8]) -> String {
 
 // ---- a voice --------------------------------------------------------------------------------
 
-/// `name` trimmed, when it keeps the rules of a name: 1 to [`MAX_NAME_CHARS`] characters and
+/// `name` trimmed and in NFC, when it keeps the rules of a name: 1 to [`MAX_NAME_CHARS`] characters and
 /// no colon. Whether another voice has it is the caller's to ask.
 fn checked_name(name: &str) -> AppResult<String> {
-    let name = name.trim();
+    use unicode_normalization::UnicodeNormalization;
+    // Kept in one Unicode form (NFC), so an accent typed apart from its letter is the same
+    // name, for "name taken" and for "Name:" lines alike (Task RW3).
+    let name: String = name.trim().nfc().collect();
+    let name = name.as_str();
     if name.is_empty() {
         return Err(errors::name_empty());
     }

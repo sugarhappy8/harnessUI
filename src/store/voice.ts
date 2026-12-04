@@ -401,8 +401,8 @@ export const REFERENCE_MOST_PARTS = 15;
 /** What is wrong with `name` as a voice's name; `null` when nothing is. A name is 1 to
  *  `NAME_MAX` characters once the spaces around it are left out, has no colon, `:` or the
  *  full-width `：` (it is used in "Name:" lines, and the backend refuses both), and is no
- *  other voice's in any case. `except` is the voice being renamed: its own name is not taken.
- *  An emoji counts as one character. */
+ *  other voice's in any case or Unicode form. `except` is the voice being renamed: its own
+ *  name is not taken. An emoji counts as one character. */
 export function nameProblem(
   name: string,
   voices: readonly Voice[],
@@ -413,13 +413,15 @@ export function nameProblem(
   | { kind: "long"; length: number }
   | { kind: "taken"; name: string }
   | null {
-  const trimmed = name.trim();
+  // In one Unicode form (NFC), as the backend keeps names: an accent typed apart from its
+  // letter is the same name, and one character (Task RW3).
+  const trimmed = name.trim().normalize("NFC");
   if (trimmed === "") return { kind: "empty" };
   if (/[:\uFF1A]/.test(trimmed)) return { kind: "colon" };
   const length = [...trimmed].length;
   if (length > NAME_MAX) return { kind: "long", length };
   const lower = trimmed.toLowerCase();
-  const taken = voices.find((v) => v.id !== except && v.name.trim().toLowerCase() === lower);
+  const taken = voices.find((v) => v.id !== except && v.name.trim().normalize("NFC").toLowerCase() === lower);
   return taken ? { kind: "taken", name: taken.name } : null;
 }
 

@@ -35,6 +35,8 @@
 
 use std::collections::HashSet;
 
+use unicode_normalization::UnicodeNormalization;
+
 /// The most characters (`char`s) one piece holds.
 pub const MAX_PIECE_CHARS: usize = 300;
 
@@ -114,7 +116,7 @@ pub fn split(text: &str, names: &[&str]) -> Split {
         } else if !names.is_empty()
             && unknown_names.len() < MAX_UNKNOWN_NAMES
             && let Some(name) = line_name(line)
-            && seen.insert(name.chars().flat_map(char::to_lowercase).collect())
+            && seen.insert(name_key(name))
         {
             unknown_names.push(name.to_owned());
         }
@@ -149,21 +151,25 @@ fn named<'a>(text: &'a str, names: &[&str]) -> Option<(usize, &'a str)> {
 }
 
 /// What follows `name` and a colon at the start of `text`. The case of the name does not
-/// matter, and whitespace may come before the colon (as French writes it).
+/// matter, nor how its accents are written, and whitespace may come before the colon (as
+/// French writes it). A name has no colon, so what comes before the first colon is compared
+/// with it, both as [`name_key`] gives them (Task RW3).
 fn after_name<'a>(text: &'a str, name: &str) -> Option<&'a str> {
-    if name.is_empty() {
+    let wanted = name_key(name);
+    if wanted.is_empty() {
         return None;
     }
-    let mut wanted = name.chars().flat_map(char::to_lowercase).peekable();
-    let mut rest = text.chars();
-    while wanted.peek().is_some() {
-        for c in rest.next()?.to_lowercase() {
-            if wanted.next() != Some(c) {
-                return None;
-            }
-        }
-    }
-    rest.as_str().trim_start().strip_prefix(COLONS)
+    let colon = text.find(COLONS)?;
+    (name_key(text[..colon].trim_end()) == wanted)
+        .then(|| &text[colon..])?
+        .strip_prefix(COLONS)
+}
+
+/// A name as names are compared: in one Unicode form (NFC, so an accent typed apart from its
+/// letter is the same name) and in small letters as a whole (so a Greek name in capitals ends
+/// in a final sigma, as it is typed).
+pub fn name_key(name: &str) -> String {
+    name.nfc().collect::<String>().to_lowercase()
 }
 
 /// The name of a line shaped like `Name: words`: 1 to 40 characters that start with a
@@ -811,6 +817,30 @@ mod tests {
                 "{line:?}"
             );
         }
+    }
+
+    /// Review round 3 (R3-08): a name is matched as a whole word in small letters (a Greek
+    /// name in capitals ends in a final sigma, as the person types it) and in one Unicode form,
+    /// so a name typed with a separate accent (as a macOS file name has it) is still the name.
+    #[test]
+    fn a_name_is_matched_in_one_unicode_form_and_whole_word_small_letters() {
+        for (name, line) in [
+            (
+                "\u{039F}\u{0394}\u{03A5}\u{03A3}\u{03A3}\u{0395}\u{0391}\u{03A3}",
+                "\u{039F}\u{03B4}\u{03C5}\u{03C3}\u{03C3}\u{03B5}\u{03B1}\u{03C2}: Hello there.",
+            ),
+            ("Jos\u{E9}", "Jose\u{301}: Hello there."),
+            ("Jose\u{301}", "JOS\u{C9}: Hello there."),
+        ] {
+            assert_eq!(
+                split(line, &[name]).pieces,
+                [piece("Hello there.", Some(0), false)],
+                "{line:?}"
+            );
+        }
+        // An unknown name written in both forms is listed once.
+        let split = split("Mira: Hi.\nRen\u{E9}e: One.\nRene\u{301}e: Two.", &["Mira"]);
+        assert_eq!(split.unknown_names, ["Ren\u{E9}e"]);
     }
 
     #[test]

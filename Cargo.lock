@@ -186,6 +186,7 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "unicode-normalization",
  "unicode-segmentation",
  "url",
  "usage",
@@ -7451,6 +7452,7 @@ dependencies = [
  "rubato",
  "symphonia",
  "tempfile",
+ "unicode-normalization",
 ]
 
 [[package]]
