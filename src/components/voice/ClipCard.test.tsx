@@ -472,7 +472,7 @@ describe("a finished clip", () => {
     await click(within(card(DONE.firstLine)).getByRole("button", { name: "Delete" }));
     expect(screen.queryByRole("article", { name: DONE.firstLine })).toBeNull();
     expect(note()).toBe(
-      "The clip was deleted. Its sound file was not in the Voice folder: a clip made in an earlier Voice folder keeps its sound file there.",
+      "The clip was deleted. Its sound file was not in the Voice folder: it stays in the earlier Voice folder it was made in until Voice uses that folder again.",
     );
     // The next delete says what it did, and a removed sound says nothing.
     vi.mocked(api.voiceClipDelete).mockResolvedValue({ sound: "notRemoved" });
@@ -483,13 +483,43 @@ describe("a finished clip", () => {
     expect(note()).toBeNull();
   });
 
+  it("the line about a sound file not in the Voice folder goes when the Voice folder changes or Voice is left (Task RW3)", async () => {
+    await withClips();
+    // The backend keeps what was saved before: each change is made on the saved preferences.
+    vi.mocked(api.voiceSetPrefs).mockImplementation(async (patch) => ({ ...useVoice.getState().prefs!, ...patch }));
+    confirm.mockReturnValue(true);
+    const clips = screen.getByRole("region", { name: "Clips" });
+    const note = () => within(clips).queryByText(/^The clip was deleted/);
+    vi.mocked(api.voiceClipDelete).mockResolvedValue({ sound: "notFound" });
+    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Delete" }));
+    expect(note()).not.toBeNull();
+    // Another Voice folder: the line spoke of the one before.
+    await act(async () => {
+      await useVoice.getState().setPrefs({ folder: "/elsewhere/voice" });
+    });
+    expect(note()).toBeNull();
+    // Saving another setting keeps a line said after it.
+    await click(within(clips).getAllByRole("button", { name: "Delete" })[0]!);
+    expect(note()).not.toBeNull();
+    await act(async () => {
+      await useVoice.getState().setPrefs({ readSpeed: 1.25 });
+    });
+    expect(note()).not.toBeNull();
+    // The chat shown instead, then Voice again: the line went with the page.
+    act(() => useStudio.getState().showChat());
+    await flush();
+    act(() => useStudio.getState().showVoice());
+    await flush();
+    expect(note()).toBeNull();
+  });
+
   it("Delete asks first, and deletes only on OK; the card then goes", async () => {
     await withClips();
     vi.mocked(api.voiceClipDelete).mockResolvedValue({ sound: "removed" });
     confirm.mockReturnValue(false);
     await click(within(card(DONE.firstLine)).getByRole("button", { name: "Delete" }));
     expect(confirm).toHaveBeenCalledExactlyOnceWith(
-      "Delete this clip? Its sound file is removed from the Voice folder. A clip made in an earlier Voice folder keeps its sound file there, and a copy you saved elsewhere stays.",
+      "Delete this clip? Its sound file is removed from the Voice folder. A clip made in an earlier Voice folder keeps its sound file in that folder until Voice uses it again. A copy you saved elsewhere stays.",
     );
     expect(api.voiceClipDelete).not.toHaveBeenCalled();
     confirm.mockReturnValue(true);

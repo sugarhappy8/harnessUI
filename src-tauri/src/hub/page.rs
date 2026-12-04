@@ -77,25 +77,27 @@ fn cached_check(
     repo: &str,
     commit: &str,
     file: &str,
-    dev_engine: bool,
+    newer_kinds: bool,
 ) -> Option<Option<file_check::FileCheck>> {
     hub.cached_kind(repo, commit, file)
-        .map(|kind| kind.and_then(|kind| kind.check(dev_engine)))
+        .map(|kind| kind.and_then(|kind| kind.check(newer_kinds)))
 }
 
 /// What a repository's page says on each of `files`' rows as it shows: only what is known
-/// without a request ([`cached_check`]). The page does not wait for the rest: they are read
+/// without a request ([`cached_check`]). `newer_kinds`: whether a kind the pinned list lacks
+/// may open, as the chat's model list, Installed and the load judge it
+/// (`hub::newer_kinds_for_lists`). The page does not wait for the rest: they are read
 /// after it shows ([`page_checks`]), and their rows say "Checking…" until then.
 pub(super) fn known_checks(
     hub: &impl compare::Hub,
     repo: &str,
     commit: &str,
     files: &[&str],
-    dev_engine: bool,
+    newer_kinds: bool,
 ) -> Vec<Option<file_check::FileCheck>> {
     files
         .iter()
-        .map(|file| cached_check(hub, repo, commit, file, dev_engine).flatten())
+        .map(|file| cached_check(hub, repo, commit, file, newer_kinds).flatten())
         .collect()
 }
 
@@ -108,7 +110,7 @@ pub(super) async fn page_checks(
     limit: &RateLimit,
     repo: &str,
     revision: &str,
-    dev_engine: bool,
+    newer_kinds: bool,
     wait: std::time::Duration,
 ) -> Result<std::collections::BTreeMap<String, Option<file_check::FileCheck>>, HfError> {
     let detail = match hub.cached_listing(repo, Some(revision)) {
@@ -128,7 +130,7 @@ pub(super) async fn page_checks(
         &detail.id,
         &detail.commit,
         &files,
-        dev_engine,
+        newer_kinds,
         wait,
     )
     .await;
@@ -148,7 +150,7 @@ async fn file_checks(
     repo: &str,
     commit: &str,
     files: &[&str],
-    dev_engine: bool,
+    newer_kinds: bool,
     wait: std::time::Duration,
 ) -> Vec<Option<file_check::FileCheck>> {
     use futures_util::StreamExt as _;
@@ -156,7 +158,7 @@ async fn file_checks(
     let deadline = tokio::time::Instant::now() + wait;
     let known: Vec<_> = files
         .iter()
-        .map(|file| cached_check(hub, repo, commit, file, dev_engine))
+        .map(|file| cached_check(hub, repo, commit, file, newer_kinds))
         .collect();
     let mut checks: Vec<Option<file_check::FileCheck>> =
         known.iter().map(|check| check.flatten()).collect();
@@ -168,7 +170,7 @@ async fn file_checks(
         .collect();
     let reads: Vec<_> = unknown
         .iter()
-        .map(|&i| file_check_by(hub, limit, repo, commit, files[i], dev_engine, deadline))
+        .map(|&i| file_check_by(hub, limit, repo, commit, files[i], newer_kinds, deadline))
         .collect();
     let read: Vec<Option<file_check::FileCheck>> = futures_util::stream::iter(reads)
         .buffered(FILE_CHECKS_AT_ONCE)
@@ -189,7 +191,7 @@ async fn file_check_by(
     repo: &str,
     commit: &str,
     file: &str,
-    dev_engine: bool,
+    newer_kinds: bool,
     deadline: tokio::time::Instant,
 ) -> Option<file_check::FileCheck> {
     let now = tokio::time::Instant::now();
@@ -197,7 +199,7 @@ async fn file_check_by(
         return None;
     }
     match tokio::time::timeout_at(deadline, hub.kind(repo, commit, file)).await {
-        Ok(read) => limit.noted(read).ok().flatten()?.check(dev_engine),
+        Ok(read) => limit.noted(read).ok().flatten()?.check(newer_kinds),
         // Not read in time: not known.
         Err(_) => None,
     }
@@ -209,17 +211,26 @@ async fn file_check_by(
 /// (when it was read), Hugging Face's listing and the author's task
 /// (`arch::page_architecture`). A header with no kind is not read, and two that disagree claim
 /// nothing. A file in an early layout of a kind the engine knows (an early Inkling 2 upload)
-/// still cannot load; no update brings it, and the name alone would have said it can.
+/// still cannot load; no update brings it, and the name alone would have said it can. Where a
+/// kind the pinned list lacks may open (`newer_kinds`: the engine a load starts on, ROCm or a
+/// development engine, may know it), the page makes no claim about it.
 pub(crate) fn page_kind(
     summary: Option<&ModelSummary>,
     detail: &models::hf::RepoDetail,
+    newer_kinds: bool,
 ) -> models::arch::PageArchitecture {
-    models::arch::page_architecture(
+    let mut judged = models::arch::page_architecture(
         summary.map(|s| s.architecture.as_str()),
         detail.gguf.as_ref().and_then(|g| g.architecture.as_deref()),
         detail.info.pipeline_tag.as_deref(),
     )
-    .with_layout(summary.is_some_and(|s| s.older_layout))
+    .with_layout(summary.is_some_and(|s| s.older_layout));
+    // A kind the pinned list lacks, where the engine a load starts on may know it: no claim,
+    // as Installed and the load make none (Task RW3).
+    if newer_kinds && judged.supported == Some(false) && judged.why.is_none() {
+        judged.supported = None;
+    }
+    judged
 }
 
 /// Whether the model's chat template knows tools and thinking (in that order), for the badges

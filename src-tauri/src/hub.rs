@@ -346,7 +346,8 @@ pub async fn hub_repo(
     // request: the smallest file's header was read at length, and other files may have been
     // read earlier in this session. The page does not wait for the rest: the webview asks for
     // them once it shows (`hub_file_checks`).
-    let dev = dev_engine();
+    // A kind the pinned list lacks is judged as the load judges it (Task RW3).
+    let newer = newer_kinds_now(&state).await;
     let files: Vec<&str> = classified
         .variants
         .iter()
@@ -355,11 +356,17 @@ pub async fn hub_repo(
     let mut checks: std::collections::HashMap<&str, Option<file_check::FileCheck>> = files
         .iter()
         .copied()
-        .zip(known_checks(&live, &detail.id, &detail.commit, &files, dev))
+        .zip(known_checks(
+            &live,
+            &detail.id,
+            &detail.commit,
+            &files,
+            newer,
+        ))
         .collect();
     if let (Some(file), Some(summary)) = (&smallest, &summary) {
         // The smallest file's header was read at length: judged from it, no second read.
-        let check = file_check::Kind::of_summary(summary).and_then(|kind| kind.check(dev));
+        let check = file_check::Kind::of_summary(summary).and_then(|kind| kind.check(newer));
         checks.insert(file.as_str(), check);
     }
     let (target, _) = detect(&state).await;
@@ -425,7 +432,7 @@ pub async fn hub_repo(
             check: checks.get(v.first_file().path.as_str()).copied().flatten(),
         });
     }
-    let judged = page_kind(summary.as_ref(), &detail);
+    let judged = page_kind(summary.as_ref(), &detail, newer);
     let (template_tools, template_thinking) = template_flags(
         summary.as_ref(),
         (detail.template_tools, detail.template_thinking),
@@ -472,12 +479,13 @@ pub async fn hub_file_checks(
         ));
     }
     let live = LiveHub::new(Some(hf_client(&app).await?));
+    let newer = newer_kinds_now(&app.state::<AppState>()).await;
     page_checks(
         &live,
         &RATE_LIMIT,
         &repo_id,
         &revision,
-        dev_engine(),
+        newer,
         FILE_CHECK_WAIT,
     )
     .await
@@ -666,12 +674,14 @@ pub async fn download_start(
         .ok_or_else(|| AppError::not_found("model file"))?;
     // The click judges the file: its own header is the exact witness, where the page judged by
     // the smallest file's and the listing's. A header that cannot be read (offline, rate
-    // limited) says nothing, and the load will still check it.
+    // limited) says nothing, and the load will still check it. A kind the pinned list lacks
+    // is judged as the load judges it (Task RW3).
     let live = LiveHub::new(Some(client.clone()));
+    let newer = newer_kinds_now(&app.state::<AppState>()).await;
     if let Ok(head) = live
         .head(&detail.id, &detail.commit, &variant.first_file().path)
         .await
-        && let Some(refusal) = download_refusal(&head, dev_engine())
+        && let Some(refusal) = download_refusal(&head, newer)
     {
         return Err(refusal);
     }
@@ -1122,8 +1132,7 @@ pub async fn list_installed_models(
     )
     .await;
     // A kind the pinned list lacks: judged as the load judges it (Task RW2).
-    let newer =
-        newer_kinds_for_lists(&state.store, state.runtime.probed_backends().as_deref()).await;
+    let newer = newer_kinds_now(&state).await;
     let mut out = Vec::new();
     for m in all {
         let mut stored: StoredSummary =
@@ -1194,15 +1203,23 @@ pub(crate) async fn newer_kinds_for_lists(
     )
 }
 
+/// [`newer_kinds_for_lists`] with the app's saved defaults and the backend probes made so far:
+/// the value every judge of a kind the pinned list lacks uses, from the chat's model list and
+/// Installed to a repository's page, its Download click and Compare (Task RW3).
+async fn newer_kinds_now(state: &AppState) -> bool {
+    newer_kinds_for_lists(&state.store, state.runtime.probed_backends().as_deref()).await
+}
+
 /// Why a file must not be downloaded as a chat model, from its own header (the exact witness):
 /// nothing is downloaded for what the chat cannot open. `None`: it may be. The words are the
-/// page's (`CANT_OPEN` in `words.ts`), each with "Nothing was downloaded". With a development
-/// engine (`dev_engine`) a kind the list lacks is let through: that engine may know it.
+/// page's (`CANT_OPEN` in `words.ts`), each with "Nothing was downloaded". Where a kind the
+/// list lacks may open (`newer_kinds`: [`newer_kinds_for_lists`], the engine a load starts on,
+/// ROCm or a development engine, may know it), it is let through.
 ///
 /// The judge is `file_check`'s, the one an Installed row and the chat's model list ask too, so
 /// what they say of a file is what this click does. A header that names no kind is refused
 /// here: it was read at length, and nothing in it says what the file is.
-pub(crate) fn download_refusal(s: &ModelSummary, dev_engine: bool) -> Option<AppError> {
+pub(crate) fn download_refusal(s: &ModelSummary, newer_kinds: bool) -> Option<AppError> {
     use file_check::FileCheck;
     let Some(kind) = file_check::Kind::of_summary(s) else {
         return Some(AppError::new(
@@ -1212,7 +1229,7 @@ pub(crate) fn download_refusal(s: &ModelSummary, dev_engine: bool) -> Option<App
             String::new(),
         ));
     };
-    match kind.check(dev_engine)? {
+    match kind.check(newer_kinds)? {
         FileCheck::Opens => None,
         FileCheck::Speech => Some(crate::studio::errors::speech_model()),
         FileCheck::Voice => Some(crate::studio::errors::voice_model()),
@@ -2102,6 +2119,7 @@ async fn compare_known<'a>(
         usable_bytes: hardware.usable_bytes,
         results: compare::local_results(&profiles, &bench),
         plans: StatePlans(state),
+        newer_kinds: newer_kinds_now(state).await,
     })
 }
 

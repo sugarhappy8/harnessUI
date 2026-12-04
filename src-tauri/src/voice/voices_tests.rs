@@ -3,6 +3,7 @@
 
 use std::f64::consts::TAU;
 use std::path::Path;
+use std::sync::Arc;
 
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -154,7 +155,13 @@ impl Bench {
     }
 
     async fn make(&self, name: &str) -> AppResult<Voice> {
-        create(&self.store, self.folder.path(), self.new_voice(name)).await
+        create(
+            &self.store,
+            self.folder.path(),
+            self.folder.path(),
+            self.new_voice(name),
+        )
+        .await
     }
 
     /// The folders under the Voice folder's `voices`, by name.
@@ -359,6 +366,88 @@ async fn files_that_together_pass_the_longest_total_are_not_all_kept() {
     assert!(analysis.picked.iter().all(|p| p.file == 0));
 }
 
+/// A decoder that counts the files it reads, and reads them as the app does.
+fn counting_decoder() -> (
+    Arc<std::sync::atomic::AtomicUsize>,
+    impl Fn(&Path) -> Result<decode::Decoded, DecodeError> + Clone + Send + 'static,
+) {
+    let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = read.clone();
+    let decoder = move |path: &Path| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        decode::decode_file(path)
+    };
+    (read, decoder)
+}
+
+/// Review round 3 (R3-12): once the files kept reach the longest total, the files after them
+/// are over the total without being read: a folder of long interviews is not decoded in full
+/// to keep its first 30 minutes.
+#[tokio::test]
+async fn files_after_the_longest_total_is_reached_are_not_read() {
+    let dir = Scratch::new();
+    // Four files of 8 seconds, with a limit of 16 seconds in all.
+    let paths: Vec<String> = ["a", "b", "c", "d"]
+        .iter()
+        .map(|name| text(&dir.write(&format!("{name}.wav"), &wav_of(speech(6.0)))))
+        .collect();
+    let (read, decoder) = counting_decoder();
+    let analysed = std::sync::Mutex::new(Analysed::default());
+    let analysis = analyze_with(&paths, 16.0, &analysed, decoder).await;
+    let errors: Vec<Option<&str>> = analysis.files.iter().map(|f| f.error.as_deref()).collect();
+    assert_eq!(
+        errors,
+        [
+            None,
+            None,
+            Some(errors::FILE_OVER_TOTAL),
+            Some(errors::FILE_OVER_TOTAL)
+        ]
+    );
+    assert_eq!(read.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+/// Review round 3 (R3-12): what a file gave is kept by its path, size and modified time, so
+/// the list analysed again (as *Make a voice* does when a file is added) reads only the files
+/// that are new or changed, and answers the same.
+#[tokio::test]
+async fn analysing_the_files_again_reads_only_those_new_or_changed() {
+    let dir = Scratch::new();
+    let a = text(&dir.write("a.wav", &wav_of(speech(6.0))));
+    let b = text(&dir.write("b.wav", &wav_of(speech(6.0))));
+    let broken = text(&dir.write("broken.wav", b"RIFF not really a WAV file"));
+    let (read, decoder) = counting_decoder();
+    let reads = || read.load(std::sync::atomic::Ordering::SeqCst);
+    let analysed = std::sync::Mutex::new(Analysed::default());
+    let list = vec![a.clone(), b.clone(), broken.clone()];
+
+    let first = analyze_with(&list, MAX_TOTAL_SECONDS, &analysed, decoder.clone()).await;
+    assert_eq!(reads(), 3);
+    let again = analyze_with(&list, MAX_TOTAL_SECONDS, &analysed, decoder.clone()).await;
+    assert_eq!(reads(), 3, "nothing changed, nothing is read");
+    assert_eq!(again, first);
+    assert_eq!(again.files[2].error.as_deref(), Some(errors::FILE_DAMAGED));
+
+    // A file added: only it is read.
+    let c = text(&dir.write("c.wav", &wav_of(speech(4.0))));
+    let mut longer = list.clone();
+    longer.push(c);
+    let added = analyze_with(&longer, MAX_TOTAL_SECONDS, &analysed, decoder.clone()).await;
+    assert_eq!(reads(), 4);
+    assert_eq!(added.files.len(), 4);
+    assert_eq!(added.files[3].error, None);
+
+    // A file changed on the disk: it is read again, and answers as it is now.
+    dir.write("b.wav", &wav_of(speech(2.0)));
+    let changed = analyze_with(&longer, MAX_TOTAL_SECONDS, &analysed, decoder.clone()).await;
+    assert_eq!(reads(), 5);
+    assert!(
+        (changed.files[1].seconds - 3.0).abs() < 0.01,
+        "{}",
+        changed.files[1].seconds
+    );
+}
+
 #[tokio::test]
 async fn the_problem_is_set_only_when_the_speech_in_all_the_files_is_under_five_seconds() {
     let dir = Scratch::new();
@@ -461,6 +550,80 @@ async fn a_reference_under_five_seconds_or_over_fifteen_is_refused_in_plain_word
     assert!(preview(&paths, &[part(0, 0.5, 15.5)]).await.is_ok());
 }
 
+/// 0.3.0 (Task RW3, R3-03): *Choose the clip* counts what the reference keeps, which the
+/// backend tells it: the parts with the silence at the reference's two ends trimmed, without
+/// the gaps between them. A pick of 5.0 seconds that starts in the quiet before the first
+/// word keeps less.
+#[tokio::test]
+async fn the_measure_of_the_parts_is_what_the_reference_keeps_without_the_quiet_at_its_ends() {
+    let dir = Scratch::new();
+    // Two seconds of speech from 0.5, 3.0, 5.5, ... with half a second of silence between.
+    let long = dir.write("long.wav", &wav_of(speech(20.0)));
+    let paths = [text(&long)];
+
+    // 5.0 s picked, 0.4 s of it before the first word.
+    let kept = measure(&paths, &[part(0, 0.1, 2.5), part(0, 3.0, 5.6)])
+        .await
+        .unwrap();
+    assert!((kept - 4.6).abs() < 0.03, "{kept}");
+    // Parts of speech keep all of it, and the silence inside a part is kept.
+    let kept = measure(&paths, &[part(0, 0.5, 7.5)]).await.unwrap();
+    assert!((kept - 7.0).abs() < 0.03, "{kept}");
+    // Silence alone, and no parts, keep nothing.
+    assert_eq!(measure(&paths, &[part(0, 2.6, 2.9)]).await.unwrap(), 0.0);
+    assert_eq!(measure(&paths, &[]).await.unwrap(), 0.0);
+
+    // The same as the preview: too many parts, and a file that cannot be read now.
+    let many: Vec<ReferencePart> = (0..16)
+        .map(|n| part(0, 0.5 + n as f64, 1.0 + n as f64))
+        .collect();
+    assert_eq!(
+        measure(&paths, &many).await.unwrap_err().message,
+        "Pick at most 15 parts."
+    );
+    let gone = dir.path().join("mira-private.wav");
+    let err = measure(&[text(&gone)], &[part(0, 0.5, 8.0)])
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "voice_audio_unreadable");
+    assert_private(&err, &["mira-private", &text(dir.path())]);
+
+    // Read by the analysis first, it measures the same.
+    let analysis = analyze(&paths).await;
+    assert!(analysis.files[0].error.is_none());
+    let again = measure(&paths, &[part(0, 0.1, 2.5), part(0, 3.0, 5.6)])
+        .await
+        .unwrap();
+    assert!((again - 4.6).abs() < 0.03, "{again}");
+}
+
+/// 0.3.0 (Task RW3, R3-03): Next goes by the measure, so what it lets through, the preview
+/// (and the voice) makes, and what it holds back, the preview refuses.
+#[tokio::test]
+async fn what_the_measure_lets_through_the_preview_makes_and_what_it_holds_back_it_refuses() {
+    let dir = Scratch::new();
+    let long = dir.write("long.wav", &wav_of(speech(20.0)));
+    let paths = [text(&long)];
+    for parts in [
+        // 5.0 s picked, 4.6 s kept.
+        vec![part(0, 0.1, 2.5), part(0, 3.0, 5.6)],
+        // 5.5 s picked, 5.1 s kept.
+        vec![part(0, 0.1, 2.5), part(0, 3.0, 6.1)],
+        // Exactly 5 s.
+        vec![part(0, 0.5, 2.5), part(0, 3.0, 6.0)],
+        // 15.4 s picked, 14.5 s kept.
+        vec![part(0, 0.0, 15.4)],
+        // 16 s kept.
+        vec![part(0, 0.5, 16.5)],
+    ] {
+        let kept = measure(&paths, &parts).await.unwrap();
+        let within = (MIN_REFERENCE_SECONDS - LENGTH_SLACK..=MAX_REFERENCE_SECONDS + LENGTH_SLACK)
+            .contains(&kept);
+        let made = preview(&paths, &parts).await;
+        assert_eq!(made.is_ok(), within, "kept {kept}: {:?}", made.err());
+    }
+}
+
 #[tokio::test]
 async fn a_recording_that_cannot_be_read_now_is_refused_without_its_name() {
     let dir = Scratch::new();
@@ -542,6 +705,7 @@ async fn a_voice_is_made_from_the_parts_and_its_row_holds_no_path_and_no_file_na
     let b = bench.recordings.write("mira-second.wav", &b_bytes);
     let made = create(
         &bench.store,
+        bench.folder.path(),
         bench.folder.path(),
         NewVoice {
             name: "  Mira  ".into(),
@@ -691,7 +855,7 @@ async fn a_voice_is_made_only_with_the_statement_of_this_version() {
     for version in [None, Some(CONSENT_VERSION - 1), Some(CONSENT_VERSION + 1)] {
         let mut new = bench.new_voice("Mira");
         new.consent_version = version;
-        let err = create(&bench.store, bench.folder.path(), new)
+        let err = create(&bench.store, bench.folder.path(), bench.folder.path(), new)
             .await
             .unwrap_err();
         assert_eq!(err.code, "voice_consent_missing", "{version:?}");
@@ -710,13 +874,18 @@ async fn a_voice_whose_reference_is_refused_leaves_nothing_behind() {
     let bench = Bench::new();
     let mut short = bench.new_voice("Mira");
     short.parts.truncate(2);
-    let err = create(&bench.store, bench.folder.path(), short)
-        .await
-        .unwrap_err();
+    let err = create(
+        &bench.store,
+        bench.folder.path(),
+        bench.folder.path(),
+        short,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(err.code, "voice_audio_too_short");
     let mut gone = bench.new_voice("Mira");
     gone.paths = vec![text(&bench.recordings.path().join("gone.wav"))];
-    let err = create(&bench.store, bench.folder.path(), gone)
+    let err = create(&bench.store, bench.folder.path(), bench.folder.path(), gone)
         .await
         .unwrap_err();
     assert_eq!(err.code, "voice_audio_unreadable");
@@ -724,7 +893,66 @@ async fn a_voice_whose_reference_is_refused_leaves_nothing_behind() {
     assert_eq!(bench.voice_folders(), Vec::<String>::new());
 }
 
+/// Review round 3 (R3-17): a Voice folder the person chose on a drive that is not connected
+/// now is not made again on the disk the app runs from. The voice is refused with words that
+/// say the Voice folder is not there, and nothing is saved or made.
+#[tokio::test]
+async fn a_voice_is_refused_when_the_chosen_voice_folder_is_not_there() {
+    let bench = Bench::new();
+    let drive = bench.folder.path().join("usb-stick-7");
+    let chosen = drive.join("voice");
+    let default = bench.folder.path().join("default");
+    let err = create(&bench.store, &chosen, &default, bench.new_voice("Mira"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, errors::FOLDER_MISSING);
+    assert_eq!(err.message, "The Voice folder is not there.");
+    assert_private(&err, &["usb-stick-7", "Mira"]);
+    assert!(bench.store.voices().await.unwrap().is_empty());
+    assert!(!drive.exists() && !default.exists(), "nothing is made");
+}
+
+/// Review round 3 (R3-17): the default Voice folder is the app's own, so a voice made when it
+/// is not there makes it.
+#[tokio::test]
+async fn a_voice_makes_the_default_voice_folder_when_it_is_not_there() {
+    let bench = Bench::new();
+    let default = bench.folder.path().join("default");
+    let made = create(&bench.store, &default, &default, bench.new_voice("Mira"))
+        .await
+        .unwrap();
+    assert!(
+        default
+            .join("voices")
+            .join(&made.id)
+            .join("reference.wav")
+            .is_file()
+    );
+}
+
 // ---- rename, delete and the reference ---------------------------------------------------
+
+/// Review round 3 (R3-08): a name is kept in one Unicode form (NFC), so one typed with an
+/// accent apart from its letter (as a macOS file name has it) is the same name: it is taken by
+/// the same name typed the other way, and counts its characters as a person sees them.
+#[tokio::test]
+async fn a_name_is_kept_in_one_unicode_form_and_taken_however_its_accents_are_typed() {
+    let bench = Bench::new();
+    let made = bench.make("Jose\u{301}").await.unwrap();
+    assert_eq!(made.name, "Jos\u{E9}");
+    assert_eq!(
+        bench.make("JOS\u{C9}").await.unwrap_err().code,
+        "voice_name_taken"
+    );
+    // Forty letters with their accents typed apart are eighty characters, and forty once kept.
+    let forty = "e\u{301}".repeat(40);
+    let made = bench.make(&forty).await.unwrap();
+    assert_eq!(made.name, "\u{E9}".repeat(40));
+    let renamed = rename(&bench.store, &made.id, "Rene\u{301}e")
+        .await
+        .unwrap();
+    assert_eq!(renamed.name, "Ren\u{E9}e");
+}
 
 #[tokio::test]
 async fn a_rename_keeps_the_rules_of_a_name() {
@@ -939,7 +1167,7 @@ fn a_folder_that_cannot_be_synced_still_keeps_the_written_reference() {
         .join("voices")
         .join(uuid::Uuid::new_v4().to_string());
     let bytes = wav_of(speech(6.0));
-    let written = write_reference_with(&home, &bytes, |_| {
+    let written = write_reference_with(dir.path(), &home, &bytes, |_| {
         Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
             "this folder cannot be synced",
@@ -966,7 +1194,7 @@ fn a_reference_that_cannot_be_written_is_a_failure_and_leaves_nothing() {
     // Something that is not a folder where the voice's folder goes.
     std::fs::create_dir_all(home.parent().unwrap()).unwrap();
     std::fs::write(&home, b"not a folder").unwrap();
-    let written = write_reference_with(&home, &wav_of(speech(6.0)), |_| Ok(()));
+    let written = write_reference_with(dir.path(), &home, &wav_of(speech(6.0)), |_| Ok(()));
     assert!(written.is_err());
     assert_eq!(std::fs::read(&home).unwrap(), b"not a folder");
 }
@@ -1021,6 +1249,24 @@ async fn a_read_dropped_while_its_file_is_decoded_keeps_the_next_from_starting_b
     go_first.send(()).unwrap();
     assert_eq!(second.await.unwrap().err(), Some(errors::FILE_MISSING));
     assert_eq!(most.load(Ordering::SeqCst), 1);
+}
+
+/// Review round 3 (R3-31): a recording that is there but cannot be opened says so, and what to
+/// do, instead of calling a good recording damaged.
+#[tokio::test]
+async fn a_recording_that_cannot_be_opened_says_to_close_the_program_using_it() {
+    let dir = Scratch::new();
+    let held = dir.write("held-by-the-recorder.wav", &wav_of(speech(6.0)));
+    let answer = hear_with(held, |_| Err(DecodeError::Unopenable)).await;
+    assert_eq!(answer.err(), Some(errors::FILE_UNOPENABLE));
+    assert_eq!(
+        errors::FILE_UNOPENABLE,
+        "This file can't be opened. Close the program using it, or copy it to this computer."
+    );
+    // One that went meanwhile is still called missing.
+    let gone = dir.path().join("gone.wav");
+    let answer = hear_with(gone, |_| Err(DecodeError::Unopenable)).await;
+    assert_eq!(answer.err(), Some(errors::FILE_MISSING));
 }
 
 /// At start-up a folder of `voices` that no voice owns (the app closed between writing a

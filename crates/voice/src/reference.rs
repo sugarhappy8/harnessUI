@@ -251,15 +251,7 @@ pub fn build(files: &[&[f32]], parts: &[Part]) -> Vec<i16> {
     let mut heard = HeardFiles::new(files);
 
     // Silence off the start.
-    let mut first = 0;
-    while let Some(span) = spans.get_mut(first) {
-        if let Some(start) = heard.speech(span.file).first_in(span.start, span.end) {
-            span.start = start;
-            break;
-        }
-        first += 1;
-    }
-    spans.drain(..first);
+    trim_start(&mut spans, &mut heard);
 
     // No more than the longest reference, in no more than the most parts.
     let mut left = MAX_REFERENCE_FRAMES * FRAME;
@@ -271,13 +263,7 @@ pub fn build(files: &[&[f32]], parts: &[Part]) -> Vec<i16> {
     spans.retain(|span| span.end > span.start);
 
     // Silence off the end.
-    while let Some(span) = spans.last_mut() {
-        if let Some(end) = heard.speech(span.file).last_in(span.start, span.end) {
-            span.end = end;
-            break;
-        }
-        spans.pop();
-    }
+    trim_end(&mut spans, &mut heard);
 
     let mut sound: Vec<f32> = Vec::new();
     for (n, span) in spans.iter().enumerate() {
@@ -310,6 +296,50 @@ pub fn build(files: &[&[f32]], parts: &[Part]) -> Vec<i16> {
         .iter()
         .map(|sample| (sample * gain).round() as i16)
         .collect()
+}
+
+/// How many seconds of `parts` of `files` the reference keeps: the parts as [`build`] cuts
+/// them, the first from its first speech and the last to its last (a part at either end that
+/// is all silence is dropped), without the gaps between them and before any limit. *Choose
+/// the clip* counts this against [`MIN_REFERENCE_SECONDS`] and [`MAX_REFERENCE_SECONDS`]
+/// (0.3.0, Task RW3): the silence at the ends of what was picked is not in the reference. The
+/// parts that [`build`] skips are skipped here too.
+pub fn kept_seconds(files: &[&[f32]], parts: &[Part]) -> f64 {
+    let mut spans: Vec<Span> = parts
+        .iter()
+        .filter_map(|part| Span::of(part, files))
+        .collect();
+    let mut heard = HeardFiles::new(files);
+    trim_start(&mut spans, &mut heard);
+    trim_end(&mut spans, &mut heard);
+    let samples: usize = spans.iter().map(|span| span.end - span.start).sum();
+    samples as f64 / RATE as f64
+}
+
+/// Trims the silence off the start of `spans`: the first starts at its first speech, and
+/// those before it that are all silence are dropped.
+fn trim_start(spans: &mut Vec<Span>, heard: &mut HeardFiles) {
+    let mut first = 0;
+    while let Some(span) = spans.get_mut(first) {
+        if let Some(start) = heard.speech(span.file).first_in(span.start, span.end) {
+            span.start = start;
+            break;
+        }
+        first += 1;
+    }
+    spans.drain(..first);
+}
+
+/// Trims the silence off the end of `spans`: the last ends at its last speech, and those after
+/// it that are all silence are dropped.
+fn trim_end(spans: &mut Vec<Span>, heard: &mut HeardFiles) {
+    while let Some(span) = spans.last_mut() {
+        if let Some(end) = heard.speech(span.file).last_in(span.start, span.end) {
+            span.end = end;
+            break;
+        }
+        spans.pop();
+    }
 }
 
 /// Brings the first [`FADE`] samples of `part` up from nothing and the last ones down to
@@ -1447,5 +1477,43 @@ mod tests {
         let built = build(&files, &pick(&files));
         assert_eq!(built.len(), 3 * RATE + samples_in(GAP_SECONDS) + 4 * RATE);
         assert_eq!(height(&built), full_height());
+    }
+
+    /// 0.3.0 (Task RW3, R3-03): what *Choose the clip* counts is what the reference keeps:
+    /// the parts with the silence at its two ends trimmed as [`build`] trims it, without the
+    /// gaps between them.
+    #[test]
+    fn kept_seconds_are_the_parts_once_the_silence_at_the_ends_is_trimmed() {
+        let sound = in_a_room(
+            [
+                silence(1.0),
+                speech(2.0, SPEECH, 1),
+                silence(1.0),
+                speech(2.0, SPEECH, 2),
+                silence(1.0),
+            ]
+            .concat(),
+            ROOM,
+        );
+        let files = [sound.as_slice()];
+        // Picked with 0.6 s of the room before the first word and 0.4 s after the last:
+        // 5.0 s picked, 4.0 s kept.
+        let roomy = [part(0.4, 3.0), part(4.0, 6.4)];
+        assert!((kept_seconds(&files, &roomy) - 4.0).abs() < 0.03);
+        // The silence between two stretches of speech in one part is kept.
+        assert!((kept_seconds(&files, &[part(0.0, 7.0)]) - 5.0).abs() < 0.03);
+        // Parts of silence alone, and no parts, keep nothing.
+        assert_eq!(kept_seconds(&files, &[part(0.1, 0.9), part(6.1, 6.9)]), 0.0);
+        assert_eq!(kept_seconds(&files, &[]), 0.0);
+        // It is what the reference holds, without its gaps.
+        for parts in [
+            &roomy[..],
+            &[part(0.0, 7.0)],
+            &[part(0.2, 2.0), part(2.5, 3.5), part(4.2, 6.8)],
+        ] {
+            let gaps = samples_in(GAP_SECONDS) * (parts.len() - 1);
+            let built = build(&files, parts).len() - gaps;
+            assert_eq!(samples_in(kept_seconds(&files, parts)), built);
+        }
     }
 }

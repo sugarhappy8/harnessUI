@@ -341,6 +341,13 @@
       },
       "returns": "bytes"
     },
+    "voice_reference_measure": {
+      "args": {
+        "paths": "string[]",
+        "parts": "ReferencePart[]"
+      },
+      "returns": "number"
+    },
     "voice_create_voice": {
       "args": {
         "voice": "NewVoice"
@@ -474,6 +481,8 @@
     ],
     "voice_engine_failed": [],
     "voice_no_runtime": [],
+    "voice_settings_newer": [],
+    "voice_folder_missing": [],
     "voice_cancelled": [],
     "voice_text_empty": [
       "VOICE.composer.noText",

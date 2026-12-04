@@ -1054,6 +1054,17 @@ describe("making a voice (Task W3)", () => {
     expect(nameProblem("tom", VOICES, "voice-mira")).toEqual({ kind: "taken", name: "Tom" });
   });
 
+  it("a name is compared in one Unicode form, so an accent typed apart from its letter is the same name (Task RW3)", () => {
+    const jose = [{ ...VOICES[0]!, id: "voice-jose", name: "Jos\u00E9" }];
+    expect(nameProblem("Jose\u0301", jose)).toEqual({ kind: "taken", name: "Jos\u00E9" });
+    expect(nameProblem("JOSE\u0301", [{ ...jose[0]!, name: "Jose\u0301" }])).toEqual({
+      kind: "taken",
+      name: "Jose\u0301",
+    });
+    // Forty letters with their accents typed apart are forty characters once kept.
+    expect(nameProblem("e\u0301".repeat(40), VOICES)).toBeNull();
+  });
+
   it("a new voice is tried with the chosen model when it clones, else the default model when it clones, else the first that clones; none when none does", () => {
     const at = (installed: VoiceModels["installed"], modelId: string | null, defaultModelId: string | null = null) =>
       cloningModel({ models: models(installed), modelId, prefs: { ...PREFS, defaultModelId } });

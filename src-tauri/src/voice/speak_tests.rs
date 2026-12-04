@@ -97,18 +97,64 @@ async fn a_model_or_voice_given_is_used_over_the_defaults() {
     assert!(asked[1].1.n_predict.is_some());
 }
 
+/// Task RW3 (R3-15): with no default model saved, or one that is gone, Read aloud speaks with the
+/// first installed model (the one Voice's list shows first). Only with none installed, or a
+/// model asked for that is not installed, does it say there is no model.
 #[tokio::test]
-async fn read_aloud_without_a_model_says_so() {
+async fn read_aloud_without_a_default_speaks_with_the_first_installed_model() {
     let s = setup().await;
+    // Qwen3-TTS, listed first here, has no voices of its own: a default voice needs others.
+    s.store.delete_voice_model("qwen").await.unwrap();
     let reading = reading(&s);
-    let none_chosen = reading.speak("r1", "Hello.", None, None).await.unwrap_err();
-    assert_eq!(none_chosen.code, "voice_no_model");
-
-    // The default was deleted.
+    let first = s.store.voice_models().await.unwrap()[0].id.clone();
+    reading.speak("r1", "Hello.", None, None).await.unwrap();
+    // The default was deleted (by hand: a delete clears it, Task RW1).
     defaults(&s, Some("deleted-model"), VoiceChoice::Default).await;
-    let gone = reading.speak("r2", "Hello.", None, None).await.unwrap_err();
-    assert_eq!(gone.code, "voice_no_model");
-    assert!(s.speaker.asked().is_empty());
+    reading.speak("r2", "Hello.", None, None).await.unwrap();
+    let asked: Vec<String> = s.speaker.asked().into_iter().map(|(m, _)| m).collect();
+    assert_eq!(asked, [first.clone(), first]);
+
+    let asked_for = reading
+        .speak("r3", "Hello.", Some("deleted-model"), None)
+        .await
+        .unwrap_err();
+    assert_eq!(asked_for.code, "voice_no_model");
+    for model in s.store.voice_models().await.unwrap() {
+        s.store.delete_voice_model(&model.id).await.unwrap();
+    }
+    let none = reading.speak("r4", "Hello.", None, None).await.unwrap_err();
+    assert_eq!(none.code, "voice_no_model");
+}
+
+/// The engine as a model's delete sees it here: it holds nothing.
+struct HoldsNothing;
+
+#[async_trait::async_trait]
+impl crate::voice::models::HoldsModels for HoldsNothing {
+    async fn stop_if_holding(&self, _id: &str) -> bool {
+        false
+    }
+}
+
+/// Task RW3 (R3-15): two models are installed and A is the saved default; the person picks B in
+/// Voice (which leaves the default as it is) and deletes A. The delete takes A out of the
+/// preferences (Task RW1), and Read aloud, asking for no model, speaks with B, not "no voice
+/// model".
+#[tokio::test]
+async fn deleting_the_default_model_leaves_read_aloud_speaking_with_another() {
+    let s = setup().await;
+    s.store.delete_voice_model("qwen").await.unwrap();
+    defaults(&s, Some("kokoro"), VoiceChoice::Default).await;
+    crate::voice::models::delete(&s.store, &HoldsNothing, &s.folder(), "kokoro", || {})
+        .await
+        .unwrap();
+    assert_eq!(prefs::load(&s.store).await.default_model_id, None);
+
+    let reading = reading(&s);
+    reading.speak("r1", "Hello.", None, None).await.unwrap();
+    let left = s.store.voice_models().await.unwrap();
+    assert!(left.iter().all(|m| m.id != "kokoro"));
+    assert_eq!(s.speaker.asked()[0].0, left[0].id);
 }
 
 #[tokio::test]

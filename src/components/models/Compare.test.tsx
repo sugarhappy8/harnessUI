@@ -952,6 +952,24 @@ describe("Compare: columns as the backend fills them", () => {
     expect(screen.queryByRole("button", { name: /Download|Load|Use/ })).toBeNull();
   });
 
+  // Task RW3 (R3-34): a repository's column whose own file's first bytes were not read gives
+  // no verdict, as its row on the repository's page says "Not checked yet".
+  it("says Not checked yet for a column whose file could not be read, with no verdict", async () => {
+    factsFor = (item, ctx) =>
+      facts(item, ctx, {
+        fileFacts: fileFacts({ engineKnows: true, fileUnread: true }),
+        fit: fit("green", { neededBytes: 5 * GIB, availableBytes: 11.4 * GIB }),
+      });
+    useCompare.setState({ entries: [{ repo: "example/Sample-GGUF", file: "Sample-Q4_K_M.gguf" }] });
+    await show();
+    const answer = cell("Will it fit on this computer?");
+    expect(answer.textContent).toBe("Not checked yet");
+    expect(answer.textContent).not.toMatch(/Fits/);
+    expect(within(answer).getByText("Not checked yet").getAttribute("title")).toBe(
+      "The app could not read this file yet. Download reads it first, and starts only if this version can open it.",
+    );
+  });
+
   it("answers \"Will it fit on this computer?\" in plain words, the verdict once, never the 0.0.4 sentence", async () => {
     factsFor = (item, ctx) =>
       facts(item, ctx, {

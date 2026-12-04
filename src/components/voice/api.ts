@@ -61,6 +61,10 @@ export const voiceReferenceAnalyze = (paths: string[]) =>
 /** *Play the reference*: exactly what the engine will hear, as a WAV. */
 export const voiceReferencePreview = (paths: string[], parts: ReferencePart[]) =>
   invoke<ArrayBuffer>("voice_reference_preview", { paths, parts });
+/** *Choose the clip*'s count (Task RW3): how many seconds of `parts` the reference keeps once
+ *  the silence at its two ends is trimmed. Next and *Play the reference* go by it. */
+export const voiceReferenceMeasure = (paths: string[], parts: ReferencePart[]) =>
+  invoke<number>("voice_reference_measure", { paths, parts });
 export const voiceCreateVoice = (voice: NewVoice) => invoke<Voice>("voice_create_voice", { voice });
 export const voiceRenameVoice = (id: string, name: string) => invoke<Voice>("voice_rename_voice", { id, name });
 export const voiceDeleteVoice = (id: string) => invoke<void>("voice_delete_voice", { id });

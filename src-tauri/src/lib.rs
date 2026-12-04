@@ -374,6 +374,7 @@ pub fn run() {
             voice::voices::voice_voices,
             voice::voices::voice_reference_analyze,
             voice::voices::voice_reference_preview,
+            voice::voices::voice_reference_measure,
             voice::voices::voice_create_voice,
             voice::voices::voice_rename_voice,
             voice::voices::voice_delete_voice,
@@ -491,19 +492,23 @@ pub fn run() {
             voice_engine.set_prefs(&tauri::async_runtime::block_on(voice::prefs::load(&store)));
             // 0.3.0: clips, made one at a time by the voice engine, and read aloud. A clip the
             // app closed on while it was being made is marked as failed first.
-            let voice_folder = voice::prefs::default_folder(
-                &app.path()
-                    .home_dir()
-                    .unwrap_or_else(|_| std::path::PathBuf::from(".")),
-                &app.package_info().name,
-            );
-            if let Err(e) =
-                tauri::async_runtime::block_on(voice::clips::repair(&store, &voice_folder))
-            {
+            let voice_folder = voice::prefs::app_default_folder(&handle);
+            let started = std::time::SystemTime::now();
+            if let Err(e) = tauri::async_runtime::block_on(voice::clips::repair(&store)) {
                 tracing::warn!("clips the app closed on could not be marked as failed: {e}");
             }
-            // A voice's folder the app closed on before its row was saved goes too.
-            tauri::async_runtime::block_on(voice::voices::sweep_orphans(&store, &voice_folder));
+            // The Voice folder's files are swept off the start (Task RW3), as its disk may be
+            // slow or not there: the files of clips left half written or that no clip owns,
+            // and a voice's folder the app closed on before its row was saved.
+            {
+                let (store, folder) = (store.clone(), voice_folder.clone());
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = voice::clips::sweep(&store, &folder, started).await {
+                        tracing::warn!("the Voice folder's clip files could not be swept: {e}");
+                    }
+                    voice::voices::sweep_orphans(&store, &folder).await;
+                });
+            }
             // So does a send's file the app closed on before it was given its name (Task RW2),
             // off this thread: the attachments folder holds every attached file.
             if let Ok(attached) = attachments::store_dir(&handle) {
@@ -562,6 +567,18 @@ pub fn run() {
                 usage: Default::default(),
             });
             app.manage(turns::PendingApprovals::default());
+            // 0.3.0 Task RW3: a voice model's files recorded relative to the models folder are
+            // recorded whole (the database only), so a change of the folder strands no model.
+            {
+                let state = handle.state::<state::AppState>();
+                let models_dir = tauri::async_runtime::block_on(hub::models_dir(&handle));
+                if let Err(e) = tauri::async_runtime::block_on(voice::models::pin_file_paths(
+                    &state.store,
+                    &models_dir,
+                )) {
+                    tracing::warn!(code = %e.code, "voice models' files stay recorded as they were");
+                }
+            }
             // 0.0.6 item 5: the decompiler chosen in Settings → Reverse engineering.
             reverse_cmd::load_saved_choice(&handle);
             // 0.0.5: sharing the loaded model with other apps; listens again only if the

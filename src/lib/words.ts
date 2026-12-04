@@ -3171,12 +3171,14 @@ export const VOICE = {
     makeAgain: "Make again",
     delete: "Delete",
     /** The row keeps its file in the Voice folder, so a clip made before the folder was changed
-     *  keeps its file in the earlier one (Task RW1). */
+     *  keeps its file in the earlier one (Task RW1), until the start-up sweep of that folder
+     *  removes it, ten minutes after (Task RW3). */
     confirmDelete:
-      "Delete this clip? Its sound file is removed from the Voice folder. A clip made in an earlier Voice folder keeps its sound file there, and a copy you saved elsewhere stays.",
-    /** Said under the clips after a delete whose sound file was not removed (Task RW1). */
+      "Delete this clip? Its sound file is removed from the Voice folder. A clip made in an earlier Voice folder keeps its sound file in that folder until Voice uses it again. A copy you saved elsewhere stays.",
+    /** Said over the clips after a delete whose sound file was not removed (Task RW1); gone when
+     *  the Voice folder changes or Voice is left (Task RW3). */
     soundNotFound:
-      "The clip was deleted. Its sound file was not in the Voice folder: a clip made in an earlier Voice folder keeps its sound file there.",
+      "The clip was deleted. Its sound file was not in the Voice folder: it stays in the earlier Voice folder it was made in until Voice uses that folder again.",
     soundNotRemoved: "The clip was deleted, but its sound file could not be removed from the Voice folder.",
     details: STUDIO_CARD.details,
     /** On a failed clip the backend gave no reason for: it still says so, and what to do. */
@@ -3274,10 +3276,13 @@ export const VOICE = {
      *  stretch of a second is left in the file. */
     partsFull: "At most 15 parts.",
     noRoom: "No free second left for another part.",
-    /** The total picked, against the limit: "9.4 of 15 seconds picked". */
+    /** What the reference keeps of the parts, against the limit: "9.4 of 15 seconds picked".
+     *  The backend measures it (Task RW3): the quiet at the reference's two ends is cut. */
     picked: (seconds: string) => `${seconds} of 15 seconds picked`,
     tooLong: "Pick at most 15 seconds of speech.",
-    tooShort: "Pick at least 5 seconds of speech.",
+    tooShort: "Pick at least 5 seconds of speech. Quiet at the start and end is not counted.",
+    /** Beside Next while the parts as they are now are measured. */
+    measuring: "Measuring the parts…",
     play: "Play the reference",
     // 3. Name and confirm.
     name: "Name",
@@ -3510,7 +3515,7 @@ export const VOICE_SETTINGS = {
   /** Said once the folder is changed: what was made before keeps its files in the old folder
    *  (Task FW2), and deleting one there leaves its file (Task RW1). */
   folderChanged:
-    "New clips and voices go to the new folder. Those made before keep their files in the old one: they work again only when you change the folder back, and deleting one leaves its file there.",
+    "New clips and voices go to the new folder. Those made before keep their files in the old one: they work again only when you change the folder back, and deleting one leaves its file there until Voice uses that folder again.",
   yours: VOICE.voices.title,
   /** "No voices yet.", "1 voice", "2 voices". */
   count: (n: number) => (n === 0 ? VOICE.voices.none : n === 1 ? "1 voice" : `${n} voices`),

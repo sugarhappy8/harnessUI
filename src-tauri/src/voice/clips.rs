@@ -34,7 +34,7 @@
 //! - **Privacy.** The text, a voice's name and the Voice folder's path never reach a log
 //!   line or an error: clips are named by id.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Read;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
@@ -390,6 +390,44 @@ pub(crate) async fn voice_folder(store: &Store, default: &Path) -> PathBuf {
     }
 }
 
+/// Whether the Voice folder `folder` can be written in (Task RW3): it is there, or it is the
+/// default folder `default`, which is the app's own and is made when it is not. A folder the
+/// person chose that is not there, most often on a drive that is not connected now, is
+/// refused (`voice_folder_missing`), so nothing is made again on the disk the app runs from.
+/// `not_made` words a failure to make the default folder.
+pub(crate) fn ready_root(
+    folder: &Path,
+    default: &Path,
+    not_made: impl FnOnce(std::io::Error) -> AppError,
+) -> AppResult<()> {
+    if folder.is_dir() {
+        return Ok(());
+    }
+    if folder == default {
+        return std::fs::create_dir_all(folder).map_err(not_made);
+    }
+    Err(errors::folder_missing())
+}
+
+/// Makes the folder `dir` inside the Voice folder `root`, one level at a time and never `root`
+/// itself, so a Voice folder that went after [`ready_root`] is not made again: the write fails
+/// as not found instead.
+pub(crate) fn make_below(root: &Path, dir: &Path) -> std::io::Result<()> {
+    let below = dir
+        .strip_prefix(root)
+        .map_err(|_| std::io::Error::other("the folder is not inside the Voice folder"))?;
+    let mut at = root.to_path_buf();
+    for part in below.components() {
+        at.push(part);
+        match std::fs::create_dir(&at) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && at.is_dir() => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 /// Whether `id` can name a file or folder: not empty, and no separator or dot-dot in it. Ids
 /// are the app's own, so this only guards against a broken row.
 fn safe_id(id: &str) -> bool {
@@ -413,6 +451,24 @@ pub(crate) async fn read_reference(folder: &Path, id: &str) -> AppResult<Vec<u8>
         .await
         .map_err(AppError::internal)?
         .map_err(|e| errors::reference_unreadable(format!("its reference.wav: {}", e.kind())))
+}
+
+/// [`read_reference`] for a clip or a read aloud, whose voice row was looked at before. When the
+/// read fails, the row is looked up again: a voice deleted in between (a delete takes its row
+/// first, then its folder) is said to be gone ([`errors::voice_gone`]), not to have a recording
+/// that cannot be read (Task RW3).
+pub(crate) async fn read_reference_of(
+    store: &Store,
+    folder: &Path,
+    id: &str,
+) -> AppResult<Vec<u8>> {
+    match read_reference(folder, id).await {
+        Ok(bytes) => Ok(bytes),
+        Err(e) => match store.voice(id).await {
+            Ok(None) => Err(errors::voice_gone()),
+            Ok(Some(_)) | Err(_) => Err(e),
+        },
+    }
 }
 
 /// A clip's file, relative to the Voice folder (as the row keeps it, `/` between the parts):
@@ -462,11 +518,11 @@ fn write_clip_with(
     let dest = within(folder, relative)
         .ok_or_else(|| std::io::Error::other("the clip's file name is not one the app makes"))?;
     let partial = partial_file(folder, id);
-    std::fs::create_dir_all(partial.parent().unwrap_or(folder))?;
+    make_below(folder, partial.parent().unwrap_or(folder))?;
     // Any error from here on removes what was written in `.partial/`.
     let placed = write(&partial, bytes).and_then(|()| {
         dest.parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
+            .map_or(Ok(()), |parent| make_below(folder, parent))
             .and_then(|()| std::fs::rename(&partial, &dest))
     });
     if placed.is_err() {
@@ -499,8 +555,11 @@ fn remove_if_there(path: &Path) {
 // ---- the shape the webview reads -----------------------------------------------------------
 
 /// The first line of `text` with something in it, at most [`FIRST_LINE_CHARS`] characters
-/// (a longer one ends in "…").
+/// (a longer one ends in "…"). A long line is cut between graphemes, what a person sees as
+/// one character, so never inside an emoji joined from several or between a letter and its
+/// accent (Task RW3).
 pub fn first_line(text: &str) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
     let line = text
         .lines()
         .map(str::trim)
@@ -509,7 +568,16 @@ pub fn first_line(text: &str) -> String {
     if line.chars().count() <= FIRST_LINE_CHARS {
         return line.to_owned();
     }
-    let cut: String = line.chars().take(FIRST_LINE_CHARS - 1).collect();
+    let mut room = FIRST_LINE_CHARS - 1;
+    let mut cut = String::new();
+    for grapheme in line.graphemes(true) {
+        let chars = grapheme.chars().count();
+        if chars > room {
+            break;
+        }
+        room -= chars;
+        cut.push_str(grapheme);
+    }
     format!("{}…", cut.trim_end())
 }
 
@@ -638,6 +706,9 @@ pub struct Clips {
     /// A test's database that refuses the record naming a clip's file.
     #[cfg(test)]
     refuse_final_record: std::sync::atomic::AtomicBool,
+    /// A test's database that refuses the list of voices a new clip's card is told about.
+    #[cfg(test)]
+    refuse_voice_ids: std::sync::atomic::AtomicBool,
 }
 
 impl Clips {
@@ -648,11 +719,25 @@ impl Clips {
             queue: StdMutex::new(Queue::default()),
             #[cfg(test)]
             refuse_final_record: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            refuse_voice_ids: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
     fn queue(&self) -> MutexGuard<'_, Queue> {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The ids of the person's voices now, which a clip's card is told about.
+    async fn known_voice_ids(&self) -> AppResult<HashSet<String>> {
+        #[cfg(test)]
+        if self
+            .refuse_voice_ids
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(AppError::internal("the voices could not be read: refused"));
+        }
+        voice_ids(&self.deps.store).await
     }
 
     /// The Voice folder now.
@@ -746,6 +831,15 @@ impl Clips {
             .map(|name| notes::no_voice_called(name))
             .collect();
 
+        // A chosen Voice folder that is not there is refused now, not after the clip is made.
+        let (folder, default) = (self.folder().await, self.deps.default_folder.clone());
+        if !tokio::task::spawn_blocking(move || folder.is_dir() || folder == default)
+            .await
+            .map_err(AppError::internal)?
+        {
+            return Err(errors::folder_missing());
+        }
+
         let row = VoiceClipRow {
             id: uuid::Uuid::new_v4().to_string(),
             text: text.to_owned(),
@@ -764,9 +858,12 @@ impl Clips {
             file: None,
             created_at: format!("{:.3}", jiff::Timestamp::now()),
         };
+        // What the card is told is read first: nothing that can fail sits between the row and
+        // the clip's place in the queue, so no clip is left working that nothing makes.
+        let known = self.known_voice_ids().await?;
         store.insert_voice_clip(row.clone()).await?;
         tracing::info!(clip = %row.id, model = %model.id, pieces = pieces.len(), "a clip was started");
-        let dto = clip_dto(&row, &voice_ids(store).await?);
+        let dto = clip_dto(&row, &known);
 
         let job = Job {
             row,
@@ -862,14 +959,15 @@ impl Clips {
         let mut references: Vec<Option<Vec<u8>>> = Vec::with_capacity(job.voices.len());
         for voice in &job.voices {
             match voice {
-                SpokenIn::Own { id: voice_id, .. } => match read_reference(&folder, voice_id).await
-                {
-                    Ok(bytes) => references.push(Some(bytes)),
-                    Err(e) => {
-                        self.finish(&job, made, notes, Ended::Failed(e)).await;
-                        return;
+                SpokenIn::Own { id: voice_id, .. } => {
+                    match read_reference_of(store, &folder, voice_id).await {
+                        Ok(bytes) => references.push(Some(bytes)),
+                        Err(e) => {
+                            self.finish(&job, made, notes, Ended::Failed(e)).await;
+                            return;
+                        }
                     }
-                },
+                }
                 _ => references.push(None),
             }
         }
@@ -1032,12 +1130,17 @@ impl Clips {
         let relative = clip_file(id, &job.row.created_at);
         let written = {
             let (folder, id, relative) = (folder.clone(), id.clone(), relative.clone());
-            tokio::task::spawn_blocking(move || write_clip(&folder, &id, &relative, &bytes)).await
+            let default = self.deps.default_folder.clone();
+            let not_written = |e: std::io::Error| errors::clip_not_written(e.kind().to_string());
+            tokio::task::spawn_blocking(move || {
+                ready_root(&folder, &default, not_written)?;
+                write_clip(&folder, &id, &relative, &bytes).map_err(not_written)
+            })
+            .await
         };
         match written {
             Ok(Ok(())) => {}
-            Ok(Err(e)) => {
-                let failed = errors::clip_not_written(e.kind().to_string());
+            Ok(Err(failed)) => {
                 self.record(
                     id,
                     ClipState::Failed,
@@ -1245,14 +1348,19 @@ impl Clips {
             .map_err(AppError::internal)?
     }
 
-    /// Copies clip `id`'s file to `path`, a full path the person chose (*Save as…*). The
-    /// copy is written beside it first and then put in its place, so a file that was there
-    /// is never left half written.
-    pub async fn save_as(&self, id: &str, path: &str) -> AppResult<()> {
-        let dest = PathBuf::from(path);
-        if !dest.is_absolute() || dest.file_name().is_none() {
-            return Err(errors::save_place_not_full_path());
-        }
+    /// Copies clip `id`'s file to `path`, a full path the person chose (*Save as…*). The path
+    /// comes from the webview and is not trusted (Task RW3): it goes through the export's own
+    /// check (`artifacts::export_target`), which wants a name ending in `.wav` in a folder that
+    /// exists and is in none of `forbidden` (the app's own folders) nor the Voice folder's own
+    /// `clips`, `voices` and `.partial`; a refusal is in the export's words. The copy is written
+    /// beside the place the check answers first and then put in its place, so a file that was
+    /// there is never left half written.
+    pub async fn save_as(&self, id: &str, path: &str, forbidden: &[PathBuf]) -> AppResult<()> {
+        let folder = self.folder().await;
+        let mut forbidden = forbidden.to_vec();
+        forbidden.extend(["clips", "voices", PARTIAL_FOLDER].map(|own| folder.join(own)));
+        let dest = crate::artifacts::export_target(path, "wav", &forbidden)
+            .map_err(AppError::bad_request)?;
         let from = self.file_of(id).await?;
         let id = id.to_owned();
         tokio::task::spawn_blocking(move || copy_clip(&from, &dest, &id))
@@ -1295,24 +1403,11 @@ fn copy_clip(from: &Path, dest: &Path, id: &str) -> AppResult<()> {
 
 /// At start-up: every clip still marked as working was being made when the app closed. Each
 /// becomes `failed` with [`errors::app_closed`], nothing kept (its pieces were not written).
-/// `.partial/` is swept of every clip file in it: no clip is being made yet, so no working
-/// clip owns one (the files the closed-on clips were written to go too, as do those a failed
-/// write could not remove). Then a clip file in `clips/` that no clip's row names (the app
-/// closed between writing it and recording it, or its row was deleted) is removed once it
-/// was last changed more than `ORPHAN_QUIET` before ([`sweep_clip_files`]). Returns how many
-/// clips there were.
-pub async fn repair(store: &Store, default_folder: &Path) -> AppResult<usize> {
+/// Returns how many there were. Only the database is read and written: the start does not
+/// wait for the Voice folder's disk, which may be slow or not there (Task RW3); [`sweep`]
+/// cleans the folder afterwards.
+pub async fn repair(store: &Store) -> AppResult<usize> {
     let working = store.working_voice_clips().await?;
-    let folder = voice_folder(store, default_folder).await;
-    let swept = {
-        let folder = folder.clone();
-        tokio::task::spawn_blocking(move || sweep_partial(&folder))
-            .await
-            .map_err(AppError::internal)?
-    };
-    if swept > 0 {
-        tracing::info!(files = swept, "clip files left half written were removed");
-    }
     if !working.is_empty() {
         let closed = json_of(&errors::app_closed());
         for row in &working {
@@ -1334,11 +1429,36 @@ pub async fn repair(store: &Store, default_folder: &Path) -> AppResult<usize> {
             "clips the app closed on were marked as failed"
         );
     }
+    Ok(working.len())
+}
+
+/// After start-up, off the start (Task RW3): `.partial/` is swept of each clip file last
+/// changed before `started`, when the app started (the files the closed-on clips were written
+/// to, and those a failed write could not remove; a clip written since is being made now).
+/// Then a clip file in `clips/` that no clip's row names (the app closed between writing it
+/// and recording it, or its row was deleted) is removed once it was last changed more than
+/// `ORPHAN_QUIET` before. The Voice folder is the one in the settings, else `default_folder`.
+/// Returns how many files were removed.
+pub async fn sweep(
+    store: &Store,
+    default_folder: &Path,
+    started: std::time::SystemTime,
+) -> AppResult<usize> {
+    let folder = voice_folder(store, default_folder).await;
+    let swept = {
+        let folder = folder.clone();
+        tokio::task::spawn_blocking(move || sweep_partial(&folder, started))
+            .await
+            .map_err(AppError::internal)?
+    };
+    if swept > 0 {
+        tracing::info!(files = swept, "clip files left half written were removed");
+    }
     let orphans = sweep_clip_files(store, &folder).await?;
     if orphans > 0 {
         tracing::info!(files = orphans, "clip files no clip owns were removed");
     }
-    Ok(working.len())
+    Ok(swept + orphans)
 }
 
 /// Removes the clip files in `folder`'s `clips/` that no clip's row names, among those last
@@ -1350,13 +1470,16 @@ async fn sweep_clip_files(store: &Store, folder: &Path) -> AppResult<usize> {
         tokio::task::spawn_blocking(move || quiet_clip_files(&clips, std::time::SystemTime::now()))
             .await
             .map_err(AppError::internal)?;
-    let mut orphans = Vec::new();
-    for (id, relative, path) in quiet {
-        let row = store.voice_clip(&id).await?;
-        if row.and_then(|row| row.file).as_deref() != Some(relative.as_str()) {
-            orphans.push(path);
-        }
+    if quiet.is_empty() {
+        return Ok(0);
     }
+    // Every clip's file, read once, so a folder of many clips costs one query.
+    let kept: HashMap<String, String> = store.voice_clip_files().await?.into_iter().collect();
+    let orphans: Vec<PathBuf> = quiet
+        .into_iter()
+        .filter(|(id, relative, _)| kept.get(id) != Some(relative))
+        .map(|(_, _, path)| path)
+        .collect();
     tokio::task::spawn_blocking(move || {
         orphans
             .iter()
@@ -1419,9 +1542,10 @@ fn quiet_clip_files(clips: &Path, now: std::time::SystemTime) -> Vec<(String, St
 }
 
 /// Removes the clip files in `folder`'s `.partial/` (`<id>.wav`, as [`partial_file`] names
-/// them; nothing else there, and no folder), as at start-up no clip is being made. Returns
-/// how many were removed.
-fn sweep_partial(folder: &Path) -> usize {
+/// them; nothing else there, and no folder) last changed before `started`: one changed since
+/// is a clip being written now. A time that cannot be read is not before. Returns how many
+/// were removed.
+fn sweep_partial(folder: &Path, started: std::time::SystemTime) -> usize {
     let Ok(entries) = std::fs::read_dir(folder.join(PARTIAL_FOLDER)) else {
         return 0;
     };
@@ -1433,7 +1557,11 @@ fn sweep_partial(folder: &Path) -> usize {
             .and_then(|name| name.strip_suffix(".wav"))
             .is_some_and(safe_id);
         let is_file = entry.file_type().is_ok_and(|t| t.is_file());
-        if is_clip && is_file && std::fs::remove_file(entry.path()).is_ok() {
+        let before = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|changed| changed <= started);
+        if is_clip && is_file && before && std::fs::remove_file(entry.path()).is_ok() {
             removed += 1;
         }
     }

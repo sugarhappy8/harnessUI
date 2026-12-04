@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use tauri::State;
+use tauri::{Manager, State};
 
 use super::clips::Clips;
 use super::dto::{VoiceChoice, VoiceClip, VoiceClipDeleted, VoiceClipsPage, VoiceEngineStatus};
@@ -76,11 +76,14 @@ pub(crate) async fn set_prefs(
     // From the load to the engine's update, so a change asked while another is being saved
     // (or a delete takes a voice or model out) is made on top of it rather than over it.
     let _one_at_a_time = prefs::changing().await;
+    // Only what the change sends is written (Task RW3): a setting that could not be read stays
+    // as it was saved.
+    let fields = patch.fields();
     let next = prefs::load(store)
         .await
         .apply(patch)
         .map_err(AppError::bad_request)?;
-    prefs::save(store, &next).await?;
+    prefs::save_fields(store, &next, &fields).await?;
     engine.set_prefs(&next);
     Ok(next)
 }
@@ -144,7 +147,8 @@ pub async fn voice_clip_bytes(
     Ok(tauri::ipc::Response::new(clips.bytes(&id).await?))
 }
 
-/// *Save as…*: copies clip `id`'s file, label and all, to `path`, chosen in the save dialog.
+/// *Save as…*: copies clip `id`'s file, label and all, to `path`, chosen in the save dialog,
+/// never into a folder of the app's (as Studio's export checks it: Task RW3).
 #[tauri::command]
 pub async fn voice_clip_save_as(
     window: tauri::WebviewWindow,
@@ -153,7 +157,12 @@ pub async fn voice_clip_save_as(
     path: String,
 ) -> AppResult<()> {
     only_main_window(window.label())?;
-    clips.save_as(&id, &path).await
+    let forbidden: Vec<std::path::PathBuf> =
+        crate::permissions::forbidden_for_tools(window.app_handle())
+            .into_iter()
+            .map(std::path::PathBuf::from)
+            .collect();
+    clips.save_as(&id, &path, &forbidden).await
 }
 
 /// Speaks `text` and answers the WAV file; nothing is kept. `None` for the model or the voice
@@ -207,6 +216,7 @@ pub(crate) mod tests {
         "voice_voices",
         "voice_reference_analyze",
         "voice_reference_preview",
+        "voice_reference_measure",
         "voice_create_voice",
         "voice_rename_voice",
         "voice_delete_voice",
@@ -413,5 +423,105 @@ pub(crate) mod tests {
         fake.pass(60_000);
         next_check().await;
         assert_eq!(engine.status().state, EngineState::Stopped);
+    }
+
+    /// The saved row as it is, JSON and all.
+    async fn saved(store: &store::Store) -> serde_json::Value {
+        store
+            .get_setting::<serde_json::Value>(prefs::PREFS_KEY)
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    /// Task RW3 (R3-16, R3-28): a saved setting that cannot be read (a value of a newer build, a
+    /// hand edit) or breaks a rule falls back to its default alone; every other setting reads
+    /// as saved. The next change writes only what it changes into the saved row, so the
+    /// setting that could not be read, and one this version does not know, stay as they were.
+    #[tokio::test]
+    async fn one_unreadable_setting_falls_back_alone_and_a_change_keeps_it_as_saved() {
+        let store = store::Store::open_in_memory().unwrap();
+        let engine = Fake::new().engine();
+        let dir = crate::studio::test_support::Scratch::new();
+        let folder = dir.path().display().to_string();
+        let row = json!({
+            "prefsVersion": 1, "defaultModelId": "catalog:kokoro", "runOn": "gpu",
+            "readSpeed": 9.0, "keepLoadedMinutes": 0, "folder": folder, "laterThing": [1, 2],
+            "defaultVoice": {"kind": "builtIn", "name": "af_heart"}
+        });
+        store.set_setting(prefs::PREFS_KEY, &row).await.unwrap();
+
+        let read = prefs::load(&store).await;
+        assert_eq!(
+            read,
+            VoicePrefs {
+                default_model_id: Some("catalog:kokoro".into()),
+                default_voice: VoiceChoice::BuiltIn {
+                    name: "af_heart".into()
+                },
+                keep_loaded_minutes: 0,
+                folder: Some(folder.clone()),
+                ..VoicePrefs::default()
+            },
+            "runOn and readSpeed alone read as their defaults"
+        );
+
+        let answered = set_prefs(&store, &engine, patch(json!({"readAloud": true})))
+            .await
+            .unwrap();
+        assert!(answered.read_aloud);
+        let after = saved(&store).await;
+        assert_eq!(after["readAloud"], json!(true));
+        for kept in [
+            "runOn",
+            "readSpeed",
+            "folder",
+            "laterThing",
+            "defaultModelId",
+            "defaultVoice",
+            "keepLoadedMinutes",
+        ] {
+            assert_eq!(after[kept], row[kept], "{kept} stays as saved");
+        }
+    }
+
+    /// Task RW3 (R3-28): a folder that cannot be read never becomes the default folder on the
+    /// next save.
+    #[tokio::test]
+    async fn an_unreadable_folder_is_never_saved_over_with_the_default() {
+        let store = store::Store::open_in_memory().unwrap();
+        let engine = Fake::new().engine();
+        let row = json!({"prefsVersion": 1, "folder": {"drive": "E:"}, "readAloud": false});
+        store.set_setting(prefs::PREFS_KEY, &row).await.unwrap();
+        assert_eq!(prefs::load(&store).await.folder, None);
+
+        set_prefs(&store, &engine, patch(json!({"readSpeed": 1.25})))
+            .await
+            .unwrap();
+        let after = saved(&store).await;
+        assert_eq!(after["folder"], row["folder"]);
+        assert_eq!(after["readSpeed"], json!(1.25));
+    }
+
+    /// Task RW3 (R3-16): settings a newer version of the app saved are not saved over: a change
+    /// is refused in plain words that say to update the app, and the row stays as it was.
+    #[tokio::test]
+    async fn settings_a_newer_version_saved_are_not_saved_over() {
+        let store = store::Store::open_in_memory().unwrap();
+        let engine = Fake::new().engine();
+        let row = json!({"prefsVersion": 2, "readAloud": true, "runOn": "gpu"});
+        store.set_setting(prefs::PREFS_KEY, &row).await.unwrap();
+        assert!(prefs::load(&store).await.read_aloud, "still read");
+
+        let refused = set_prefs(&store, &engine, patch(json!({"readAloud": false})))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, "voice_settings_newer");
+        assert_eq!(
+            refused.message,
+            "These Voice settings were saved by a newer version of the app."
+        );
+        assert_eq!(refused.next_step, "Update the app to change them.");
+        assert_eq!(saved(&store).await, row);
     }
 }

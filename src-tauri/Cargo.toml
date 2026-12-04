@@ -52,6 +52,9 @@ semver = { workspace = true }
 # The agent and MCP host traits are async-trait traits; the app implements them.
 async-trait = { workspace = true }
 uuid = { workspace = true }
+# A clip card's first line is cut between graphemes; voice names are kept in NFC (Task RW3).
+unicode-segmentation = { workspace = true }
+unicode-normalization = { workspace = true }
 regex = { workspace = true }
 dunce = { workspace = true }
 reqwest = { workspace = true }

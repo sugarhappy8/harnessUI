@@ -203,6 +203,9 @@ export interface VoiceState {
   refreshVoices(): Promise<void>;
   analyzeReference(paths: string[]): Promise<ReferenceAnalysis>;
   previewReference(paths: string[], parts: ReferencePart[]): Promise<ArrayBuffer>;
+  /** How many seconds of `parts` the reference keeps once the silence at its two ends is
+   *  trimmed (Task RW3). */
+  measureReference(paths: string[], parts: ReferencePart[]): Promise<number>;
   createVoice(voice: NewVoice): Promise<Voice>;
   renameVoice(id: string, name: string): Promise<Voice>;
   /** Deletes a voice; when it was the one chosen, the model's own voice is. */
@@ -215,6 +218,8 @@ export interface VoiceState {
   loadMoreClips(): Promise<void>;
   /** Deletes a clip; what became of a sound file it did not remove is `deletedSound`. */
   deleteClip(id: string): Promise<void>;
+  /** Lets `deletedSound` go: the clips page closed (Task RW3). */
+  forgetDeletedSound(): void;
   clipBytes(id: string): Promise<ArrayBuffer>;
   saveClipAs(id: string, path: string): Promise<void>;
   speak(requestId: string, text: string, modelId: string | null, voice: VoiceChoice | null): Promise<ArrayBuffer>;
@@ -414,8 +419,8 @@ export const REFERENCE_MOST_PARTS = 15;
 /** What is wrong with `name` as a voice's name; `null` when nothing is. A name is 1 to
  *  `NAME_MAX` characters once the spaces around it are left out, has no colon, `:` or the
  *  full-width `：` (it is used in "Name:" lines, and the backend refuses both), and is no
- *  other voice's in any case. `except` is the voice being renamed: its own name is not taken.
- *  An emoji counts as one character. */
+ *  other voice's in any case or Unicode form. `except` is the voice being renamed: its own
+ *  name is not taken. An emoji counts as one character. */
 export function nameProblem(
   name: string,
   voices: readonly Voice[],
@@ -426,13 +431,15 @@ export function nameProblem(
   | { kind: "long"; length: number }
   | { kind: "taken"; name: string }
   | null {
-  const trimmed = name.trim();
+  // In one Unicode form (NFC), as the backend keeps names: an accent typed apart from its
+  // letter is the same name, and one character (Task RW3).
+  const trimmed = name.trim().normalize("NFC");
   if (trimmed === "") return { kind: "empty" };
   if (/[:\uFF1A]/.test(trimmed)) return { kind: "colon" };
   const length = [...trimmed].length;
   if (length > NAME_MAX) return { kind: "long", length };
   const lower = trimmed.toLowerCase();
-  const taken = voices.find((v) => v.id !== except && v.name.trim().toLowerCase() === lower);
+  const taken = voices.find((v) => v.id !== except && v.name.trim().normalize("NFC").toLowerCase() === lower);
   return taken ? { kind: "taken", name: taken.name } : null;
 }
 
@@ -814,11 +821,17 @@ export const useVoice = create<VoiceState>()((set, get) => {
     refreshEngine: () => readEngine(),
     stopEngine: () => api.voiceEngineStop(),
     refreshPrefs: async () => set({ prefs: await api.voicePrefs() }),
-    setPrefs: async (patch) => set({ prefs: await api.voiceSetPrefs(patch) }),
+    setPrefs: async (patch) => {
+      const before = get().prefs?.folder;
+      const prefs = await api.voiceSetPrefs(patch);
+      // Another Voice folder: a line about a sound file not in the one before is no longer true.
+      set(prefs.folder === before ? { prefs } : { prefs, deletedSound: null });
+    },
     consent: () => api.voiceConsent(),
     refreshVoices: async () => set({ voices: await api.voiceVoices() }),
     analyzeReference: (paths) => api.voiceReferenceAnalyze(paths),
     previewReference: (paths, parts) => api.voiceReferencePreview(paths, parts),
+    measureReference: async (paths, parts) => api.voiceReferenceMeasure(paths, parts),
     createVoice: async (voice) => {
       const made = await api.voiceCreateVoice(voice);
       set((s) => ({ voices: [...s.voices.filter((v) => v.id !== made.id), made] }));
@@ -862,6 +875,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
       const kept = sound === "notFound" || sound === "notRemoved" ? sound : null;
       set((s) => ({ clips: s.clips.filter((c) => c.id !== id), deletedSound: kept }));
     },
+    forgetDeletedSound: () => set({ deletedSound: null }),
     clipBytes: (id) => api.voiceClipBytes(id),
     saveClipAs: (id, path) => api.voiceClipSaveAs(id, path),
     speak: (requestId, text, modelId, voice) => api.voiceSpeak(requestId, text, modelId, voice),

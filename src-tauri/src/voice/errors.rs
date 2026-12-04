@@ -33,6 +33,35 @@ pub fn folder_not_full_path() -> AppError {
     )
 }
 
+/// The code of [`settings_newer`].
+pub const SETTINGS_NEWER: &str = "voice_settings_newer";
+
+/// Voice's settings were saved by a newer version of the app (Task RW3): a change is not saved
+/// over them.
+pub fn settings_newer() -> AppError {
+    AppError::new(
+        SETTINGS_NEWER,
+        "These Voice settings were saved by a newer version of the app.",
+        "Update the app to change them.",
+        "the saved Voice preferences are of a newer version",
+    )
+}
+
+/// The code of [`folder_missing`].
+pub const FOLDER_MISSING: &str = "voice_folder_missing";
+
+/// The Voice folder the person chose is not there when a clip or a voice is to be written
+/// (Task RW3): most often a drive that is not connected now. It is not made again on the disk
+/// the app runs from. The details name no path.
+pub fn folder_missing() -> AppError {
+    AppError::new(
+        FOLDER_MISSING,
+        "The Voice folder is not there.",
+        "Connect its drive, or choose another folder in Settings, then Voice.",
+        "the Voice folder chosen in the settings is not there",
+    )
+}
+
 /// The voice engine could not start: its process did not start, ended while the model loaded,
 /// or did not answer. `details` are the engine's own last lines.
 pub fn engine_not_started(details: impl Into<String>) -> AppError {
@@ -198,11 +227,15 @@ pub const FILE_OGG_UNREADABLE: &str = "This file can't be read. It may be damage
 pub const FILE_OPUS: &str = "Opus files can't be read. Use MP3, WAV, FLAC or OGG (Vorbis).";
 /// A file that is not there any more, or is not a file.
 pub const FILE_MISSING: &str = "This file can't be opened. It may have been moved or deleted.";
+/// A file that is there but could not be opened: no permission, another program holds it, or
+/// a cloud file that is not on this computer (Task RW3).
+pub const FILE_UNOPENABLE: &str =
+    "This file can't be opened. Close the program using it, or copy it to this computer.";
 /// A file with less than a second of sound (`voice::decode::MIN_SECONDS`).
 pub const FILE_TOO_SHORT: &str = "This file has less than a second of sound.";
 /// A file with more than 30 minutes of sound (`voice::decode::MAX_SECONDS`).
 pub const FILE_TOO_LONG: &str = "This file is longer than 30 minutes. Use a shorter one.";
-/// A file larger than 500 MB on disk (`voice::decode::MAX_FILE_BYTES`).
+/// A file larger than 500 MiB (524 MB) on disk (`voice::decode::MAX_FILE_BYTES`).
 pub const FILE_TOO_BIG: &str = "This file is larger than 524 MB. Use a smaller one.";
 /// A file that is silent, or whose two channels cancel each other out.
 pub const FILE_NO_SOUND: &str = "There's no usable sound in this file.";
@@ -679,6 +712,8 @@ mod tests {
     fn every_sentence_is_plain() {
         let errors = [
             folder_not_full_path(),
+            settings_newer(),
+            folder_missing(),
             engine_not_started("lines"),
             no_runtime("no backend"),
             model_files_missing(),

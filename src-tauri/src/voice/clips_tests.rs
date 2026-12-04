@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use runtime::llama::tts::TtsRequest;
@@ -900,6 +900,37 @@ async fn a_voice_whose_recording_is_missing_fails_the_clip_before_speaking() {
     assert_eq!(s.row(&started.id).await.unwrap().file, None);
 }
 
+/// Task RW3 (C-7): a voice deleted between the look at its row and the read of its recording
+/// (a delete takes its row first, then its folder) is said to be gone, as a voice deleted
+/// before is, not to have a recording that cannot be read. While the voice is there, a
+/// recording that cannot be read says so as before, and one that can is read.
+#[tokio::test]
+async fn a_recording_read_after_its_voice_was_deleted_says_the_voice_is_gone() {
+    let s = setup().await;
+    let read = read_reference_of(&s.store, &s.folder(), "tom")
+        .await
+        .unwrap();
+    assert!(!read.is_empty());
+    std::fs::remove_file(reference_path(&s.folder(), "mira")).unwrap();
+    let there = read_reference_of(&s.store, &s.folder(), "mira")
+        .await
+        .unwrap_err();
+    assert_eq!(there.code, "voice_audio_unreadable");
+    s.store.delete_voice("mira").await.unwrap();
+    let gone = read_reference_of(&s.store, &s.folder(), "mira")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (gone.code.as_str(), gone.message.as_str()),
+        (
+            errors::voice_gone().code.as_str(),
+            errors::voice_gone().message.as_str()
+        )
+    );
+    let said = serde_json::to_string(&gone).unwrap();
+    assert!(!said.contains("Mira") && !said.contains("mira"), "{said}");
+}
+
 /// Clip B, queued behind clip A (held at its first piece), once `meanwhile` has run and A has
 /// ended: the events of B until it ended, and what the engine was asked.
 async fn queued_behind_a_clip_while(
@@ -1113,7 +1144,13 @@ async fn at_start_up_a_clip_the_app_closed_on_becomes_failed() {
     std::fs::create_dir_all(partial.parent().unwrap()).unwrap();
     std::fs::write(&partial, b"half a clip").unwrap();
 
-    assert_eq!(repair(&s.store, &s.folder()).await.unwrap(), 1);
+    assert_eq!(repair(&s.store).await.unwrap(), 1);
+    // Review round 3 (R3-13): the start waits for the database alone; the Voice folder's
+    // disk, which may be slow or not there, is swept afterwards.
+    assert!(partial.exists(), "repair reads and removes no file");
+    sweep(&s.store, &s.folder(), SystemTime::now())
+        .await
+        .unwrap();
 
     let row = s.row("closed-on").await.unwrap();
     assert_eq!(row.state, ClipState::Failed);
@@ -1130,7 +1167,7 @@ async fn at_start_up_a_clip_the_app_closed_on_becomes_failed() {
         (untouched.state, untouched.file),
         (ClipState::Done, done.file)
     );
-    assert_eq!(repair(&s.store, &s.folder()).await.unwrap(), 0);
+    assert_eq!(repair(&s.store).await.unwrap(), 0);
 }
 
 #[tokio::test]
@@ -1145,7 +1182,12 @@ async fn at_start_up_files_left_in_partial_that_no_working_clip_owns_are_removed
     let other = partial.join("notes.txt");
     std::fs::write(&other, b"not the app's").unwrap();
 
-    assert_eq!(repair(&s.store, &s.folder()).await.unwrap(), 0);
+    assert_eq!(
+        sweep(&s.store, &s.folder(), SystemTime::now())
+            .await
+            .unwrap(),
+        1
+    );
     assert!(!left.exists(), "the half-written clip is gone");
     assert!(
         other.exists(),
@@ -1204,7 +1246,9 @@ async fn at_start_up_clip_files_no_clip_owns_are_removed_once_ten_minutes_old() 
     let not_in_a_month = put(&format!("clips/{}.wav", new_id()), Some(60));
     let not_a_clip = put(&format!("clips/2026-12/{}.txt", new_id()), Some(60));
 
-    repair(&s.store, &s.folder()).await.unwrap();
+    sweep(&s.store, &s.folder(), SystemTime::now())
+        .await
+        .unwrap();
     assert!(!left.exists(), "a file its clip does not keep goes");
     assert!(!orphan.exists(), "a file no clip owns goes");
     for stays in [&kept, &fresh, &not_an_id, &not_in_a_month, &not_a_clip] {
@@ -1212,10 +1256,72 @@ async fn at_start_up_clip_files_no_clip_owns_are_removed_once_ten_minutes_old() 
     }
 }
 
+/// Review round 3 (R3-13): the sweep runs after the start, while a clip may already be
+/// written: a file in `.partial/` changed since the app started is that clip's, and stays.
+#[tokio::test]
+async fn the_sweep_keeps_a_half_written_clip_from_after_the_app_started() {
+    let s = setup().await;
+    let partial = s.folder().join(".partial");
+    std::fs::create_dir_all(&partial).unwrap();
+    let before = partial.join("before.wav");
+    std::fs::write(&before, b"half a clip").unwrap();
+    age(&before, 2);
+    let since = partial.join("since.wav");
+    std::fs::write(&since, b"a clip being written").unwrap();
+    let started = SystemTime::now() - Duration::from_secs(60);
+
+    assert_eq!(sweep(&s.store, &s.folder(), started).await.unwrap(), 1);
+    assert!(!before.exists(), "left from before the start: gone");
+    assert!(since.exists(), "written since the start: kept");
+}
+
+/// Task RW3 (C-3): the sweep reads the clips' files once and compares in memory, so a Voice
+/// folder of many clips is swept as surely as one of a few.
+#[tokio::test]
+async fn the_sweep_compares_many_clip_files_with_the_clips_at_once() {
+    let s = setup().await;
+    let mut kept = Vec::new();
+    let mut gone = Vec::new();
+    for n in 0..400 {
+        let id = uuid::Uuid::new_v4().to_string();
+        let relative = format!("clips/2026-{:02}/{id}.wav", n % 12 + 1);
+        let path = s.folder().join(&relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"a clip").unwrap();
+        age(&path, 11);
+        if n % 2 == 0 {
+            let row = VoiceClipRow {
+                file: Some(relative),
+                ..clip_row(&id, "2026-11-02T07:00:00.000Z", ClipState::Done)
+            };
+            s.store.insert_voice_clip(row).await.unwrap();
+            kept.push(path);
+        } else {
+            gone.push(path);
+        }
+    }
+
+    assert_eq!(
+        sweep(&s.store, &s.folder(), SystemTime::now())
+            .await
+            .unwrap(),
+        200
+    );
+    assert!(
+        kept.iter().all(|path| path.exists()),
+        "each clip's file stays"
+    );
+    assert!(
+        gone.iter().all(|path| !path.exists()),
+        "each file no clip owns goes"
+    );
+}
+
 #[test]
 fn a_clip_whose_write_fails_halfway_leaves_no_partial_file() {
     let scratch = Scratch::new();
     let folder = scratch.path().join("voice");
+    std::fs::create_dir_all(&folder).unwrap();
     let failed = write_clip_with(
         &folder,
         "c1",
@@ -1236,6 +1342,7 @@ fn a_clip_whose_write_fails_halfway_leaves_no_partial_file() {
 fn a_clip_s_file_is_synced_to_the_disk_before_it_is_given_its_name() {
     let scratch = Scratch::new();
     let folder = scratch.path().join("voice");
+    std::fs::create_dir_all(&folder).unwrap();
     write_clip(&folder, "c2", "clips/2026-12/c2.wav", &sound(1, 0.5)).unwrap();
     let partial = folder.join(".partial").join("c2.wav");
     assert!(
@@ -1250,6 +1357,28 @@ fn a_clip_s_file_is_synced_to_the_disk_before_it_is_given_its_name() {
             .is_file()
     );
     assert!(!partial.exists());
+}
+
+/// Review round 3 (R3-29): nothing that can fail sits between a clip's row and its place in
+/// the queue. A database that refuses what the card is told refuses the clip before its row is
+/// written, so no clip is left working that nothing makes.
+#[tokio::test]
+async fn a_clip_whose_card_cannot_be_told_is_refused_before_its_row_is_written() {
+    let s = setup().await;
+    s.clips
+        .refuse_voice_ids
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let err = s
+        .clips
+        .start("Hello.", "kokoro", &VoiceChoice::Default)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "internal");
+    assert!(
+        s.store.voice_clips(None, 0).await.unwrap().is_empty(),
+        "no working clip is left that nothing makes"
+    );
+    assert!(s.speaker.asked().is_empty());
 }
 
 /// Task RW1: the clip's file is written, then its row is told; when the database refuses
@@ -1283,7 +1412,7 @@ async fn save_as_copies_the_clip_to_the_chosen_place_with_its_label() {
     std::fs::write(&chosen, b"a file that was there").unwrap();
 
     s.clips
-        .save_as(&started.id, chosen.to_str().unwrap())
+        .save_as(&started.id, chosen.to_str().unwrap(), &[])
         .await
         .unwrap();
     let copied = std::fs::read(&chosen).unwrap();
@@ -1297,17 +1426,71 @@ async fn save_as_copies_the_clip_to_the_chosen_place_with_its_label() {
 
     let refused = s
         .clips
-        .save_as(&started.id, "My clip.wav")
+        .save_as(&started.id, "My clip.wav", &[])
         .await
         .unwrap_err();
     assert_eq!(refused.code, "bad_request");
     std::fs::remove_file(s.file(&started.id).await).unwrap();
     let missing = s
         .clips
-        .save_as(&started.id, out.join("again.wav").to_str().unwrap())
+        .save_as(&started.id, out.join("again.wav").to_str().unwrap(), &[])
         .await
         .unwrap_err();
     assert_eq!(missing.code, "voice_clip_missing");
+}
+
+/// Task RW3 (R4-2): *Save as…* trusts no path from the webview. It goes through the export's own
+/// check (`artifacts::export_target`): a place inside a folder of the app's (its data folder, or
+/// the Voice folder's own `clips`, `voices` and `.partial`) and a name that does not end in
+/// `.wav` are refused in the export's words, and nothing is written; a good place gets the copy.
+#[tokio::test]
+async fn save_as_refuses_the_apps_own_folders_and_a_name_not_ending_in_wav() {
+    let mut s = setup().await;
+    let started = s.start("Hello.", "kokoro", VoiceChoice::Default).await;
+    s.until_ended(&started.id).await;
+    let app_data = s.scratch.path().join("app-data");
+    std::fs::create_dir_all(&app_data).unwrap();
+    let db = app_data.join("app.db");
+    std::fs::write(&db, b"the database").unwrap();
+    let forbidden = vec![app_data.clone()];
+    let folder = s.clips.folder().await;
+    let out = s.scratch.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    for own in ["clips", "voices", ".partial"] {
+        std::fs::create_dir_all(folder.join(own)).unwrap();
+    }
+
+    let save = |path: PathBuf| {
+        let clips = s.clips.clone();
+        let (id, forbidden) = (started.id.clone(), forbidden.clone());
+        async move { clips.save_as(&id, path.to_str().unwrap(), &forbidden).await }
+    };
+    for inside in [
+        app_data.join("app.wav"),
+        folder.join("clips").join("mine.wav"),
+        folder.join("voices").join("mine.wav"),
+        folder.join(".partial").join("mine.wav"),
+    ] {
+        let refused = save(inside.clone()).await.unwrap_err();
+        assert_eq!(refused.code, "bad_request");
+        assert_eq!(
+            refused.message, "That folder belongs to the app. Choose another one.",
+            "{inside:?}"
+        );
+        assert!(!inside.exists(), "nothing written at {inside:?}");
+    }
+    let refused = save(db.clone()).await.unwrap_err();
+    assert_eq!(refused.message, "Give the file a name that ends in .wav.");
+    let refused = save(out.join("clip.mp3")).await.unwrap_err();
+    assert_eq!(refused.message, "Give the file a name that ends in .wav.");
+    assert!(!out.join("clip.mp3").exists());
+    assert_eq!(std::fs::read(&db).unwrap(), b"the database");
+
+    save(out.join("clip.WAV")).await.unwrap();
+    assert_eq!(
+        std::fs::read(out.join("clip.WAV")).unwrap(),
+        std::fs::read(s.file(&started.id).await).unwrap()
+    );
 }
 
 #[tokio::test]
@@ -1351,6 +1534,87 @@ async fn deleting_a_clip_made_in_an_earlier_voice_folder_says_its_sound_file_sta
         "the row goes all the same"
     );
     assert!(file.exists(), "the earlier folder is not touched");
+}
+
+/// Chooses `drive`/voice as the Voice folder, as Settings would (it is there then), and takes
+/// the drive out: the folder is gone, as on a drive that is not connected now.
+async fn choose_a_folder_on_a_drive_then_take_it_out(s: &Setup, drive: &Path) -> PathBuf {
+    let chosen = drive.join("voice");
+    std::fs::create_dir_all(&chosen).unwrap();
+    let mut prefs = prefs::load(&s.store).await;
+    prefs.folder = Some(chosen.to_string_lossy().into_owned());
+    prefs::save(&s.store, &prefs).await.unwrap();
+    std::fs::remove_dir_all(drive).unwrap();
+    chosen
+}
+
+/// Review round 3 (R3-17): a Voice folder the person chose on a drive that is not connected
+/// now is not made again on the disk the app runs from. A clip is refused at once, with words
+/// that say so, and nothing is recorded or made.
+#[tokio::test]
+async fn a_clip_is_refused_when_the_chosen_voice_folder_is_not_there() {
+    let s = setup().await;
+    let drive = s.scratch.path().join("usb-stick-7");
+    let chosen = choose_a_folder_on_a_drive_then_take_it_out(&s, &drive).await;
+
+    let err = s
+        .clips
+        .start("Hello.", "kokoro", &VoiceChoice::Default)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, errors::FOLDER_MISSING);
+    assert_eq!(err.message, "The Voice folder is not there.");
+    assert_eq!(
+        err.next_step,
+        "Connect its drive, or choose another folder in Settings, then Voice."
+    );
+    assert!(
+        !err.details.contains("usb-stick-7"),
+        "no path in the details"
+    );
+    assert!(s.store.voice_clips(None, 10).await.unwrap().is_empty());
+    assert!(s.speaker.asked().is_empty());
+    assert!(!chosen.exists() && !drive.exists(), "nothing is made again");
+}
+
+/// Review round 3 (R3-17): the drive taken out while a clip is made: the clip fails with the
+/// same words when its sound is to be written, and the folder is not made again.
+#[tokio::test]
+async fn a_clip_whose_chosen_voice_folder_goes_while_it_is_made_fails_and_writes_nothing() {
+    let mut s = setup().await;
+    let drive = s.scratch.path().join("usb-stick-7");
+    let chosen = drive.join("voice");
+    std::fs::create_dir_all(&chosen).unwrap();
+    let mut prefs = prefs::load(&s.store).await;
+    prefs.folder = Some(chosen.to_string_lossy().into_owned());
+    prefs::save(&s.store, &prefs).await.unwrap();
+    let go = Arc::new(Notify::new());
+    s.speaker.answer([Answer::Hold(go.clone())]);
+    let started = s.start("Hello.", "kokoro", VoiceChoice::Default).await;
+    s.speaker.until_asked(1).await;
+    std::fs::remove_dir_all(&drive).unwrap();
+    go.notify_one();
+
+    let ended = s.until_ended(&started.id).await.pop().unwrap();
+    assert_eq!(ended.state, VoiceClipState::Failed);
+    assert_eq!(
+        ended.error.as_ref().map(|e| e.code.as_str()),
+        Some(errors::FOLDER_MISSING)
+    );
+    assert_eq!(s.row(&started.id).await.unwrap().file, None);
+    assert!(!chosen.exists() && !drive.exists(), "nothing is made again");
+}
+
+/// Review round 3 (R3-17): the default Voice folder is the app's own, so it is made when it
+/// is not there (a first clip, or one after the person removed it).
+#[tokio::test]
+async fn a_clip_makes_the_default_voice_folder_when_it_is_not_there() {
+    let mut s = setup().await;
+    std::fs::remove_dir_all(s.folder()).unwrap();
+    let started = s.start("Hello.", "kokoro", VoiceChoice::Default).await;
+    let ended = s.until_ended(&started.id).await.pop().unwrap();
+    assert_eq!(ended.state, VoiceClipState::Done);
+    assert!(s.file(&started.id).await.is_file());
 }
 
 #[tokio::test]
@@ -1509,7 +1773,7 @@ async fn a_clip_row_that_names_a_file_outside_clips_answers_as_a_missing_clip() 
         let saved = out.join(format!("{id}.wav"));
         let save = s
             .clips
-            .save_as(id, saved.to_str().unwrap())
+            .save_as(id, saved.to_str().unwrap(), &[])
             .await
             .unwrap_err();
         assert_eq!(save.code, "voice_clip_missing", "{id}");
@@ -1579,6 +1843,34 @@ fn a_card_s_heading_is_the_first_line_with_words() {
     assert_eq!(heading.chars().count(), FIRST_LINE_CHARS);
     assert!(heading.ends_with('…'));
     assert_eq!(first_line(&"b".repeat(FIRST_LINE_CHARS)), "b".repeat(120));
+}
+
+/// Review round 3 (R3-07): a long first line is cut between what a person sees as one
+/// character, never inside an emoji joined from several (a family, a flag) or between a letter
+/// and its accent.
+#[test]
+fn a_card_s_heading_is_never_cut_inside_an_emoji_or_an_accented_letter() {
+    let before = "a".repeat(FIRST_LINE_CHARS - 2);
+    for (what, joined) in [
+        (
+            "a family emoji",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+        ),
+        ("a letter and its accent", "e\u{301}"),
+        ("a flag", "\u{1F1EC}\u{1F1E7}"),
+    ] {
+        let heading = first_line(&format!("{before}{joined} and more words after it"));
+        assert_eq!(heading, format!("{before}\u{2026}"), "{what}");
+    }
+    // One that fits is kept whole.
+    let fits = format!(
+        "{}e\u{301} more words after it",
+        "a".repeat(FIRST_LINE_CHARS - 4)
+    );
+    assert_eq!(
+        first_line(&fits),
+        format!("{}e\u{301}\u{2026}", "a".repeat(FIRST_LINE_CHARS - 4))
+    );
 }
 
 // ---- what is refused -----------------------------------------------------------------------

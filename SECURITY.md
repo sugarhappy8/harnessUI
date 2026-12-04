@@ -786,6 +786,8 @@ aloud.
   by default `harnessUI/voice` in your home folder (Settings → Voice can change it). At
   start-up the app removes a voice's reference that its own database has no voice for (left
   when the app closed while saving a voice), and a clip's sound file that its own database has
-  no clip for, once that file was last written more than 10 minutes before. So point only one
-  install at a Voice folder: two installs that share one can remove each other's voices and
-  clips.
+  no clip for, once that file was last written more than 10 minutes before. That includes the
+  file of a clip deleted while it sat in an earlier Voice folder (removed at the first start-up
+  that finds Voice using that folder again) and a clip another install sharing the folder
+  wrote. So point only one install at a Voice folder: two installs that share one can remove
+  each other's voices and clips.

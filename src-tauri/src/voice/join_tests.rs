@@ -416,6 +416,7 @@ async fn voice_models_added_by_the_app_speak_through_the_real_engine() {
     let made_voice = super::voices::create(
         &store,
         &folder,
+        &folder,
         NewVoice {
             name: "Made".into(),
             language: Some("en".into()),

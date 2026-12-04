@@ -80,6 +80,8 @@ beforeEach(() => {
   vi.mocked(api.voiceConsent).mockResolvedValue(CONSENT);
   vi.mocked(api.voiceReferenceAnalyze).mockImplementation(async (paths) => analysis(paths));
   vi.mocked(api.voiceReferencePreview).mockResolvedValue(new ArrayBuffer(8));
+  // What the reference keeps of the parts: here all of them (Task RW3).
+  vi.mocked(api.voiceReferenceMeasure).mockImplementation(async (_paths, parts) => parts.reduce((n, p) => n + (p.end - p.start), 0));
   vi.mocked(api.voiceCreateVoice).mockImplementation(async (v) => ({ ...ADA, name: v.name, language: v.language }));
   vi.mocked(api.voiceSpeak).mockResolvedValue(new ArrayBuffer(8));
   vi.mocked(api.voiceSpeakCancel).mockResolvedValue(undefined);
@@ -111,10 +113,13 @@ function why(el: HTMLElement): string {
     .join(" ")
     .trim();
 }
-const key = (el: HTMLElement, k: string) =>
-  act(async () => {
+/** Presses `k` on `el`, then lets what it started settle (a part changed is measured). */
+async function key(el: HTMLElement, k: string) {
+  await act(async () => {
     fireEvent.keyDown(el, { key: k });
   });
+  await flush();
+}
 const type = (el: HTMLElement, value: string) =>
   act(async () => {
     fireEvent.change(el, { target: { value } });
@@ -257,7 +262,7 @@ describe("Make a voice: 1 Add audio", () => {
     await openMakeVoice();
     await click(button("Choose files"));
     expect(dialog.open).toHaveBeenCalledWith(
-      expect.objectContaining({ multiple: true, filters: [{ name: "Audio", extensions: ["mp3", "wav", "flac", "ogg"] }] }),
+      expect.objectContaining({ multiple: true, filters: [{ name: "Audio", extensions: ["mp3", "wav", "flac", "ogg", "oga"] }] }),
     );
     expect(api.voiceReferenceAnalyze).toHaveBeenCalledWith([MEMO, READING]);
     expect(rows().map((r) => r.querySelector("[data-file-name]")?.textContent)).toEqual(["voice-memo.ogg", "mira-reading.wav"]);
@@ -291,6 +296,14 @@ describe("Make a voice: 1 Add audio", () => {
     expect(api.voiceReferenceAnalyze).toHaveBeenCalledWith([READING]);
     expect(row("voice-note.opus").textContent).toContain("Opus files can't be read. Use MP3, WAV, FLAC or OGG (Vorbis).");
     expect(row("voice-note.opus").textContent).not.toContain("This kind of file");
+  });
+
+  it("sends a dropped .oga file to be read, as an .ogg file is (Task RW3)", async () => {
+    await openMakeVoice();
+    await act(async () => dropped?.(["/home/me/voice-note.oga", READING]));
+    await flush();
+    expect(api.voiceReferenceAnalyze).toHaveBeenCalledWith(["/home/me/voice-note.oga", READING]);
+    expect(row("voice-note.oga").textContent).not.toContain("This kind of file");
   });
 
   it("takes a file off the list with Remove, and reads the rest again", async () => {
@@ -441,7 +454,7 @@ describe("Make a voice: 2 Choose the clip", () => {
     expect((button("Play the reference") as HTMLButtonElement).disabled).toBe(true);
     await key(inDialog().getByRole("slider", { name: "Part 2" }), "Delete");
     expect(inDialog().getByText("3.7 of 15 seconds picked")).toBeTruthy();
-    expect(why(button("Next"))).toBe("Pick at least 5 seconds of speech.");
+    expect(why(button("Next"))).toBe("Pick at least 5 seconds of speech. Quiet at the start and end is not counted.");
     expect((button("Play the reference") as HTMLButtonElement).disabled).toBe(true);
     await click(button("Add a part"));
     expect(inDialog().getByText("5.7 of 15 seconds picked")).toBeTruthy();
@@ -458,7 +471,7 @@ describe("Make a voice: 2 Choose the clip", () => {
     picked([{ start: 2.4, end: 7.37 }]);
     await toChoose();
     expect(inDialog().getByText("4.9 of 15 seconds picked")).toBeTruthy();
-    expect(why(button("Next"))).toBe("Pick at least 5 seconds of speech.");
+    expect(why(button("Next"))).toBe("Pick at least 5 seconds of speech. Quiet at the start and end is not counted.");
     cleanup();
     useVoice.setState(INITIAL, true);
     picked([{ start: 1, end: 16.02 }]);
@@ -509,6 +522,68 @@ describe("Make a voice: 2 Choose the clip", () => {
     await click(button("Play the reference"));
     expect(inDialog().queryByRole("alert")).toBeNull();
     expect(sound.play).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Make a voice: 2 Choose the clip counts what the reference keeps (Task RW3)", () => {
+  const PICKED = [
+    { file: 0, start: 2.4, end: 6.1 },
+    { file: 0, start: 8, end: 13.5 },
+  ];
+
+  it("shows the seconds the backend says the reference keeps and gates Next and Play on them, not on the parts' own length", async () => {
+    // The quiet at the reference's ends is trimmed: 9.2 seconds picked keep 4.6.
+    vi.mocked(api.voiceReferenceMeasure).mockResolvedValue(4.6);
+    await toChoose();
+    expect(api.voiceReferenceMeasure).toHaveBeenLastCalledWith([READING], PICKED);
+    expect(inDialog().getByText("4.6 of 15 seconds picked")).toBeTruthy();
+    expect((button("Next") as HTMLButtonElement).disabled).toBe(true);
+    expect(why(button("Next"))).toBe("Pick at least 5 seconds of speech. Quiet at the start and end is not counted.");
+    expect((button("Play the reference") as HTMLButtonElement).disabled).toBe(true);
+    // A part made longer is measured again.
+    vi.mocked(api.voiceReferenceMeasure).mockResolvedValue(9);
+    await key(inDialog().getByRole("slider", { name: "End of part 2" }), "ArrowRight");
+    expect(api.voiceReferenceMeasure).toHaveBeenLastCalledWith([READING], [PICKED[0], { file: 0, start: 8, end: 13.6 }]);
+    expect(inDialog().getByText("9.0 of 15 seconds picked")).toBeTruthy();
+    expect((button("Next") as HTMLButtonElement).disabled).toBe(false);
+    expect((button("Play the reference") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("lets parts over 15 seconds through when what the reference keeps is within it", async () => {
+    await toChoose();
+    vi.mocked(api.voiceReferenceMeasure).mockResolvedValue(14.9);
+    await key(inDialog().getByRole("slider", { name: "End of part 2" }), "End");
+    expect(inDialog().getByText("14.9 of 15 seconds picked")).toBeTruthy();
+    expect((button("Next") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("waits for the measure before Next, and says so", async () => {
+    let answer: (seconds: number) => void = () => undefined;
+    vi.mocked(api.voiceReferenceMeasure).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await toChoose();
+    expect((button("Next") as HTMLButtonElement).disabled).toBe(true);
+    expect(why(button("Next"))).toBe("Measuring the parts…");
+    expect((button("Play the reference") as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => answer(9));
+    await flush();
+    expect(inDialog().getByText("9.0 of 15 seconds picked")).toBeTruthy();
+    expect((button("Next") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("says why the parts could not be measured, with Try again", async () => {
+    vi.mocked(api.voiceReferenceMeasure).mockRejectedValueOnce({
+      code: "voice_audio_unreadable",
+      message: "A recording can't be read any more.",
+      nextStep: "Add it again.",
+      details: "",
+    });
+    await toChoose();
+    expect(inDialog().getByRole("alert").textContent).toContain("A recording can't be read any more.");
+    expect((button("Next") as HTMLButtonElement).disabled).toBe(true);
+    await click(button("Try again"));
+    expect(inDialog().queryByRole("alert")).toBeNull();
+    expect(inDialog().getByText("9.2 of 15 seconds picked")).toBeTruthy();
+    expect((button("Next") as HTMLButtonElement).disabled).toBe(false);
   });
 });
 

@@ -109,18 +109,24 @@ pub async fn voice_download_suggested(
         .find(|e| e.id == catalog_id)
         .ok_or_else(|| AppError::not_found("voice model"))?;
     let models_dir = crate::hub::models_dir(&app).await;
-    std::fs::create_dir_all(&models_dir).map_err(|e| {
+    make_models_dir(&models_dir).await?;
+    let used = files_in_use(&state.store, &models_dir).await?;
+    let planned = plan_download(&entry, &models_dir, &used)?;
+    let downloads = app.state::<Arc<DownloadManager>>().inner().clone();
+    downloads.start(&app, planned.meta, planned.files).await
+}
+
+/// Makes the models folder `dir` for a download, off the async workers (Task RW3): a slow or
+/// network disk holds no other command meanwhile.
+pub(crate) async fn make_models_dir(dir: &Path) -> AppResult<()> {
+    tokio::fs::create_dir_all(dir).await.map_err(|e| {
         AppError::new(
             "models_dir",
             "The models folder could not be created.",
             "Choose another folder in Models → Installed.",
             e.to_string(),
         )
-    })?;
-    let used = files_in_use(&state.store, &models_dir).await?;
-    let planned = plan_download(&entry, &models_dir, &used)?;
-    let downloads = app.state::<Arc<DownloadManager>>().inner().clone();
-    downloads.start(&app, planned.meta, planned.files).await
+    })
 }
 
 /// Loads voice model `id` once, so its built-in voices and the one it speaks in by default
@@ -336,18 +342,18 @@ pub(crate) fn verdict_on_disk(backbone: &Path, mmproj: &Path) -> VoiceVerdict {
     }
 }
 
-/// How a file at `path` is recorded on a voice model's row: relative to `models_dir` (with
-/// `/`), so the row follows the models folder; as it is when it is elsewhere (the folder
-/// changed while it downloaded), which [`file_path`] reads the same.
-pub(crate) fn recorded_path(models_dir: &Path, path: &Path) -> String {
-    match path.strip_prefix(models_dir) {
-        Ok(relative) => relative
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/"),
-        Err(_) => path.display().to_string(),
-    }
+/// How a file at `path` is recorded on a voice model's row (Task RW3): whole, spelled as it is
+/// (a download's destination as the download spells it), as a chat or Studio model's file is,
+/// so a change of the models folder, which moves nothing, leaves the row where its files are.
+pub(crate) fn recorded_path(path: &Path) -> String {
+    path.display().to_string()
+}
+
+/// Whether `path`, as recorded on a voice model's row, is recorded whole (from the root);
+/// otherwise it is relative to the models folder (a row recorded before Task RW3).
+fn recorded_whole(path: &str) -> bool {
+    let path = Path::new(path);
+    path.has_root() || path.is_absolute()
 }
 
 /// Adds the voice model `voice` whose two checked files are at `backbone` and `mmproj`, once
@@ -365,7 +371,7 @@ pub(crate) async fn register(
 ) -> AppResult<AppResult<VoiceModelRow>> {
     let verdict = verdict_of_files(backbone, mmproj).await?;
     let file = |path: &Path, part: &VoiceGroupPart| VoiceFile {
-        path: recorded_path(models_dir, path),
+        path: recorded_path(path),
         size: part.size,
         sha256: part.sha256.clone(),
         local: false,
@@ -506,6 +512,8 @@ pub(crate) async fn delete(
     // Out of the preferences first (Task RW1), held until the row is gone, so nothing asks for
     // it as the default model again; `changed` then tells the webview, which reads them again.
     let changing = prefs::changing().await;
+    // On purpose before the row's delete, which may then fail: a default the model no longer
+    // is costs one choice, while a default that names a deleted model fails every Read aloud.
     prefs::forget(store, &changing, prefs::Gone::Model(id)).await?;
     let row = store.delete_voice_model(id).await;
     drop(changing);
@@ -547,24 +555,118 @@ impl<T: HoldsModels + ?Sized> HoldsModels for Arc<T> {
 
 /// Removes each file of `row` (no longer installed) that the app may remove: not one the person
 /// brought, and, as `local_models::remove_unused_files` checks, not one any installed model uses
-/// or an unfinished download writes, nor one outside the models folder.
+/// or an unfinished download writes, nor one outside the folder the app wrote it under: the models
+/// folder it was downloaded or copied into ([`written_root`], Task RW3: an earlier models folder
+/// too), else the models folder now.
 async fn remove_unused(
     store: &store::Store,
     models_dir: &Path,
     row: &VoiceModelRow,
 ) -> AppResult<()> {
-    let files: Vec<PathBuf> = [&row.backbone, &row.mmproj]
-        .into_iter()
-        .filter(|f| !f.local)
-        .map(|f| file_path(models_dir, f))
-        .collect();
     let writing = files_being_written(store, None).await?;
     let busy = |p: &Path| writing.iter().any(|w| Path::new(w) == p);
-    crate::studio::local_models::remove_unused_files(store, models_dir, &files, &busy).await?;
+    for file in [&row.backbone, &row.mmproj]
+        .into_iter()
+        .filter(|f| !f.local)
+    {
+        let path = file_path(models_dir, file);
+        let root =
+            written_root(&path, row.repo.as_deref()).unwrap_or_else(|| models_dir.to_path_buf());
+        crate::studio::local_models::remove_unused_files_under(
+            store,
+            models_dir,
+            &root,
+            &[path],
+            &busy,
+        )
+        .await?;
+    }
     Ok(())
 }
 
+/// The models folder the app wrote a voice model's file at `path` under, as its place shows it: a
+/// download of repository `repo` puts it at `<folder>/<owner>/<name>/…`
+/// (`hub::download_destination`), an import's copy at `<folder>/@imported/<16 characters>/<its
+/// name>` (`studio::import::copy_in`). `None` when its place shows neither. The deepest such
+/// folder is taken, so the fewest folders count as the app's.
+pub(crate) fn written_root(path: &Path, repo: Option<&str>) -> Option<PathBuf> {
+    use std::ffi::OsStr;
+    let named =
+        |p: Option<&Path>, name: &str| p.and_then(Path::file_name) == Some(OsStr::new(name));
+    let folder = match repo {
+        Some(repo) => {
+            let (owner, name) = repo.split_once('/')?;
+            path.ancestors()
+                .skip(1)
+                .find(|a| named(Some(a), name) && named(a.parent(), owner))?
+                .parent()?
+                .parent()?
+        }
+        None => {
+            let imported = path.parent()?.parent()?;
+            if !named(Some(imported), "@imported") {
+                return None;
+            }
+            imported.parent()?
+        }
+    };
+    Some(folder.to_path_buf())
+}
+
 // ---- the files in use -------------------------------------------------------------------------
+
+/// Task RW3: records whole each file of an installed voice model recorded relative to the models
+/// folder (a row recorded before Task RW3): where its download put it, when the downloads list
+/// still has that download (a file of the same SHA-256 whose destination ends in the recorded
+/// path), though the models folder changed since; else in the models folder now (`models_dir`),
+/// where it was read until now. Answers how many rows changed. The app calls it at start, before
+/// any command reads the rows.
+pub(crate) async fn pin_file_paths(store: &store::Store, models_dir: &Path) -> AppResult<usize> {
+    let rows = store.voice_models().await?;
+    if rows
+        .iter()
+        .all(|r| recorded_whole(&r.backbone.path) && recorded_whole(&r.mmproj.path))
+    {
+        return Ok(0);
+    }
+    let downloads = store.list_downloads(None).await?;
+    let mut changed = 0;
+    for mut row in rows {
+        let mut pinned = false;
+        for file in [&mut row.backbone, &mut row.mmproj] {
+            if recorded_whole(&file.path) {
+                continue;
+            }
+            let place =
+                downloaded_place(&downloads, file).unwrap_or_else(|| file_path(models_dir, file));
+            file.path = recorded_path(&place);
+            pinned = true;
+        }
+        if pinned {
+            let id = row.id.clone();
+            store.insert_voice_model(row).await?;
+            tracing::info!(model = %id, "a voice model's files are recorded whole");
+            changed += 1;
+        }
+    }
+    Ok(changed)
+}
+
+/// Where a download on the list put `file` (recorded relative to the models folder it was
+/// downloaded into): a checked file of its SHA-256 whose destination ends in its recorded path.
+fn downloaded_place(downloads: &[store::Download], file: &VoiceFile) -> Option<PathBuf> {
+    let relative: PathBuf = file.path.split('/').filter(|s| !s.is_empty()).collect();
+    downloads
+        .iter()
+        .filter(|d| {
+            matches!(
+                d.status,
+                store::DownloadStatus::Verifying | store::DownloadStatus::Completed
+            ) && d.sha256.eq_ignore_ascii_case(&file.sha256)
+        })
+        .map(|d| PathBuf::from(&d.dest_path))
+        .find(|dest| dest.ends_with(&relative))
+}
 
 /// Both files of every installed voice model, the backbone then the mmproj, newest model first,
 /// each where it is (`models_dir` joined to a relative path): files no delete in the models

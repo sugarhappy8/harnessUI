@@ -826,7 +826,7 @@ async fn save_image(
         .map(|b| format!("{b:02x}"))
         .collect();
     let path = dir.join(format!("{sha}.{ext}"));
-    let written = write_new(&path, &bytes)?;
+    let (written, bytes) = write_new_off_thread(path.clone(), bytes).await?;
     let name: String = img
         .file_name
         .chars()
@@ -854,6 +854,17 @@ async fn save_image(
     Ok(serde_json::json!({ "type": "image", "attachment_id": id.0 }))
 }
 
+/// [`write_new`] on a thread for blocking work, so a synced write of up to 32 MB never holds
+/// one of the async runtime's few threads (Task RW3). The bytes come back with the answer.
+async fn write_new_off_thread(
+    path: std::path::PathBuf,
+    bytes: Vec<u8>,
+) -> AppResult<(bool, Vec<u8>)> {
+    tokio::task::spawn_blocking(move || write_new(&path, &bytes).map(|written| (written, bytes)))
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))?
+}
+
 /// Writes `bytes` to `path` (under another name first, then given its own) unless a file is
 /// there already: another attachment's, of the same bytes. Returns whether it wrote it.
 /// 0.3.0 (Task RW2): the bytes are on the disk before the file gets its name, and a file under
@@ -874,6 +885,8 @@ fn write_new_with(
     bytes: &[u8],
     rename: fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
 ) -> AppResult<bool> {
+    #[cfg(test)]
+    tests::wait_if_held(path)?;
     if holds(path, bytes) {
         return Ok(false);
     }
@@ -1357,7 +1370,7 @@ async fn save_document(
     let is_pdf = bytes.starts_with(b"%PDF-");
     let ext = if is_pdf { "pdf" } else { "txt" };
     let path = dir.join(format!("{sha}.{ext}"));
-    let written = write_new(&path, &bytes)?;
+    let (written, bytes) = write_new_off_thread(path.clone(), bytes).await?;
     // The file is in place (a PDF is read from it): its text, cut to its share, and its row.
     let saved: AppResult<serde_json::Value> = async {
         let (mime, text) = if is_pdf {
@@ -1450,7 +1463,7 @@ pub async fn save_text_in(
         .map(|b| format!("{b:02x}"))
         .collect();
     let path = dir.join(format!("{sha}.txt"));
-    let written = write_new(&path, bytes)?;
+    let (written, _) = write_new_off_thread(path.clone(), bytes.to_vec()).await?;
     let name: String = name.chars().filter(|c| !c.is_control()).take(200).collect();
     let id = store
         .insert_attachment(store::NewAttachment {
@@ -2960,6 +2973,76 @@ pub(crate) mod tests {
             panic!("{got:?}")
         };
         assert!(why.contains("unknown picture worker mode"), "{why}");
+    }
+
+    /// Writes a test holds until it lets them go, by the file's path (Task RW3).
+    static HELD_WRITES: std::sync::Mutex<Vec<(PathBuf, std::sync::mpsc::Receiver<()>)>> =
+        std::sync::Mutex::new(Vec::new());
+
+    /// Holds the write of the file at `path` until the answer is sent (two seconds at most):
+    /// a write that holds the async runtime's only thread meanwhile never sees it.
+    fn hold_write(path: &Path) -> std::sync::mpsc::Sender<()> {
+        let (go, wait) = std::sync::mpsc::channel();
+        HELD_WRITES.lock().unwrap().push((path.to_path_buf(), wait));
+        go
+    }
+
+    /// Called as a write begins: waits when a test holds it ([`hold_write`]).
+    pub(super) fn wait_if_held(path: &Path) -> AppResult<()> {
+        let held = {
+            let mut writes = HELD_WRITES.lock().unwrap();
+            let at = writes.iter().position(|(held, _)| held == path);
+            at.map(|at| writes.remove(at).1)
+        };
+        match held {
+            Some(wait) => wait
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .map_err(|_| AppError::internal("the held write was never let go")),
+            None => Ok(()),
+        }
+    }
+
+    fn sha_of(bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    /// Task RW3 (C-6): a send's file is written and synced (up to 32 MB) on a thread for
+    /// blocking work, so the async runtime goes on meanwhile: on a runtime of one thread, a
+    /// task that must run before the write can end still runs, for a picture, a document and
+    /// a mention's text alike.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_sends_file_is_written_off_the_async_runtimes_thread() {
+        let (store, chat, dir) = sending("off-thread").await;
+        let let_go = |path: PathBuf| {
+            let go = hold_write(&path);
+            tokio::spawn(async move { go.send(()).unwrap() })
+        };
+
+        let picture_bytes = png(4, 4);
+        let released = let_go(dir.join(format!("{}.png", sha_of(&picture_bytes))));
+        let worker = PictureWorker::of(PathBuf::from("/no/such/program"));
+        let images = [picture("image/png", &picture_bytes)];
+        let saved = save_images_in(&store, &dir, &worker, chat, &images).await;
+        released.await.unwrap();
+        assert!(saved.is_ok(), "a picture: {saved:?}");
+
+        let text = b"Read me first.\n";
+        let released = let_go(dir.join(format!("{}.txt", sha_of(text))));
+        let saved =
+            save_documents_in(&store, &dir, chat, &[document("notes.txt", text)], shares()).await;
+        released.await.unwrap();
+        assert!(saved.is_ok(), "a document: {saved:?}");
+
+        let mention = "A mention's text.";
+        let released = let_go(dir.join(format!("{}.txt", sha_of(mention.as_bytes()))));
+        let saved = save_text_in(&store, &dir, chat, "note", mention).await;
+        released.await.unwrap();
+        assert!(saved.is_ok(), "a mention: {saved:?}");
+        assert_eq!(store.attachments_for_chat(chat).await.unwrap().len(), 3);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Task M1: an empty attachments folder of its own and a store with one chat.

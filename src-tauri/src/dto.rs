@@ -561,6 +561,11 @@ pub struct FileFacts {
     /// 0.0.5: for a mixture of experts, the parameters used at a time ("35 billion, using
     /// 3 billion at a time"), when they can be worked out from the file; `None` otherwise.
     pub active_parameters: Option<u64>,
+    /// 0.3.0 (Task RW3): a repository's file whose own first bytes could not be read now (the
+    /// network, a busy Hugging Face) or named no kind. The comparison then gives no "will it
+    /// fit" verdict for it yet, as its row on the repository's page says "Not checked yet".
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub file_unread: bool,
 }
 
 /// Which kind of local result.

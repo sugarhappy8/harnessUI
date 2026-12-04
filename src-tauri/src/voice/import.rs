@@ -494,7 +494,7 @@ async fn add_with(
     let digest = Sha256::digest(format!("{}\n{}", b.sha256, m.sha256));
     let hex: String = digest.iter().take(8).map(|x| format!("{x:02x}")).collect();
     let file = |p: &Placed| VoiceFile {
-        path: recorded(models_dir, &p.path),
+        path: recorded_path(&p.path),
         size: p.size,
         sha256: p.sha256.clone(),
         local: p.local,
@@ -533,18 +533,6 @@ async fn add_with(
             }
             Err(e)
         }
-    }
-}
-
-/// How the file at `path` is recorded on the row ([`recorded_path`]): relative to the models
-/// folder when it is inside it, whichever way the folder is spelled (as set, or canonical, as a
-/// person's picked file is).
-fn recorded(models_dir: &Path, path: &Path) -> String {
-    match dunce::canonicalize(models_dir) {
-        Ok(root) if !path.starts_with(models_dir) && path.starts_with(&root) => {
-            recorded_path(&root, path)
-        }
-        _ => recorded_path(models_dir, path),
     }
 }
 

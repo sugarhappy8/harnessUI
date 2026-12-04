@@ -58,7 +58,8 @@ sql_enum!(
 /// One of a voice model's two files.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VoiceFile {
-    /// Its path: relative to the models folder, or absolute when `local`.
+    /// Its path, whole (0.3.0 Task RW3, as a chat model's file is). A row recorded before may
+    /// hold one relative to the models folder; the app records it whole at start.
     pub path: String,
     /// Its size in bytes.
     pub size: u64,
@@ -726,6 +727,13 @@ fn working_voice_clips(conn: &Connection) -> Result<Vec<VoiceClipRow>, StoreErro
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+fn voice_clip_files(conn: &Connection) -> Result<Vec<(String, String)>, StoreError> {
+    let mut stmt =
+        conn.prepare_cached("SELECT id, file FROM voice_clips WHERE file IS NOT NULL ORDER BY id")?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 fn delete_voice_clip(conn: &mut Connection, id: &str) -> Result<Option<VoiceClipRow>, StoreError> {
     let tx = conn.transaction()?;
     let clip = get_voice_clip(&tx, id)?;
@@ -907,6 +915,12 @@ impl Store {
     /// app closed on, for the caller to mark as ended.
     pub async fn working_voice_clips(&self) -> Result<Vec<VoiceClipRow>, StoreError> {
         self.call(|c| working_voice_clips(c)).await
+    }
+
+    /// The id and the file of every clip that keeps a file, by id: what the start-up sweep
+    /// compares the Voice folder's clip files with, read in one query.
+    pub async fn voice_clip_files(&self) -> Result<Vec<(String, String)>, StoreError> {
+        self.call(|c| voice_clip_files(c)).await
     }
 }
 
@@ -1835,6 +1849,34 @@ mod tests {
                 .expect("update");
         }
         assert!(s.working_voice_clips().await.expect("working").is_empty());
+    }
+
+    /// Task RW3: the start-up sweep reads every clip's file at once: each clip that keeps
+    /// a file, with its id, and none that keeps no file.
+    #[tokio::test]
+    async fn the_files_the_clips_keep_are_read_at_once() {
+        let s = Store::open_in_memory().expect("open");
+        assert!(s.voice_clip_files().await.expect("files").is_empty());
+        for (id, file) in [
+            ("c2", Some("clips/2026-11/c2.wav")),
+            ("c1", Some("clips/2026-12/c1.wav")),
+            ("c3", None),
+        ] {
+            s.insert_voice_clip(VoiceClipRow {
+                state: ClipState::Done,
+                file: file.map(str::to_owned),
+                ..clip(id, None, 1)
+            })
+            .await
+            .expect("insert");
+        }
+        assert_eq!(
+            s.voice_clip_files().await.expect("files"),
+            [
+                ("c1".to_owned(), "clips/2026-12/c1.wav".to_owned()),
+                ("c2".to_owned(), "clips/2026-11/c2.wav".to_owned()),
+            ]
+        );
     }
 
     /// A clip outlives its model and the voices it was spoken in: deleting the model
