@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { ArrowDownToLine, Check, ChevronDown, CircleAlert, Copy, Hourglass, Info, Loader2, RotateCcw, Trash2 } from "lucide-react";
@@ -118,6 +118,12 @@ function neighbours(card: HTMLElement | null): string[] {
   return ids;
 }
 
+/** Whether the keyboard has no place: the control that had it went, and nothing took it. */
+function keyboardLost(): boolean {
+  const now = document.activeElement;
+  return now === null || now === document.body;
+}
+
 /** Focus to the first of the cards `ids` still drawn, else to the composer's text box, else
  *  (no composer: no model left) to the top bar's Get models. */
 function focusAfterDelete(ids: string[]) {
@@ -132,8 +138,7 @@ function focusAfterDelete(ids: string[]) {
     }
   }
   window.dispatchEvent(new Event("app:focus-voice-text"));
-  const now = document.activeElement;
-  if (now === null || now === document.body) document.querySelector<HTMLElement>("[data-voice-get-models-button]")?.focus();
+  if (keyboardLost()) document.querySelector<HTMLElement>("[data-voice-get-models-button]")?.focus();
 }
 
 /** One clip's card. Drawn again only when its own clip changes (Task WW3): a clip's event,
@@ -181,7 +186,20 @@ export const ClipCard = memo(function ClipCard(props: { clip: VoiceClip }) {
     );
   };
 
-  const cancel = () => perform(() => store().cancelClip(clip.id));
+  // Cancel was pressed and the clip has not stopped yet (Task WW3, R3-21): the Cancel that had the
+  // keyboard goes with the working block, so the keyboard is put back on what stays.
+  const cancelAsked = useRef(false);
+  const cancel = () => {
+    cancelAsked.current = true;
+    perform(() =>
+      store()
+        .cancelClip(clip.id)
+        .catch((e: unknown) => {
+          cancelAsked.current = false;
+          throw e;
+        }),
+    );
+  };
   const saveAs = () =>
     perform(async () => {
       const path = await saveDialog({
@@ -236,6 +254,22 @@ export const ClipCard = memo(function ClipCard(props: { clip: VoiceClip }) {
     });
 
   const working = clip.state === "working";
+  // The clip stopped after Cancel: with what was made kept, the keyboard goes to its Play (else the
+  // card's first action), unless it went somewhere else since. A clip stopped before any piece was
+  // made has no card, so it goes to the composer's text box as the card goes.
+  useLayoutEffect(() => {
+    if (working || !cancelAsked.current) return;
+    cancelAsked.current = false;
+    if (!keyboardLost()) return;
+    const card = cardRef.current;
+    (card?.querySelector<HTMLElement>("[data-voice-player] button") ?? card?.querySelector<HTMLElement>("button:not(:disabled)"))?.focus();
+  }, [working]);
+  useEffect(
+    () => () => {
+      if (cancelAsked.current) requestAnimationFrame(() => keyboardLost() && focusAfterDelete([]));
+    },
+    [],
+  );
   // What was made can be played: a finished clip, or the pieces made before it stopped or failed.
   const hasSound = clip.state === "done" || (!working && clip.piecesDone > 0);
   const pct = clip.piecesTotal > 0 ? Math.round((Math.min(clip.piecesDone, clip.piecesTotal) / clip.piecesTotal) * 100) : null;

@@ -240,6 +240,38 @@ describe("a clip being spoken", () => {
     expect(stopped.queryByRole("button", { name: "Cancel" })).toBeNull();
   });
 
+  it("Cancel leaves the keyboard on the stopped card's Play once what was made is kept (Task WW3, R3-21)", async () => {
+    await withClips();
+    vi.mocked(api.voiceClipCancel).mockResolvedValue(undefined);
+    const cancel = within(card(WORKING.firstLine)).getByRole("button", { name: "Cancel" });
+    cancel.focus();
+    await click(cancel);
+    await act(async () => heard.clip!({ ...WORKING, seq: WORKING.seq + 1, state: "stopped" }));
+    expect(document.activeElement).toBe(within(card(WORKING.firstLine)).getByRole("button", { name: "Play" }));
+  });
+
+  it("Cancel before any piece was made leaves the keyboard in the composer's text box, as the card goes (Task WW3, R3-21)", async () => {
+    const fresh = { ...WORKING, piecesDone: 0 };
+    await withClips({ clips: [fresh, DONE] });
+    vi.mocked(api.voiceClipCancel).mockResolvedValue(undefined);
+    const cancel = within(card(fresh.firstLine)).getByRole("button", { name: "Cancel" });
+    cancel.focus();
+    await click(cancel);
+    await act(async () => heard.clip!({ ...fresh, seq: fresh.seq + 1, state: "stopped" }));
+    expect(screen.queryByRole("article", { name: fresh.firstLine })).toBeNull();
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(document.activeElement).toBe(box());
+  });
+
+  it("Cancel moves nothing when the keyboard went elsewhere before the clip stopped (Task WW3, R3-21)", async () => {
+    await withClips();
+    vi.mocked(api.voiceClipCancel).mockResolvedValue(undefined);
+    await click(within(card(WORKING.firstLine)).getByRole("button", { name: "Cancel" }));
+    box().focus();
+    await act(async () => heard.clip!({ ...WORKING, seq: WORKING.seq + 1, state: "stopped" }));
+    expect(document.activeElement).toBe(box());
+  });
+
   it("a cancel the backend refuses is said on the card", async () => {
     await withClips({ clips: [WORKING] });
     vi.mocked(api.voiceClipCancel).mockRejectedValue(REFUSED);
