@@ -364,6 +364,26 @@ describe("a finished clip", () => {
     expect(stopped.getByRole("button", { name: "Copied" })).toBeTruthy();
   });
 
+  it("Copy text says Copied in a polite live region, there before it is filled, and empties it with the label (Task WW3, R3-22)", async () => {
+    await withClips();
+    vi.mocked(clipboard.writeText).mockResolvedValue(undefined);
+    const el = card(DONE.firstLine);
+    const live = el.querySelector<HTMLElement>('[aria-live="polite"]');
+    expect(live).not.toBeNull();
+    expect(live!.textContent).toBe("");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await click(within(el).getByRole("button", { name: "Copy text" }));
+      expect(el.querySelector('[aria-live="polite"]')).toBe(live);
+      expect(live!.textContent).toBe("Copied");
+      await act(async () => vi.advanceTimersByTime(1500));
+      expect(within(el).getByRole("button", { name: "Copy text" })).toBeTruthy();
+      expect(live!.textContent).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a card that goes while it says Copied leaves no timer behind", async () => {
     await withClips();
     vi.mocked(clipboard.writeText).mockResolvedValue(undefined);

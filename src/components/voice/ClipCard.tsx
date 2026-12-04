@@ -410,6 +410,11 @@ export const ClipCard = memo(function ClipCard(props: { clip: VoiceClip }) {
         </div>
       )}
 
+      {/* "Copied" for a screen reader (Task WW3, R3-22): a label changing on the focused button is
+          not heard. Always here, so it is a live region before the word comes. */}
+      <span aria-live="polite" className="sr-only">
+        {copied ? VOICE.clip.copied : ""}
+      </span>
       {said && (
         <p role="status" className="flex flex-col gap-0.5 text-xs text-fg-muted">
           {said}
