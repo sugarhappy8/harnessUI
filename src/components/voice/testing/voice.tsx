@@ -159,6 +159,7 @@ export function fakeSound() {
     revoked,
     play,
     pause,
+    load,
     /** The element has read its sound: it is `seconds` long. */
     async loaded(audio: HTMLMediaElement, seconds: number) {
       Object.defineProperty(audio, "duration", { value: seconds, configurable: true });

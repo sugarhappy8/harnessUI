@@ -22,7 +22,9 @@ import { useClipUrl } from "./useClipUrl";
 // is let go. Task WW3: so is the sound of a clip that has stopped playing (paused, played to its
 // end, or paused by another clip) for `RELEASE_MS`, as Voice stays mounted while the app runs
 // and a long clip is tens of megabytes; its next Play reads it again and goes on from where it
-// was.
+// was. Task WW4: the element, told to drop the sound, goes back to 0 and says so; the card keeps
+// where it was, and the next Play plays the sound read again once the element has read it (a
+// browser loads a new address a moment after it is set, and refuses a play asked for before then).
 
 /** How long a clip that stopped playing keeps its sound before it is let go. */
 const RELEASE_MS = 30_000;
@@ -58,6 +60,8 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
   // What waits for the sound to be read: Play was pressed; the bar was moved to a time.
   const playWhenRead = useRef(false);
   const seekWhenRead = useRef<number | null>(null);
+  // Whether the element dropped a sound it held (`load()` with no address), until one is loaded.
+  const dropped = useRef(false);
 
   const total = Math.max(length ?? clip.seconds, 0.1);
   const loading = wanted && url === null && error === null;
@@ -81,10 +85,13 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
     [speed],
   );
 
-  // Once the sound is read: Play, pressed before, plays it.
+  // Once the sound is read: Play, pressed before, plays it. A sound read again after the element
+  // dropped the one before plays once the element has read it (`onLoadedMetadata`, Task WW4):
+  // Chromium loads a new address a moment after it is set, and that load refuses a play asked
+  // for before it (AbortError, even after a `load()`), so the Play would do nothing.
   useEffect(() => {
     const el = audio.current;
-    if (url === null || !el || !playWhenRead.current) return;
+    if (url === null || !el || !playWhenRead.current || dropped.current) return;
     playWhenRead.current = false;
     play(el);
   }, [url, play]);
@@ -106,7 +113,10 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
   const held = useRef(false);
   useEffect(() => {
     const el = audio.current;
-    if (url === null && held.current && el) el.load();
+    if (url === null && held.current && el) {
+      el.load();
+      dropped.current = true;
+    }
     held.current = url !== null;
   }, [url]);
 
@@ -201,7 +211,12 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
           playbackEnded(pause);
           setPlaying(false);
         }}
-        onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
+        onTimeUpdate={(e) => {
+          // Task WW4: the element goes back to 0 as it drops the sound, and starts at 0 while a
+          // sound read again waits for its seek: the card keeps where it was meanwhile.
+          if (url === null || seekWhenRead.current !== null) return;
+          setTime(e.currentTarget.currentTime);
+        }}
         onLoadedMetadata={(e) => {
           const el = e.currentTarget;
           if (Number.isFinite(el.duration) && el.duration > 0) setLength(el.duration);
@@ -209,6 +224,14 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
           if (seekWhenRead.current !== null) {
             el.currentTime = seekWhenRead.current;
             seekWhenRead.current = null;
+          }
+          // A sound read again after one was dropped: the Play that waits for it plays it now.
+          if (dropped.current) {
+            dropped.current = false;
+            if (playWhenRead.current) {
+              playWhenRead.current = false;
+              play(el);
+            }
           }
         }}
         onError={() => {

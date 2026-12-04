@@ -384,6 +384,74 @@ describe("a played clip's sound is let go (Task WW3)", () => {
     expect(sound.revoked).toEqual(["blob:clip-1", "blob:clip-2"]);
     expect(story().getByRole("button", { name: "Pause" })).toBeTruthy();
   });
+
+  // Task WW4 (P-1): a real browser's `load()` on an element whose sound was let go puts it back
+  // at 0 and says so with `timeupdate`. The card went back to 0:00 and the next Play started the
+  // clip from its start.
+  it("keeps where it was when the webview goes back to 0 as the sound is let go, and the next Play goes on from there", async () => {
+    await withClips();
+    await playNews();
+    const audio = audioOf(NEWS.firstLine);
+    await sound.loaded(audio, 4.2);
+    await sound.at(audio, 2.3);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await click(news().getByRole("button", { name: "Pause" }));
+      act(() => vi.advanceTimersByTime(31_000));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(sound.revoked).toEqual(["blob:clip-1"]);
+    // What the browser does once the element has dropped its sound.
+    await sound.at(audio, 0);
+    expect(timeOf(NEWS.firstLine)).toBe("0:02 / 0:04");
+    expect(news().getByRole("slider", { name: "Position" }).getAttribute("aria-valuenow")).toBe("2.3");
+    await click(news().getByRole("button", { name: "Play" }));
+    await flush();
+    expect(audio.getAttribute("src")).toBe("blob:clip-2");
+    // The new sound starts at 0 until it is read, and says so as a browser does.
+    await sound.at(audio, 0);
+    await sound.loaded(audio, 4.2);
+    expect(audio.currentTime).toBeCloseTo(2.3, 1);
+    await sound.at(audio, 2.4);
+    expect(timeOf(NEWS.firstLine)).toBe("0:02 / 0:04");
+  });
+
+  // Task WW4 (P-1): Chromium loads a new address on an element that dropped its sound a moment
+  // after it is set, and that load refuses a play asked for before it (AbortError), so the first
+  // Play after the sound was let go did nothing at all.
+  it("plays on the first Play after the sound was let go, in a browser that loads a new address a moment later", async () => {
+    await withClips();
+    await playNews();
+    const audio = audioOf(NEWS.firstLine);
+    await sound.loaded(audio, 4.2);
+    await sound.at(audio, 1.6);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await click(news().getByRole("button", { name: "Pause" }));
+      act(() => vi.advanceTimersByTime(31_000));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(sound.revoked).toEqual(["blob:clip-1"]);
+    // From now on a play asked for before the element has read its address is refused, as
+    // Chromium refuses it (even after a `load()`).
+    let readSrc: string | null = null;
+    const plays = sound.play.getMockImplementation()!;
+    sound.play.mockImplementation(function (this: HTMLMediaElement) {
+      if (this.getAttribute("src") !== readSrc) return Promise.reject(new DOMException("The play() request was interrupted by a new load request.", "AbortError"));
+      return plays.call(this);
+    });
+    await click(news().getByRole("button", { name: "Play" }));
+    await flush();
+    expect(audio.getAttribute("src")).toBe("blob:clip-2");
+    // The element has read the new address, and says so.
+    readSrc = audio.getAttribute("src");
+    await sound.loaded(audio, 4.2);
+    await flush();
+    expect(news().getByRole("button", { name: "Pause" })).toBeTruthy();
+    expect(audio.currentTime).toBeCloseTo(1.6, 1);
+  });
 });
 
 describe("the keyboard's place (Task WW3)", () => {
