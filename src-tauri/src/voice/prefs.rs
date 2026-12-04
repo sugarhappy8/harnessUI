@@ -4,8 +4,11 @@
 //! - **Defaults**: no default model, the model's own voice, replies are not read aloud, the
 //!   read-aloud speed is 1×, the voice engine stays loaded for 5 minutes after its last use,
 //!   it runs where it fits ([`RunOn::Auto`]), and the Voice folder is `<home>/<app name>/voice`.
-//! - **Reading** ([`load`]): fields missing from what was saved read as their defaults; a
-//!   value that is missing, cannot be read or breaks a rule reads as the defaults.
+//! - **Reading** ([`load`], Task RW3): each preference is read alone; one that is missing,
+//!   cannot be read or breaks a rule reads as its default, and the others as saved.
+//! - **Saving** ([`save_fields`], Task RW3): only the preferences a change names are written
+//!   into the saved row, so one this version does not know or could not read stays as it was;
+//!   a row a newer version of the app saved is not written (`voice_settings_newer`).
 //! - **Rules** ([`VoicePrefs::validate`]): the speed is within [`READ_SPEED_RANGE`] and the
 //!   minutes within [`KEEP_LOADED_RANGE`] (0 keeps the engine loaded until the app quits).
 //!   [`save`] checks them first and, when the folder changed, that the new folder is a full
@@ -135,6 +138,26 @@ pub struct VoicePrefsPatch {
     pub folder: Option<Option<String>>,
 }
 
+impl VoicePrefsPatch {
+    /// The saved names ([`FIELDS`]) of the preferences this change sends.
+    pub fn fields(&self) -> Vec<&'static str> {
+        let sent = [
+            self.default_model_id.is_some(),
+            self.default_voice.is_some(),
+            self.read_aloud.is_some(),
+            self.read_speed.is_some(),
+            self.keep_loaded_minutes.is_some(),
+            self.run_on.is_some(),
+            self.folder.is_some(),
+        ];
+        FIELDS
+            .into_iter()
+            .zip(sent)
+            .filter_map(|(name, sent)| sent.then_some(name))
+            .collect()
+    }
+}
+
 impl VoicePrefs {
     /// The rules the preferences keep, as the sentence to show when one is broken. The folder
     /// is checked by [`save`], which can look at the disk.
@@ -189,23 +212,29 @@ fn whole_minutes(minutes: f64) -> Option<u32> {
     (range.contains(&minutes) && minutes.fract() == 0.0).then_some(minutes as u32)
 }
 
-/// The saved preferences; the defaults when none were saved, or what was saved cannot be read
-/// or breaks a rule.
+/// The name of each preference as it is saved (`prefsVersion` aside), in [`VoicePrefs`]'s order.
+pub(crate) const FIELDS: [&str; 7] = [
+    "defaultModelId",
+    "defaultVoice",
+    "readAloud",
+    "readSpeed",
+    "keepLoadedMinutes",
+    "runOn",
+    "folder",
+];
+
+/// The saved preferences, read one by one (Task RW3): one that is missing, cannot be read (a
+/// value a newer build saved, a hand edit) or breaks a rule reads as its default alone, and the
+/// others as saved. The defaults when none were saved or the row is not an object of them.
 pub async fn load(store: &store::Store) -> VoicePrefs {
-    match store.get_setting::<VoicePrefs>(PREFS_KEY).await {
-        Ok(Some(prefs)) => match prefs.validate() {
-            // One version so far: what was saved is it.
-            Ok(()) => VoicePrefs {
-                prefs_version: PREFS_VERSION,
-                ..prefs
-            },
-            Err(rule) => {
-                tracing::warn!(
-                    "the saved Voice preferences break a rule ({rule}); using the defaults"
-                );
-                VoicePrefs::default()
-            }
-        },
+    match store.get_setting::<serde_json::Value>(PREFS_KEY).await {
+        Ok(Some(serde_json::Value::Object(saved))) => read_fields(&saved),
+        Ok(Some(_)) => {
+            tracing::warn!(
+                "the saved Voice preferences are not a set of settings; using the defaults"
+            );
+            VoicePrefs::default()
+        }
         Ok(None) => VoicePrefs::default(),
         Err(e) => {
             tracing::warn!(
@@ -216,18 +245,115 @@ pub async fn load(store: &store::Store) -> VoicePrefs {
     }
 }
 
-/// Saves `prefs` once they keep the rules ([`VoicePrefs::validate`], refused as
-/// `bad_request`) and, when the folder changed, the new folder passes its check. A folder
-/// saved earlier is not checked again, so other settings still save while it is away (a drive
-/// unplugged).
+/// The version the row `saved` was written at; [`PREFS_VERSION`] when it names none.
+fn version_of(saved: &serde_json::Map<String, serde_json::Value>) -> u64 {
+    saved
+        .get("prefsVersion")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(u64::from(PREFS_VERSION))
+}
+
+/// The preferences in the saved row `saved`, each read alone ([`load`]).
+fn read_fields(saved: &serde_json::Map<String, serde_json::Value>) -> VoicePrefs {
+    fn field<T: serde::de::DeserializeOwned>(
+        saved: &serde_json::Map<String, serde_json::Value>,
+        name: &str,
+        keeps: impl Fn(&T) -> bool,
+        default: T,
+    ) -> T {
+        match saved
+            .get(name)
+            .map(|v| serde_json::from_value::<T>(v.clone()))
+        {
+            None => default,
+            Some(Ok(value)) if keeps(&value) => value,
+            Some(_) => {
+                tracing::warn!(
+                    setting = name,
+                    "a saved Voice setting cannot be read; using its default"
+                );
+                default
+            }
+        }
+    }
+    let d = VoicePrefs::default();
+    let any = |_: &_| true;
+    VoicePrefs {
+        prefs_version: u32::try_from(version_of(saved)).unwrap_or(u32::MAX),
+        default_model_id: field(saved, "defaultModelId", any, d.default_model_id),
+        default_voice: field(
+            saved,
+            "defaultVoice",
+            |_: &VoiceChoice| true,
+            d.default_voice,
+        ),
+        read_aloud: field(saved, "readAloud", |_: &bool| true, d.read_aloud),
+        read_speed: field(
+            saved,
+            "readSpeed",
+            |s| READ_SPEED_RANGE.contains(s),
+            d.read_speed,
+        ),
+        keep_loaded_minutes: field(
+            saved,
+            "keepLoadedMinutes",
+            |m| KEEP_LOADED_RANGE.contains(m),
+            d.keep_loaded_minutes,
+        ),
+        run_on: field(saved, "runOn", |_: &RunOn| true, d.run_on),
+        folder: field(saved, "folder", |_: &Option<String>| true, d.folder),
+    }
+}
+
+/// Saves every preference of `prefs` ([`save_fields`] with all of [`FIELDS`]).
 pub async fn save(store: &store::Store, prefs: &VoicePrefs) -> AppResult<()> {
+    save_fields(store, prefs, &FIELDS).await
+}
+
+/// Saves the preferences of `prefs` named in `fields` once they keep the rules
+/// ([`VoicePrefs::validate`], refused as `bad_request`) and, when the folder changed, the new
+/// folder passes its check. A folder saved earlier is not checked again, so other settings
+/// still save while it is away (a drive unplugged).
+///
+/// They are written into the saved row as it is (Task RW3): a preference not named, one this
+/// version does not know and one it could not read stay as they were, so a fall-back to a
+/// default ([`load`]) is never saved over what was saved. A row a newer version of the app
+/// saved is not written ([`errors::settings_newer`]), nor is one that could not be read from
+/// the database.
+pub async fn save_fields(
+    store: &store::Store,
+    prefs: &VoicePrefs,
+    fields: &[&str],
+) -> AppResult<()> {
     prefs.validate().map_err(AppError::bad_request)?;
-    if let Some(folder) = &prefs.folder
-        && load(store).await.folder.as_ref() != Some(folder)
+    let mut saved = match store.get_setting::<serde_json::Value>(PREFS_KEY).await? {
+        Some(serde_json::Value::Object(saved)) => saved,
+        _ => serde_json::Map::new(),
+    };
+    if version_of(&saved) > u64::from(PREFS_VERSION) {
+        return Err(errors::settings_newer());
+    }
+    if fields.contains(&"folder")
+        && let Some(folder) = &prefs.folder
+        && read_fields(&saved).folder.as_ref() != Some(folder)
     {
         check_folder(PathBuf::from(folder)).await?;
     }
-    store.set_setting(PREFS_KEY, prefs).await?;
+    let serde_json::Value::Object(all) = serde_json::to_value(prefs).map_err(AppError::internal)?
+    else {
+        return Err(AppError::internal(
+            "the Voice preferences are not an object",
+        ));
+    };
+    for name in fields {
+        if let Some(value) = all.get(*name) {
+            saved.insert((*name).to_owned(), value.clone());
+        }
+    }
+    saved.insert("prefsVersion".to_owned(), PREFS_VERSION.into());
+    store
+        .set_setting(PREFS_KEY, &serde_json::Value::Object(saved))
+        .await?;
     Ok(())
 }
 
@@ -283,11 +409,26 @@ pub(crate) async fn forget(
             named
         }
     };
-    if changed {
-        save(store, &prefs).await?;
-        tracing::info!("a deleted voice or model was taken out of the Voice preferences");
+    if !changed {
+        return Ok(false);
     }
-    Ok(changed)
+    let fields: &[&str] = match gone {
+        Gone::Voice(_) => &["defaultVoice"],
+        Gone::Model(_) => &["defaultModelId", "defaultVoice"],
+    };
+    match save_fields(store, &prefs, fields).await {
+        Ok(()) => {
+            tracing::info!("a deleted voice or model was taken out of the Voice preferences");
+            Ok(true)
+        }
+        // Settings a newer version saved are left as they are; the delete goes on (Read aloud
+        // speaks with another model when the saved one is gone).
+        Err(e) if e.code == errors::SETTINGS_NEWER => {
+            tracing::warn!("a deleted voice or model stays named in newer Voice preferences");
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// A folder the person picked for Voice: it is a full path (clips keep where they are), and
@@ -563,17 +704,28 @@ mod tests {
         );
     }
 
+    /// Task RW3: a row that is not a set of settings reads as the defaults; a setting that
+    /// cannot be read or breaks a rule reads as its default alone, the others as saved.
     #[tokio::test]
-    async fn missing_unreadable_or_broken_prefs_read_as_the_defaults() {
+    async fn missing_unreadable_or_broken_prefs_read_as_their_defaults_alone() {
         let store = store::Store::open_in_memory().unwrap();
+        store
+            .set_setting(PREFS_KEY, &json!("not prefs"))
+            .await
+            .unwrap();
+        assert_eq!(load(&store).await, VoicePrefs::default());
+        let read_aloud = VoicePrefs {
+            read_aloud: true,
+            ..VoicePrefs::default()
+        };
         for saved in [
-            json!("not prefs"),
             json!({"readAloud": true, "runOn": "card"}),
             json!({"readAloud": true, "readSpeed": 3.0}),
             json!({"readAloud": true, "keepLoadedMinutes": 600}),
+            json!({"readAloud": true, "defaultVoice": {"kind": "later"}}),
         ] {
             store.set_setting(PREFS_KEY, &saved).await.unwrap();
-            assert_eq!(load(&store).await, VoicePrefs::default(), "{saved}");
+            assert_eq!(load(&store).await, read_aloud, "{saved}");
         }
     }
 

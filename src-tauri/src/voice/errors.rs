@@ -33,6 +33,20 @@ pub fn folder_not_full_path() -> AppError {
     )
 }
 
+/// The code of [`settings_newer`].
+pub const SETTINGS_NEWER: &str = "voice_settings_newer";
+
+/// Voice's settings were saved by a newer version of the app (Task RW3): a change is not saved
+/// over them.
+pub fn settings_newer() -> AppError {
+    AppError::new(
+        SETTINGS_NEWER,
+        "These Voice settings were saved by a newer version of the app.",
+        "Update the app to change them.",
+        "the saved Voice preferences are of a newer version",
+    )
+}
+
 /// The voice engine could not start: its process did not start, ended while the model loaded,
 /// or did not answer. `details` are the engine's own last lines.
 pub fn engine_not_started(details: impl Into<String>) -> AppError {
@@ -679,6 +693,7 @@ mod tests {
     fn every_sentence_is_plain() {
         let errors = [
             folder_not_full_path(),
+            settings_newer(),
             engine_not_started("lines"),
             no_runtime("no backend"),
             model_files_missing(),
