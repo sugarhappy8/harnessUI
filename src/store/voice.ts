@@ -203,6 +203,9 @@ export interface VoiceState {
   refreshVoices(): Promise<void>;
   analyzeReference(paths: string[]): Promise<ReferenceAnalysis>;
   previewReference(paths: string[], parts: ReferencePart[]): Promise<ArrayBuffer>;
+  /** How many seconds of `parts` the reference keeps once the silence at its two ends is
+   *  trimmed (Task RW3). */
+  measureReference(paths: string[], parts: ReferencePart[]): Promise<number>;
   createVoice(voice: NewVoice): Promise<Voice>;
   renameVoice(id: string, name: string): Promise<Voice>;
   /** Deletes a voice; when it was the one chosen, the model's own voice is. */
@@ -806,6 +809,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
     refreshVoices: async () => set({ voices: await api.voiceVoices() }),
     analyzeReference: (paths) => api.voiceReferenceAnalyze(paths),
     previewReference: (paths, parts) => api.voiceReferencePreview(paths, parts),
+    measureReference: async (paths, parts) => api.voiceReferenceMeasure(paths, parts),
     createVoice: async (voice) => {
       const made = await api.voiceCreateVoice(voice);
       set((s) => ({ voices: [...s.voices.filter((v) => v.id !== made.id), made] }));

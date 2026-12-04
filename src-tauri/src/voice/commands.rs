@@ -216,6 +216,7 @@ pub(crate) mod tests {
         "voice_voices",
         "voice_reference_analyze",
         "voice_reference_preview",
+        "voice_reference_measure",
         "voice_create_voice",
         "voice_rename_voice",
         "voice_delete_voice",

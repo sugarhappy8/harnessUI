@@ -51,7 +51,9 @@ import { Waveform } from "./Waveform";
 // 2. Choose the clip: a waveform for each file read (Waveform.tsx), the clearest speech picked
 //    by the backend, and under them, out of the part that scrolls, the total against the
 //    15-second limit and *Play the reference* (what would be made, from the parts as they are).
-//    Next and Play are off above 15 seconds and below 5, with why.
+//    The total is what the reference keeps, as the backend measures it (Task RW3): the quiet at
+//    its two ends is cut. Next and Play are off above 15 seconds and below 5, with why, and
+//    while the parts as they are now are measured.
 // 3. Name and confirm: the name's rules as it is typed, the language (those of the model the
 //    voice is tried with, or "Not set"), and the consent statement and its warning as the
 //    backend words them, with the tick. Save is off until the name is right and the box ticked.
@@ -234,8 +236,6 @@ export function MakeVoice() {
 
   // ---- 2. Choose the clip ----
   const usable = useMemo(() => analysis?.files.filter((f) => f.error === null) ?? [], [analysis]);
-  const total = parts.reduce((sum, p) => sum + (p.end - p.start), 0);
-  const chooseReason = total > MOST + HAIR ? VOICE.make.tooLong : total < LEAST - HAIR ? VOICE.make.tooShort : null;
   // What is sent: only the files read, with the parts renumbered to match.
   const sent = useMemo(() => {
     const at = new Map(usable.map((f, i) => [f.index, i]));
@@ -246,6 +246,55 @@ export function MakeVoice() {
   }, [usable, audioPaths, parts]);
   const referenceKey = JSON.stringify(sent);
   const readReference = useCallback(() => useVoice.getState().previewReference(sent.paths, sent.parts), [sent]);
+
+  // Task RW3 (R3-03): the count is what the reference keeps, as the backend measures it: the
+  // quiet at its two ends is cut, so parts picked from the room before the first word count
+  // for less. The parts as they are now are measured on Choose the clip, one ask at a time:
+  // while one is answered only the newest parts wait, and an answer for parts since changed
+  // is never counted. Until the answer comes, the parts' own length is shown and Next waits.
+  const [measureAttempt, setMeasureAttempt] = useState(0);
+  const [measured, setMeasured] = useState<{ key: string; seconds: number | null; error: ErrorInfo | null } | null>(null);
+  const measuring = useRef(false);
+  const toMeasure = useRef<{ key: string; paths: string[]; parts: ReferencePart[] } | null>(null);
+  const measureNext = useCallback(() => {
+    if (measuring.current) return;
+    measuring.current = true;
+    void (async () => {
+      for (let ask = toMeasure.current; ask !== null; ask = toMeasure.current) {
+        toMeasure.current = null;
+        try {
+          const seconds = await useVoice.getState().measureReference(ask.paths, ask.parts);
+          setMeasured({ key: ask.key, seconds, error: null });
+        } catch (e: unknown) {
+          setMeasured({ key: ask.key, seconds: null, error: toErrorInfo(e) });
+        }
+      }
+      measuring.current = false;
+    })();
+  }, []);
+  const measureKey = `${referenceKey}|${measureAttempt}`;
+  useEffect(() => {
+    if (step !== 2 || sent.parts.length === 0) return;
+    toMeasure.current = { key: measureKey, paths: sent.paths, parts: sent.parts };
+    measureNext();
+  }, [step, measureKey, sent, measureNext]);
+  const total = parts.reduce((sum, p) => sum + (p.end - p.start), 0);
+  const measuredNow = measured !== null && measured.key === measureKey ? measured : null;
+  const kept = sent.parts.length === 0 ? 0 : (measuredNow?.seconds ?? null);
+  // Trimming only takes away: parts that hold under 5 seconds keep under 5, at once.
+  const chooseReason =
+    total < LEAST - HAIR
+      ? VOICE.make.tooShort
+      : measuredNow?.error
+        ? ""
+        : kept === null
+          ? VOICE.make.measuring
+          : kept > MOST + HAIR
+            ? VOICE.make.tooLong
+            : kept < LEAST - HAIR
+              ? VOICE.make.tooShort
+              : null;
+  const counted = kept ?? total;
 
   // ---- 3. Name and confirm ----
   useEffect(() => {
@@ -559,6 +608,9 @@ export function MakeVoice() {
                     />
                   );
                 })}
+                {measuredNow?.error && (
+                  <ProblemNote error={measuredNow.error} onRetry={() => setMeasureAttempt((n) => n + 1)} />
+                )}
               </>
             )}
 
@@ -670,14 +722,14 @@ export function MakeVoice() {
             // short the window: never cut at the edge of the part that scrolls.
             <div data-make-voice-total className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border px-5 py-3">
               <div className="flex min-w-48 flex-1 flex-col gap-1.5">
-                <p className="text-sm font-medium tabular-nums">{VOICE.make.picked(total.toFixed(1))}</p>
+                <p className="text-sm font-medium tabular-nums">{VOICE.make.picked(counted.toFixed(1))}</p>
                 <div aria-hidden className="relative h-1.5 overflow-hidden rounded-full bg-border-strong/60">
                   <div
                     className={clsx(
                       "h-full rounded-full transition-[width] duration-200",
-                      chooseReason === null ? "bg-accent" : total > MOST ? "bg-danger" : "bg-warning",
+                      chooseReason === null ? "bg-accent" : counted > MOST ? "bg-danger" : "bg-warning",
                     )}
-                    style={{ width: `${Math.min(1, total / MOST) * 100}%` }}
+                    style={{ width: `${Math.min(1, counted / MOST) * 100}%` }}
                   />
                 </div>
               </div>

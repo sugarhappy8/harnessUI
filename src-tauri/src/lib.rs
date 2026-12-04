@@ -374,6 +374,7 @@ pub fn run() {
             voice::voices::voice_voices,
             voice::voices::voice_reference_analyze,
             voice::voices::voice_reference_preview,
+            voice::voices::voice_reference_measure,
             voice::voices::voice_create_voice,
             voice::voices::voice_rename_voice,
             voice::voices::voice_delete_voice,

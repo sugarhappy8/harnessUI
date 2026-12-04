@@ -848,6 +848,12 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     }
     case "voice_reference_preview":
       return wavBytes(((a.parts ?? []) as { start: number; end: number }[]).reduce((n, p) => n + (p.end - p.start), 0));
+    case "voice_reference_measure": {
+      // What the reference keeps: the parts, less 0.3 s of quiet at its two ends (Task RW3).
+      const parts = (a.parts ?? []) as { start: number; end: number }[];
+      const picked = parts.reduce((n, p) => n + (p.end - p.start), 0);
+      return parts.length === 0 ? 0 : Math.max(0, picked - 0.3);
+    }
     case "voice_create_voice": {
       await new Promise((r) => setTimeout(r, 500));
       const asked = String(a.voice?.name ?? "").trim().toLowerCase();

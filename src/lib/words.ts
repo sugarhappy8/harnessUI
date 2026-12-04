@@ -3260,10 +3260,13 @@ export const VOICE = {
      *  stretch of a second is left in the file. */
     partsFull: "At most 15 parts.",
     noRoom: "No free second left for another part.",
-    /** The total picked, against the limit: "9.4 of 15 seconds picked". */
+    /** What the reference keeps of the parts, against the limit: "9.4 of 15 seconds picked".
+     *  The backend measures it (Task RW3): the quiet at the reference's two ends is cut. */
     picked: (seconds: string) => `${seconds} of 15 seconds picked`,
     tooLong: "Pick at most 15 seconds of speech.",
-    tooShort: "Pick at least 5 seconds of speech.",
+    tooShort: "Pick at least 5 seconds of speech. Quiet at the start and end is not counted.",
+    /** Beside Next while the parts as they are now are measured. */
+    measuring: "Measuring the parts…",
     play: "Play the reference",
     // 3. Name and confirm.
     name: "Name",

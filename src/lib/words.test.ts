@@ -1681,7 +1681,9 @@ describe("Make a voice's words (0.3.0)", () => {
     expect(m.picked("9.4")).toBe("9.4 of 15 seconds picked");
     // The ruling's limits: at most 15 seconds, at least 5.
     expect(m.tooLong).toBe("Pick at most 15 seconds of speech.");
-    expect(m.tooShort).toBe("Pick at least 5 seconds of speech.");
+    // Task RW3: the count is what the reference keeps, and says why parts count for less.
+    expect(m.tooShort).toBe("Pick at least 5 seconds of speech. Quiet at the start and end is not counted.");
+    expect(m.measuring).toBe("Measuring the parts…");
     expect(m.play).toBe("Play the reference");
     // 3. Name and confirm: the name's rules as the person types.
     expect(m.name).toBe("Name");
@@ -1712,7 +1714,7 @@ describe("Make a voice's words (0.3.0)", () => {
       m.fileType, m.kinds, m.advice, m.files, m.reading, m.readingAll, m.notAudio, m.remove, m.speechFound(31.5),
       m.speechFound(150), m.noFiles, m.tooLittleSpeech, m.moreSpeech, m.tryAgain, m.chooseIntro, m.keys, m.part(1),
       m.partStart(1), m.partEnd(1), m.removePart(1), m.span("0:01.0", "0:02.0"), m.addPart, m.partsFull, m.noRoom, m.picked("9.4"), m.tooLong,
-      m.tooShort, m.play, m.name, m.nameRules, m.nameTaken("Mira"), m.nameColon, m.confirmClose, m.nameLong(41), m.needName, m.language,
+      m.tooShort, m.measuring, m.play, m.name, m.nameRules, m.nameTaken("Mira"), m.nameColon, m.confirmClose, m.nameLong(41), m.needName, m.language,
       m.notSet, m.consentLoading, m.needConsent, m.needTick, m.saving, m.made("Ada"), m.madeNote, m.sampleText,
       m.speaking("Chatterbox Turbo"), m.playSample, m.sampleFailed, m.needCloner, m.useIt, m.done,
     ];

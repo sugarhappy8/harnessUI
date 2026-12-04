@@ -13,10 +13,11 @@
 //!   [`voice::reference::MIN_SPEECH_SECONDS`] the dialog gives its own hint.
 //! - **The reference** (`voice_reference_preview`, `voice_create_voice`). The files the parts
 //!   are in are read again, the same way and to no more than 30 minutes in all, and the parts
-//!   are joined by [`voice::reference::build`]. Parts that hold under
-//!   [`MIN_REFERENCE_SECONDS`] or over [`MAX_REFERENCE_SECONDS`], more parts than
-//!   [`MAX_PARTS`], and a reference that comes out under the shortest once its silence is
-//!   trimmed, are refused in plain words. The preview is exactly what is saved: a WAV of
+//!   are joined by [`voice::reference::build`]. Parts that keep under
+//!   [`MIN_REFERENCE_SECONDS`] or over [`MAX_REFERENCE_SECONDS`] once the silence at the
+//!   reference's two ends is trimmed (the count *Choose the clip* shows and gates Next on,
+//!   `voice_reference_measure`), and more parts than [`MAX_PARTS`], are refused in plain
+//!   words. The preview is exactly what is saved: a WAV of
 //!   24 kHz, one channel, 16 bits, with the AI label ([`voice::wav::write`]).
 //! - **A voice** is the reference at [`reference_path`] (`<Voice folder>/voices/<id>/
 //!   reference.wav`, which the clips read) and a row of the store. The row holds the consent
@@ -157,6 +158,18 @@ pub async fn voice_reference_preview(
 ) -> AppResult<tauri::ipc::Response> {
     only_main_window(window.label())?;
     Ok(tauri::ipc::Response::new(preview(&paths, &parts).await?))
+}
+
+/// *Choose the clip*'s count: how many seconds of `parts` the reference would keep once the
+/// silence at its two ends is trimmed, which Next and *Play the reference* go by (Task RW3).
+#[tauri::command]
+pub async fn voice_reference_measure(
+    window: tauri::WebviewWindow,
+    paths: Vec<String>,
+    parts: Vec<ReferencePart>,
+) -> AppResult<f64> {
+    only_main_window(window.label())?;
+    measure(&paths, &parts).await
 }
 
 /// Makes a voice: its reference in the Voice folder and its row.
@@ -539,9 +552,123 @@ pub(crate) async fn preview(paths: &[String], parts: &[ReferencePart]) -> AppRes
     }))
 }
 
+/// How many seconds of `parts` of the files at `paths` the reference would keep: the parts
+/// with the silence at its two ends trimmed, without the gaps between them
+/// ([`reference::kept_seconds`]). *Choose the clip* shows this and gates Next and *Play the
+/// reference* on it, and [`make_reference`] refuses by the same count (0.3.0, Task RW3), so a
+/// pick that starts in the quiet before the first word no longer passes there and fails on
+/// step 3. A file the last analysis read, unchanged since, is not read again.
+pub(crate) async fn measure(paths: &[String], parts: &[ReferencePart]) -> AppResult<f64> {
+    if parts.len() > MAX_PARTS {
+        return Err(errors::too_many_parts());
+    }
+    let parts = usable_parts(paths, parts);
+    let (sounds, _) = sounds_of(paths, &parts, Reading::Analysed, MAX_TOTAL_SECONDS).await?;
+    tokio::task::spawn_blocking(move || {
+        let files: Vec<&[f32]> = sounds.iter().map(Sound::samples).collect();
+        reference::kept_seconds(&files, &parts)
+    })
+    .await
+    .map_err(|_| AppError::internal("the parts could not be measured"))
+}
+
+/// The parts of the files at `paths` that can be used: a part of a file that is not given, or
+/// whose ends are not in order, is not used.
+fn usable_parts(paths: &[String], parts: &[ReferencePart]) -> Vec<Part> {
+    parts
+        .iter()
+        .filter(|p| p.file < paths.len() && p.start.is_finite() && p.end.is_finite())
+        .filter(|p| p.end > p.start)
+        .map(|p| Part {
+            file: p.file,
+            start: p.start,
+            end: p.end,
+        })
+        .collect()
+}
+
+/// The sound of a file a part is in.
+enum Sound {
+    /// No part is in the file: it is not read.
+    Unused,
+    /// As the last analysis read it, the file unchanged since.
+    Analysed(Arc<Heard>),
+    /// Read again now.
+    Read(Vec<f32>),
+}
+
+impl Sound {
+    fn samples(&self) -> &[f32] {
+        match self {
+            Self::Unused => &[],
+            Self::Analysed(heard) => &heard.samples,
+            Self::Read(samples) => samples,
+        }
+    }
+}
+
+/// How [`sounds_of`] gets a file's sound.
+#[derive(Clone, Copy)]
+enum Reading {
+    /// Each file is read again, with its record when `record` (for a voice).
+    Again { record: bool },
+    /// The sound the last analysis kept of a file unchanged since; another is read again.
+    Analysed,
+}
+
+/// The sound of each file at `paths` that one of `parts` is in, read as `reading` says, in
+/// the order given, and no more sound in all than `max_total` seconds.
+async fn sounds_of(
+    paths: &[String],
+    parts: &[Part],
+    reading: Reading,
+    max_total: f64,
+) -> AppResult<(Vec<Sound>, Vec<Source>)> {
+    let mut sounds: Vec<Sound> = paths.iter().map(|_| Sound::Unused).collect();
+    let mut sources = Vec::new();
+    let mut total = 0.0;
+    for (index, path) in paths.iter().enumerate() {
+        if !parts.iter().any(|p| p.file == index) {
+            continue;
+        }
+        let (analysed, record) = match reading {
+            Reading::Analysed => (analysed_sound(path).await, false),
+            Reading::Again { record } => (None, record),
+        };
+        let sound = match analysed {
+            Some(heard) => Sound::Analysed(heard),
+            None => {
+                let (samples, source) = read_again(path, record).await?;
+                sources.extend(source);
+                Sound::Read(samples)
+            }
+        };
+        total += sound.samples().len() as f64 / f64::from(REFERENCE_RATE);
+        if total > max_total + LENGTH_SLACK {
+            return Err(errors::recordings_too_long());
+        }
+        sounds[index] = sound;
+    }
+    Ok((sounds, sources))
+}
+
+/// The sound the last analysis kept of the file at `path`, when the file has not changed
+/// since.
+async fn analysed_sound(path: &str) -> Option<Arc<Heard>> {
+    let key = file_key(path).await?;
+    match ANALYSED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&key)?
+    {
+        Known::Heard(heard) => Some(heard),
+        Known::Long(_) | Known::Refused(_) => None,
+    }
+}
+
 /// Makes the reference of `parts` of the files at `paths`: reads the files the parts are in
-/// (with their SHA-256 when `record`), at most `max_total` seconds of them in all, checks the
-/// length picked, joins the parts and checks what came out.
+/// (with their SHA-256 when `record`), at most `max_total` seconds of them in all, checks what
+/// the reference keeps ([`measure`]'s count) and joins the parts.
 async fn make_reference(
     paths: &[String],
     parts: &[ReferencePart],
@@ -551,62 +678,25 @@ async fn make_reference(
     if parts.len() > MAX_PARTS {
         return Err(errors::too_many_parts());
     }
-    // A part of a file that is not given, or whose ends are not in order, is not used.
-    let parts: Vec<Part> = parts
-        .iter()
-        .filter(|p| p.file < paths.len() && p.start.is_finite() && p.end.is_finite())
-        .filter(|p| p.end > p.start)
-        .map(|p| Part {
-            file: p.file,
-            start: p.start,
-            end: p.end,
-        })
-        .collect();
-
-    // The files the parts are in, each read once, in the order given, and no more sound in
-    // all than an analysis keeps.
-    let mut sounds: Vec<Vec<f32>> = vec![Vec::new(); paths.len()];
-    let mut sources = Vec::new();
-    let mut total = 0.0;
-    for (index, path) in paths.iter().enumerate() {
-        if !parts.iter().any(|p| p.file == index) {
-            continue;
-        }
-        let (samples, source) = read_again(path, record).await?;
-        total += samples.len() as f64 / f64::from(REFERENCE_RATE);
-        if total > max_total + LENGTH_SLACK {
-            return Err(errors::recordings_too_long());
-        }
-        sounds[index] = samples;
-        sources.extend(source);
-    }
-
-    // What the parts hold, each cut to its file as the reference cuts it.
-    let picked: f64 = parts
-        .iter()
-        .map(|p| {
-            let length = sounds[p.file].len() as f64 / f64::from(REFERENCE_RATE);
-            (p.end.min(length) - p.start.max(0.0)).max(0.0)
-        })
-        .sum();
-    if picked < MIN_REFERENCE_SECONDS - LENGTH_SLACK {
-        return Err(errors::too_little_speech());
-    }
-    if picked > MAX_REFERENCE_SECONDS + LENGTH_SLACK {
-        return Err(errors::too_much_speech());
-    }
-
+    let parts = usable_parts(paths, parts);
+    // The files the parts are in, each read again once, in the order given.
+    let (sounds, sources) = sounds_of(paths, &parts, Reading::Again { record }, max_total).await?;
     let samples = tokio::task::spawn_blocking(move || {
-        let files: Vec<&[f32]> = sounds.iter().map(Vec::as_slice).collect();
-        reference::build(&files, &parts)
+        let files: Vec<&[f32]> = sounds.iter().map(Sound::samples).collect();
+        // What the reference keeps, as *Choose the clip* counted it: the silence at its two
+        // ends is not counted, nor are the gaps between its parts. A reference that keeps
+        // enough is at least that long with its gaps.
+        let kept = reference::kept_seconds(&files, &parts);
+        if kept < MIN_REFERENCE_SECONDS - LENGTH_SLACK {
+            return Err(errors::too_little_speech());
+        }
+        if kept > MAX_REFERENCE_SECONDS + LENGTH_SLACK {
+            return Err(errors::too_much_speech());
+        }
+        Ok(reference::build(&files, &parts))
     })
     .await
-    .map_err(|_| AppError::internal("the reference could not be made"))?;
-    // Silence was trimmed from its ends: what is left must still be long enough.
-    let seconds = samples.len() as f64 / f64::from(REFERENCE_RATE);
-    if seconds < MIN_REFERENCE_SECONDS - LENGTH_SLACK {
-        return Err(errors::too_little_speech());
-    }
+    .map_err(|_| AppError::internal("the reference could not be made"))??;
     Ok(Made { samples, sources })
 }
 

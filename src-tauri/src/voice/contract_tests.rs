@@ -889,6 +889,7 @@ fn contract_type(rust: &str) -> String {
     }
     match rust {
         "String" => "string".into(),
+        "f64" => "number".into(),
         "()" => "void".into(),
         "tauri::ipc::Response" => "bytes".into(),
         "ImportMode" => "\"copy\" | \"inPlace\"".into(),

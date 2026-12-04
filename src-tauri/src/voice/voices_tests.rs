@@ -549,6 +549,80 @@ async fn a_reference_under_five_seconds_or_over_fifteen_is_refused_in_plain_word
     assert!(preview(&paths, &[part(0, 0.5, 15.5)]).await.is_ok());
 }
 
+/// 0.3.0 (Task RW3, R3-03): *Choose the clip* counts what the reference keeps, which the
+/// backend tells it: the parts with the silence at the reference's two ends trimmed, without
+/// the gaps between them. A pick of 5.0 seconds that starts in the quiet before the first
+/// word keeps less.
+#[tokio::test]
+async fn the_measure_of_the_parts_is_what_the_reference_keeps_without_the_quiet_at_its_ends() {
+    let dir = Scratch::new();
+    // Two seconds of speech from 0.5, 3.0, 5.5, ... with half a second of silence between.
+    let long = dir.write("long.wav", &wav_of(speech(20.0)));
+    let paths = [text(&long)];
+
+    // 5.0 s picked, 0.4 s of it before the first word.
+    let kept = measure(&paths, &[part(0, 0.1, 2.5), part(0, 3.0, 5.6)])
+        .await
+        .unwrap();
+    assert!((kept - 4.6).abs() < 0.03, "{kept}");
+    // Parts of speech keep all of it, and the silence inside a part is kept.
+    let kept = measure(&paths, &[part(0, 0.5, 7.5)]).await.unwrap();
+    assert!((kept - 7.0).abs() < 0.03, "{kept}");
+    // Silence alone, and no parts, keep nothing.
+    assert_eq!(measure(&paths, &[part(0, 2.6, 2.9)]).await.unwrap(), 0.0);
+    assert_eq!(measure(&paths, &[]).await.unwrap(), 0.0);
+
+    // The same as the preview: too many parts, and a file that cannot be read now.
+    let many: Vec<ReferencePart> = (0..16)
+        .map(|n| part(0, 0.5 + n as f64, 1.0 + n as f64))
+        .collect();
+    assert_eq!(
+        measure(&paths, &many).await.unwrap_err().message,
+        "Pick at most 15 parts."
+    );
+    let gone = dir.path().join("mira-private.wav");
+    let err = measure(&[text(&gone)], &[part(0, 0.5, 8.0)])
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "voice_audio_unreadable");
+    assert_private(&err, &["mira-private", &text(dir.path())]);
+
+    // Read by the analysis first, it measures the same.
+    let analysis = analyze(&paths).await;
+    assert!(analysis.files[0].error.is_none());
+    let again = measure(&paths, &[part(0, 0.1, 2.5), part(0, 3.0, 5.6)])
+        .await
+        .unwrap();
+    assert!((again - 4.6).abs() < 0.03, "{again}");
+}
+
+/// 0.3.0 (Task RW3, R3-03): Next goes by the measure, so what it lets through, the preview
+/// (and the voice) makes, and what it holds back, the preview refuses.
+#[tokio::test]
+async fn what_the_measure_lets_through_the_preview_makes_and_what_it_holds_back_it_refuses() {
+    let dir = Scratch::new();
+    let long = dir.write("long.wav", &wav_of(speech(20.0)));
+    let paths = [text(&long)];
+    for parts in [
+        // 5.0 s picked, 4.6 s kept.
+        vec![part(0, 0.1, 2.5), part(0, 3.0, 5.6)],
+        // 5.5 s picked, 5.1 s kept.
+        vec![part(0, 0.1, 2.5), part(0, 3.0, 6.1)],
+        // Exactly 5 s.
+        vec![part(0, 0.5, 2.5), part(0, 3.0, 6.0)],
+        // 15.4 s picked, 14.5 s kept.
+        vec![part(0, 0.0, 15.4)],
+        // 16 s kept.
+        vec![part(0, 0.5, 16.5)],
+    ] {
+        let kept = measure(&paths, &parts).await.unwrap();
+        let within = (MIN_REFERENCE_SECONDS - LENGTH_SLACK..=MAX_REFERENCE_SECONDS + LENGTH_SLACK)
+            .contains(&kept);
+        let made = preview(&paths, &parts).await;
+        assert_eq!(made.is_ok(), within, "kept {kept}: {:?}", made.err());
+    }
+}
+
 #[tokio::test]
 async fn a_recording_that_cannot_be_read_now_is_refused_without_its_name() {
     let dir = Scratch::new();

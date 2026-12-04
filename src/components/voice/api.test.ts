@@ -43,6 +43,7 @@ const COMMANDS: [name: string, send: () => Promise<unknown>, args: Record<string
   ["voice_voices", () => api.voiceVoices(), undefined],
   ["voice_reference_analyze", () => api.voiceReferenceAnalyze(["/home/me/mira.wav"]), { paths: ["/home/me/mira.wav"] }],
   ["voice_reference_preview", () => api.voiceReferencePreview(["/home/me/mira.wav"], PARTS), { paths: ["/home/me/mira.wav"], parts: PARTS }],
+  ["voice_reference_measure", () => api.voiceReferenceMeasure(["/home/me/mira.wav"], PARTS), { paths: ["/home/me/mira.wav"], parts: PARTS }],
   ["voice_create_voice", () => api.voiceCreateVoice(NEW_VOICE), { voice: NEW_VOICE }],
   ["voice_rename_voice", () => api.voiceRenameVoice("voice-mira", "Mira B"), { id: "voice-mira", name: "Mira B" }],
   ["voice_delete_voice", () => api.voiceDeleteVoice("voice-mira"), { id: "voice-mira" }],
@@ -105,7 +106,7 @@ describe("the wrapper file", () => {
     const source = voiceSources()["api.ts"] ?? "";
     const sent = [...source.matchAll(/invoke(?:<[^>]*>)?\(\s*"([a-z_]+)"/g)].map((m) => m[1]);
     expect(sent.sort()).toEqual(COMMANDS.map(([name]) => name).sort());
-    expect(sent).toHaveLength(29);
+    expect(sent).toHaveLength(30);
   });
 
   it("is the only Voice file that reaches the backend", () => {
