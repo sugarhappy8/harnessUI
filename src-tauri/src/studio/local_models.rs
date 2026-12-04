@@ -1222,9 +1222,23 @@ pub(crate) async fn remove_unused_files(
     files: &[PathBuf],
     busy: &(dyn Fn(&Path) -> bool + Sync),
 ) -> AppResult<Vec<PathBuf>> {
+    remove_unused_files_under(store, models_dir, models_dir, files, busy).await
+}
+
+/// [`remove_unused_files`] for files the app wrote under `root`, which may be a models folder
+/// of before (0.3.0 Task RW3: a voice model's files stay where they were downloaded when the
+/// models folder changes); what is in use is found with the models folder now (`models_dir`).
+/// Only files inside `root` go, and only the folders below it that they leave empty.
+pub(crate) async fn remove_unused_files_under(
+    store: &store::Store,
+    models_dir: &Path,
+    root: &Path,
+    files: &[PathBuf],
+    busy: &(dyn Fn(&Path) -> bool + Sync),
+) -> AppResult<Vec<PathBuf>> {
     let chat = store.list_models().await?;
     let gen_files = crate::hub::app_model_files(store, models_dir).await?;
-    let Ok(root) = dunce::canonicalize(models_dir) else {
+    let Ok(root) = dunce::canonicalize(root) else {
         return Ok(Vec::new());
     };
     let mut removed = Vec::new();

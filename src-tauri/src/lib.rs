@@ -562,6 +562,18 @@ pub fn run() {
                 usage: Default::default(),
             });
             app.manage(turns::PendingApprovals::default());
+            // 0.3.0 Task RW3: a voice model's files recorded relative to the models folder are
+            // recorded whole (the database only), so a change of the folder strands no model.
+            {
+                let state = handle.state::<state::AppState>();
+                let models_dir = tauri::async_runtime::block_on(hub::models_dir(&handle));
+                if let Err(e) = tauri::async_runtime::block_on(voice::models::pin_file_paths(
+                    &state.store,
+                    &models_dir,
+                )) {
+                    tracing::warn!(code = %e.code, "voice models' files stay recorded as they were");
+                }
+            }
             // 0.0.6 item 5: the decompiler chosen in Settings → Reverse engineering.
             reverse_cmd::load_saved_choice(&handle);
             // 0.0.5: sharing the loaded model with other apps; listens again only if the

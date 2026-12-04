@@ -342,6 +342,13 @@ async fn a_finished_download_reads_both_headers_and_adds_the_voice_model_and_not
         .unwrap();
 
     let e = entry(KOKORO);
+    // Recorded whole (Task RW3), as the download's destination is spelled.
+    let whole = |name: &str| {
+        ::models::download::destination(&t.models, &e.repo, name)
+            .unwrap()
+            .display()
+            .to_string()
+    };
     let added = t
         .store
         .voice_model("catalog:kokoro-82m-f32")
@@ -365,13 +372,13 @@ async fn a_finished_download_reads_both_headers_and_adds_the_voice_model_and_not
             repo: Some(e.repo.clone()),
             revision: Some(e.revision.clone()),
             backbone: VoiceFile {
-                path: "ggml-org/Kokoro-82M-GGUF/Kokoro-82M-F32.gguf".into(),
+                path: whole("Kokoro-82M-F32.gguf"),
                 size: e.backbone.size,
                 sha256: e.backbone.sha256.clone(),
                 local: false,
             },
             mmproj: VoiceFile {
-                path: "ggml-org/Kokoro-82M-GGUF/mmproj-Kokoro-82M-F16.gguf".into(),
+                path: whole("mmproj-Kokoro-82M-F16.gguf"),
                 size: e.mmproj.size,
                 sha256: e.mmproj.sha256.clone(),
                 local: false,
@@ -952,4 +959,105 @@ async fn a_persons_files_inside_the_models_folder_count_as_in_use_where_they_are
         .unwrap();
     let file = t.models.join("o").join("r").join("Soprano-Q8_0.gguf");
     assert!(crate::hub::used_elsewhere(&[], &used, &file));
+}
+
+/// Task RW3 (R4-1): a downloaded voice model's files are recorded whole, spelled as their
+/// download's destination is (so a check by text still finds a download writing one), and a
+/// change of the models folder, which moves nothing, strands nothing: the model still loads,
+/// its files still count as in use for a chat or Studio delete, and Delete frees them in the
+/// folder they were downloaded to.
+#[tokio::test(start_paused = true)]
+async fn a_downloaded_model_keeps_working_after_the_models_folder_changes() {
+    let t = T::new();
+    let group = t.start(KOKORO).await;
+    let mut downloaded: Vec<String> = t
+        .rows(&group)
+        .await
+        .into_iter()
+        .map(|r| r.dest_path)
+        .collect();
+    t.complete(&group, &backbone("kokoro"), &mmproj("kokoro").build())
+        .await
+        .unwrap();
+    let id = "catalog:kokoro-82m-f32";
+    let row = t.store.voice_model(id).await.unwrap().unwrap();
+    let mut recorded = vec![row.backbone.path.clone(), row.mmproj.path.clone()];
+    recorded.sort();
+    downloaded.sort();
+    assert_eq!(
+        recorded, downloaded,
+        "recorded as the downloads' destinations"
+    );
+
+    // The person picks another models folder (Models > Installed > Change folder): nothing moves.
+    let moved = t.models.parent().unwrap().join("models-2");
+    std::fs::create_dir_all(&moved).unwrap();
+
+    let fake = Fake::new();
+    fake.find_files_in(&moved);
+    let engine = fake.engine();
+    let started = engine.ensure(&row).await;
+    assert!(
+        started.is_ok(),
+        "it still loads: {:?}",
+        started.err().map(|e| e.message)
+    );
+
+    let used = crate::hub::app_model_files(&t.store, &moved).await.unwrap();
+    for file in &downloaded {
+        assert!(
+            crate::hub::used_elsewhere(&[], &used, Path::new(file)),
+            "in use for a chat or Studio delete"
+        );
+    }
+
+    delete(&t.store, &engine, &moved, id, || {}).await.unwrap();
+    for file in &downloaded {
+        assert!(
+            !Path::new(file).exists(),
+            "freed in the folder it was downloaded to"
+        );
+    }
+    assert!(
+        !t.models.join("ggml-org").exists(),
+        "with the folders that leaves empty"
+    );
+    assert!(t.models.is_dir(), "the old models folder itself stays");
+}
+
+/// Task RW3 (R4-1): a row recorded before Task RW3 (each file relative to the models folder) is
+/// recorded whole at start: where its download put it when the downloads list still has that
+/// download, though the models folder changed since; else in the models folder now, where it was
+/// read until now. A row recorded whole is left as it is.
+#[tokio::test]
+async fn a_row_recorded_relative_is_recorded_whole_where_its_download_put_it() {
+    let t = T::new();
+    let group = t.start(KOKORO).await;
+    t.complete(&group, &backbone("kokoro"), &mmproj("kokoro").build())
+        .await
+        .unwrap();
+    let id = "catalog:kokoro-82m-f32";
+    let mut old = t.store.voice_model(id).await.unwrap().unwrap();
+    let whole = (old.backbone.path.clone(), old.mmproj.path.clone());
+    old.backbone.path = format!("{FOLDER}/Kokoro-82M-F32.gguf");
+    old.mmproj.path = format!("{FOLDER}/mmproj-Kokoro-82M-F16.gguf");
+    t.store.insert_voice_model(old).await.unwrap();
+    // One no download on the list put there.
+    let lone = t.file("o/r/a.gguf");
+    let lone_speech = t.file("o/r/mmproj-a.gguf");
+    t.install("repo:lone", lone.clone(), lone_speech).await;
+
+    let moved = t.models.parent().unwrap().join("models-2");
+    assert_eq!(pin_file_paths(&t.store, &moved).await.unwrap(), 2);
+
+    let now = t.store.voice_model(id).await.unwrap().unwrap();
+    assert_eq!((now.backbone.path, now.mmproj.path), whole);
+    let lone_now = t.store.voice_model("repo:lone").await.unwrap().unwrap();
+    assert_eq!(
+        lone_now.backbone.path,
+        crate::voice::engine::file_path(&moved, &lone)
+            .display()
+            .to_string()
+    );
+    assert_eq!(pin_file_paths(&t.store, &moved).await.unwrap(), 0);
 }

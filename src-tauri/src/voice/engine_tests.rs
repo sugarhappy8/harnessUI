@@ -109,6 +109,12 @@ impl Fake {
         })
     }
 
+    /// Each start from now finds the model's two files with `models_dir` as the models folder,
+    /// as the app's servers do, and fails as they do when one is not there.
+    pub(crate) fn find_files_in(&self, models_dir: &std::path::Path) {
+        *self.models_dir.lock().unwrap() = Some(models_dir.to_path_buf());
+    }
+
     pub(crate) fn engine(self: &Arc<Self>) -> Arc<VoiceEngine> {
         VoiceEngine::new(EngineDeps {
             servers: self.clone(),
@@ -1892,7 +1898,7 @@ async fn a_model_of_the_persons_files_inside_the_models_folder_starts() {
         file.local = true;
     }
     let fake = Fake::new();
-    *fake.models_dir.lock().unwrap() = Some(models_dir);
+    fake.find_files_in(&models_dir);
     let engine = fake.engine();
 
     let started = engine.ensure(&row).await;

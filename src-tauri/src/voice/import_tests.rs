@@ -469,11 +469,11 @@ async fn copied_files_go_into_the_models_folder_and_their_delete_keeps_the_perso
     assert_eq!(row.repo, None);
     for (file, original) in [(&row.backbone, &b), (&row.mmproj, &m)] {
         assert!(!file.local);
-        assert!(file.path.starts_with("@imported/"), "{}", file.path);
         let sha16 = &file.sha256[..16];
         let name = original.file_name().unwrap().to_string_lossy();
-        assert_eq!(file.path, format!("@imported/{sha16}/{name}"));
-        let copy = t.models.join(&file.path);
+        // Recorded whole (Task RW3).
+        let copy = t.models.join("@imported").join(sha16).join(name.as_ref());
+        assert_eq!(file.path, copy.display().to_string());
         assert_eq!(
             std::fs::read(&copy).unwrap(),
             std::fs::read(original).unwrap()
@@ -519,7 +519,11 @@ async fn files_used_where_they_are_are_never_removed() {
     );
     let model = t.add(&ib, &im, ImportMode::Copy).await.unwrap();
     let row = t.store.voice_model(&model.id).await.unwrap().unwrap();
-    assert_eq!(row.backbone.path, "o/r/Soprano-Q8_0.gguf");
+    // Recorded whole (Task RW3), as the person's picked file is (made canonical).
+    assert_eq!(
+        row.backbone.path,
+        dunce::canonicalize(&ib).unwrap().display().to_string()
+    );
     assert!(row.backbone.local && row.mmproj.local);
     assert!(!t.models.join("@imported").exists());
     super::super::models::delete(&t.store, &engine, &t.models, &model.id, || {})

@@ -58,7 +58,8 @@ sql_enum!(
 /// One of a voice model's two files.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VoiceFile {
-    /// Its path: relative to the models folder, or absolute when `local`.
+    /// Its path, whole (0.3.0 Task RW3, as a chat model's file is). A row recorded before may
+    /// hold one relative to the models folder; the app records it whole at start.
     pub path: String,
     /// Its size in bytes.
     pub size: u64,
