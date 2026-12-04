@@ -20,6 +20,7 @@ import { followApprovals, followRunningTurn, turnChatId, useApp, toErrorInfo } f
 import { followStudio, useStudio } from "./store/studio";
 import { followVoice, useVoice } from "./store/voice";
 import * as ipc from "./lib/ipc";
+import { listFitsBesidePanel } from "./lib/layout";
 import { listenInEffect } from "./lib/listen";
 
 /** Puts the cursor in Studio's prompt once Studio is shown (the next frame): the chat's message
@@ -57,6 +58,30 @@ export default function App() {
   const voiceShown = useStudio((s) => s.view === "voice");
   const [voiceMounted, setVoiceMounted] = useState(voiceShown);
   if (voiceShown && !voiceMounted) setVoiceMounted(true);
+
+  // Task WW4: the Panel beside the chat (Workbench.tsx), drawn while a chat is open and shown.
+  // Where the window is too narrow to keep the chat's column 360 px wide beside both it and the
+  // chat list, the list folds away as Ctrl/⌘ B folds it while the Panel shows, in the same
+  // drawing, and comes back as the Panel goes, unless the person showed or folded the list
+  // themselves meanwhile. Ctrl/⌘ K still shows it.
+  const panelShown = useApp((s) => s.workbench.open && s.activeChatId !== null) && chatShown;
+  const [panelWas, setPanelWas] = useState(panelShown);
+  const [foldedForPanel, setFoldedForPanel] = useState(false);
+  if (panelShown !== panelWas) {
+    setPanelWas(panelShown);
+    if (panelShown && sidebarOpen && !listFitsBesidePanel(window.innerWidth)) {
+      setSidebarOpen(false);
+      setFoldedForPanel(true);
+    } else if (!panelShown && foldedForPanel) {
+      setSidebarOpen(true);
+      setFoldedForPanel(false);
+    }
+  }
+  /** The person shows or folds the chat list (Ctrl/⌘ B, Studio's and Voice's top bars). */
+  const toggleList = () => {
+    setSidebarOpen((o) => !o);
+    setFoldedForPanel(false);
+  };
 
   // Approval cards: Rust sends each request only to this window with a random id.
   // [0.0.7 P6] Each listener is stopped even when it starts after the cleanup ran, and the
@@ -131,7 +156,7 @@ export default function App() {
       focusVoiceText();
     };
     // Studio's top bar shows or hides the chat list, as Ctrl/⌘ B does.
-    const onToggleSidebar = () => setSidebarOpen((o) => !o);
+    const onToggleSidebar = () => toggleList();
     window.addEventListener("app:open-models", onOpenModels);
     window.addEventListener("app:open-settings", onOpenSettings);
     window.addEventListener("app:open-studio", onOpenStudio);
@@ -158,7 +183,7 @@ export default function App() {
         setSettingsOpen(true);
       } else if (mod && event.key.toLowerCase() === "b") {
         event.preventDefault();
-        setSidebarOpen((o) => !o);
+        toggleList();
       } else if (mod && event.key === "/") {
         event.preventDefault();
         setShortcutsOpen(true);
@@ -180,6 +205,7 @@ export default function App() {
       } else if (mod && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setSidebarOpen(true);
+        setFoldedForPanel(false);
         setSearchAsked((n) => n + 1);
       } else if (mod && event.key.toLowerCase() === "l") {
         event.preventDefault();

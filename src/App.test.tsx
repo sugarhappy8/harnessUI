@@ -371,6 +371,73 @@ describe("Studio", () => {
     }
   });
 
+  // Task WW4 (P-5): with the chat list and the Panel both open in a small window, the chat's
+  // column was about 130 px wide, and no tool card fitted.
+  describe("the chat list beside the Panel (Task WW4, P-5)", () => {
+    const wide = window.innerWidth;
+    const at = (width: number) => Object.defineProperty(window, "innerWidth", { value: width, configurable: true, writable: true });
+    const openPanel = () => act(() => useApp.getState().openWorkbench("artifacts"));
+    const closePanel = () => act(() => useApp.getState().closeWorkbench());
+    beforeEach(() => {
+      useApp.setState({ activeChatId: 1, workbench: { open: false, tab: "artifacts" } });
+    });
+    afterEach(() => {
+      at(wide);
+      useApp.setState({ activeChatId: null, workbench: { open: false, tab: "artifacts" } });
+    });
+
+    it("folds away as Ctrl+B folds it when the Panel opens in a window too narrow for both and a 360 px column, and comes back when it closes", async () => {
+      at(720);
+      await renderApp();
+      screen.getByTestId("chat-list");
+      openPanel();
+      expect(screen.queryByTestId("chat-list")).toBeNull();
+      closePanel();
+      screen.getByTestId("chat-list");
+    });
+
+    it("stays where there is room for it, the Panel and a 360 px column", async () => {
+      at(1200);
+      await renderApp();
+      openPanel();
+      screen.getByTestId("chat-list");
+      closePanel();
+      screen.getByTestId("chat-list");
+    });
+
+    it("stays folded when the Panel closes if the person folded it themselves meanwhile, and Ctrl+K still shows it", async () => {
+      at(720);
+      await renderApp();
+      openPanel();
+      expect(screen.queryByTestId("chat-list")).toBeNull();
+      // Ctrl+K shows it beside the Panel (WW2), and the person folds it again with Ctrl+B.
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+      screen.getByTestId("chat-list");
+      fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+      expect(screen.queryByTestId("chat-list")).toBeNull();
+      closePanel();
+      expect(screen.queryByTestId("chat-list")).toBeNull();
+      // A list the person folded before the Panel opened stays folded when it closes too.
+      fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+      screen.getByTestId("chat-list");
+      fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+      openPanel();
+      closePanel();
+      expect(screen.queryByTestId("chat-list")).toBeNull();
+    });
+
+    it("comes back when the chat gives way to Studio, where there is no Panel, and folds again back in the chat", async () => {
+      at(720);
+      await renderApp();
+      openPanel();
+      expect(screen.queryByTestId("chat-list")).toBeNull();
+      act(() => useStudio.getState().showStudio());
+      screen.getByTestId("chat-list");
+      act(() => useStudio.getState().showChat());
+      expect(screen.queryByTestId("chat-list")).toBeNull();
+    });
+  });
+
   it("the stop hotkey leaves Studio runs alone", async () => {
     await renderApp();
     useStudio.setState({ live: { r1: run({ status: "waiting", watching: true }) } });
