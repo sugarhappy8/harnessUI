@@ -109,18 +109,24 @@ pub async fn voice_download_suggested(
         .find(|e| e.id == catalog_id)
         .ok_or_else(|| AppError::not_found("voice model"))?;
     let models_dir = crate::hub::models_dir(&app).await;
-    std::fs::create_dir_all(&models_dir).map_err(|e| {
+    make_models_dir(&models_dir).await?;
+    let used = files_in_use(&state.store, &models_dir).await?;
+    let planned = plan_download(&entry, &models_dir, &used)?;
+    let downloads = app.state::<Arc<DownloadManager>>().inner().clone();
+    downloads.start(&app, planned.meta, planned.files).await
+}
+
+/// Makes the models folder `dir` for a download, off the async workers (Task RW3): a slow or
+/// network disk holds no other command meanwhile.
+pub(crate) async fn make_models_dir(dir: &Path) -> AppResult<()> {
+    tokio::fs::create_dir_all(dir).await.map_err(|e| {
         AppError::new(
             "models_dir",
             "The models folder could not be created.",
             "Choose another folder in Models → Installed.",
             e.to_string(),
         )
-    })?;
-    let used = files_in_use(&state.store, &models_dir).await?;
-    let planned = plan_download(&entry, &models_dir, &used)?;
-    let downloads = app.state::<Arc<DownloadManager>>().inner().clone();
-    downloads.start(&app, planned.meta, planned.files).await
+    })
 }
 
 /// Loads voice model `id` once, so its built-in voices and the one it speaks in by default

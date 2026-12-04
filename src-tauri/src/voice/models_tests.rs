@@ -1061,3 +1061,26 @@ async fn a_row_recorded_relative_is_recorded_whole_where_its_download_put_it() {
     );
     assert_eq!(pin_file_paths(&t.store, &moved).await.unwrap(), 0);
 }
+
+/// Review round 3 (R3-30): the two download commands make the models folder off the async
+/// workers (a slow or network disk holds no other command meanwhile); a folder that cannot be
+/// made says so in plain words.
+#[tokio::test]
+async fn the_models_folder_is_made_for_a_download_and_a_failure_says_so() {
+    let scratch = Scratch::new();
+    let dir = scratch.path().join("drive").join("models");
+    make_models_dir(&dir).await.unwrap();
+    assert!(dir.is_dir());
+
+    let in_the_way = scratch.path().join("not-a-folder");
+    std::fs::write(&in_the_way, b"a file").unwrap();
+    let err = make_models_dir(&in_the_way.join("models"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "models_dir");
+    assert_eq!(err.message, "The models folder could not be created.");
+    assert_eq!(
+        err.next_step,
+        "Choose another folder in Models → Installed."
+    );
+}

@@ -112,14 +112,7 @@ pub async fn voice_download_repo(
     only_main_window(window.label())?;
     let client = crate::hub::hf_client(&app).await?;
     let models_dir = crate::hub::models_dir(&app).await;
-    std::fs::create_dir_all(&models_dir).map_err(|e| {
-        AppError::new(
-            "models_dir",
-            "The models folder could not be created.",
-            "Choose another folder in Models → Installed.",
-            e.to_string(),
-        )
-    })?;
+    super::models::make_models_dir(&models_dir).await?;
     let used = files_in_use(&state.store, &models_dir).await?;
     let planned = plan_repo_download(
         &client,
