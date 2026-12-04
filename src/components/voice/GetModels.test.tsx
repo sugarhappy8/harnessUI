@@ -185,6 +185,40 @@ describe("Get models' search", () => {
     expect(view.queryAllByRole("article")).toHaveLength(0);
   });
 
+  it("says how many models each search found, or that it found none, in a polite live region there before the answer (Task WW3, R3-24)", async () => {
+    const view = await openGetModels();
+    const region = screen.getByRole("region", { name: "Get models" });
+    const live = () => {
+      const found = Array.from(region.querySelectorAll<HTMLElement>('[aria-live="polite"]'));
+      expect(found).toHaveLength(1);
+      return found[0]!;
+    };
+    const answer = held<VoiceSearchResult[]>();
+    vi.mocked(api.voiceSearch).mockReturnValueOnce(answer.promise);
+    await search("voice");
+    const said = live();
+    expect(said.textContent).toBe("");
+    await act(async () => answer.give(RESULTS));
+    await flush();
+    expect(live()).toBe(said);
+    expect(said.textContent).toBe(`${RESULTS.length} voice models found.`);
+    // The next search empties it first, so its answer is said too.
+    const next = held<VoiceSearchResult[]>();
+    vi.mocked(api.voiceSearch).mockReturnValueOnce(next.promise);
+    await search("kokoro");
+    expect(live()).toBe(said);
+    expect(said.textContent).toBe("");
+    await act(async () => next.give([RESULTS[0]!]));
+    await flush();
+    expect(said.textContent).toBe("1 voice model found.");
+    vi.mocked(api.voiceSearch).mockResolvedValueOnce([]);
+    await search("no such voice");
+    expect(live()).toBe(said);
+    expect(said.textContent).toBe("Hugging Face found no voice models for that.");
+    // Shown once: the words on the page are those said.
+    expect(view.getAllByText("Hugging Face found no voice models for that.")).toHaveLength(1);
+  });
+
   it("says so when Hugging Face found nothing for the words asked", async () => {
     const view = await openGetModels();
     vi.mocked(api.voiceSearch).mockResolvedValue([]);

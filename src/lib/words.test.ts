@@ -1749,8 +1749,11 @@ describe("Make a voice's words (0.3.0)", () => {
       results: "Found on Hugging Face",
       searching: "Searching…",
       none: "Hugging Face found no voice models for that.",
+      found: expect.any(Function),
       tryAgain: "Try again",
     });
+    expect(search.found(1)).toBe("1 voice model found.");
+    expect(search.found(12)).toBe("12 voice models found.");
     // The verdict's words, exactly as design 6.3 and the brief list them.
     expect(verdict.works).toBe("Works in Voice");
     expect(verdict.clones).toBe("Clones voices");
@@ -1798,7 +1801,8 @@ describe("Make a voice's words (0.3.0)", () => {
     expect(add.adding).toBe("Adding…");
     expect(add.chooseOther).toBe("Choose other files");
     const all = [
-      ...Object.values(search),
+      ...Object.values(search).filter((text) => typeof text === "string"),
+      search.found(12),
       verdict.works, verdict.clones, verdict.builtIn, verdict.oneVoice, verdict.untried, verdict.cantRun, verdict.notChecked,
       verdict.untriedTip, verdict.notCheckedTip, ...Object.values(verdict.reasons),
       result.licence("mit"), result.noLicence, result.gated, detail.gatedBody,

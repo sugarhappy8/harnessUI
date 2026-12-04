@@ -131,9 +131,7 @@ export function GetModelsView() {
             <Unreachable error={asked.error} onRetry={() => ask(asked.query)} />
           ) : asked.results === null ? (
             <Quiet status>{VOICE.search.searching}</Quiet>
-          ) : asked.results.length === 0 ? (
-            <Quiet>{VOICE.search.none}</Quiet>
-          ) : (
+          ) : asked.results.length === 0 ? null : (
             <div className={MODEL_GRID}>
               {asked.results.map((result) => (
                 <ResultCard
@@ -145,6 +143,17 @@ export function GetModelsView() {
               ))}
             </div>
           )}
+          {/* A search's answer, said as it comes (Task WW3, R3-24): how many it found, or that it
+              found none (also what the page shows). There, empty, while each search is asked;
+              last, so its room is under all else. */}
+          <div aria-live="polite">
+            {asked.error === null && asked.results !== null &&
+              (asked.results.length === 0 ? (
+                <Quiet>{VOICE.search.none}</Quiet>
+              ) : (
+                <span className="sr-only">{VOICE.search.found(asked.results.length)}</span>
+              ))}
+          </div>
         </Section>
       )}
       <ModelDetail />
