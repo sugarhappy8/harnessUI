@@ -537,8 +537,11 @@ fn remove_if_there(path: &Path) {
 // ---- the shape the webview reads -----------------------------------------------------------
 
 /// The first line of `text` with something in it, at most [`FIRST_LINE_CHARS`] characters
-/// (a longer one ends in "…").
+/// (a longer one ends in "…"). A long line is cut between graphemes, what a person sees as
+/// one character, so never inside an emoji joined from several or between a letter and its
+/// accent (Task RW3).
 pub fn first_line(text: &str) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
     let line = text
         .lines()
         .map(str::trim)
@@ -547,7 +550,16 @@ pub fn first_line(text: &str) -> String {
     if line.chars().count() <= FIRST_LINE_CHARS {
         return line.to_owned();
     }
-    let cut: String = line.chars().take(FIRST_LINE_CHARS - 1).collect();
+    let mut room = FIRST_LINE_CHARS - 1;
+    let mut cut = String::new();
+    for grapheme in line.graphemes(true) {
+        let chars = grapheme.chars().count();
+        if chars > room {
+            break;
+        }
+        room -= chars;
+        cut.push_str(grapheme);
+    }
     format!("{}…", cut.trim_end())
 }
 

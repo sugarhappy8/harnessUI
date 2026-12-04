@@ -1814,6 +1814,34 @@ fn a_card_s_heading_is_the_first_line_with_words() {
     assert_eq!(first_line(&"b".repeat(FIRST_LINE_CHARS)), "b".repeat(120));
 }
 
+/// Review round 3 (R3-07): a long first line is cut between what a person sees as one
+/// character, never inside an emoji joined from several (a family, a flag) or between a letter
+/// and its accent.
+#[test]
+fn a_card_s_heading_is_never_cut_inside_an_emoji_or_an_accented_letter() {
+    let before = "a".repeat(FIRST_LINE_CHARS - 2);
+    for (what, joined) in [
+        (
+            "a family emoji",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+        ),
+        ("a letter and its accent", "e\u{301}"),
+        ("a flag", "\u{1F1EC}\u{1F1E7}"),
+    ] {
+        let heading = first_line(&format!("{before}{joined} and more words after it"));
+        assert_eq!(heading, format!("{before}\u{2026}"), "{what}");
+    }
+    // One that fits is kept whole.
+    let fits = format!(
+        "{}e\u{301} more words after it",
+        "a".repeat(FIRST_LINE_CHARS - 4)
+    );
+    assert_eq!(
+        first_line(&fits),
+        format!("{}e\u{301}\u{2026}", "a".repeat(FIRST_LINE_CHARS - 4))
+    );
+}
+
 // ---- what is refused -----------------------------------------------------------------------
 
 #[tokio::test]
