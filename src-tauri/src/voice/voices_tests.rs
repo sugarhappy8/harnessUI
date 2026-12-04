@@ -479,10 +479,11 @@ async fn a_recording_that_cannot_be_read_now_is_refused_without_its_name() {
 async fn a_recording_that_became_a_pipe_is_refused_without_waiting() {
     let dir = Scratch::new();
     let pipe = dir.path().join("mira-pipe.wav");
-    let made = std::process::Command::new("mkfifo")
-        .arg(&pipe)
-        .status()
-        .unwrap();
+    // Through the app's spawn helper, as every child process is (`clippy.toml`).
+    let mkfifo = runtime::spawn::resolve_program("mkfifo", std::env::var_os("PATH").as_deref())
+        .expect("mkfifo");
+    let spec = runtime::spawn::SpawnSpec::new(mkfifo, dir.path()).arg(pipe.as_os_str());
+    let made = runtime::spawn::spawn(spec).unwrap().wait().await.unwrap();
     assert!(made.success());
     let paths = [text(&pipe)];
     let parts = [part(0, 0.5, 6.5)];
