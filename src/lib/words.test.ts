@@ -1890,6 +1890,15 @@ describe("the chat's words (WW2)", () => {
     expect(CHAT_WORDS.action).toBe("The action in full");
     for (const n of [1, 2]) plain(CHAT_WORDS.approvalsWaiting(n, "Run a command"));
   });
+
+  it("name the button that shows the folded chat list, with its shortcut (Task WW5, Q-1)", async () => {
+    const { CHAT_WORDS, STUDIO_NAV, VOICE_NAV } = await import("./words");
+    expect(CHAT_WORDS.showChats).toBe("Show chats (Ctrl+B)");
+    // The shortcut is written as the app's other buttons write theirs.
+    expect(STUDIO_NAV.title).toBe("Studio (Ctrl+G)");
+    expect(VOICE_NAV.title).toBe("Voice (Ctrl+J)");
+    plain(CHAT_WORDS.showChats);
+  });
 });
 
 // 0.3.0 Task W4: Read aloud in the chat (design 6.6) and Settings → Voice (design 6.7). The

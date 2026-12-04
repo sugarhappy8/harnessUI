@@ -26,6 +26,7 @@ vi.mock("./MessageItem", () => ({
 Element.prototype.scrollTo = () => undefined;
 
 const { useApp } = await import("../store/app");
+const { UiProviders } = await import("./ui/UiProviders");
 const { ChatView, ContextMeter, ModelSettingsAction, SummaryDivider, contextMeterTitle, summaryDividerAfter } =
   await import("./ChatView");
 
@@ -785,5 +786,48 @@ describe("who wrote a reply (0.3.0 C2)", () => {
     expect(lines()).toHaveLength(1);
     expect(rowOf(2).firstElementChild).toBe(lines()[0]);
     expect(screen.getByText("It is the missing")).toBeTruthy();
+  });
+});
+
+// Task WW5 (Q-1): once the chat list was folded (Ctrl/⌘ B, or by the Panel in a narrow window)
+// nothing on screen brought it back, so a person who uses only the mouse lost their chats.
+describe("Show chats, while the chat list is folded (Task WW5, Q-1)", () => {
+  afterEach(cleanup);
+  const NAME = "Show chats (Ctrl+B)";
+  const view = (folded: boolean, onShow: () => void) => (
+    <UiProviders>
+      <ChatView chatListFolded={folded} onShowChatList={onShow} />
+    </UiProviders>
+  );
+
+  it("is the first control of the top bar, a quiet icon button with the shortcut in its name and tooltip, and shows the list", async () => {
+    useApp.setState({ activeChatId: 1, detail: detail("remote:1:m", null, [message(1, "user", "hi")]), generation: null, turnNotes: null, error: null, approvals: [] });
+    const onShow = vi.fn();
+    const { rerender } = render(view(true, onShow));
+    const header = document.querySelector("main header") as HTMLElement;
+    const button = screen.getByRole("button", { name: NAME });
+    // At the start of the bar, before the model's group, level with the model's name.
+    expect(header.firstElementChild).toBe(button);
+    expect(header.querySelector("button")).toBe(button);
+    expect(button.className.split(" ")).toContain("self-start");
+    // The header's quiet look and the app's one focus ring; the keyboard reaches it.
+    for (const c of HEADER_CONTROL.split(" ")) expect(button.className.split(" ")).toContain(c);
+    expect(button.className).toContain("focus-visible:ring-2");
+    expect(button.tabIndex).toBe(0);
+    // Its tooltip says what it does and its shortcut, as its name does.
+    act(() => button.focus());
+    expect((await screen.findByRole("tooltip")).textContent).toBe(NAME);
+    fireEvent.click(button);
+    expect(onShow).toHaveBeenCalledTimes(1);
+    // Gone while the list shows.
+    rerender(view(false, onShow));
+    expect(screen.queryByRole("button", { name: NAME })).toBeNull();
+    expect([...header.children].map((c) => c.hasAttribute("data-header-model") || c.hasAttribute("data-header-controls"))).toEqual([true, true]);
+  });
+
+  it("is there too before any chat is opened", () => {
+    useApp.setState({ activeChatId: null, detail: null, generation: null, turnNotes: null, error: null, approvals: [] });
+    render(view(true, () => undefined));
+    expect(screen.getByRole("button", { name: NAME })).toBeTruthy();
   });
 });

@@ -55,7 +55,18 @@ const ipcMock = vi.hoisted(() => {
 vi.mock("./lib/ipc", () => ipcMock);
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("./components/Sidebar", () => ({ Sidebar: () => <nav data-testid="chat-list" /> }));
-vi.mock("./components/ChatView", () => ({ ChatView: () => <div data-testid="chat-view" /> }));
+// The chat's top bar offers Show chats while the chat list is folded (Task WW5, Q-1).
+vi.mock("./components/ChatView", () => ({
+  ChatView: (p: { chatListFolded?: boolean; onShowChatList?: () => void }) => (
+    <div data-testid="chat-view">
+      {p.chatListFolded && (
+        <button type="button" onClick={p.onShowChatList}>
+          Show chats
+        </button>
+      )}
+    </div>
+  ),
+}));
 vi.mock("./components/Workbench", () => ({ Workbench: () => null }));
 vi.mock("./components/studio/StudioView", () => ({ StudioView: () => <div data-testid="studio-view" /> }));
 // Every Studio command and event wrapper, mocked as it is.
@@ -435,6 +446,41 @@ describe("Studio", () => {
       screen.getByTestId("chat-list");
       act(() => useStudio.getState().showChat());
       expect(screen.queryByTestId("chat-list")).toBeNull();
+    });
+
+    // Task WW5 (Q-1): nothing on screen brought a folded list back, so a person who uses only the
+    // mouse was stuck without their chats.
+    it("is offered back by the chat's Show chats whenever it is folded, which shows it as Ctrl+B does, also beside the Panel (Task WW5, Q-1)", async () => {
+      at(720);
+      await renderApp();
+      const showChats = () => screen.queryByRole("button", { name: "Show chats" });
+      expect(showChats()).toBeNull();
+      // Folded by the person.
+      fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+      expect(screen.queryByTestId("chat-list")).toBeNull();
+      // The list's search takes the keyboard's place once the list is there, as after Ctrl+K: the
+      // button goes away with it.
+      const asked: boolean[] = [];
+      const onAsk = () => asked.push(screen.queryByTestId("chat-list") !== null);
+      window.addEventListener("app:focus-search", onAsk);
+      try {
+        fireEvent.click(showChats()!);
+        screen.getByTestId("chat-list");
+        expect(showChats()).toBeNull();
+        expect(asked).toEqual([true]);
+        // Folded by the Panel in this narrow window: Show chats shows it beside the Panel, as asked,
+        // and it stays when the Panel closes (the person showed it).
+        openPanel();
+        expect(screen.queryByTestId("chat-list")).toBeNull();
+        fireEvent.click(showChats()!);
+        screen.getByTestId("chat-list");
+        expect(asked).toEqual([true, true]);
+        closePanel();
+        screen.getByTestId("chat-list");
+        expect(showChats()).toBeNull();
+      } finally {
+        window.removeEventListener("app:focus-search", onAsk);
+      }
     });
   });
 

@@ -82,6 +82,14 @@ export default function App() {
     setSidebarOpen((o) => !o);
     setFoldedForPanel(false);
   };
+  /** [WW5 Q-1] The chat's Show chats, at the start of its top bar while the list is folded: shows
+   *  the list as Ctrl/⌘ B does, also beside the Panel, and the list's search takes the keyboard's
+   *  place (the button goes away with the fold), as after Ctrl/⌘ K. */
+  const showList = () => {
+    setSidebarOpen(true);
+    setFoldedForPanel(false);
+    setSearchAsked((n) => n + 1);
+  };
 
   // Approval cards: Rust sends each request only to this window with a random id.
   // [0.0.7 P6] Each listener is stopped even when it starts after the cleanup ran, and the
@@ -302,7 +310,7 @@ export default function App() {
               {/* Each pane has its own error boundary: one that fails to draw shows a notice with
                   Try again in its place, and the sidebar and the other panes keep working. */}
               <PanelBoundary where="chat" fill resetKeys={[activeChatId]}>
-                <ChatView />
+                <ChatView chatListFolded={!sidebarOpen} onShowChatList={showList} />
               </PanelBoundary>
               {/* The workbench has its boundary inside, around the tab it shows. */}
               <Workbench />

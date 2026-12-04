@@ -1965,6 +1965,9 @@ export const CHAT_WORDS = {
   table: "Table",
   /** An approval card's action as the app will run it. */
   action: "The action in full",
+  /** [WW5 Q-1] The button at the start of the chat's top bar while the chat list is folded: its
+   *  name and tooltip, with the shortcut that does the same (written as the sidebar's are). */
+  showChats: "Show chats (Ctrl+B)",
 } as const;
 
 /** A result's name in Studio's gallery: "picture 2 of 4" among a run's results, "video" alone. */
