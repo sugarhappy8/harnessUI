@@ -168,7 +168,9 @@ describe("FirstRun: I have a GGUF file", () => {
     expect(onDone).toHaveBeenCalled();
   });
 
-  it("a voice model file says what can be done from here: Skip for now and open Voice ends first run on Voice's Get models (Task WW1)", async () => {
+  // Task WW4 (P-10): the banner's button read "Skip for now and open Voice", above the page's own
+  // "Skip for now"; it says what it does, and one line says the chat can wait.
+  it("a voice model file says what can be done from here: Open Voice instead ends first run on Voice's Get models, and the chat can be set up later (Task WW1, WW4)", async () => {
     useApp.setState({ runtime: null, activeChatId: null, detail: null });
     ipcMock.importModel.mockRejectedValueOnce({ code: "voice_model", message: "This is a voice model.", nextStep: "Get it in Voice.", details: "" });
     const opened: unknown[] = [];
@@ -180,9 +182,13 @@ describe("FirstRun: I have a GGUF file", () => {
       await importIt();
       const banner = within(screen.getByRole("alert"));
       banner.getByText("This is a voice model.");
+      banner.getByText("You can set up the chat later in Settings.");
+      expect(banner.queryByRole("button", { name: /Skip for now/ })).toBeNull();
+      // The page's own Skip for now is still the one way to skip.
+      expect(screen.getAllByRole("button", { name: /Skip for now/ })).toHaveLength(1);
       expect(ipcMock.completeFirstRun).not.toHaveBeenCalled();
       await act(async () => {
-        fireEvent.click(banner.getByRole("button", { name: "Skip for now and open Voice" }));
+        fireEvent.click(banner.getByRole("button", { name: "Open Voice instead" }));
       });
       expect(ipcMock.completeFirstRun).toHaveBeenCalled();
       expect(onDone).toHaveBeenCalled();
@@ -199,7 +205,9 @@ describe("FirstRun: I have a GGUF file", () => {
     await importIt();
     const banner = within(screen.getByRole("alert"));
     banner.getByText("This is not a GGUF file.");
-    expect(banner.queryByRole("button", { name: "Skip for now and open Voice" })).toBeNull();
+    banner.getByText("Pick a .gguf file.");
+    expect(banner.queryByRole("button", { name: "Open Voice instead" })).toBeNull();
+    expect(banner.queryByText("You can set up the chat later in Settings.")).toBeNull();
   });
 
   it("asks the D3 question when the loaded model is busy: Cancel keeps first run open, Stop and restart ends it", async () => {

@@ -1847,6 +1847,16 @@ describe("the message box's words (0.3.0 F3)", () => {
   });
 });
 
+// Task WW4 (P-10): the first-run screen's banner for a voice model's file.
+describe("the first-run screen's words", () => {
+  it("offer Voice instead, and say the chat can be set up later", async () => {
+    const { FIRST_RUN } = await import("./words");
+    expect(FIRST_RUN.openVoice).toBe("Open Voice instead");
+    expect(FIRST_RUN.chatLater).toBe("You can set up the chat later in Settings.");
+    for (const words of [FIRST_RUN.openVoice, FIRST_RUN.chatLater]) plain(words);
+  });
+});
+
 // [WW2] The chat's own words that are not the message box's, pinned word for word.
 describe("the chat's words (WW2)", () => {
   it("say a model did not load, and the step that can fix it", async () => {
