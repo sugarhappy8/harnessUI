@@ -358,10 +358,11 @@ fn file_problem(path: &Path, error: DecodeError) -> &'static str {
                 .extension()
                 .and_then(|e| e.to_str())
                 .map(str::to_ascii_lowercase);
-            if kind.is_some_and(|kind| READ_KINDS.contains(&kind.as_str())) {
-                errors::FILE_DAMAGED
-            } else {
-                errors::FILE_KIND_UNREADABLE
+            match kind.as_deref() {
+                Some("ogg" | "oga") => errors::FILE_OGG_UNREADABLE,
+                Some("opus") => errors::FILE_OPUS,
+                Some(kind) if READ_KINDS.contains(&kind) => errors::FILE_DAMAGED,
+                _ => errors::FILE_KIND_UNREADABLE,
             }
         }
     }

@@ -3181,20 +3181,23 @@ export const VOICE = {
     next: "Next",
     cancel: "Cancel",
     save: "Save",
-    // 1. Add audio: the kinds of file the app reads (M4A is off in this version), the limits
-    // of a file, and what makes the best voice.
+    // 1. Add audio: the kinds of file the app reads (M4A and Opus are off in this version), the
+    // limits of a file, and what makes the best voice.
     drop: "Drop audio files here",
     choose: "Choose files",
     /** The file dialog's name for the kinds it offers. */
     fileType: "Audio",
-    kinds: "MP3, WAV, FLAC or OGG, up to 500 MB and 30 minutes a file.",
+    kinds: "MP3, WAV, FLAC or OGG (Vorbis), up to 500 MB and 30 minutes a file.",
     advice: "1 to 2 minutes of clear speech by one person, with no music, makes the best voice.",
     files: "Files",
     /** On a file while it is read, and why Next waits meanwhile. */
     reading: "Reading…",
     readingAll: "Reading the files…",
     /** A dropped file of a kind the app does not read: listed with why, and never sent. */
-    notAudio: "This kind of file can't be read. Use MP3, WAV, FLAC or OGG.",
+    notAudio: "This kind of file can't be read. Use MP3, WAV, FLAC or OGG (Vorbis).",
+    /** A dropped Opus file (phone and chat voice notes): Opus sound is not read. The backend
+     *  says the same of one it is given (`errors::FILE_OPUS`). */
+    notOpus: "Opus files can't be read. Use MP3, WAV, FLAC or OGG (Vorbis).",
     remove: "Remove",
     /** Under the files: how much speech they hold. "31 seconds of speech found." */
     speechFound: (seconds: number) => {

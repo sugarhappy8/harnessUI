@@ -204,6 +204,34 @@ async fn the_voices_are_listed_newest_first_as_they_were_made() {
 
 // ---- reading the recordings ------------------------------------------------------------
 
+/// 0.3.0 (Task RW2, R2-07): an Ogg file that can't be read may hold Opus sound (phone and chat
+/// voice notes do), which is not read: it says so and names the kinds that are, not only that
+/// it may be damaged. An Opus file says Opus is not read. The kinds read are OGG (Vorbis).
+#[tokio::test]
+async fn an_ogg_file_that_cannot_be_read_says_it_may_be_opus() {
+    let dir = Scratch::new();
+    let words = b"not sound at all, only words. ".repeat(200);
+    let paths = [
+        dir.write("voice-note.ogg", &words),
+        dir.write("voice-note.OGA", &words),
+        dir.write("voice-note.opus", &words),
+        dir.write("other.txt", &words),
+    ];
+    let paths: Vec<String> = paths.iter().map(|p| text(p)).collect();
+    let analysis = analyze(&paths).await;
+    let errors: Vec<Option<&str>> = analysis.files.iter().map(|f| f.error.as_deref()).collect();
+    let ogg = "This file can't be read. It may be damaged, or its sound may be Opus, which isn't read. Use MP3, WAV or FLAC.";
+    assert_eq!(
+        errors,
+        [
+            Some(ogg),
+            Some(ogg),
+            Some("Opus files can't be read. Use MP3, WAV, FLAC or OGG (Vorbis)."),
+            Some("This kind of file can't be read. Use MP3, WAV, FLAC or OGG (Vorbis)."),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn each_file_is_named_by_its_name_alone_and_one_that_cannot_be_used_says_why() {
     let dir = Scratch::new();
@@ -244,7 +272,7 @@ async fn each_file_is_named_by_its_name_alone_and_one_that_cannot_be_used_says_w
     assert_eq!(
         errors,
         [
-            Some("This kind of file can't be read. Use MP3, WAV, FLAC or OGG."),
+            Some("This kind of file can't be read. Use MP3, WAV, FLAC or OGG (Vorbis)."),
             None,
             Some(errors::FILE_DAMAGED),
             Some("There's no usable sound in this file."),

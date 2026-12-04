@@ -1643,12 +1643,14 @@ describe("Make a voice's words (0.3.0)", () => {
     expect(m.drop).toBe("Drop audio files here");
     expect(m.choose).toBe("Choose files");
     expect(m.fileType).toBe("Audio");
-    expect(m.kinds).toBe("MP3, WAV, FLAC or OGG, up to 500 MB and 30 minutes a file.");
+    expect(m.kinds).toBe("MP3, WAV, FLAC or OGG (Vorbis), up to 500 MB and 30 minutes a file.");
     expect(m.advice).toBe("1 to 2 minutes of clear speech by one person, with no music, makes the best voice.");
     expect(m.files).toBe("Files");
     expect(m.reading).toBe("Reading…");
     expect(m.readingAll).toBe("Reading the files…");
-    expect(m.notAudio).toBe("This kind of file can't be read. Use MP3, WAV, FLAC or OGG.");
+    expect(m.notAudio).toBe("This kind of file can't be read. Use MP3, WAV, FLAC or OGG (Vorbis).");
+    // Task RW2: Opus sound (phone and chat voice notes) is not read; the backend says the same.
+    expect(m.notOpus).toBe("Opus files can't be read. Use MP3, WAV, FLAC or OGG (Vorbis).");
     expect(m.remove).toBe("Remove");
     expect(m.speechFound(0)).toBe("0 seconds of speech found.");
     expect(m.speechFound(1.4)).toBe("1 second of speech found.");

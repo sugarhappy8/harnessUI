@@ -300,8 +300,10 @@ export function download(patch: Partial<VoiceDownloadGroup> = {}): DownloadGroup
   return group;
 }
 
-/** Why a recording could not be read, as the backend says it. */
-export const UNREADABLE = "This file could not be read. It may be damaged.";
+/** Why a recording could not be read, as the backend says it of an Ogg file (the broken one is
+ *  "voice-memo.ogg": it may hold Opus sound, which is not read; `errors::FILE_OGG_UNREADABLE`). */
+export const UNREADABLE =
+  "This file can't be read. It may be damaged, or its sound may be Opus, which isn't read. Use MP3, WAV or FLAC.";
 
 /** A file's sound as peaks from 0 to 1: speech in bursts, with quiet between them. */
 export function peaks(seed: number, count = 420): number[] {

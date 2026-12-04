@@ -186,11 +186,16 @@ pub const AUDIO_TOO_LONG: &str = "voice_audio_too_long";
 pub const AUDIO_UNREADABLE: &str = "voice_audio_unreadable";
 
 /// A file of *Make a voice* whose kind is not read: an M4A file, or anything not MP3, WAV,
-/// FLAC or Ogg.
+/// FLAC or Ogg Vorbis.
 pub const FILE_KIND_UNREADABLE: &str =
-    "This kind of file can't be read. Use MP3, WAV, FLAC or OGG.";
+    "This kind of file can't be read. Use MP3, WAV, FLAC or OGG (Vorbis).";
 /// A file whose name says it is sound the app reads, but whose bytes could not be read.
 pub const FILE_DAMAGED: &str = "This file can't be read. It may be damaged.";
+/// An Ogg file whose bytes could not be read: it may be damaged, or hold Opus sound (as phone
+/// and chat voice notes do), which is not read (Task RW2).
+pub const FILE_OGG_UNREADABLE: &str = "This file can't be read. It may be damaged, or its sound may be Opus, which isn't read. Use MP3, WAV or FLAC.";
+/// An Opus file: Opus sound is not read (Task RW2).
+pub const FILE_OPUS: &str = "Opus files can't be read. Use MP3, WAV, FLAC or OGG (Vorbis).";
 /// A file that is not there any more, or is not a file.
 pub const FILE_MISSING: &str = "This file can't be opened. It may have been moved or deleted.";
 /// A file with less than a second of sound (`voice::decode::MIN_SECONDS`).
@@ -744,6 +749,8 @@ mod tests {
             KEEP_LOADED_OUT_OF_RANGE,
             FILE_KIND_UNREADABLE,
             FILE_DAMAGED,
+            FILE_OGG_UNREADABLE,
+            FILE_OPUS,
             FILE_MISSING,
             FILE_TOO_SHORT,
             FILE_TOO_LONG,
@@ -782,7 +789,7 @@ mod tests {
         assert_eq!(FILE_NO_SOUND, "There's no usable sound in this file.");
         assert_eq!(
             FILE_KIND_UNREADABLE,
-            "This kind of file can't be read. Use MP3, WAV, FLAC or OGG."
+            "This kind of file can't be read. Use MP3, WAV, FLAC or OGG (Vorbis)."
         );
     }
 
