@@ -472,7 +472,7 @@ describe("a finished clip", () => {
     await click(within(card(DONE.firstLine)).getByRole("button", { name: "Delete" }));
     expect(screen.queryByRole("article", { name: DONE.firstLine })).toBeNull();
     expect(note()).toBe(
-      "The clip was deleted. Its sound file was not in the Voice folder: it stays in the earlier Voice folder it was made in until Voice uses that folder again.",
+      "The clip was deleted. Its sound file was not in the Voice folder: it stays in the earlier Voice folder it was made in until the app starts with that Voice folder again.",
     );
     // The next delete says what it did, and a removed sound says nothing.
     vi.mocked(api.voiceClipDelete).mockResolvedValue({ sound: "notRemoved" });
@@ -519,7 +519,7 @@ describe("a finished clip", () => {
     confirm.mockReturnValue(false);
     await click(within(card(DONE.firstLine)).getByRole("button", { name: "Delete" }));
     expect(confirm).toHaveBeenCalledExactlyOnceWith(
-      "Delete this clip? Its sound file is removed from the Voice folder. A clip made in an earlier Voice folder keeps its sound file in that folder until Voice uses it again. A copy you saved elsewhere stays.",
+      "Delete this clip? Its sound file is removed from the Voice folder. A clip made in an earlier Voice folder keeps its sound file in that folder until the app starts with that Voice folder again. A copy you saved elsewhere stays.",
     );
     expect(api.voiceClipDelete).not.toHaveBeenCalled();
     confirm.mockReturnValue(true);

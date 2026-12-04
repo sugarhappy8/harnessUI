@@ -3172,13 +3172,13 @@ export const VOICE = {
     delete: "Delete",
     /** The row keeps its file in the Voice folder, so a clip made before the folder was changed
      *  keeps its file in the earlier one (Task RW1), until the start-up sweep of that folder
-     *  removes it, ten minutes after (Task RW3). */
+     *  removes it, which runs only when the app starts (Tasks RW3 and RW4). */
     confirmDelete:
-      "Delete this clip? Its sound file is removed from the Voice folder. A clip made in an earlier Voice folder keeps its sound file in that folder until Voice uses it again. A copy you saved elsewhere stays.",
+      "Delete this clip? Its sound file is removed from the Voice folder. A clip made in an earlier Voice folder keeps its sound file in that folder until the app starts with that Voice folder again. A copy you saved elsewhere stays.",
     /** Said over the clips after a delete whose sound file was not removed (Task RW1); gone when
      *  the Voice folder changes or Voice is left (Task RW3). */
     soundNotFound:
-      "The clip was deleted. Its sound file was not in the Voice folder: it stays in the earlier Voice folder it was made in until Voice uses that folder again.",
+      "The clip was deleted. Its sound file was not in the Voice folder: it stays in the earlier Voice folder it was made in until the app starts with that Voice folder again.",
     soundNotRemoved: "The clip was deleted, but its sound file could not be removed from the Voice folder.",
     details: STUDIO_CARD.details,
     /** On a failed clip the backend gave no reason for: it still says so, and what to do. */
@@ -3513,9 +3513,10 @@ export const VOICE_SETTINGS = {
   changeFolder: STUDIO_SETTINGS.changeFolder,
   useDefault: "Use the default folder",
   /** Said once the folder is changed: what was made before keeps its files in the old folder
-   *  (Task FW2), and deleting one there leaves its file (Task RW1). */
+   *  (Task FW2), and deleting one there leaves its file (Task RW1) until the start-up sweep of
+   *  that folder, which runs only when the app starts (Task RW4). */
   folderChanged:
-    "New clips and voices go to the new folder. Those made before keep their files in the old one: they work again only when you change the folder back, and deleting one leaves its file there until Voice uses that folder again.",
+    "New clips and voices go to the new folder. Those made before keep their files in the old one: they work again only when you change the folder back, and deleting one leaves its file there until the app starts with that Voice folder again.",
   yours: VOICE.voices.title,
   /** "No voices yet.", "1 voice", "2 voices". */
   count: (n: number) => (n === 0 ? VOICE.voices.none : n === 1 ? "1 voice" : `${n} voices`),
