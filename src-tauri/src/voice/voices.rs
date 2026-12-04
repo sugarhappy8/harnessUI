@@ -40,8 +40,10 @@
 //! path: a file's problem is a fixed sentence, and the errors are `super::errors`' fixed
 //! sentences with fixed details or the system's words for an I/O failure, which hold no path.
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
@@ -252,18 +254,135 @@ pub(crate) async fn analyze(paths: &[String]) -> ReferenceAnalysis {
 
 /// [`analyze`], keeping at most `max_total` seconds of sound in all.
 async fn analyze_within(paths: &[String], max_total: f64) -> ReferenceAnalysis {
+    analyze_with(paths, max_total, &ANALYSED, decode::decode_file).await
+}
+
+/// What the files of the last analysis gave, by each one's path, size and modified time, so
+/// the same list analysed again (as *Make a voice* does when a file is added) reads only the
+/// files that are new or changed (Task RW3). Each analysis keeps only its own files, and a
+/// voice made empties it, so it holds at most one list's sound.
+static ANALYSED: std::sync::Mutex<Analysed> = std::sync::Mutex::new(Analysed::new());
+
+/// What earlier analyses learned of each file, by [`FileKey`].
+#[derive(Default)]
+pub(crate) struct Analysed(Option<HashMap<FileKey, Known>>);
+
+impl Analysed {
+    const fn new() -> Self {
+        Self(None)
+    }
+
+    fn get(&self, key: &FileKey) -> Option<Known> {
+        self.0.as_ref()?.get(key).cloned()
+    }
+}
+
+/// Forgets what the analyses learned: once a voice is made, its sound is not kept.
+pub(crate) fn forget_analysed() {
+    *ANALYSED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Analysed::new();
+}
+
+/// A file as it was when it was read: its path, its size and when it was last changed.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct FileKey {
+    path: String,
+    size: u64,
+    modified: SystemTime,
+}
+
+/// What reading a file gave.
+#[derive(Clone)]
+enum Known {
+    /// Its sound and what the analysis says of it.
+    Heard(Arc<Heard>),
+    /// How long it is, when it was too long for the total then: its sound is not kept.
+    Long(f64),
+    /// Why it cannot be used, when reading it again would say the same.
+    Refused(&'static str),
+}
+
+/// The key of the file at `path` now; `None` when it cannot be asked (it is read as usual).
+async fn file_key(path: &str) -> Option<FileKey> {
+    let about = tokio::fs::metadata(path).await.ok()?;
+    Some(FileKey {
+        path: path.to_owned(),
+        size: about.len(),
+        modified: about.modified().ok()?,
+    })
+}
+
+/// [`analyze_within`], with `analysed` keeping what each file gave and `decode` reading one.
+/// Once the files kept reach `max_total`, those after them are over the total without being
+/// read: a file shorter than [`decode::MIN_SECONDS`] could not be kept anyway.
+async fn analyze_with<D>(
+    paths: &[String],
+    max_total: f64,
+    analysed: &std::sync::Mutex<Analysed>,
+    decode: D,
+) -> ReferenceAnalysis
+where
+    D: Fn(&Path) -> Result<decode::Decoded, DecodeError> + Clone + Send + 'static,
+{
+    let lock = || {
+        analysed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let mut learned: HashMap<FileKey, Known> = HashMap::new();
     let mut files = Vec::with_capacity(paths.len());
     // The sound of each file that can be used, with its place in `paths`.
-    let mut kept: Vec<(usize, Vec<f32>)> = Vec::new();
+    let mut kept: Vec<(usize, Arc<Heard>)> = Vec::new();
     let mut total = 0.0;
     let mut speech = 0.0;
     for (index, path) in paths.iter().enumerate() {
         let name = file_name(path);
-        let heard = match hear(path).await {
-            Ok(heard) if total + heard.seconds > max_total + LENGTH_SLACK => {
-                Err(errors::FILE_OVER_TOTAL)
+        let heard = if total + decode::MIN_SECONDS > max_total + LENGTH_SLACK {
+            Err(errors::FILE_OVER_TOTAL)
+        } else {
+            let key = file_key(path).await;
+            let known = key
+                .as_ref()
+                .and_then(|key| learned.get(key).cloned().or_else(|| lock().get(key)));
+            let heard = match known {
+                Some(Known::Heard(heard)) => Ok(heard),
+                Some(Known::Long(seconds)) if total + seconds > max_total + LENGTH_SLACK => {
+                    Err(errors::FILE_OVER_TOTAL)
+                }
+                Some(Known::Refused(why)) => Err(why),
+                Some(Known::Long(_)) | None => hear_with(PathBuf::from(path), decode.clone())
+                    .await
+                    .map(Arc::new),
+            };
+            let over = matches!(&heard, Ok(h) if total + h.seconds > max_total + LENGTH_SLACK);
+            if let Some(key) = key {
+                let known = match &heard {
+                    Ok(heard) if over => Some(Known::Long(heard.seconds)),
+                    Ok(heard) => Some(Known::Heard(heard.clone())),
+                    // Over the total, or a file another program held or that went: asked
+                    // again next time.
+                    Err(why)
+                        if [
+                            errors::FILE_OVER_TOTAL,
+                            errors::FILE_UNOPENABLE,
+                            errors::FILE_MISSING,
+                        ]
+                        .contains(why) =>
+                    {
+                        None
+                    }
+                    Err(why) => Some(Known::Refused(why)),
+                };
+                if let Some(known) = known {
+                    learned.insert(key, known);
+                }
             }
-            other => other,
+            if over {
+                Err(errors::FILE_OVER_TOTAL)
+            } else {
+                heard
+            }
         };
         files.push(match heard {
             Ok(heard) => {
@@ -273,10 +392,10 @@ async fn analyze_within(paths: &[String], max_total: f64) -> ReferenceAnalysis {
                     index,
                     name,
                     seconds: heard.seconds,
-                    peaks: heard.peaks,
+                    peaks: heard.peaks.clone(),
                     error: None,
                 };
-                kept.push((index, heard.samples));
+                kept.push((index, heard));
                 file
             }
             Err(why) => ReferenceFile {
@@ -288,6 +407,7 @@ async fn analyze_within(paths: &[String], max_total: f64) -> ReferenceAnalysis {
             },
         });
     }
+    *lock() = Analysed(Some(learned));
     let picked = pick(kept).await;
     ReferenceAnalysis {
         files,
@@ -306,13 +426,8 @@ fn file_name(path: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Reads the file at `path` off the async runtime's threads, in its turn, and measures it.
-/// The error is the sentence the dialog shows beside it.
-async fn hear(path: &str) -> Result<Heard, &'static str> {
-    hear_with(PathBuf::from(path), decode::decode_file).await
-}
-
-/// [`hear`] with `decode` reading the file.
+/// Reads the file at `path` with `decode` off the async runtime's threads, in its turn, and
+/// measures it. The error is the sentence the dialog shows beside it.
 async fn hear_with(
     path: PathBuf,
     decode: impl FnOnce(&Path) -> Result<decode::Decoded, DecodeError> + Send + 'static,
@@ -379,9 +494,12 @@ fn file_problem(path: &Path, error: DecodeError) -> &'static str {
 
 /// The clearest speech in the files `kept`, numbered by each file's place in the paths given.
 /// The work is done off the async runtime's threads.
-async fn pick(kept: Vec<(usize, Vec<f32>)>) -> Vec<ReferencePart> {
+async fn pick(kept: Vec<(usize, Arc<Heard>)>) -> Vec<ReferencePart> {
     tokio::task::spawn_blocking(move || {
-        let sounds: Vec<&[f32]> = kept.iter().map(|(_, samples)| samples.as_slice()).collect();
+        let sounds: Vec<&[f32]> = kept
+            .iter()
+            .map(|(_, heard)| heard.samples.as_slice())
+            .collect();
         reference::pick(&sounds)
             .into_iter()
             .map(|part| ReferencePart {
@@ -652,6 +770,7 @@ pub(crate) async fn create(
         let _ = tokio::task::spawn_blocking(move || remove_voice_files(&home)).await;
         return Err(taken_or(e));
     }
+    forget_analysed();
     Ok(Voice::from(row))
 }
 

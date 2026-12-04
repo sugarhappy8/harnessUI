@@ -3,6 +3,7 @@
 
 use std::f64::consts::TAU;
 use std::path::Path;
+use std::sync::Arc;
 
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -362,6 +363,88 @@ async fn files_that_together_pass_the_longest_total_are_not_all_kept() {
     );
     assert!((analysis.speech_seconds - 6.0).abs() < 0.1);
     assert!(analysis.picked.iter().all(|p| p.file == 0));
+}
+
+/// A decoder that counts the files it reads, and reads them as the app does.
+fn counting_decoder() -> (
+    Arc<std::sync::atomic::AtomicUsize>,
+    impl Fn(&Path) -> Result<decode::Decoded, DecodeError> + Clone + Send + 'static,
+) {
+    let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = read.clone();
+    let decoder = move |path: &Path| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        decode::decode_file(path)
+    };
+    (read, decoder)
+}
+
+/// Review round 3 (R3-12): once the files kept reach the longest total, the files after them
+/// are over the total without being read: a folder of long interviews is not decoded in full
+/// to keep its first 30 minutes.
+#[tokio::test]
+async fn files_after_the_longest_total_is_reached_are_not_read() {
+    let dir = Scratch::new();
+    // Four files of 8 seconds, with a limit of 16 seconds in all.
+    let paths: Vec<String> = ["a", "b", "c", "d"]
+        .iter()
+        .map(|name| text(&dir.write(&format!("{name}.wav"), &wav_of(speech(6.0)))))
+        .collect();
+    let (read, decoder) = counting_decoder();
+    let analysed = std::sync::Mutex::new(Analysed::default());
+    let analysis = analyze_with(&paths, 16.0, &analysed, decoder).await;
+    let errors: Vec<Option<&str>> = analysis.files.iter().map(|f| f.error.as_deref()).collect();
+    assert_eq!(
+        errors,
+        [
+            None,
+            None,
+            Some(errors::FILE_OVER_TOTAL),
+            Some(errors::FILE_OVER_TOTAL)
+        ]
+    );
+    assert_eq!(read.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+/// Review round 3 (R3-12): what a file gave is kept by its path, size and modified time, so
+/// the list analysed again (as *Make a voice* does when a file is added) reads only the files
+/// that are new or changed, and answers the same.
+#[tokio::test]
+async fn analysing_the_files_again_reads_only_those_new_or_changed() {
+    let dir = Scratch::new();
+    let a = text(&dir.write("a.wav", &wav_of(speech(6.0))));
+    let b = text(&dir.write("b.wav", &wav_of(speech(6.0))));
+    let broken = text(&dir.write("broken.wav", b"RIFF not really a WAV file"));
+    let (read, decoder) = counting_decoder();
+    let reads = || read.load(std::sync::atomic::Ordering::SeqCst);
+    let analysed = std::sync::Mutex::new(Analysed::default());
+    let list = vec![a.clone(), b.clone(), broken.clone()];
+
+    let first = analyze_with(&list, MAX_TOTAL_SECONDS, &analysed, decoder.clone()).await;
+    assert_eq!(reads(), 3);
+    let again = analyze_with(&list, MAX_TOTAL_SECONDS, &analysed, decoder.clone()).await;
+    assert_eq!(reads(), 3, "nothing changed, nothing is read");
+    assert_eq!(again, first);
+    assert_eq!(again.files[2].error.as_deref(), Some(errors::FILE_DAMAGED));
+
+    // A file added: only it is read.
+    let c = text(&dir.write("c.wav", &wav_of(speech(4.0))));
+    let mut longer = list.clone();
+    longer.push(c);
+    let added = analyze_with(&longer, MAX_TOTAL_SECONDS, &analysed, decoder.clone()).await;
+    assert_eq!(reads(), 4);
+    assert_eq!(added.files.len(), 4);
+    assert_eq!(added.files[3].error, None);
+
+    // A file changed on the disk: it is read again, and answers as it is now.
+    dir.write("b.wav", &wav_of(speech(2.0)));
+    let changed = analyze_with(&longer, MAX_TOTAL_SECONDS, &analysed, decoder.clone()).await;
+    assert_eq!(reads(), 5);
+    assert!(
+        (changed.files[1].seconds - 3.0).abs() < 0.01,
+        "{}",
+        changed.files[1].seconds
+    );
 }
 
 #[tokio::test]
