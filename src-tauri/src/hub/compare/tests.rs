@@ -210,6 +210,7 @@ fn known(installed: Vec<Installed>, results: Vec<LocalResult>) -> Known {
         usable_bytes: 16 * GB,
         results,
         plans: HashMap::new(),
+        newer_kinds: false,
     }
 }
 
@@ -1485,6 +1486,85 @@ async fn a_column_whose_own_file_was_not_read_says_so_and_a_busy_answer_is_noted
     assert!(!unread(hub).await);
 }
 
+/// Task RW3 (C-1, the R2-16 rule followed through): where a load with the saved defaults
+/// starts on ROCm (or on a development engine), a kind the pinned list lacks may open
+/// (`Known::newer_kinds`, from `hub::newer_kinds_for_lists`), and a Compare column makes no
+/// claim that it cannot, as the chat's model list, Installed, the page, the Download click and
+/// the load do not. Where a load starts on the processor, it says so, as before.
+#[tokio::test]
+async fn a_kind_the_list_lacks_gets_the_loads_answer_in_a_compare_column() {
+    const REPO: &str = "example-quants/Sample-7B-GGUF";
+    const FILE: &str = "Sample-7B-Q8_0.gguf";
+    let dir = std::env::temp_dir().join(format!("newer-{}", uuid::Uuid::new_v4()));
+    let path = gguf_file(&dir, "Next-Q4_K_M.gguf", &bytes_of("futurearch"));
+    let stored = StoredSummary {
+        architecture: Some("futurearch".into()),
+        ..StoredSummary::default()
+    };
+    let gone = "/nowhere/Gone-Q4_K_M.gguf";
+    for newer_kinds in [false, true] {
+        let k = Known {
+            newer_kinds,
+            ..known(
+                vec![
+                    installed(&path, None, 9, None, stored.clone()),
+                    installed(gone, None, 9, None, stored.clone()),
+                ],
+                Vec::new(),
+            )
+        };
+        let refused = |ff: &FileFacts| ff.engine_knows == Some(false);
+        // A repository whose page, listing and file all name the kind.
+        let hub = FakeHub::default()
+            .with_listing(&listing_naming(Some("futurearch"), None))
+            .with_head(REPO, summary(&bytes_of("futurearch")))
+            .with_kind(FILE, &bytes_of("futurearch"));
+        let ff = facts_for(&hub, &k, repo_item(REPO, FILE), CTX)
+            .await
+            .file_facts
+            .unwrap();
+        assert_eq!(refused(&ff), !newer_kinds, "a repository's file: {ff:?}");
+        // The page judges the repository by the same rule (one judge, so they cannot disagree).
+        let page = crate::hub::page_kind(
+            Some(&summary(&bytes_of("futurearch"))),
+            &detail(&listing_naming(Some("futurearch"), None)),
+            newer_kinds,
+        );
+        assert_eq!(page.supported == Some(false), !newer_kinds, "the page");
+        // A repository of a known kind whose column's own file names one the list lacks.
+        let hub = FakeHub::default()
+            .with_listing(&listing_naming(Some("qwen3"), None))
+            .with_head(REPO, summary(&bytes_of("qwen3")))
+            .with_kind(FILE, &bytes_of("futurearch"));
+        let ff = facts_for(&hub, &k, repo_item(REPO, FILE), CTX)
+            .await
+            .file_facts
+            .unwrap();
+        assert_eq!(refused(&ff), !newer_kinds, "the column's own file: {ff:?}");
+        // An installed file, read now, and one whose saved facts are all there is.
+        for at in [path.as_str(), gone] {
+            let item = CompareItem::Installed {
+                installed_path: at.into(),
+            };
+            let ff = facts_for(&FakeHub::default(), &k, item, CTX)
+                .await
+                .file_facts
+                .unwrap();
+            assert_eq!(refused(&ff), !newer_kinds, "an installed file: {ff:?}");
+        }
+        // A picture model stays refused: no engine opens it as a chat model.
+        let hub = FakeHub::default()
+            .with_listing(&listing_naming(Some("flux"), None))
+            .with_head(REPO, summary(&bytes_of("flux")));
+        let ff = facts_for(&hub, &k, repo_item(REPO, FILE), CTX)
+            .await
+            .file_facts
+            .unwrap();
+        assert!(refused(&ff), "a picture model: {ff:?}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// D5: a header read from the first megabytes of a file can stop before the chat template
 /// (the tokenizer's lists come first), and then it says nothing about tools. The column said
 /// "no" for a model whose listing says it has them: the listing answers when the header could
@@ -2483,6 +2563,7 @@ async fn forty_installed_models_plan_only_what_is_shown() {
             plans,
             asked: Default::default(),
         },
+        newer_kinds: base.newer_kinds,
     };
     let hub = FakeHub::default();
     let items = [

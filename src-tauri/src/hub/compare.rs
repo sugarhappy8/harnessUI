@@ -125,6 +125,10 @@ pub struct Known<P = HashMap<String, Plan>> {
     /// Installed and Settings for this model judge ([`installed_fit`]). Asked only for the
     /// installed files a column or a suggestion shows.
     pub plans: P,
+    /// Whether a kind the pinned list lacks may open: the value the chat's model list,
+    /// Installed and the load judge it by (`hub::newer_kinds_for_lists`), so a column says of
+    /// such a file what they say (Task RW3).
+    pub newer_kinds: bool,
 }
 
 /// How a load of the installed model at a path would go now, with its own settings
@@ -829,6 +833,19 @@ fn file_facts(
     }
 }
 
+/// A kind the pinned list lacks, where the engine a load starts on may know it (`newer_kinds`):
+/// the column makes no claim that it cannot open, as Installed and the load make none. A
+/// picture, speech or early-layout file, and one that names no kind, stay refused.
+fn allow_newer_kinds(ff: &mut FileFacts, newer_kinds: bool) {
+    if newer_kinds
+        && ff.engine_knows == Some(false)
+        && ff.cant_open_why.is_none()
+        && ff.architecture.is_some()
+    {
+        ff.engine_knows = None;
+    }
+}
+
 /// Facts from what was saved when a model was installed, when its file cannot be read.
 fn stored_file_facts(st: &StoredSummary, vision: bool) -> Option<FileFacts> {
     st.architecture.as_ref()?;
@@ -1056,6 +1073,9 @@ async fn fill_from_installed<P: Plans>(
         Some(s) => Some(file_facts(&s, rec.stored.parameters, vision, quant)),
         None => stored_file_facts(&rec.stored, vision),
     };
+    if let Some(ff) = &mut f.file_facts {
+        allow_newer_kinds(ff, known.newer_kinds);
+    }
     if f.hub.is_none() {
         f.hub = rec.stored.hub.clone();
     }
@@ -1147,6 +1167,7 @@ async fn catalog_item<P: Plans>(
                 &known.target,
             ));
             let mut ff = file_facts(&s, parameters, e.mmproj.is_some(), Some(e.quant.clone()));
+            allow_newer_kinds(&mut ff, known.newer_kinds);
             if let Some(listed) = listed_template {
                 (ff.tools, ff.thinking) = super::template_flags(Some(&s), listed);
             }
@@ -1276,7 +1297,7 @@ async fn repo_item<P: Plans>(
             // The kind is judged as the repository's page judges it, not by this one header:
             // the smallest file is often a helper (a patch file that names no kind, a draft
             // model), and a good repository then read "Not checked".
-            let judged = super::page_kind(Some(&s), &d);
+            let judged = super::page_kind(Some(&s), &d, known.newer_kinds);
             ff.architecture = judged.name.as_deref().and_then(architecture_text);
             ff.engine_knows = judged.supported;
             ff.cant_open_why = judged.why;
@@ -1289,7 +1310,7 @@ async fn repo_item<P: Plans>(
             if judged.supported != Some(false) {
                 match RATE_LIMIT.noted(hub.kind(repo, &d.commit, &file).await) {
                     Ok(Some(kind)) => {
-                        if let Some(check) = kind.check(super::dev_engine())
+                        if let Some(check) = kind.check(known.newer_kinds)
                             && !check.opens()
                         {
                             ff.architecture = architecture_text(&kind.name);
@@ -1310,7 +1331,7 @@ async fn repo_item<P: Plans>(
             f.problem.get_or_insert(problem_of(&err));
             // What the listing says about the files, when the header cannot be read.
             if let Some(g) = &d.gguf {
-                let judged = super::page_kind(None, &d);
+                let judged = super::page_kind(None, &d, known.newer_kinds);
                 f.file_facts = Some(FileFacts {
                     architecture: g.architecture.as_deref().and_then(architecture_text),
                     // A hint from the repository's first file: it may say "no", never "yes".
