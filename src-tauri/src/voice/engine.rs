@@ -563,8 +563,10 @@ impl Runs {
         }
     }
 
-    /// A run of `kind` for `model_id` ended at `now`.
-    fn release(&mut self, model_id: &str, kind: RunKind, now: Instant) {
+    /// A run of `kind` for `model_id` ended at `now`. A read aloud's model is kept for the
+    /// reply's next part only while the engine is on (`engine_on`): one the engine was stopped
+    /// under keeps nothing, so a clip of another model does not wait for an engine that is off.
+    fn release(&mut self, model_id: &str, kind: RunKind, engine_on: bool, now: Instant) {
         if let Some(held) = &mut self.held {
             held.runs = held.runs.saturating_sub(1);
             if kind == RunKind::Clip {
@@ -574,7 +576,7 @@ impl Runs {
                 self.held = None;
             }
         }
-        if kind == RunKind::ReadAloud {
+        if kind == RunKind::ReadAloud && engine_on {
             self.kept = Some((model_id.to_owned(), now + READ_ALOUD_KEEPS));
         }
     }
@@ -604,9 +606,10 @@ impl Drop for RunHeld {
         };
         {
             let mut state = engine.state();
+            let engine_on = state.slot.is_some();
             state
                 .runs
-                .release(&self.model_id, self.kind, Instant::now());
+                .release(&self.model_id, self.kind, engine_on, Instant::now());
             engine.show_runs(&mut state);
         }
         engine.runs_changed.notify_waiters();
@@ -970,8 +973,10 @@ impl VoiceEngine {
     }
 
     /// Takes the server (running or starting) out of the state and tells it to stop for
-    /// `why`. Its end is kept to wait for.
+    /// `why`. Its end is kept to wait for. The model of the last read aloud is no longer kept
+    /// for the reply's next part: nothing is loaded to keep (Task RW3).
     fn retire(&self, state: &mut State, why: &'static str) {
+        state.runs.kept = None;
         if let Some(slot) = state.slot.take() {
             slot.stop.fire(why);
             state.ending.push(slot.ended);

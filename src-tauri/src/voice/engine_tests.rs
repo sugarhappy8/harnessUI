@@ -2295,6 +2295,41 @@ async fn a_read_aloud_that_waits_behind_a_clip_when_the_engine_stops_is_cancelle
     assert!(!engine.status().behind_clip);
 }
 
+/// Task RW3 (C-2): a stopped engine keeps no model for a reply's next part. A clip of another
+/// model asked within [`READ_ALOUD_KEEPS`] of a read aloud, after the engine was stopped, starts
+/// at once instead of waiting out the keep for an engine that is off: after a read aloud that
+/// ended, and after one the stop cut short (its run ends after the stop).
+#[tokio::test]
+async fn after_a_stop_a_clip_of_another_model_does_not_wait_for_the_last_read_alouds_model() {
+    for cut_short in [false, true] {
+        let fake = Fake::new();
+        let engine = fake.engine();
+        let mut on = ClipsOn::new(&engine).await;
+        if cut_short {
+            fake.plan_answer(Answer::Waits(Arc::new(Notify::new())));
+            let read = on.read("Hello.", KOKORO);
+            until(|| fake.spoken() == ["Hello."]).await;
+            engine.stop().await;
+            assert_eq!(read.await.unwrap().unwrap_err().code, "voice_cancelled");
+        } else {
+            on.read("Hello.", KOKORO).await.unwrap().unwrap();
+            engine.stop().await;
+        }
+        let asked = std::time::Instant::now();
+        let clip = on.start("One.", QWEN).await;
+        assert_eq!(
+            on.ended(&clip.id).await.state,
+            crate::voice::dto::VoiceClipState::Done
+        );
+        assert!(
+            asked.elapsed() < READ_ALOUD_KEEPS / 2,
+            "cut short {cut_short}: the clip waited {:?}",
+            asked.elapsed()
+        );
+        assert_eq!(fake.spoken(), ["Hello.", "One."]);
+    }
+}
+
 /// Lets what can run now run, on the real clock.
 async fn settle_real() {
     tokio::time::sleep(Duration::from_millis(50)).await;
