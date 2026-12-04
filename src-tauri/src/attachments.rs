@@ -856,6 +856,9 @@ async fn save_image(
 
 /// Writes `bytes` to `path` (under another name first, then given its own) unless a file is
 /// there already: another attachment's, of the same bytes. Returns whether it wrote it.
+/// 0.3.0 (Task RW2): the bytes are on the disk before the file gets its name, and a file under
+/// the name that does not hold as many bytes (a power cut left it empty or short) is written
+/// again.
 fn write_new(path: &std::path::Path, bytes: &[u8]) -> AppResult<bool> {
     write_new_with(path, bytes, |from, to| std::fs::rename(from, to))
 }
@@ -871,18 +874,25 @@ fn write_new_with(
     bytes: &[u8],
     rename: fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
 ) -> AppResult<bool> {
-    if path.exists() {
+    if holds(path, bytes) {
         return Ok(false);
     }
     let tmp = temporary_name(path);
-    if let Err(e) = std::fs::write(&tmp, bytes).and_then(|()| rename(&tmp, path)) {
+    let written = crate::voice::voices::write_synced(&tmp, bytes).and_then(|()| rename(&tmp, path));
+    if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
-        if path.is_file() {
+        if holds(path, bytes) {
             return Ok(false);
         }
         return Err(AppError::internal(e.to_string()));
     }
     Ok(true)
+}
+
+/// Whether a file under `path` holds as many bytes as `bytes`: the same bytes, as its name is
+/// their hash, unless a power cut left it empty or short (Task RW2).
+fn holds(path: &std::path::Path, bytes: &[u8]) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == bytes.len() as u64)
 }
 
 /// The name a file for `path` is written under first, its own for each call: `path`'s name
@@ -895,6 +905,74 @@ fn temporary_name(path: &std::path::Path) -> std::path::PathBuf {
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     path.with_file_name(format!("{name}.{}-{n}.tmp", std::process::id()))
+}
+
+/// How old a send's file under its other name must be before [`sweep_temporary`] removes it:
+/// a newer one may be a send of another copy of the app still running (Task RW2).
+const TEMPORARY_QUIET: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// At start-up: removes the files in the attachments folder `dir` that a send wrote under
+/// another name and never gave their own (the app closed, or the power went, in between),
+/// once they are [`TEMPORARY_QUIET`] old. Only a file named as this code names one
+/// ([`is_temporary_name`]) is touched. Returns how many went; only that count is logged
+/// (Task RW2, the FW2 leftover).
+pub(crate) fn sweep_temporary(dir: &std::path::Path, now: std::time::SystemTime) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let swept = entries
+        .flatten()
+        .filter(|entry| {
+            // Never a link or a folder: only a file of its own.
+            entry.file_type().is_ok_and(|kind| kind.is_file())
+                && entry.file_name().to_str().is_some_and(is_temporary_name)
+                && entry
+                    .metadata()
+                    .and_then(|meta| meta.modified())
+                    .is_ok_and(|written| {
+                        now.duration_since(written)
+                            .is_ok_and(|age| age >= TEMPORARY_QUIET)
+                    })
+        })
+        .filter(|entry| std::fs::remove_file(entry.path()).is_ok())
+        .count();
+    if swept > 0 {
+        tracing::info!(
+            files = swept,
+            "attachment files a send left unfinished were swept"
+        );
+    }
+    swept
+}
+
+/// Whether `name` is one [`temporary_name`] gives (`<sha>.<ext>.<pid>-<n>.tmp`), or the one
+/// a send gave before Task FW2 (`<sha>.tmp`): the hash in lowercase hex.
+fn is_temporary_name(name: &str) -> bool {
+    let is_sha = |text: &str| {
+        text.len() == 64
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let Some(stem) = name.strip_suffix(".tmp") else {
+        return false;
+    };
+    if is_sha(stem) {
+        return true;
+    }
+    let Some((own, count)) = stem.rsplit_once('.') else {
+        return false;
+    };
+    let Some((sha, ext)) = own.split_once('.') else {
+        return false;
+    };
+    is_sha(sha)
+        && !ext.is_empty()
+        && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+        && count
+            .split_once('-')
+            .is_some_and(|(pid, n)| is_number(pid) && is_number(n))
 }
 
 /// Task FW1: deletes the file at `path` when this call `written` it ([`write_new`]) and its
@@ -3160,6 +3238,105 @@ pub(crate) mod tests {
         assert!(first.expect("the first send"), "the first send wrote it");
         assert_eq!(files_in(&dir), [format!("{}.png", "ef".repeat(32))]);
         assert_eq!(std::fs::read(&path).unwrap(), b"picture");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 0.3.0 (Task RW2, R2-31): a send's file is on the disk before it is given its own name,
+    /// so a power cut after the rename never leaves an empty or short file under that name.
+    #[tokio::test]
+    async fn a_sends_file_is_on_the_disk_before_it_gets_its_name() {
+        let (_store, _chat, dir) = sending("synced").await;
+        let path = dir.join(format!("{}.png", "aa".repeat(32)));
+        let got = write_new_with(&path, b"picture", |from, to| {
+            if !crate::voice::voices::was_synced(from) {
+                return Err(std::io::Error::other(
+                    "given its name before its bytes were on the disk",
+                ));
+            }
+            std::fs::rename(from, to)
+        });
+        match got {
+            Ok(written) => assert!(written, "this send wrote it"),
+            Err(e) => panic!("not written: {}", e.details),
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), b"picture");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 0.3.0 (Task RW2, R2-31): a file under the name that does not hold as many bytes as the
+    /// send (left empty or short by a power cut) is written again, not trusted for every later
+    /// attachment of the same bytes; one of the right length is used as it is.
+    #[tokio::test]
+    async fn a_damaged_file_under_the_name_is_written_again() {
+        let (_store, _chat, dir) = sending("damaged").await;
+        for (left, label) in [(&b""[..], "empty"), (&b"pict"[..], "short")] {
+            let path = dir.join(format!("{}.png", "bb".repeat(32)));
+            std::fs::write(&path, left).unwrap();
+            assert!(
+                write_new(&path, b"picture").unwrap(),
+                "an {label} file is written again"
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), b"picture", "{label}");
+            assert!(
+                !write_new(&path, b"picture").unwrap(),
+                "a whole file is used as it is"
+            );
+            std::fs::remove_file(&path).unwrap();
+        }
+        assert_eq!(files_in(&dir), Vec::<String>::new(), "no .tmp is left");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 0.3.0 (Task RW2, FW2 leftover): at start, a send's file under its other name that the app
+    /// closed on (or a power cut left) goes once it is ten minutes old, in either name this code
+    /// gives it (`<sha>.<ext>.<pid>-<n>.tmp`, and `<sha>.tmp` from before Task FW2). A newer
+    /// one may be a send of another copy of the app still running, and stays; so does every
+    /// file this code does not name, and anything that is not a file.
+    #[tokio::test]
+    async fn a_sends_file_the_app_closed_on_is_swept_at_start() {
+        let (_store, _chat, dir) = sending("sweep").await;
+        let now = std::time::SystemTime::now();
+        let sha = "cd".repeat(32);
+        let aged = |name: &str, minutes: u64| {
+            let path = dir.join(name);
+            std::fs::write(&path, b"half").unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(now - std::time::Duration::from_secs(minutes * 60))
+                .unwrap();
+        };
+        aged(&format!("{sha}.png.4242-7.tmp"), 11);
+        aged(&format!("{sha}.tmp"), 11);
+        aged(&format!("{sha}.pdf.4242-8.tmp"), 1);
+        aged(&format!("{sha}.png"), 11);
+        aged("notes.tmp", 11);
+        aged(&format!("{}.png.4242-9.tmp", "CD".repeat(32)), 11);
+        aged(&format!("{sha}.png.42x-9.tmp"), 11);
+        std::fs::create_dir(dir.join(format!("{sha}.txt.1-2.tmp"))).unwrap();
+
+        assert_eq!(
+            sweep_temporary(&dir, now),
+            2,
+            "the two old files this code named"
+        );
+
+        let mut left = vec![
+            format!("{sha}.pdf.4242-8.tmp"),
+            format!("{sha}.png"),
+            format!("{sha}.png.42x-9.tmp"),
+            format!("{sha}.txt.1-2.tmp"),
+            format!("{}.png.4242-9.tmp", "CD".repeat(32)),
+            "notes.tmp".to_owned(),
+        ];
+        left.sort();
+        assert_eq!(files_in(&dir), left);
+        assert_eq!(
+            sweep_temporary(&dir.join("gone"), now),
+            0,
+            "no folder yet: nothing to do"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

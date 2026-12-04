@@ -504,6 +504,13 @@ pub fn run() {
             }
             // A voice's folder the app closed on before its row was saved goes too.
             tauri::async_runtime::block_on(voice::voices::sweep_orphans(&store, &voice_folder));
+            // So does a send's file the app closed on before it was given its name (Task RW2),
+            // off this thread: the attachments folder holds every attached file.
+            if let Ok(attached) = attachments::store_dir(&handle) {
+                tauri::async_runtime::spawn_blocking(move || {
+                    attachments::sweep_temporary(&attached, std::time::SystemTime::now())
+                });
+            }
             app.manage(voice::clips::Clips::new(voice::clips::ClipDeps {
                 store: store.clone(),
                 speaker: voice_engine.clone(),

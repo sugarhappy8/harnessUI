@@ -672,7 +672,7 @@ fn write_reference_with(
 
 /// Writes `bytes` to a new file at `path` and waits until they are on the disk, so a power
 /// cut after the rename that follows never leaves an empty or half-written reference.
-pub(super) fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut file = std::fs::File::create(path)?;
     std::io::Write::write_all(&mut file, bytes)?;
     file.sync_all()?;
@@ -687,7 +687,7 @@ static SYNCED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new()
 
 /// Whether `path` was written by [`write_synced`], in a test.
 #[cfg(test)]
-pub(super) fn was_synced(path: &Path) -> bool {
+pub(crate) fn was_synced(path: &Path) -> bool {
     SYNCED.lock().unwrap().iter().any(|p| p == path)
 }
 
