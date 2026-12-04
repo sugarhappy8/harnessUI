@@ -55,6 +55,9 @@ pub struct VoiceEngineStatus {
     pub note: Option<ProcessorNote>,
     /// Why it failed; `None` unless `state` is failed.
     pub error: Option<AppError>,
+    /// A read aloud for another voice model waits for the clip being made to have all its
+    /// pieces (Task RW1): the reply's note says so meanwhile.
+    pub behind_clip: bool,
 }
 
 impl PartialEq for VoiceEngineStatus {
@@ -75,6 +78,7 @@ impl PartialEq for VoiceEngineStatus {
             && self.model_id == other.model_id
             && self.on_processor == other.on_processor
             && self.note == other.note
+            && self.behind_clip == other.behind_clip
             && same_error
     }
 }
@@ -349,6 +353,30 @@ pub struct VoiceClipsPage {
     pub next: Option<String>,
 }
 
+/// What deleting a clip did with its sound file: the answer of `voice_clip_delete` (Task RW1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceClipDeleted {
+    /// Its sound file: removed, none kept, not in the Voice folder, or not removed.
+    pub sound: VoiceClipSound,
+}
+
+/// What became of a deleted clip's sound file: `"removed"`, `"noSound"`, `"notFound"` or
+/// `"notRemoved"`. The row keeps the file relative to the Voice folder, so a clip made before
+/// the folder was changed has its sound file in the earlier folder, where it stays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VoiceClipSound {
+    /// It was in the Voice folder and was removed.
+    Removed,
+    /// The clip kept no sound file (or there was no such clip).
+    NoSound,
+    /// It was not in the Voice folder: made in an earlier one, or removed already.
+    NotFound,
+    /// It is in the Voice folder and could not be removed.
+    NotRemoved,
+}
+
 /// An installed voice model, as `voice_models` lists it and `voice_model_prepare` answers it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -502,7 +530,7 @@ mod tests {
         let stopped = serde_json::to_value(VoiceEngineStatus::default()).unwrap();
         assert_eq!(
             stopped,
-            json!({"state": "stopped", "modelId": null, "onProcessor": false, "note": null, "error": null})
+            json!({"state": "stopped", "modelId": null, "onProcessor": false, "note": null, "error": null, "behindClip": false})
         );
         let failed = VoiceEngineStatus {
             state: EngineState::Failed,
@@ -515,11 +543,13 @@ mod tests {
                 "Try again, or pick a smaller model.",
                 "exit status 1",
             )),
+            behind_clip: true,
         };
         assert_eq!(
             serde_json::to_value(failed).unwrap(),
             json!({
                 "state": "failed", "modelId": "catalog:kokoro-82m", "onProcessor": false, "note": null,
+                "behindClip": true,
                 "error": {
                     "code": "voice_engine_failed",
                     "message": "The voice engine could not start.",
@@ -547,6 +577,7 @@ mod tests {
                 on_processor: true,
                 note: Some(note),
                 error: None,
+                behind_clip: false,
             };
             assert_eq!(serde_json::to_value(status).unwrap()["note"], json!(word));
         }
@@ -574,6 +605,13 @@ mod tests {
         assert_ne!(
             VoiceEngineStatus {
                 on_processor: true,
+                ..VoiceEngineStatus::default()
+            },
+            VoiceEngineStatus::default()
+        );
+        assert_ne!(
+            VoiceEngineStatus {
+                behind_clip: true,
                 ..VoiceEngineStatus::default()
             },
             VoiceEngineStatus::default()

@@ -38,6 +38,7 @@ import type {
   Voice,
   VoiceChoice,
   VoiceClip,
+  VoiceClipDeleted,
   VoiceClipsPage,
   VoiceDownloadGroup,
   VoiceEngineStatus,
@@ -94,6 +95,11 @@ export interface VoiceState {
   speed: number;
   /** The clip Create last started here; the view brings its card into sight. */
   startedClip: string | null;
+  /** What the latest clip delete did with a sound file it did not remove (Task RW1): not in the
+   *  Voice folder (a clip made in an earlier one keeps its file there), or not removable; `null`
+   *  once it was removed, or there was none, and again when a clip is started. Said under the
+   *  clips, since the clip's card is gone. */
+  deletedSound: Extract<VoiceClipDeleted["sound"], "notFound" | "notRemoved"> | null;
   /** The models being loaded once so their voices are known (`prepareModel`), by id, for as
    *  long as that takes: the voice picker and Create say so meanwhile. */
   gettingVoices: string[];
@@ -207,6 +213,7 @@ export interface VoiceState {
   cancelClip(id: string): Promise<void>;
   /** *Show older*: the page of clips after the ones held; nothing when there is none. */
   loadMoreClips(): Promise<void>;
+  /** Deletes a clip; what became of a sound file it did not remove is `deletedSound`. */
   deleteClip(id: string): Promise<void>;
   clipBytes(id: string): Promise<ArrayBuffer>;
   saveClipAs(id: string, path: string): Promise<void>;
@@ -673,6 +680,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
     text: "",
     speed: 1,
     startedClip: null,
+    deletedSound: null,
     gettingVoices: [],
     doneDownloads: [],
     makeVoiceOpen: false,
@@ -839,7 +847,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
     startClip: async (text, modelId, voice) => {
       const clip = await api.voiceClipStart(text, modelId, voice);
       get().applyClip(clip);
-      set({ startedClip: clip.id });
+      set({ startedClip: clip.id, deletedSound: null });
       return clip;
     },
     cancelClip: (id) => api.voiceClipCancel(id),
@@ -850,8 +858,9 @@ export const useVoice = create<VoiceState>()((set, get) => {
       set((s) => ({ clips: withClips(s.clips, page.clips), next: page.next }));
     },
     deleteClip: async (id) => {
-      await api.voiceClipDelete(id);
-      set((s) => ({ clips: s.clips.filter((c) => c.id !== id) }));
+      const { sound } = await api.voiceClipDelete(id);
+      const kept = sound === "notFound" || sound === "notRemoved" ? sound : null;
+      set((s) => ({ clips: s.clips.filter((c) => c.id !== id), deletedSound: kept }));
     },
     clipBytes: (id) => api.voiceClipBytes(id),
     saveClipAs: (id, path) => api.voiceClipSaveAs(id, path),
@@ -883,7 +892,7 @@ useStudio.subscribe((now, before) => {
 });
 
 /** Follows Voice's backend: `voice-engine`, `voice-clip` and `voice-models-changed` (which reads
- *  the models again), and the app's downloads through the store Studio follows them with
+ *  the preferences and the models again), and the app's downloads through the store Studio follows them with
  *  (./downloads): each `download-progress` keeps the download groups up, which a suggested
  *  model's card reads, and a voice model's download that is done joins `doneDownloads` (and, for
  *  a repository whose page was read, marks the page's pair installed: Task W5); done or
@@ -913,7 +922,11 @@ export function followVoice(): () => void {
     ),
     listenInEffect(() =>
       api.onVoiceModelsChanged(() => {
-        if (!stopped) again();
+        if (stopped) return;
+        // Task RW1: a voice or model deleted is taken out of the preferences that named it, and
+        // this event says so: they are read again first, so the models are read against them.
+        const s = useVoice.getState();
+        if (s.loaded) s.refreshPrefs().then(again, s.fail);
       }),
     ),
     followDownloads((group) => {

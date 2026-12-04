@@ -205,7 +205,7 @@ describe("Settings → Voice", () => {
     expect(screen.queryByText("Voice runs on the processor while Studio is working.")).toBeNull();
   });
 
-  it("changes the folder for new clips and voices, says those made before show again only from the old folder, and goes back to the default", async () => {
+  it("changes the folder for new clips and voices, says those made before keep their files in the old folder, and goes back to the default", async () => {
     await shown();
     dialog.open.mockResolvedValue("/home/me/Voice clips");
     await click(screen.getByRole("button", { name: "Change…" }));
@@ -213,7 +213,7 @@ describe("Settings → Voice", () => {
     expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ folder: "/home/me/Voice clips" });
     screen.getByText("/home/me/Voice clips");
     screen.getByText(
-      "New clips and voices go to the new folder. Those made before stay in the old one, and show again only when you change the folder back.",
+      "New clips and voices go to the new folder. Those made before keep their files in the old one: they work again only when you change the folder back, and deleting one leaves its file there.",
     );
     await click(screen.getByRole("button", { name: "Use the default folder" }));
     expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ folder: null });
@@ -237,7 +237,7 @@ describe("Settings → Voice", () => {
     expect(screen.queryByRole("button", { name: "Use the default folder" })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Change…" }));
     expect(live!.textContent).toBe(
-      "New clips and voices go to the new folder. Those made before stay in the old one, and show again only when you change the folder back.",
+      "New clips and voices go to the new folder. Those made before keep their files in the old one: they work again only when you change the folder back, and deleting one leaves its file there.",
     );
   });
 

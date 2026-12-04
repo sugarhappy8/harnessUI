@@ -504,6 +504,13 @@ pub fn run() {
             }
             // A voice's folder the app closed on before its row was saved goes too.
             tauri::async_runtime::block_on(voice::voices::sweep_orphans(&store, &voice_folder));
+            // So does a send's file the app closed on before it was given its name (Task RW2),
+            // off this thread: the attachments folder holds every attached file.
+            if let Ok(attached) = attachments::store_dir(&handle) {
+                tauri::async_runtime::spawn_blocking(move || {
+                    attachments::sweep_temporary(&attached, std::time::SystemTime::now())
+                });
+            }
             app.manage(voice::clips::Clips::new(voice::clips::ClipDeps {
                 store: store.clone(),
                 speaker: voice_engine.clone(),
@@ -666,6 +673,10 @@ pub fn run() {
             handle.exit(0);
         }
         if let RunEvent::Exit = event {
+            // 0.3.0 Task RW1: the voice engine starts nothing more, so a clip that waited its
+            // turn starts no llama-server while the app ends (nothing would stop it on macOS
+            // and Linux). Taken before anything here waits, and never let go.
+            voice::hold_starts_for_good(handle);
             // Stop llama-server cleanly; the Job Object / reaper is the backstop.
             if let Some(state) = handle.try_state::<state::AppState>() {
                 let runtime = state.runtime.clone();

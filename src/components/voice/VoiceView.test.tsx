@@ -284,7 +284,7 @@ describe("with clips made and no model left (WW1 R2-01)", () => {
 
   it("the last clip deleted with no model brings the first run back", async () => {
     await showVoice({ models: models([]), clips: [clip({ id: "only" })] });
-    vi.mocked(api.voiceClipDelete).mockResolvedValue(undefined);
+    vi.mocked(api.voiceClipDelete).mockResolvedValue({ sound: "removed" });
     await act(async () => useVoice.getState().deleteClip("only"));
     await flush();
     expect(screen.queryByRole("region", { name: "Clips" })).toBeNull();
@@ -499,7 +499,7 @@ describe("the processor note", () => {
   it("is one line under the top bar, in the design's words, while the engine runs on the processor", async () => {
     await showVoice({
       models: models([KOKORO]),
-      engine: { state: "ready", modelId: KOKORO.id, onProcessor: true, note: "chatFillsCard", error: null },
+      engine: { state: "ready", modelId: KOKORO.id, onProcessor: true, note: "chatFillsCard", error: null, behindClip: false },
     });
     const note = screen.getByRole("status");
     expect(note.textContent).toBe(
@@ -509,9 +509,9 @@ describe("the processor note", () => {
     const bar = screen.getByRole("banner");
     expect(bar.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(note.compareDocumentPosition(screen.getByRole("main")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    await act(async () => heard.engine!({ state: "ready", modelId: KOKORO.id, onProcessor: true, note: "studioWorking", error: null }));
+    await act(async () => heard.engine!({ state: "ready", modelId: KOKORO.id, onProcessor: true, note: "studioWorking", error: null, behindClip: false }));
     expect(screen.getByRole("status").textContent).toBe("Voice runs on the processor while Studio is working.");
-    await act(async () => heard.engine!({ state: "ready", modelId: KOKORO.id, onProcessor: true, note: "cardFailed", error: null }));
+    await act(async () => heard.engine!({ state: "ready", modelId: KOKORO.id, onProcessor: true, note: "cardFailed", error: null, behindClip: false }));
     expect(screen.getByRole("status").textContent).toBe(
       "Voice could not start on the graphics card, so it runs on the processor.",
     );
@@ -520,7 +520,7 @@ describe("the processor note", () => {
   it("is not shown on the graphics card, nor once the engine has stopped", async () => {
     await showVoice({ models: models([KOKORO]), engine: { ...ENGINE, state: "ready", modelId: KOKORO.id } });
     expect(screen.queryByRole("status")).toBeNull();
-    await act(async () => heard.engine!({ state: "ready", modelId: KOKORO.id, onProcessor: true, note: "studioWorking", error: null }));
+    await act(async () => heard.engine!({ state: "ready", modelId: KOKORO.id, onProcessor: true, note: "studioWorking", error: null, behindClip: false }));
     expect(screen.getByRole("status")).toBeTruthy();
     await act(async () => heard.engine!(ENGINE));
     expect(screen.queryByRole("status")).toBeNull();
@@ -546,18 +546,18 @@ describe("failures", () => {
       nextStep: "Try again, or pick a smaller model.",
       details: "exit status 1",
     };
-    await act(async () => heard.engine!({ state: "failed", modelId: KOKORO.id, onProcessor: false, note: null, error: failed }));
+    await act(async () => heard.engine!({ state: "failed", modelId: KOKORO.id, onProcessor: false, note: null, error: failed, behindClip: false }));
     const banner = screen.getByRole("alert");
     within(banner).getByText("The voice engine could not start.");
     within(banner).getByText("Try again, or pick a smaller model.");
-    await act(async () => heard.engine!({ state: "ready", modelId: KOKORO.id, onProcessor: false, note: null, error: null }));
+    await act(async () => heard.engine!({ state: "ready", modelId: KOKORO.id, onProcessor: false, note: null, error: null, behindClip: false }));
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("an engine failure dismissed stays away while the engine has not changed: Get models opened and closed, Voice shown again (WW1 R1-2)", async () => {
     await showVoice({ models: models([KOKORO]) });
     const failed: ErrorInfo = { code: "voice_engine_failed", message: "The voice engine could not start.", nextStep: "", details: "" };
-    const status = { state: "failed", modelId: KOKORO.id, onProcessor: false, note: null, error: failed } as const;
+    const status = { state: "failed", modelId: KOKORO.id, onProcessor: false, note: null, behindClip: false, error: failed } as const;
     await act(async () => heard.engine!({ ...status }));
     await click(within(screen.getByRole("alert")).getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByRole("alert")).toBeNull();
@@ -575,7 +575,7 @@ describe("failures", () => {
     expect(api.voiceEngineStatus).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("alert")).toBeNull();
     // The engine started again and failed again: that failure is said.
-    await act(async () => heard.engine!({ state: "starting", modelId: KOKORO.id, onProcessor: false, note: null, error: null }));
+    await act(async () => heard.engine!({ state: "starting", modelId: KOKORO.id, onProcessor: false, note: null, behindClip: false, error: null }));
     await act(async () => heard.engine!({ ...status }));
     within(screen.getByRole("alert")).getByText("The voice engine could not start.");
   });

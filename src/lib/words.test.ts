@@ -1589,9 +1589,14 @@ describe("Voice's words (0.3.0)", () => {
     expect(c.noCopy).toBe("The text could not be copied.");
     expect(c.makeAgain).toBe("Make again");
     expect(c.delete).toBe("Delete");
+    // Task RW1: a clip made in an earlier Voice folder keeps its sound file there.
     expect(c.confirmDelete).toBe(
-      "Delete this clip? Its sound is removed from this computer. A copy you saved elsewhere stays.",
+      "Delete this clip? Its sound file is removed from the Voice folder. A clip made in an earlier Voice folder keeps its sound file there, and a copy you saved elsewhere stays.",
     );
+    expect(c.soundNotFound).toBe(
+      "The clip was deleted. Its sound file was not in the Voice folder: a clip made in an earlier Voice folder keeps its sound file there.",
+    );
+    expect(c.soundNotRemoved).toBe("The clip was deleted, but its sound file could not be removed from the Voice folder.");
     expect(c.details).toBe("Details");
     // A failed clip the backend gave no reason for: it still says so.
     expect(c.failed).toBe("This clip could not be made.");
@@ -1641,12 +1646,14 @@ describe("Make a voice's words (0.3.0)", () => {
     expect(m.drop).toBe("Drop audio files here");
     expect(m.choose).toBe("Choose files");
     expect(m.fileType).toBe("Audio");
-    expect(m.kinds).toBe("MP3, WAV, FLAC or OGG, up to 524 MB a file and 30 minutes in all.");
+    expect(m.kinds).toBe("MP3, WAV, FLAC or OGG (Vorbis), up to 524 MB a file and 30 minutes in all.");
     expect(m.advice).toBe("1 to 2 minutes of clear speech by one person, with no music, makes the best voice.");
     expect(m.files).toBe("Files");
     expect(m.reading).toBe("Reading…");
     expect(m.readingAll).toBe("Reading the files…");
-    expect(m.notAudio).toBe("This kind of file can't be read. Use MP3, WAV, FLAC or OGG.");
+    expect(m.notAudio).toBe("This kind of file can't be read. Use MP3, WAV, FLAC or OGG (Vorbis).");
+    // Task RW2: Opus sound (phone and chat voice notes) is not read; the backend says the same.
+    expect(m.notOpus).toBe("Opus files can't be read. Use MP3, WAV, FLAC or OGG (Vorbis).");
     expect(m.remove).toBe("Remove");
     expect(m.speechFound(0)).toBe("0 seconds of speech found.");
     expect(m.speechFound(1.4)).toBe("1 second of speech found.");
@@ -1765,7 +1772,7 @@ describe("Make a voice's words (0.3.0)", () => {
     expect(verdict.notChecked).toBe("Not checked yet");
     expect(verdict.reasons).toEqual({
       noSpeechPart: "It has no speech part.",
-      newerEngine: "It is made for a newer version of the voice engine.",
+      newerEngine: "It needs a newer version of the app. Check for updates.",
       songs: "It makes songs, not speech.",
       liveOnly: "It works only in live conversation.",
       noBackbone: "It has no model file to go with its speech part.",
@@ -1873,6 +1880,7 @@ describe("Read aloud's and Settings → Voice's words (0.3.0 W4)", () => {
     expect(READ_ALOUD.read).toBe("Read aloud");
     expect(READ_ALOUD.starting).toBe("Getting the voice ready…");
     expect(READ_ALOUD.stop).toBe("Stop reading");
+    expect(READ_ALOUD.behindClip).toBe("Waiting for the clip being made in Voice to finish.");
     expect(READ_ALOUD.noModel).toBe("Get a voice model to read replies aloud.");
     expect(READ_ALOUD.openVoice).toBe("Open Voice");
     expect(READ_ALOUD.nothing).toBe("This reply has no words to read aloud.");
@@ -1894,9 +1902,10 @@ describe("Read aloud's and Settings → Voice's words (0.3.0 W4)", () => {
     expect(v.runOn).toBe("Run voice on");
     expect(v.runOnChoice).toEqual({ auto: "Automatic", processor: "Processor only" });
     expect(v.defaultFolder).toBe("harnessUI/voice in your home folder");
-    // Task FW2: what was made before stays in the old folder, found again only from there.
+    // Task FW2: what was made before stays in the old folder, found again only from there; and
+    // Task RW1: deleting one leaves its file there.
     expect(v.folderChanged).toBe(
-      "New clips and voices go to the new folder. Those made before stay in the old one, and show again only when you change the folder back.",
+      "New clips and voices go to the new folder. Those made before keep their files in the old one: they work again only when you change the folder back, and deleting one leaves its file there.",
     );
     expect(v.changeFolder).toBe("Change…");
     expect(v.manage).toBe("Manage voices");

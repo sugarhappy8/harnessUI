@@ -17,7 +17,7 @@ use voice::wav::{self, Pcm};
 use super::*;
 use crate::error::{AppError, AppResult};
 use crate::studio::test_support::Scratch;
-use crate::voice::dto::{VoiceChoice, VoiceClip, VoiceClipState};
+use crate::voice::dto::{VoiceChoice, VoiceClip, VoiceClipSound, VoiceClipState};
 use crate::voice::errors::{self, notes};
 
 /// The fake engine's samples a second.
@@ -661,6 +661,45 @@ async fn the_engine_stopping_while_speaking_a_clip_says_to_make_it_again() {
     );
 }
 
+/// 0.3.0 (Task RW1, R2-36): a clip that failed says to make it again, which its card offers
+/// (*Make again*), never "Try again", which it has no button for: the engine that could not
+/// start, no whole answer, and a sound that could not be read.
+#[tokio::test]
+async fn a_failed_clip_s_next_step_names_make_again_which_its_card_offers() {
+    for (failure, next) in [
+        (
+            errors::engine_not_started("its lines"),
+            "Make it again, or pick a smaller model.",
+        ),
+        (
+            errors::speech_not_finished("timed out"),
+            "Make it again. If it keeps happening, try a smaller model.",
+        ),
+        (
+            errors::sound_unreadable("not a WAV file"),
+            "Make it again. If it keeps happening, try another model.",
+        ),
+    ] {
+        let mut s = setup().await;
+        s.speaker.answer([Answer::Fail(failure.clone())]);
+        let started = s.start("Hello.", "kokoro", VoiceChoice::Default).await;
+        let events = s.until_ended(&started.id).await;
+        let error = events
+            .last()
+            .unwrap()
+            .error
+            .clone()
+            .expect("the card says why");
+        assert_eq!(
+            (error.message.as_str(), error.next_step.as_str()),
+            (failure.message.as_str(), next)
+        );
+        // The row keeps the same words, so the card says it again when Voice is opened.
+        let page = s.clips.page(None).await.unwrap();
+        assert_eq!(page.clips[0].error.as_ref().unwrap().next_step, next);
+    }
+}
+
 #[tokio::test]
 async fn a_clip_stopped_by_the_engine_and_not_by_the_person_fails_and_says_why() {
     // The engine was stopped at the second piece (Stop in Settings, an update), or it gave
@@ -861,6 +900,76 @@ async fn a_voice_whose_recording_is_missing_fails_the_clip_before_speaking() {
     assert_eq!(s.row(&started.id).await.unwrap().file, None);
 }
 
+/// Clip B, queued behind clip A (held at its first piece), once `meanwhile` has run and A has
+/// ended: the events of B until it ended, and what the engine was asked.
+async fn queued_behind_a_clip_while(
+    s: &mut Setup,
+    model: &str,
+    voice: VoiceChoice,
+    meanwhile: impl AsyncFnOnce(&Setup),
+) -> (Vec<VoiceClip>, Vec<String>) {
+    let go = Arc::new(Notify::new());
+    s.speaker.answer([Answer::Hold(go.clone())]);
+    let first = s.start("A one.", "kokoro", VoiceChoice::Default).await;
+    s.speaker.until_asked(1).await;
+    let second = s.start("B one. B two.", model, voice).await;
+    meanwhile(s).await;
+    go.notify_one();
+    s.until_ended(&first.id).await;
+    let events = s.until_ended(&second.id).await;
+    (events, s.speaker.inputs())
+}
+
+#[tokio::test]
+async fn a_queued_clip_whose_model_was_deleted_meanwhile_fails_as_no_model() {
+    let mut s = setup().await;
+    let (events, asked) =
+        queued_behind_a_clip_while(&mut s, "soprano", VoiceChoice::Default, async |s| {
+            s.store.delete_voice_model("soprano").await.unwrap();
+        })
+        .await;
+
+    assert_eq!(
+        asked,
+        ["A one."],
+        "nothing is asked of a model that is gone"
+    );
+    let failed = events.last().unwrap();
+    assert_eq!(failed.state, VoiceClipState::Failed);
+    assert_eq!(failed.pieces_done, 0);
+    let error = failed.error.as_ref().unwrap();
+    assert_eq!(error.code, "voice_no_model");
+    assert_eq!(error.message, errors::no_model().message);
+}
+
+#[tokio::test]
+async fn a_queued_clip_whose_voice_was_deleted_meanwhile_fails_as_voice_gone() {
+    let mut s = setup().await;
+    let (events, asked) = queued_behind_a_clip_while(&mut s, "chatterbox", own("tom"), async |s| {
+        // As deleting a voice does: its row, then its folder.
+        s.store.delete_voice("tom").await.unwrap();
+        let folder = reference_path(&s.folder(), "tom");
+        std::fs::remove_dir_all(folder.parent().unwrap()).unwrap();
+    })
+    .await;
+
+    assert_eq!(
+        asked,
+        ["A one."],
+        "nothing is asked in a voice that is gone"
+    );
+    let failed = events.last().unwrap();
+    assert_eq!(failed.state, VoiceClipState::Failed);
+    let error = failed.error.as_ref().unwrap();
+    assert_eq!(
+        (error.code.as_str(), error.message.as_str()),
+        ("not_found", errors::voice_gone().message.as_str()),
+        "not that the recording could not be read"
+    );
+    let said = serde_json::to_string(error).unwrap();
+    assert!(!said.contains("Tom") && !said.contains("tom"), "{said}");
+}
+
 // ---- one at a time -------------------------------------------------------------------------
 
 #[tokio::test]
@@ -1044,6 +1153,65 @@ async fn at_start_up_files_left_in_partial_that_no_working_clip_owns_are_removed
     );
 }
 
+/// Marks the file at `path` as last changed `minutes` ago.
+fn age(path: &Path, minutes: u64) {
+    let then = std::time::SystemTime::now() - Duration::from_secs(minutes * 60);
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(then)
+        .unwrap();
+}
+
+/// Task RW1: a clip's file whose row is gone, or keeps no file (the app closed between the
+/// write and the record, or a delete could not remove it), is removed at start-up once it
+/// is ten minutes old: another install of the app sharing the Voice folder may be writing it.
+#[tokio::test]
+async fn at_start_up_clip_files_no_clip_owns_are_removed_once_ten_minutes_old() {
+    let s = setup().await;
+    let put = |relative: &str, minutes: Option<u64>| -> PathBuf {
+        let path = s.folder().join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"a clip").unwrap();
+        if let Some(minutes) = minutes {
+            age(&path, minutes);
+        }
+        path
+    };
+    let new_id = || uuid::Uuid::new_v4().to_string();
+
+    // A clip and its file: kept, however old.
+    let done_id = new_id();
+    let done_file = format!("clips/2026-11/{done_id}.wav");
+    let done = VoiceClipRow {
+        file: Some(done_file.clone()),
+        ..clip_row(&done_id, "2026-11-02T07:00:00.000Z", ClipState::Done)
+    };
+    s.store.insert_voice_clip(done).await.unwrap();
+    let kept = put(&done_file, Some(60));
+    // A clip that keeps no file, and a file left with its id: removed.
+    let failed_id = new_id();
+    let failed = clip_row(&failed_id, "2026-12-02T07:00:00.000Z", ClipState::Failed);
+    s.store.insert_voice_clip(failed).await.unwrap();
+    let left = put(&format!("clips/2026-12/{failed_id}.wav"), Some(11));
+    // A file whose clip is gone: removed.
+    let orphan = put(&format!("clips/2026-12/{}.wav", new_id()), Some(11));
+    // The same, changed in the last ten minutes: kept.
+    let fresh = put(&format!("clips/2026-12/{}.wav", new_id()), Some(9));
+    // Not files the app makes: kept.
+    let not_an_id = put("clips/2026-12/notes.wav", Some(60));
+    let not_in_a_month = put(&format!("clips/{}.wav", new_id()), Some(60));
+    let not_a_clip = put(&format!("clips/2026-12/{}.txt", new_id()), Some(60));
+
+    repair(&s.store, &s.folder()).await.unwrap();
+    assert!(!left.exists(), "a file its clip does not keep goes");
+    assert!(!orphan.exists(), "a file no clip owns goes");
+    for stays in [&kept, &fresh, &not_an_id, &not_in_a_month, &not_a_clip] {
+        assert!(stays.exists(), "{stays:?} stays");
+    }
+}
+
 #[test]
 fn a_clip_whose_write_fails_halfway_leaves_no_partial_file() {
     let scratch = Scratch::new();
@@ -1062,6 +1230,46 @@ fn a_clip_whose_write_fails_halfway_leaves_no_partial_file() {
     assert!(failed.is_err());
     assert!(!folder.join(".partial").join("c1.wav").exists());
     assert!(!folder.join("clips").join("2026-12").join("c1.wav").exists());
+}
+
+#[test]
+fn a_clip_s_file_is_synced_to_the_disk_before_it_is_given_its_name() {
+    let scratch = Scratch::new();
+    let folder = scratch.path().join("voice");
+    write_clip(&folder, "c2", "clips/2026-12/c2.wav", &sound(1, 0.5)).unwrap();
+    let partial = folder.join(".partial").join("c2.wav");
+    assert!(
+        crate::voice::voices::was_synced(&partial),
+        "a power cut after the rename never leaves a half-written clip"
+    );
+    assert!(
+        folder
+            .join("clips")
+            .join("2026-12")
+            .join("c2.wav")
+            .is_file()
+    );
+    assert!(!partial.exists());
+}
+
+/// Task RW1: the clip's file is written, then its row is told; when the database refuses
+/// that, the file goes, and the card says the sound was not saved (not working for ever).
+#[tokio::test]
+async fn a_clip_whose_end_cannot_be_recorded_keeps_no_file_and_says_it_was_not_saved() {
+    let mut s = setup().await;
+    s.clips
+        .refuse_final_record
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let started = s.start("One. Two.", "kokoro", VoiceChoice::Default).await;
+    let events = s.until_ended(&started.id).await;
+
+    let failed = events.last().unwrap();
+    assert_eq!(failed.state, VoiceClipState::Failed);
+    assert_eq!(failed.pieces_done, 0, "its card offers no sound");
+    assert_eq!(failed.error.as_ref().unwrap().code, "voice_clip_not_saved");
+    assert!(s.clip_files().is_empty(), "{:?}", s.clip_files());
+    let row = s.row(&started.id).await.unwrap();
+    assert_eq!((row.state, row.file), (ClipState::Failed, None));
 }
 
 #[tokio::test]
@@ -1110,12 +1318,71 @@ async fn deleting_a_clip_removes_its_row_and_its_file() {
     let file = s.file(&started.id).await;
     assert!(file.exists());
 
-    s.clips.delete(&started.id).await.unwrap();
+    let deleted = s.clips.delete(&started.id).await.unwrap();
+    assert_eq!(deleted.sound, VoiceClipSound::Removed);
     assert!(s.row(&started.id).await.is_none());
     assert!(!file.exists());
     // Gone already, or never there: nothing to do.
-    s.clips.delete(&started.id).await.unwrap();
-    s.clips.delete("no-such-clip").await.unwrap();
+    let again = s.clips.delete(&started.id).await.unwrap();
+    assert_eq!(again.sound, VoiceClipSound::NoSound);
+    let never = s.clips.delete("no-such-clip").await.unwrap();
+    assert_eq!(never.sound, VoiceClipSound::NoSound);
+}
+
+/// Task RW1: the row keeps the clip's file relative to the Voice folder, so a clip made before
+/// the folder was changed has its sound in the earlier folder. Deleting it removes its row,
+/// leaves that file where it is, and says so: nothing claims a removal that did not happen.
+#[tokio::test]
+async fn deleting_a_clip_made_in_an_earlier_voice_folder_says_its_sound_file_stayed_there() {
+    let mut s = setup().await;
+    let started = s.start("Hello.", "kokoro", VoiceChoice::Default).await;
+    s.until_ended(&started.id).await;
+    let file = s.file(&started.id).await;
+    let elsewhere = s.scratch.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let mut prefs = prefs::load(&s.store).await;
+    prefs.folder = Some(elsewhere.to_string_lossy().into_owned());
+    prefs::save(&s.store, &prefs).await.unwrap();
+
+    let deleted = s.clips.delete(&started.id).await.unwrap();
+    assert_eq!(deleted.sound, VoiceClipSound::NotFound);
+    assert!(
+        s.row(&started.id).await.is_none(),
+        "the row goes all the same"
+    );
+    assert!(file.exists(), "the earlier folder is not touched");
+}
+
+#[tokio::test]
+async fn deleting_a_clip_that_kept_no_sound_says_there_was_none() {
+    let s = setup().await;
+    let failed = clip_row(
+        "kept-nothing",
+        "2026-12-02T07:00:00.000Z",
+        ClipState::Failed,
+    );
+    s.store.insert_voice_clip(failed).await.unwrap();
+    let deleted = s.clips.delete("kept-nothing").await.unwrap();
+    assert_eq!(deleted.sound, VoiceClipSound::NoSound);
+    assert!(s.row("kept-nothing").await.is_none());
+}
+
+#[tokio::test]
+async fn deleting_a_clip_whose_sound_file_cannot_be_removed_says_so() {
+    let s = setup().await;
+    let row = VoiceClipRow {
+        file: Some("clips/2026-12/stuck.wav".into()),
+        ..clip_row("stuck", "2026-12-02T07:00:00.000Z", ClipState::Done)
+    };
+    s.store.insert_voice_clip(row).await.unwrap();
+    // Not a file that can be removed: a folder in its place.
+    let in_place = s.folder().join("clips").join("2026-12").join("stuck.wav");
+    std::fs::create_dir_all(&in_place).unwrap();
+
+    let deleted = s.clips.delete("stuck").await.unwrap();
+    assert_eq!(deleted.sound, VoiceClipSound::NotRemoved);
+    assert!(s.row("stuck").await.is_none());
+    assert!(in_place.exists());
 }
 
 #[tokio::test]

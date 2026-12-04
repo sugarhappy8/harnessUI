@@ -249,7 +249,7 @@ describe("Make a voice: 1 Add audio", () => {
   it("says which files it reads and what makes the best voice", async () => {
     await openMakeVoice();
     expect(inDialog().getByText("Drop audio files here")).toBeTruthy();
-    expect(inDialog().getByText("MP3, WAV, FLAC or OGG, up to 524 MB a file and 30 minutes in all.")).toBeTruthy();
+    expect(inDialog().getByText("MP3, WAV, FLAC or OGG (Vorbis), up to 524 MB a file and 30 minutes in all.")).toBeTruthy();
     expect(inDialog().getByText("1 to 2 minutes of clear speech by one person, with no music, makes the best voice.")).toBeTruthy();
   });
 
@@ -273,7 +273,7 @@ describe("Make a voice: 1 Add audio", () => {
     await act(async () => dropped?.(["/home/me/notes.txt", READING]));
     await flush();
     expect(api.voiceReferenceAnalyze).toHaveBeenCalledWith([READING]);
-    expect(row("notes.txt").textContent).toContain("This kind of file can't be read. Use MP3, WAV, FLAC or OGG.");
+    expect(row("notes.txt").textContent).toContain("This kind of file can't be read. Use MP3, WAV, FLAC or OGG (Vorbis).");
     // While the files are read, each says so, and Next waits.
     expect(row("mira-reading.wav").textContent).toContain("Reading…");
     expect((button("Next") as HTMLButtonElement).disabled).toBe(true);
@@ -282,6 +282,15 @@ describe("Make a voice: 1 Add audio", () => {
     await flush();
     expect(row("mira-reading.wav").textContent).toContain("0:42");
     expect((button("Next") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("says a dropped Opus file is not read, and never sends it to be read (Task RW2)", async () => {
+    await openMakeVoice();
+    await act(async () => dropped?.(["/home/me/voice-note.opus", READING]));
+    await flush();
+    expect(api.voiceReferenceAnalyze).toHaveBeenCalledWith([READING]);
+    expect(row("voice-note.opus").textContent).toContain("Opus files can't be read. Use MP3, WAV, FLAC or OGG (Vorbis).");
+    expect(row("voice-note.opus").textContent).not.toContain("This kind of file");
   });
 
   it("takes a file off the list with Remove, and reads the rest again", async () => {

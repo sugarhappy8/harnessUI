@@ -28,7 +28,8 @@
 //!   keeps the same rules.
 //!   The reference is written under another name, put on the disk, then given its own name,
 //!   so a power cut never leaves an empty one under a saved voice.
-//! - **Delete** forgets the row, then removes what the app made in the voice's folder (its
+//! - **Delete** takes the voice out of the preferences (the default voice is then the model's
+//!   own), forgets the row, then removes what the app made in the voice's folder (its
 //!   reference, and a reference left half written) and the folder when nothing else is in
 //!   it. A clip spoken in the voice keeps its row and its sound.
 //! - **At start-up** a voice's folder that no row owns (the app closed between writing the
@@ -44,7 +45,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
-use tauri::State;
+use tauri::{Emitter, State};
 use voice::decode::{self, DecodeError, REFERENCE_RATE};
 use voice::reference::{
     self, CONSENT_TEXT, CONSENT_VERSION, CONSENT_WARNING, MAX_PARTS, MAX_REFERENCE_SECONDS,
@@ -93,7 +94,8 @@ const PARTIAL_END: &str = ".part";
 /// Task FW1: how long after its reference (or a half-written one) was last written a folder
 /// no voice owns is left alone at start-up: a voice being made in another copy of the app has
 /// its reference written before its row is saved, so it looks like an orphan for a moment.
-const ORPHAN_QUIET: Duration = Duration::from_secs(10 * 60);
+/// Clip files no clip owns get the same grace (`super::clips::repair`, Task RW1).
+pub(super) const ORPHAN_QUIET: Duration = Duration::from_secs(10 * 60);
 
 /// What a voice was made from: the one kind there is in 0.3.0.
 const KIND_REFERENCE: &str = "reference";
@@ -180,7 +182,8 @@ pub async fn voice_rename_voice(
     rename(&state.store, &id, &name).await
 }
 
-/// Deletes a voice: its row and what the app made in its folder.
+/// Deletes a voice: out of the preferences, its row and what the app made in its folder. When
+/// the preferences changed, the webview is told (`voice-models-changed`, which reads them again).
 #[tauri::command]
 pub async fn voice_delete_voice(
     window: tauri::WebviewWindow,
@@ -190,7 +193,10 @@ pub async fn voice_delete_voice(
 ) -> AppResult<()> {
     only_main_window(window.label())?;
     let folder = prefs::voice_folder(&app, &prefs::load(&state.store).await);
-    delete(&state.store, &folder, &id).await
+    let changed = || {
+        let _ = app.emit_to(crate::MAIN_WINDOW, super::models::MODELS_CHANGED, ());
+    };
+    delete(&state.store, &folder, &id, changed).await
 }
 
 /// A saved voice's reference recording, as a WAV.
@@ -352,10 +358,11 @@ fn file_problem(path: &Path, error: DecodeError) -> &'static str {
                 .extension()
                 .and_then(|e| e.to_str())
                 .map(str::to_ascii_lowercase);
-            if kind.is_some_and(|kind| READ_KINDS.contains(&kind.as_str())) {
-                errors::FILE_DAMAGED
-            } else {
-                errors::FILE_KIND_UNREADABLE
+            match kind.as_deref() {
+                Some("ogg" | "oga") => errors::FILE_OGG_UNREADABLE,
+                Some("opus") => errors::FILE_OPUS,
+                Some(kind) if READ_KINDS.contains(&kind) => errors::FILE_DAMAGED,
+                _ => errors::FILE_KIND_UNREADABLE,
             }
         }
     }
@@ -501,9 +508,16 @@ async fn read_again(path: &str, record: bool) -> AppResult<(Vec<f32>, Option<Sou
 }
 
 /// The SHA-256 of the file at `path`, in lowercase hex, and its size in bytes; `None` when it
-/// cannot be read. A file larger than `decode` reads is not read here either.
+/// cannot be read, or is not a regular file. A file larger than `decode` reads is not read
+/// here either.
 fn sha256_file(path: &Path) -> Option<(String, u64)> {
+    // Asked of the path first, as `decode_file` does: opening a pipe would wait for its other
+    // end, in the decode turn every other read waits for (Task RW2).
+    if !std::fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
     let file = std::fs::File::open(path).ok()?;
+    // Asked again of what was opened, which is the file that is hashed.
     if !file.metadata().ok()?.is_file() {
         return None;
     }
@@ -658,10 +672,23 @@ fn write_reference_with(
 
 /// Writes `bytes` to a new file at `path` and waits until they are on the disk, so a power
 /// cut after the rename that follows never leaves an empty or half-written reference.
-fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut file = std::fs::File::create(path)?;
     std::io::Write::write_all(&mut file, bytes)?;
-    file.sync_all()
+    file.sync_all()?;
+    #[cfg(test)]
+    SYNCED.lock().unwrap().push(path.to_path_buf());
+    Ok(())
+}
+
+/// The files [`write_synced`] waited for, in a test.
+#[cfg(test)]
+static SYNCED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether `path` was written by [`write_synced`], in a test.
+#[cfg(test)]
+pub(crate) fn was_synced(path: &Path) -> bool {
+    SYNCED.lock().unwrap().iter().any(|p| p == path)
 }
 
 /// Waits until the names in folder `folder` are on the disk (the rename of a reference), where
@@ -718,11 +745,27 @@ pub(crate) async fn rename(store: &store::Store, id: &str, name: &str) -> AppRes
     }
 }
 
-/// Deletes voice `id`: its row first, so it is gone from every list, then what the app made
-/// in its folder of the Voice folder `folder`. A voice already gone is nothing to do. The
-/// clips spoken in it keep their rows and their sound.
-pub(crate) async fn delete(store: &store::Store, folder: &Path, id: &str) -> AppResult<()> {
-    let Some(row) = store.delete_voice(id).await? else {
+/// Deletes voice `id`: first out of the preferences, so the default voice is the model's own
+/// when it was this one (Task RW1: Read aloud speaks in the saved default), and `changed` is
+/// called once that is saved, so the webview reads them again; then its row, so it is gone
+/// from every list; then what the app made in its folder of the Voice folder `folder`. The
+/// preferences are held from the first to the row's delete, so no change in between names the
+/// voice again. A voice already gone is nothing to do. The clips spoken in it keep their rows
+/// and their sound.
+pub(crate) async fn delete(
+    store: &store::Store,
+    folder: &Path,
+    id: &str,
+    changed: impl FnOnce(),
+) -> AppResult<()> {
+    let changing = prefs::changing().await;
+    let forgot = prefs::forget(store, &changing, prefs::Gone::Voice(id)).await?;
+    let row = store.delete_voice(id).await;
+    drop(changing);
+    if forgot {
+        changed();
+    }
+    let Some(row) = row? else {
         return Ok(());
     };
     if !is_folder_id(&row.id) {
@@ -817,7 +860,8 @@ fn written_lately(home: &Path, now: SystemTime) -> bool {
 }
 
 /// Whether `name` is a voice id as the app writes it: a UUID, lowercase, with its hyphens.
-fn is_voice_id(name: &str) -> bool {
+/// A clip's id is one too.
+pub(super) fn is_voice_id(name: &str) -> bool {
     uuid::Uuid::parse_str(name).is_ok_and(|id| id.hyphenated().to_string() == name)
 }
 

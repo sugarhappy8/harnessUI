@@ -26,7 +26,8 @@ pub(crate) use compare::{Hub, LiveHub, is_commit, remember_up_to};
 pub(crate) mod file_check;
 // 0.3.0 (F7): what a repository's page says of its model and its files before a click.
 mod page;
-use page::{installed_verdict, known_checks, page_checks};
+pub(crate) use page::installed_verdict;
+use page::{known_checks, page_checks};
 // 0.3.0 (V9): and under the same remembered rate limit and wait.
 pub(crate) use page::{FILE_CHECK_WAIT, RATE_LIMIT, RateLimit};
 pub(crate) use page::{page_kind, template_flags};
@@ -1120,14 +1121,16 @@ pub async fn list_installed_models(
         file_check::LIST_WAIT,
     )
     .await;
-    let dev = dev_engine();
+    // A kind the pinned list lacks: judged as the load judges it (Task RW2).
+    let newer =
+        newer_kinds_for_lists(&state.store, state.runtime.probed_backends().as_deref()).await;
     let mut out = Vec::new();
     for m in all {
         let mut stored: StoredSummary =
             serde_json::from_value(m.gguf_summary.clone()).unwrap_or_default();
         let file = kinds.get(&m.path);
         let (architecture_supported, cant_open_why) =
-            installed_verdict(stored.architecture.as_deref(), file, dev);
+            installed_verdict(stored.architecture.as_deref(), file, newer);
         // A row saved without its kind names the one its file gives, for the row's words.
         if stored.architecture.is_none() {
             stored.architecture = file.map(|kind| kind.name.clone());
@@ -1174,6 +1177,21 @@ pub async fn list_installed_models(
 /// more kinds than the list of the pinned build does.
 pub(crate) fn dev_engine() -> bool {
     std::env::var_os(runtime::llama::backend::DEV_OVERRIDE_ENV).is_some_and(|v| !v.is_empty())
+}
+
+/// Whether a kind the pinned build's list lacks may open, for the lists that have no load plan
+/// (the chat's model list, Models → Installed): [`file_check::newer_kinds_may_open`] for the
+/// backend a load with the saved defaults starts on (`load_settings::start_backend`), from the
+/// backend probes made so far (`probed`), so a list never waits for a probe (Task RW2).
+pub(crate) async fn newer_kinds_for_lists(
+    store: &store::Store,
+    probed: Option<&[(runtime::Backend, runtime::ProbeResult)]>,
+) -> bool {
+    let defaults = crate::load_settings::read_defaults(store).await.settings;
+    file_check::newer_kinds_may_open(
+        dev_engine(),
+        crate::load_settings::start_backend(&defaults, probed),
+    )
 }
 
 /// Why a file must not be downloaded as a chat model, from its own header (the exact witness):

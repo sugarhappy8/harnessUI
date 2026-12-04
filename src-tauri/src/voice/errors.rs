@@ -54,6 +54,47 @@ pub fn model_files_missing() -> AppError {
     )
 }
 
+/// One of a voice model's files is not where the person keeps it (added with *Use it where it
+/// is*): on a drive that is not connected now, or moved. They were never downloaded, so the
+/// words say to connect the drive or add them again, not to get the model again.
+pub fn local_files_missing() -> AppError {
+    AppError::new(
+        ENGINE_FAILED,
+        "This voice model's files are not where they were.",
+        "Connect the drive or folder that holds them, or add the files again.",
+        "a file of the voice model the person keeps elsewhere is missing",
+    )
+}
+
+/// The code of [`no_runtime`].
+pub const NO_RUNTIME: &str = "voice_no_runtime";
+
+/// No backend could run the voice engine, after the probes were made again: the app's own
+/// engine is missing or cannot run here (the chat says to reinstall the app for the same).
+/// `details` say which device it was for, with no path.
+pub fn no_runtime(details: impl Into<String>) -> AppError {
+    AppError::new(
+        NO_RUNTIME,
+        "The voice engine could not run on this computer.",
+        "Try again. If it keeps happening, reinstall the app.",
+        details,
+    )
+}
+
+/// An error of Voice as a clip's card says it: the card offers *Make again*, never a button to
+/// try again, so a next step that says "Try again" or "Start it again" says "Make it again";
+/// any other is as it was. Read aloud keeps its own ([`for_read_aloud`]).
+pub fn for_clip(e: AppError) -> AppError {
+    let next_step = if let Some(rest) = e.next_step.strip_prefix("Try again") {
+        format!("Make it again{rest}")
+    } else if let Some(rest) = e.next_step.strip_prefix("Start it again") {
+        format!("Make it again{rest}")
+    } else {
+        return e;
+    };
+    AppError { next_step, ..e }
+}
+
 /// The engine started, but the model it loaded cannot speak: its speech part (the second
 /// file) did not load, so it came up as a text model.
 pub fn no_speech_part() -> AppError {
@@ -145,11 +186,16 @@ pub const AUDIO_TOO_LONG: &str = "voice_audio_too_long";
 pub const AUDIO_UNREADABLE: &str = "voice_audio_unreadable";
 
 /// A file of *Make a voice* whose kind is not read: an M4A file, or anything not MP3, WAV,
-/// FLAC or Ogg.
+/// FLAC or Ogg Vorbis.
 pub const FILE_KIND_UNREADABLE: &str =
-    "This kind of file can't be read. Use MP3, WAV, FLAC or OGG.";
+    "This kind of file can't be read. Use MP3, WAV, FLAC or OGG (Vorbis).";
 /// A file whose name says it is sound the app reads, but whose bytes could not be read.
 pub const FILE_DAMAGED: &str = "This file can't be read. It may be damaged.";
+/// An Ogg file whose bytes could not be read: it may be damaged, or hold Opus sound (as phone
+/// and chat voice notes do), which is not read (Task RW2).
+pub const FILE_OGG_UNREADABLE: &str = "This file can't be read. It may be damaged, or its sound may be Opus, which isn't read. Use MP3, WAV or FLAC.";
+/// An Opus file: Opus sound is not read (Task RW2).
+pub const FILE_OPUS: &str = "Opus files can't be read. Use MP3, WAV, FLAC or OGG (Vorbis).";
 /// A file that is not there any more, or is not a file.
 pub const FILE_MISSING: &str = "This file can't be opened. It may have been moved or deleted.";
 /// A file with less than a second of sound (`voice::decode::MIN_SECONDS`).
@@ -491,10 +537,16 @@ pub fn cant_run(reason: models::voice::CantRun) -> AppError {
         CantRun::NoBackbone => "it has no model file to go with its speech part",
         CantRun::NotRead => "its files could not be read",
     };
+    // Made for a newer engine: an update of the app is what runs it.
+    let next = if reason == CantRun::NewerEngine {
+        "Check for updates, or pick another voice model."
+    } else {
+        "Pick another voice model."
+    };
     AppError::new(
         CANT_RUN,
         format!("Voice can't run this model: {why}."),
-        "Pick another voice model.",
+        next,
         format!("the verdict is can't run: {reason:?}"),
     )
 }
@@ -539,6 +591,17 @@ pub fn one_or_two_files() -> AppError {
         "Pick one or two model files.",
         "Pick the model file and its speech part.",
         "voice_inspect_files takes one or two paths",
+    )
+}
+
+/// A file a person picked in *Add a model file* is not there any more, or is a folder: the
+/// dialog has no list to refresh, so the next step is to pick it again (Task RW2).
+pub fn picked_file_missing() -> AppError {
+    AppError::new(
+        "not_found",
+        FILE_MISSING,
+        "Pick the file again.",
+        "the picked file is missing or is not a file",
     )
 }
 
@@ -617,7 +680,9 @@ mod tests {
         let errors = [
             folder_not_full_path(),
             engine_not_started("lines"),
+            no_runtime("no backend"),
             model_files_missing(),
+            local_files_missing(),
             no_speech_part(),
             engine_stopped_speaking("lines"),
             speech_not_finished("lines"),
@@ -684,6 +749,8 @@ mod tests {
             KEEP_LOADED_OUT_OF_RANGE,
             FILE_KIND_UNREADABLE,
             FILE_DAMAGED,
+            FILE_OGG_UNREADABLE,
+            FILE_OPUS,
             FILE_MISSING,
             FILE_TOO_SHORT,
             FILE_TOO_LONG,
@@ -722,7 +789,7 @@ mod tests {
         assert_eq!(FILE_NO_SOUND, "There's no usable sound in this file.");
         assert_eq!(
             FILE_KIND_UNREADABLE,
-            "This kind of file can't be read. Use MP3, WAV, FLAC or OGG."
+            "This kind of file can't be read. Use MP3, WAV, FLAC or OGG (Vorbis)."
         );
     }
 
@@ -745,6 +812,104 @@ mod tests {
         assert_eq!(sound_unreadable("x").code, "voice_engine_failed");
         assert_eq!(cant_run(CantRun::Songs).code, "voice_cant_run");
         assert_eq!(CANT_RUN, "voice_cant_run");
+        assert_eq!(local_files_missing().code, "voice_engine_failed");
+        assert_eq!(no_runtime("x").code, "voice_no_runtime");
+    }
+
+    /// 0.3.0 (Task RW1, R1-9): no way to run the voice engine on this computer, after a fresh
+    /// look, says what the chat says for the same: reinstall the app, never a smaller model.
+    #[test]
+    fn no_way_to_run_the_engine_says_to_reinstall_the_app() {
+        let e = no_runtime("no backend for the processor after a fresh probe");
+        assert_eq!(
+            e.message,
+            "The voice engine could not run on this computer."
+        );
+        assert_eq!(
+            e.next_step,
+            "Try again. If it keeps happening, reinstall the app."
+        );
+        assert!(!e.next_step.contains("smaller"));
+        assert_eq!(
+            e.details,
+            "no backend for the processor after a fresh probe"
+        );
+    }
+
+    /// 0.3.0 (Task RW1, R2-15): a person's own files that are not where they were (a drive not
+    /// connected) say to connect it or add the files again, never to delete the model and get
+    /// it again: they were never downloaded. A downloaded model keeps its words.
+    #[test]
+    fn files_the_person_keeps_elsewhere_say_to_connect_the_drive() {
+        let e = local_files_missing();
+        assert_eq!(
+            e.message,
+            "This voice model's files are not where they were."
+        );
+        assert_eq!(
+            e.next_step,
+            "Connect the drive or folder that holds them, or add the files again."
+        );
+        assert!(!e.next_step.contains("get it again"));
+        assert_eq!(
+            model_files_missing().next_step,
+            "Delete the model in Voice and get it again."
+        );
+    }
+
+    /// 0.3.0 (Task RW1, R2-36): a failed clip's next step names what its card offers (*Make
+    /// again*), never "Try again", which the card has no button for; read aloud keeps its own.
+    #[test]
+    fn a_clip_s_next_step_says_make_it_again_and_read_aloud_keeps_try_again() {
+        for (e, clip, read) in [
+            (
+                engine_not_started("x"),
+                "Make it again, or pick a smaller model.",
+                "Try again, or pick a smaller model.",
+            ),
+            (
+                speech_not_finished("x"),
+                "Make it again. If it keeps happening, try a smaller model.",
+                "Try again. If it keeps happening, try a smaller model.",
+            ),
+            (
+                sound_unreadable("x"),
+                "Make it again. If it keeps happening, try another model.",
+                "Try again. If it keeps happening, try another model.",
+            ),
+            (
+                engine_stopped_speaking("x"),
+                "Make it again. If it keeps happening, try a smaller model.",
+                "Try again. If it keeps happening, try a smaller model.",
+            ),
+            (
+                no_runtime("x"),
+                "Make it again. If it keeps happening, reinstall the app.",
+                "Try again. If it keeps happening, reinstall the app.",
+            ),
+            (
+                cancelled(why::ENGINE_STOPPED),
+                "Make it again when you want it.",
+                "Start it again when you want it.",
+            ),
+        ] {
+            assert_eq!(for_clip(e.clone()).next_step, clip, "{}", e.message);
+            assert_eq!(for_read_aloud(e.clone()).next_step, read, "{}", e.message);
+            // The rest is as it was.
+            let clipped = for_clip(e.clone());
+            assert_eq!(
+                (clipped.code, clipped.message, clipped.details),
+                (e.code, e.message, e.details)
+            );
+        }
+        // A next step that names no retry is left as it is.
+        for e in [
+            request_refused("HTTP 400"),
+            no_model(),
+            clip_not_written("x"),
+        ] {
+            assert_eq!(for_clip(e.clone()).next_step, e.next_step);
+        }
     }
 
     /// A model refused after its download says why in the design's words (6.3), one reason
@@ -779,7 +944,13 @@ mod tests {
         ] {
             let e = cant_run(reason);
             assert_eq!(e.message, message, "{reason:?}");
-            assert_eq!(e.next_step, "Pick another voice model.", "{reason:?}");
+            // 0.3.0 (Task RW1, R2-35): one made for a newer engine is fixed by an update.
+            let next = if reason == CantRun::NewerEngine {
+                "Check for updates, or pick another voice model."
+            } else {
+                "Pick another voice model."
+            };
+            assert_eq!(e.next_step, next, "{reason:?}");
             assert!(
                 e.details.starts_with("the verdict is can't run: "),
                 "{}",

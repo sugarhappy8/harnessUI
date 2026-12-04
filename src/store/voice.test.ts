@@ -427,7 +427,7 @@ describe("following the backend", () => {
     await useVoice.getState().load();
     const stop = followVoice();
     await flush();
-    const ready: VoiceEngineStatus = { state: "ready", modelId: KOKORO.id, onProcessor: true, note: "chatFillsCard", error: null };
+    const ready: VoiceEngineStatus = { state: "ready", modelId: KOKORO.id, onProcessor: true, note: "chatFillsCard", error: null, behindClip: false };
     heard.engine!(ready);
     expect(useVoice.getState().engine).toEqual(ready);
     stop();
@@ -439,7 +439,7 @@ describe("following the backend", () => {
     const stop = followVoice();
     const loading = useVoice.getState().load();
     await flush();
-    const ready: VoiceEngineStatus = { state: "ready", modelId: KOKORO.id, onProcessor: false, note: null, error: null };
+    const ready: VoiceEngineStatus = { state: "ready", modelId: KOKORO.id, onProcessor: false, note: null, error: null, behindClip: false };
     heard.engine!(ready);
     answer(ENGINE);
     await loading;
@@ -491,6 +491,21 @@ describe("following the backend", () => {
     expect(api.voiceModels).toHaveBeenCalledTimes(1);
     expect(useVoice.getState().models?.installed).toEqual([KOKORO]);
     expect(useVoice.getState().models?.suggested[0]?.installedId).toBe(KOKORO.id);
+    stop();
+  });
+
+  it("voice-models-changed reads the preferences again too, so a default a delete took out is not shown (Task RW1)", async () => {
+    // The default voice is Mira's own, and the backend takes her out as she is deleted.
+    saved({ models: models([KOKORO]) });
+    vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, defaultModelId: KOKORO.id, defaultVoice: { kind: "own", voiceId: "voice-mira" } });
+    await useVoice.getState().load();
+    const stop = followVoice();
+    await flush();
+    vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, defaultModelId: KOKORO.id, defaultVoice: { kind: "default" } });
+    heard.modelsChanged!();
+    await flush();
+    expect(useVoice.getState().prefs?.defaultVoice).toEqual({ kind: "default" });
+    expect(useVoice.getState().models?.installed).toEqual([KOKORO]);
     stop();
   });
 
@@ -689,6 +704,7 @@ describe("an action for every command", () => {
     expect(api.voiceClipBytes).toHaveBeenCalledWith("a");
     await s.saveClipAs("a", "/home/me/a.wav");
     expect(api.voiceClipSaveAs).toHaveBeenCalledWith("a", "/home/me/a.wav");
+    vi.mocked(api.voiceClipDelete).mockResolvedValue({ sound: "removed" });
     await s.deleteClip("a");
     expect(api.voiceClipDelete).toHaveBeenCalledWith("a");
     expect(useVoice.getState().clips.some((c) => c.id === "a")).toBe(false);

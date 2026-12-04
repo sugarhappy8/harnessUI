@@ -182,8 +182,13 @@ impl Drop for Speaking<'_> {
     }
 }
 
+/// The fake engine's answer to `text`: a WAV file (a clip reads it), a tenth of a second of the
+/// text's bytes over and over, so each text has its own.
 fn sound(text: &str) -> Vec<u8> {
-    format!("RIFF {text}").into_bytes()
+    voice::wav::write(&voice::wav::Pcm {
+        rate: 24_000,
+        samples: text.bytes().map(i16::from).cycle().take(2_400).collect(),
+    })
 }
 
 #[async_trait]
@@ -501,6 +506,7 @@ async fn a_model_that_fits_starts_on_the_card() {
             on_processor: false,
             note: None,
             error: None,
+            behind_clip: false,
         }
     );
     assert_eq!(
@@ -1637,7 +1643,9 @@ async fn a_studio_job_stops_a_voice_engine_on_the_card_once_the_card_is_its_own(
     );
 }
 
-/// The engine stops when the app quits, before the chat model's server does.
+/// The engine stops when the app quits, before the chat model's server does. Task RW1: its
+/// starts are held for good first, before anything of the quit waits, so a clip that waited its
+/// turn starts no server while the app ends.
 #[test]
 fn the_engine_stops_when_the_app_quits() {
     let lib = product(include_str!("../lib.rs"));
@@ -1646,6 +1654,13 @@ fn the_engine_stops_when_the_app_quits() {
         "if let RunEvent::Exit = event {",
         "tracing::info!(\"stopped\");",
     );
+    let held = exit
+        .find("voice::hold_starts_for_good(handle);")
+        .expect("the exit block holds the voice engine's starts for good");
+    let waits = exit
+        .find("block_on(")
+        .expect("the exit block waits for the stops");
+    assert!(held < waits, "held before anything of the quit waits");
     let voice = exit
         .find("voice::stop(handle).await;")
         .expect("the exit block stops the voice engine");
@@ -1837,4 +1852,380 @@ fn the_idle_stop_counts_on_a_monotonic_clock() {
         (first..MINUTE_MS).contains(&second),
         "the clock never goes back: {first} then {second}"
     );
+}
+
+/// 0.3.0 (Task RW1, R2-15): a model whose files are gone says so in words that fit how it came:
+/// a person's own files (kept where they are, on a drive that may not be connected now) say to
+/// connect it or add them again; downloaded files say to get the model again.
+#[test]
+fn missing_files_say_how_to_get_them_back_by_where_they_came_from() {
+    let scratch = crate::studio::test_support::Scratch::new();
+    let here = scratch.path().join("here.gguf");
+    std::fs::write(&here, b"GGUF").unwrap();
+    let gone = scratch.path().join("on-a-drive").join("gone.gguf");
+    let file = |path: &std::path::Path, local: bool| VoiceFile {
+        path: path.display().to_string(),
+        size: 4,
+        sha256: "0".repeat(64),
+        local,
+    };
+    let launch = |backbone: VoiceFile, mmproj: VoiceFile| Launch {
+        model_id: "import:mine".to_owned(),
+        backbone,
+        mmproj,
+        on_card: false,
+    };
+    let both_here = launch(file(&here, true), file(&here, true));
+    assert!(missing_files(&both_here, &[here.clone(), here.clone()]).is_none());
+
+    let local_gone = launch(file(&gone, true), file(&here, true));
+    let e = missing_files(&local_gone, &[gone.clone(), here.clone()]).unwrap();
+    assert_eq!(e.message, errors::local_files_missing().message);
+    assert_eq!(e.next_step, errors::local_files_missing().next_step);
+    assert!(!e.details.contains("on-a-drive"), "no path: {}", e.details);
+
+    let downloaded_gone = launch(file(&here, false), file(&gone, false));
+    let e = missing_files(&downloaded_gone, &[here.clone(), gone.clone()]).unwrap();
+    assert_eq!(e.next_step, errors::model_files_missing().next_step);
+}
+
+/// A probe as the voice engine reads one: of `kind`, usable or failed.
+fn probed(kind: runtime::BackendKind, usable: bool) -> (runtime::Backend, runtime::ProbeResult) {
+    (
+        runtime::Backend {
+            kind,
+            dir: "/b".into(),
+            server: "/b/llama-server".into(),
+            fit_params: None,
+            build: "b1".into(),
+            source: runtime::BackendSource::Installed,
+        },
+        runtime::ProbeResult {
+            backend_kind: kind,
+            devices: if usable {
+                vec![runtime::llama::devices::cpu_device()]
+            } else {
+                Vec::new()
+            },
+            error: (!usable)
+                .then_some(runtime::llama::devices::ProbeError::Timeout { seconds: 45 }),
+            output: Vec::new(),
+        },
+    )
+}
+
+/// 0.3.0 (Task RW1, R1-9): the probes are cached, and one that failed once (the first start's
+/// malware scan on macOS took longer than its wait) would fail every start until the app
+/// restarted. With no backend to start on, the probes are made again once; with none still,
+/// the error says to reinstall the app, as the chat's does, not to pick a smaller model.
+#[tokio::test]
+async fn with_no_backend_the_probes_are_made_again_once_then_it_says_to_reinstall() {
+    // The cached probe failed; the fresh one finds the processor.
+    let asked = StdMutex::new(Vec::new());
+    let found = voice_candidate(false, |reprobe: bool| {
+        asked.lock().unwrap().push(reprobe);
+        std::future::ready(vec![probed(runtime::BackendKind::Cpu, reprobe)])
+    })
+    .await
+    .unwrap();
+    assert_eq!(found.backend.kind, runtime::BackendKind::Cpu);
+    assert_eq!(*asked.lock().unwrap(), [false, true]);
+
+    // The cached probe is good: nothing is probed again.
+    let asked = StdMutex::new(Vec::new());
+    voice_candidate(false, |reprobe: bool| {
+        asked.lock().unwrap().push(reprobe);
+        std::future::ready(vec![probed(runtime::BackendKind::Cpu, true)])
+    })
+    .await
+    .unwrap();
+    assert_eq!(*asked.lock().unwrap(), [false]);
+
+    // Still nothing after the fresh probe: its own error, once probed again.
+    let asked = StdMutex::new(Vec::new());
+    let e = voice_candidate(false, |reprobe: bool| {
+        asked.lock().unwrap().push(reprobe);
+        std::future::ready(vec![probed(runtime::BackendKind::Cpu, false)])
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(*asked.lock().unwrap(), [false, true]);
+    assert_eq!(e.code, "voice_no_runtime");
+    assert_eq!(e.next_step, errors::no_runtime("").next_step);
+    assert!(e.details.contains("processor"), "{}", e.details);
+}
+
+// ---- clips and read aloud on the engine (Task RW1) ---------------------------------------------
+
+/// Clips made by [`Clips`] through the engine, as the app makes them: a store with Kokoro and
+/// Qwen, and a Voice folder. The store and the clip files work on threads of their own, so these
+/// tests run on the real clock (a paused one would jump ahead while they work).
+struct ClipsOn {
+    _scratch: crate::studio::test_support::Scratch,
+    clips: Arc<crate::voice::clips::Clips>,
+    /// Read aloud, through the same engine.
+    reading: Arc<crate::voice::speak::Reading>,
+    events: tokio::sync::mpsc::UnboundedReceiver<crate::voice::dto::VoiceClip>,
+}
+
+/// Where the clips' changes go in these tests.
+struct ClipEvents(tokio::sync::mpsc::UnboundedSender<crate::voice::dto::VoiceClip>);
+
+impl crate::voice::clips::ClipSink for ClipEvents {
+    fn clip(&self, clip: &crate::voice::dto::VoiceClip) {
+        let _ = self.0.send(clip.clone());
+    }
+}
+
+impl ClipsOn {
+    async fn new(engine: &Arc<VoiceEngine>) -> Self {
+        let scratch = crate::studio::test_support::Scratch::new();
+        let store = store::Store::open_in_memory().unwrap();
+        store.insert_voice_model(kokoro()).await.unwrap();
+        store
+            .insert_voice_model(model(QWEN, 1500 * MIB))
+            .await
+            .unwrap();
+        let (tx, events) = tokio::sync::mpsc::unbounded_channel();
+        let clips = crate::voice::clips::Clips::new(crate::voice::clips::ClipDeps {
+            store: store.clone(),
+            speaker: engine.clone(),
+            sink: Arc::new(ClipEvents(tx)),
+            default_folder: scratch.path().join("voice"),
+        });
+        let reading = Arc::new(crate::voice::speak::Reading::new(
+            store,
+            engine.clone(),
+            scratch.path().join("voice"),
+        ));
+        Self {
+            _scratch: scratch,
+            clips,
+            reading,
+            events,
+        }
+    }
+
+    /// Starts a clip of `text` spoken by `model_id` in its default voice.
+    async fn start(&self, text: &str, model_id: &str) -> crate::voice::dto::VoiceClip {
+        self.clips
+            .start(text, model_id, &crate::voice::dto::VoiceChoice::Default)
+            .await
+            .unwrap()
+    }
+
+    /// Reads `text` aloud with `model_id` in its default voice, as `voice_speak` does.
+    fn read(
+        &self,
+        text: &'static str,
+        model_id: &'static str,
+    ) -> tokio::task::JoinHandle<AppResult<Vec<u8>>> {
+        let reading = self.reading.clone();
+        tokio::spawn(async move { reading.speak(text, text, Some(model_id), None).await })
+    }
+
+    /// Clip `id` once it has ended (a guard of 30 seconds of the test's time).
+    async fn ended(&mut self, id: &str) -> crate::voice::dto::VoiceClip {
+        loop {
+            let clip = tokio::time::timeout(Duration::from_secs(30), self.events.recv())
+                .await
+                .expect("the clip ended")
+                .expect("the events go on");
+            if clip.id == id && clip.state != crate::voice::dto::VoiceClipState::Working {
+                return clip;
+            }
+        }
+    }
+}
+
+/// Waits on the real clock until `what` holds (at most 10 seconds).
+async fn until(what: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !what() {
+        assert!(std::time::Instant::now() < deadline, "it never came");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Task RW1 (R1-6): the app's quit holds the engine's starts for good, then stops it. A clip
+/// that waited its turn behind the one being spoken then ends without starting a server while
+/// the app ends: on macOS and Linux nothing would stop one started then.
+#[tokio::test]
+async fn after_the_quits_hold_a_clip_that_waited_its_turn_starts_no_server() {
+    let fake = Fake::new();
+    let engine = fake.engine();
+    let mut on = ClipsOn::new(&engine).await;
+    fake.plan_answer(Answer::Waits(Arc::new(Notify::new())));
+    let first = on.start("One.", KOKORO).await;
+    let second = on.start("Two.", KOKORO).await;
+    until(|| fake.spoken().len() == 1).await;
+    assert_eq!(fake.spoken(), ["One."]);
+
+    engine.hold_starts_for_good();
+    engine.stop().await;
+    let first = on.ended(&first.id).await;
+    let second = on.ended(&second.id).await;
+    assert_eq!(first.state, crate::voice::dto::VoiceClipState::Failed);
+    assert_eq!(second.state, crate::voice::dto::VoiceClipState::Failed);
+    assert_eq!(
+        fake.starts().len(),
+        1,
+        "the clip that waited started no server"
+    );
+    assert_eq!(fake.spoken(), ["One."]);
+    assert_eq!(engine.status(), VoiceEngineStatus::default());
+}
+
+/// Task RW1 (R1-7): a read aloud for another model waits until the clip being made has had all
+/// its pieces, then runs, so the engine loads each model once, not once for every piece. While
+/// it waits, the engine's status says a read aloud waits behind a clip, and stops saying so once
+/// it runs.
+#[tokio::test]
+async fn a_read_aloud_for_another_model_waits_for_the_clips_pieces_then_runs() {
+    let fake = Fake::new();
+    let engine = fake.engine();
+    let mut on = ClipsOn::new(&engine).await;
+    let go = Arc::new(Notify::new());
+    fake.plan_answer(Answer::Waits(go.clone()));
+    let clip = on.start("One. Two. Three.", QWEN).await;
+    until(|| fake.spoken() == ["One."]).await;
+
+    let read = on.read("Hello.", KOKORO);
+    until(|| engine.status().behind_clip).await;
+    assert_eq!(fake.spoken(), ["One."], "it waits for the clip");
+    go.notify_one();
+    assert_eq!(read.await.unwrap().unwrap(), sound("Hello."));
+    assert_eq!(
+        on.ended(&clip.id).await.state,
+        crate::voice::dto::VoiceClipState::Done
+    );
+    assert_eq!(fake.spoken(), ["One.", "Two.", "Three.", "Hello."]);
+    assert_eq!(
+        fake.starts()
+            .into_iter()
+            .map(|(model, _)| model)
+            .collect::<Vec<_>>(),
+        [QWEN, KOKORO],
+        "each model loaded once"
+    );
+    assert!(!engine.status().behind_clip);
+}
+
+/// A read aloud for the model the clip speaks with still goes between the clip's pieces: it
+/// loads nothing, and nothing says it waits.
+#[tokio::test]
+async fn a_read_aloud_for_the_clips_own_model_goes_between_its_pieces() {
+    let fake = Fake::new();
+    let engine = fake.engine();
+    let mut on = ClipsOn::new(&engine).await;
+    let go = Arc::new(Notify::new());
+    fake.plan_answer(Answer::Waits(go.clone()));
+    let clip = on.start("One. Two. Three.", QWEN).await;
+    until(|| fake.spoken() == ["One."]).await;
+
+    let read = on.read("Hello.", QWEN);
+    settle_real().await;
+    assert!(!engine.status().behind_clip);
+    go.notify_one();
+    read.await.unwrap().unwrap();
+    on.ended(&clip.id).await;
+    assert_eq!(fake.spoken(), ["One.", "Hello.", "Two.", "Three."]);
+    assert_eq!(fake.starts().len(), 1);
+}
+
+/// A read aloud that waited behind a clip runs before the clip queued after that one, and so
+/// does its next request when it comes within [`READ_ALOUD_KEEPS`]: it waits for the clip that
+/// was being made, never for the ones after it.
+#[tokio::test]
+async fn the_next_clip_waits_for_a_read_aloud_that_waited_behind_the_one_before() {
+    let fake = Fake::new();
+    let engine = fake.engine();
+    let mut on = ClipsOn::new(&engine).await;
+    let go = Arc::new(Notify::new());
+    fake.plan_answer(Answer::Waits(go.clone()));
+    let first = on.start("One. Two.", QWEN).await;
+    let second = on.start("Three.", QWEN).await;
+    until(|| fake.spoken() == ["One."]).await;
+
+    let read = on.read("Hello.", KOKORO);
+    until(|| engine.status().behind_clip).await;
+    go.notify_one();
+    read.await.unwrap().unwrap();
+    // The reply's next sentence, asked as soon as the first came back.
+    on.read("World.", KOKORO).await.unwrap().unwrap();
+    on.ended(&first.id).await;
+    on.ended(&second.id).await;
+    assert_eq!(
+        fake.spoken(),
+        ["One.", "Two.", "Hello.", "World.", "Three."]
+    );
+    assert_eq!(
+        fake.starts()
+            .into_iter()
+            .map(|(model, _)| model)
+            .collect::<Vec<_>>(),
+        [QWEN, KOKORO, QWEN]
+    );
+}
+
+/// A read aloud cancelled while it waits behind a clip leaves the line: nothing says it waits,
+/// and the clip goes on with its model loaded once.
+#[tokio::test]
+async fn a_read_aloud_cancelled_while_it_waits_behind_a_clip_leaves_the_line() {
+    let fake = Fake::new();
+    let engine = fake.engine();
+    let mut on = ClipsOn::new(&engine).await;
+    let go = Arc::new(Notify::new());
+    fake.plan_answer(Answer::Waits(go.clone()));
+    let clip = on.start("One. Two.", QWEN).await;
+    until(|| fake.spoken() == ["One."]).await;
+
+    let read = on.read("Hello.", KOKORO);
+    until(|| engine.status().behind_clip).await;
+    on.reading.cancel(Some("Hello."));
+    assert_eq!(read.await.unwrap().unwrap_err().code, "voice_cancelled");
+    assert!(!engine.status().behind_clip);
+    go.notify_one();
+    assert_eq!(
+        on.ended(&clip.id).await.state,
+        crate::voice::dto::VoiceClipState::Done
+    );
+    assert_eq!(fake.spoken(), ["One.", "Two."]);
+    assert_eq!(fake.starts().len(), 1);
+}
+
+/// A read aloud that waits behind a clip when the engine is stopped ends as cancelled, as a
+/// request that waits its turn does, and starts nothing.
+#[tokio::test]
+async fn a_read_aloud_that_waits_behind_a_clip_when_the_engine_stops_is_cancelled() {
+    let fake = Fake::new();
+    let engine = fake.engine();
+    let mut on = ClipsOn::new(&engine).await;
+    let go = Arc::new(Notify::new());
+    fake.plan_answer(Answer::Waits(go.clone()));
+    let clip = on.start("One. Two.", QWEN).await;
+    until(|| fake.spoken() == ["One."]).await;
+
+    let read = on.read("Hello.", KOKORO);
+    until(|| engine.status().behind_clip).await;
+    engine.stop().await;
+    let refused = read.await.unwrap().unwrap_err();
+    assert_eq!(refused.code, "voice_cancelled");
+    assert_eq!(
+        on.ended(&clip.id).await.state,
+        crate::voice::dto::VoiceClipState::Failed
+    );
+    assert_eq!(
+        fake.starts()
+            .into_iter()
+            .map(|(model, _)| model)
+            .collect::<Vec<_>>(),
+        [QWEN]
+    );
+    assert!(!engine.status().behind_clip);
+}
+
+/// Lets what can run now run, on the real clock.
+async fn settle_real() {
+    tokio::time::sleep(Duration::from_millis(50)).await;
 }

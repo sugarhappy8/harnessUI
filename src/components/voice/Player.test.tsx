@@ -301,7 +301,7 @@ describe("when the card goes", () => {
     await withClips();
     await playNews();
     expect(sound.revoked).toEqual([]);
-    vi.mocked(api.voiceClipDelete).mockResolvedValue(undefined);
+    vi.mocked(api.voiceClipDelete).mockResolvedValue({ sound: "removed" });
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     try {
       await click(news().getByRole("button", { name: "Delete" }));

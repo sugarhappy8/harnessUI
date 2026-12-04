@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { MentionRef, MessageDto } from "../lib/types";
 import { LOCAL, MODELS } from "./studio/fixtures/models";
 import type { MediaModel, RefItem } from "./studio/types";
+import type { VoiceEngineStatus } from "./voice/types";
 
 const ipcMock = vi.hoisted(() => ({
   isTauri: vi.fn(() => false),
@@ -807,11 +808,41 @@ describe("Read aloud (0.3.0 W4)", () => {
       onProcessor: true,
       note: "studioWorking",
       error: null,
+      behindClip: false,
     });
     try {
       await shown(reply());
       await press("Read aloud");
       screen.getByRole("button", { name: "Getting the voice ready…" });
+      expect(screen.getByRole("status").textContent).toBe("Voice runs on the processor while Studio is working.");
+      await press("Getting the voice ready…");
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      ipcMock.isTauri.mockReturnValue(false);
+      useVoice.setState({ engine: null });
+    }
+  });
+
+  it("says under the reply that it waits for the clip being made in Voice, and no longer once it is read (Task RW1)", async () => {
+    ipcMock.isTauri.mockReturnValue(true);
+    const behind: VoiceEngineStatus = {
+      state: "ready",
+      modelId: "catalog:qwen3-tts",
+      onProcessor: true,
+      note: "studioWorking",
+      error: null,
+      behindClip: true,
+    };
+    vi.mocked(voiceApi.voiceEngineStatus).mockResolvedValue(behind);
+    try {
+      await shown(reply());
+      await press("Read aloud");
+      screen.getByRole("button", { name: "Getting the voice ready…" });
+      // Said before the processor note: the voice is not being made yet.
+      const status = screen.getByRole("status");
+      expect(status.textContent).toBe("Waiting for the clip being made in Voice to finish.");
+      expect(status.hasAttribute("data-behind-clip")).toBe(true);
+      await act(async () => useVoice.setState({ engine: { ...behind, behindClip: false } }));
       expect(screen.getByRole("status").textContent).toBe("Voice runs on the processor while Studio is working.");
       await press("Getting the voice ready…");
       expect(screen.queryByRole("status")).toBeNull();

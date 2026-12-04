@@ -12,7 +12,7 @@ use std::sync::Arc;
 use tauri::State;
 
 use super::clips::Clips;
-use super::dto::{VoiceChoice, VoiceClip, VoiceClipsPage, VoiceEngineStatus};
+use super::dto::{VoiceChoice, VoiceClip, VoiceClipDeleted, VoiceClipsPage, VoiceEngineStatus};
 use super::engine::VoiceEngine;
 use super::prefs::{self, VoicePrefs, VoicePrefsPatch};
 use super::speak::Reading;
@@ -65,10 +65,6 @@ pub async fn voice_set_prefs(
     set_prefs(&state.store, &engine, patch).await
 }
 
-/// Held by [`set_prefs`] from the load to the engine's update, so a change asked while another
-/// is being saved is made on top of it rather than over it.
-static PREFS_CHANGE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
 /// The saved preferences with `patch` applied: checked, saved, and told to the engine, so how
 /// long it stays loaded and where it runs change without a restart of the app. One change at a
 /// time: two quick ones are made one after the other.
@@ -77,7 +73,9 @@ pub(crate) async fn set_prefs(
     engine: &VoiceEngine,
     patch: VoicePrefsPatch,
 ) -> AppResult<VoicePrefs> {
-    let _one_at_a_time = PREFS_CHANGE.lock().await;
+    // From the load to the engine's update, so a change asked while another is being saved
+    // (or a delete takes a voice or model out) is made on top of it rather than over it.
+    let _one_at_a_time = prefs::changing().await;
     let next = prefs::load(store)
         .await
         .apply(patch)
@@ -124,13 +122,13 @@ pub async fn voice_clips(
     clips.page(before.as_deref()).await
 }
 
-/// Deletes clip `id` and the file the app made for it.
+/// Deletes clip `id` and the file the app made for it, and says what became of that file.
 #[tauri::command]
 pub async fn voice_clip_delete(
     window: tauri::WebviewWindow,
     clips: State<'_, Arc<Clips>>,
     id: String,
-) -> AppResult<()> {
+) -> AppResult<VoiceClipDeleted> {
     only_main_window(window.label())?;
     clips.delete(&id).await
 }

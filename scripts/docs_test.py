@@ -1161,6 +1161,8 @@ class VoiceDocs(unittest.TestCase):
         # The docs' 10 minutes are the sweep's grace for a file written lately.
         self.assertIn("const ORPHAN_QUIET: Duration = Duration::from_secs(10 * 60);", voices)
         self.assertIn("age < ORPHAN_QUIET", voices)
+        # And the clip files' grace at start-up (Task RW1).
+        self.assertIn("age >= super::voices::ORPHAN_QUIET", read("src-tauri/src/voice/clips.rs"))
 
     def test_14_and_17_name_voices_screens_and_tests(self):
         screens = paragraph(section("## 14. Frontend"), "- **Voice (0.3.0).**")

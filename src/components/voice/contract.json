@@ -117,6 +117,11 @@
         "next": "string | null"
       }
     },
+    "VoiceClipDeleted": {
+      "fields": {
+        "sound": "\"removed\" | \"noSound\" | \"notFound\" | \"notRemoved\""
+      }
+    },
     "VoicePrefs": {
       "fields": {
         "prefsVersion": "number",
@@ -148,7 +153,8 @@
         "modelId": "string | null",
         "onProcessor": "boolean",
         "note": "ProcessorNote | null",
-        "error": "ErrorInfo | null"
+        "error": "ErrorInfo | null",
+        "behindClip": "boolean"
       }
     },
     "ReferenceFile": {
@@ -384,7 +390,7 @@
       "args": {
         "id": "string"
       },
-      "returns": "void"
+      "returns": "VoiceClipDeleted"
     },
     "voice_clip_bytes": {
       "args": {
@@ -467,6 +473,7 @@
       "VOICE.composer.pickVoice"
     ],
     "voice_engine_failed": [],
+    "voice_no_runtime": [],
     "voice_cancelled": [],
     "voice_text_empty": [
       "VOICE.composer.noText",

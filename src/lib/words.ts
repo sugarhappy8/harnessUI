@@ -3161,7 +3161,14 @@ export const VOICE = {
     /** Puts the clip's text, voice and model back in the composer; never starts it. */
     makeAgain: "Make again",
     delete: "Delete",
-    confirmDelete: "Delete this clip? Its sound is removed from this computer. A copy you saved elsewhere stays.",
+    /** The row keeps its file in the Voice folder, so a clip made before the folder was changed
+     *  keeps its file in the earlier one (Task RW1). */
+    confirmDelete:
+      "Delete this clip? Its sound file is removed from the Voice folder. A clip made in an earlier Voice folder keeps its sound file there, and a copy you saved elsewhere stays.",
+    /** Said under the clips after a delete whose sound file was not removed (Task RW1). */
+    soundNotFound:
+      "The clip was deleted. Its sound file was not in the Voice folder: a clip made in an earlier Voice folder keeps its sound file there.",
+    soundNotRemoved: "The clip was deleted, but its sound file could not be removed from the Voice folder.",
     details: STUDIO_CARD.details,
     /** On a failed clip the backend gave no reason for: it still says so, and what to do. */
     failed: "This clip could not be made.",
@@ -3210,22 +3217,24 @@ export const VOICE = {
     next: "Next",
     cancel: "Cancel",
     save: "Save",
-    // 1. Add audio: the kinds of file the app reads (M4A is off in this version), the limits
-    // (Task WW3: a file's size, 500 MiB as the backend checks it, said in the decimal MB the
-    // app shows sizes in; and the length of all the files together), and what makes the best
-    // voice.
+    // 1. Add audio: the kinds of file the app reads (M4A and Opus are off in this version), the
+    // limits (a file's size, 500 MiB as the backend checks it, said in the decimal MB the app
+    // shows sizes in; and the length of all the files together), and what makes the best voice.
     drop: "Drop audio files here",
     choose: "Choose files",
     /** The file dialog's name for the kinds it offers. */
     fileType: "Audio",
-    kinds: "MP3, WAV, FLAC or OGG, up to 524 MB a file and 30 minutes in all.",
+    kinds: "MP3, WAV, FLAC or OGG (Vorbis), up to 524 MB a file and 30 minutes in all.",
     advice: "1 to 2 minutes of clear speech by one person, with no music, makes the best voice.",
     files: "Files",
     /** On a file while it is read, and why Next waits meanwhile. */
     reading: "Reading…",
     readingAll: "Reading the files…",
     /** A dropped file of a kind the app does not read: listed with why, and never sent. */
-    notAudio: "This kind of file can't be read. Use MP3, WAV, FLAC or OGG.",
+    notAudio: "This kind of file can't be read. Use MP3, WAV, FLAC or OGG (Vorbis).",
+    /** A dropped Opus file (phone and chat voice notes): Opus sound is not read. The backend
+     *  says the same of one it is given (`errors::FILE_OPUS`). */
+    notOpus: "Opus files can't be read. Use MP3, WAV, FLAC or OGG (Vorbis).",
     remove: "Remove",
     /** Under the files: how much speech they hold. "31 seconds of speech found." */
     speechFound: (seconds: number) => {
@@ -3342,7 +3351,7 @@ export const VOICE = {
     notCheckedTip: "Its files have not been read yet. Open it to read them.",
     reasons: {
       noSpeechPart: "It has no speech part.",
-      newerEngine: "It is made for a newer version of the voice engine.",
+      newerEngine: "It needs a newer version of the app. Check for updates.",
       songs: "It makes songs, not speech.",
       liveOnly: "It works only in live conversation.",
       noBackbone: "It has no model file to go with its speech part.",
@@ -3418,6 +3427,9 @@ export const READ_ALOUD = {
   /** While the engine starts and the first sentence is made. */
   starting: VOICE.clip.starting,
   stop: "Stop reading",
+  /** Under the reply while it waits for a clip being made in Voice with another voice model to
+   *  have all its pieces (Task RW1). */
+  behindClip: "Waiting for the clip being made in Voice to finish.",
   /** Shown in Voice, opened by the button while no voice model is installed. */
   noModel: "Get a voice model to read replies aloud.",
   openVoice: "Open Voice",
@@ -3479,9 +3491,10 @@ export const VOICE_SETTINGS = {
   defaultFolder: `${APP_NAME}/voice in your home folder`,
   changeFolder: STUDIO_SETTINGS.changeFolder,
   useDefault: "Use the default folder",
-  /** Said once the folder is changed: what was made before stays in the old folder (Task FW2). */
+  /** Said once the folder is changed: what was made before keeps its files in the old folder
+   *  (Task FW2), and deleting one there leaves its file (Task RW1). */
   folderChanged:
-    "New clips and voices go to the new folder. Those made before stay in the old one, and show again only when you change the folder back.",
+    "New clips and voices go to the new folder. Those made before keep their files in the old one: they work again only when you change the folder back, and deleting one leaves its file there.",
   yours: VOICE.voices.title,
   /** "No voices yet.", "1 voice", "2 voices". */
   count: (n: number) => (n === 0 ? VOICE.voices.none : n === 1 ? "1 voice" : `${n} voices`),

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Cpu, Info, Loader2, Square, Volume2 } from "lucide-react";
+import { Cpu, Hourglass, Info, Loader2, Square, Volume2 } from "lucide-react";
 import { READ_ALOUD } from "../lib/words";
 import { LIVE, openVoice, openVoiceForModel, readState, retryLive, useReadAloud, type ReadKey, type ReadState } from "../store/readAloud";
 import { processorNote, useVoice } from "../store/voice";
@@ -10,7 +10,8 @@ import { ICON_BUTTON } from "./studio/styles";
 // reply, and what is said under the reply about it (store/readAloud.ts does the reading). The
 // button shows its state: Read aloud (a speaker), "Getting the voice ready…" (a spinner) while
 // the engine starts and the first sentence is made, then Stop reading (a square); pressed while
-// reading, it stops. Under the reply: the processor note while it is read on the processor
+// reading, it stops. Under the reply: that it waits for the clip being made in Voice with
+// another voice model (Task RW1), else the processor note while it is read on the processor
 // (design 6.2), or why it could not be read, in the engine's words, with Try again (or Open
 // Voice, for a reply being written while no voice model is installed). Task WW1: a fault whose
 // fix is in Voice also offers Open Voice, beside Try again. A reply with no words to read says so
@@ -59,12 +60,14 @@ export function ReadAloudButton(props: { messageId: number; text: string; classN
   );
 }
 
-/** What is said under a reply about reading it aloud: the processor note while it is read, or
- *  why it could not be read, with what to do (`onRetry` reads it again). */
+/** What is said under a reply about reading it aloud: that it waits behind a clip, or the
+ *  processor note, while it is read, or why it could not be read, with what to do (`onRetry`
+ *  reads it again). */
 export function ReadAloudNote(props: { readKey: ReadKey; onRetry: () => void }) {
   const state = useReadAloud((s) => readState(s, props.readKey));
   const error = useReadAloud((s) => s.failed[String(props.readKey)] ?? null);
   const note = useVoice((s) => processorNote(s.engine));
+  const behindClip = useVoice((s) => s.engine?.behindClip === true);
   const failure = useRef<HTMLDivElement>(null);
   const failed = state === "error" && error !== null;
   // A failure is brought into sight: under the newest reply it would else sit below the chat's
@@ -97,6 +100,14 @@ export function ReadAloudNote(props: { readKey: ReadKey; onRetry: () => void }) 
           also={!noModel && FIXED_IN_VOICE.has(error.code) ? { label: READ_ALOUD.openVoice, onClick: openVoice } : undefined}
         />
       </div>
+    );
+  }
+  if ((state === "loading" || state === "playing") && behindClip) {
+    return (
+      <p role="status" data-behind-clip className="mt-1 flex items-start gap-1.5 text-meta">
+        <Hourglass size={13} aria-hidden className="mt-0.5 shrink-0" />
+        <span className="min-w-0">{READ_ALOUD.behindClip}</span>
+      </p>
     );
   }
   if ((state === "loading" || state === "playing") && note !== null) {

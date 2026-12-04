@@ -128,6 +128,18 @@ impl Kind {
     }
 }
 
+/// Whether a file of a kind the pinned build's list lacks may still open, on the engine a load
+/// starts on: a development engine (`dev_engine`) may know more, and so may the ROCm build
+/// (`backend`), which is newer than the list's. The one rule the chat's model list, the
+/// Installed rows, a model's settings and the load share, each keyed on the backend its load
+/// would start on, so none of them dims what another lets load (Task RW2).
+pub(crate) fn newer_kinds_may_open(
+    dev_engine: bool,
+    backend: Option<runtime::BackendKind>,
+) -> bool {
+    dev_engine || backend == Some(runtime::BackendKind::Rocm)
+}
+
 /// A kind's name as a file gives it, when it gives one: a header without the key reads
 /// "unknown", and an empty value is no value.
 fn named(architecture: &str) -> Option<String> {

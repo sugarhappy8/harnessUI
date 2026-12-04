@@ -126,7 +126,7 @@ describe("Voice's events", () => {
   it("voice-engine gives the engine's status", async () => {
     const handler = vi.fn();
     await api.onVoiceEngine(handler);
-    const status: VoiceEngineStatus = { state: "ready", modelId: "catalog:kokoro-82m", onProcessor: true, note: "studioWorking", error: null };
+    const status: VoiceEngineStatus = { state: "ready", modelId: "catalog:kokoro-82m", onProcessor: true, note: "studioWorking", error: null, behindClip: false };
     expect(listened().name).toBe("voice-engine");
     listened().fire(status);
     expect(handler).toHaveBeenCalledWith(status);

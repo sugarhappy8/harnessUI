@@ -113,6 +113,25 @@ fn a_version_number_in_a_file_name_keeps_its_dot() {
     assert_eq!(name("/m/Kokoro-82M-F32.gguf"), "Kokoro 82M F32");
 }
 
+/// 0.3.0 (Task RW2, R1-1): the file's own spelling of its quantization is cut from the words,
+/// so a file named FP16 or FP32 gets the label once, as F16 or F32, the same name as a file
+/// named F16; and both pair with a speech part named either way.
+#[test]
+fn a_file_named_fp16_or_fp32_gets_its_quantization_once() {
+    let name = |file: &str| model_name(Path::new(file));
+    assert_eq!(name("/m/Kokoro-82M-FP16.gguf"), "Kokoro 82M F16");
+    assert_eq!(name("/m/Kokoro-82M-FP32.gguf"), "Kokoro 82M F32");
+    assert_eq!(name("/m/kokoro-82m-fp16.gguf"), "kokoro 82m F16");
+    assert_eq!(name("/m/Kokoro-82M-F16.gguf"), "Kokoro 82M F16");
+    assert_eq!(name("/m/Kokoro-82M-Q4_K_M.gguf"), "Kokoro 82M Q4_K_M");
+    assert_eq!(name("/m/Kokoro-82M.gguf"), "Kokoro 82M");
+    assert_eq!(name("/m/mmproj-Kokoro-82M-FP16.gguf"), "Kokoro 82M F16");
+    let stem = |file: &str| name_stem(Path::new(file));
+    assert_eq!(stem("/m/Kokoro-82M-FP16.gguf"), "kokoro 82m");
+    assert_eq!(stem("/m/mmproj-Kokoro-82M-F16.gguf"), "kokoro 82m");
+    assert_eq!(stem("/m/mmproj-Kokoro-82M-FP32.gguf"), "kokoro 82m");
+}
+
 /// Both files picked: each is told by its own header, whatever order they come in; the name
 /// comes from the model file's name.
 #[tokio::test]
@@ -378,6 +397,56 @@ async fn wrong_picks_are_refused_without_naming_the_files() {
         "not_found"
     );
     assert_eq!(code(t.inspect(&[&b, &b]).await), "bad_request");
+}
+
+/// 0.3.0 (Task RW2, R2-38): a picked file that is gone, or a folder picked, says the file can't
+/// be opened and to pick it again: the dialog has no list to refresh. Adding says the same.
+#[tokio::test]
+async fn a_picked_file_that_is_gone_says_to_pick_it_again() {
+    let t = T::new();
+    let gone = t.mine.join("gone.gguf");
+    let folder = t.mine.join("folder.gguf");
+    std::fs::create_dir_all(&folder).unwrap();
+    let m = t.mine("mmproj-secret.gguf", &speech("kokoro"), 100);
+    for e in [
+        t.inspect(&[&gone]).await.unwrap_err(),
+        t.inspect(&[&folder]).await.unwrap_err(),
+        t.add(&gone, &m, ImportMode::Copy).await.unwrap_err(),
+        t.add(&m, &folder, ImportMode::InPlace).await.unwrap_err(),
+    ] {
+        assert_eq!(e.code, "not_found");
+        assert_eq!(e.message, errors::FILE_MISSING);
+        assert_eq!(e.next_step, "Pick the file again.");
+        assert!(!e.details.contains("gone") && !e.details.contains("folder"));
+    }
+}
+
+/// 0.3.0 (Task RW2, R2-29): a file beside the picked one whose name is not UTF-8 is not
+/// offered as its other half: its name could not come back from the webview to be added.
+/// Linux only: macOS refuses to make a file whose name is not UTF-8 ("Illegal byte sequence"),
+/// so there no such file can lie beside a picked one.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_file_beside_whose_name_is_not_utf8_is_not_offered() {
+    use std::os::unix::ffi::OsStrExt;
+    let t = T::new();
+    let b = t.mine("Kokoro-82M-F32.gguf", &backbone("kokoro"), 600);
+    let odd = std::ffi::OsStr::from_bytes(b"mmproj-Kokoro-82M-\xff.gguf");
+    write(&t.mine.join(odd), &speech("kokoro"), 200);
+    let found = t.inspect(&[&b]).await.unwrap();
+    assert_eq!(found.backbone, shown(&b));
+    assert_eq!(found.mmproj, None, "{:?}", found.mmproj);
+    assert_eq!(
+        found.verdict,
+        VoiceVerdict::CantRun {
+            reason: CantRun::NoSpeechPart,
+            projector: None
+        }
+    );
+    // A speech part with a plain name beside it is offered.
+    let m = t.mine("mmproj-Kokoro-82M-F16.gguf", &speech("kokoro"), 200);
+    let found = t.inspect(&[&b]).await.unwrap();
+    assert_eq!(found.mmproj, shown(&m));
 }
 
 // ---- adding them --------------------------------------------------------------------------------

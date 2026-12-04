@@ -718,6 +718,31 @@ pub fn defaults_from_stored(raw: Option<&serde_json::Value>) -> Defaults {
     }
 }
 
+/// The backend a load with the saved defaults starts on: the person's choice, or Auto's pick,
+/// from the backend probes (`probed`; `None` before the first). Before the first probe a
+/// backend chosen by hand is taken as it is, and Auto as none yet (Auto never picks ROCm or
+/// CUDA). What the chat's model list and the Installed rows judge a file for, as a load judges
+/// it for its plan's machine; a model's own graphics card choice is not read here (Task RW2).
+pub fn start_backend(
+    defaults: &LocalModelSettings,
+    probed: Option<&[(runtime::Backend, runtime::ProbeResult)]>,
+) -> Option<runtime::BackendKind> {
+    use runtime::BackendKind as K;
+    match probed {
+        Some(found) => crate::runtime_manager::planned_backend(
+            found,
+            defaults.backend.as_deref(),
+            defaults.device.as_deref(),
+        ),
+        None => {
+            let chosen = defaults.backend.as_deref()?;
+            [K::Cpu, K::Vulkan, K::Cuda, K::Rocm, K::Metal]
+                .into_iter()
+                .find(|kind| kind.as_str() == chosen)
+        }
+    }
+}
+
 /// The defaults for all models, as every load reads them.
 pub async fn read_defaults(store: &store::Store) -> Defaults {
     let raw: Option<serde_json::Value> = store

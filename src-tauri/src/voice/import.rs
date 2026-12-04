@@ -91,10 +91,10 @@ pub async fn voice_add_files(
 /// A file a person picked (untrusted): made canonical, a regular file whose name ends in
 /// `.gguf`; with its size.
 fn checked_file(path: &Path) -> AppResult<(PathBuf, u64)> {
-    let real = dunce::canonicalize(path).map_err(|_| AppError::not_found("file"))?;
-    let meta = std::fs::metadata(&real).map_err(|_| AppError::not_found("file"))?;
+    let real = dunce::canonicalize(path).map_err(|_| errors::picked_file_missing())?;
+    let meta = std::fs::metadata(&real).map_err(|_| errors::picked_file_missing())?;
     if !meta.is_file() {
-        return Err(AppError::not_found("file"));
+        return Err(errors::picked_file_missing());
     }
     if !is_gguf(&real) {
         return Err(errors::not_a_voice_file());
@@ -174,8 +174,8 @@ impl Found {
     }
 }
 
-/// The other names ending in `.gguf` in `file`'s folder, at most [`SIBLINGS_SEEN`]: those whose
-/// name is `file`'s ([`name_stem`]) first, then by name. Only the folder's list of names is
+/// The other names ending in `.gguf` in `file`'s folder that are UTF-8, at most
+/// [`SIBLINGS_SEEN`]: those whose name is `file`'s ([`name_stem`]) first, then by name. Only the folder's list of names is
 /// read, whatever order it gives them in, so a file's own other half is never left out of a big
 /// folder; no file's size or header is read here (Task FW2).
 fn gguf_beside(file: &Path) -> Vec<PathBuf> {
@@ -189,7 +189,8 @@ fn gguf_beside(file: &Path) -> Vec<PathBuf> {
     let mut names: Vec<(bool, PathBuf)> = entries
         .flatten()
         .map(|e| e.path())
-        .filter(|path| is_gguf(path) && path != file)
+        // A name that is not UTF-8 could not come back from the webview to be added (Task RW2).
+        .filter(|path| path.to_str().is_some() && is_gguf(path) && path != file)
         .map(|path| (name_stem(&path) != stem, path))
         .collect();
     names.sort();
@@ -345,15 +346,18 @@ fn inspect_files(models_dir: &Path, picked: Vec<(PathBuf, u64)>) -> VoiceFilesIn
 }
 
 /// A model file's name in parts: its name without its folders and `.gguf` ending, the words of
-/// it without its quantization and `mmproj`, and its quantization.
+/// it without its quantization and `mmproj`, and its quantization. The quantization is cut where
+/// the name has it, in the name's own spelling (`FP16` in `Kokoro-82M-FP16`, whose label is
+/// `F16`), so the label is never left in the words as well (Task RW2).
 fn name_parts(path: &Path) -> (String, Vec<String>, Option<String>) {
     let stem = file_stem(&path.to_string_lossy());
-    let label = models::quant_label(&format!("{stem}.gguf"));
+    let named = format!("{stem}.gguf");
+    let label = models::quant_label(&named);
     let mut words = stem.clone();
-    if let Some(label) = &label
-        && let Some(at) = words.to_ascii_uppercase().rfind(label.as_str())
+    if let Some((start, end)) = models::quant_span(&named)
+        && end <= words.len()
     {
-        words.replace_range(at..at + label.len(), " ");
+        words.replace_range(start..end, " ");
     }
     // A dot parts words, except in a version number ("Soprano-1.1-80M" keeps "1.1").
     let chars: Vec<char> = words.chars().collect();

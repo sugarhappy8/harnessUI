@@ -12,6 +12,7 @@ use voice::wav::{self, Pcm};
 
 use super::*;
 use crate::studio::test_support::Scratch;
+use crate::voice::dto::VoiceChoice;
 use crate::voice::errors;
 
 /// Samples a second, as a count.
@@ -203,6 +204,34 @@ async fn the_voices_are_listed_newest_first_as_they_were_made() {
 
 // ---- reading the recordings ------------------------------------------------------------
 
+/// 0.3.0 (Task RW2, R2-07): an Ogg file that can't be read may hold Opus sound (phone and chat
+/// voice notes do), which is not read: it says so and names the kinds that are, not only that
+/// it may be damaged. An Opus file says Opus is not read. The kinds read are OGG (Vorbis).
+#[tokio::test]
+async fn an_ogg_file_that_cannot_be_read_says_it_may_be_opus() {
+    let dir = Scratch::new();
+    let words = b"not sound at all, only words. ".repeat(200);
+    let paths = [
+        dir.write("voice-note.ogg", &words),
+        dir.write("voice-note.OGA", &words),
+        dir.write("voice-note.opus", &words),
+        dir.write("other.txt", &words),
+    ];
+    let paths: Vec<String> = paths.iter().map(|p| text(p)).collect();
+    let analysis = analyze(&paths).await;
+    let errors: Vec<Option<&str>> = analysis.files.iter().map(|f| f.error.as_deref()).collect();
+    let ogg = "This file can't be read. It may be damaged, or its sound may be Opus, which isn't read. Use MP3, WAV or FLAC.";
+    assert_eq!(
+        errors,
+        [
+            Some(ogg),
+            Some(ogg),
+            Some("Opus files can't be read. Use MP3, WAV, FLAC or OGG (Vorbis)."),
+            Some("This kind of file can't be read. Use MP3, WAV, FLAC or OGG (Vorbis)."),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn each_file_is_named_by_its_name_alone_and_one_that_cannot_be_used_says_why() {
     let dir = Scratch::new();
@@ -243,7 +272,7 @@ async fn each_file_is_named_by_its_name_alone_and_one_that_cannot_be_used_says_w
     assert_eq!(
         errors,
         [
-            Some("This kind of file can't be read. Use MP3, WAV, FLAC or OGG."),
+            Some("This kind of file can't be read. Use MP3, WAV, FLAC or OGG (Vorbis)."),
             None,
             Some(errors::FILE_DAMAGED),
             Some("There's no usable sound in this file."),
@@ -440,6 +469,39 @@ async fn a_recording_that_cannot_be_read_now_is_refused_without_its_name() {
         .unwrap_err();
     assert_eq!(err.code, "voice_audio_unreadable");
     assert_private(&err, &["mira-private", &text(dir.path())]);
+}
+
+/// 0.3.0 (Task RW2, R2-28): a recording swapped for a named pipe when the voice is made is
+/// refused at once, before it is hashed: opening a pipe would wait for a writer, and every
+/// later analysis, preview and voice would wait behind it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_recording_that_became_a_pipe_is_refused_without_waiting() {
+    let dir = Scratch::new();
+    let pipe = dir.path().join("mira-pipe.wav");
+    // Through the app's spawn helper, as every child process is (`clippy.toml`).
+    let mkfifo = runtime::spawn::resolve_program("mkfifo", std::env::var_os("PATH").as_deref())
+        .expect("mkfifo");
+    let spec = runtime::spawn::SpawnSpec::new(mkfifo, dir.path()).arg(pipe.as_os_str());
+    let made = runtime::spawn::spawn(spec).unwrap().wait().await.unwrap();
+    assert!(made.success());
+    let paths = [text(&pipe)];
+    let parts = [part(0, 0.5, 6.5)];
+    let answer = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        make_reference(&paths, &parts, true, MAX_TOTAL_SECONDS),
+    )
+    .await;
+    let Ok(answer) = answer else {
+        // Let the reader that waits go, so nothing after this test waits behind it.
+        drop(std::fs::OpenOptions::new().write(true).open(&pipe));
+        panic!("making the voice waited for the pipe");
+    };
+    let Err(err) = answer else {
+        panic!("a pipe was made into a reference");
+    };
+    assert_eq!(err.code, "voice_audio_unreadable");
+    assert_private(&err, &["mira-pipe", &text(dir.path())]);
 }
 
 #[tokio::test]
@@ -748,7 +810,7 @@ async fn delete_removes_the_voices_folder_and_row_and_a_clip_in_that_voice_keeps
         .await
         .unwrap();
 
-    delete(&bench.store, bench.folder.path(), &mira.id)
+    delete(&bench.store, bench.folder.path(), &mira.id, || {})
         .await
         .unwrap();
     assert_eq!(bench.store.voice(&mira.id).await.unwrap(), None);
@@ -762,7 +824,7 @@ async fn delete_removes_the_voices_folder_and_row_and_a_clip_in_that_voice_keeps
     assert!(clip_path.is_file());
 
     // A voice already gone is gone: nothing to do.
-    delete(&bench.store, bench.folder.path(), &mira.id)
+    delete(&bench.store, bench.folder.path(), &mira.id, || {})
         .await
         .unwrap();
     assert_eq!(
@@ -772,6 +834,50 @@ async fn delete_removes_the_voices_folder_and_row_and_a_clip_in_that_voice_keeps
             .code,
         "not_found"
     );
+}
+
+/// Task RW1: a voice deleted while it is the saved default voice gives way to the model's own
+/// default voice, so Read aloud, which speaks in the saved default, does not fail with "That
+/// voice is no longer on this computer" for every reply. The webview is told (`changed`), so it
+/// reads the preferences again. Deleting another voice leaves them as they are.
+#[tokio::test]
+async fn deleting_the_default_voice_puts_the_models_default_voice_in_its_place() {
+    let bench = Bench::new();
+    let mira = bench.make("Mira").await.unwrap();
+    let tom = bench.make("Tom").await.unwrap();
+    let mut saved = prefs::load(&bench.store).await;
+    saved.default_model_id = Some("catalog:qwen".into());
+    saved.default_voice = VoiceChoice::Own {
+        voice_id: mira.id.clone(),
+    };
+    prefs::save(&bench.store, &saved).await.unwrap();
+    let told = std::sync::atomic::AtomicUsize::new(0);
+    let changed = || {
+        told.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    };
+
+    delete(&bench.store, bench.folder.path(), &tom.id, changed)
+        .await
+        .unwrap();
+    assert_eq!(
+        prefs::load(&bench.store).await,
+        saved,
+        "another voice: as they were"
+    );
+    assert_eq!(told.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    delete(&bench.store, bench.folder.path(), &mira.id, changed)
+        .await
+        .unwrap();
+    let now = prefs::load(&bench.store).await;
+    assert_eq!(now.default_voice, VoiceChoice::Default);
+    assert_eq!(
+        now.default_model_id.as_deref(),
+        Some("catalog:qwen"),
+        "the model stays the default"
+    );
+    assert_eq!(told.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(bench.store.voice(&mira.id).await.unwrap(), None);
 }
 
 #[tokio::test]
@@ -785,7 +891,7 @@ async fn delete_leaves_a_file_the_person_put_in_a_voices_folder() {
         .join(&mira.id)
         .join("notes.txt");
     std::fs::write(&own, "mine").unwrap();
-    delete(&bench.store, bench.folder.path(), &mira.id)
+    delete(&bench.store, bench.folder.path(), &mira.id, || {})
         .await
         .unwrap();
     assert_eq!(bench.store.voice(&mira.id).await.unwrap(), None);

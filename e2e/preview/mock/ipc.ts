@@ -276,7 +276,7 @@ const voice = {
     readAloud: voiceQuery.get("readaloud") === "1",
   } as VoicePrefs,
   engine: (voiceQuery.get("voiceengine") === "processor"
-    ? { state: "ready", modelId: voiceInstalled[0]?.id ?? null, onProcessor: true, note: "studioWorking", error: null }
+    ? { state: "ready", modelId: voiceInstalled[0]?.id ?? null, onProcessor: true, note: "studioWorking", error: null, behindClip: false }
     : { ...VOICE_ENGINE }) as VoiceEngineStatus,
   /** The download group of each suggested model that downloads, by catalog id. */
   downloading: {} as Record<string, string>,
@@ -456,10 +456,10 @@ function speakClip(id: string, modelId: string | null) {
     setTimeout(step, 700);
     return;
   }
-  voice.engine = { state: "starting", modelId, onProcessor: false, note: null, error: null };
+  voice.engine = { state: "starting", modelId, onProcessor: false, note: null, error: null, behindClip: false };
   void emit("voice-engine", voice.engine);
   setTimeout(() => {
-    voice.engine = { state: "ready", modelId, onProcessor: false, note: null, error: null };
+    voice.engine = { state: "ready", modelId, onProcessor: false, note: null, error: null, behindClip: false };
     void emit("voice-engine", voice.engine);
     setTimeout(step, 700);
   }, 1200);
@@ -930,7 +930,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     }
     case "voice_clip_delete":
       voice.clips = voice.clips.filter((c) => c.id !== a.id);
-      return null;
+      return { sound: "removed" };
     case "voice_clip_bytes":
       // A real WAV (16-bit mono), as long as the clip, so the player can be heard and seen to play.
       if (voice.unreadable.has(String(a.id))) {

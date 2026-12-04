@@ -66,6 +66,16 @@ pub async fn stop(app: &AppHandle) {
     }
 }
 
+/// As the app quits, ahead of everything that waits there and of [`stop`] (Task RW1): the
+/// voice engine starts nothing new from now on, so a clip that waited its turn, or a read
+/// aloud, starts no `llama-server` while the app ends. Nothing while the app is still starting
+/// (no engine yet).
+pub fn hold_starts_for_good(app: &AppHandle) {
+    if let Some(engine) = app.try_state::<Arc<VoiceEngine>>() {
+        engine.hold_starts_for_good();
+    }
+}
+
 /// Before an update is installed, ahead of [`stop`]: the voice engine starts nothing new
 /// while the returned guard lives, so a read-aloud pressed meanwhile starts no
 /// `llama-server` from the folder the installer replaces (it is refused as the stop refuses

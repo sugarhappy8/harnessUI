@@ -244,14 +244,15 @@ pub(crate) fn template_flags(
 /// now (`file_check::local_kind`), when they were read.
 /// The file decides when it could be judged (an early layout is in no saved row, and a row
 /// saved before 0.0.6 has no kind); else the saved kind, where a speech or picture kind is
-/// not for chat whatever the runner knows. `None` first: nothing says what the file is, or a
-/// development engine (`dev_engine`) may know a kind the list lacks.
-pub(super) fn installed_verdict(
+/// not for chat whatever the runner knows. `None` first: nothing says what the file is, or the
+/// engine a load starts on may know a kind the list lacks (`newer_kinds`:
+/// [`file_check::newer_kinds_may_open`], the rule the load keeps too).
+pub(crate) fn installed_verdict(
     saved_kind: Option<&str>,
     file: Option<&file_check::Kind>,
-    dev_engine: bool,
+    newer_kinds: bool,
 ) -> (Option<bool>, Option<models::arch::Why>) {
-    if let Some(check) = file.and_then(|kind| kind.check(dev_engine)) {
+    if let Some(check) = file.and_then(|kind| kind.check(newer_kinds)) {
         return (Some(check.opens()), check.why());
     }
     let Some(kind) = saved_kind.map(str::trim) else {
@@ -263,7 +264,7 @@ pub(super) fn installed_verdict(
     match models::arch::not_for_chat(Some(kind), None) {
         Some(why) => (Some(false), Some(why)),
         None if models::arch::is_supported(kind) => (Some(true), None),
-        None if dev_engine && named => (None, None),
+        None if newer_kinds && named => (None, None),
         None => (Some(false), None),
     }
 }

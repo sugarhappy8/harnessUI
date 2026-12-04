@@ -42,8 +42,8 @@ import { Waveform } from "./Waveform";
 
 // *Make a voice* (0.3.0 Task W3, design 6.4 with the controller's rulings, measured on the real
 // engine): one dialog, three steps named in one line, Back and Next.
-// 1. Add audio: files chosen in the app's file dialog (MP3, WAV, FLAC and OGG only: M4A is off in
-//    this version) or dropped on the window. Each is listed with its length, or why it can't be
+// 1. Add audio: files chosen in the app's file dialog (MP3, WAV, FLAC and OGG Vorbis only: M4A
+//    and Opus are off in this version) or dropped on the window. Each is listed with its length, or why it can't be
 //    read (a dropped file of another kind is never sent), with Remove. All the files are read
 //    again whenever the audio on the list changes (a file whose parts the person changed keeps
 //    them); a late answer for an earlier list is dropped. Next
@@ -97,10 +97,20 @@ function nameOf(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
 }
 
+/** A file name's ending, in lower case ("" with none). */
+function kindOf(path: string): string {
+  const dot = path.lastIndexOf(".");
+  return dot >= 0 ? path.slice(dot + 1).toLowerCase() : "";
+}
+
 /** Whether the app reads a file of this name. */
 function isAudio(path: string): boolean {
-  const dot = path.lastIndexOf(".");
-  return dot >= 0 && KINDS.includes(path.slice(dot + 1).toLowerCase());
+  return KINDS.includes(kindOf(path));
+}
+
+/** Why a dropped file of another kind is not read: Opus has words of its own (Task RW2). */
+function notReadWhy(path: string): string {
+  return kindOf(path) === "opus" ? VOICE.make.notOpus : VOICE.make.notAudio;
 }
 
 /** The language list's "Not set" (a list's option needs a value; no language code is this). */
@@ -510,7 +520,7 @@ export function MakeVoice() {
                     <ul aria-label={VOICE.make.files} className="flex flex-col gap-1.5">
                       {entries.map((entry) => {
                         const file = entry.audio ? fileOf(entry.path) : null;
-                        const why = !entry.audio ? VOICE.make.notAudio : (file?.error ?? null);
+                        const why = !entry.audio ? notReadWhy(entry.path) : (file?.error ?? null);
                         return (
                           <FileRow
                             key={entry.path}
