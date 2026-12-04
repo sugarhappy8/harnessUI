@@ -1352,20 +1352,38 @@ impl Clips {
     /// comes from the webview and is not trusted (Task RW3): it goes through the export's own
     /// check (`artifacts::export_target`), which wants a name ending in `.wav` in a folder that
     /// exists and is in none of `forbidden` (the app's own folders) nor the Voice folder's own
-    /// `clips`, `voices` and `.partial`; a refusal is in the export's words. The copy is written
-    /// beside the place the check answers first and then put in its place, so a file that was
-    /// there is never left half written.
+    /// `clips`, `voices` and `.partial`; a refusal is in the export's words. The check asks the
+    /// disk, which can wait on a slow or sleeping drive, so it runs off the async runtime's
+    /// threads with the copy (Task RW4). The copy is written beside the place the check answers
+    /// first and then put in its place, so a file that was there is never left half written.
     pub async fn save_as(&self, id: &str, path: &str, forbidden: &[PathBuf]) -> AppResult<()> {
+        self.save_as_with(id, path, forbidden, crate::artifacts::export_target)
+            .await
+    }
+
+    /// [`Clips::save_as`], with `check` for the export's check of the place chosen.
+    async fn save_as_with<C>(
+        &self,
+        id: &str,
+        path: &str,
+        forbidden: &[PathBuf],
+        check: C,
+    ) -> AppResult<()>
+    where
+        C: FnOnce(&str, &str, &[PathBuf]) -> Result<PathBuf, String> + Send + 'static,
+    {
         let folder = self.folder().await;
         let mut forbidden = forbidden.to_vec();
         forbidden.extend(["clips", "voices", PARTIAL_FOLDER].map(|own| folder.join(own)));
-        let dest = crate::artifacts::export_target(path, "wav", &forbidden)
-            .map_err(AppError::bad_request)?;
-        let from = self.file_of(id).await?;
-        let id = id.to_owned();
-        tokio::task::spawn_blocking(move || copy_clip(&from, &dest, &id))
-            .await
-            .map_err(AppError::internal)?
+        // The clip's file, or why there is none: said after a refusal of the place, as before.
+        let from = self.file_of(id).await;
+        let (path, id) = (path.to_owned(), id.to_owned());
+        tokio::task::spawn_blocking(move || {
+            let dest = check(&path, "wav", &forbidden).map_err(AppError::bad_request)?;
+            copy_clip(&from?, &dest, &id)
+        })
+        .await
+        .map_err(AppError::internal)?
     }
 }
 

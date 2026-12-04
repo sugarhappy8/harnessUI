@@ -1493,6 +1493,54 @@ async fn save_as_refuses_the_apps_own_folders_and_a_name_not_ending_in_wav() {
     );
 }
 
+/// Task RW4 (S-3): *Save as…*'s check of the place chosen asks the disk, which can wait on a
+/// slow or sleeping drive. It runs off the async runtime's threads, with the copy, so the rest
+/// of the app goes on meanwhile: here the test, on the runtime's only thread, lets a check that
+/// waits as such a drive would go on, and the copy is made.
+#[tokio::test(flavor = "current_thread")]
+async fn save_as_checks_the_place_chosen_without_holding_the_apps_async_thread() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let mut s = setup().await;
+    let started = s.start("Hello.", "kokoro", VoiceChoice::Default).await;
+    s.until_ended(&started.id).await;
+    let out = s.scratch.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let chosen = out.join("On a slow drive.wav");
+
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let (asked, mut checking) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let let_go = Arc::new(AtomicBool::new(false));
+    // A check that waits, as a slow drive does, until the test lets it go; then the export's.
+    let check = {
+        let let_go = let_go.clone();
+        move |path: &str, ext: &str, forbidden: &[PathBuf]| {
+            let _ = asked.send(());
+            let_go.store(
+                wait.recv_timeout(Duration::from_secs(5)).is_ok(),
+                Ordering::SeqCst,
+            );
+            crate::artifacts::export_target(path, ext, forbidden)
+        }
+    };
+    let saving = tokio::spawn({
+        let clips = s.clips.clone();
+        let (id, path) = (started.id.clone(), chosen.to_str().unwrap().to_owned());
+        async move { clips.save_as_with(&id, &path, &[], check).await }
+    });
+    checking.recv().await.expect("the place is checked");
+    let _ = go.send(());
+    saving.await.unwrap().unwrap();
+    assert!(
+        let_go.load(Ordering::SeqCst),
+        "the check held the async thread: nothing else could run while it waited"
+    );
+    assert_eq!(
+        std::fs::read(&chosen).unwrap(),
+        std::fs::read(s.file(&started.id).await).unwrap()
+    );
+}
+
 #[tokio::test]
 async fn deleting_a_clip_removes_its_row_and_its_file() {
     let mut s = setup().await;
