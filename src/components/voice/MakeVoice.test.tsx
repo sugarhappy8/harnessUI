@@ -439,6 +439,32 @@ describe("Make a voice: 2 Choose the clip", () => {
     expect((button("Next") as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("never shows a total that reads as meeting a limit it does not meet: under 5 it is cut down to a tenth, over 15 rounded up", async () => {
+    // Part times are kept to hundredths, so 4.97 and 15.02 are easy to reach by dragging.
+    const picked = (parts: { start: number; end: number }[]) =>
+      vi.mocked(api.voiceReferenceAnalyze).mockImplementation(async (paths) => ({
+        ...analysis(paths),
+        picked: parts.map((p) => ({ file: 1, ...p })),
+      }));
+    picked([{ start: 2.4, end: 7.37 }]);
+    await toChoose();
+    expect(inDialog().getByText("4.9 of 15 seconds picked")).toBeTruthy();
+    expect(why(button("Next"))).toBe("Pick at least 5 seconds of speech.");
+    cleanup();
+    useVoice.setState(INITIAL, true);
+    picked([{ start: 1, end: 16.02 }]);
+    await toChoose();
+    expect(inDialog().getByText("15.1 of 15 seconds picked")).toBeTruthy();
+    expect(why(button("Next"))).toBe("Pick at most 15 seconds of speech.");
+    cleanup();
+    useVoice.setState(INITIAL, true);
+    // Within the limits, the nearest tenth, as before.
+    picked([{ start: 2.4, end: 7.46 }]);
+    await toChoose();
+    expect(inDialog().getByText("5.1 of 15 seconds picked")).toBeTruthy();
+    expect((button("Next") as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("plays the reference as it would be made, from the files read only, and reads it afresh once a part changes", async () => {
     await toChoose();
     await click(button("Play the reference"));
