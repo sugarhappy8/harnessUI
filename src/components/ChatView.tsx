@@ -558,8 +558,13 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
           marks it `data-lines-below`) the name, the meter's group (as high as the name, `min-h-8`)
           and the buttons keep to the top row's 32 pixels instead of the name being centred against
           those lines, and the state puts its first line on that row's centre, so all sit on one
-          line. */}
-      <header className="glass @container z-10 flex flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-3 py-2">
+          line.
+          [WW6 R-2] With the chat list folded at 720 pixels, Show chats leaves the row a little
+          less room: the header's parts sit 4 pixels apart, the chat's buttons too in a header
+          under 48rem (6 from there), and the grid's column gap is kept only while the meter, the
+          speed or Thinking stand in its second column, so the name at its narrowest, a "Not
+          loaded · Load" state and the five buttons still share one row beside Show chats. */}
+      <header className="glass @container z-10 flex flex-wrap items-center gap-x-1 gap-y-1 border-b border-border px-3 py-2">
         {/* [WW5 Q-1] While the chat list is folded, the one way back to it on screen (Ctrl/⌘ B
             does the same): with the Panel open too, as the person asks for it. */}
         {props.chatListFolded && (
@@ -577,7 +582,7 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
         )}
         <div
           data-header-model
-          className="flex w-min min-w-0 grow flex-col @2xl:grid @2xl:grid-cols-[auto_min-content] @2xl:items-center @2xl:gap-x-1.5 @2xl:has-[[data-lines-below]]:items-start"
+          className="flex w-min min-w-0 grow flex-col @2xl:grid @2xl:grid-cols-[auto_min-content] @2xl:items-center @2xl:has-[[data-model-status]]:gap-x-1.5 @2xl:has-[[data-lines-below]]:items-start"
         >
           <div
             data-model-line
@@ -648,7 +653,7 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
           // the usage line under the name no longer pushes the buttons half a row down. Beside
           // the model's group they sit at the row's right end (the group takes the rest of the
           // row); on rows of their own (fix 1) they start at the left edge, in line with the name.
-          <div data-header-controls className="flex max-w-full flex-wrap items-center gap-1 self-start @md:gap-1.5">
+          <div data-header-controls className="flex max-w-full flex-wrap items-center gap-1 self-start @3xl:gap-1.5">
             {/* [0.0.7 P6a review] A panel of its own for each chat: nothing it held for the
                 previous chat (its tools, its folders, a lookup on its way) can be saved here. */}
             <ToolsPanel
