@@ -1,6 +1,6 @@
 import { useId } from "react";
 import clsx from "clsx";
-import { CircleSlash, Download, Heart, History, LockKeyhole } from "lucide-react";
+import { CircleSlash, Download, Heart, History, LockKeyhole, TriangleAlert } from "lucide-react";
 import type { DownloadGroup } from "../../lib/types";
 import { GET_MODELS, updatedWhen, VOICE } from "../../lib/words";
 import { useDownloads } from "../../store/downloads";
@@ -36,11 +36,15 @@ export function reasonWords(reason: CantRunReason): string {
 }
 
 /** Why a model cannot run, as its card and its page's foot both say it (0.3.0 VP2): the slash
- *  in red, then the reason. */
+ *  in red, then the reason. Files that could not be read judged nothing (its badge says "Not
+ *  checked yet"): the warning's triangle in amber, as a problem to try again, never the red of a
+ *  model that cannot run (Task WW4). */
 export function CantRunLine(props: { reason: CantRunReason; id?: string }) {
+  const unread = props.reason === "notRead";
+  const Icon = unread ? TriangleAlert : CircleSlash;
   return (
     <p id={props.id} data-voice-cant-run className="flex items-start gap-1.5 text-sm text-fg-muted">
-      <CircleSlash size={14} aria-hidden className="mt-0.5 shrink-0 text-danger" />
+      <Icon size={14} aria-hidden className={clsx("mt-0.5 shrink-0", unread ? "text-warning" : "text-danger")} />
       {reasonWords(props.reason)}
     </p>
   );
