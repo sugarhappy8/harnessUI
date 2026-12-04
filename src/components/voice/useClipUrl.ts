@@ -8,7 +8,8 @@ import { useVoice } from "../../store/voice";
  * clips from blob URLs read by clip id, as Studio's results are, `useOutputUrl`; it never sends
  * a path to play). The sound is read only once `wanted`: a clip can be many megabytes, and a
  * page of thirty cards must not read thirty files, so a player asks when Play is first pressed.
- * The URL is let go when the component unmounts, the clip changes, or `retry` reads it afresh.
+ * The URL is let go when the component unmounts, the clip changes, `retry` reads it afresh, or
+ * it is no longer `wanted` (Task WW3: a clip that stopped playing a while).
  * `error` says why the sound could not be read; `retry` asks again.
  */
 export function useClipUrl(
@@ -38,6 +39,6 @@ export function useClipUrl(
     };
   }, [clipId, key, wanted]);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
-  const now = read?.key === key ? read : null;
+  const now = wanted && read?.key === key ? read : null;
   return { url: now?.url ?? null, error: now?.error ?? null, retry };
 }

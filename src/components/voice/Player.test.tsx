@@ -316,3 +316,72 @@ describe("when the card goes", () => {
     expect(sound.pause).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("a played clip's sound is let go (Task WW3)", () => {
+  it("half a minute after it was paused, and the next Play reads it again and goes on from where it was", async () => {
+    await withClips();
+    await playNews();
+    const audio = audioOf(NEWS.firstLine);
+    await sound.loaded(audio, 4.2);
+    await sound.at(audio, 2.3);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await click(news().getByRole("button", { name: "Pause" }));
+      act(() => vi.advanceTimersByTime(29_000));
+      expect(sound.revoked).toEqual([]);
+      act(() => vi.advanceTimersByTime(2_000));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(sound.revoked).toEqual(["blob:clip-1"]);
+    expect(audio.hasAttribute("src")).toBe(false);
+    // The card still says where it was.
+    expect(timeOf(NEWS.firstLine)).toBe("0:02 / 0:04");
+    await click(news().getByRole("button", { name: "Play" }));
+    await flush();
+    expect(api.voiceClipBytes).toHaveBeenCalledTimes(2);
+    expect(audio.getAttribute("src")).toBe("blob:clip-2");
+    await sound.loaded(audio, 4.2);
+    expect(audio.currentTime).toBeCloseTo(2.3, 1);
+    expect(news().getByRole("button", { name: "Pause" })).toBeTruthy();
+  });
+
+  it("half a minute after it was played to its end, or paused by another clip; played again before then, it is kept", async () => {
+    await withClips();
+    await playNews();
+    const audio = audioOf(NEWS.firstLine);
+    await sound.loaded(audio, 4.2);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await click(news().getByRole("button", { name: "Pause" }));
+      act(() => vi.advanceTimersByTime(20_000));
+      await click(news().getByRole("button", { name: "Play" }));
+      act(() => vi.advanceTimersByTime(60_000));
+      // Playing: kept, and not read again.
+      expect(sound.revoked).toEqual([]);
+      expect(api.voiceClipBytes).toHaveBeenCalledTimes(1);
+      await sound.end(audio);
+      act(() => vi.advanceTimersByTime(31_000));
+      expect(sound.revoked).toEqual(["blob:clip-1"]);
+    } finally {
+      vi.useRealTimers();
+    }
+    // Played from its start again.
+    await click(news().getByRole("button", { name: "Play" }));
+    await flush();
+    await sound.loaded(audio, 4.2);
+    expect(audio.currentTime).toBe(0);
+    // Another clip started: this one is paused, and let go a while after; the one playing is kept.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await click(story().getByRole("button", { name: "Play" }));
+      await flush();
+      expect(audio.paused).toBe(true);
+      act(() => vi.advanceTimersByTime(31_000));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(sound.revoked).toEqual(["blob:clip-1", "blob:clip-2"]);
+    expect(story().getByRole("button", { name: "Pause" })).toBeTruthy();
+  });
+});

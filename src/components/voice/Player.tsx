@@ -19,7 +19,13 @@ import { useClipUrl } from "./useClipUrl";
 // clip plays at a time: a sound that starts pauses the one playing (the store's
 // `playbackStarted`). A clip whose sound cannot be read, or that the webview cannot play, says
 // why in the player's place with *Try again*. When the card goes the sound stops and its URL
-// is let go.
+// is let go. Task WW3: so is the sound of a clip that has stopped playing (paused, played to its
+// end, or paused by another clip) for `RELEASE_MS`, as Voice stays mounted while the app runs
+// and a long clip is tens of megabytes; its next Play reads it again and goes on from where it
+// was.
+
+/** How long a clip that stopped playing keeps its sound before it is let go. */
+const RELEASE_MS = 30_000;
 
 /** The speeds offered (design 6.1). */
 const SPEEDS = [0.75, 1, 1.25, 1.5] as const;
@@ -91,6 +97,19 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
     el.playbackRate = speed;
   }, [speed, url]);
 
+  // Stopped playing a while: the sound is let go, and the element drops what it read of it.
+  useEffect(() => {
+    if (playing || url === null) return;
+    const timer = window.setTimeout(() => setWanted(false), RELEASE_MS);
+    return () => window.clearTimeout(timer);
+  }, [playing, url]);
+  const held = useRef(false);
+  useEffect(() => {
+    const el = audio.current;
+    if (url === null && held.current && el) el.load();
+    held.current = url !== null;
+  }, [url]);
+
   // When the card goes, the sound stops. (A layout effect: the element is still held.)
   useLayoutEffect(() => {
     const el = audio.current;
@@ -105,7 +124,9 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
     if (!el) return;
     if (url === null) {
       // Read it first; it plays once read. Pressed again meanwhile, it is still that one ask.
+      // A sound let go goes on from where it was paused.
       playWhenRead.current = true;
+      if (seekWhenRead.current === null && time > 0 && time < total - 0.05) seekWhenRead.current = time;
       setWanted(true);
     } else if (el.paused) play(el);
     else el.pause();
