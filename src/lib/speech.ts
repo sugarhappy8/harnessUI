@@ -146,9 +146,10 @@ function tidyWords(words: string, first: boolean): string {
 
 // The end of a sentence: a full stop, question or exclamation mark or an ellipsis, with the
 // quotes or brackets that close after it, before a space and a word that does not start lower
-// case ("e.g. today" and "3.14" are not cut); or the full stops of Chinese and Japanese, which
-// take no space after them.
-const SENTENCE_END = /([.!?…]+["'”’»)\]]*)(?=\s+(\S))|[。！？]+["'”’」』）)]*/gu;
+// case ("e.g. today" and "3.14" are not cut); the Arabic question mark and the Hindi full stops
+// (single and double) by the same rule, as the voice engine cuts them (Task WW3); or the full
+// stops of Chinese and Japanese, which take no space after them.
+const SENTENCE_END = /([.!?…\u061F\u0964\u0965]+["'”’»)\]]*)(?=\s+(\S))|[。！？]+["'”’」』）)]*/gu;
 const LOWER = /\p{Ll}/u;
 const HAS_WORDS = /[\p{L}\p{N}]/u;
 
@@ -222,12 +223,18 @@ function isInitial(word: string, earlier: string, next: string): boolean {
 
 const CAPITAL_AND_STOP = /^\p{Lu}\.$/u;
 
+/** Where a sentence too long for one request is cut, after the mark: ", " and "; ", the
+ *  full-width comma, the ideographic comma and the full-width semicolon (which take no space),
+ *  and the Arabic comma and semicolon. */
+const COMMAS = [", ", "; ", "，", "、", "；", "\u060C ", "\u061B "];
+
 function splitLong(sentence: string): string[] {
   const out: string[] = [];
   let rest = sentence;
   while (rest.length > MAX_SPEAK_CHARS) {
     const head = rest.slice(0, MAX_SPEAK_CHARS);
-    const comma = Math.max(head.lastIndexOf(", "), head.lastIndexOf("; "), head.lastIndexOf("，"), head.lastIndexOf("、"));
+    // A comma or a semicolon: Latin, Chinese and Japanese, and Arabic (Task WW3).
+    const comma = Math.max(...COMMAS.map((mark) => head.lastIndexOf(mark)));
     let cut: number;
     if (comma > MAX_SPEAK_CHARS / 3) cut = comma + 1;
     else {

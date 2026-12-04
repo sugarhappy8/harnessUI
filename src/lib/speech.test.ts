@@ -129,6 +129,25 @@ describe("sentences: plain words cut where a voice pauses", () => {
     expect(sentences("你好。今天很好！明天呢？")).toEqual(["你好。", "今天很好！", "明天呢？"]);
   });
 
+  it("cuts after the Arabic question mark and the Hindi full stops as after a full stop, when a space follows (Task WW3)", () => {
+    expect(sentences("أين كنت؟ كنت في البيت. شكرا")).toEqual(["أين كنت؟", "كنت في البيت.", "شكرا"]);
+    expect(sentences("नमस्ते। आप कैसे हैं? ठीक है॥ अच्छा।")).toEqual(["नमस्ते।", "आप कैसे हैं?", "ठीक है॥", "अच्छा।"]);
+    // With no space after it, as after a full stop, the mark ends nothing.
+    expect(sentences("क।ख")).toEqual(["क।ख"]);
+    // A reply being written is read a sentence at a time, not held back to its end.
+    expect(readySentences("नमस्ते। आप कैसे", false)).toEqual(["नमस्ते।"]);
+    expect(readySentences("أين كنت؟ كنت في", false)).toEqual(["أين كنت؟"]);
+  });
+
+  it("cuts a long sentence at an Arabic comma or semicolon, or a full-width semicolon, as at a comma", () => {
+    const long = Array.from({ length: 100 }, () => "كلمة كلمة كلمة كلمة كلمة كلمة").join("، ") + ".";
+    const cut = sentences(long);
+    expect(cut.length).toBeGreaterThan(1);
+    for (const s of cut.slice(0, -1)) expect(s.endsWith("،")).toBe(true);
+    const wide = Array.from({ length: 200 }, () => "今天天气很好").join("；") + "。";
+    for (const s of sentences(wide).slice(0, -1)) expect(s.endsWith("；")).toBe(true);
+  });
+
   it("leaves out what has no words in it", () => {
     expect(sentences("—\n…\nWords.")).toEqual(["Words."]);
   });
