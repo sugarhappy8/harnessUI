@@ -667,13 +667,13 @@ describe("Studio", () => {
         screen.getByTestId("chat-list");
       });
 
-      it("never folds again a list the person showed while the Panel was open: Show chats, Ctrl+B or Ctrl+K", async () => {
+      // Task WW6 (R-1, fix round 1): a list the person showed beside the Panel in a wide window
+      // was never folded again, so a window then made narrow showed all three, the chat's column
+      // squeezed to about 120 px. The list the person put there stays; the Panel gives way.
+      it("never folds a list the person showed while the Panel was open (Show chats, Ctrl+B or Ctrl+K): a window then made too narrow for all three closes the Panel, which opens again on its tab", async () => {
         at(1280);
         await renderApp();
-        openPanel();
-        screen.getByTestId("chat-list");
-        // Folded and shown again beside the Panel, where all three fit: with Ctrl+B, Show chats or
-        // Ctrl+K, and each time a resize to a narrow window leaves it where the person put it.
+        const listShown = () => screen.queryByTestId("chat-list") !== null;
         const shows = [
           () => fireEvent.keyDown(window, { key: "b", ctrlKey: true }),
           () => fireEvent.click(screen.getByRole("button", { name: "Show chats" })),
@@ -682,14 +682,118 @@ describe("Studio", () => {
         for (const show of shows) {
           resize(1280);
           wait(400);
+          act(() => useApp.getState().openWorkbench("sources"));
+          expect(listShown()).toBe(true);
+          // Folded and shown again beside the Panel, where all three fit.
           fireEvent.keyDown(window, { key: "b", ctrlKey: true });
-          expect(screen.queryByTestId("chat-list")).toBeNull();
+          expect(listShown()).toBe(false);
           show();
-          screen.getByTestId("chat-list");
+          expect(listShown()).toBe(true);
           expect(panelIsOpen()).toBe(true);
+          // A window that still holds all three moves nothing.
+          resize(1200);
+          wait(400);
+          expect(listShown()).toBe(true);
+          expect(panelIsOpen()).toBe(true);
+          // Too narrow for all three: nothing moves while the edge is dragged, then the Panel gives
+          // way once the size settles, and the list stays where the person put it.
+          resize(720);
+          expect(panelIsOpen()).toBe(true);
+          wait(400);
+          expect(listShown()).toBe(true);
+          expect(panelIsOpen()).toBe(false);
+          // The Panel opens again on its tab and takes its turn: the list folds, and comes back
+          // when the Panel closes.
+          act(() => useApp.getState().openWorkbench());
+          expect(useApp.getState().workbench).toEqual({ open: true, tab: "sources" });
+          expect(listShown()).toBe(false);
+          closePanel();
+          expect(listShown()).toBe(true);
+        }
+      });
+
+      it("a Panel that gives way on a resize sends the keyboard to the message box if it was in the Panel, and leaves it where it was else", async () => {
+        at(1280);
+        await renderApp();
+        const frame = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+        const toInput = vi.fn();
+        window.addEventListener("app:focus-input", toInput);
+        const box = document.createElement("textarea");
+        document.body.appendChild(box);
+        try {
+          // The keyboard was in the Panel, which went with it: the page has it now.
+          openPanel();
+          fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+          fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+          (document.activeElement as HTMLElement | null)?.blur();
           resize(720);
           wait(400);
-          screen.getByTestId("chat-list");
+          expect(panelIsOpen()).toBe(false);
+          await frame();
+          expect(toInput).toHaveBeenCalledTimes(1);
+          // The keyboard in the message box: it stays there.
+          resize(1280);
+          wait(400);
+          openPanel();
+          fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+          fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+          box.focus();
+          resize(720);
+          wait(400);
+          expect(panelIsOpen()).toBe(false);
+          await frame();
+          expect(toInput).toHaveBeenCalledTimes(1);
+          expect(document.activeElement).toBe(box);
+        } finally {
+          window.removeEventListener("app:focus-input", toInput);
+          box.remove();
+        }
+      });
+
+      // Task WW6 (R-1, fix round 1): a resize is not measured while Studio or Voice shows, so a
+      // window made narrow there showed all three again back in the chat.
+      it("back in the chat after a window was made too narrow in Studio or Voice: the list the app placed folds, the one the person placed stays and the Panel gives way", async () => {
+        at(1280);
+        await renderApp();
+        const listShown = () => screen.queryByTestId("chat-list") !== null;
+        const sections: [string, () => void][] = [
+          ["Studio", () => useStudio.getState().showStudio()],
+          ["Voice", () => useStudio.getState().showVoice()],
+        ];
+        for (const [, leave] of sections) {
+          // The list stayed beside the Panel because all three fitted: the Panel takes its turn.
+          resize(1280);
+          wait(400);
+          act(() => useApp.getState().openWorkbench("sources"));
+          expect(listShown()).toBe(true);
+          act(leave);
+          resize(720);
+          wait(400);
+          act(() => useStudio.getState().showChat());
+          expect(listShown()).toBe(false);
+          expect(panelIsOpen()).toBe(true);
+          closePanel();
+          expect(listShown()).toBe(true);
+          // The person showed the list beside the Panel: it stays, the Panel gives way and opens
+          // again on its tab.
+          resize(1280);
+          wait(400);
+          act(() => useApp.getState().openWorkbench("sources"));
+          fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+          fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+          expect(listShown()).toBe(true);
+          expect(panelIsOpen()).toBe(true);
+          act(leave);
+          resize(720);
+          wait(400);
+          act(() => useStudio.getState().showChat());
+          expect(listShown()).toBe(true);
+          expect(panelIsOpen()).toBe(false);
+          act(() => useApp.getState().openWorkbench());
+          expect(useApp.getState().workbench).toEqual({ open: true, tab: "sources" });
+          expect(listShown()).toBe(false);
+          closePanel();
+          expect(listShown()).toBe(true);
         }
       });
 

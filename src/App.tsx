@@ -97,7 +97,8 @@ export default function App() {
   // drawing, and comes back as the Panel goes, unless the person showed or folded the list
   // themselves meanwhile. Ctrl/⌘ K still shows it (WW6: in the Panel's place, below). Task WW5:
   // the room is measured again as the window is resized (below), and a list the person moved while
-  // the Panel showed (Show chats, Ctrl/⌘ B or K) is never folded for it again until it closes.
+  // the Panel showed (Show chats, Ctrl/⌘ B or K) is never folded for it again until it closes:
+  // where the window can no longer hold all three, that Panel gives way instead (WW6, below).
   const panelOpen = useApp((s) => s.workbench.open && s.activeChatId !== null);
   const panelShown = panelOpen && chatShown;
   const [panelWas, setPanelWas] = useState(panelShown);
@@ -119,16 +120,34 @@ export default function App() {
       setFoldedForPanel(false);
     }
   }
+  // [WW6 R-1, fix round 1] The chat's column never falls under 360 px, also where the person put
+  // the list beside the Panel in a wide window: that list is never folded for the Panel again,
+  // so where the window can no longer hold all three, the Panel gives way (its tab is kept), as
+  // when the person shows the list in a narrow window. Back in the chat from Studio or Voice, in
+  // a window made narrow while the chat was hidden (no resize is measured then), at once, before
+  // the squeezed chat is painted; a list the app placed was folded as the Panel showed (above).
+  useLayoutEffect(() => {
+    if (panelShown && sidebarOpen && movedBesidePanel && !listFitsBesidePanel(window.innerWidth)) {
+      useApp.getState().closeWorkbench();
+    }
+  }, [panelShown, sidebarOpen, movedBesidePanel]);
   // [WW5 Q-2] While the Panel shows beside the list, a window made too narrow for both and a
-  // 360 px column folds the list too, once its size has settled. A resize never shows the list:
-  // a list the app folded comes back when the Panel closes, or with Show chats.
+  // 360 px column folds the list too, once its size has settled, or (the list the person put
+  // there, above) closes the Panel, and the keyboard that was in it goes to the message box. A
+  // resize never shows the list: a list the app folded comes back when the Panel closes, or with
+  // Show chats.
   useEffect(() => {
-    if (!panelShown || !sidebarOpen || movedBesidePanel) return;
+    if (!panelShown || !sidebarOpen) return;
     let timer: number | undefined;
     const onResize = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         if (listFitsBesidePanel(window.innerWidth)) return;
+        if (movedBesidePanel) {
+          useApp.getState().closeWorkbench();
+          focusInputIfLost();
+          return;
+        }
         setSidebarOpen(false);
         setFoldedForPanel(true);
       }, RESIZE_SETTLE_MS);
