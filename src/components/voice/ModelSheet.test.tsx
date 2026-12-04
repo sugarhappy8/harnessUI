@@ -24,6 +24,7 @@ const api = await import("./api");
 const { KOKORO, models, PREFS, QWEN } = await import("./testing/fixtures");
 const { click, downloadListener, flush, showVoice, wait } = await import("./testing/voice");
 const { useStudio } = await import("../../store/studio");
+const { FOCUS_RING } = await import("../ui/styles");
 const { useVoice } = await import("../../store/voice");
 const { useDownloads } = await import("../../store/downloads");
 
@@ -231,6 +232,21 @@ describe("the model sheet", () => {
     await wait(20);
     expect(screen.queryByRole("dialog", { name: "Voice models" })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Get models" }));
+  });
+
+  // Task WW4 (P-9): the heading took the keyboard's focus with no mark, so a keyboard user could
+  // not see where it was.
+  it("puts the focus on the sheet's heading, with the app's focus ring, when no row next to the deleted one is left (Task WW4, P-9)", async () => {
+    await showVoice({ models: models([KOKORO, QWEN]) });
+    vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
+    // Qwen3-TTS went too meanwhile, and Soprano came: no row next to Kokoro is left.
+    vi.mocked(api.voiceModels).mockResolvedValue(models([SOPRANO]));
+    const sheet = await openSheet();
+    await click(sheet.getByRole("button", { name: "Delete Kokoro 82M" }));
+    await wait(20);
+    const heading = within(screen.getByRole("dialog", { name: "Voice models" })).getByRole("heading", { name: "On this computer" });
+    expect(document.activeElement).toBe(heading);
+    for (const token of FOCUS_RING.split(" ")) expect(heading.classList.contains(token), token).toBe(true);
   });
 
   it("Get more models closes the sheet and opens Get models", async () => {

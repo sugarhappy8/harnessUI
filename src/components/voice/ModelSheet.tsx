@@ -198,7 +198,8 @@ function SheetBody(props: { onClose(): void; onHandOff(): void }) {
         <section aria-labelledby={headingId}>
           <div className="flex min-w-0 items-center gap-2 px-2 pt-3 pb-1 text-fg-muted">
             <Monitor size={14} aria-hidden />
-            <h3 id={headingId} tabIndex={-1} className="text-section shrink-0 text-fg outline-none">
+            {/* Task WW4: it can take the keyboard's focus (after a delete): the app's quiet ring. */}
+            <h3 id={headingId} tabIndex={-1} className={`text-section -mx-1 shrink-0 rounded-md px-1 text-fg ${FOCUS_RING}`}>
               {VOICE.models.here}
             </h3>
             <span className="ml-auto min-w-0 truncate text-xs">{VOICE.models.tag}</span>

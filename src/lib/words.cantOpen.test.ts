@@ -104,7 +104,13 @@ describe("the words for a model this version can't open yet", () => {
     );
     // The header, the picker and a file's row say the same as the page's box.
     expect(cantOpenReason("voice")).toBe("This is a voice model");
-    expect(refusedFileWords("voice")).toMatchObject({ short: "Not for chat", title: "This is a voice model" });
+    expect(refusedFileWords("voice")).toEqual({
+      short: "Not for chat",
+      title: "This is a voice model",
+      line: "This is a voice model.",
+    });
+    expect(refusedFileWords("unknownKind")?.line).toBe("This version can't open this model yet.");
+    expect(refusedFileWords("opens")).toBeNull();
     expect(CANT_OPEN.compareWhy.voice).toBe("Not checked. It is not a chat model.");
   });
 

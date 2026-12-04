@@ -454,11 +454,15 @@ export function cantOpenReason(why: CantOpenWhy | null | undefined): string {
 /**
  * What a file's row says where Download would be, when the file's own header says the chat
  * cannot open it: the short words, and the sentence behind them (the title of the box its page
- * would show). Null for a file that opens, and for one that was not read.
+ * would show), and that sentence as the row's own line under the file's name (`line`, R3-33: not
+ * a tooltip only a mouse reaches). Null for a file that opens, and for one that was not read.
  */
-export function refusedFileWords(check: FileCheck | null | undefined): { short: string; title: string } | null {
+export function refusedFileWords(
+  check: FileCheck | null | undefined,
+): { short: string; title: string; line: string } | null {
   if (!check || check === "opens") return null;
-  return check === "unknownKind" ? { short: CANT_OPEN.short, title: CANT_OPEN.title } : CANT_OPEN[check];
+  const { short, title } = check === "unknownKind" ? CANT_OPEN : CANT_OPEN[check];
+  return { short, title, line: `${title}.` };
 }
 
 /**
@@ -1942,19 +1946,28 @@ export const CHAT_WORDS = {
    *  of model this runner has not learned). */
   loadAnother: "Choose another model at the top.",
   /** [R2-18] Said politely, outside the reply being written (which holds back what it says),
-   *  while this chat's reply waits for the person's answer on its cards. */
-  approvalsWaiting: (n: number) =>
-    n === 1
-      ? "The reply is waiting for your approval. The question is at the end of the chat."
-      : `The reply is waiting for ${n} approvals. The questions are at the end of the chat.`,
+   *  while this chat's reply waits for the person's answer on its cards. [WW4] It names what
+   *  waits by its card's own title ("Run a command"), the newest card's when several wait. */
+  approvalsWaiting: (n: number, title: string) => {
+    const what = `“${title.trim().replace(/\.$/, "")}”`;
+    return n === 1
+      ? `The reply is waiting for your approval: ${what}. The question is at the end of the chat.`
+      : `The reply is waiting for ${n} approvals. The newest is ${what}. The questions are at the end of the chat.`;
+  },
   /** [R2-23] Read before each message's text, for a screen reader: who wrote it. */
   you: "You",
   app: APP_NAME,
   /** [R2-21] The names of the blocks that scroll, which the keyboard can reach and scroll. */
   code: "Code",
+  /** [WW4] A code block's name with its fence's language, as its head line shows it ("Code,
+   *  rust"); "Code" alone for a fence that names none. */
+  codeIn: (language: string | null) => (language ? `Code, ${language}` : "Code"),
   table: "Table",
   /** An approval card's action as the app will run it. */
   action: "The action in full",
+  /** [WW5 Q-1] The button at the start of the chat's top bar while the chat list is folded: its
+   *  name and tooltip, with the shortcut that does the same (written as the sidebar's are). */
+  showChats: "Show chats (Ctrl+B)",
 } as const;
 
 /** A result's name in Studio's gallery: "picture 2 of 4" among a run's results, "video" alone. */
@@ -3216,12 +3229,13 @@ export const VOICE = {
     cancel: "Cancel",
     save: "Save",
     // 1. Add audio: the kinds of file the app reads (M4A and Opus are off in this version), the
-    // limits of a file, and what makes the best voice.
+    // limits (a file's size, 500 MiB as the backend checks it, said in the decimal MB the app
+    // shows sizes in; and the length of all the files together), and what makes the best voice.
     drop: "Drop audio files here",
     choose: "Choose files",
     /** The file dialog's name for the kinds it offers. */
     fileType: "Audio",
-    kinds: "MP3, WAV, FLAC or OGG (Vorbis), up to 500 MB and 30 minutes a file.",
+    kinds: "MP3, WAV, FLAC or OGG (Vorbis), up to 524 MB a file and 30 minutes in all.",
     advice: "1 to 2 minutes of clear speech by one person, with no music, makes the best voice.",
     files: "Files",
     /** On a file while it is read, and why Next waits meanwhile. */
@@ -3329,7 +3343,12 @@ export const VOICE = {
     sends: GET_MODELS.searchSends,
     results: GET_MODELS.results,
     searching: GET_MODELS.searching,
-    none: "Hugging Face found no voice models for that.",
+    /** A search that found nothing, shown and said (Task WW4: with the words searched for, so a
+     *  search asked again is said again). */
+    none: (query: string) => `No voice models found for “${query}”.`,
+    /** Said to a screen reader as a search's results come (Task WW3, R3-24), with the words
+     *  searched for (Task WW4). */
+    found: (n: number, query: string) => (n === 1 ? `1 voice model found for “${query}”.` : `${n} voice models found for “${query}”.`),
     tryAgain: GET_MODELS.retry,
   },
   /** The verdict on a voice model, read from its two files' headers (design 6.3): "Works in
@@ -3445,8 +3464,12 @@ export const READ_ALOUD = {
 /** The first-run screen (ARCHITECTURE.md 6.3), which stands in for the whole app until it ends. */
 export const FIRST_RUN = {
   /** Under a voice model file picked to chat with (Task WW1): Voice can't be reached from this
-   *  screen, so its button ends first run and opens Voice at Get models. */
-  openVoice: "Skip for now and open Voice",
+   *  screen, so its button ends first run and opens Voice at Get models. Task WW4: named for
+   *  what it does, apart from the page's own "Skip for now" under it. */
+  openVoice: "Open Voice instead",
+  /** The banner's second line there (Task WW4), in place of the backend's "Get it in Voice.",
+   *  which the button says: the chat waits. */
+  chatLater: "You can set up the chat later in Settings.",
 } as const;
 
 /** Settings → Voice (0.3.0 Task W4, design 6.7): the page after Studio. Opening it reads what

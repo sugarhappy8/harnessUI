@@ -53,15 +53,40 @@ function characters(text: string): number {
   return text.length - pairs;
 }
 
-/** The first of `names` that starts a line of `text` as "Name:", in any case, after any spaces
- *  (the backend's rule for a character line); `null` when no line does. */
+/** The first of `names` that starts a line of `text` as "Name:"; `null` when no line does. The
+ *  backend's rule for a character line (`after_name` in `crates/voice/src/text.rs`), so the hint
+ *  and the clip agree (Task WW3): lines are cut at a line feed and trimmed; the name is matched
+ *  whatever its case, a character at a time; whitespace may come before the colon (as French
+ *  writes it); and the colon is `:` or the full-width `：`. */
 export function namedLine(text: string, names: readonly string[]): string | null {
-  if (names.length === 0) return null;
-  const escaped = names.map((n) => n.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).filter((n) => n !== "");
-  if (escaped.length === 0) return null;
-  const found = new RegExp(`^[^\\S\\n]*(${escaped.join("|")}):`, "im").exec(text)?.[1];
-  if (found === undefined) return null;
-  return names.find((n) => n.trim().toLowerCase() === found.toLowerCase()) ?? found;
+  const wanted = names.filter((n) => n.trim() !== "");
+  if (wanted.length === 0) return null;
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    const found = wanted.find((n) => opensWith(trimmed, n.trim()));
+    if (found !== undefined) return found;
+  }
+  return null;
+}
+
+/** A character at a time in small letters, as Rust's `char::to_lowercase` makes them. */
+function small(text: string): string {
+  return Array.from(text, (c) => c.toLowerCase()).join("");
+}
+
+/** Whether `line` starts with `name`, whatever its case, then any whitespace and a colon. */
+function opensWith(line: string, name: string): boolean {
+  const wanted = small(name);
+  let got = "";
+  let at = 0;
+  for (const c of line) {
+    if (got.length >= wanted.length) break;
+    got += c.toLowerCase();
+    at += c.length;
+  }
+  if (got !== wanted) return false;
+  const rest = line.slice(at).trimStart();
+  return rest.startsWith(":") || rest.startsWith("\uFF1A");
 }
 
 /** The voice of `names` whose name starts a line of `text`, looked for once typing has rested;

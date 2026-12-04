@@ -235,8 +235,8 @@ pub const FILE_UNOPENABLE: &str =
 pub const FILE_TOO_SHORT: &str = "This file has less than a second of sound.";
 /// A file with more than 30 minutes of sound (`voice::decode::MAX_SECONDS`).
 pub const FILE_TOO_LONG: &str = "This file is longer than 30 minutes. Use a shorter one.";
-/// A file larger than 500 MB on disk (`voice::decode::MAX_FILE_BYTES`).
-pub const FILE_TOO_BIG: &str = "This file is larger than 500 MB. Use a smaller one.";
+/// A file larger than 500 MiB (524 MB) on disk (`voice::decode::MAX_FILE_BYTES`).
+pub const FILE_TOO_BIG: &str = "This file is larger than 524 MB. Use a smaller one.";
 /// A file that is silent, or whose two channels cancel each other out.
 pub const FILE_NO_SOUND: &str = "There's no usable sound in this file.";
 /// A file that would take the files read past 30 minutes of sound in all.

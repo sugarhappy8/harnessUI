@@ -123,7 +123,8 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
         </div>
         {error && (
           <ErrorBanner
-            error={error}
+            // A voice model's file (Task WW4): Voice is offered instead, and the chat can wait.
+            error={error.code === "voice_model" ? { ...error, nextStep: FIRST_RUN.chatLater } : error}
             onDismiss={() => setError(null)}
             action={error.code === "voice_model" ? { label: FIRST_RUN.openVoice, onClick: () => void skipToVoice() } : undefined}
           />

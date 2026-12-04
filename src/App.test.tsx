@@ -55,7 +55,18 @@ const ipcMock = vi.hoisted(() => {
 vi.mock("./lib/ipc", () => ipcMock);
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("./components/Sidebar", () => ({ Sidebar: () => <nav data-testid="chat-list" /> }));
-vi.mock("./components/ChatView", () => ({ ChatView: () => <div data-testid="chat-view" /> }));
+// The chat's top bar offers Show chats while the chat list is folded (Task WW5, Q-1).
+vi.mock("./components/ChatView", () => ({
+  ChatView: (p: { chatListFolded?: boolean; onShowChatList?: () => void }) => (
+    <div data-testid="chat-view">
+      {p.chatListFolded && (
+        <button type="button" onClick={p.onShowChatList}>
+          Show chats
+        </button>
+      )}
+    </div>
+  ),
+}));
 vi.mock("./components/Workbench", () => ({ Workbench: () => null }));
 vi.mock("./components/studio/StudioView", () => ({ StudioView: () => <div data-testid="studio-view" /> }));
 // Every Studio command and event wrapper, mocked as it is.
@@ -81,6 +92,7 @@ const { default: App } = await import("./App");
 const { useApp } = await import("./store/app");
 const { useStudio } = await import("./store/studio");
 const studioApi = await import("./components/studio/api");
+const voiceApi = await import("./components/voice/api");
 const { useVoice } = await import("./store/voice");
 
 const NAMES = ["approval-request", "approval-closed", "runtime-status", "turn-running"];
@@ -104,6 +116,10 @@ beforeEach(() => {
   vi.mocked(studioApi.studioLive).mockResolvedValue([]);
   // App listens for the quit question while a local job works (QuitWhileMaking).
   vi.mocked(studioApi.onQuitRequested).mockResolvedValue(() => {});
+  // App follows Voice's events (Task WW3, R3-26).
+  vi.mocked(voiceApi.onVoiceEngine).mockResolvedValue(() => {});
+  vi.mocked(voiceApi.onVoiceClip).mockResolvedValue(() => {});
+  vi.mocked(voiceApi.onVoiceModelsChanged).mockResolvedValue(() => {});
 });
 afterEach(cleanup);
 
@@ -366,6 +382,201 @@ describe("Studio", () => {
     }
   });
 
+  // Task WW4 (P-5): with the chat list and the Panel both open in a small window, the chat's
+  // column was about 130 px wide, and no tool card fitted.
+  describe("the chat list beside the Panel (Task WW4, P-5)", () => {
+    const wide = window.innerWidth;
+    const at = (width: number) => Object.defineProperty(window, "innerWidth", { value: width, configurable: true, writable: true });
+    const openPanel = () => act(() => useApp.getState().openWorkbench("artifacts"));
+    const closePanel = () => act(() => useApp.getState().closeWorkbench());
+    beforeEach(() => {
+      useApp.setState({ activeChatId: 1, workbench: { open: false, tab: "artifacts" } });
+    });
+    afterEach(() => {
+      at(wide);
+      useApp.setState({ activeChatId: null, workbench: { open: false, tab: "artifacts" } });
+    });
+
+    it("folds away as Ctrl+B folds it when the Panel opens in a window too narrow for both and a 360 px column, and comes back when it closes", async () => {
+      at(720);
+      await renderApp();
+      screen.getByTestId("chat-list");
+      openPanel();
+      expect(screen.queryByTestId("chat-list")).toBeNull();
+      closePanel();
+      screen.getByTestId("chat-list");
+    });
+
+    it("stays where there is room for it, the Panel and a 360 px column", async () => {
+      at(1200);
+      await renderApp();
+      openPanel();
+      screen.getByTestId("chat-list");
+      closePanel();
+      screen.getByTestId("chat-list");
+    });
+
+    it("stays folded when the Panel closes if the person folded it themselves meanwhile, and Ctrl+K still shows it", async () => {
+      at(720);
+      await renderApp();
+      openPanel();
+      expect(screen.queryByTestId("chat-list")).toBeNull();
+      // Ctrl+K shows it beside the Panel (WW2), and the person folds it again with Ctrl+B.
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+      screen.getByTestId("chat-list");
+      fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+      expect(screen.queryByTestId("chat-list")).toBeNull();
+      closePanel();
+      expect(screen.queryByTestId("chat-list")).toBeNull();
+      // A list the person folded before the Panel opened stays folded when it closes too.
+      fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+      screen.getByTestId("chat-list");
+      fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+      openPanel();
+      closePanel();
+      expect(screen.queryByTestId("chat-list")).toBeNull();
+    });
+
+    it("comes back when the chat gives way to Studio, where there is no Panel, and folds again back in the chat", async () => {
+      at(720);
+      await renderApp();
+      openPanel();
+      expect(screen.queryByTestId("chat-list")).toBeNull();
+      act(() => useStudio.getState().showStudio());
+      screen.getByTestId("chat-list");
+      act(() => useStudio.getState().showChat());
+      expect(screen.queryByTestId("chat-list")).toBeNull();
+    });
+
+    // Task WW5 (Q-1): nothing on screen brought a folded list back, so a person who uses only the
+    // mouse was stuck without their chats.
+    it("is offered back by the chat's Show chats whenever it is folded, which shows it as Ctrl+B does, also beside the Panel (Task WW5, Q-1)", async () => {
+      at(720);
+      await renderApp();
+      const showChats = () => screen.queryByRole("button", { name: "Show chats" });
+      expect(showChats()).toBeNull();
+      // Folded by the person.
+      fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+      expect(screen.queryByTestId("chat-list")).toBeNull();
+      // The list's search takes the keyboard's place once the list is there, as after Ctrl+K: the
+      // button goes away with it.
+      const asked: boolean[] = [];
+      const onAsk = () => asked.push(screen.queryByTestId("chat-list") !== null);
+      window.addEventListener("app:focus-search", onAsk);
+      try {
+        fireEvent.click(showChats()!);
+        screen.getByTestId("chat-list");
+        expect(showChats()).toBeNull();
+        expect(asked).toEqual([true]);
+        // Folded by the Panel in this narrow window: Show chats shows it beside the Panel, as asked,
+        // and it stays when the Panel closes (the person showed it).
+        openPanel();
+        expect(screen.queryByTestId("chat-list")).toBeNull();
+        fireEvent.click(showChats()!);
+        screen.getByTestId("chat-list");
+        expect(asked).toEqual([true, true]);
+        closePanel();
+        screen.getByTestId("chat-list");
+        expect(showChats()).toBeNull();
+      } finally {
+        window.removeEventListener("app:focus-search", onAsk);
+      }
+    });
+
+    // Task WW5 (Q-2): the width was read only when the Panel opened, so a window made narrower
+    // with the Panel open squeezed the chat's column again.
+    describe("as the window is resized while the Panel is open (Task WW5, Q-2)", () => {
+      /** The window is made `width` wide, as a person drags its edge: a resize event. */
+      const resize = (width: number) =>
+        act(() => {
+          at(width);
+          window.dispatchEvent(new Event("resize"));
+        });
+      const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+      beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+      afterEach(() => vi.useRealTimers());
+
+      it("folds the list once the size settles where the chat's column would fall under 360 px, never shows it again on a resize, and brings it back when the Panel closes", async () => {
+        at(1280);
+        await renderApp();
+        openPanel();
+        screen.getByTestId("chat-list");
+        // Dragged narrower: nothing moves on every step, only once the size settles.
+        resize(1100);
+        wait(50);
+        resize(900);
+        wait(50);
+        resize(720);
+        screen.getByTestId("chat-list");
+        wait(400);
+        expect(screen.queryByTestId("chat-list")).toBeNull();
+        // Wide again: the list stays folded (a resize never shows it); Show chats is there.
+        resize(1400);
+        wait(400);
+        expect(screen.queryByTestId("chat-list")).toBeNull();
+        screen.getByRole("button", { name: "Show chats" });
+        closePanel();
+        screen.getByTestId("chat-list");
+      });
+
+      it("leaves the list where there is still room, and folds nothing without the Panel", async () => {
+        at(1400);
+        await renderApp();
+        openPanel();
+        resize(1200);
+        wait(400);
+        screen.getByTestId("chat-list");
+        closePanel();
+        resize(720);
+        wait(400);
+        screen.getByTestId("chat-list");
+      });
+
+      it("never folds again a list the person showed while the Panel was open: Show chats, Ctrl+B or Ctrl+K", async () => {
+        at(720);
+        await renderApp();
+        openPanel();
+        expect(screen.queryByTestId("chat-list")).toBeNull();
+        // Show chats.
+        fireEvent.click(screen.getByRole("button", { name: "Show chats" }));
+        resize(700);
+        wait(400);
+        screen.getByTestId("chat-list");
+        // The Panel closed and opened again: folded again at the opening, then Ctrl+K shows it.
+        closePanel();
+        openPanel();
+        expect(screen.queryByTestId("chat-list")).toBeNull();
+        fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+        resize(710);
+        wait(400);
+        screen.getByTestId("chat-list");
+        // Opened where it fits, then folded and shown again with Ctrl+B by the person.
+        closePanel();
+        resize(1280);
+        wait(400);
+        openPanel();
+        screen.getByTestId("chat-list");
+        fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+        fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+        resize(720);
+        wait(400);
+        screen.getByTestId("chat-list");
+      });
+
+      it("never shows a list the person folded", async () => {
+        at(720);
+        await renderApp();
+        fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+        openPanel();
+        resize(1400);
+        wait(400);
+        expect(screen.queryByTestId("chat-list")).toBeNull();
+        closePanel();
+        expect(screen.queryByTestId("chat-list")).toBeNull();
+      });
+    });
+  });
+
   it("the stop hotkey leaves Studio runs alone", async () => {
     await renderApp();
     useStudio.setState({ live: { r1: run({ status: "waiting", watching: true }) } });
@@ -509,6 +720,14 @@ describe("Voice", () => {
     act(() => useStudio.getState().showChat());
     fireEvent.keyDown(window, { key: "Escape" });
     expect(ipcMock.stopGeneration).toHaveBeenCalledWith(1);
+  });
+
+  it("Voice's events are followed by App from the start, outside Voice's boundary, so a crash in Voice stops none (Task WW3, R3-26)", async () => {
+    await renderApp();
+    expect(useStudio.getState().view).toBe("chat");
+    expect(voiceApi.onVoiceEngine).toHaveBeenCalledTimes(1);
+    expect(voiceApi.onVoiceClip).toHaveBeenCalledTimes(1);
+    expect(voiceApi.onVoiceModelsChanged).toHaveBeenCalledTimes(1);
   });
 
   it("the platform key opens it too (Cmd+J on a Mac), from Studio as from the chat", async () => {

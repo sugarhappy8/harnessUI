@@ -2,7 +2,16 @@
 // sentences, and the sentences of a reply still being written that can be read already (never
 // half of one until the reply ends).
 import { describe, expect, it } from "vitest";
-import { MAX_SPEAK_CHARS, readySentences, sentenceList, sentences, speechText } from "./speech";
+import {
+  followReply,
+  MAX_SPEAK_CHARS,
+  parseMarkdown,
+  readySentenceList,
+  readySentences,
+  sentenceList,
+  sentences,
+  speechText,
+} from "./speech";
 import { READ_ALOUD } from "./words";
 
 describe("speechText: a reply's markdown as the plain words that are read", () => {
@@ -129,6 +138,25 @@ describe("sentences: plain words cut where a voice pauses", () => {
     expect(sentences("你好。今天很好！明天呢？")).toEqual(["你好。", "今天很好！", "明天呢？"]);
   });
 
+  it("cuts after the Arabic question mark and the Hindi full stops as after a full stop, when a space follows (Task WW3)", () => {
+    expect(sentences("أين كنت؟ كنت في البيت. شكرا")).toEqual(["أين كنت؟", "كنت في البيت.", "شكرا"]);
+    expect(sentences("नमस्ते। आप कैसे हैं? ठीक है॥ अच्छा।")).toEqual(["नमस्ते।", "आप कैसे हैं?", "ठीक है॥", "अच्छा।"]);
+    // With no space after it, as after a full stop, the mark ends nothing.
+    expect(sentences("क।ख")).toEqual(["क।ख"]);
+    // A reply being written is read a sentence at a time, not held back to its end.
+    expect(readySentences("नमस्ते। आप कैसे", false)).toEqual(["नमस्ते।"]);
+    expect(readySentences("أين كنت؟ كنت في", false)).toEqual(["أين كنت؟"]);
+  });
+
+  it("cuts a long sentence at an Arabic comma or semicolon, or a full-width semicolon, as at a comma", () => {
+    const long = Array.from({ length: 100 }, () => "كلمة كلمة كلمة كلمة كلمة كلمة").join("، ") + ".";
+    const cut = sentences(long);
+    expect(cut.length).toBeGreaterThan(1);
+    for (const s of cut.slice(0, -1)) expect(s.endsWith("،")).toBe(true);
+    const wide = Array.from({ length: 200 }, () => "今天天气很好").join("；") + "。";
+    for (const s of sentences(wide).slice(0, -1)) expect(s.endsWith("；")).toBe(true);
+  });
+
   it("leaves out what has no words in it", () => {
     expect(sentences("—\n…\nWords.")).toEqual(["Words."]);
   });
@@ -186,5 +214,82 @@ describe("readySentences: what of a reply being written can be read now", () => 
   it("gives nothing for nothing", () => {
     expect(readySentences("", false)).toEqual([]);
     expect(readySentences("", true)).toEqual([]);
+  });
+});
+
+describe("followReply: a reply read as it is written, parsed from its last open block on (Task WW3, R3-11)", () => {
+  // Replies with what could make a later line change an earlier block: lists and their items,
+  // quotes and their lazy lines, open and closed code blocks, tables, headings underlined, link
+  // and footnote definitions, HTML, indented lines in a list, nested lists, other scripts and a
+  // sentence longer than one request.
+  const REPLIES = [
+    "Lisbon is hilly. Trams help a lot.\n\nPack **light** shoes. Bring a coat.\n\nEnjoy it. Really",
+    "Intro. Here\n\n- One. Two\n- Three.\n  More.\n\n  Para in item. Yes\n- Four\n\nAfter the list. End",
+    "> Quote one. Two\n>\n> Quote three.\nlazy line. Next\n\nOut of it. Done",
+    "Run this:\n\n```js\nconst a = 1;\n\nconst b = 2;\n```\n\nDone. Yes\n\n```\nopen code. Still",
+    "Plan. Now\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\nAfter the table. More",
+    "Title\n=====\n\nBody one. Body two\n---\nnext. Line\n\nLast one. Here",
+    "See [the docs][d]. Then go\n\n[d]: https://example.org\n\nMore here. Text",
+    "A fact.[^1] Next one\n\n[^1]: The source.\n\nEnd here. Done",
+    "<div>\n\nIn the div. Yes\n\n</div>\n\nAfter it. Ok",
+    "3. Third. Bee\n4. Fourth\n\n10. Tenth. Last\n\nBelow. Fine",
+    "- An item\n\n    four spaces in. Yes\n- Next. Two\n\nOut. Here",
+    "- a. B\n  - nested b. C\n  - nested d\n- e. F\n\nG. H",
+    "# Heading one\nText. More\n## Heading two\nText two. Ok\n\nThe end. Yes",
+    "你好。今天很好。\n\nأين كنت؟ كنت في البيت.\n\nनमस्ते। आप कैसे हैं।",
+    `${"A long thought, ".repeat(150)}and its end. After it\n\nNext. Last`,
+    // What a line still being written starts, and what a block after a paragraph or after an
+    // indented code block reads as, depend on what came before them.
+    "Hello there. \n```| a | b |```> ```你好。 Then more\n\nEnd. Here",
+    "Hello there.\n- 2. `code` and more. Yes\n\nNext. One",
+    "    code line\n\n- 2.     **bold** words. Yes\n\nAfter. Two",
+  ];
+
+  it("gives, at each step, what readySentenceList gives for the whole reply so far", () => {
+    for (const reply of REPLIES) {
+      for (const step of reply.length > 1000 ? [7, 61] : [1, 5, 23]) {
+        const read = followReply();
+        for (let n = 0; n < reply.length; n += step) {
+          const sofar = reply.slice(0, n);
+          expect(read(sofar), JSON.stringify(sofar)).toEqual(readySentenceList(sofar, false));
+        }
+        expect(read(reply)).toEqual(readySentenceList(reply, false));
+      }
+    }
+  });
+
+  it("gives what readySentenceList gives for replies made of random pieces, streamed in random steps", () => {
+    const PIECES = ["Hello there. ", "Next one", "\n", "\n\n", "\n\n", "- ", "\n- ", "1. ", "2. ", "> ", "    ", "```", "`", "|", "| a | b |", "| - |", "# ", "===", "---", "**bold** ", "<div>", "Dr. Who. ", "你好。", "3.5 ", "\t"];
+    let seed = 7;
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    for (let reply = 0; reply < 150; reply++) {
+      let md = "";
+      for (let i = 10 + Math.floor(random() * 40); i > 0; i--) md += PIECES[Math.floor(random() * PIECES.length)];
+      const read = followReply();
+      for (let n = 0; n < md.length; ) {
+        n = Math.min(md.length, n + 1 + Math.floor(random() * 12));
+        const sofar = md.slice(0, n);
+        expect(read(sofar), JSON.stringify(sofar)).toEqual(readySentenceList(sofar, false));
+      }
+    }
+  });
+
+  it("starts again when the text is not the one before with more at its end", () => {
+    const read = followReply();
+    expect(read("First paragraph. One\n\nSecond. Two")).toEqual(readySentenceList("First paragraph. One\n\nSecond. Two", false));
+    expect(read("Other words. Here\n\nAnd. More")).toEqual(readySentenceList("Other words. Here\n\nAnd. More", false));
+  });
+
+  it("parses each addition from the last block still open, not the whole reply again", () => {
+    const reply = Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1} says one thing. It says another thing too.`).join("\n\n");
+    const parsed: number[] = [];
+    const read = followReply((markdown) => {
+      parsed.push(markdown.length);
+      return parseMarkdown(markdown);
+    });
+    for (let n = 20; n < reply.length; n += 20) read(reply.slice(0, n));
+    // A paragraph and what came since, never the reply so far.
+    expect(Math.max(...parsed)).toBeLessThan(200);
+    expect(parsed.reduce((a, b) => a + b, 0)).toBeLessThan(reply.length * 10);
   });
 });

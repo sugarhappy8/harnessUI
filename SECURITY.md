@@ -764,7 +764,7 @@ aloud.
 - **Your recordings are untrusted input.** *Make a voice* reads MP3, WAV, FLAC or Ogg Vorbis
   files (not M4A: its sound is AAC, which is not free to use), with Symphonia and rubato,
   libraries written in Rust, one file at a time in the whole app. Only a real file is opened,
-  never a device or a pipe. A file over 500 MB is turned away before a byte of it is read,
+  never a device or a pipe. A file over 524 MB is turned away before a byte of it is read,
   reading stops at 30 minutes of sound, a broken stretch of a file costs only itself, and a
   panic in the readers counts as a broken file. The recordings are not kept: a voice keeps a
   reference of 5 to 15 seconds built from them, in the Voice folder, and the SHA-256 and

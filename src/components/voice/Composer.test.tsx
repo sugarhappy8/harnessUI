@@ -367,6 +367,33 @@ describe("Create", () => {
   });
 });
 
+describe("namedLine: the backend's rule for a character line (Task WW3, text.rs `after_name`)", () => {
+  it("finds a name in any case, with spaces around it and before its colon, and the full-width colon", async () => {
+    const { namedLine } = await import("./Composer");
+    // The voice engine's own cases (text.rs tests).
+    for (const line of ["mira: Hello there.", "MIRA:Hello there.", "   mIrA :   Hello there.  ", "\tMira:\tHello there.\r"]) {
+      expect(namedLine(line, [" Mira "]), JSON.stringify(line)).toBe(" Mira ");
+    }
+    expect(namedLine("Dr. Who: Run!", ["Dr. Who"])).toBe("Dr. Who");
+    expect(namedLine("\u00c9LODIE : Bonjour.", ["\u00c9lodie"])).toBe("\u00c9lodie");
+    expect(namedLine("мира: Привет.", ["Мира"])).toBe("Мира");
+    expect(namedLine("米拉：你好。", ["米拉"])).toBe("米拉");
+    expect(namedLine("小明：你去哪了", ["小明"])).toBe("小明");
+    expect(namedLine("Léa : où étais-tu", ["Léa"])).toBe("Léa");
+    expect(namedLine("The news.\n小明 ：你好", ["小明"])).toBe("小明");
+  });
+
+  it("finds no name that does not open a line, or is not followed by a colon", async () => {
+    const { namedLine } = await import("./Composer");
+    expect(namedLine("She turned. Mira: Where were you?", ["Mira"])).toBeNull();
+    expect(namedLine("Mira said hello.", ["Mira"])).toBeNull();
+    expect(namedLine("Miranda: Hi.", ["Mira"])).toBeNull();
+    expect(namedLine("Mira: Hi.", [])).toBeNull();
+    // Lines are cut at a line feed only, as Rust's `lines()` cuts them.
+    expect(namedLine("The news.\u2028Mira: Hi.", ["Mira"])).toBeNull();
+  });
+});
+
 describe("the hint about lines that start with a voice's name", () => {
   it("shows once the person has two voices and the model clones, named after their voices", async () => {
     await showVoice({ models: models([QWEN]) });
@@ -394,6 +421,12 @@ describe("the hint about lines that start with a voice's name", () => {
     expect(screen.queryByText(/reads them as plain text/)).toBeNull();
     // Any case, after spaces, on any line; named after the voice found.
     await type("The news.\n   tom: By the river.");
+    await wait(400);
+    within(composer()).getByText(
+      'Lines that start with a voice\'s name, like "Tom:", need a model that clones. This model reads them as plain text.',
+    );
+    // A space before the colon, or the full-width colon, makes a name line too (Task WW3).
+    await type("The news.\nTom ：By the river.");
     await wait(400);
     within(composer()).getByText(
       'Lines that start with a voice\'s name, like "Tom:", need a model that clones. This model reads them as plain text.',

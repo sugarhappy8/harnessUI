@@ -148,11 +148,12 @@ export const MessageItem = memo(function MessageItem(props: Props) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(m.text);
   // [WW2 R2-19] The edit box takes the focus when it opens. Closed, it gives the focus back to
-  // Edit (Cancel), or to the message box once the app took the edited message (Edit is off
-  // then, while the new reply is written): never to the page.
+  // Edit (Cancel): never to the page. [WW4 P-4] Once the app took the edited message, the
+  // resend path (ChatView's `editResend`) has sent it to the message box already (Edit is off
+  // while the new reply is written, and this row may have left the list).
   const editBox = useRef<HTMLTextAreaElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
-  const afterEdit = useRef<"edit" | "input" | null>(null);
+  const afterEdit = useRef<"edit" | null>(null);
   useEffect(() => {
     if (editing) {
       const box = editBox.current;
@@ -163,10 +164,9 @@ export const MessageItem = memo(function MessageItem(props: Props) {
     const to = afterEdit.current;
     afterEdit.current = null;
     if (to === "edit") editButton.current?.focus();
-    else if (to === "input") window.dispatchEvent(new Event("app:focus-input"));
   }, [editing]);
-  /** Closes the edit box, the focus going `to` Edit or the message box. */
-  function closeEdit(to: "edit" | "input") {
+  /** Closes the edit box, the focus going `to` Edit, or staying where it is (`null`). */
+  function closeEdit(to: "edit" | null) {
     afterEdit.current = to;
     setEditing(false);
   }
@@ -206,7 +206,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
   /** [0.3.0 F3] Sends the edit. The box closes once the app has taken the new message; one it
    *  refuses (the chat shows why) stays in the open box, with what is left attached. */
   async function resend(text: string) {
-    if (await props.onEditResend(m, text, kept)) closeEdit("input");
+    if (await props.onEditResend(m, text, kept)) closeEdit(null);
   }
 
   async function copy() {

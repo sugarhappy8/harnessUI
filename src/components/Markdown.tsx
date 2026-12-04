@@ -116,11 +116,13 @@ function CodeBlock(props: { children?: ReactNode }) {
         </button>
       </div>
       {/* [WW2 R2-21] It scrolls when a line is long: the keyboard can reach it and scroll it
-          (WebKit, which Tauri uses on macOS and Linux, does not let it reach a box that scrolls). */}
+          (WebKit, which Tauri uses on macOS and Linux, does not let it reach a box that scrolls).
+          [WW4] Named with the fence's language, as the head line shows it, so a list of regions
+          tells the blocks apart. */}
       <pre
         ref={ref}
         role="region"
-        aria-label={CHAT_WORDS.code}
+        aria-label={CHAT_WORDS.codeIn(language)}
         tabIndex={0}
         className={`overflow-x-auto bg-surface p-3 font-mono text-[13px] leading-relaxed focus-visible:ring-inset ${FOCUS_RING}`}
       >

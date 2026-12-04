@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Cpu, Plus } from "lucide-react";
 import * as ipc from "../../lib/ipc";
@@ -95,6 +95,8 @@ export function VoiceSettings() {
   const [error, setError] = useState<ErrorInfo | null>(null);
   const [refused, setRefused] = useState<{ field: Field; error: ErrorInfo } | null>(null);
   const [folderChanged, setFolderChanged] = useState(false);
+  // Where the keyboard goes once Use the default folder, which then goes, has worked (Task WW3, R3-18).
+  const changeButton = useRef<HTMLButtonElement>(null);
 
   // What is saved: the voices, preferences, engine and models. Outside the app there is nothing
   // to read.
@@ -123,9 +125,15 @@ export function VoiceSettings() {
   }
   const refusal = (field: Field) => (refused?.field === field ? refused.error : null);
 
-  async function changeFolder(folder: string | null) {
+  async function changeFolder(folder: string | null): Promise<boolean> {
     setFolderChanged(false);
-    if (await change("folder", { folder })) setFolderChanged(true);
+    const changed = await change("folder", { folder });
+    if (changed) setFolderChanged(true);
+    return changed;
+  }
+
+  async function backToDefaultFolder() {
+    if (await changeFolder(null)) changeButton.current?.focus();
   }
 
   async function pickFolder() {
@@ -217,16 +225,17 @@ export function VoiceSettings() {
               <span className="font-medium">{prefs.folder !== null ? visiblePath(prefs.folder) : VOICE_SETTINGS.defaultFolder}</span>
             </p>
             <div className="flex flex-wrap items-center gap-2">
-              <button type="button" className={BUTTON} onClick={() => void pickFolder()}>
+              <button ref={changeButton} type="button" className={BUTTON} onClick={() => void pickFolder()}>
                 {VOICE_SETTINGS.changeFolder}
               </button>
               {prefs.folder !== null && (
-                <button type="button" className={BUTTON} onClick={() => void changeFolder(null)}>
+                <button type="button" className={BUTTON} onClick={() => void backToDefaultFolder()}>
                   {VOICE_SETTINGS.useDefault}
                 </button>
               )}
             </div>
-            {folderChanged && <p className={HELP}>{VOICE_SETTINGS.folderChanged}</p>}
+            {/* Said as the folder changes; always here, so it is a live region before the words come. */}
+            <div aria-live="polite">{folderChanged && <p className={HELP}>{VOICE_SETTINGS.folderChanged}</p>}</div>
             <Refusal error={refusal("folder")} />
           </section>
         </>

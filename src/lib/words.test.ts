@@ -1646,7 +1646,7 @@ describe("Make a voice's words (0.3.0)", () => {
     expect(m.drop).toBe("Drop audio files here");
     expect(m.choose).toBe("Choose files");
     expect(m.fileType).toBe("Audio");
-    expect(m.kinds).toBe("MP3, WAV, FLAC or OGG (Vorbis), up to 500 MB and 30 minutes a file.");
+    expect(m.kinds).toBe("MP3, WAV, FLAC or OGG (Vorbis), up to 524 MB a file and 30 minutes in all.");
     expect(m.advice).toBe("1 to 2 minutes of clear speech by one person, with no music, makes the best voice.");
     expect(m.files).toBe("Files");
     expect(m.reading).toBe("Reading…");
@@ -1757,9 +1757,14 @@ describe("Make a voice's words (0.3.0)", () => {
       sends: "Searching sends your words to huggingface.co.",
       results: "Found on Hugging Face",
       searching: "Searching…",
-      none: "Hugging Face found no voice models for that.",
+      none: expect.any(Function),
+      found: expect.any(Function),
       tryAgain: "Try again",
     });
+    // Task WW4 (P-6): each answer names the words searched for, so each search's is said.
+    expect(search.found(1, "kokoro")).toBe("1 voice model found for “kokoro”.");
+    expect(search.found(12, "kokoro")).toBe("12 voice models found for “kokoro”.");
+    expect(search.none("x")).toBe("No voice models found for “x”.");
     // The verdict's words, exactly as design 6.3 and the brief list them.
     expect(verdict.works).toBe("Works in Voice");
     expect(verdict.clones).toBe("Clones voices");
@@ -1807,7 +1812,9 @@ describe("Make a voice's words (0.3.0)", () => {
     expect(add.adding).toBe("Adding…");
     expect(add.chooseOther).toBe("Choose other files");
     const all = [
-      ...Object.values(search),
+      ...Object.values(search).filter((text) => typeof text === "string"),
+      search.found(12, "kokoro"),
+      search.none("x"),
       verdict.works, verdict.clones, verdict.builtIn, verdict.oneVoice, verdict.untried, verdict.cantRun, verdict.notChecked,
       verdict.untriedTip, verdict.notCheckedTip, ...Object.values(verdict.reasons),
       result.licence("mit"), result.noLicence, result.gated, detail.gatedBody,
@@ -1842,6 +1849,16 @@ describe("the message box's words (0.3.0 F3)", () => {
   });
 });
 
+// Task WW4 (P-10): the first-run screen's banner for a voice model's file.
+describe("the first-run screen's words", () => {
+  it("offer Voice instead, and say the chat can be set up later", async () => {
+    const { FIRST_RUN } = await import("./words");
+    expect(FIRST_RUN.openVoice).toBe("Open Voice instead");
+    expect(FIRST_RUN.chatLater).toBe("You can set up the chat later in Settings.");
+    for (const words of [FIRST_RUN.openVoice, FIRST_RUN.chatLater]) plain(words);
+  });
+});
+
 // [WW2] The chat's own words that are not the message box's, pinned word for word.
 describe("the chat's words (WW2)", () => {
   it("say a model did not load, and the step that can fix it", async () => {
@@ -1854,18 +1871,35 @@ describe("the chat's words (WW2)", () => {
 
   it("say a reply waits for an answer, who wrote each message, and name the blocks that scroll", async () => {
     const { CHAT_WORDS } = await import("./words");
-    expect(CHAT_WORDS.approvalsWaiting(1)).toBe(
-      "The reply is waiting for your approval. The question is at the end of the chat.",
+    // Task WW4 (P-8): what waits is named, from its card's own title (the newest when several).
+    expect(CHAT_WORDS.approvalsWaiting(1, "Run a command")).toBe(
+      "The reply is waiting for your approval: “Run a command”. The question is at the end of the chat.",
     );
-    expect(CHAT_WORDS.approvalsWaiting(2)).toBe(
-      "The reply is waiting for 2 approvals. The questions are at the end of the chat.",
+    expect(CHAT_WORDS.approvalsWaiting(2, "Write notes.md")).toBe(
+      "The reply is waiting for 2 approvals. The newest is “Write notes.md”. The questions are at the end of the chat.",
+    );
+    // A title that ends its own sentence keeps one full stop.
+    expect(CHAT_WORDS.approvalsWaiting(1, " Run a command. ")).toBe(
+      "The reply is waiting for your approval: “Run a command”. The question is at the end of the chat.",
     );
     expect(CHAT_WORDS.you).toBe("You");
     expect(CHAT_WORDS.app).toBe("harnessUI");
     expect(CHAT_WORDS.code).toBe("Code");
+    // Task WW4 (P-7): a code block's region is named with its fence's language, when it has one.
+    expect(CHAT_WORDS.codeIn("rust")).toBe("Code, rust");
+    expect(CHAT_WORDS.codeIn(null)).toBe("Code");
     expect(CHAT_WORDS.table).toBe("Table");
     expect(CHAT_WORDS.action).toBe("The action in full");
-    for (const n of [1, 2]) plain(CHAT_WORDS.approvalsWaiting(n));
+    for (const n of [1, 2]) plain(CHAT_WORDS.approvalsWaiting(n, "Run a command"));
+  });
+
+  it("name the button that shows the folded chat list, with its shortcut (Task WW5, Q-1)", async () => {
+    const { CHAT_WORDS, STUDIO_NAV, VOICE_NAV } = await import("./words");
+    expect(CHAT_WORDS.showChats).toBe("Show chats (Ctrl+B)");
+    // The shortcut is written as the app's other buttons write theirs.
+    expect(STUDIO_NAV.title).toBe("Studio (Ctrl+G)");
+    expect(VOICE_NAV.title).toBe("Voice (Ctrl+J)");
+    plain(CHAT_WORDS.showChats);
   });
 });
 

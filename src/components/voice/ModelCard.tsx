@@ -1,6 +1,6 @@
 import { useId } from "react";
 import clsx from "clsx";
-import { CircleSlash, Download, Heart, History, LockKeyhole } from "lucide-react";
+import { CircleSlash, Download, Heart, History, LockKeyhole, TriangleAlert } from "lucide-react";
 import type { DownloadGroup } from "../../lib/types";
 import { GET_MODELS, updatedWhen, VOICE } from "../../lib/words";
 import { useDownloads } from "../../store/downloads";
@@ -36,11 +36,15 @@ export function reasonWords(reason: CantRunReason): string {
 }
 
 /** Why a model cannot run, as its card and its page's foot both say it (0.3.0 VP2): the slash
- *  in red, then the reason. */
+ *  in red, then the reason. Files that could not be read judged nothing (its badge says "Not
+ *  checked yet"): the warning's triangle in amber, as a problem to try again, never the red of a
+ *  model that cannot run (Task WW4). */
 export function CantRunLine(props: { reason: CantRunReason; id?: string }) {
+  const unread = props.reason === "notRead";
+  const Icon = unread ? TriangleAlert : CircleSlash;
   return (
     <p id={props.id} data-voice-cant-run className="flex items-start gap-1.5 text-sm text-fg-muted">
-      <CircleSlash size={14} aria-hidden className="mt-0.5 shrink-0 text-danger" />
+      <Icon size={14} aria-hidden className={clsx("mt-0.5 shrink-0", unread ? "text-warning" : "text-danger")} />
       {reasonWords(props.reason)}
     </p>
   );
@@ -50,11 +54,18 @@ export function CantRunLine(props: { reason: CantRunReason; id?: string }) {
  *  known). */
 const PILL = "inline-flex max-w-full items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs text-fg-muted";
 
+/** Whether `verdict` judged nothing: none yet (`null`), or its files could not be read (rate
+ *  limited, slow, offline while they were read), which says nothing of whether it runs (Task WW3,
+ *  R3-23). */
+export function notJudged(verdict: VoiceVerdict | null): boolean {
+  return verdict === null || (verdict.kind === "cantRun" && verdict.reason === "notRead");
+}
+
 /** A verdict in the design's words (6.3): "Works in Voice · Clones voices", "Works in Voice ·
  *  Built-in voices", "Works in Voice · One voice", "Should work in Voice · not tried yet",
- *  "Can't run in Voice", and "Not checked yet" while its files are not read (`null`). */
+ *  "Can't run in Voice", and "Not checked yet" while its files are not read (`notJudged`). */
 export function verdictWords(verdict: VoiceVerdict | null): string {
-  if (verdict === null) return VOICE.verdict.notChecked;
+  if (verdict === null || notJudged(verdict)) return VOICE.verdict.notChecked;
   if (verdict.kind === "cantRun") return VOICE.verdict.cantRun;
   if (!verdict.tried) return VOICE.verdict.untried;
   const does = verdict.clones ? VOICE.verdict.clones : ONE_VOICE.has(verdict.family) ? VOICE.verdict.oneVoice : VOICE.verdict.builtIn;
@@ -62,12 +73,13 @@ export function verdictWords(verdict: VoiceVerdict | null): string {
 }
 
 /** The verdict as Studio's badge draws one: filled for what was read and run, lighter (dashed)
- *  for a family not tried yet and for files not read yet, red for a model that cannot run (its
- *  reason is its tooltip). */
+ *  for a family not tried yet and for files not read yet, or that could not be read (its tooltip
+ *  says so), red for a model that cannot run (its reason is its tooltip). */
 export function VerdictBadge(props: { verdict: VoiceVerdict | null }) {
   const { verdict } = props;
-  const tone: VerdictTone = verdict === null ? "unknown" : verdict.kind === "cantRun" ? "cantRun" : "works";
-  const exact = verdict !== null && (verdict.kind === "cantRun" || verdict.tried);
+  const unknown = notJudged(verdict);
+  const tone: VerdictTone = verdict === null || unknown ? "unknown" : verdict.kind === "cantRun" ? "cantRun" : "works";
+  const exact = verdict !== null && !unknown && (verdict.kind === "cantRun" || verdict.tried);
   const style = VERDICT_STYLE[tone];
   const Icon = style.icon;
   const tip =
@@ -117,13 +129,16 @@ export function useRepoDownload(repo: string): { group: DownloadGroup | null; us
 }
 
 /** A Hugging Face result. `tokenSaved`: whether a Hugging Face token is saved (`null` while not
- *  known). Its verdict is the page's once the page was read this session. */
+ *  known). Its verdict is the page's once the page was read this session, and its files were. */
 export function ResultCard(props: { result: VoiceSearchResult; tokenSaved: boolean | null; onOpen(): void }) {
   const { result } = props;
   const page = useVoice((s) => s.repos[result.repo] ?? null);
   const { group, usable } = useRepoDownload(result.repo);
   const reasonId = useId();
-  const verdict = page ? page.verdict : result.verdict;
+  // A page whose files could not be read judged nothing: the card keeps its own verdict (R3-23).
+  const verdict = page && !notJudged(page.verdict) ? page.verdict : result.verdict;
+  // Why it cannot run, once that was judged.
+  const cantRun = verdict !== null && verdict.kind === "cantRun" && !notJudged(verdict) ? verdict.reason : null;
   // A name from Hugging Face can hold any character: shown with invisible ones as codes.
   const repo = visiblePath(result.repo);
   const slash = repo.indexOf("/");
@@ -146,7 +161,7 @@ export function ResultCard(props: { result: VoiceSearchResult; tokenSaved: boole
           <button
             type="button"
             aria-label={repo}
-            aria-describedby={verdict?.kind === "cantRun" ? reasonId : undefined}
+            aria-describedby={cantRun !== null ? reasonId : undefined}
             onClick={(e) => {
               // Focused first (WebKit does not focus a pressed button), so focus returns here
               // as the page closes.
@@ -164,7 +179,7 @@ export function ResultCard(props: { result: VoiceSearchResult; tokenSaved: boole
           </p>
         )}
       </div>
-      {verdict?.kind === "cantRun" && <CantRunLine id={reasonId} reason={verdict.reason} />}
+      {cantRun !== null && <CantRunLine id={reasonId} reason={cantRun} />}
       <p className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-fg-muted">
         <span className="inline-flex items-center gap-1">
           <Download size={12} aria-hidden />

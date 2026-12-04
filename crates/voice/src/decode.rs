@@ -63,7 +63,7 @@ use symphonia::core::meta::MetadataOptions;
 /// voice is made from. It is the rate the suggested cloning models work at (design 5).
 pub const REFERENCE_RATE: u32 = 24_000;
 
-/// The largest file that is read: 500 MB.
+/// The largest file that is read: 500 MiB, which the app says as 524 MB.
 pub const MAX_FILE_BYTES: u64 = 500 * 1024 * 1024;
 
 /// The longest sound that is read, in seconds: 30 minutes.
@@ -147,7 +147,7 @@ impl std::fmt::Display for DecodeError {
             Self::Unopenable => "the file is there but could not be opened",
             Self::TooShort => "the file holds less than one second of sound",
             Self::TooLong => "the file holds more than 30 minutes of sound",
-            Self::TooBig => "the file is larger than 500 MB",
+            Self::TooBig => "the file is larger than 524 MB",
         })
     }
 }
@@ -1817,7 +1817,7 @@ mod tests {
         );
         assert_eq!(
             DecodeError::TooBig.to_string(),
-            "the file is larger than 500 MB"
+            "the file is larger than 524 MB"
         );
         // The error is one of five words and holds nothing else.
         assert_eq!(std::mem::size_of::<DecodeError>(), 1);

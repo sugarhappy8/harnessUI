@@ -17,7 +17,7 @@
 // away is not read on.
 import { create } from "zustand";
 import * as ipc from "../lib/ipc";
-import { MAX_SPEAK_CHARS, readySentenceList, sentenceList, speechText, type Sentence } from "../lib/speech";
+import { followReply, MAX_SPEAK_CHARS, readySentenceList, sentenceList, speechText, type Sentence } from "../lib/speech";
 import type { ErrorInfo } from "../lib/types";
 import { READ_ALOUD } from "../lib/words";
 import { REPLY_DISCARDED, REPLY_STOP, toErrorInfo, useApp, type Generation } from "./app";
@@ -92,6 +92,9 @@ interface Following {
   text: string;
   /** How many of its sentences were queued. */
   queued: number;
+  /** Its sentences that can be read now, as it grows: parsed from its last open block on, not
+   *  whole each time (Task WW3, R3-11). */
+  ready: (text: string) => Sentence[];
 }
 let following: Following | null = null;
 /** The reply being written that is read aloud, kept once a failure stopped following it, so the
@@ -354,13 +357,14 @@ function followText(text: string): void {
   if (text.startsWith(f.text)) {
     const added = text.slice(f.text.length);
     f.text = text;
-    if (/\S|\n/.test(added)) queueLive(readySentenceList(text, false));
+    if (/\S|\n/.test(added)) queueLive(f.ready(text));
     return;
   }
   queueLive(readySentenceList(f.text, true));
   f.text = text;
   f.queued = 0;
-  if (text) queueLive(readySentenceList(text, false));
+  f.ready = followReply();
+  if (text) queueLive(f.ready(text));
 }
 
 /** The reply was written to its end: its last sentences are read, and the reading goes on under
@@ -429,7 +433,7 @@ function turnStarted(g: Generation): void {
 
 /** Reads reply `g` being written from its start. */
 function follow(g: Generation): void {
-  following = { chatId: g.chatId, after: newestStored(), text: "", queued: 0 };
+  following = { chatId: g.chatId, after: newestStored(), text: "", queued: 0, ready: followReply() };
   liveTurn = { chatId: g.chatId, after: following.after };
   followText(g.text);
 }

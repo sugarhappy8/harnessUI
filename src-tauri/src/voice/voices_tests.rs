@@ -324,7 +324,8 @@ async fn each_file_is_named_by_its_name_alone_and_one_that_cannot_be_used_says_w
 #[tokio::test]
 async fn a_file_over_a_limit_reads_that_limit() {
     let dir = Scratch::new();
-    // Larger than 500 MB on disk (a sparse file: it takes no room).
+    // Larger than 500 MiB (524 MB, as the app says sizes) on disk (a sparse file: it takes no
+    // room).
     let big = dir.path().join("big.wav");
     std::fs::File::create(&big)
         .unwrap()
@@ -343,7 +344,7 @@ async fn a_file_over_a_limit_reads_that_limit() {
     assert_eq!(
         errors,
         [
-            Some("This file is larger than 500 MB. Use a smaller one."),
+            Some("This file is larger than 524 MB. Use a smaller one."),
             Some("This file is longer than 30 minutes. Use a shorter one."),
         ]
     );

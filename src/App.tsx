@@ -18,8 +18,9 @@ import { VoiceView } from "./components/voice/VoiceView";
 import { VoiceBoundary } from "./components/voice/VoiceBoundary";
 import { followApprovals, followRunningTurn, turnChatId, useApp, toErrorInfo } from "./store/app";
 import { followStudio, useStudio } from "./store/studio";
-import { useVoice } from "./store/voice";
+import { followVoice, useVoice } from "./store/voice";
 import * as ipc from "./lib/ipc";
+import { listFitsBesidePanel, RESIZE_SETTLE_MS } from "./lib/layout";
 import { listenInEffect } from "./lib/listen";
 
 /** Puts the cursor in Studio's prompt once Studio is shown (the next frame): the chat's message
@@ -31,6 +32,13 @@ function focusStudioPrompt() {
 function focusVoiceText() {
   requestAnimationFrame(() => window.dispatchEvent(new Event("app:focus-voice-text")));
 }
+/** Whether the Panel is open beside a chat now, read from the store: the key and event handlers
+ *  of App keep the functions of its first drawing. */
+function panelOpenNow(): boolean {
+  const s = useApp.getState();
+  return s.workbench.open && s.activeChatId !== null;
+}
+
 export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<string | undefined>(undefined);
@@ -58,6 +66,72 @@ export default function App() {
   const [voiceMounted, setVoiceMounted] = useState(voiceShown);
   if (voiceShown && !voiceMounted) setVoiceMounted(true);
 
+  // Task WW4: the Panel beside the chat (Workbench.tsx), drawn while a chat is open and shown.
+  // Where the window is too narrow to keep the chat's column 360 px wide beside both it and the
+  // chat list, the list folds away as Ctrl/⌘ B folds it while the Panel shows, in the same
+  // drawing, and comes back as the Panel goes, unless the person showed or folded the list
+  // themselves meanwhile. Ctrl/⌘ K still shows it. Task WW5: the room is measured again as the
+  // window is resized (below), and a list the person moved while the Panel was open (Show chats,
+  // Ctrl/⌘ B or K) is never folded for it again until the Panel closes.
+  const panelOpen = useApp((s) => s.workbench.open && s.activeChatId !== null);
+  const panelShown = panelOpen && chatShown;
+  const [panelWas, setPanelWas] = useState(panelShown);
+  const [foldedForPanel, setFoldedForPanel] = useState(false);
+  const [movedBesidePanel, setMovedBesidePanel] = useState(false);
+  const [panelOpenWas, setPanelOpenWas] = useState(panelOpen);
+  if (panelOpen !== panelOpenWas) {
+    setPanelOpenWas(panelOpen);
+    // The Panel closed: the next one to open is measured afresh.
+    if (!panelOpen) setMovedBesidePanel(false);
+  }
+  if (panelShown !== panelWas) {
+    setPanelWas(panelShown);
+    if (panelShown && sidebarOpen && !movedBesidePanel && !listFitsBesidePanel(window.innerWidth)) {
+      setSidebarOpen(false);
+      setFoldedForPanel(true);
+    } else if (!panelShown && foldedForPanel) {
+      setSidebarOpen(true);
+      setFoldedForPanel(false);
+    }
+  }
+  // [WW5 Q-2] While the Panel shows beside the list, a window made too narrow for both and a
+  // 360 px column folds the list too, once its size has settled. A resize never shows the list:
+  // a list the app folded comes back when the Panel closes, or with Show chats.
+  useEffect(() => {
+    if (!panelShown || !sidebarOpen || movedBesidePanel) return;
+    let timer: number | undefined;
+    const onResize = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (listFitsBesidePanel(window.innerWidth)) return;
+        setSidebarOpen(false);
+        setFoldedForPanel(true);
+      }, RESIZE_SETTLE_MS);
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.clearTimeout(timer);
+    };
+  }, [panelShown, sidebarOpen, movedBesidePanel]);
+  // When the person moves the list, it is theirs: not the Panel's to bring back, and (moved
+  // while the Panel is open) not the Panel's to fold again.
+  /** The person shows or folds the chat list (Ctrl/⌘ B, Studio's and Voice's top bars). */
+  const toggleList = () => {
+    setSidebarOpen((o) => !o);
+    setFoldedForPanel(false);
+    if (panelOpenNow()) setMovedBesidePanel(true);
+  };
+  /** [WW5 Q-1] The chat's Show chats, at the start of its top bar while the list is folded, and
+   *  Ctrl/⌘ K: shows the list as Ctrl/⌘ B does, also beside the Panel, and the list's search
+   *  takes the keyboard's place (the button goes away with the fold). */
+  const showList = () => {
+    setSidebarOpen(true);
+    setFoldedForPanel(false);
+    if (panelOpenNow()) setMovedBesidePanel(true);
+    setSearchAsked((n) => n + 1);
+  };
+
   // Approval cards: Rust sends each request only to this window with a random id.
   // [0.0.7 P6] Each listener is stopped even when it starts after the cleanup ran, and the
   // cards waiting when this window (re)loaded are read once.
@@ -77,6 +151,13 @@ export default function App() {
   useEffect(() => {
     if (!ipc.isTauri()) return;
     return followStudio();
+  }, []);
+
+  // Voice's events and the app's downloads, here outside Voice's boundary (Task WW3, R3-26): a
+  // crash in Voice stops none of them, and a clip that ends meanwhile is shown as it ended.
+  useEffect(() => {
+    if (!ipc.isTauri()) return;
+    return followVoice();
   }, []);
 
   useEffect(() => {
@@ -124,7 +205,7 @@ export default function App() {
       focusVoiceText();
     };
     // Studio's top bar shows or hides the chat list, as Ctrl/⌘ B does.
-    const onToggleSidebar = () => setSidebarOpen((o) => !o);
+    const onToggleSidebar = () => toggleList();
     window.addEventListener("app:open-models", onOpenModels);
     window.addEventListener("app:open-settings", onOpenSettings);
     window.addEventListener("app:open-studio", onOpenStudio);
@@ -151,7 +232,7 @@ export default function App() {
         setSettingsOpen(true);
       } else if (mod && event.key.toLowerCase() === "b") {
         event.preventDefault();
-        setSidebarOpen((o) => !o);
+        toggleList();
       } else if (mod && event.key === "/") {
         event.preventDefault();
         setShortcutsOpen(true);
@@ -172,8 +253,7 @@ export default function App() {
         void newChat();
       } else if (mod && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        setSidebarOpen(true);
-        setSearchAsked((n) => n + 1);
+        showList();
       } else if (mod && event.key.toLowerCase() === "l") {
         event.preventDefault();
         useStudio.getState().showChat();
@@ -269,7 +349,7 @@ export default function App() {
               {/* Each pane has its own error boundary: one that fails to draw shows a notice with
                   Try again in its place, and the sidebar and the other panes keep working. */}
               <PanelBoundary where="chat" fill resetKeys={[activeChatId]}>
-                <ChatView />
+                <ChatView chatListFolded={!sidebarOpen} onShowChatList={showList} />
               </PanelBoundary>
               {/* The workbench has its boundary inside, around the tab it shows. */}
               <Workbench />

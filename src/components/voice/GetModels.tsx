@@ -32,8 +32,8 @@ import type { VoiceSearchResult } from "./types";
 const REPO_ID = /^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/;
 
 /** What the search gave: nothing asked yet (`query` ""), on its way, its results, or why it
- *  could not ask. */
-type Asked = { query: string; results: VoiceSearchResult[] | null; error: ErrorInfo | null };
+ *  could not ask; `n` counts the searches, so each one's answer is its own line. */
+type Asked = { n: number; query: string; results: VoiceSearchResult[] | null; error: ErrorInfo | null };
 
 /** Get models, Voice's full view; VoiceView draws it while `getModelsOpen`. */
 export function GetModelsView() {
@@ -41,7 +41,7 @@ export function GetModelsView() {
   const sendsId = useId();
   const showGetModels = useVoice((s) => s.showGetModels);
   const showAddFiles = useVoice((s) => s.showAddFiles);
-  const [asked, setAsked] = useState<Asked>({ query: "", results: null, error: null });
+  const [asked, setAsked] = useState<Asked>({ n: 0, query: "", results: null, error: null });
   // Counts the searches (and the field emptied): only the newest one's answer is shown.
   const seq = useRef(0);
   const gated = asked.results?.some((r) => r.gated) ?? false;
@@ -55,14 +55,14 @@ export function GetModelsView() {
   /** Asks Hugging Face for `text` ("" goes back to the suggested models, and asks nothing). */
   function ask(text: string) {
     const mine = ++seq.current;
-    setAsked({ query: text, results: null, error: null });
+    setAsked({ n: mine, query: text, results: null, error: null });
     if (text === "") return;
     useVoice
       .getState()
       .search(text)
       .then(
-        (results) => mine === seq.current && setAsked({ query: text, results, error: null }),
-        (e: unknown) => mine === seq.current && setAsked({ query: text, results: null, error: toErrorInfo(e) }),
+        (results) => mine === seq.current && setAsked({ n: mine, query: text, results, error: null }),
+        (e: unknown) => mine === seq.current && setAsked({ n: mine, query: text, results: null, error: toErrorInfo(e) }),
       );
   }
 
@@ -131,9 +131,7 @@ export function GetModelsView() {
             <Unreachable error={asked.error} onRetry={() => ask(asked.query)} />
           ) : asked.results === null ? (
             <Quiet status>{VOICE.search.searching}</Quiet>
-          ) : asked.results.length === 0 ? (
-            <Quiet>{VOICE.search.none}</Quiet>
-          ) : (
+          ) : asked.results.length === 0 ? null : (
             <div className={MODEL_GRID}>
               {asked.results.map((result) => (
                 <ResultCard
@@ -145,6 +143,24 @@ export function GetModelsView() {
               ))}
             </div>
           )}
+          {/* A search's answer, said as it comes (Task WW3, R3-24): how many it found, or that it
+              found none (also what the page shows). There, empty, while each search is asked;
+              last, so its room is under all else. Task WW4: with the words searched for, and a
+              new line for each search (its key), so each answer is said once, also one that
+              found as many as the search before it. */}
+          <div aria-live="polite">
+            {asked.error === null && asked.results !== null &&
+              (asked.results.length === 0 ? (
+                <Quiet key={asked.n}>
+                  {/* Words of up to 200 characters with no space break at the column's edge. */}
+                  <span className="[overflow-wrap:anywhere]">{VOICE.search.none(asked.query)}</span>
+                </Quiet>
+              ) : (
+                <span key={asked.n} className="sr-only">
+                  {VOICE.search.found(asked.results.length, asked.query)}
+                </span>
+              ))}
+          </div>
         </Section>
       )}
       <ModelDetail />

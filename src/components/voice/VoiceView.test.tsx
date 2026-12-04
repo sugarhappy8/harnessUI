@@ -68,7 +68,7 @@ describe("when Voice is first shown", () => {
     expect(ipc.onDownloadProgress).toHaveBeenCalledTimes(1);
   });
 
-  it("shown again after the chat, reads the models, voices, preferences and engine again, not the clips", async () => {
+  it("shown again after the chat, reads the models, voices, preferences, engine and newest clips again (Task WW3, R3-26)", async () => {
     await showVoice();
     await act(async () => useStudio.getState().showChat());
     vi.mocked(api.voiceModels).mockClear();
@@ -76,7 +76,7 @@ describe("when Voice is first shown", () => {
     await act(async () => useStudio.getState().showVoice());
     await flush();
     expect(api.voiceModels).toHaveBeenCalledTimes(1);
-    expect(api.voiceClips).not.toHaveBeenCalled();
+    expect(api.voiceClips).toHaveBeenCalledExactlyOnceWith(null);
   });
 });
 

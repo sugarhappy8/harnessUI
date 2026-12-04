@@ -276,6 +276,47 @@ describe("answers that come late", () => {
     expect(listed()).toEqual([BETA]);
   });
 
+  it.each([
+    ["a new sort", () => fireEvent.change(screen.getByRole("combobox", { name: "Sort by" }), { target: { value: "likes" } })],
+    ["the checkbox", () => fireEvent.click(screen.getByRole("checkbox"))],
+  ])("a repository found after %s, with the text unchanged, opens its page", async (_what, change) => {
+    await open();
+    const slow = later<RepoView>();
+    ipcMock.hubRepo.mockReturnValueOnce(slow.promise);
+    await type(ALPHA);
+    const list = later<SearchPage>();
+    ipcMock.hubSearch.mockReturnValueOnce(list.promise);
+    change();
+    await wait();
+    await act(async () => slow.resolve(VIEW));
+    screen.getByRole("heading", { name: ALPHA });
+    expect(ipcMock.hubRepo).toHaveBeenCalledTimes(1);
+    // The newer list arrives behind the page, and Back shows it without asking again.
+    await act(async () => list.resolve(page(ALPHA)));
+    screen.getByRole("heading", { name: ALPHA });
+    const asked = ipcMock.hubSearch.mock.calls.length;
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Back to results" })));
+    expect(listed()).toEqual([ALPHA]);
+    expect(ipcMock.hubSearch).toHaveBeenCalledTimes(asked);
+  });
+
+  it("a repository found after the text changed and changed back does not open its page twice", async () => {
+    await open();
+    const slow = later<RepoView>();
+    ipcMock.hubRepo.mockReturnValueOnce(slow.promise);
+    await type(ALPHA);
+    ipcMock.hubSearch.mockResolvedValueOnce(page(BETA));
+    await type("beta");
+    const again = later<RepoView>();
+    ipcMock.hubRepo.mockReturnValueOnce(again.promise);
+    await type(ALPHA);
+    // The first answer is for text typed over since: only the second opens the page.
+    await act(async () => slow.resolve(VIEW));
+    expect(screen.queryByRole("button", { name: "Back to results" })).toBeNull();
+    await act(async () => again.resolve(VIEW));
+    screen.getByRole("heading", { name: ALPHA });
+  });
+
   it("a repository found after another page was opened from the list does not take its place", async () => {
     await open();
     const slow = later<RepoView>();

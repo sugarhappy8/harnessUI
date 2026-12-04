@@ -225,6 +225,22 @@ describe("Settings → Voice", () => {
     expect(api.voiceSetPrefs).toHaveBeenCalledTimes(2);
   });
 
+  it("after Use the default folder, the keyboard is on Change… and the note is said in a polite live region there before it (Task WW3, R3-18)", async () => {
+    await shown({ prefs: { ...SAVED, folder: "/home/me/Voice clips" } });
+    const live = screen.getByRole("region", { name: "Folder" }).querySelector<HTMLElement>('[aria-live="polite"]');
+    expect(live).not.toBeNull();
+    expect(live!.textContent).toBe("");
+    const useDefault = screen.getByRole("button", { name: "Use the default folder" });
+    useDefault.focus();
+    await click(useDefault);
+    expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ folder: null });
+    expect(screen.queryByRole("button", { name: "Use the default folder" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Change…" }));
+    expect(live!.textContent).toBe(
+      "New clips and voices go to the new folder. Those made before keep their files in the old one: they work again only when you change the folder back, and deleting one leaves its file there until Voice uses that folder again.",
+    );
+  });
+
   it("with no voice model, says so and offers Get models, which opens Voice there", async () => {
     const opened = vi.fn();
     window.addEventListener("app:open-voice", opened);

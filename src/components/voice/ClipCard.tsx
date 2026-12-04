@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { ArrowDownToLine, Check, ChevronDown, CircleAlert, Copy, Hourglass, Info, Loader2, RotateCcw, Trash2 } from "lucide-react";
@@ -9,6 +9,7 @@ import type { ErrorInfo } from "../../lib/types";
 import { VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { noModelLeft, useVoice, waitsItsTurn } from "../../store/voice";
+import { units } from "../studio/middleCut";
 import { SavedTo } from "../studio/results";
 import { CARD_BUTTON, GHOST_BUTTON, RUN_CARD } from "../studio/styles";
 import { clock } from "../studio/Working";
@@ -86,16 +87,20 @@ function madeWith(clip: VoiceClip): string {
   return `${voices}${VOICE.clip.joiner}${clip.modelName}`;
 }
 
+/** The most characters of a clip's first line its file's name holds. */
+const FILE_NAME_CHARS = 60;
+
 /** The name *Save as…* offers for a clip's file: its first line without the marks a file name
- *  cannot hold, at most 60 characters, or "Voice clip" when nothing is left. */
+ *  cannot hold, at most 60 characters a person sees, or "Voice clip" when nothing is left. The
+ *  cut never lands inside one of them (Task WW3): half an emoji is a lone surrogate, which the
+ *  save dialog's call refuses. */
 export function fileNameOf(firstLine: string): string {
-  const name = Array.from(firstLine.replace(/[\\/]+/g, " "))
+  const kept = Array.from(firstLine.replace(/[\\/]+/g, " "))
     .filter((c) => c.charCodeAt(0) >= 32 && !'<>:"|?*'.includes(c))
     .join("")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 60)
-    .replace(/[. ]+$/, "");
+    .trim();
+  const name = units(kept).slice(0, FILE_NAME_CHARS).join("").replace(/[. ]+$/, "");
   return `${name || VOICE.clip.fileName}.wav`;
 }
 
@@ -113,6 +118,12 @@ function neighbours(card: HTMLElement | null): string[] {
   return ids;
 }
 
+/** Whether the keyboard has no place: the control that had it went, and nothing took it. */
+function keyboardLost(): boolean {
+  const now = document.activeElement;
+  return now === null || now === document.body;
+}
+
 /** Focus to the first of the cards `ids` still drawn, else to the composer's text box, else
  *  (no composer: no model left) to the top bar's Get models. */
 function focusAfterDelete(ids: string[]) {
@@ -127,12 +138,12 @@ function focusAfterDelete(ids: string[]) {
     }
   }
   window.dispatchEvent(new Event("app:focus-voice-text"));
-  const now = document.activeElement;
-  if (now === null || now === document.body) document.querySelector<HTMLElement>("[data-voice-get-models-button]")?.focus();
+  if (keyboardLost()) document.querySelector<HTMLElement>("[data-voice-get-models-button]")?.focus();
 }
 
-/** One clip's card. */
-export function ClipCard(props: { clip: VoiceClip }) {
+/** One clip's card. Drawn again only when its own clip changes (Task WW3): a clip's event,
+ *  one each piece spoken, leaves every other card as it is. */
+export const ClipCard = memo(function ClipCard(props: { clip: VoiceClip }) {
   const { clip } = props;
   const headingId = useId();
   const cardRef = useRef<HTMLElement>(null);
@@ -175,7 +186,20 @@ export function ClipCard(props: { clip: VoiceClip }) {
     );
   };
 
-  const cancel = () => perform(() => store().cancelClip(clip.id));
+  // Cancel was pressed and the clip has not stopped yet (Task WW3, R3-21): the Cancel that had the
+  // keyboard goes with the working block, so the keyboard is put back on what stays.
+  const cancelAsked = useRef(false);
+  const cancel = () => {
+    cancelAsked.current = true;
+    perform(() =>
+      store()
+        .cancelClip(clip.id)
+        .catch((e: unknown) => {
+          cancelAsked.current = false;
+          throw e;
+        }),
+    );
+  };
   const saveAs = () =>
     perform(async () => {
       const path = await saveDialog({
@@ -230,6 +254,22 @@ export function ClipCard(props: { clip: VoiceClip }) {
     });
 
   const working = clip.state === "working";
+  // The clip stopped after Cancel: with what was made kept, the keyboard goes to its Play (else the
+  // card's first action), unless it went somewhere else since. A clip stopped before any piece was
+  // made has no card, so it goes to the composer's text box as the card goes.
+  useLayoutEffect(() => {
+    if (working || !cancelAsked.current) return;
+    cancelAsked.current = false;
+    if (!keyboardLost()) return;
+    const card = cardRef.current;
+    (card?.querySelector<HTMLElement>("[data-voice-player] button") ?? card?.querySelector<HTMLElement>("button:not(:disabled)"))?.focus();
+  }, [working]);
+  useEffect(
+    () => () => {
+      if (cancelAsked.current) requestAnimationFrame(() => keyboardLost() && focusAfterDelete([]));
+    },
+    [],
+  );
   // What was made can be played: a finished clip, or the pieces made before it stopped or failed.
   const hasSound = clip.state === "done" || (!working && clip.piecesDone > 0);
   const pct = clip.piecesTotal > 0 ? Math.round((Math.min(clip.piecesDone, clip.piecesTotal) / clip.piecesTotal) * 100) : null;
@@ -370,6 +410,11 @@ export function ClipCard(props: { clip: VoiceClip }) {
         </div>
       )}
 
+      {/* "Copied" for a screen reader (Task WW3, R3-22): a label changing on the focused button is
+          not heard. Always here, so it is a live region before the word comes. */}
+      <span aria-live="polite" className="sr-only">
+        {copied ? VOICE.clip.copied : ""}
+      </span>
       {said && (
         <p role="status" className="flex flex-col gap-0.5 text-xs text-fg-muted">
           {said}
@@ -383,4 +428,4 @@ export function ClipCard(props: { clip: VoiceClip }) {
       )}
     </article>
   );
-}
+});

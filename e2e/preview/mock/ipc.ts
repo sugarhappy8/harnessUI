@@ -525,8 +525,12 @@ function voiceRepoPage(repo: string): VoiceRepoDetail {
   if (repo === voiceRepoDetail().repo) return voiceRepoDetail();
   const hit = VOICE_SEARCH.find((r) => r.repo === repo);
   const name = repo.split("/").pop()?.replace(/-GGUF$/, "") ?? repo;
-  // A repository not read before (and the gated one, once a token is saved) reads as one not tried.
-  const verdict = hit?.verdict ?? (hit ? { kind: "works" as const, family: "orpheus", familyName: "Orpheus", clones: false, tried: false } : { kind: "cantRun" as const, reason: "notRead" as const, projector: null });
+  // A repository not read before (and the gated one, once a token is saved) reads as one not tried;
+  // with `&unread=1`, the one whose files were not read yet comes back with its files still not
+  // read, as when Hugging Face limits file reads (Task WW3).
+  const notRead = { kind: "cantRun" as const, reason: "notRead" as const, projector: null };
+  const unread = voiceQuery.get("unread") === "1" && hit !== undefined && hit.verdict === null && !hit.gated;
+  const verdict = unread ? notRead : (hit?.verdict ?? (hit ? { kind: "works" as const, family: "orpheus", familyName: "Orpheus", clones: false, tried: false } : notRead));
   const pair = (label: string, sizeBytes: number, fit: VoiceRepoDetail["pairs"][number]["fit"]) => ({
     backbone: `${name}-${label}.gguf`,
     mmproj: `mmproj-${name}-F16.gguf`,

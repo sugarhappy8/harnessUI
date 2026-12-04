@@ -179,12 +179,16 @@ function GatedPage(props: { repo: string; problem: "hf_needs_token" | "hf_needs_
 function RepoPage(props: { page: VoiceRepoDetail; tokenSaved: boolean | null; tokenRefused: boolean }) {
   const { page } = props;
   const downloadRepo = useVoice((s) => s.downloadRepo);
+  const { group: repoGroup, usable } = useRepoDownload(page.repo);
   // The pair the person chose (`null`: the backend's choice), a download on its way, and why
-  // the last one did not start.
-  const [picked, setPicked] = useState<number | null>(null);
+  // the last one did not start. Task WW4 (P-11): the page opens on the pair whose download its
+  // card shows (running, or Ready), so the two never seem to disagree; else on the backend's.
+  const [picked, setPicked] = useState<number | null>(() => {
+    const at = repoGroup === null ? -1 : page.pairs.findIndex((p) => namesPair(repoGroup, p));
+    return at < 0 ? null : at;
+  });
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<ErrorInfo | null>(null);
-  const { group: repoGroup, usable } = useRepoDownload(page.repo);
   const index = picked ?? page.chosen ?? 0;
   const pair = page.pairs[index] ?? page.pairs[0] ?? null;
   // Task WW1 (R2-14): a finished download of another pair of the repository is not this pair's,
@@ -299,6 +303,11 @@ function RepoPage(props: { page: VoiceRepoDetail; tokenSaved: boolean | null; to
 function ofPair(group: VoiceDownloadGroup, pair: VoicePair | null): boolean {
   if (group.voiceBackbone == null) return true;
   return pair !== null && group.voiceBackbone === pair.backbone && group.voiceMmproj === pair.mmproj;
+}
+
+/** Whether `group` names `pair`'s two files as the ones it downloads. */
+function namesPair(group: VoiceDownloadGroup, pair: VoicePair): boolean {
+  return group.voiceBackbone === pair.backbone && group.voiceMmproj === pair.mmproj;
 }
 
 /** *Files*: one tile per pair (a radio group; one pair alone is shown as chosen), each with its

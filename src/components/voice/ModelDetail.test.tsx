@@ -212,6 +212,46 @@ describe("a voice model's page", () => {
     foot().getByText("Ready");
   });
 
+  // Task WW4 (P-11): the card speaks for the pair its download is of ("Ready", with Use it), and
+  // the page opened from it opened on the backend's choice, another pair, with Download.
+  it("opens on the pair whose download its card shows, not on the backend's choice (Task WW4, P-11)", async () => {
+    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail());
+    vi.mocked(api.voiceDownloadRepo).mockResolvedValue("voice-group-chatterbox");
+    const group = download({
+      id: "voice-group-chatterbox",
+      repo: REPO,
+      label: "chatterbox-turbo",
+      voiceModelId: DOWNLOADED.id,
+      voiceBackbone: "chatterbox-turbo-Q8_0.gguf",
+      voiceMmproj: "mmproj-chatterbox-turbo-F16.gguf",
+    });
+    const panel = await openPage();
+    await click(panel.getByRole("radio", { name: /Q8_0/ }));
+    ipc.listDownloads.mockResolvedValue([group]);
+    await click(foot().getByRole("button", { name: "Download" }));
+    // While it downloads, and once it is done, the page opened again is on that pair.
+    await act(async () => events.download!(group));
+    await act(async () => useVoice.getState().closeRepo());
+    await act(async () => {
+      void useVoice.getState().openRepo(REPO);
+    });
+    await flush();
+    const again = within(screen.getByRole("dialog", { name: REPO }));
+    expect(again.getByRole("radio", { name: /Q8_0/ }).getAttribute("aria-checked")).toBe("true");
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO, DOWNLOADED]));
+    await act(async () => events.download!({ ...group, status: "done", bytesDone: group.bytesTotal }));
+    await flush();
+    await act(async () => useVoice.getState().closeRepo());
+    await act(async () => {
+      void useVoice.getState().openRepo(REPO);
+    });
+    await flush();
+    const last = within(screen.getByRole("dialog", { name: REPO }));
+    expect(last.getByRole("radio", { name: /Q8_0/ }).getAttribute("aria-checked")).toBe("true");
+    foot().getByText("Ready");
+    expect(foot().queryByRole("button", { name: "Download" })).toBeNull();
+  });
+
   it("a download that does not start says why in the panel, and Download stays", async () => {
     vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail());
     vi.mocked(api.voiceDownloadRepo).mockRejectedValue({
@@ -383,6 +423,31 @@ describe("a voice model's page", () => {
     vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail({ licence: null }));
     const panel = await openPage();
     within(panel.getByRole("region", { name: "Licences" })).getByText(/This repository names no licence/);
+  });
+
+  it("files that could not be read are badged Not checked yet, dashed, not Can't run in Voice in red (Task WW3, R3-23)", async () => {
+    vi.mocked(api.voiceRepo).mockResolvedValueOnce(
+      repoDetail({ verdict: { kind: "cantRun", reason: "notRead", projector: null }, pairs: [], chosen: null }),
+    );
+    const panel = await openPage();
+    const badge = panel.getByText("Not checked yet").closest<HTMLElement>("[data-voice-verdict]")!;
+    expect(badge.getAttribute("data-voice-verdict")).toBe("unknown");
+    expect(badge.getAttribute("data-exact")).toBe("false");
+    expect(badge.className).toContain("border-dashed");
+    expect(panel.queryByText("Can't run in Voice")).toBeNull();
+  });
+
+  // Task WW4 (P-3): the foot said it with the red slash of a model that cannot run, under a badge
+  // that says nothing was judged yet.
+  it("files that could not be read say so at the foot in the warning's look, not the red slash of a model that cannot run (Task WW4, P-3)", async () => {
+    vi.mocked(api.voiceRepo).mockResolvedValueOnce(
+      repoDetail({ verdict: { kind: "cantRun", reason: "notRead", projector: null }, pairs: [], chosen: null }),
+    );
+    await openPage();
+    const line = foot().getByText("Its files could not be read.").closest<HTMLElement>("[data-voice-cant-run]")!;
+    expect(line.querySelector("svg.text-danger")).toBeNull();
+    expect(line.querySelector("svg.lucide-circle-slash")).toBeNull();
+    expect(line.querySelector("svg.lucide-triangle-alert.text-warning")).not.toBeNull();
   });
 
   it("files that could not be read say so with Try again, which reads the repository again", async () => {

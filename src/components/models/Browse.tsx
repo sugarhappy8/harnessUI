@@ -100,11 +100,15 @@ export function Browse(props: { onStarted: () => void }) {
   // The repository name the box last asked about. Each is looked up once, so Back to results,
   // a new order or the checkbox searches for it instead of opening its page again.
   const lookedUp = useRef<string | null>(null);
+  // Counts what the person typed in the box. A repository found opens its page unless they typed
+  // something else since: a new order or the checkbox meanwhile does not stop it.
+  const typed = useRef(0);
   const compareFull = useCompare((s) => s.entries.length >= COMPARE_LIMIT);
 
   const run = useCallback(async (q: string, s: HubSort, all: boolean) => {
     const mine = ++asked.current;
     const newest = () => mine === asked.current;
+    const typedAt = typed.current;
     const id = repoId(q);
     const lookUp = id !== lookedUp.current ? id : null;
     lookedUp.current = id;
@@ -115,12 +119,14 @@ export function Browse(props: { onStarted: () => void }) {
         // "owner/name" opens that repository only when it is there. An author with part of a
         // name is no repository: it is searched for, like any other text.
         const found = await findRepo(lookUp);
-        if (!newest()) return;
         if (found) {
-          // A page opened from the list meanwhile stays.
-          setPage((open) => open ?? found);
+          // A page opened from the list meanwhile stays. A newer search for the same text (a new
+          // order or the checkbox) goes on: Back to results shows its list. Text typed since has
+          // a search of its own on the way.
+          if (typedAt === typed.current) setPage((open) => open ?? found);
           return;
         }
+        if (!newest()) return;
       }
       const results = await ipc.hubSearch(q, s, all);
       if (!newest()) return;
@@ -182,7 +188,10 @@ export function Browse(props: { onStarted: () => void }) {
           <Search size={14} className="absolute top-2 left-2 text-fg-muted" aria-hidden />
           <input
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              typed.current += 1;
+              setText(e.target.value);
+            }}
             placeholder="Search models, or paste owner/repo"
             className="w-full rounded-md border border-border bg-bg py-1.5 pr-2 pl-7 text-sm"
           />

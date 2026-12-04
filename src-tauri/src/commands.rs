@@ -58,10 +58,12 @@ mod tests {
         }
     }
 
-    /// `Object.prototype` is frozen in every page of the app, by the page's first import
-    /// (`src/lib/freeze.ts`), and not by Tauri's setting, which on Windows would freeze it
-    /// in the preview frames of artifacts too, where the diagram library cannot start
-    /// with it frozen. The setting and the imports are changed together or not at all.
+    /// `Object.prototype` is frozen in every page of the app, by the first thing the page
+    /// runs (`src/lib/freeze.ts`, each page's first import, and the same line first in
+    /// `public/theme-boot.js`, the classic script index.html runs before its module), and
+    /// not by Tauri's setting, which on Windows would freeze it in the preview frames of
+    /// artifacts too, where the diagram library cannot start with it frozen. The setting,
+    /// the imports and that line are changed together or not at all.
     #[test]
     fn each_page_of_the_app_freezes_the_prototype_first() {
         let conf: serde_json::Value =
@@ -71,43 +73,66 @@ mod tests {
             serde_json::json!(false),
             "with freezePrototype on, Tauri freezes the prototype in preview frames on Windows"
         );
+        let freeze_line = "Object.freeze(Object.prototype);";
         let freeze = include_str!("../../src/lib/freeze.ts");
         // By lines: a checkout on Windows may end them differently.
         assert!(
-            freeze
-                .lines()
-                .any(|line| line == "Object.freeze(Object.prototype);"),
+            freeze.lines().any(|line| line == freeze_line),
             "src/lib/freeze.ts no longer freezes the prototype"
         );
         // Every page of the app (the HTML files next to package.json) starts one module.
-        for (page, entry, source, import) in [
+        // index.html also runs, before it, the classic script that sets the theme chosen in
+        // the app before the first paint (R3-27). No other script runs in any page.
+        let theme_boot = (
+            "<script src=\"/theme-boot.js\"></script>",
+            include_str!("../../public/theme-boot.js"),
+        );
+        for (page, entry, source, import, classic) in [
             (
                 include_str!("../../index.html"),
                 "/src/main.tsx",
                 include_str!("../../src/main.tsx"),
                 "import \"./lib/freeze\";",
+                Some(theme_boot),
             ),
             (
                 include_str!("../../overlay.html"),
                 "/src/overlay/main.tsx",
                 include_str!("../../src/overlay/main.tsx"),
                 "import \"../lib/freeze\";",
+                None,
             ),
             (
                 include_str!("../../indicator.html"),
                 "/src/overlay/indicator.tsx",
                 include_str!("../../src/overlay/indicator.tsx"),
                 "import \"../lib/freeze\";",
+                None,
             ),
         ] {
-            assert_eq!(page.matches("<script").count(), 1, "{entry}: one script");
+            let scripts = 1 + usize::from(classic.is_some());
+            assert_eq!(
+                page.matches("<script").count(),
+                scripts,
+                "{entry}: its module and no other script but the theme's"
+            );
             assert!(
                 page.contains(&format!("<script type=\"module\" src=\"{entry}\">")),
                 "{entry} is not the page's script"
             );
             // Imports run in the order they are written: the first one runs before
-            // anything else the page loads.
+            // anything else the module loads.
             assert_eq!(source.lines().next(), Some(import), "{entry}");
+            if let Some((tag, script)) = classic {
+                // Neither deferred nor async: it runs where it stands, before any module.
+                // So it freezes the prototype before it does anything else.
+                assert!(page.contains(tag), "{entry}: {tag} is not on the page");
+                assert_eq!(
+                    script.lines().next(),
+                    Some(freeze_line),
+                    "{entry}: {tag} must freeze the prototype first"
+                );
+            }
         }
     }
 

@@ -167,7 +167,7 @@ describe("Get models' search", () => {
     vi.mocked(api.voiceSearch).mockRejectedValueOnce(RATE_LIMITED);
     await search("kokoro");
     view.getByText("Hugging Face is limiting requests from this network. Wait a minute, then try again.");
-    expect(view.queryByText("Hugging Face found no voice models for that.")).toBeNull();
+    expect(view.queryByText(/No voice models found/)).toBeNull();
     expect(view.queryAllByRole("article")).toHaveLength(0);
     vi.mocked(api.voiceSearch).mockResolvedValueOnce(RESULTS);
     await click(view.getByRole("button", { name: "Try again" }));
@@ -185,11 +185,76 @@ describe("Get models' search", () => {
     expect(view.queryAllByRole("article")).toHaveLength(0);
   });
 
+  it("says how many models each search found, or that it found none, in a polite live region there before the answer (Task WW3, R3-24)", async () => {
+    const view = await openGetModels();
+    const region = screen.getByRole("region", { name: "Get models" });
+    const live = () => {
+      const found = Array.from(region.querySelectorAll<HTMLElement>('[aria-live="polite"]'));
+      expect(found).toHaveLength(1);
+      return found[0]!;
+    };
+    const answer = held<VoiceSearchResult[]>();
+    vi.mocked(api.voiceSearch).mockReturnValueOnce(answer.promise);
+    await search("voice");
+    const said = live();
+    expect(said.textContent).toBe("");
+    await act(async () => answer.give(RESULTS));
+    await flush();
+    expect(live()).toBe(said);
+    expect(said.textContent).toBe(`${RESULTS.length} voice models found for “voice”.`);
+    // The next search empties it first, so its answer is said too.
+    const next = held<VoiceSearchResult[]>();
+    vi.mocked(api.voiceSearch).mockReturnValueOnce(next.promise);
+    await search("kokoro");
+    expect(live()).toBe(said);
+    expect(said.textContent).toBe("");
+    await act(async () => next.give([RESULTS[0]!]));
+    await flush();
+    expect(said.textContent).toBe("1 voice model found for “kokoro”.");
+    vi.mocked(api.voiceSearch).mockResolvedValueOnce([]);
+    await search("no such voice");
+    expect(live()).toBe(said);
+    expect(said.textContent).toBe("No voice models found for “no such voice”.");
+    // Shown once: the words on the page are those said.
+    expect(view.getAllByText("No voice models found for “no such voice”.")).toHaveLength(1);
+  });
+
+  // Task WW4 (P-6): a search answered with the same count as the one before it said the same
+  // words in the same node, which a screen reader does not read again.
+  it("says each search's answer once, with the words searched for, even when it found as many as the one before (Task WW4, P-6)", async () => {
+    await openGetModels();
+    const region = screen.getByRole("region", { name: "Get models" });
+    const said = () => region.querySelector<HTMLElement>('[aria-live="polite"]')!;
+    vi.mocked(api.voiceSearch).mockResolvedValue([RESULTS[0]!, RESULTS[1]!]);
+    await search("kokoro");
+    expect(said().textContent).toBe("2 voice models found for “kokoro”.");
+    const first = said().firstElementChild;
+    expect(first).not.toBeNull();
+    // The same words searched for again: the same answer, said again as a new line.
+    await click(screen.getByRole("button", { name: "Search" }));
+    await flush();
+    expect(api.voiceSearch).toHaveBeenCalledTimes(2);
+    expect(said().textContent).toBe("2 voice models found for “kokoro”.");
+    expect(said().firstElementChild).not.toBe(first);
+    expect(first!.isConnected).toBe(false);
+    // Other words, as many found: said with the new words.
+    await search("chatterbox");
+    expect(said().textContent).toBe("2 voice models found for “chatterbox”.");
+    vi.mocked(api.voiceSearch).mockResolvedValue([]);
+    await search("x");
+    const none = said().firstElementChild;
+    expect(said().textContent).toBe("No voice models found for “x”.");
+    await click(screen.getByRole("button", { name: "Search" }));
+    await flush();
+    expect(said().textContent).toBe("No voice models found for “x”.");
+    expect(said().firstElementChild).not.toBe(none);
+  });
+
   it("says so when Hugging Face found nothing for the words asked", async () => {
     const view = await openGetModels();
     vi.mocked(api.voiceSearch).mockResolvedValue([]);
     await search("no such voice");
-    view.getByText("Hugging Face found no voice models for that.");
+    view.getByText("No voice models found for “no such voice”.");
   });
 
   it("a full repository id opens its page as it is searched for", async () => {
@@ -218,6 +283,34 @@ describe("Get models' search", () => {
     await click(card("ggml-org/chatterbox-turbo-GGUF").getByRole("button", { name: "ggml-org/chatterbox-turbo-GGUF" }));
     expect(api.voiceRepo).toHaveBeenCalledWith("ggml-org/chatterbox-turbo-GGUF");
     screen.getByRole("dialog", { name: "ggml-org/chatterbox-turbo-GGUF" });
+  });
+
+  it("a result whose files could not be read keeps its own verdict on its card, not Can't run in Voice (Task WW3, R3-23)", async () => {
+    await openGetModels();
+    vi.mocked(api.voiceSearch).mockResolvedValue(RESULTS);
+    await search("voice");
+    for (const [repo, words] of [
+      ["someone/new-voice-GGUF", "Not checked yet"],
+      ["ggml-org/chatterbox-turbo-GGUF", "Works in Voice · Clones voices"],
+    ] as const) {
+      vi.mocked(api.voiceRepo).mockResolvedValueOnce(
+        repoDetail({ repo, verdict: { kind: "cantRun", reason: "notRead", projector: null }, pairs: [], chosen: null }),
+      );
+      await click(card(repo).getByRole("button", { name: repo }));
+      await act(async () => useVoice.getState().closeRepo());
+      card(repo).getByText(words);
+      expect(card(repo).queryByText("Can't run in Voice")).toBeNull();
+    }
+  });
+
+  it("a result the search could not read the files of says neither that it can't run nor why (Task WW3, R3-23)", async () => {
+    await openGetModels();
+    const unread: VoiceSearchResult = { ...RESULTS[0]!, verdict: { kind: "cantRun", reason: "notRead", projector: null } };
+    vi.mocked(api.voiceSearch).mockResolvedValue([unread]);
+    await search("voice");
+    card(unread.repo).getByText("Not checked yet");
+    expect(card(unread.repo).queryByText("Its files could not be read.")).toBeNull();
+    expect(card(unread.repo).getByRole("button", { name: unread.repo }).hasAttribute("aria-describedby")).toBe(false);
   });
 
   it("a gated result with no Hugging Face token saved says so, and Open Settings opens Settings on its Hugging Face page", async () => {

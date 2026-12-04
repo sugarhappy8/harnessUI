@@ -1,5 +1,5 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, Brain, ChevronRight, FileText, PanelRight, Settings2 } from "lucide-react";
+import { ArrowDown, Brain, ChevronRight, FileText, PanelLeft, PanelRight, Settings2 } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { aboutWords, CANT_OPEN, CHAT_WORDS, COMPOSER_WORDS, retryCanWork, switchWaitingReason } from "../lib/words";
 import { NO_REPLY, useApp, toErrorInfo, turnChatId } from "../store/app";
@@ -25,6 +25,7 @@ import { EmptyChat, Welcome } from "./Welcome";
 import { BrandMark } from "./Brand";
 import { CARD_BUTTON, PANEL_BUTTON } from "./studio/styles";
 import { FOCUS_RING, HEADER_CONTROL } from "./ui/styles";
+import { Tip } from "./ui/Tip";
 import { formatCount } from "../lib/format";
 import { INPUT_DELAY_MS } from "../lib/useInputDelay";
 import { usePageVisible, usePoll } from "../lib/usePoll";
@@ -106,6 +107,10 @@ const PROMPT_BUTTON = `${HEADER_CONTROL} justify-center @max-5xl:w-7 @5xl:px-2`;
 /** Panel is bare until pressed. Its border is there but clear, so the accent's border it takes
  *  while the panel is open does not move its icon. */
 const HEADER_PANEL_BUTTON = `${HEADER_CONTROL} w-7 justify-center border border-transparent`;
+/** [WW5 Q-1] Show chats, at the start of the bar while the chat list is folded: a bare icon, the
+ *  Panel button's size on the other side, level with the model's name (`self-start`) as the
+ *  chat's buttons are. */
+const SHOW_CHATS_BUTTON = `${HEADER_CONTROL} w-7 justify-center self-start`;
 
 /** [0.0.5 memory] The meter's title: how much of what the model can remember the last
  *  request used, in tokens and in words. */
@@ -228,7 +233,9 @@ const RECENT_MESSAGES = 80;
 const readBusy = () => ipc.modelBusy();
 const busyDelay = () => 1500;
 
-export function ChatView() {
+/** The chat. `chatListFolded`: the chat list is folded away (Ctrl/⌘ B, or by the Panel in a narrow
+ *  window), so the top bar starts with Show chats, which calls `onShowChatList` (Task WW5). */
+export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () => void } = {}) {
   const {
     detail,
     generation,
@@ -298,6 +305,7 @@ export function ChatView() {
   const liveContinues =
     lastShown?.role === "assistant" && (live?.since == null || lastShown.id > live.since);
   const chatApprovals = approvals.filter((a) => detail && a.chatId === detail.chat.id);
+  const newestApproval = chatApprovals.at(-1);
   // [0.0.7 P6] The running turn's messages come after its chat's last user message (ids grow
   // along a branch): a call stored before it without a result (the app closed while it ran)
   // was cancelled, whatever runs now.
@@ -492,16 +500,22 @@ export function ChatView() {
   // Stable callbacks, so the memoised messages are not rendered again for every token.
   // [0.0.7 P6] The new message keeps the attachments left in the edit box. [0.3.0 F3] The edit
   // box hears whether the app took the message, and stays open with the edit when it did not.
+  // [WW4 P-4] An edit the app took sends the keyboard to the message box from here: the edited
+  // row may have left the list by then (the chat shows the edit's branch), with its edit box
+  // and the focus in it.
   const editResend = useCallback(
-    (m: MessageDto, text: string, attachmentIds: number[]) =>
-      send(
+    async (m: MessageDto, text: string, attachmentIds: number[]) => {
+      const taken = await send(
         text,
         m.parentId,
         undefined,
         undefined,
         undefined,
         attachmentIds.length > 0 ? { messageId: m.id, attachmentIds } : undefined,
-      ),
+      );
+      if (taken) window.dispatchEvent(new Event("app:focus-input"));
+      return taken;
+    },
     [send],
   );
   // [WW2 R2-19] Regenerate goes away while the new reply is written: the message box takes the
@@ -546,6 +560,21 @@ export function ChatView() {
           those lines, and the state puts its first line on that row's centre, so all sit on one
           line. */}
       <header className="glass @container z-10 flex flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-3 py-2">
+        {/* [WW5 Q-1] While the chat list is folded, the one way back to it on screen (Ctrl/⌘ B
+            does the same): with the Panel open too, as the person asks for it. */}
+        {props.chatListFolded && (
+          <Tip content={CHAT_WORDS.showChats} side="bottom">
+            <button
+              type="button"
+              data-show-chats
+              aria-label={CHAT_WORDS.showChats}
+              onClick={props.onShowChatList}
+              className={SHOW_CHATS_BUTTON}
+            >
+              <PanelLeft size={16} aria-hidden />
+            </button>
+          </Tip>
+        )}
         <div
           data-header-model
           className="flex w-min min-w-0 grow flex-col @2xl:grid @2xl:grid-cols-[auto_min-content] @2xl:items-center @2xl:gap-x-1.5 @2xl:has-[[data-lines-below]]:items-start"
@@ -813,9 +842,10 @@ export function ChatView() {
       </div>
       {/* [WW2 R2-18] The cards above sit in the reply's live region, which says nothing while
           the reply is written (aria-busy): a reply that waits for an answer is said here,
-          politely, without moving anyone's focus. Always there, so a change is heard. */}
+          politely, without moving anyone's focus. Always there, so a change is heard. [WW4] It
+          names what waits by the newest card's own title. */}
       <p data-approval-status aria-live="polite" aria-atomic="true" className="sr-only">
-        {chatApprovals.length > 0 ? CHAT_WORDS.approvalsWaiting(chatApprovals.length) : ""}
+        {newestApproval ? CHAT_WORDS.approvalsWaiting(chatApprovals.length, newestApproval.summary) : ""}
       </p>
 
       {detail && stopped && (

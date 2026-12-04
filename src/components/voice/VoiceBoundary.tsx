@@ -2,7 +2,7 @@
 // What Voice shows lives in its store, which outlives the boundary: Try again draws the same
 // data, so a crash that comes from Get models would come back every time. This boundary gives a
 // way out: *Back to Voice* on its notice, and leaving Voice while the notice shows, both go back
-// to Voice's clips with Get models closed.
+// to Voice's clips with Get models and every dialog closed.
 import type { ReactNode } from "react";
 import { PanelBoundary } from "../CrashNotice";
 import type { ResetCause } from "../ErrorBoundary";
@@ -10,10 +10,19 @@ import { useStudio } from "../../store/studio";
 import { useVoice } from "../../store/voice";
 import { CRASH } from "../../lib/words";
 
-/** Voice's clips again: Get models closed. (What Get models reads later, its search and the
- *  repositories it opened, is dropped here too once it is kept in the store.) */
+/** Voice's clips again: Get models, the repository page open in it and every dialog closed
+ *  (Task WW3, R3-25: a crash drawn by Make a voice, Your voices or Add a model file is left as
+ *  well). (What Get models reads later, its search and the repositories it opened, is dropped
+ *  here too once it is kept in the store.) */
 export function backToVoiceHome(): void {
-  useVoice.setState({ getModelsOpen: false });
+  useVoice.setState({
+    getModelsOpen: false,
+    makeVoiceOpen: false,
+    voicesOpen: false,
+    addFilesOpen: false,
+    detail: null,
+    detailError: null,
+  });
 }
 
 /** Voice inside its boundary, as App draws it. */

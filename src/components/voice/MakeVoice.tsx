@@ -78,6 +78,15 @@ const MAX_PARTS = REFERENCE_MOST_PARTS;
 /** A hair, so a total that adds up to 15.0 in tenths is not "above 15". */
 const HAIR = 1e-6;
 
+/** The total picked, to a tenth, never shown as meeting a limit it does not meet (Task WW3):
+ *  under the least it is cut down ("4.9", never "5.0" for 4.97), over the most rounded up
+ *  ("15.1", never "15.0" for 15.02), and within them the nearest tenth. */
+function totalWords(total: number, short: boolean, long: boolean): string {
+  const tenths = total * 10;
+  const shown = short ? Math.floor(tenths + HAIR) : long ? Math.ceil(tenths - HAIR) : Math.round(tenths);
+  return (shown / 10).toFixed(1);
+}
+
 /** A file on the list: a recording the app reads, or a dropped file of another kind. */
 interface Entry {
   path: string;
@@ -295,6 +304,8 @@ export function MakeVoice() {
               ? VOICE.make.tooShort
               : null;
   const counted = kept ?? total;
+  // Task WW3 (R3-01) on the count RW3 measures: never shown as meeting a limit it misses.
+  const shownTotal = totalWords(counted, chooseReason === VOICE.make.tooShort, chooseReason === VOICE.make.tooLong);
 
   // ---- 3. Name and confirm ----
   useEffect(() => {
@@ -722,7 +733,7 @@ export function MakeVoice() {
             // short the window: never cut at the edge of the part that scrolls.
             <div data-make-voice-total className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border px-5 py-3">
               <div className="flex min-w-48 flex-1 flex-col gap-1.5">
-                <p className="text-sm font-medium tabular-nums">{VOICE.make.picked(counted.toFixed(1))}</p>
+                <p className="text-sm font-medium tabular-nums">{VOICE.make.picked(shownTotal)}</p>
                 <div aria-hidden className="relative h-1.5 overflow-hidden rounded-full bg-border-strong/60">
                   <div
                     className={clsx(

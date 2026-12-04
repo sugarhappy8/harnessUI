@@ -5,7 +5,7 @@
 //!   [`voice::decode::decode_file`] into one channel at 24 kHz, off the async runtime's worker
 //!   threads and one file at a time in the whole app (`DECODE_TURN`). A file that cannot be
 //!   used says why in plain words and the others are read on: one of a kind that is not read
-//!   (an M4A file among them), a broken one, one that is gone, one over a limit (500 MB, 30
+//!   (an M4A file among them), a broken one, one that is gone, one over a limit (524 MB, 30
 //!   minutes, under a second), one that is silent or whose two channels cancel each other out,
 //!   and one that would take the files kept past 30 minutes in all. The clearest speech is
 //!   picked in the files that can be used ([`voice::reference::pick`]). `problem` is set only

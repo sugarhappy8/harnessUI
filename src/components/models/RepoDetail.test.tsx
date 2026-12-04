@@ -346,8 +346,9 @@ describe("what a file's row promises before the click", () => {
   it("says a file is in an early layout on its own row, while the files that open keep Download", async () => {
     await open({ ...VIEW, projector: null, variants: [variant("Q8_0", "opens"), variant("Q4_K_M", "layout")] });
     const early = rowOf("Q4_K_M");
-    const words = within(early).getByText("Can't be read");
-    expect(words.getAttribute("title")).toBe("This file is in an early layout");
+    within(early).getByText("Can't be read");
+    // R3-33: the reason is words on the row, under its name, not a tooltip only a mouse reaches.
+    expect(within(early).getByText("This file is in an early layout.").tagName).toBe("P");
     expect(within(early).queryByRole("button", { name: "Download" })).toBeNull();
     expect(early.textContent).not.toContain("Fits");
     // It can still be compared.
@@ -369,7 +370,8 @@ describe("what a file's row promises before the click", () => {
       ["next", "Can't open yet", "This version can't open this model yet"],
     ] as const) {
       const row = rowOf(label);
-      expect(within(row).getByText(short).getAttribute("title")).toBe(title);
+      within(row).getByText(short);
+      within(row).getByText(`${title}.`);
       expect(within(row).queryByRole("button", { name: "Download" })).toBeNull();
       expect(row.textContent).not.toContain("Fits");
     }
@@ -460,7 +462,7 @@ describe("the rows of a page fill in after it shows", () => {
    *  it while the check of its file runs), then any note. */
   const lines = (label: string) => (rowOf(label).firstElementChild as HTMLElement).children.length;
 
-  it("keeps a line under a row's name only while its check runs, or for its verdict", async () => {
+  it("keeps a line under a row's name only while its check runs, or for its verdict or its reason", async () => {
     const checks = later<Record<string, FileCheck | null>>();
     ipcMock.hubFileChecks.mockReturnValue(checks.promise);
     await open({ ...PAGE, variants: [...PAGE.variants, { ...row("Q2_K", null), hasChecksum: false }] });
@@ -472,9 +474,11 @@ describe("the rows of a page fill in after it shows", () => {
     await act(async () =>
       checks.settle({ "alpha-Q4_K_M.gguf": "layout", "alpha-Q5_K_M.gguf": "opens", "alpha-Q6_K.gguf": null, "alpha-Q2_K.gguf": null }),
     );
-    // Can't be read, and Not checked yet: no verdict will come, so no line for one.
+    // Can't be read: no verdict will come, and its reason takes the line (R3-33), so the row
+    // keeps its height. Not checked yet: no line.
     expect(within(rowOf("Q4_K_M")).getByText("Can't be read")).toBeTruthy();
-    expect(lines("Q4_K_M")).toBe(1);
+    expect(lines("Q4_K_M")).toBe(2);
+    expect((rowOf("Q4_K_M").firstElementChild as HTMLElement).children[1]?.textContent).toBe("This file is in an early layout.");
     expect(within(rowOf("Q6_K")).getByText("Not checked yet")).toBeTruthy();
     expect(lines("Q6_K")).toBe(1);
     // A file that opens has its verdict on that line.
@@ -541,7 +545,9 @@ describe("the rows of a page fill in after it shows", () => {
     expect(screen.queryByText("Not for chat")).toBeNull();
     expect(screen.getAllByText("Checking…")).toHaveLength(3);
     await act(async () => second.settle({ "alpha-Q4_K_M.gguf": "picture" }));
-    expect(within(rowOf("Q4_K_M")).getByText("Not for chat").getAttribute("title")).toBe("This is a picture or video model");
+    within(rowOf("Q4_K_M")).getByText("Not for chat");
+    within(rowOf("Q4_K_M")).getByText("This is a picture or video model.");
+    expect(screen.queryByText("This is a speech or sound model.")).toBeNull();
   });
 });
 

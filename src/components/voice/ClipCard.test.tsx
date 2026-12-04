@@ -240,6 +240,38 @@ describe("a clip being spoken", () => {
     expect(stopped.queryByRole("button", { name: "Cancel" })).toBeNull();
   });
 
+  it("Cancel leaves the keyboard on the stopped card's Play once what was made is kept (Task WW3, R3-21)", async () => {
+    await withClips();
+    vi.mocked(api.voiceClipCancel).mockResolvedValue(undefined);
+    const cancel = within(card(WORKING.firstLine)).getByRole("button", { name: "Cancel" });
+    cancel.focus();
+    await click(cancel);
+    await act(async () => heard.clip!({ ...WORKING, seq: WORKING.seq + 1, state: "stopped" }));
+    expect(document.activeElement).toBe(within(card(WORKING.firstLine)).getByRole("button", { name: "Play" }));
+  });
+
+  it("Cancel before any piece was made leaves the keyboard in the composer's text box, as the card goes (Task WW3, R3-21)", async () => {
+    const fresh = { ...WORKING, piecesDone: 0 };
+    await withClips({ clips: [fresh, DONE] });
+    vi.mocked(api.voiceClipCancel).mockResolvedValue(undefined);
+    const cancel = within(card(fresh.firstLine)).getByRole("button", { name: "Cancel" });
+    cancel.focus();
+    await click(cancel);
+    await act(async () => heard.clip!({ ...fresh, seq: fresh.seq + 1, state: "stopped" }));
+    expect(screen.queryByRole("article", { name: fresh.firstLine })).toBeNull();
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(document.activeElement).toBe(box());
+  });
+
+  it("Cancel moves nothing when the keyboard went elsewhere before the clip stopped (Task WW3, R3-21)", async () => {
+    await withClips();
+    vi.mocked(api.voiceClipCancel).mockResolvedValue(undefined);
+    await click(within(card(WORKING.firstLine)).getByRole("button", { name: "Cancel" }));
+    box().focus();
+    await act(async () => heard.clip!({ ...WORKING, seq: WORKING.seq + 1, state: "stopped" }));
+    expect(document.activeElement).toBe(box());
+  });
+
   it("a cancel the backend refuses is said on the card", async () => {
     await withClips({ clips: [WORKING] });
     vi.mocked(api.voiceClipCancel).mockRejectedValue(REFUSED);
@@ -286,6 +318,22 @@ describe("a finished clip", () => {
     expect(vi.mocked(dialog.save).mock.calls[1]![0]?.defaultPath).toBe("Voice clip.wav");
   });
 
+  it("cuts the file's name at 60 characters a person sees, never inside an emoji or a letter's mark (Task WW3)", async () => {
+    const { fileNameOf } = await import("./ClipCard");
+    const words = "a".repeat(59);
+    // An emoji of two UTF-16 units at the cut: whole, never half of it (a lone surrogate, which
+    // the save dialog's call refuses).
+    const name = fileNameOf(`${words}😀 and more`);
+    expect(name).toBe(`${words}😀.wav`);
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(name)).toBe(false);
+    // A family emoji (several code points joined) and a letter with its combining mark stay whole.
+    expect(fileNameOf(`${words}👩‍👩‍👧 after`)).toBe(`${words}👩‍👩‍👧.wav`);
+    expect(fileNameOf(`${words}é after`)).toBe(`${words}é.wav`);
+    // Sixty characters of a CJK extension (two units each) are kept, not thirty.
+    const wide = "𠀀".repeat(70);
+    expect(fileNameOf(wide)).toBe(`${"𠀀".repeat(60)}.wav`);
+  });
+
   it("Save as… left without a file chosen saves nothing and says nothing", async () => {
     await withClips({ clips: [DONE] });
     vi.mocked(dialog.save).mockResolvedValue(null);
@@ -314,6 +362,26 @@ describe("a finished clip", () => {
     expect(clipboard.writeText).toHaveBeenCalledExactlyOnceWith(STOPPED.text);
     expect(STOPPED.text).toContain("\n");
     expect(stopped.getByRole("button", { name: "Copied" })).toBeTruthy();
+  });
+
+  it("Copy text says Copied in a polite live region, there before it is filled, and empties it with the label (Task WW3, R3-22)", async () => {
+    await withClips();
+    vi.mocked(clipboard.writeText).mockResolvedValue(undefined);
+    const el = card(DONE.firstLine);
+    const live = el.querySelector<HTMLElement>('[aria-live="polite"]');
+    expect(live).not.toBeNull();
+    expect(live!.textContent).toBe("");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await click(within(el).getByRole("button", { name: "Copy text" }));
+      expect(el.querySelector('[aria-live="polite"]')).toBe(live);
+      expect(live!.textContent).toBe("Copied");
+      await act(async () => vi.advanceTimersByTime(1500));
+      expect(within(el).getByRole("button", { name: "Copy text" })).toBeTruthy();
+      expect(live!.textContent).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a card that goes while it says Copied leaves no timer behind", async () => {
