@@ -17,7 +17,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError};
 
-use store::Store;
+use store::{Store, VoiceModelRow};
 use tokio_util::sync::CancellationToken;
 use voice::wav::Pcm;
 
@@ -90,8 +90,21 @@ impl Reading {
         }
     }
 
+    /// The model Read aloud speaks with when none is asked for (Task RW3): the saved default
+    /// (`saved`), else, with none saved or one no longer installed, the first installed model,
+    /// the one Voice's list shows first. `None` with none installed.
+    async fn default_model(&self, saved: Option<&str>) -> AppResult<Option<VoiceModelRow>> {
+        if let Some(id) = saved
+            && let Some(model) = self.store.voice_model(id).await?
+        {
+            return Ok(Some(model));
+        }
+        Ok(self.store.voice_models().await?.into_iter().next())
+    }
+
     /// Speaks `text` with the model `model_id` in the voice `voice` (each `None` is the one in
-    /// Voice's settings) and returns the WAV file. Nothing is kept.
+    /// Voice's settings; with no default model saved, the first installed one) and returns the
+    /// WAV file. Nothing is kept.
     ///
     /// Refused: more than [`MAX_READ_CHARS`] characters; a text with nothing to speak
     /// (`voice_text_empty`); no model, or one that is not installed (`voice_no_model`); a
@@ -111,15 +124,14 @@ impl Reading {
             return Err(errors::text_empty());
         }
         let saved = prefs::load(&self.store).await;
-        let model_id = model_id
-            .map(str::to_owned)
-            .or_else(|| saved.default_model_id.clone())
-            .ok_or_else(errors::no_model)?;
-        let model = self
-            .store
-            .voice_model(&model_id)
-            .await?
-            .ok_or_else(errors::no_model)?;
+        let model = match model_id {
+            Some(id) => self.store.voice_model(id).await?,
+            None => {
+                self.default_model(saved.default_model_id.as_deref())
+                    .await?
+            }
+        }
+        .ok_or_else(errors::no_model)?;
         let choice = voice
             .cloned()
             .unwrap_or_else(|| saved.default_voice.clone());
