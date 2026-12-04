@@ -69,6 +69,9 @@ export interface VoiceState {
   prefs: VoicePrefs | null;
   /** The voice engine's newest status; `null` until read. */
   engine: VoiceEngineStatus | null;
+  /** The engine's failure the person dismissed on the banner (Task WW1, R1-2): it stays away,
+   *  however often the same status is read again, until the engine leaves the failed state. */
+  engineDismissed: VoiceEngineStatus | null;
   /** The clips read so far and those reported since, newest first, each at its newest state. */
   clips: VoiceClip[];
   /** The cursor of the page of older clips; `null` when there is none. */
@@ -177,6 +180,8 @@ export interface VoiceState {
   applyClip(clip: VoiceClip): void;
   /** The engine's status from its event. */
   applyEngine(status: VoiceEngineStatus): void;
+  /** The engine's failure put away from the banner (`engineDismissed`). */
+  dismissEngine(): void;
 
   // ---- one action per command ----
   /** `voice_models`, read again. */
@@ -236,6 +241,15 @@ export function forgotten(clip: VoiceClip): boolean {
   return clip.state === "stopped" && clip.piecesDone === 0;
 }
 
+/** Whether `clip` waits its turn (Task WW1, R2-09): the backend makes one clip at a time, first
+ *  in first out, so a clip being made with no piece done yet, while an older one is being made
+ *  too, is not being spoken: it waits for the clip before it. */
+export function waitsItsTurn(clips: readonly VoiceClip[], clip: VoiceClip): boolean {
+  if (clip.state !== "working" || clip.piecesDone > 0) return false;
+  const made = Date.parse(clip.createdAt);
+  return clips.some((c) => c.id !== clip.id && c.state === "working" && Date.parse(c.createdAt) < made);
+}
+
 /** `clips` with each of `more` put in: a clip not held yet joins in its place, and one held is
  *  replaced only by a copy with a higher `seq` (or the same, with `readAgain`: a clip the
  *  backend labels again keeps its seq). */
@@ -266,8 +280,16 @@ function startingModel(models: VoiceModels | null, prefs: VoicePrefs | null): st
 /** The first run's rule, in one place: "Get a voice model" shows while no model is chosen and
  *  none is installed. With one installed and none chosen the store chooses one as it reads the
  *  models (`modelId`), so the two never disagree: the composer is there exactly when a model
- *  is chosen. */
-export function isFirstRun(s: Pick<VoiceState, "modelId" | "models">): boolean {
+ *  is chosen. Task WW1 (R2-01): clips held (a card each: not `forgotten`), or an older page of
+ *  them, are no first run, though no model is left (the only one deleted, whose box says its
+ *  clips stay): the clips stay in sight under a short strip that says to get a model. */
+export function isFirstRun(s: Pick<VoiceState, "modelId" | "models" | "clips" | "next">): boolean {
+  return noModelLeft(s) && s.next === null && !s.clips.some((c) => !forgotten(c));
+}
+
+/** No model chosen and none installed: nothing to make a clip with, so there is no composer
+ *  (the first run, or clips kept with no model left: Task WW1). */
+export function noModelLeft(s: Pick<VoiceState, "modelId" | "models">): boolean {
   return s.modelId === null && (s.models?.installed.length ?? 0) === 0;
 }
 
@@ -524,12 +546,21 @@ export const useVoice = create<VoiceState>()((set, get) => {
   function forget(gone: readonly string[]): void {
     if (gone.length === 0) return;
     const drop = new Set(gone.flatMap((id) => [...downloadsOf(id)]));
+    // A pair names the model installed from it (Task WW1); one gone names none.
+    const named = (page: VoiceRepoDetail) => page.pairs.some((p) => p.installedId !== null && gone.includes(p.installedId));
     set((s) => {
       const pages = Object.entries(s.repos);
-      const stale = pages.some(([, page]) => page.installedId !== null && gone.includes(page.installedId));
+      const stale = pages.some(([, page]) => named(page));
       return {
         repos: stale
-          ? Object.fromEntries(pages.map(([repo, page]) => [repo, page.installedId !== null && gone.includes(page.installedId) ? { ...page, installedId: null } : page]))
+          ? Object.fromEntries(
+              pages.map(([repo, page]) => [
+                repo,
+                named(page)
+                  ? { ...page, pairs: page.pairs.map((p) => (p.installedId !== null && gone.includes(p.installedId) ? { ...p, installedId: null } : p)) }
+                  : page,
+              ]),
+            )
           : s.repos,
         doneDownloads: drop.size === 0 ? s.doneDownloads : s.doneDownloads.filter((g) => !drop.has(g)),
       };
@@ -540,7 +571,55 @@ export const useVoice = create<VoiceState>()((set, get) => {
   async function readEngine(): Promise<void> {
     const asked = engineHeard;
     const engine = await api.voiceEngineStatus();
-    if (asked === engineHeard) set({ engine });
+    if (asked === engineHeard) set(withEngine(engine));
+  }
+
+  /** What follows a voice's delete (`deleteVoice`), whatever the backend said; it never throws.
+   *  `deleted`: the backend said it was. After a refusal the voices are read again, to know
+   *  whether the voice is gone all the same (its recording could not be removed); a read that
+   *  fails leaves the list as it was. */
+  async function afterVoiceDelete(id: string, deleted: boolean): Promise<void> {
+    let gone = deleted;
+    if (!deleted) {
+      try {
+        const voices = await api.voiceVoices();
+        gone = !voices.some((v) => v.id === id);
+      } catch (e) {
+        console.warn("Voice: the voices could not be read again", e);
+      }
+    }
+    if (!gone) return;
+    set((s) => ({
+      voices: s.voices.filter((v) => v.id !== id),
+      voice: s.voice.kind === "own" && s.voice.voiceId === id ? { kind: "default" } : s.voice,
+    }));
+    // Task X1: the backend labels a clip spoken in a voice that is gone "voice deleted" as it
+    // reads it, so the clips held are read again, as many pages as hold them. The voice is
+    // deleted whatever this read does; a read that fails is said on the banner. Task FW2: only
+    // the clips held take what is read, and the place the person had in the list (`next`)
+    // stays, so the delete adds no clip and Show older reads on from where they were.
+    try {
+      const held = get().clips.length;
+      const read: VoiceClip[] = [];
+      let next: string | null = null;
+      do {
+        const page: VoiceClipsPage = await api.voiceClips(next);
+        read.push(...page.clips);
+        next = page.next;
+      } while (next !== null && read.length < held);
+      set((s) => {
+        const ids = new Set(s.clips.map((c) => c.id));
+        return { clips: withClips(s.clips, read.filter((c) => ids.has(c.id)), true) };
+      });
+    } catch (e) {
+      get().fail(e);
+    }
+  }
+
+  /** The engine's status as it is set: a status out of the failed state lets the dismissed
+   *  failure go, so the engine's next failure is said. */
+  function withEngine(engine: VoiceEngineStatus): Pick<VoiceState, "engine" | "engineDismissed"> {
+    return { engine, engineDismissed: engine.state === "failed" ? get().engineDismissed : null };
   }
 
   /** The first read: everything Voice has saved, in five reads. */
@@ -578,6 +657,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
     voices: [],
     prefs: null,
     engine: null,
+    engineDismissed: null,
     clips: [],
     next: null,
     error: null,
@@ -677,8 +757,9 @@ export const useVoice = create<VoiceState>()((set, get) => {
     applyClip: (clip) => set((s) => ({ clips: withClips(s.clips, [clip]) })),
     applyEngine: (engine) => {
       engineHeard += 1;
-      set({ engine });
+      set(withEngine(engine));
     },
+    dismissEngine: () => set((s) => ({ engineDismissed: s.engine })),
 
     refreshModels: () => readModels(),
     downloadSuggested: async (catalogId) => {
@@ -734,31 +815,17 @@ export const useVoice = create<VoiceState>()((set, get) => {
       return renamed;
     },
     deleteVoice: async (id) => {
-      await api.voiceDeleteVoice(id);
-      set((s) => ({
-        voices: s.voices.filter((v) => v.id !== id),
-        voice: s.voice.kind === "own" && s.voice.voiceId === id ? { kind: "default" } : s.voice,
-      }));
-      // Task X1: the backend labels a clip spoken in a voice that is gone "voice deleted" as it
-      // reads it, so the clips held are read again, as many pages as hold them. The voice is
-      // deleted whatever this read does; a read that fails is said on the banner. Task FW2: only
-      // the clips held take what is read, and the place the person had in the list (`next`)
-      // stays, so the delete adds no clip and Show older reads on from where they were.
+      // Task WW1 (R2-34): the backend deletes the voice's row first and only then removes its
+      // recording, so a refusal can come once the voice is gone ("The voice is deleted, but its
+      // recording could not be removed."). Whatever the call says, the voices are then set as
+      // they are (read again after a refusal), the voice leaves every list once it is gone, and
+      // the clips are read again; the refusal is passed on, for the list to say.
+      let deleted = false;
       try {
-        const held = get().clips.length;
-        const read: VoiceClip[] = [];
-        let next: string | null = null;
-        do {
-          const page: VoiceClipsPage = await api.voiceClips(next);
-          read.push(...page.clips);
-          next = page.next;
-        } while (next !== null && read.length < held);
-        set((s) => {
-          const ids = new Set(s.clips.map((c) => c.id));
-          return { clips: withClips(s.clips, read.filter((c) => ids.has(c.id)), true) };
-        });
-      } catch (e) {
-        get().fail(e);
+        await api.voiceDeleteVoice(id);
+        deleted = true;
+      } finally {
+        await afterVoiceDelete(id, deleted);
       }
     },
     voiceReference: (id) => api.voiceVoiceReference(id),
@@ -855,10 +922,13 @@ export function followVoice(): () => void {
       if (group.status === "done" && !s.doneDownloads.includes(group.id) && (installed == null || installed !== s.modelId)) {
         useVoice.setState({ doneDownloads: [group.id, ...s.doneDownloads] });
       }
-      // A repository's page read before says which model its download installed.
+      // A repository's page read before says which model its download installed, on the pair
+      // it downloaded (Task WW1: the group names its two files).
       const page = s.repos[group.repo];
+      const { voiceBackbone, voiceMmproj } = group as VoiceDownloadGroup;
       if (group.status === "done" && installed != null && page !== undefined) {
-        useVoice.setState({ repos: { ...s.repos, [group.repo]: { ...page, installedId: installed } } });
+        const pairs = page.pairs.map((p) => (p.backbone === voiceBackbone && p.mmproj === voiceMmproj ? { ...p, installedId: installed } : p));
+        useVoice.setState({ repos: { ...s.repos, [group.repo]: { ...page, pairs } } });
       }
       again();
     }),
@@ -867,6 +937,23 @@ export function followVoice(): () => void {
     stopped = true;
     for (const stop of stops) stop();
   };
+}
+
+/** Why the engine failed, for the section's banner, unless the person dismissed that failure
+ *  (Task WW1, R1-2): the same failure read again (Voice shown again, Get models opened or
+ *  closed) stays away; another one, or one after the engine ran or started again, is said. */
+export function engineFailure(s: Pick<VoiceState, "engine" | "engineDismissed">): ErrorInfo | null {
+  const { engine, engineDismissed: put } = s;
+  if (engine === null || engine.state !== "failed" || engine.error === null) return null;
+  const same =
+    put !== null &&
+    put.modelId === engine.modelId &&
+    put.error !== null &&
+    put.error.code === engine.error.code &&
+    put.error.message === engine.error.message &&
+    put.error.nextStep === engine.error.nextStep &&
+    put.error.details === engine.error.details;
+  return same ? null : engine.error;
 }
 
 /** The line that says why Voice runs on the processor (design 6.2), while the engine runs (or

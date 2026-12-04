@@ -45,7 +45,8 @@ import { Waveform } from "./Waveform";
 // 1. Add audio: files chosen in the app's file dialog (MP3, WAV, FLAC and OGG Vorbis only: M4A
 //    and Opus are off in this version) or dropped on the window. Each is listed with its length, or why it can't be
 //    read (a dropped file of another kind is never sent), with Remove. All the files are read
-//    again whenever the list changes (a file whose parts the person changed keeps them). Next
+//    again whenever the audio on the list changes (a file whose parts the person changed keeps
+//    them); a late answer for an earlier list is dropped. Next
 //    waits until they hold at least 5 seconds of speech; under 10 a quiet hint asks for more.
 // 2. Choose the clip: a waveform for each file read (Waveform.tsx), the clearest speech picked
 //    by the backend, and under them, out of the part that scrolls, the total against the
@@ -147,15 +148,20 @@ export function MakeVoice() {
   const close = useCallback(() => useVoice.getState().showMakeVoice(false), []);
 
   // ---- 1. Add audio ----
-  const audioPaths = useMemo(() => entries.filter((e) => e.audio).map((e) => e.path), [entries]);
-  const readKey = audioPaths.length > 0 ? `${JSON.stringify(audioPaths)}|${readAttempt}` : null;
+  // Task WW1 (R2-08): the audio files to read, as one string, so the list keeps its identity
+  // while they stay the same: a file of another kind added or removed reads nothing again.
+  const audioList = JSON.stringify(entries.filter((e) => e.audio).map((e) => e.path));
+  const audioPaths = useMemo(() => JSON.parse(audioList) as string[], [audioList]);
+  const readKey = audioPaths.length > 0 ? `${audioList}|${readAttempt}` : null;
   const current = read !== null && read.key === readKey ? read : null;
   const reading = readKey !== null && current === null;
   const analysis = current?.analysis ?? null;
 
-  // The files are read again whenever the list changes (and on *Try again*); only the answer
-  // for the list as it is now is kept. Its picks replace the parts, but for the files whose
-  // parts the person changed: those keep theirs.
+  // The files are read again whenever the audio on the list changes (and on *Try again*); only
+  // the answer for the list as it is now is kept: a late answer for an earlier list is dropped.
+  // The backend picks the clearest speech across all the files, and caps their total length,
+  // so the whole list is sent. Its picks replace the parts, but for the files whose parts the
+  // person changed: those keep theirs.
   useEffect(() => {
     if (readKey === null) return;
     let alive = true;

@@ -163,9 +163,15 @@ const state = {
  *  `&page=5` they come five a page, so *Show older* shows; the backend's page is 30, the
  *  default here too). `&prepare=hold`: a model picked or opened in the voice picker stays at
  *  "Getting this model's voices…" until the page calls `__preview.releaseVoicePrepare()`.
- *  A clip made with Create is spoken piece by piece by itself; the fixture's working clip
- *  moves only when told (`__preview.stepVoiceClip(id)`, `failVoiceClip(id)`), and
- *  `__preview.failVoiceBytes(id)` makes a clip's sound unreadable until `failVoiceBytes(null)`.
+ *  A clip made with Create is spoken piece by piece by itself, once no older clip is being made
+ *  (one clip at a time, first in first out, as the backend makes them: Task WW1); the fixture's
+ *  working clip moves only when told (`__preview.stepVoiceClip(id)`, `failVoiceClip(id)`), so a
+ *  clip made beside it waits until then; and `__preview.failVoiceBytes(id)` makes a clip's sound
+ *  unreadable until `failVoiceBytes(null)`. `&voicedelete=stuck` (Task WW1): deleting a voice
+ *  deletes it but cannot remove its recording, as the backend says it. `?firstrun=voice`: the
+ *  chat's first run shows, and the file it imports is a voice model, which is refused.
+ *  `&voicedownload=full`: the first Download of a suggested voice model is refused for want of
+ *  disk space; the next one starts.
  *
  *  Task W3, making a voice. *Choose files* in *Make a voice* answers two recordings, one of
  *  which cannot be read ("voice-memo.ogg"); `__preview.dropFiles(paths)` drops files on the
@@ -197,6 +203,8 @@ const state = {
  *  runs on the processor while Studio is working, so its note shows. */
 const voiceQuery = new URLSearchParams(location.search);
 const voiceFlag = voiceQuery.get("voice");
+/** `?firstrun=voice` (Task WW1): the chat's first run, whose file is a voice model. */
+const firstRunFlag = voiceQuery.get("firstrun");
 /** Kokoro's voices as the real engine lists them (`&kokoro=54`). */
 const KOKORO_VOICES = [
   "af_alloy", "af_aoede", "af_bella", "af_heart", "af_jessica", "af_kore", "af_nicole", "af_nova", "af_river", "af_sarah",
@@ -281,6 +289,8 @@ const voice = {
   heldSpeak: [] as { requestId: string; go: () => void; cancel: () => void }[],
   /** How `voice_repo` refuses every read from now on (`refuseVoiceRepo`); `null` reads. */
   repoRefused: null as "offline" | "token" | "terms" | null,
+  /** Whether `&voicedownload=full` refused its one download already. */
+  refusedOnce: false,
 };
 
 /** What the engine says when it stops under a clip. */
@@ -298,14 +308,20 @@ const VOICE_READ_STOPPED = {
   nextStep: "Try again. If it keeps happening, try a smaller model.",
 };
 
-/** What the backend says to a piece read aloud with no voice model, and to one cancelled. */
+/** What the backend says to a piece read aloud with no voice model, and to one cancelled, in its
+ *  words (errors.rs `no_model`, `cancelled`; Task WW1). */
 const VOICE_NO_MODEL = {
   code: "voice_no_model",
-  message: "No voice model is installed.",
-  nextStep: "Get a voice model in Voice.",
-  details: "",
+  message: "There is no voice model to speak with.",
+  nextStep: "Get a voice model in Voice, or pick another one.",
+  details: "the voice model is not installed",
 };
-const VOICE_CANCELLED = { code: "voice_cancelled", message: "Stopped.", nextStep: "", details: "" };
+const VOICE_CANCELLED = {
+  code: "voice_cancelled",
+  message: "Speaking was stopped.",
+  nextStep: "Start it again when you want it.",
+  details: "the request was cancelled",
+};
 
 /** A suggested model as it is once installed: never loaded, so its voices are not known yet. */
 function voiceModelOf(entry: SuggestedVoiceModel): VoiceModel {
@@ -426,7 +442,14 @@ function failVoiceClip(id: string) {
 /** A new clip spoken piece by piece, one `voice-clip` event each, until it is done or stopped:
  *  the engine starts first when it was at rest. */
 function speakClip(id: string, modelId: string | null) {
+  // One clip at a time, first in first out, as the backend makes them (Task WW1): while an
+  // older clip is still being made (the fixture's working clip moves only when told), this one
+  // waits its turn with nothing done.
   const step = () => {
+    if (olderWorking(id)) {
+      setTimeout(step, 700);
+      return;
+    }
     if (stepVoiceClip(id)) setTimeout(step, 700);
   };
   if (voice.engine.state === "ready" && voice.engine.modelId === modelId) {
@@ -442,6 +465,13 @@ function speakClip(id: string, modelId: string | null) {
   }, 1200);
 }
 
+/** Whether a clip older than `id` is still being made, so `id` waits behind it. */
+function olderWorking(id: string): boolean {
+  const clip = voice.clips.find((c) => c.id === id);
+  if (!clip) return false;
+  return voice.clips.some((c) => c.id !== id && c.state === "working" && c.createdAt < clip.createdAt);
+}
+
 /** The backend's note for each line of `text` that starts with a name that is no voice of the
  *  person's ("Bob: Hello." -> "No voice called 'Bob'"), for a model that clones. */
 function unknownNames(text: string, model: VoiceModel | undefined): string[] {
@@ -454,18 +484,44 @@ function unknownNames(text: string, model: VoiceModel | undefined): string[] {
 /** Hugging Face results for voice models: the fixture's (src/components/voice/testing/fixtures.ts). */
 const VOICE_SEARCH: VoiceSearchResult[] = VOICE_RESULTS;
 
-/** What Hugging Face says when it refuses or cannot be reached, in the backend's words. */
+/** What Hugging Face says when it refuses or cannot be reached, in the backend's words (hub.rs
+ *  `hf_error`, with models/src/hf.rs's details). */
 const HF_ERRORS = {
-  limited: { code: "hf_rate_limited", message: "Hugging Face is limiting requests from this network.", nextStep: "Wait a minute, then try again.", details: "429 Too Many Requests" },
-  offline: { code: "network", message: "Hugging Face could not be reached.", nextStep: "Check your connection. Everything else in the app works offline.", details: "dns error: failed to lookup address information" },
-  token: { code: "hf_needs_token", message: "This model is gated.", nextStep: "Add a Hugging Face token in Settings → Hugging Face.", details: "401 Unauthorized" },
-  terms: { code: "hf_needs_terms", message: "This model's terms are not accepted yet.", nextStep: "Accept them on its Hugging Face page.", details: "403 Forbidden" },
+  limited: { code: "hf_rate_limited", message: "Hugging Face is limiting requests from this network.", nextStep: "Wait a minute, then try again.", details: "Hugging Face is rate-limiting requests; try again in 60 seconds" },
+  offline: { code: "network", message: "Hugging Face could not be reached.", nextStep: "Check your connection. Everything else in the app works offline.", details: "could not reach Hugging Face: dns error: failed to lookup address information" },
+  token: { code: "hf_needs_token", message: "This model is gated.", nextStep: "Add a Hugging Face token in Settings → Hugging Face.", details: "this model is gated; add a Hugging Face token in Settings" },
+  terms: { code: "hf_needs_terms", message: "You have not accepted this model's terms.", nextStep: "Open the model page on Hugging Face and accept its terms.", details: "this model is gated; open its page on Hugging Face and accept its terms" },
 };
 
 /** A repository's page: the fixture's for Chatterbox Turbo; for the others, pairs named after
  *  the repository (one for Soprano, a pair that may not fit for ZONOS3), none for one that
  *  cannot run. */
 function voiceRepoFor(repo: string): VoiceRepoDetail {
+  const page = voiceRepoPage(repo);
+  // Each pair names the model installed from exactly it (Task WW1), as the backend's do.
+  return {
+    ...page,
+    pairs: page.pairs.map((p) => {
+      const id = voicePairModelId(repo, p.backbone, p.mmproj);
+      return { ...p, installedId: voice.installed.some((m) => m.id === id) ? id : null };
+    }),
+  };
+}
+
+/** The installed model's id a repository's pair becomes: "repo:" and 16 hex made from the
+ *  repository and the two files, so each pair has its own, as the backend's `repo_model_id`. */
+function voicePairModelId(repo: string, backbone: string, mmproj: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x01000193;
+  for (const c of `${repo.toLowerCase()}\n${backbone}\n${mmproj}`) {
+    a = Math.imul(a ^ c.charCodeAt(0), 0x01000193) >>> 0;
+    b = Math.imul(b ^ c.charCodeAt(0), 0x5bd1e995) >>> 0;
+  }
+  return `repo:${a.toString(16).padStart(8, "0")}${b.toString(16).padStart(8, "0")}`;
+}
+
+/** A repository's page before the installed models are named on its pairs. */
+function voiceRepoPage(repo: string): VoiceRepoDetail {
   if (repo === voiceRepoDetail().repo) return voiceRepoDetail();
   const hit = VOICE_SEARCH.find((r) => r.repo === repo);
   const name = repo.split("/").pop()?.replace(/-GGUF$/, "") ?? repo;
@@ -477,6 +533,7 @@ function voiceRepoFor(repo: string): VoiceRepoDetail {
     sizeBytes,
     label,
     fit,
+    installedId: null,
   });
   const pairs =
     verdict.kind !== "works"
@@ -494,7 +551,6 @@ function voiceRepoFor(repo: string): VoiceRepoDetail {
     chosen: pairs.length > 0 ? 0 : null,
     licence: hit?.licence ? APACHE : null,
     gated: hit?.gated ?? false,
-    installedId: null,
   };
 }
 
@@ -699,6 +755,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         }
         return voiceFilesChosen();
       }
+      // The chat's first run asks for a GGUF file (`?firstrun=voice`): a voice model's.
+      if (JSON.stringify(a.options?.filters ?? []).includes('"GGUF model"')) return "/home/me/Downloads/Kokoro-82M-Q8_0.gguf";
       return "/home/me/Downloads/my model.safetensors";
     case "studio_local_fit": {
       // A clip's time grows with its size and length (a picture's with its size).
@@ -727,6 +785,17 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "voice_models":
       return voiceModels();
     case "voice_download_suggested": {
+      // `&voicedownload=full` (Task WW1): the first download is refused for want of disk space,
+      // in the backend's words (downloads.rs `no_room`); the next one starts.
+      if (voiceQuery.get("voicedownload") === "full" && !voice.refusedOnce) {
+        voice.refusedOnce = true;
+        throw {
+          code: "disk_full",
+          message: "Not enough disk space: this needs 1.3 GB and 0.4 GB is free on C:.",
+          nextStep: "Free some space, then try again.",
+          details: "",
+        };
+      }
       const entry = SUGGESTED.find((e) => e.catalogId === a.catalogId)!;
       const group = voiceDownload({
         id: `voice-group-${entry.catalogId}`,
@@ -784,7 +853,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       const asked = String(a.voice?.name ?? "").trim().toLowerCase();
       if (voice.voices.some((v) => v.name.toLowerCase() === asked)) {
         // As the backend refuses it: without the name (a voice's name is never in an error).
-        throw { code: "voice_name_taken", message: "There is already a voice with that name.", nextStep: "Pick another name.", details: "" };
+        throw { code: "voice_name_taken", message: "You already have a voice with that name.", nextStep: "Pick another name.", details: "another voice has the same name" };
       }
       const made: Voice = {
         id: `voice-new-${++voice.made}`,
@@ -803,6 +872,16 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     }
     case "voice_delete_voice":
       voice.voices = voice.voices.filter((v) => v.id !== a.id);
+      // `&voicedelete=stuck` (Task WW1): the voice is deleted but its recording is held open, as
+      // the backend says it (errors.rs `reference_not_removed`).
+      if (voiceQuery.get("voicedelete") === "stuck") {
+        throw {
+          code: "storage",
+          message: "The voice is deleted, but its recording could not be removed.",
+          nextStep: "You can remove it from the voices folder inside the Voice folder yourself.",
+          details: "the voice's folder could not be removed",
+        };
+      }
       return null;
     case "voice_voice_reference":
       return wavBytes(voice.voices.find((v) => v.id === a.id)?.seconds ?? 10);
@@ -851,7 +930,12 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "voice_clip_bytes":
       // A real WAV (16-bit mono), as long as the clip, so the player can be heard and seen to play.
       if (voice.unreadable.has(String(a.id))) {
-        throw { code: "voice_clip_missing", message: "This clip's sound file could not be read.", nextStep: "Try again, or make the clip again.", details: "" };
+        throw {
+          code: "voice_clip_missing",
+          message: "This clip's sound file could not be read.",
+          nextStep: "If you changed the Voice folder in Settings, change it back. Or make the clip again.",
+          details: "the clip's file is missing or cannot be read",
+        };
       }
       return wavBytes(voice.clips.find((c) => c.id === a.id)?.seconds ?? 3);
     case "voice_clip_save_as":
@@ -915,7 +999,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         bytesTotal: pair?.sizeBytes ?? 1_180_000_000,
         status: "downloading",
         bytesPerSecond: 48_000_000,
-        voiceModelId: "repo:0123456789abcdef",
+        voiceModelId: voicePairModelId(repo, pair?.backbone ?? "", pair?.mmproj ?? ""),
         voiceBackbone: pair?.backbone ?? null,
         voiceMmproj: pair?.mmproj ?? null,
       });
@@ -970,7 +1054,17 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "app_info":
       return { name: "harnessUI", version: "0.1.2", identifier: "app.harnessui", os: "linux", arch: "x86_64", commit: "967f38f" };
     case "first_run_info":
+      // `?firstrun=voice` (Task WW1): the chat's first run shows, and the file *I have a GGUF
+      // file* picks is a voice model, which `import_model` refuses as the backend does.
+      if (firstRunFlag === "voice") {
+        return { done: false, hardware: { target: "gpu", gpuName: "Radeon RX 7600", gpuFreeBytes: 7e9, ramTotalBytes: 34359738368, ramAvailableBytes: 2e10, usableBytes: 7e9, backend: "vulkan", intelMac: false }, pick: null, suggestions: [], catalogSequence: 1, refreshDisabledReason: null };
+      }
       return { done: true, hardware: { target: "gpu", gpuName: "Radeon RX 7600", gpuFreeBytes: 7e9, ramTotalBytes: 34359738368, ramAvailableBytes: 2e10, usableBytes: 7e9, backend: "vulkan", intelMac: false }, pick: null, suggestions: [], catalogSequence: 1, refreshDisabledReason: null };
+    case "import_model":
+      // As studio/errors.rs `voice_model` says it (`hub.rs` refuses a voice model's file).
+      throw { code: "voice_model", message: "This is a voice model.", nextStep: "Get it in Voice.", details: "" };
+    case "complete_first_run":
+      return null;
     case "list_chats":
       return a.query ? CHATS.filter((c) => c.title.toLowerCase().includes(String(a.query).toLowerCase())) : CHATS;
     case "get_chat": {

@@ -19,7 +19,7 @@ vi.mock("./api");
 vi.mock("../studio/api");
 
 const api = await import("./api");
-const { CLIPS, download, ENGINE, KOKORO, models, PREFS, QWEN } = await import("./testing/fixtures");
+const { clip, CLIPS, download, ENGINE, KOKORO, models, PREFS, QWEN } = await import("./testing/fixtures");
 const { click, downloadListener, flush, heard, showVoice } = await import("./testing/voice");
 const { useStudio } = await import("../../store/studio");
 const { useVoice } = await import("../../store/voice");
@@ -157,6 +157,28 @@ describe("with no model chosen", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("a download that could not start, started again once the problem is fixed, takes its banner away (WW1 R2-03)", async () => {
+    await showVoice();
+    vi.mocked(api.voiceDownloadSuggested).mockRejectedValueOnce(NO_SPACE);
+    await click(within(card("Kokoro 82M")).getByRole("button", { name: "Download" }));
+    within(screen.getByRole("alert")).getByText("There is not enough free space for this model.");
+    vi.mocked(api.voiceDownloadSuggested).mockResolvedValue("voice-group-1");
+    ipc.listDownloads.mockResolvedValue([download()]);
+    vi.mocked(api.voiceModels).mockResolvedValue(models([], { "kokoro-82m": { downloadGroup: "voice-group-1" } }));
+    await click(within(card("Kokoro 82M")).getByRole("button", { name: "Download" }));
+    expect(within(card("Kokoro 82M")).getByRole("progressbar", { name: "Downloading Kokoro 82M" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a download started keeps a banner about something else (WW1 R2-03)", async () => {
+    await showVoice();
+    const other: ErrorInfo = { code: "internal", message: "The clips could not be read.", nextStep: "", details: "" };
+    act(() => useVoice.getState().fail(other));
+    vi.mocked(api.voiceDownloadSuggested).mockResolvedValue("voice-group-1");
+    await click(within(card("Kokoro 82M")).getByRole("button", { name: "Download" }));
+    within(screen.getByRole("alert")).getByText("The clips could not be read.");
+  });
+
   it("opened by Read aloud in a chat with no voice model, says why over the first run and over Get models (0.3.0 W4)", async () => {
     useStudio.getState().showChat();
     useVoice.getState().explainGetModels("Get a voice model to read replies aloud.");
@@ -208,6 +230,72 @@ describe("with no model chosen", () => {
     expect(screen.queryByRole("textbox", { name: "Text to speak" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Make a clip" })).toBeNull();
+  });
+});
+
+describe("with clips made and no model left (WW1 R2-01)", () => {
+  /** The strip that says to get a model, over the clips. */
+  function strip(): HTMLElement {
+    return screen.getByRole("region", { name: "Get a voice model" });
+  }
+
+  it("keeps every clip, under a short strip that says to get a model, with no composer and no suggested models", async () => {
+    await showVoice({ models: models([]), clips: CLIPS.slice(1) });
+    const clips = screen.getByRole("region", { name: "Clips" });
+    expect(within(clips).getAllByRole("article").map((a) => a.getAttribute("data-voice-clip"))).toEqual(["clip-3", "clip-2", "clip-1"]);
+    within(strip()).getByText("Your clips stay here. To make new ones, get a voice model.");
+    // The strip sits over the clips, and the first run's cards are not drawn.
+    expect(strip().compareDocumentPosition(clips) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("article", { name: "Kokoro 82M" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Text to speak" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
+    // A clip can still be saved, copied and deleted; Make again would fill a composer that is not there.
+    const done = within(screen.getByRole("article", { name: "Chapter one. The house stood at the end of the lane." }));
+    expect(done.getByRole("button", { name: "Save as…" })).toBeTruthy();
+    expect(done.getByRole("button", { name: "Copy text" })).toBeTruthy();
+    expect(done.getByRole("button", { name: "Delete" })).toBeTruthy();
+    expect(done.queryByRole("button", { name: "Make again" })).toBeNull();
+  });
+
+  it("the strip's button opens Get models", async () => {
+    await showVoice({ models: models([]), clips: CLIPS.slice(1) });
+    await click(within(strip()).getByRole("button", { name: "Choose a model" }));
+    expect(screen.getByRole("region", { name: "Get models" })).toBeTruthy();
+  });
+
+  it("with only an older page of clips, still shows the clips' Show older, not the first run", async () => {
+    await showVoice({ models: models([]), clips: [], next: "cursor-30" });
+    expect(strip()).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Clips" })).getByRole("button", { name: "Show older" })).toBeTruthy();
+    expect(screen.queryByText("Nothing made yet.")).toBeNull();
+    expect(screen.queryByRole("article", { name: "Kokoro 82M" })).toBeNull();
+  });
+
+  it("deleting the only model keeps the clips it made in sight", async () => {
+    await showVoice({ models: models([KOKORO]), clips: CLIPS.slice(1) });
+    vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
+    vi.mocked(api.voiceModels).mockResolvedValue(models([]));
+    await act(async () => useVoice.getState().deleteModel(KOKORO.id));
+    await flush();
+    expect(within(screen.getByRole("region", { name: "Clips" })).getAllByRole("article")).toHaveLength(3);
+    expect(strip()).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Text to speak" })).toBeNull();
+  });
+
+  it("the last clip deleted with no model brings the first run back", async () => {
+    await showVoice({ models: models([]), clips: [clip({ id: "only" })] });
+    vi.mocked(api.voiceClipDelete).mockResolvedValue({ sound: "removed" });
+    await act(async () => useVoice.getState().deleteClip("only"));
+    await flush();
+    expect(screen.queryByRole("region", { name: "Clips" })).toBeNull();
+    expect(screen.getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toContain("Kokoro 82M");
+  });
+
+  it("says why it was opened, when Read aloud opened it", async () => {
+    useStudio.getState().showChat();
+    useVoice.getState().explainGetModels("Get a voice model to read replies aloud.");
+    await showVoice({ models: models([]), clips: CLIPS.slice(1) });
+    within(strip()).getByText("Get a voice model to read replies aloud.");
   });
 });
 
@@ -464,6 +552,32 @@ describe("failures", () => {
     within(banner).getByText("Try again, or pick a smaller model.");
     await act(async () => heard.engine!({ state: "ready", modelId: KOKORO.id, onProcessor: false, note: null, error: null, behindClip: false }));
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("an engine failure dismissed stays away while the engine has not changed: Get models opened and closed, Voice shown again (WW1 R1-2)", async () => {
+    await showVoice({ models: models([KOKORO]) });
+    const failed: ErrorInfo = { code: "voice_engine_failed", message: "The voice engine could not start.", nextStep: "", details: "" };
+    const status = { state: "failed", modelId: KOKORO.id, onProcessor: false, note: null, behindClip: false, error: failed } as const;
+    await act(async () => heard.engine!({ ...status }));
+    await click(within(screen.getByRole("alert")).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    await click(screen.getByRole("button", { name: "Get models" }));
+    expect(screen.getByRole("region", { name: "Get models" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await click(screen.getByRole("button", { name: "Get models" }));
+    expect(screen.queryByRole("region", { name: "Get models" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    // Shown again after the chat, Voice reads the engine again: the same failure, already put away.
+    vi.mocked(api.voiceEngineStatus).mockResolvedValue({ ...status });
+    await act(async () => useStudio.getState().showChat());
+    await act(async () => useStudio.getState().showVoice());
+    await flush();
+    expect(api.voiceEngineStatus).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    // The engine started again and failed again: that failure is said.
+    await act(async () => heard.engine!({ state: "starting", modelId: KOKORO.id, onProcessor: false, note: null, behindClip: false, error: null }));
+    await act(async () => heard.engine!({ ...status }));
+    within(screen.getByRole("alert")).getByText("The voice engine could not start.");
   });
 });
 

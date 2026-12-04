@@ -345,6 +345,27 @@ describe("Studio", () => {
     screen.getByTestId("chat-list");
   });
 
+  // WW2 R2-20: Ctrl/⌘ K with the list hidden by Ctrl/⌘ B once moved the focus nowhere.
+  it("Ctrl+K shows the hidden chat list, then asks its search to take the focus", async () => {
+    await renderApp();
+    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+    expect(screen.queryByTestId("chat-list")).toBeNull();
+    // Whether the list was there each time its search was asked to take the focus.
+    const asked: boolean[] = [];
+    const onAsk = () => asked.push(screen.queryByTestId("chat-list") !== null);
+    window.addEventListener("app:focus-search", onAsk);
+    try {
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+      screen.getByTestId("chat-list");
+      expect(asked).toEqual([true]);
+      // Shown already: asked once more, at once.
+      fireEvent.keyDown(window, { key: "k", metaKey: true });
+      expect(asked).toEqual([true, true]);
+    } finally {
+      window.removeEventListener("app:focus-search", onAsk);
+    }
+  });
+
   it("the stop hotkey leaves Studio runs alone", async () => {
     await renderApp();
     useStudio.setState({ live: { r1: run({ status: "waiting", watching: true }) } });

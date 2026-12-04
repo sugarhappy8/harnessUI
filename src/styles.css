@@ -25,6 +25,11 @@
   /* [0.3.0 P1] Darker than 0.2's #c0262d and #a15c00, hue kept: their words reach 4.5:1 on their
      own 10 % and 20 % grounds (Allow all, Full access) over the page, the grey and white. */
   --danger: #a92128;
+  /* WW2 R2-24: words and icons on a solid --danger (Stop, Delete, Remove), as --accent-fg is on the
+     accent: 7.2:1 here; white on dark's light red was 2.8:1. Under the pointer the red moves away
+     from them (darker here, lighter in dark), so it never reads worse than at rest. */
+  --danger-fg: #ffffff;
+  --danger-hover: color-mix(in srgb, var(--danger) 85%, black);
   --warning: #864c00;
   --success: #1c7c3c;
   --focus: #4f56d9;
@@ -48,6 +53,8 @@
     --accent-2: #c084fc;
     --accent-fg: #0b0d1f;
     --danger: #ff6b70;
+    --danger-fg: #0b0d1f;
+    --danger-hover: color-mix(in srgb, var(--danger) 85%, white);
     --warning: #f0b45a;
     --success: #5fd38a;
     --focus: #8b93ff;
@@ -71,6 +78,8 @@
   --accent-2: #c084fc;
   --accent-fg: #0b0d1f;
   --danger: #ff6b70;
+  --danger-fg: #0b0d1f;
+  --danger-hover: color-mix(in srgb, var(--danger) 85%, white);
   --warning: #f0b45a;
   --success: #5fd38a;
   --focus: #8b93ff;
@@ -105,6 +114,8 @@
   --color-accent-2: var(--accent-2);
   --color-accent-fg: var(--accent-fg);
   --color-danger: var(--danger);
+  --color-danger-fg: var(--danger-fg);
+  --color-danger-hover: var(--danger-hover);
   --color-warning: var(--warning);
   --color-success: var(--success);
   --color-focus-ring: var(--focus-ring);

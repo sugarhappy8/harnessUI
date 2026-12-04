@@ -185,6 +185,40 @@ describe("the message box of a chat whose model can't be used", () => {
   });
 });
 
+// [WW2, R2-17] The chat's own model failed to load. "Pick it again" sent the person into a load
+// that fails the same way when the failure is one a new try cannot fix (a file the runner cannot
+// read, a kind it has not learned): the box names the step that can fix it, the failure's own.
+describe("the message box after the chat's own model failed to load", () => {
+  afterEach(cleanup);
+
+  function failed(code: "unknown_architecture" | "model_file_invalid" | "out_of_memory", nextStep: string | null): RuntimeStatus {
+    return {
+      ...holding("failed", A),
+      loadFailure: { code },
+      error: nextStep === null ? null : { code: "model_load_failed", message: "It failed.", nextStep, details: "" },
+    };
+  }
+
+  it("names the failure's own next step, never to pick the model again", () => {
+    const arch = "Newer versions come with a newer model runner. Check for updates, or pick another model.";
+    expect(show(failed("unknown_architecture", arch))).toBe(`The model didn't load. ${arch}`);
+    cleanup();
+    const file = "Download the model again, or choose a different file, such as a newer upload of the same model.";
+    expect(show(failed("model_file_invalid", file))).toBe(`The model didn't load. ${file}`);
+    cleanup();
+    const memory = "Close other programs or pick a smaller download. Lowering How much it can remember in Model settings also helps.";
+    expect(show(failed("out_of_memory", memory))).toBe(`The model didn't load. ${memory}`);
+  });
+
+  it("without the failure's words, points at what the header offers: another model, or Try again", () => {
+    expect(show(failed("unknown_architecture", null))).toBe("The model didn't load. Choose another model at the top.");
+    cleanup();
+    expect(show(failed("model_file_invalid", null))).toBe("The model didn't load. Choose another model at the top.");
+    cleanup();
+    expect(show(failed("out_of_memory", null))).toBe("The model didn't load. Choose Try again at the top.");
+  });
+});
+
 // [0.3.0 F2] One local model is loaded at a time, and each chat remembers its own. A chat on
 // model B looked ready while model A was loaded, and its message was then refused.
 describe("the message box in a chat whose model is not the one loaded", () => {

@@ -304,6 +304,40 @@ describe("Make a voice: 1 Add audio", () => {
     expect(why(button("Next"))).toBe("Add an audio file first.");
   });
 
+  it("reads nothing again when a file of another kind is added or removed, since the audio to read is the same", async () => {
+    await openMakeVoice();
+    await act(async () => dropped?.([READING]));
+    await flush();
+    expect(api.voiceReferenceAnalyze).toHaveBeenCalledTimes(1);
+    await act(async () => dropped?.(["/home/me/notes.txt"]));
+    await flush();
+    expect(rows()).toHaveLength(2);
+    await click(within(row("notes.txt")).getByRole("button", { name: "Remove" }));
+    expect(rows()).toHaveLength(1);
+    // Each of those left the audio to read as it was: the first answer stands, read once.
+    expect(api.voiceReferenceAnalyze).toHaveBeenCalledTimes(1);
+    expect(row("mira-reading.wav").textContent).toContain("0:42");
+  });
+
+  it("drops the late answer for a list the person has since changed, and shows the one for the list as it is", async () => {
+    await openMakeVoice();
+    const answers: ((a: ReturnType<typeof analysis>) => void)[] = [];
+    vi.mocked(api.voiceReferenceAnalyze).mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    await act(async () => dropped?.([READING]));
+    await flush();
+    await act(async () => dropped?.(["/home/me/Recordings/mira-second.wav"]));
+    await flush();
+    expect(answers).toHaveLength(2);
+    // The answer for both files comes first; the one for the first file alone comes late.
+    await act(async () => answers[1]!(analysis([READING, "/home/me/Recordings/mira-second.wav"], 84)));
+    await flush();
+    await act(async () => answers[0]!(analysis([READING], 3)));
+    await flush();
+    expect(row("mira-second.wav").textContent).toContain("0:42");
+    expect(inDialog().getByText("About 1 minute of speech found.")).toBeTruthy();
+    expect((button("Next") as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("keeps Next off until there are at least 5 seconds of speech in all, and hints at more under 10", async () => {
     await openMakeVoice();
     expect((button("Next") as HTMLButtonElement).disabled).toBe(true);

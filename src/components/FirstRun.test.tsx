@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { CatalogSuggestion, FirstRunInfo, ModelBusy, RuntimeStatus } from "../lib/types";
 
 const suggestion = (id: string, tested: boolean): CatalogSuggestion => ({
@@ -166,6 +166,40 @@ describe("FirstRun: I have a GGUF file", () => {
     expect(ipcMock.loadLocalModel).toHaveBeenCalledWith("/files/mine.gguf", null, true);
     expect(ipcMock.completeFirstRun).toHaveBeenCalled();
     expect(onDone).toHaveBeenCalled();
+  });
+
+  it("a voice model file says what can be done from here: Skip for now and open Voice ends first run on Voice's Get models (Task WW1)", async () => {
+    useApp.setState({ runtime: null, activeChatId: null, detail: null });
+    ipcMock.importModel.mockRejectedValueOnce({ code: "voice_model", message: "This is a voice model.", nextStep: "Get it in Voice.", details: "" });
+    const opened: unknown[] = [];
+    const onOpen = (e: Event) => opened.push((e as CustomEvent<unknown>).detail);
+    window.addEventListener("app:open-voice", onOpen);
+    try {
+      const onDone = vi.fn();
+      await show(onDone);
+      await importIt();
+      const banner = within(screen.getByRole("alert"));
+      banner.getByText("This is a voice model.");
+      expect(ipcMock.completeFirstRun).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.click(banner.getByRole("button", { name: "Skip for now and open Voice" }));
+      });
+      expect(ipcMock.completeFirstRun).toHaveBeenCalled();
+      expect(onDone).toHaveBeenCalled();
+      expect(opened).toEqual(["models"]);
+    } finally {
+      window.removeEventListener("app:open-voice", onOpen);
+    }
+  });
+
+  it("another file the app refuses keeps its words alone, with no Voice button", async () => {
+    useApp.setState({ runtime: null, activeChatId: null, detail: null });
+    ipcMock.importModel.mockRejectedValueOnce({ code: "not_gguf", message: "This is not a GGUF file.", nextStep: "Pick a .gguf file.", details: "" });
+    await show();
+    await importIt();
+    const banner = within(screen.getByRole("alert"));
+    banner.getByText("This is not a GGUF file.");
+    expect(banner.queryByRole("button", { name: "Skip for now and open Voice" })).toBeNull();
   });
 
   it("asks the D3 question when the loaded model is busy: Cancel keeps first run open, Stop and restart ends it", async () => {

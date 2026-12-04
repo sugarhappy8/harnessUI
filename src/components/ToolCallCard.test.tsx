@@ -190,3 +190,48 @@ describe("ToolCallCard: a computer tool refused because this window was in the w
     expect(screen.queryByRole("button", { name: "Minimise this window while the agent works" })).toBeNull();
   });
 });
+
+// WW2 R2-25: a tool name of one long word pushed the status out of a narrow card.
+describe("ToolCallCard: a long tool name", () => {
+  afterEach(cleanup);
+  const NAME = "github__list_pull_requests_for_repository";
+
+  it("is cut short with an ellipsis and says itself in full on hover, so the status always shows", () => {
+    render(<ToolCallCard call={call({ name: NAME, status: "ok", arguments: { repo: "a/b" } })} />);
+    const name = screen.getByText(NAME);
+    expect(name.getAttribute("title")).toBe(NAME);
+    // `truncate` is overflow hidden, an ellipsis and no wrapping; `min-w-0` lets it shrink.
+    expect(name.className.split(" ")).toEqual(expect.arrayContaining(["min-w-0", "truncate"]));
+    // The status icon and words never give up their room.
+    const icon = screen.getByLabelText("Done");
+    expect(icon.getAttribute("class")?.split(" ")).toContain("shrink-0");
+    expect(screen.getAllByText("Done").find((e) => e.tagName === "SPAN")?.className.split(" ")).toContain("shrink-0");
+  });
+});
+
+// WW2 R2-21: an opened card's arguments and result scroll when long, and only a pointer could
+// scroll them in WebKit. Each is a named region the keyboard can reach, with the focus ring.
+describe("ToolCallCard: what scrolls in an opened card (WW2 R2-21)", () => {
+  afterEach(cleanup);
+
+  it("lets the keyboard reach the arguments and the result, each by its name", () => {
+    render(<ToolCallCard call={call({ name: "read_file", status: "ok", arguments: { path: "a.txt" }, text: "hello" })} />);
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    for (const [name, text] of [
+      ["Arguments", '{\n  "path": "a.txt"\n}'],
+      ["Result", "hello"],
+    ] as const) {
+      const block = screen.getByRole("region", { name });
+      expect(block.tagName).toBe("PRE");
+      expect(block.textContent).toBe(text);
+      expect(block.tabIndex).toBe(0);
+      expect(block.className).toContain("focus-visible:ring-2");
+    }
+  });
+
+  it("names a running call's output as what it is so far", () => {
+    render(<ToolCallCard call={call({ name: "run_command", status: "running", arguments: {}, text: "building" })} />);
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    expect(screen.getByRole("region", { name: "Output so far" }).textContent).toBe("building");
+  });
+});

@@ -843,7 +843,7 @@ export function QuestionHost() {
                 className={
                   "rounded-md px-3 py-1.5 text-sm " +
                   (c.tone === "danger"
-                    ? "bg-danger text-white"
+                    ? "bg-danger text-danger-fg hover:bg-danger-hover"
                     : c.tone === "primary" || i === last
                       ? "btn-primary font-medium"
                       : "border border-border hover:bg-bg-muted")

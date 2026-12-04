@@ -17,7 +17,7 @@
 // away is not read on.
 import { create } from "zustand";
 import * as ipc from "../lib/ipc";
-import { MAX_SPEAK_CHARS, readySentences, sentences, speechText } from "../lib/speech";
+import { MAX_SPEAK_CHARS, readySentenceList, sentenceList, speechText, type Sentence } from "../lib/speech";
 import type { ErrorInfo } from "../lib/types";
 import { READ_ALOUD } from "../lib/words";
 import { REPLY_DISCARDED, REPLY_STOP, toErrorInfo, useApp, type Generation } from "./app";
@@ -64,7 +64,7 @@ interface Session {
    *  to its end under the reply being written's row (its Stop reading), and a failure, under no
    *  reply on screen, only leaves its code in the log. */
   unstored: boolean;
-  queue: string[];
+  queue: Sentence[];
   /** More sentences may come (the reply is still being written). */
   open: boolean;
   pieces: number;
@@ -94,6 +94,9 @@ interface Following {
   queued: number;
 }
 let following: Following | null = null;
+/** The reply being written that is read aloud, kept once a failure stopped following it, so the
+ *  failure moves to its stored reply when it ends (Task WW1). */
+let liveTurn: { chatId: number; after: number } | null = null;
 
 /** The one `<audio>` reading aloud plays through; `null` until something was played. */
 export function readAloudAudio(): HTMLAudioElement | null {
@@ -138,6 +141,11 @@ useVoice.subscribe((now, before) => {
   }
 });
 
+/** Opens Voice as it was left (Task WW1): where a failure whose fix is in Voice is fixed. */
+export function openVoice(): void {
+  window.dispatchEvent(new CustomEvent("app:open-voice"));
+}
+
 /** Opens Voice, which says that reading aloud needs a voice model (design 6.6). */
 export function openVoiceForModel(): void {
   useVoice.getState().explainGetModels(READ_ALOUD.noModel);
@@ -146,7 +154,7 @@ export function openVoiceForModel(): void {
 
 function read(key: number, text: string): void {
   if (session) end(session);
-  const parts = sentences(speechText(text));
+  const parts = sentenceList(speechText(text));
   if (parts.length === 0) {
     useReadAloud.setState((s) => ({ failed: { ...s.failed, [String(key)]: failure(READ_ALOUD.nothing, "read_aloud_nothing") } }));
     return;
@@ -161,7 +169,7 @@ function read(key: number, text: string): void {
   begin(key, parts, false);
 }
 
-function begin(key: ReadKey, queue: string[], open: boolean): void {
+function begin(key: ReadKey, queue: Sentence[], open: boolean): void {
   if (session) end(session);
   const s: Session = {
     key,
@@ -229,8 +237,13 @@ async function ask(s: Session): Promise<ArrayBuffer | null> {
   }
   if (s.over || s.queue.length === 0) return null;
   const budget = s.pieces === 0 ? 0 : Math.min(MAX_SPEAK_CHARS, SECOND_PIECE * 2 ** (s.pieces - 1));
-  let piece = s.queue.shift()!;
-  while (s.queue.length > 0 && piece.length + 1 + s.queue[0]!.length <= budget) piece += "\n" + s.queue.shift()!;
+  // The sentences of one line with a space between them and the lines with a line break, so the
+  // engine, which cuts at each line break, cuts only where the reply does (Task WW1).
+  let piece = s.queue.shift()!.text;
+  while (s.queue.length > 0 && piece.length + 1 + s.queue[0]!.text.length <= budget) {
+    const next = s.queue.shift()!;
+    piece += (next.startsLine ? "\n" : " ") + next.text;
+  }
   s.pieces++;
   const id = `read-aloud-${++asked}`;
   s.asking = id;
@@ -321,7 +334,7 @@ function failed(s: Session, e: unknown): void {
 
 /** Queues the sentences of the reply being written not queued yet; the reading starts with the
  *  first. */
-function queueLive(ready: string[]): void {
+function queueLive(ready: Sentence[]): void {
   const f = following;
   if (f === null) return;
   const fresh = ready.slice(f.queued);
@@ -341,13 +354,13 @@ function followText(text: string): void {
   if (text.startsWith(f.text)) {
     const added = text.slice(f.text.length);
     f.text = text;
-    if (/\S|\n/.test(added)) queueLive(readySentences(text, false));
+    if (/\S|\n/.test(added)) queueLive(readySentenceList(text, false));
     return;
   }
-  queueLive(readySentences(f.text, true));
+  queueLive(readySentenceList(f.text, true));
   f.text = text;
   f.queued = 0;
-  if (text) queueLive(readySentences(text, false));
+  if (text) queueLive(readySentenceList(text, false));
 }
 
 /** The reply was written to its end: its last sentences are read, and the reading goes on under
@@ -357,12 +370,10 @@ function followText(text: string): void {
  *  chat keeps with its Stop reading. */
 function turnEnded(): void {
   if (following === null) return;
-  queueLive(readySentences(following.text, true));
+  queueLive(readySentenceList(following.text, true));
   const after = following.after;
   following = null;
-  const last = [...(useApp.getState().detail?.messages ?? [])]
-    .reverse()
-    .find((m) => m.role === "assistant" && m.text && m.id > after);
+  const last = storedAfter(after);
   const s = session?.key === LIVE ? session : null;
   if (s) {
     s.open = false;
@@ -372,7 +383,21 @@ function turnEnded(): void {
       useReadAloud.setState((st) => ({ reading: st.reading === LIVE ? last.id : st.reading }));
     } else s.unstored = true;
   }
+  moveLiveFailure(after);
+}
+
+/** The open chat's reply stored after message `after`, when there is one (never an older one). */
+function storedAfter(after: number) {
+  return [...(useApp.getState().detail?.messages ?? [])].reverse().find((m) => m.role === "assistant" && m.text && m.id > after);
+}
+
+/** The reply being written ended: a failure said under it moves to its stored reply (Task WW1),
+ *  also when the failure stopped following it while it was written. With no stored reply, it
+ *  stays under the reply being written, whose row the chat no longer draws. */
+function moveLiveFailure(after: number): void {
+  liveTurn = null;
   const failedLive = useReadAloud.getState().failed[LIVE];
+  const last = storedAfter(after);
   if (failedLive && last) {
     useReadAloud.setState((st) => ({ failed: { ...without(st.failed, LIVE), [String(last.id)]: failedLive } }));
   }
@@ -394,12 +419,19 @@ function stopAll(): void {
  *  it is the open chat's and the chat is shown. */
 function turnStarted(g: Generation): void {
   stopAll();
+  liveTurn = null;
   useReadAloud.setState((st) => ({ failed: without(st.failed, LIVE) }));
   const open = useApp.getState().detail?.chat.id === g.chatId;
   if (useVoice.getState().prefs?.readAloud && open && useStudio.getState().view === "chat") {
-    following = { chatId: g.chatId, after: newestStored(), text: "", queued: 0 };
-    followText(g.text);
+    follow(g);
   }
+}
+
+/** Reads reply `g` being written from its start. */
+function follow(g: Generation): void {
+  following = { chatId: g.chatId, after: newestStored(), text: "", queued: 0 };
+  liveTurn = { chatId: g.chatId, after: following.after };
+  followText(g.text);
 }
 
 /** The id of the newest message the open chat has stored (0 with none). */
@@ -412,8 +444,7 @@ export function retryLive(): void {
   useReadAloud.getState().dismiss(LIVE);
   const { generation, detail } = useApp.getState();
   if (generation === null || detail?.chat.id !== generation.chatId) return;
-  following = { chatId: generation.chatId, after: newestStored(), text: "", queued: 0 };
-  followText(generation.text);
+  follow(generation);
 }
 
 /** Follows the chat for reading aloud, from when the chat is drawn (ChatView): the reply being
@@ -429,13 +460,18 @@ export function followReplies(): () => void {
     useApp.subscribe((now, before) => {
       if (now.activeChatId !== before.activeChatId) {
         stopAll();
+        liveTurn = null;
         useReadAloud.setState((st) => ({ failed: without(st.failed, LIVE) }));
         return;
       }
       const g = now.generation;
       const was = before.generation;
       if (g !== null && was === null) return turnStarted(g);
-      if (following === null) return;
+      if (following === null) {
+        // A failure stopped following the reply: it still moves to the stored reply at the end.
+        if (g === null && liveTurn !== null && was?.chatId === liveTurn.chatId) moveLiveFailure(liveTurn.after);
+        return;
+      }
       if (g !== null && g.chatId === following.chatId) followText(g.text);
       else if (g === null && was?.chatId === following.chatId) turnEnded();
     }),

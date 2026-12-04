@@ -654,7 +654,7 @@ export function ArtifactsTab(props: { chatId: number }) {
             <div className="flex justify-end gap-2">
               <AlertDialog.Cancel className="rounded-md border border-border px-3 py-1.5 text-sm">Cancel</AlertDialog.Cancel>
               <AlertDialog.Action
-                className="rounded-md bg-danger px-3 py-1.5 text-sm text-white"
+                className="rounded-md bg-danger px-3 py-1.5 text-sm text-danger-fg hover:bg-danger-hover"
                 onClick={() => {
                   if (!artifact) return;
                   void act(async () => {

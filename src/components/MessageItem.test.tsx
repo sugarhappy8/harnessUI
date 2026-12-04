@@ -867,3 +867,77 @@ describe("Read aloud (0.3.0 W4)", () => {
     window.removeEventListener("app:open-voice", opened);
   });
 });
+
+// WW2 R2-19: Edit and resend hid its own button and focused nothing, so the keyboard's place
+// fell to the page. The edit box takes the focus; Cancel gives it back to Edit, and a message
+// the app took sends it to the message box (Edit is off while the new reply is written).
+describe("the focus around Edit and resend (WW2 R2-19)", () => {
+  afterEach(cleanup);
+  const editBox = () => screen.getByRole("textbox", { name: "Edit message" }) as HTMLTextAreaElement;
+
+  it("goes to the edit box, at the end of its text, when it opens", async () => {
+    await edit(user());
+    expect(document.activeElement).toBe(editBox());
+    expect(editBox().selectionStart).toBe("What's wrong here?".length);
+  });
+
+  it("goes back to Edit after Cancel, and after a send with nothing left to send", async () => {
+    await edit(user());
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit and resend" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit and resend" }));
+    for (const name of ["Remove image 1", "Remove notes.txt", "Remove mention calc.py:add"]) {
+      fireEvent.click(screen.getByRole("button", { name }));
+    }
+    fireEvent.change(editBox(), { target: { value: "  " } });
+    fireEvent.submit(editBox().closest("form")!);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit and resend" }));
+  });
+
+  it("goes to the message box once the app took the edited message, and stays in a box it refused", async () => {
+    const asked = vi.fn();
+    window.addEventListener("app:focus-input", asked);
+    try {
+      const onEditResend = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      await edit(user(), onEditResend);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      });
+      expect(asked).not.toHaveBeenCalled();
+      expect(screen.getByRole("textbox", { name: "Edit message" })).toBeTruthy();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      });
+      expect(asked).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("app:focus-input", asked);
+    }
+  });
+});
+
+// WW2 R2-23: the person's messages had nothing that said who wrote them, for a screen reader.
+describe("who wrote my message (WW2 R2-23)", () => {
+  afterEach(cleanup);
+
+  it("says You before the message, out of sight and outside its text's own direction", async () => {
+    await act(async () => {
+      render(
+        <MessageItem
+          message={user({ text: "مرحبا", imageIds: [], documents: [], mentions: [] })}
+          isLastAssistant={false}
+          busy={false}
+          onRegenerate={() => undefined}
+          onEditResend={vi.fn()}
+          onSwitchBranch={() => undefined}
+        />,
+      );
+    });
+    const said = screen.getByText("You");
+    expect(said.className.split(" ")).toContain("sr-only");
+    const bubble = screen.getByText("مرحبا");
+    // Read first, and not inside the bubble whose direction its first letters set.
+    expect(said.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bubble.contains(said)).toBe(false);
+    expect(bubble.textContent).toBe("مرحبا");
+  });
+});

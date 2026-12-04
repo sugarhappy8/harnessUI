@@ -17,7 +17,7 @@ import { SlideOver } from "../ui/SlideOver";
 import { FOCUS_RING } from "../ui/styles";
 import { CantRunLine, useRepoDownload, VerdictBadge } from "./ModelCard";
 import { pickModelAndFocus } from "./SuggestedModels";
-import type { VoicePair, VoiceRepoDetail } from "./types";
+import type { VoiceDownloadGroup, VoicePair, VoiceRepoDetail } from "./types";
 
 // A voice model's page (0.3.0 Task W5, design 6.3): the detail panel of Voice's Get models, drawn
 // with Studio's (studio/ModelDetail.tsx: its slide-over, summary, tiles, licences and action bar,
@@ -184,15 +184,21 @@ function RepoPage(props: { page: VoiceRepoDetail; tokenSaved: boolean | null; to
   const [picked, setPicked] = useState<number | null>(null);
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<ErrorInfo | null>(null);
-  const { group, usable } = useRepoDownload(page.repo);
-  const installedId = page.installedId;
+  const { group: repoGroup, usable } = useRepoDownload(page.repo);
+  const index = picked ?? page.chosen ?? 0;
+  const pair = page.pairs[index] ?? page.pairs[0] ?? null;
+  // Task WW1 (R2-14): a finished download of another pair of the repository is not this pair's,
+  // which keeps its Download. One still on its way shows on every pair, so a second is not
+  // started beside it.
+  const group = repoGroup !== null && repoGroup.status === "done" && !ofPair(repoGroup, pair) ? null : repoGroup;
+  // Task WW1 (R2-14): the model installed from the pair chosen, only that pair's: another pair
+  // of the repository installed leaves this one its Download.
+  const installedId = pair?.installedId ?? null;
   // Installed while the models list still holds it: a model deleted since the page was read is
   // not (its Download is offered again).
   const listed = useVoice((s) => installedId !== null && (s.models?.installed.some((m) => m.id === installedId) ?? false));
   // And not the model Voice speaks with now (*Use it* would do what has happened).
   const installedHere = useVoice((s) => listed && installedId !== s.modelId);
-  const index = picked ?? page.chosen ?? 0;
-  const pair = page.pairs[index] ?? page.pairs[0] ?? null;
   const works = page.verdict.kind === "works";
   const unread = page.verdict.kind === "cantRun" && page.verdict.reason === "notRead";
   // A gated repository whose files could not be read: for want of a token, or (with one saved)
@@ -287,6 +293,12 @@ function RepoPage(props: { page: VoiceRepoDetail; tokenSaved: boolean | null; to
       />
     </div>
   );
+}
+
+/** Whether `group` downloads `pair`'s two files; a group that does not name its files may. */
+function ofPair(group: VoiceDownloadGroup, pair: VoicePair | null): boolean {
+  if (group.voiceBackbone == null) return true;
+  return pair !== null && group.voiceBackbone === pair.backbone && group.voiceMmproj === pair.mmproj;
 }
 
 /** *Files*: one tile per pair (a radio group; one pair alone is shown as chosen), each with its

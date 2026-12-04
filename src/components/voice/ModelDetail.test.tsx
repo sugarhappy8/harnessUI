@@ -83,6 +83,12 @@ beforeEach(() => {
 afterEach(cleanup);
 
 /** Voice shown in Get models, with `repo`'s page opened as a result's card opens it. */
+/** The repository's page as read with the pair labelled `label` installed as the model `id`. */
+function installedAs(id: string, label = "Q4_K_M") {
+  const detail = repoDetail();
+  return { ...detail, pairs: detail.pairs.map((p) => (p.label === label ? { ...p, installedId: id } : p)) };
+}
+
 async function openPage(installed: VoiceModel[] = [KOKORO], repo = REPO) {
   await showVoice({ models: models(installed) });
   await click(screen.getByRole("button", { name: "Get models" }));
@@ -180,6 +186,32 @@ describe("a voice model's page", () => {
     expect(useVoice.getState()).toMatchObject({ modelId: DOWNLOADED.id, getModelsOpen: false, detail: null });
   });
 
+  it("a pair downloaded this session says Ready only on that pair: another pair picked keeps its Download (Task WW1)", async () => {
+    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail());
+    vi.mocked(api.voiceDownloadRepo).mockResolvedValue("voice-group-chatterbox");
+    const group = download({
+      id: "voice-group-chatterbox",
+      repo: REPO,
+      label: "chatterbox-turbo",
+      voiceModelId: DOWNLOADED.id,
+      voiceBackbone: "chatterbox-turbo-Q4_K_M.gguf",
+      voiceMmproj: "mmproj-chatterbox-turbo-F16.gguf",
+    });
+    const panel = await openPage();
+    ipc.listDownloads.mockResolvedValue([group]);
+    await click(foot().getByRole("button", { name: "Download" }));
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO, DOWNLOADED]));
+    await act(async () => events.download!({ ...group, status: "done", bytesDone: group.bytesTotal }));
+    await flush();
+    foot().getByText("Ready");
+    await click(panel.getByRole("radio", { name: /Q8_0/ }));
+    expect(foot().queryByText("Ready")).toBeNull();
+    expect(foot().queryByRole("button", { name: "Use it" })).toBeNull();
+    foot().getByRole("button", { name: "Download" });
+    await click(panel.getByRole("radio", { name: /Q4_K_M/ }));
+    foot().getByText("Ready");
+  });
+
   it("a download that does not start says why in the panel, and Download stays", async () => {
     vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail());
     vi.mocked(api.voiceDownloadRepo).mockRejectedValue({
@@ -195,7 +227,7 @@ describe("a voice model's page", () => {
   });
 
   it("a model already installed says Installed, with Use it in place of Download", async () => {
-    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail({ installedId: DOWNLOADED.id }));
+    vi.mocked(api.voiceRepo).mockResolvedValue(installedAs(DOWNLOADED.id));
     await openPage([KOKORO, DOWNLOADED]);
     foot().getByText("Installed");
     expect(foot().queryByRole("button", { name: "Download" })).toBeNull();
@@ -231,7 +263,7 @@ describe("a voice model's page", () => {
   });
 
   it("a page read as installed, its model deleted since, and read again refused: the foot offers Download, never Installed (0.3.0 VP2)", async () => {
-    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail({ installedId: DOWNLOADED.id }));
+    vi.mocked(api.voiceRepo).mockResolvedValue(installedAs(DOWNLOADED.id));
     await openPage([KOKORO, DOWNLOADED]);
     foot().getByText("Installed");
     vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
@@ -244,9 +276,26 @@ describe("a voice model's page", () => {
     foot().getByRole("button", { name: "Download" });
   });
 
+  it("says Installed, with Use it, only on the pair that is installed: the other pairs keep Download (Task WW1)", async () => {
+    vi.mocked(api.voiceRepo).mockResolvedValue(installedAs(DOWNLOADED.id, "Q8_0"));
+    const panel = await openPage([KOKORO, DOWNLOADED]);
+    // The pair picked for this computer is Q4_K_M, and only Q8_0 is installed.
+    expect(foot().queryByText("Installed")).toBeNull();
+    foot().getByRole("button", { name: "Download" });
+    await click(panel.getByRole("radio", { name: /Q8_0/ }));
+    foot().getByText("Installed");
+    expect(foot().queryByRole("button", { name: "Download" })).toBeNull();
+    await click(panel.getByRole("radio", { name: /Q4_K_M/ }));
+    expect(foot().queryByText("Installed")).toBeNull();
+    foot().getByRole("button", { name: "Download" });
+    await click(panel.getByRole("radio", { name: /Q8_0/ }));
+    await click(foot().getByRole("button", { name: "Use it" }));
+    expect(useVoice.getState().modelId).toBe(DOWNLOADED.id);
+  });
+
   it("says Installed only while the models list holds the model the page names (0.3.0 VP2)", async () => {
     // Read before the models list knew it was gone (deleted while the page was on its way).
-    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail({ installedId: DOWNLOADED.id }));
+    vi.mocked(api.voiceRepo).mockResolvedValue(installedAs(DOWNLOADED.id));
     await openPage([KOKORO]);
     expect(foot().queryByText("Installed")).toBeNull();
     foot().getByRole("button", { name: "Download" });

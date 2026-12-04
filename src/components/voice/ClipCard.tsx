@@ -1,14 +1,14 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { ArrowDownToLine, Check, ChevronDown, CircleAlert, Copy, Info, Loader2, RotateCcw, Trash2 } from "lucide-react";
+import { ArrowDownToLine, Check, ChevronDown, CircleAlert, Copy, Hourglass, Info, Loader2, RotateCcw, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { confirmBox } from "../../lib/confirm";
 import * as ipc from "../../lib/ipc";
 import type { ErrorInfo } from "../../lib/types";
 import { VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
-import { useVoice } from "../../store/voice";
+import { noModelLeft, useVoice, waitsItsTurn } from "../../store/voice";
 import { SavedTo } from "../studio/results";
 import { CARD_BUTTON, GHOST_BUTTON, RUN_CARD } from "../studio/styles";
 import { clock } from "../studio/Working";
@@ -20,6 +20,8 @@ import { chosenModel, voiceName, voiceWords } from "./VoicePicker";
 // (studio/RunCard.tsx): the text's first line as its heading with the clip's length at its
 // right, and the voice and the model as one quiet line under it; the backend's notes ("No voice
 // called 'Bob'"); then, by state:
+// - made while an older clip is being made, "Waiting for the clip before it…", with no time and
+//   the bar at its start (Task WW1: the backend makes one clip at a time, first in first out);
 // - while it is spoken, a thin progress bar over one status line ("Speaking 3 of 12…": the piece
 //   being spoken, of all the text's pieces) with Cancel, which keeps what was made as a shorter
 //   clip. A cloning model on an ordinary processor can be several times slower than real time,
@@ -31,10 +33,12 @@ import { chosenModel, voiceName, voiceWords } from "./VoicePicker";
 //   and its details when asked for (a failure the backend gave no reason for still says so).
 // At its foot, a clip's actions, always in one order: *Save as…* (the app's save dialog, then
 // the backend copies the file), *Copy text* (the whole text), *Make again* (puts the text, the
-// voice and the model back in the composer, with the cursor there; it starts nothing) and
+// voice and the model back in the composer, with the cursor there; it starts nothing; with no
+// model left there is no composer, and no Make again: Task WW1) and
 // *Delete* (asked first, through the app's confirm box). Each button says which clip it acts
 // on (the card's heading, read out with its name). An action that fails is said on the card
-// with its next step, never only on the section's banner.
+// with its next step, never only on the section's banner. Task WW1 (R1-3): once a clip is
+// deleted, focus goes to the next card's Delete, else the card before's, else the text box.
 
 /** A finished card's action: quiet, its icon and words (as a run card's). */
 const CARD_ACTION = `${GHOST_BUTTON} first:-ml-2`;
@@ -52,6 +56,21 @@ function useNow(active: boolean): number {
     return () => window.clearInterval(timer);
   }, [active]);
   return now;
+}
+
+/** How long a clip being made has been spoken for, counted up each second: from when it was
+ *  made, or (`fromNow`: it waited its turn while shown, Task WW1) from when this is first drawn,
+ *  the moment its turn came. Nothing when the time cannot be told from this computer's clock. */
+function SoFar(props: { createdAt: string; fromNow: boolean }) {
+  const [since] = useState(() => (props.fromNow ? Date.now() : Date.parse(props.createdAt)));
+  const now = useNow(true);
+  if (!(now >= since && now - since < SO_FAR_MAX_MS)) return null;
+  return (
+    <span className="text-fg-muted">
+      {VOICE.clip.joiner}
+      <span data-clip-so-far>{VOICE.clip.soFar(clock(now - since))}</span>
+    </span>
+  );
 }
 
 /** The voice and the model a clip was made with, as one line: "Mira, Tom · Qwen3-TTS 1.7B Base".
@@ -80,12 +99,52 @@ export function fileNameOf(firstLine: string): string {
   return `${name || VOICE.clip.fileName}.wav`;
 }
 
+/** Where focus goes once the clip of `card` is deleted (Task WW1, R1-3): the card after it,
+ *  else the one before it (its Delete, else its first button), as their clip ids; with neither
+ *  left, the composer's text box. Worked out before the delete: the card is gone after it. */
+function neighbours(card: HTMLElement | null): string[] {
+  const ids: string[] = [];
+  for (const way of ["nextElementSibling", "previousElementSibling"] as const) {
+    let at = card?.[way] ?? null;
+    while (at !== null && !at.hasAttribute("data-voice-clip")) at = at[way];
+    const id = at?.getAttribute("data-voice-clip");
+    if (id) ids.push(id);
+  }
+  return ids;
+}
+
+/** Focus to the first of the cards `ids` still drawn, else to the composer's text box, else
+ *  (no composer: no model left) to the top bar's Get models. */
+function focusAfterDelete(ids: string[]) {
+  const cards = Array.from(document.querySelectorAll<HTMLElement>("[data-voice-clip]"));
+  for (const id of ids) {
+    const card = cards.find((c) => c.getAttribute("data-voice-clip") === id);
+    if (!card) continue;
+    const target = card.querySelector<HTMLElement>("[data-clip-delete]") ?? card.querySelector<HTMLElement>("button:not(:disabled)");
+    if (target) {
+      target.focus();
+      return;
+    }
+  }
+  window.dispatchEvent(new Event("app:focus-voice-text"));
+  const now = document.activeElement;
+  if (now === null || now === document.body) document.querySelector<HTMLElement>("[data-voice-get-models-button]")?.focus();
+}
+
 /** One clip's card. */
 export function ClipCard(props: { clip: VoiceClip }) {
   const { clip } = props;
   const headingId = useId();
+  const cardRef = useRef<HTMLElement>(null);
   // While the engine starts, a clip's first piece is not being spoken yet.
   const engineStarting = useVoice((s) => s.engine?.state === "starting");
+  // Make again fills the composer, which is not there with no model left (Task WW1).
+  const composing = !useVoice(noModelLeft);
+  // Made while an older clip is being made: it waits its turn (Task WW1, R2-09). Its time is
+  // counted from when its turn came, not from when it was made.
+  const waiting = useVoice((s) => waitsItsTurn(s.clips, clip));
+  const [sawWait, setSawWait] = useState(waiting);
+  if (waiting && !sawWait) setSawWait(true);
   // An action on its way (the card's buttons wait), why the last one failed, and what the last
   // one has to say (where the file was saved; what Make again could not put back).
   const [busy, setBusy] = useState(false);
@@ -164,20 +223,20 @@ export function ClipCard(props: { clip: VoiceClip }) {
   };
   const remove = () =>
     perform(async () => {
-      if (await confirmBox(VOICE.clip.confirmDelete)) await store().deleteClip(clip.id);
+      if (!(await confirmBox(VOICE.clip.confirmDelete))) return;
+      const next = neighbours(cardRef.current);
+      await store().deleteClip(clip.id);
+      requestAnimationFrame(() => focusAfterDelete(next));
     });
 
   const working = clip.state === "working";
-  // How long it has been spoken for, counted up each second while it is.
-  const now = useNow(working);
-  const since = Date.parse(clip.createdAt);
-  const soFar = working && now >= since && now - since < SO_FAR_MAX_MS ? clock(now - since) : null;
   // What was made can be played: a finished clip, or the pieces made before it stopped or failed.
   const hasSound = clip.state === "done" || (!working && clip.piecesDone > 0);
   const pct = clip.piecesTotal > 0 ? Math.round((Math.min(clip.piecesDone, clip.piecesTotal) / clip.piecesTotal) * 100) : null;
   // The piece being spoken is the one after those made.
-  const status =
-    clip.piecesTotal === 0 || (clip.piecesDone === 0 && engineStarting)
+  const status = waiting
+    ? VOICE.clip.waiting
+    : clip.piecesTotal === 0 || (clip.piecesDone === 0 && engineStarting)
       ? VOICE.clip.starting
       : VOICE.clip.speaking(Math.min(clip.piecesDone + 1, clip.piecesTotal), clip.piecesTotal);
   // Why it failed, in the backend's words; with none given, that it did.
@@ -187,7 +246,7 @@ export function ClipCard(props: { clip: VoiceClip }) {
       : null;
 
   return (
-    <article data-voice-clip={clip.id} data-state={clip.state} aria-labelledby={headingId} className={RUN_CARD}>
+    <article ref={cardRef} data-voice-clip={clip.id} data-state={clip.state} aria-labelledby={headingId} className={RUN_CARD}>
       <div className="flex min-w-0 flex-col gap-0.5">
         {/* The first line, and at its right the clip's length. */}
         <div className="flex items-baseline gap-3">
@@ -237,15 +296,15 @@ export function ClipCard(props: { clip: VoiceClip }) {
             <div className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out" style={{ width: `${pct ?? 0}%` }} />
           </div>
           <div data-clip-working className="flex flex-wrap items-center gap-2 text-sm">
-            <Loader2 size={14} aria-hidden className="shrink-0 animate-spin text-fg-muted" />
+            {waiting ? (
+              <Hourglass size={14} aria-hidden className="shrink-0 text-fg-muted" />
+            ) : (
+              <Loader2 size={14} aria-hidden className="shrink-0 animate-spin text-fg-muted" />
+            )}
             <p className="min-w-0 flex-1 tabular-nums">
               <span>{status}</span>
-              {soFar !== null && (
-                <span className="text-fg-muted">
-                  {VOICE.clip.joiner}
-                  <span data-clip-so-far>{VOICE.clip.soFar(soFar)}</span>
-                </span>
-              )}
+              {/* How long it has been spoken for, counted up each second while it is. */}
+              {!waiting && <SoFar createdAt={clip.createdAt} fromNow={sawWait} />}
             </p>
             <button type="button" className={CARD_BUTTON} aria-describedby={headingId} disabled={busy} onClick={cancel}>
               {VOICE.clip.cancel}
@@ -298,11 +357,13 @@ export function ClipCard(props: { clip: VoiceClip }) {
             {copied ? <Check size={14} aria-hidden className="text-success" /> : <Copy size={14} aria-hidden />}
             {copied ? VOICE.clip.copied : VOICE.clip.copyText}
           </button>
-          <button type="button" className={CARD_ACTION} aria-describedby={headingId} onClick={makeAgain}>
-            <RotateCcw size={14} aria-hidden />
-            {VOICE.clip.makeAgain}
-          </button>
-          <button type="button" className={CARD_ACTION} aria-describedby={headingId} disabled={busy} onClick={remove}>
+          {composing && (
+            <button type="button" className={CARD_ACTION} aria-describedby={headingId} onClick={makeAgain}>
+              <RotateCcw size={14} aria-hidden />
+              {VOICE.clip.makeAgain}
+            </button>
+          )}
+          <button type="button" data-clip-delete className={CARD_ACTION} aria-describedby={headingId} disabled={busy} onClick={remove}>
             <Trash2 size={14} aria-hidden />
             {VOICE.clip.delete}
           </button>

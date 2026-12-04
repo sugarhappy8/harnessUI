@@ -464,7 +464,8 @@ describe("a model that can't read pictures (0.3.0 F3)", () => {
     expect(screen.queryByText(REASON)).toBeNull();
     expect(sendButton().disabled).toBe(false);
     attach();
-    const line = within(screen.getByRole("group", { name: "Attachments" })).getByText(REASON);
+    // [WW2 R2-22] In the box's live region of notices, under the pictures.
+    const line = within(document.querySelector<HTMLElement>("[data-composer-notices]")!).getByText(REASON);
     expect(sendButton().disabled).toBe(true);
     // Send names the line as the reason it is off.
     expect(sendButton().getAttribute("aria-describedby")).toBe(line.id);
@@ -851,5 +852,56 @@ describe("the hint under the box (0.3.0 P1)", () => {
     // Its lines of even length when it wraps, still centred under the box.
     expect(hint.classList.contains("text-balance")).toBe(true);
     expect(hint.classList.contains("text-center")).toBe(true);
+  });
+});
+
+// WW2 R2-22: a picture too large, a file that cannot be read, the ninth picture or file, and
+// the model that reads no pictures were each said in plain words that no screen reader heard,
+// so an attach seemed to do nothing. They are said in a polite live region that is always
+// there (one that appears with its words is often not read), under what is attached.
+describe("what the box says about attachments (WW2 R2-22)", () => {
+  afterEach(cleanup);
+  const notices = () => document.querySelector<HTMLElement>("[data-composer-notices]");
+  const text = (n: number) => new File([`notes ${n}`], `notes-${n}.txt`, { type: "text/plain" });
+  const bitmap = () => new File([new Uint8Array([0x42, 0x4d])], "old-scan.bmp", { type: "image/bmp" });
+
+  it("is said in a polite live region that is there before anything is attached", async () => {
+    const { box } = setup();
+    expect(notices()).not.toBeNull();
+    expect(notices()!.getAttribute("aria-live")).toBe("polite");
+    expect(notices()!.textContent).toBe("");
+    // A file that cannot be read, alone: nothing is attached, and the reason is said.
+    fireEvent.paste(box, { clipboardData: { files: [bitmap()] } });
+    await waitFor(() =>
+      expect(notices()!.textContent).toBe("old-scan.bmp is not a PNG, JPEG, GIF or WebP image."),
+    );
+    expect(screen.queryByRole("group", { name: "Attachments" })).toBeNull();
+    // Nine files: the limit is said there too, and goes when one is removed.
+    fireEvent.paste(box, { clipboardData: { files: [1, 2, 3, 4, 5, 6, 7, 8, 9].map(text) } });
+    await waitFor(() => expect(notices()!.textContent).toContain("8 files at most in one message."));
+    fireEvent.click(screen.getByRole("button", { name: "Remove notes-3.txt" }));
+    expect(notices()!.textContent).not.toContain("8 files at most");
+    // Still there, outside what is attached, so the next notice is heard too.
+    expect(notices()!.closest("[role='group']")).toBeNull();
+  });
+
+  it("says the model reads no pictures there, and Send still names it as its reason", () => {
+    render(
+      <Composer
+        busy={false}
+        disabledReason={null}
+        picturesReason="This model can't read pictures"
+        chatId={3}
+        onSend={vi.fn()}
+        onStop={() => undefined}
+      />,
+    );
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(COMPOSE_IMAGES_EVENT, { detail: [{ mime: "image/png", fileName: "a.png", data: "iVBORw0KGgoA" }] }),
+      );
+    });
+    const line = within(notices()!).getByText("This model can't read pictures");
+    expect(screen.getByRole("button", { name: "Send" }).getAttribute("aria-describedby")).toBe(line.id);
   });
 });

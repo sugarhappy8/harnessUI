@@ -369,6 +369,22 @@ describe("the first run", () => {
     expect(isFirstRun(useVoice.getState())).toBe(false);
   });
 
+  it("is not shown while clips are held or an older page of them exists, though no model is left (WW1 R2-01)", async () => {
+    saved({ models: models([KOKORO]), clips: [clip()] });
+    await useVoice.getState().load();
+    vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
+    vi.mocked(api.voiceModels).mockResolvedValue(models());
+    await useVoice.getState().deleteModel(KOKORO.id);
+    expect(useVoice.getState().modelId).toBeNull();
+    expect(isFirstRun(useVoice.getState())).toBe(false);
+    // Only an older page: the clips are still there to be read.
+    useVoice.setState({ clips: [], next: "cursor-30" });
+    expect(isFirstRun(useVoice.getState())).toBe(false);
+    // A clip stopped before any piece was made has no card: it is not a clip to keep in sight.
+    useVoice.setState({ clips: [clip({ state: "stopped", piecesDone: 0 })], next: null });
+    expect(isFirstRun(useVoice.getState())).toBe(true);
+  });
+
   it("never shows with a model installed, whichever read found it, and is back when the last model is deleted", async () => {
     saved({ models: models([KOKORO]) });
     await useVoice.getState().load();
@@ -784,6 +800,38 @@ describe("an action for every command", () => {
     expect(useVoice.getState().error?.message).toBe("The clips could not be read.");
   });
 
+  // Task WW1 (R2-34): the backend deletes the voice's row first and only then removes its
+  // recording; refused there, the voice is gone though the call failed.
+  it("a voice deleted whose recording could not be removed leaves the lists and the clips are read again; the refusal is passed on (WW1 R2-34)", async () => {
+    const mira = clip({ id: "c1", seq: 1, voiceLabel: "Mira" });
+    saved({ clips: [mira] });
+    await useVoice.getState().load();
+    useVoice.getState().setVoice({ kind: "own", voiceId: "voice-mira" });
+    const stuck: ErrorInfo = {
+      code: "storage",
+      message: "The voice is deleted, but its recording could not be removed.",
+      nextStep: "You can remove it from the voices folder inside the Voice folder yourself.",
+      details: "",
+    };
+    vi.mocked(api.voiceDeleteVoice).mockRejectedValueOnce(stuck);
+    vi.mocked(api.voiceVoices).mockResolvedValue(VOICES.filter((v) => v.id !== "voice-mira"));
+    vi.mocked(api.voiceClips).mockResolvedValue({ clips: [{ ...mira, voiceLabel: "voice deleted" }], next: null });
+    await expect(useVoice.getState().deleteVoice("voice-mira")).rejects.toEqual(stuck);
+    expect(useVoice.getState().voices.map((v) => v.id)).not.toContain("voice-mira");
+    expect(useVoice.getState().voice).toEqual({ kind: "default" });
+    expect(useVoice.getState().clips[0]?.voiceLabel).toBe("voice deleted");
+  });
+
+  it("a voice the backend would not delete stays listed, and the refusal is passed on (WW1 R2-34)", async () => {
+    await useVoice.getState().load();
+    const refused: ErrorInfo = { code: "storage", message: "The voices could not be saved.", nextStep: "Try again.", details: "" };
+    vi.mocked(api.voiceDeleteVoice).mockRejectedValueOnce(refused);
+    vi.mocked(api.voiceClips).mockClear();
+    await expect(useVoice.getState().deleteVoice("voice-mira")).rejects.toEqual(refused);
+    expect(useVoice.getState().voices.map((v) => v.id)).toContain("voice-mira");
+    expect(api.voiceClips).not.toHaveBeenCalled();
+  });
+
   it("a model prepared takes its place among the installed ones, with its voices", async () => {
     saved({ models: models([QWEN]) });
     await useVoice.getState().load();
@@ -1128,7 +1176,7 @@ describe("Get models: a repository's page, its download, and adding files (Task 
     expect(useVoice.getState()).toMatchObject({ detail: null, getModelsOpen: false });
   });
 
-  it("a repository's download that is done says, on its page, which model it installed", async () => {
+  it("a repository's download that is done says, on its page, which model it installed, on the pair it downloaded only (Task WW1)", async () => {
     await useVoice.getState().load();
     const stop = followVoice();
     await flush();
@@ -1139,9 +1187,18 @@ describe("Get models: a repository's page, its download, and adding files (Task 
       useVoice.getState().downloadRepo(REPO, repoDetail().revision, "chatterbox-turbo-Q4_K_M.gguf", "mmproj-chatterbox-turbo-F16.gguf"),
     ).resolves.toBe("voice-group-chatterbox");
     expect(ipc.listDownloads).toHaveBeenCalled();
-    heard.download!(download({ id: "voice-group-chatterbox", repo: REPO, status: "done", voiceModelId: "repo:0123456789abcdef" }));
+    heard.download!(
+      download({
+        id: "voice-group-chatterbox",
+        repo: REPO,
+        status: "done",
+        voiceModelId: "repo:0123456789abcdef",
+        voiceBackbone: "chatterbox-turbo-Q4_K_M.gguf",
+        voiceMmproj: "mmproj-chatterbox-turbo-F16.gguf",
+      }),
+    );
     await flush();
-    expect(useVoice.getState().repos[REPO]?.installedId).toBe("repo:0123456789abcdef");
+    expect(useVoice.getState().repos[REPO]?.pairs.map((p) => p.installedId)).toEqual(["repo:0123456789abcdef", null]);
     expect(useVoice.getState().doneDownloads).toEqual(["voice-group-chatterbox"]);
     stop();
   });
@@ -1154,17 +1211,24 @@ describe("Get models: a repository's page, its download, and adding files (Task 
     await flush();
     vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail());
     await useVoice.getState().openRepo(REPO);
-    const done = download({ id: "voice-group-chatterbox", repo: REPO, status: "done", voiceModelId: DOWNLOADED.id });
+    const done = download({
+      id: "voice-group-chatterbox",
+      repo: REPO,
+      status: "done",
+      voiceModelId: DOWNLOADED.id,
+      voiceBackbone: "chatterbox-turbo-Q8_0.gguf",
+      voiceMmproj: "mmproj-chatterbox-turbo-F16.gguf",
+    });
     useDownloads.setState({ groups: [done] });
     vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO, DOWNLOADED]));
     heard.download!(done);
     await flush();
-    expect(useVoice.getState().repos[REPO]?.installedId).toBe(DOWNLOADED.id);
+    expect(useVoice.getState().repos[REPO]?.pairs.map((p) => p.installedId)).toEqual([null, DOWNLOADED.id]);
     expect(useVoice.getState().doneDownloads).toEqual(["voice-group-chatterbox"]);
     vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
     vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
     await useVoice.getState().deleteModel(DOWNLOADED.id);
-    expect(useVoice.getState().repos[REPO]?.installedId).toBeNull();
+    expect(useVoice.getState().repos[REPO]?.pairs.map((p) => p.installedId)).toEqual([null, null]);
     expect(useVoice.getState().doneDownloads).toEqual([]);
     stop();
   });
@@ -1173,11 +1237,12 @@ describe("Get models: a repository's page, its download, and adding files (Task 
     const DOWNLOADED = { ...CHATTERBOX, id: "repo:0123456789abcdef", source: "search" as const };
     saved({ models: models([KOKORO, DOWNLOADED]) });
     await useVoice.getState().load();
-    vi.mocked(api.voiceRepo).mockResolvedValue(repoDetail({ installedId: DOWNLOADED.id }));
+    const detail = repoDetail();
+    vi.mocked(api.voiceRepo).mockResolvedValue({ ...detail, pairs: detail.pairs.map((p, i) => (i === 0 ? { ...p, installedId: DOWNLOADED.id } : p)) });
     await useVoice.getState().openRepo(REPO);
     vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
     await useVoice.getState().refreshModels();
-    expect(useVoice.getState().repos[REPO]?.installedId).toBeNull();
+    expect(useVoice.getState().repos[REPO]?.pairs.map((p) => p.installedId)).toEqual([null, null]);
   });
 
   it("opens and closes Add a model file", () => {

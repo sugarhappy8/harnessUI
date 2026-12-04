@@ -24,7 +24,8 @@ import type { VoiceModel } from "./types";
 // Picking a model goes through the store's `pickModel`, which also loads one whose voices are
 // not known yet, as design 6.2 says choosing it does. The sheet opens with focus on the
 // model chosen; the arrow keys move through the models, Enter picks, Esc closes it, and focus
-// goes back to the chip. Every model here runs on this computer, so the sheet has no place
+// goes back to the chip; once a model is deleted, focus goes to the next row (Task WW1). Every
+// model here runs on this computer, so the sheet has no place
 // filter and no search; a voice model's licence is shown where it is downloaded, not here.
 
 const NONE: VoiceModel[] = [];
@@ -131,11 +132,32 @@ function SheetBody(props: { onClose(): void; onHandOff(): void }) {
     useVoice.getState().pickModel(model.id);
     props.onClose();
   };
+  // Where focus goes once a model is deleted (Task WW1, R2-04): the row after it, else the row
+  // before it, else the sheet's heading. The last model deleted takes the composer, and the sheet
+  // with it: focus then goes to the top bar's Get models.
+  const body = useRef<HTMLDivElement>(null);
+  const focusAfterDelete = (ids: string[]) => {
+    const sheet = body.current;
+    if (!shown.current || sheet === null || !sheet.isConnected) {
+      document.querySelector<HTMLElement>("[data-voice-get-models-button]")?.focus();
+      return;
+    }
+    const picks = Array.from(sheet.querySelectorAll<HTMLElement>("[data-sheet-pick]"));
+    const next = ids.map((id) => picks.find((p) => p.dataset.sheetModel === id)).find((p) => p !== undefined);
+    (next ?? document.getElementById(headingId))?.focus();
+  };
   const remove = (model: VoiceModel) => {
     setError(null);
     setDeleting(model.id);
+    const ids = installed.map((m) => m.id);
+    const at = ids.indexOf(model.id);
+    const after = [ids[at + 1], ids[at - 1]].filter((id): id is string => id !== undefined);
     confirmBox(VOICE.models.confirmDelete(model.name))
-      .then((yes) => (yes ? useVoice.getState().deleteModel(model.id) : undefined))
+      .then(async (yes) => {
+        if (!yes) return;
+        await useVoice.getState().deleteModel(model.id);
+        requestAnimationFrame(() => focusAfterDelete(after));
+      })
       .catch((e: unknown) => {
         if (shown.current) setError(toErrorInfo(e));
         else useVoice.getState().fail(e);
@@ -171,12 +193,12 @@ function SheetBody(props: { onClose(): void; onHandOff(): void }) {
   };
 
   return (
-    <div onKeyDown={onKeyDown} className="@container flex min-h-0 flex-auto flex-col">
+    <div ref={body} onKeyDown={onKeyDown} className="@container flex min-h-0 flex-auto flex-col">
       <div className="min-h-0 flex-auto overflow-y-auto px-2 pb-2">
         <section aria-labelledby={headingId}>
           <div className="flex min-w-0 items-center gap-2 px-2 pt-3 pb-1 text-fg-muted">
             <Monitor size={14} aria-hidden />
-            <h3 id={headingId} className="text-section shrink-0 text-fg">
+            <h3 id={headingId} tabIndex={-1} className="text-section shrink-0 text-fg outline-none">
               {VOICE.models.here}
             </h3>
             <span className="ml-auto min-w-0 truncate text-xs">{VOICE.models.tag}</span>
@@ -201,6 +223,7 @@ function SheetBody(props: { onClose(): void; onHandOff(): void }) {
                   <button
                     type="button"
                     data-sheet-pick
+                    data-sheet-model={model.id}
                     aria-current={selected || undefined}
                     onClick={() => pick(model)}
                     className={`flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1.5 pr-1 pl-2 text-left ${FOCUS_RING}`}

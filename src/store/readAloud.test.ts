@@ -39,8 +39,9 @@ interface Asked {
 }
 let asked: Asked[] = [];
 const said = () => asked.map((a) => a.text);
-/** Each sentence asked for, in order, whatever the pieces it went in. */
-const sentencesSaid = () => asked.flatMap((a) => a.text.split("\n"));
+/** Each sentence asked for, in order, whatever the pieces it went in: the sentences of one line
+ *  go in a piece with a space between them, the lines with a line break. */
+const sentencesSaid = () => asked.flatMap((a) => a.text.split(/\n|(?<=[.!?…]) (?=\S)/u));
 
 // The sound jsdom lacks: an `<audio>` that plays when asked and ends when the test says, and the
 // `blob:` addresses made for each sound and let go.
@@ -210,6 +211,17 @@ describe("reading a reply aloud", () => {
     expect(asked.length).toBeGreaterThan(2);
     for (const a of asked) expect(a.text.length).toBeLessThanOrEqual(2000);
     expect(sentencesSaid().join(" ")).toBe(long);
+  });
+
+  it("puts a space between the sentences of one paragraph and a line break between lines, so the engine cuts only where the reply does (Task WW1)", async () => {
+    useReadAloud.getState().play(5, "Dr. Smith said hi. The U.S. Army agreed. They met at noon.\n\nThen they left.");
+    await flush();
+    for (let i = 0; asked[i]; i++) {
+      asked[i]!.answer();
+      await flush();
+      await ended();
+    }
+    expect(said()).toEqual(["Dr. Smith said hi.", "The U.S. Army agreed. They met at noon.\nThen they left."]);
   });
 
   it("plays at the read-aloud speed of Settings → Voice, and follows a change while it reads", async () => {
@@ -530,5 +542,36 @@ describe("Read replies aloud: the reply being written", () => {
     await flush();
     expect(readState(useReadAloud.getState(), LIVE)).toBe("loading");
     expect(said()).toEqual(["One sentence here.", "One sentence here."]);
+  });
+
+  // Task WW1 (R2-11): the failure was dropped once the reply was stored, so a person who looked
+  // away while it was written never learnt why nothing was read.
+  it("moves a failure while the reply is written to the stored reply once it ends, with its words", async () => {
+    useVoice.setState({ prefs: { ...PREFS, readAloud: true } });
+    stored = chat(1, [message(3, "assistant", "An older reply.")]);
+    useApp.setState({ detail: stored });
+    unfollow = followReplies();
+    await send();
+    emit({ type: "content", text: "One sentence here. Two" });
+    await flush();
+    asked[0]!.refuse(ENGINE_STOPPED);
+    await flush();
+    expect(readState(useReadAloud.getState(), LIVE)).toBe("error");
+    emit({ type: "content", text: " sentences here." });
+    stored = chat(1, [
+      message(3, "assistant", "An older reply."),
+      message(4, "user", "Plan a day in Lisbon"),
+      message(5, "assistant", "One sentence here. Two sentences here."),
+    ]);
+    emit({ type: "messageSaved", messageId: 5, role: "assistant" });
+    emit({ type: "finished", status: "complete", message: null });
+    await flush();
+    expect(useApp.getState().generation).toBeNull();
+    // Under the stored reply, not under the reply being written (gone) nor an older one.
+    expect(readState(useReadAloud.getState(), LIVE)).toBe("idle");
+    expect(readState(useReadAloud.getState(), 3)).toBe("idle");
+    expect(readState(useReadAloud.getState(), 5)).toBe("error");
+    expect(useReadAloud.getState().failed["5"]).toEqual(ENGINE_STOPPED);
+    expect(asked).toHaveLength(1);
   });
 });

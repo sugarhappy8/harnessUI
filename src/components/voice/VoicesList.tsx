@@ -7,6 +7,7 @@ import type { ErrorInfo } from "../../lib/types";
 import { UI, VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { nameProblem, useVoice } from "../../store/voice";
+import { ErrorBanner } from "../ErrorBanner";
 import { GHOST_BUTTON, PANEL_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
 import { FOCUS_RING } from "../ui/styles";
 import { lengthWords } from "./Player";
@@ -29,45 +30,78 @@ export function languageName(code: string): string {
   }
 }
 
-/** The person's voices, or a line saying there are none yet. */
+/** The person's voices, or a line saying there are none yet. Task WW1 (R2-34): what the backend
+ *  said of a voice that is gone all the same (deleted, but its recording could not be removed)
+ *  is said over the list, since its row went with it, until it is dismissed or another delete. */
 export function VoicesList() {
   const voices = useVoice((s) => s.voices);
+  const [gone, setGone] = useState<ErrorInfo | null>(null);
+  const note = gone && (
+    <ErrorBanner error={gone} onDismiss={() => setGone(null)} />
+  );
   if (voices.length === 0) {
     return (
-      <div className="flex items-center gap-3.5 rounded-xl border border-border bg-bg-subtle/60 p-4">
-        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent/10 text-accent">
-          <AudioLines size={20} aria-hidden />
-        </span>
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <p className="text-sm font-medium">{VOICE.voices.none}</p>
-          <p className="text-sm text-fg-muted">{VOICE.voices.noneHint}</p>
-        </div>
+      <div className="flex flex-col gap-2">
+        {note}
+        <NoVoices />
       </div>
     );
   }
   return (
-    <ul aria-label={VOICE.voices.title} className="flex flex-col gap-2">
-      {voices.map((voice) => (
-        <VoiceRow key={voice.id} voice={voice} />
-      ))}
-    </ul>
+    <div className="flex flex-col gap-2">
+      {note}
+      <ul aria-label={VOICE.voices.title} className="flex flex-col gap-2">
+        {voices.map((voice) => (
+          <VoiceRow
+            key={voice.id}
+            voice={voice}
+            onDeleting={() => setGone(null)}
+            onGone={setGone}
+          />
+        ))}
+      </ul>
+    </div>
   );
 }
 
-/** One voice: its name and what it is, then Play, Rename and Delete. */
-function VoiceRow(props: { voice: Voice }) {
+/** No voice of the person's yet. */
+function NoVoices() {
+  return (
+    <div className="flex items-center gap-3.5 rounded-xl border border-border bg-bg-subtle/60 p-4">
+      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent/10 text-accent">
+        <AudioLines size={20} aria-hidden />
+      </span>
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <p className="text-sm font-medium">{VOICE.voices.none}</p>
+        <p className="text-sm text-fg-muted">{VOICE.voices.noneHint}</p>
+      </div>
+    </div>
+  );
+}
+
+/** One voice: its name and what it is, then Play, Rename and Delete. `onGone`: what the backend
+ *  said when the voice is gone though its delete was refused (the row goes with the voice). */
+function VoiceRow(props: {
+  voice: Voice;
+  onDeleting(): void;
+  onGone(error: ErrorInfo): void;
+}) {
   const { voice } = props;
   const nameId = useId();
   const problemId = useId();
   const voices = useVoice((s) => s.voices);
-  const read = useCallback(() => useVoice.getState().voiceReference(voice.id), [voice.id]);
+  const read = useCallback(
+    () => useVoice.getState().voiceReference(voice.id),
+    [voice.id],
+  );
   const sound = useSound(read, voice.id);
   // The new name while the voice is renamed; `null` otherwise.
   const [renaming, setRenaming] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
 
-  const problem = renaming === null ? null : nameProblem(renaming, voices, voice.id);
+  const problem =
+    renaming === null ? null : nameProblem(renaming, voices, voice.id);
   const problemWords =
     problem === null || problem.kind === "empty"
       ? null
@@ -103,15 +137,23 @@ function VoiceRow(props: { voice: Voice }) {
     setError(null);
     if (!(await confirmBox(VOICE.voices.confirmDelete(voice.name)))) return;
     setBusy(true);
+    props.onDeleting();
     try {
       await useVoice.getState().deleteVoice(voice.id);
     } catch (e: unknown) {
-      setError(toErrorInfo(e));
-      setBusy(false);
+      // Gone all the same: said over the list. Still there: said in the row.
+      if (useVoice.getState().voices.some((v) => v.id === voice.id)) {
+        setError(toErrorInfo(e));
+        setBusy(false);
+      } else {
+        props.onGone(toErrorInfo(e));
+      }
     }
   };
 
-  const meta = voice.language ? `${lengthWords(voice.seconds)} · ${languageName(voice.language)}` : lengthWords(voice.seconds);
+  const meta = voice.language
+    ? `${lengthWords(voice.seconds)} · ${languageName(voice.language)}`
+    : lengthWords(voice.seconds);
 
   return (
     <li className="flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-surface px-3.5 py-3">
@@ -119,14 +161,28 @@ function VoiceRow(props: { voice: Voice }) {
       {renaming === null ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
           <div className="flex min-w-0 flex-1 flex-col">
-            <span id={nameId} data-voice-name className="truncate text-sm font-medium">
+            <span
+              id={nameId}
+              data-voice-name
+              className="truncate text-sm font-medium"
+            >
               {voice.name}
             </span>
             <span className="text-xs text-fg-muted tabular-nums">{meta}</span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <SoundToggle sound={sound} label={VOICE.voices.play} describedBy={nameId} />
-            <button type="button" aria-describedby={nameId} disabled={busy} onClick={startRename} className={GHOST_BUTTON}>
+            <SoundToggle
+              sound={sound}
+              label={VOICE.voices.play}
+              describedBy={nameId}
+            />
+            <button
+              type="button"
+              aria-describedby={nameId}
+              disabled={busy}
+              onClick={startRename}
+              className={GHOST_BUTTON}
+            >
               <Pencil size={14} aria-hidden />
               {VOICE.voices.rename}
             </button>
@@ -216,17 +272,29 @@ export function VoicesDialog() {
           data-voices-dialog
           // Escape in a name's box leaves the name as it was; it does not close the list.
           onEscapeKeyDown={(e) => {
-            if (e.target instanceof Element && e.target.closest("[data-voice-rename]")) e.preventDefault();
+            if (
+              e.target instanceof Element &&
+              e.target.closest("[data-voice-rename]")
+            )
+              e.preventDefault();
           }}
           onCloseAutoFocus={(e) => {
             e.preventDefault();
-            if (!useVoice.getState().makeVoiceOpen) document.querySelector<HTMLElement>("[data-voice-picker]")?.focus();
+            if (!useVoice.getState().makeVoiceOpen)
+              document
+                .querySelector<HTMLElement>("[data-voice-picker]")
+                ?.focus();
           }}
           className="fixed top-1/2 left-1/2 flex max-h-[min(40rem,92vh)] w-[34rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface text-fg shadow-pop"
         >
           <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3">
-            <Dialog.Title className="text-title">{VOICE.voices.title}</Dialog.Title>
-            <Dialog.Close aria-label={UI.close} className={`rounded-lg p-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}>
+            <Dialog.Title className="text-title">
+              {VOICE.voices.title}
+            </Dialog.Title>
+            <Dialog.Close
+              aria-label={UI.close}
+              className={`rounded-lg p-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
+            >
               <X size={16} aria-hidden />
             </Dialog.Close>
           </div>
@@ -234,7 +302,11 @@ export function VoicesDialog() {
             <VoicesList />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3">
-            <button type="button" className={PANEL_BUTTON} onClick={() => useVoice.getState().showMakeVoice(true)}>
+            <button
+              type="button"
+              className={PANEL_BUTTON}
+              onClick={() => useVoice.getState().showMakeVoice(true)}
+            >
               <Plus size={14} aria-hidden className="text-accent" />
               {VOICE.picker.make}
             </button>

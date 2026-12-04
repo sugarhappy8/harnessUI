@@ -1065,6 +1065,36 @@ const CHAT_MODEL: Record<number, string> = { 6: OTHER_MODEL_PATH, 5: LONG_MODEL_
  *  job, so the header says Studio is using the graphics card (0.3.0 Task P1, item 12). */
 const wait = params.get("wait");
 
+/** `?load=arch`: the loaded model failed to load, as a file of a kind this version's runner has
+ *  not learned fails (no Try again); `?load=memory`: for want of memory (Try again can work). The
+ *  error is the backend's own words for each (crates/runtime/src/llama/failure.rs), Task WW2. */
+const load = params.get("load");
+const LOAD_FAILED: Pick<RuntimeStatus, "state" | "loadFailure" | "error"> | null =
+  load === "arch"
+    ? {
+        state: "failed",
+        loadFailure: { code: "unknown_architecture" },
+        error: {
+          code: "model_load_failed",
+          message: "This version can't open this kind of model yet.",
+          nextStep: "Newer versions come with a newer model runner. Check for updates, or pick another model.",
+          details: "",
+        },
+      }
+    : load === "memory"
+      ? {
+          state: "failed",
+          loadFailure: { code: "out_of_memory" },
+          error: {
+            code: "model_load_failed",
+            message: "This model needs more memory than is free.",
+            nextStep:
+              "Close other programs or pick a smaller download. Lowering How much it can remember in Model settings also helps.",
+            details: "",
+          },
+        }
+      : null;
+
 export const RUNTIME: RuntimeStatus = {
   state: "ready",
   backend: "vulkan",
@@ -1091,6 +1121,7 @@ export const RUNTIME: RuntimeStatus = {
   waitingForStudio: wait === "studio",
   unloadedPath: null,
   placement: null,
+  ...LOAD_FAILED,
 };
 
 export const MODEL_OPTIONS: ModelOption[] = [

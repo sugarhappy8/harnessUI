@@ -1458,6 +1458,9 @@ describe("Voice's words (0.3.0)", () => {
     expect(VOICE.firstRun).toEqual({
       title: "Get a voice model",
       intro: "A voice model speaks your text on this computer: free, and nothing is sent.",
+      // Task WW1: the strip over the clips once the last model is deleted.
+      clipsStay: "Your clips stay here. To make new ones, get a voice model.",
+      choose: "Choose a model",
     });
     expect(VOICE.getModels).toEqual({
       title: "Get models",
@@ -1834,6 +1837,33 @@ describe("the message box's words (0.3.0 F3)", () => {
     const { COMPOSER_WORDS } = await import("./words");
     expect(COMPOSER_WORDS.cantReadPictures).toBe("This model can't read pictures");
     plain(COMPOSER_WORDS.cantReadPictures);
+  });
+});
+
+// [WW2] The chat's own words that are not the message box's, pinned word for word.
+describe("the chat's words (WW2)", () => {
+  it("say a model did not load, and the step that can fix it", async () => {
+    const { CHAT_WORDS } = await import("./words");
+    expect(CHAT_WORDS.loadFailed("Restart the app.")).toBe("The model didn't load. Restart the app.");
+    expect(CHAT_WORDS.loadAgain).toBe("Choose Try again at the top.");
+    expect(CHAT_WORDS.loadAnother).toBe("Choose another model at the top.");
+    for (const words of [CHAT_WORDS.loadFailed(CHAT_WORDS.loadAgain), CHAT_WORDS.loadAnother]) plain(words);
+  });
+
+  it("say a reply waits for an answer, who wrote each message, and name the blocks that scroll", async () => {
+    const { CHAT_WORDS } = await import("./words");
+    expect(CHAT_WORDS.approvalsWaiting(1)).toBe(
+      "The reply is waiting for your approval. The question is at the end of the chat.",
+    );
+    expect(CHAT_WORDS.approvalsWaiting(2)).toBe(
+      "The reply is waiting for 2 approvals. The questions are at the end of the chat.",
+    );
+    expect(CHAT_WORDS.you).toBe("You");
+    expect(CHAT_WORDS.app).toBe("harnessUI");
+    expect(CHAT_WORDS.code).toBe("Code");
+    expect(CHAT_WORDS.table).toBe("Table");
+    expect(CHAT_WORDS.action).toBe("The action in full");
+    for (const n of [1, 2]) plain(CHAT_WORDS.approvalsWaiting(n));
   });
 });
 

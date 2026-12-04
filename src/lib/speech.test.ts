@@ -2,7 +2,8 @@
 // sentences, and the sentences of a reply still being written that can be read already (never
 // half of one until the reply ends).
 import { describe, expect, it } from "vitest";
-import { MAX_SPEAK_CHARS, readySentences, sentences, speechText } from "./speech";
+import { MAX_SPEAK_CHARS, readySentences, sentenceList, sentences, speechText } from "./speech";
+import { READ_ALOUD } from "./words";
 
 describe("speechText: a reply's markdown as the plain words that are read", () => {
   it("drops the marks and keeps the words", () => {
@@ -31,6 +32,16 @@ describe("speechText: a reply's markdown as the plain words that are read", () =
       "See the tram map and a yellow tram.",
     );
     expect(speechText("[Docs][docs]\n\n[docs]: https://example.com")).toBe("Docs");
+  });
+
+  it("reads a bare address as its site's name, never letter by letter (Task WW1)", () => {
+    expect(speechText("See https://example.com/docs/guide?ref=abc")).toBe("See example.com");
+    expect(speechText("Sources: https://www.bbc.co.uk/news/123, <https://docs.rs/tokio/latest>.")).toBe("Sources: bbc.co.uk, docs.rs.");
+    expect(speechText("Go to www.lisboa.pt/tram or [https://carris.pt/en](https://carris.pt/en).")).toBe("Go to lisboa.pt or carris.pt.");
+    // An address with no site's name in it is a link.
+    expect(speechText("Open http://127.0.0.1:8080/x now.")).toBe(`Open ${READ_ALOUD.link} now.`);
+    // A link with words of its own is still read by them; an email address as written.
+    expect(speechText("[the map](https://example.com/map) or ask me@example.com")).toBe("the map or ask me@example.com");
   });
 
   it("reads no HTML: tags are dropped, and a block of HTML is left out", () => {
@@ -86,6 +97,32 @@ describe("sentences: plain words cut where a voice pauses", () => {
   it("does not cut inside a number, before a lower-case word, or after a closing quote's sentence", () => {
     expect(sentences("Version 3.14 is out, e.g. today. Then more.")).toEqual(["Version 3.14 is out, e.g. today.", "Then more."]);
     expect(sentences('He said "Go." Then he left.')).toEqual(['He said "Go."', "Then he left."]);
+  });
+
+  it("keeps a title, an initial and a word of single letters in its sentence, as the voice engine does (Task WW1)", () => {
+    expect(sentences("Dr. Smith said hi. The U.S. Army agreed.")).toEqual(["Dr. Smith said hi.", "The U.S. Army agreed."]);
+    expect(sentences("Mr. Costa and Mrs. Costa met Prof. Lee. They talked.")).toEqual(["Mr. Costa and Mrs. Costa met Prof. Lee.", "They talked."]);
+    expect(sentences("It was Benfica vs. Porto. Benfica won.")).toEqual(["It was Benfica vs. Porto.", "Benfica won."]);
+    expect(sentences("Visit a city, e.g. Paris. Then rest.")).toEqual(["Visit a city, e.g. Paris.", "Then rest."]);
+    expect(sentences("See Fig. 3 for the route. It is short.")).toEqual(["See Fig. 3 for the route.", "It is short."]);
+    // On purpose, as the engine: a cut inside "10 a.m." would be worse than a long sentence.
+    expect(sentences("We met at 10 a.m. Then we left.")).toEqual(["We met at 10 a.m. Then we left."]);
+    expect(sentences("J. K. Rowling wrote it. So did I. Then A. A. Milne did.")).toEqual([
+      "J. K. Rowling wrote it.",
+      "So did I.",
+      "Then A. A. Milne did.",
+    ]);
+    // "No." only before a number, "etc." only before a small letter; a title after a bracket.
+    expect(sentences("See No. 5 for more. No. That is wrong.")).toEqual(["See No. 5 for more.", "No.", "That is wrong."]);
+    expect(sentences("We sold pens, etc. Then we left. (Dr. Who) came.")).toEqual(["We sold pens, etc.", "Then we left.", "(Dr. Who) came."]);
+  });
+
+  it("marks each sentence that starts a line of the reply, where the voice may pause longer (Task WW1)", () => {
+    expect(sentenceList("Dr. Smith said hi. The U.S. Army agreed.\nNext line.")).toEqual([
+      { text: "Dr. Smith said hi.", startsLine: true },
+      { text: "The U.S. Army agreed.", startsLine: false },
+      { text: "Next line.", startsLine: true },
+    ]);
   });
 
   it("cuts after the full stops of Chinese and Japanese, which take no space", () => {

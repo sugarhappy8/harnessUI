@@ -163,3 +163,26 @@ describe("Markdown blocks (0.3.0 C2)", () => {
     }
   });
 });
+
+// WW2 R2-21: a wide code block or table scrolls inside its own frame, and only a pointer could
+// scroll it: WebKit, which Tauri uses on macOS and Linux, does not let the keyboard reach a box
+// that scrolls. Each is a named region the keyboard can reach, with the focus ring.
+describe("Markdown blocks that scroll, for the keyboard (WW2 R2-21)", () => {
+  it("lets the keyboard reach a code block's code", () => {
+    const { container } = render(<Markdown text={"```\n" + "x".repeat(400) + "\n```"} />);
+    const code = within(container).getByRole("region", { name: "Code" });
+    expect(code).toBe(container.querySelector("pre"));
+    expect(code.tabIndex).toBe(0);
+    expect(code.className).toContain("focus-visible:ring-2");
+    // Copy code still copies the code alone.
+    expect(code.textContent).toBe("x".repeat(400) + "\n");
+  });
+
+  it("lets the keyboard reach a table's frame", () => {
+    const { container } = render(<Markdown text={"| a | b |\n| --- | --- |\n| 1 | 2 |"} />);
+    const frame = within(container).getByRole("region", { name: "Table" });
+    expect(frame).toBe(container.querySelector("table")!.parentElement);
+    expect(frame.tabIndex).toBe(0);
+    expect(frame.className).toContain("focus-visible:ring-2");
+  });
+});

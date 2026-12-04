@@ -427,6 +427,7 @@ export function repoDetail(patch: Partial<VoiceRepoDetail> = {}): VoiceRepoDetai
         sizeBytes: 640_000_000,
         label: "Q4_K_M",
         fit: "comfortable",
+        installedId: null,
       },
       {
         backbone: "chatterbox-turbo-Q8_0.gguf",
@@ -434,12 +435,12 @@ export function repoDetail(patch: Partial<VoiceRepoDetail> = {}): VoiceRepoDetai
         sizeBytes: 1_000_000_000,
         label: "Q8_0",
         fit: "tight",
+        installedId: null,
       },
     ],
     chosen: 0,
     licence: MIT,
     gated: false,
-    installedId: null,
     ...patch,
   };
 }

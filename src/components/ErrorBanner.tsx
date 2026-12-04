@@ -19,6 +19,8 @@ export function ErrorBanner(props: {
   /** The one thing to do about it, as a button. With `delayMs`, clicks on it are ignored for
    *  that long after it appears and after the app brings its window back (`useInputDelay`). */
   action?: { label: string; onClick: () => void; delayMs?: number };
+  /** A second thing to do, beside the first in a quieter button (Task WW1). */
+  also?: { label: string; onClick: () => void };
 }) {
   const notice = props.tone === "notice";
   const [copied, setCopied] = useState(false);
@@ -50,7 +52,7 @@ export function ErrorBanner(props: {
       <div className="min-w-0 flex-1 pt-1.5">
         <p className="font-medium break-words">{props.error.message}</p>
         {props.error.nextStep && <p className="break-words text-fg-muted">{props.error.nextStep}</p>}
-        {(props.action || props.error.details) && (
+        {(props.action || props.also || props.error.details) && (
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
             {props.action &&
               (props.action.delayMs === undefined ? (
@@ -62,6 +64,11 @@ export function ErrorBanner(props: {
               ) : (
                 <DelayedAction label={props.action.label} onClick={props.action.onClick} delayMs={props.action.delayMs} />
               ))}
+            {props.also && (
+              <button type="button" className={CARD_BUTTON} onClick={props.also.onClick}>
+                {props.also.label}
+              </button>
+            )}
             {props.error.details && (
               <button type="button" className={`${CARD_BUTTON} text-fg-muted`} onClick={() => void copy()}>
                 {copied ? "Copied" : "Copy details"}

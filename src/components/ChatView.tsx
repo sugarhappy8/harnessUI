@@ -1,7 +1,7 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Brain, ChevronRight, FileText, PanelRight, Settings2 } from "lucide-react";
 import * as ipc from "../lib/ipc";
-import { aboutWords, CANT_OPEN, COMPOSER_WORDS, switchWaitingReason } from "../lib/words";
+import { aboutWords, CANT_OPEN, CHAT_WORDS, COMPOSER_WORDS, retryCanWork, switchWaitingReason } from "../lib/words";
 import { NO_REPLY, useApp, toErrorInfo, turnChatId } from "../store/app";
 import { followReplies } from "../store/readAloud";
 import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
@@ -49,8 +49,8 @@ export function replyModelName(modelRef: string | null, options: ModelOption[]):
   return /^remote:\d+:(.+)$/.exec(modelRef)?.[1] ?? null;
 }
 
-/** [0.3.0 C2] The small line above a reply: the app's mark and, when the stored reply says which
- *  model wrote it, that model's name. A reply still being written, and one stored before replies
+/** [0.3.0 C2] The small line above a reply: the app's mark (and its name, out of sight, for a
+ *  screen reader) and, when the stored reply says which model wrote it, that model's name. A reply still being written, and one stored before replies
  *  kept their model, has the mark alone: never the chat's model of now, which may not be the one
  *  that wrote it (a chat can change models, also while a reply is written). Memoised: it is not
  *  drawn again for each piece of a reply being written. */
@@ -60,6 +60,8 @@ const ReplyAuthor = memo(function ReplyAuthor(props: { modelRef: string | null }
   return (
     <div data-reply-author className="enter flex min-w-0 items-center gap-2">
       <BrandMark size={18} />
+      {/* [WW2 R2-23] Who wrote it, for a screen reader: the mark above is not read. */}
+      <span className="sr-only">{name !== null ? `${CHAT_WORDS.app}, ` : CHAT_WORDS.app}</span>
       {name !== null && (
         <bdi dir="ltr" className="truncate text-meta" title={visiblePath(name)}>
           {visiblePath(name)}
@@ -289,8 +291,12 @@ export function ChatView() {
   const shown = messages.slice(hidden);
   const live = generation && detail && generation.chatId === detail.chat.id ? generation : null;
   // [0.3.0 C2] The reply being written goes on from its steps already stored (the chat's last
-  // message is the model's): it follows them under the reply's one line.
-  const liveContinues = messages[messages.length - 1]?.role === "assistant";
+  // message is the model's): it follows them under the reply's one line. [WW2, R1-4] Only steps
+  // stored since this turn began are its own: until then the chat can still end with the reply
+  // Regenerate replaces, or the last turn's, and the reply being written is a reply of its own.
+  const lastShown = messages[messages.length - 1];
+  const liveContinues =
+    lastShown?.role === "assistant" && (live?.since == null || lastShown.id > live.since);
   const chatApprovals = approvals.filter((a) => detail && a.chatId === detail.chat.id);
   // [0.0.7 P6] The running turn's messages come after its chat's last user message (ids grow
   // along a branch): a call stored before it without a result (the app closed while it ran)
@@ -445,6 +451,12 @@ export function ChatView() {
     disabledReason = "The model is still loading…";
   else if (modelRef.startsWith("local:") && runtime?.state === "stopped" && runtime.unloadedPath)
     disabledReason = "The model was unloaded to free memory. Choose Load at the top to load it again.";
+  // [WW2, R2-17] The chat's own model failed to load: the step that can fix it, the failure's
+  // own, else what the header offers (RuntimeIndicator: no Try again when it cannot work).
+  else if (mine && runtime?.state === "failed")
+    disabledReason = CHAT_WORDS.loadFailed(
+      runtime.error?.nextStep || (retryCanWork(runtime.loadFailure) ? CHAT_WORDS.loadAgain : CHAT_WORDS.loadAnother),
+    );
   else if (modelRef.startsWith("local:") && runtime?.state !== "ready")
     disabledReason = "The model is not loaded. Pick it again from the list above.";
   // [0.0.7 P6] The app writes one reply at a time; the line above the box names the chat.
@@ -492,7 +504,15 @@ export function ChatView() {
       ),
     [send],
   );
-  const onRegenerate = useCallback((id: number) => void regenerate(id), [regenerate]);
+  // [WW2 R2-19] Regenerate goes away while the new reply is written: the message box takes the
+  // keyboard's place, not the page.
+  const onRegenerate = useCallback(
+    (id: number) => {
+      window.dispatchEvent(new Event("app:focus-input"));
+      void regenerate(id);
+    },
+    [regenerate],
+  );
   const onSwitchBranch = useCallback((id: number) => void switchBranch(id), [switchBranch]);
 
   return (
@@ -791,6 +811,12 @@ export function ChatView() {
           </button>
         )}
       </div>
+      {/* [WW2 R2-18] The cards above sit in the reply's live region, which says nothing while
+          the reply is written (aria-busy): a reply that waits for an answer is said here,
+          politely, without moving anyone's focus. Always there, so a change is heard. */}
+      <p data-approval-status aria-live="polite" aria-atomic="true" className="sr-only">
+        {chatApprovals.length > 0 ? CHAT_WORDS.approvalsWaiting(chatApprovals.length) : ""}
+      </p>
 
       {detail && stopped && (
         // [0.0.7 P6] Why this chat's last turn stopped: kept with the chat, so it never shows

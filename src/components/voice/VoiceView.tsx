@@ -1,19 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import * as ipc from "../../lib/ipc";
 import { VOICE } from "../../lib/words";
 import { useStudio } from "../../store/studio";
-import { followVoice, isFirstRun, useVoice, voicesUnsure } from "../../store/voice";
+import { engineFailure, followVoice, isFirstRun, noModelLeft, useVoice, voicesUnsure } from "../../store/voice";
 import { ErrorBanner } from "../ErrorBanner";
 import { AddFiles } from "./AddFiles";
 import { Clips } from "./Clips";
 import { Composer } from "./Composer";
-import { FirstRun } from "./EmptyStates";
+import { FirstRun, NoModelStrip } from "./EmptyStates";
 import { GetModelsView } from "./GetModels";
 import { MakeVoice } from "./MakeVoice";
 import { ProcessorNote, TopBar } from "./TopBar";
 import { chosenModel } from "./VoicePicker";
 import { VoicesDialog } from "./VoicesList";
-import type { VoiceEngineStatus } from "./types";
 
 // Voice's view (0.3.0 Task W1, design 6.1). It mirrors Studio's (studio/StudioView.tsx): the top
 // bar (TopBar.tsx) with, under it, the line that says why Voice runs on the processor; then the
@@ -28,6 +27,8 @@ import type { VoiceEngineStatus } from "./types";
 // run has no text box and nothing to press but the models' own buttons. A model that finishes
 // installing is chosen by the store as it reads the models, whether Voice is shown then (the
 // composer takes the first run's place, with the cursor in its text box) or shown again later.
+// Task WW1 (R2-01): with clips made and no model left, the clips stay in sight, and a short strip
+// over them takes the composer's place (EmptyStates.tsx `NoModelStrip`).
 //
 // A model that clones and was never loaded may have a voice of its own or none, and until that
 // is known the composer cannot say what Create would speak with. So shown with such a model
@@ -53,6 +54,7 @@ export function VoiceView() {
   const shown = useStudio((s) => s.view === "voice");
   const loaded = useVoice((s) => s.loaded);
   const firstRun = useVoice(isFirstRun);
+  const noModel = useVoice(noModelLeft);
   const getModelsOpen = useVoice((s) => s.getModelsOpen);
   const startedClip = useVoice((s) => s.startedClip);
   const makeVoiceOpen = useVoice((s) => s.makeVoiceOpen);
@@ -136,14 +138,17 @@ export function VoiceView() {
                     <FirstRun />
                   </div>
                 ) : (
-                  <Clips />
+                  <>
+                    {noModel && <NoModelStrip />}
+                    <Clips />
+                  </>
                 ))}
             </div>
           )}
         </main>
-        {/* Only once a model is chosen: the first run has no text box. Get models is a full
-            view: no composer under it. */}
-        {loaded && !getModelsOpen && !firstRun && (
+        {/* Only once a model is chosen: the first run has no text box, nor have clips kept
+            with no model left. Get models is a full view: no composer under it. */}
+        {loaded && !getModelsOpen && !firstRun && !noModel && (
           <div className="shrink-0 px-4 pt-1 pb-3">
             <Composer onMakeVoice={openMakeVoice} onManageVoices={openVoices} />
           </div>
@@ -168,13 +173,13 @@ function openVoices() {
 
 /** The section's banner: what an action or a read said went wrong, until it is dismissed (a
  *  first read that failed offers *Try again*); else why the voice engine failed, for as long as
- *  it has not run again (or until that is dismissed). */
+ *  it has not run again (or until that is dismissed). Task WW1 (R1-2): the dismissal is kept in
+ *  the store (`engineFailure`), not here: this banner is drawn in two places (over Get models and
+ *  over the clips), and the same failure read again is still the one put away. */
 function Banner() {
   const error = useVoice((s) => s.error);
   const loaded = useVoice((s) => s.loaded);
-  const engine = useVoice((s) => s.engine);
-  // The failed status put away: a later failure is another status, and shows again.
-  const [putAway, setPutAway] = useState<VoiceEngineStatus | null>(null);
+  const failure = useVoice(engineFailure);
 
   if (error !== null) {
     const again = () => {
@@ -189,8 +194,8 @@ function Banner() {
       <ErrorBanner error={error} action={{ label: VOICE.tryAgain, onClick: again }} />
     );
   }
-  if (engine !== null && engine.state === "failed" && engine.error !== null && engine !== putAway) {
-    return <ErrorBanner error={engine.error} onDismiss={() => setPutAway(engine)} />;
+  if (failure !== null) {
+    return <ErrorBanner error={failure} onDismiss={() => useVoice.getState().dismissEngine()} />;
   }
   return null;
 }

@@ -215,7 +215,8 @@
         "mmproj": "string",
         "sizeBytes": "number",
         "label": "string",
-        "fit": "\"comfortable\" | \"tight\" | \"tooBig\" | \"unknown\""
+        "fit": "\"comfortable\" | \"tight\" | \"tooBig\" | \"unknown\"",
+        "installedId": "string | null"
       }
     },
     "VoiceRepoDetail": {
@@ -226,8 +227,7 @@
         "pairs": "VoicePair[]",
         "chosen": "number | null",
         "licence": "Licence | null",
-        "gated": "boolean",
-        "installedId": "string | null"
+        "gated": "boolean"
       }
     },
     "VoiceFilesInspection": {
@@ -521,7 +521,13 @@
   },
   "webviewTests": [
     "voice_no_model",
-    "voice_cancelled"
+    "voice_cancelled",
+    "voice_engine_failed",
+    "voice_not_cloning",
+    "voice_needs_voice",
+    "voice_audio_unreadable",
+    "voice_cant_run",
+    "voice_model"
   ],
   "limits": {
     "clipChars": 20000,

@@ -3,7 +3,8 @@
 // reason in the error line above, and a Stop the app could not do says so.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ChatDetail, ErrorInfo, MessageDto, RuntimeStatus, TurnStreamEvent } from "../lib/types";
+import type { ApprovalRequest, ChatDetail, ErrorInfo, MessageDto, RuntimeStatus, TurnStreamEvent } from "../lib/types";
+import { CHAT_WORDS } from "../lib/words";
 import { RUN } from "./studio/fixtures/models";
 
 type OnEvent = (e: TurnStreamEvent) => void;
@@ -568,5 +569,170 @@ describe("what is written in the message box", () => {
     });
     expect(box().value).toBe("");
     expect(screen.queryByRole("img", { name: "lighthouse-1.png" })).toBeNull();
+  });
+});
+
+// [WW2, R1-4] Regenerate writes a new reply in place of the newest one, which stays on screen
+// until the first step of the new one is stored. The new one read as a second step of the old
+// reply: close under it, with no line of its own. It is a reply of its own, so it has its own
+// line and the turns' gap, until a step of it is stored; then its next steps follow that one.
+describe("a reply written again", () => {
+  const lines = () => [...document.querySelectorAll<HTMLElement>("[data-reply-author]")];
+  /** The block of the reply being written: the one that holds `text`. */
+  const liveBlock = (text: string) => screen.getByText(text).closest(".enter-fade") as HTMLElement;
+
+  it("has its own line and the turns' gap under the reply it replaces, and its later steps follow it", async () => {
+    const old: MessageDto = { ...message(2, "assistant", "The old answer."), modelRef: `local:${A}` };
+    show(chat(1, `local:${A}`, [message(1, "user", "Why is the sky blue?"), old]));
+    let send: OnEvent = () => undefined;
+    ipcMock.regenerate.mockImplementation((_chat, _message, onEvent) => {
+      send = onEvent;
+      return new Promise<void>(() => undefined);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+    });
+    await act(async () => {
+      send({ type: "started", userMessageId: null });
+      send({ type: "content", text: "Light scatters." });
+    });
+    // The old reply's line, and the new reply's own.
+    expect(lines()).toHaveLength(2);
+    expect(liveBlock("Light scatters.").firstElementChild).toBe(lines()[1]);
+    expect(liveBlock("Light scatters.").classList.contains("-mt-4.5")).toBe(false);
+
+    // Its first step is stored (a tool call): the chat shows the new reply in place of the old.
+    const step: MessageDto = {
+      ...message(3, "assistant", "Light scatters."),
+      parentId: 1,
+      modelRef: `local:${A}`,
+      toolCalls: [{ id: "c1", name: "read_file", arguments: {}, recovered: false }],
+    };
+    fixtures.details.set(1, chat(1, `local:${A}`, [message(1, "user", "Why is the sky blue?"), step]));
+    await act(async () => {
+      send({ type: "messageSaved", messageId: 3, role: "assistant" });
+    });
+    await act(async () => {
+      send({ type: "content", text: "Blue the most." });
+    });
+    // Its next step goes on under the stored one's line, closely, as any reply of several steps.
+    expect(screen.queryByText("The old answer.")).toBeNull();
+    expect(lines()).toHaveLength(1);
+    expect(liveBlock("Blue the most.").classList.contains("-mt-4.5")).toBe(true);
+  });
+
+  it("after a send, has its own line while the chat still ends with the last reply", async () => {
+    const last: MessageDto = { ...message(2, "assistant", "Hello."), modelRef: `local:${A}` };
+    show(chat(1, `local:${A}`, [message(1, "user", "Hi"), last]));
+    let send: OnEvent = () => undefined;
+    ipcMock.sendMessage.mockImplementation((_opts, onEvent) => {
+      send = onEvent;
+      return new Promise<void>(() => undefined);
+    });
+    type("And then?");
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+    });
+    // Before the app has stored the message, the chat still ends with the last reply.
+    await act(async () => {
+      send({ type: "content", text: "Then this." });
+    });
+    expect(lines()).toHaveLength(2);
+    expect(liveBlock("Then this.").firstElementChild).toBe(lines()[1]);
+  });
+});
+
+// WW2 R2-19: Regenerate, Send and Stop each take themselves away (another button takes the
+// place, or none while the reply is written), and the keyboard's place fell to the page. The
+// message box takes it.
+describe("the focus after Regenerate, Send and Stop (WW2 R2-19)", () => {
+  /** Focuses `button` as the keyboard would, then presses it. */
+  async function press(button: HTMLElement) {
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    await act(async () => {
+      fireEvent.click(button);
+    });
+  }
+  /** The reply never ends by itself. */
+  function endless(_opts: unknown, onEvent: OnEvent) {
+    onEvent({ type: "started", userMessageId: 9 });
+    return new Promise<void>(() => undefined);
+  }
+
+  it("goes to the message box after Regenerate", async () => {
+    ipcMock.regenerate.mockImplementation(() => new Promise<void>(() => undefined));
+    show(chat(1, `local:${A}`, [message(1, "user", "Why?"), message(2, "assistant", "Because.")]));
+    await press(screen.getByRole("button", { name: "Regenerate" }));
+    expect(ipcMock.regenerate).toHaveBeenCalled();
+    expect(document.activeElement).toBe(box());
+  });
+
+  it("goes to the message box after Send, and after Stop", async () => {
+    ipcMock.sendMessage.mockImplementation(endless);
+    show(chat(1, `local:${A}`));
+    type("hi");
+    await press(screen.getByRole("button", { name: "Send" }));
+    expect(ipcMock.sendMessage).toHaveBeenCalled();
+    expect(document.activeElement).toBe(box());
+    await press(await screen.findByRole("button", { name: "Stop" }));
+    expect(ipcMock.stopGeneration).toHaveBeenCalledWith(1);
+    expect(document.activeElement).toBe(box());
+  });
+});
+
+// WW2 R2-18: a card that asks for an answer sat inside the reply's live region, which says
+// nothing while the reply is written (aria-busy), so a screen reader never heard that the
+// reply waited. A polite status outside it says so, and moves nobody's focus.
+describe("a reply that waits for an approval (WW2 R2-18)", () => {
+  function approval(id: string, chatId: number): ApprovalRequest {
+    return {
+      id,
+      chatId,
+      callId: `call-${id}`,
+      server: "terminal",
+      tool: "run_command",
+      summary: "Run a command",
+      preview: "rm -rf build",
+      card: "grantable",
+      reason: "normal",
+    } as ApprovalRequest;
+  }
+  const status = () => document.querySelector<HTMLElement>("[data-approval-status]");
+
+  it("is said in a polite status outside the reply being written, there before the card comes", async () => {
+    ipcMock.sendMessage.mockImplementation((_opts, onEvent) => {
+      onEvent({ type: "started", userMessageId: 9 });
+      return new Promise<void>(() => undefined);
+    });
+    show(chat(1, `local:${A}`));
+    type("Clean the build");
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+    });
+    // Mounted and quiet before anything waits, so what it says next is heard.
+    expect(status()).not.toBeNull();
+    expect(status()!.getAttribute("aria-live")).toBe("polite");
+    expect(status()!.textContent).toBe("");
+    expect(document.querySelector("[aria-busy='true']")).not.toBeNull();
+    const typing = box();
+    typing.focus();
+    act(() => useApp.setState({ approvals: [approval("a1", 1)] }));
+    expect(status()!.textContent).toBe(CHAT_WORDS.approvalsWaiting(1));
+    expect(status()!.closest("[aria-busy='true']")).toBeNull();
+    expect(status()!.closest("[data-chat-scroller]")).toBeNull();
+    expect(status()!.className.split(" ")).toContain("sr-only");
+    // Whoever was typing goes on typing.
+    expect(document.activeElement).toBe(typing);
+    act(() => useApp.setState({ approvals: [approval("a1", 1), approval("a2", 1)] }));
+    expect(status()!.textContent).toBe(CHAT_WORDS.approvalsWaiting(2));
+    act(() => useApp.setState({ approvals: [] }));
+    expect(status()!.textContent).toBe("");
+  });
+
+  it("says nothing of another chat's card", () => {
+    show(chat(1, `local:${A}`));
+    act(() => useApp.setState({ approvals: [approval("a1", 2)] }));
+    expect(status()!.textContent).toBe("");
   });
 });

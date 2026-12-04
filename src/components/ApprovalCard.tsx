@@ -1,10 +1,12 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ShieldAlert, ShieldQuestion } from "lucide-react";
 import type { ApprovalRequest, KeepAsking } from "../lib/types";
 import { useApprovalMode, useChatMode } from "../lib/approvalMode";
 import { toErrorInfo, useApp } from "../store/app";
 import { useInputDelay } from "../lib/useInputDelay";
+import { CHAT_WORDS } from "../lib/words";
 import { BOX, GHOST_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
+import { FOCUS_RING } from "./ui/styles";
 
 /**
  * Clicks and keys on a card are ignored for this long after it appears (13.3), and again
@@ -73,12 +75,22 @@ export function ApprovalCard(props: {
   // A card should not appear in Full access at all; if one does, it reads as in Allow all.
   const allowAll = useChatMode(request.chatId) !== "ask";
   const denyRef = useRef<HTMLButtonElement>(null);
+  // [WW2 R2-19] Add a note goes away as the note's box shows: the box takes the focus.
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (showNote) noteRef.current?.focus();
+  }, [showNote]);
+  /** Gives the answer, then the message box takes the keyboard's place: the card goes away. */
+  const answer = (d: "allowOnce" | "allowForChat" | "deny", note: string | null) => {
+    props.onDecide(d, note);
+    window.dispatchEvent(new Event("app:focus-input"));
+  };
 
   const reason = reasonText(request, allowAll);
   const always = request.card === "onceOnly";
   const decide = (d: "allowOnce" | "allowForChat" | "deny") => {
     if (!armedRef.current) return;
-    props.onDecide(d, d === "deny" && note.trim() ? note.trim() : null);
+    answer(d, d === "deny" && note.trim() ? note.trim() : null);
   };
   // "Allow all in this chat": the chat is switched first, and only then is this card
   // approved. If the switch is refused, nothing is approved.
@@ -86,7 +98,7 @@ export function ApprovalCard(props: {
     void useApprovalMode
       .getState()
       .setMode(request.chatId, "allowAll")
-      .then(() => props.onDecide("allowOnce", null))
+      .then(() => answer("allowOnce", null))
       .catch((e) => useApp.getState().showError(toErrorInfo(e)));
   };
 
@@ -118,9 +130,13 @@ export function ApprovalCard(props: {
           {reason && <p className="mt-1.5">{reason}</p>}
         </div>
       </div>
+      {/* [WW2 R2-21] It scrolls when long: the keyboard can reach it and scroll it. */}
       <pre
         id={`approval-${request.id}-preview`}
-        className="mt-3 max-h-64 overflow-auto rounded-lg border border-border bg-bg-subtle p-2.5 font-mono text-xs whitespace-pre-wrap break-all"
+        role="region"
+        aria-label={CHAT_WORDS.action}
+        tabIndex={0}
+        className={`mt-3 max-h-64 overflow-auto rounded-lg border border-border bg-bg-subtle p-2.5 font-mono text-xs whitespace-pre-wrap break-all ${FOCUS_RING}`}
       >
         {request.preview}
       </pre>
@@ -128,6 +144,7 @@ export function ApprovalCard(props: {
         <label className="mt-3 block text-meta">
           Note for the model (optional)
           <textarea
+            ref={noteRef}
             value={note}
             onChange={(e) => setNote(e.target.value)}
             rows={2}

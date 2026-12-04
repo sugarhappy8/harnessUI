@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ChatDetail, ErrorInfo, MessageDto, ModelOption, RuntimeStatus, ToolCallDto } from "../lib/types";
+import { CHAT_WORDS } from "../lib/words";
 import { HEADER_CONTROL } from "./ui/styles";
 
 // The header's own components talk to the backend; the chat's layout is what is tested here.
@@ -632,11 +633,20 @@ describe("who wrote a reply (0.3.0 C2)", () => {
   const rowOf = (id: number) => document.querySelector(`[data-message="${id}"]`)!.closest(".message-row") as HTMLElement;
   /** The app's mark in a line: the brand mark at 18 px, not read aloud. */
   const markOf = (line: HTMLElement) => line.querySelector<HTMLElement>(".brand-gradient[aria-hidden]");
+  /** [WW2 R2-23] What a line says only to a screen reader: who wrote the reply. */
+  const said = (line: HTMLElement) => line.querySelector<HTMLElement>(".sr-only")!;
+  /** What a line shows: the model's name, if any. */
+  const shown = (line: HTMLElement) => line.querySelector("bdi")?.textContent ?? "";
 
   it("names the model that wrote the reply, as the chat's list names it", () => {
     useApp.setState({ modelOptions: LISTED });
     show(detail(QWEN, null, [message(1, "user", "hi"), reply(2, "hello", QWEN), message(3, "user", "again"), reply(4, "yes", OPUS)]));
-    expect(lines().map((l) => l.textContent)).toEqual(["Qwen3-8B-Q4_K_M.gguf", "Claude Opus 5.5 · Anthropic"]);
+    // [WW2 R2-23] Read as the app and the model; the app's name is out of sight.
+    expect(lines().map((l) => l.textContent)).toEqual([
+      "harnessUI, Qwen3-8B-Q4_K_M.gguf",
+      "harnessUI, Claude Opus 5.5 · Anthropic",
+    ]);
+    for (const line of lines()) expect(said(line).className.split(" ")).toContain("sr-only");
     // Each is the first thing in its reply's row, above the reply, with the mark.
     expect(rowOf(2).firstElementChild).toBe(lines()[0]);
     expect(rowOf(4).firstElementChild).toBe(lines()[1]);
@@ -659,7 +669,7 @@ describe("who wrote a reply (0.3.0 C2)", () => {
         reply(6, "f", "remote:9:org/model:free"),
       ]),
     );
-    expect(lines().map((l) => l.textContent)).toEqual(["Mistral-7B.Q5_K_M.gguf", "gemma-4-12b-it-Q4_K_M.gguf", "org/model:free"]);
+    expect(lines().map(shown)).toEqual(["Mistral-7B.Q5_K_M.gguf", "gemma-4-12b-it-Q4_K_M.gguf", "org/model:free"]);
   });
 
   it("shows only the mark when the reply does not say which model wrote it", () => {
@@ -667,7 +677,8 @@ describe("who wrote a reply (0.3.0 C2)", () => {
     show(detail(QWEN, null, [message(1, "user", "hi"), reply(2, "hello", null)]));
     expect(lines()).toHaveLength(1);
     expect(markOf(lines()[0]!)).toBeTruthy();
-    expect(lines()[0]!.textContent).toBe("");
+    // [WW2 R2-23] Only the app's name, out of sight, for a screen reader.
+    expect(lines()[0]!.textContent).toBe(CHAT_WORDS.app);
     // Not the chat's model of now, as if it had written this reply.
     expect(document.body.textContent).not.toContain("Qwen3");
   });
@@ -680,7 +691,7 @@ describe("who wrote a reply (0.3.0 C2)", () => {
     expect(lines()).toHaveLength(odd.length);
     for (const line of lines()) {
       expect(markOf(line)).toBeTruthy();
-      expect(line.textContent).toBe("");
+      expect(line.textContent).toBe(CHAT_WORDS.app);
     }
     for (const ref of odd) expect(document.body.textContent).not.toContain(ref);
   });
@@ -688,7 +699,7 @@ describe("who wrote a reply (0.3.0 C2)", () => {
   it("keeps an older reply's own model after the chat changed to another", () => {
     useApp.setState({ modelOptions: LISTED });
     show(detail(OPUS, null, [message(1, "user", "hi"), reply(2, "hello", QWEN)]));
-    expect(lines().map((l) => l.textContent)).toEqual(["Qwen3-8B-Q4_K_M.gguf"]);
+    expect(lines().map(shown)).toEqual(["Qwen3-8B-Q4_K_M.gguf"]);
     expect(document.body.textContent).not.toContain("Claude Opus");
   });
 
@@ -754,7 +765,8 @@ describe("who wrote a reply (0.3.0 C2)", () => {
     render(<ChatView />);
     expect(lines()).toHaveLength(1);
     expect(markOf(lines()[0]!)).toBeTruthy();
-    expect(lines()[0]!.textContent).toBe("");
+    // [WW2 R2-23] The reply being written is said to be the app's too.
+    expect(lines()[0]!.textContent).toBe(CHAT_WORDS.app);
     // Above the words being written.
     expect(lines()[0]!.parentElement!.textContent).toContain("It is the missing");
     expect(lines()[0]!.parentElement!.firstElementChild).toBe(lines()[0]);

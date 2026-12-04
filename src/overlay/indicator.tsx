@@ -26,7 +26,7 @@ function Indicator() {
       <button
         type="button"
         onClick={() => void invoke("overlay_stop")}
-        className="rounded-full bg-danger px-3 py-1 font-medium text-white"
+        className="rounded-full bg-danger px-3 py-1 font-medium text-danger-fg hover:bg-danger-hover"
       >
         Stop
       </button>

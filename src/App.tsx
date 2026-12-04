@@ -37,6 +37,8 @@ export default function App() {
   const [modelsOpen, setModelsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  // Each Ctrl/⌘ K: the list's search takes the focus once the list is there (it may be hidden).
+  const [searchAsked, setSearchAsked] = useState(0);
   // null while loading; true once first run was completed or skipped.
   const [firstRunDone, setFirstRunDone] = useState<boolean | null>(ipc.isTauri() ? null : true);
   const { refreshChats, refreshModelOptions, setRuntime, newChat, stop, showError, error } = useApp();
@@ -89,6 +91,11 @@ export default function App() {
       .catch(() => setFirstRunDone(true));
     return unlisten;
   }, [refreshChats, refreshModelOptions, setRuntime, showError]);
+
+  // After the render that showed the list: its own effects ran first, so it hears this.
+  useEffect(() => {
+    if (searchAsked > 0) window.dispatchEvent(new Event("app:focus-search"));
+  }, [searchAsked]);
 
   useEffect(() => {
     const onOpenModels = () => setModelsOpen(true);
@@ -165,7 +172,8 @@ export default function App() {
         void newChat();
       } else if (mod && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        window.dispatchEvent(new Event("app:focus-search"));
+        setSidebarOpen(true);
+        setSearchAsked((n) => n + 1);
       } else if (mod && event.key.toLowerCase() === "l") {
         event.preventDefault();
         useStudio.getState().showChat();

@@ -1021,12 +1021,30 @@ class VoiceDocs(unittest.TestCase):
                 self.assertEqual(quote, f'"{label}"', f"{rel}: a quote of the label differs from AI_COMMENT")
 
     def test_security_and_the_readme_agree_that_nothing_read_aloud_is_kept(self):
-        sentences = re.split(r"(?<=[.!?])\s+", self.part("SECURITY.md"))
+        sentences = re.split(r"(?<=[.!?])\s+", flat(self.part("SECURITY.md")))
         aloud = [s for s in sentences if "every sound read aloud" in s]
         self.assertEqual(len(aloud), 1, "SECURITY.md: one sentence names every sound read aloud")
-        self.assertIn("every sound read aloud, though it is not saved, is a WAV file", aloud[0],
-                      "SECURITY.md: the label's sentence says the sound read aloud is not saved")
+        self.assertEqual("So is every sound read aloud, though that sound is not saved.", aloud[0],
+                         "SECURITY.md: the label's sentence says the sound read aloud is not saved")
+        # [WW2] The aside is the read-aloud sound's alone: the sentence about clips, which are
+        # saved, says nothing of not being saved.
+        clips = [s for s in sentences if "Every clip" in s]
+        self.assertEqual(len(clips), 1, "SECURITY.md: one sentence names every clip")
+        self.assertTrue(clips[0].endswith("Every clip is a WAV file that says in itself that it was made by AI."), clips[0])
         self.assertIn("Nothing read aloud is kept.", self.part("README.md"))
+
+    def test_no_doc_says_the_token_goes_to_a_mirror(self):
+        # [WW2, R1-5] The client keeps the stored token only for the official endpoint
+        # (crates/models/src/hf.rs), so a mirror never gets it, gated repository or not.
+        hf = read("crates/models/src/hf.rs")
+        self.assertIn("The token is never sent to a mirror.", hf)
+        self.assertRegex(hf, r"token: if official \{\s*config\.token")
+        rows = [line for line in read("ARCHITECTURE.md").splitlines() if "the stored token, for gated" in line]
+        self.assertEqual(len(rows), 2, "ARCHITECTURE.md: the Studio and Voice rows name the stored token")
+        for row in rows:
+            self.assertIn("the stored token, for gated repositories, only to huggingface.co, never to a mirror or the CDN", row)
+        for rel in ("ARCHITECTURE.md", "SECURITY.md", "README.md"):
+            self.assertNotIn("or the mirror itself", flat(read(rel)), rel)
 
     def test_the_voice_engine_listens_where_the_launch_code_says(self):
         launch = read("crates/runtime/src/llama/launch.rs")

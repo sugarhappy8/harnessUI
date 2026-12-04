@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { getToolOutput, isTauri, minimizeMainWindow, toolOutputForCall, type SavedToolOutput } from "../lib/ipc";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { useApp } from "../store/app";
@@ -23,6 +23,10 @@ const RESULT_PREVIEW_CHARS = 4000;
 /** [0.3.0 C3] A block of plain text on the card (arguments, a result, a saved output): Studio's
  *  inset frame, scrolled inside itself. */
 const PRE = "overflow-auto rounded-lg border border-border bg-bg-subtle p-2.5 font-mono text-xs whitespace-pre-wrap break-all";
+
+/** [WW2 R2-21] A block that scrolls is a named region the keyboard can reach (`tabIndex` 0):
+ *  WebKit, which Tauri uses on macOS and Linux, does not let it reach a box that scrolls. */
+const SCROLLS = `${PRE} ${FOCUS_RING}`;
 
 /** A label above a block. */
 const LABEL = "mb-1 text-meta";
@@ -52,17 +56,17 @@ function argSummary(args: Record<string, unknown>): string {
 function StatusIcon(props: { status: string }) {
   switch (props.status) {
     case "running":
-      return <Loader2 size={14} className="animate-spin text-fg-muted" aria-label="Running" />;
+      return <Loader2 size={14} className="shrink-0 animate-spin text-fg-muted" aria-label="Running" />;
     case "waiting":
-      return <Hand size={14} className="text-warning" aria-label="Waiting for your answer" />;
+      return <Hand size={14} className="shrink-0 text-warning" aria-label="Waiting for your answer" />;
     case "ok":
-      return <CheckCircle2 size={14} className="text-success" aria-label="Done" />;
+      return <CheckCircle2 size={14} className="shrink-0 text-success" aria-label="Done" />;
     case "denied":
     case "cancelled":
     case "refused":
-      return <Ban size={14} className="text-fg-muted" aria-label={props.status} />;
+      return <Ban size={14} className="shrink-0 text-fg-muted" aria-label={props.status} />;
     default:
-      return <XCircle size={14} className="text-danger" aria-label="Failed" />;
+      return <XCircle size={14} className="shrink-0 text-danger" aria-label="Failed" />;
   }
 }
 
@@ -160,8 +164,10 @@ function FullOutput(props: { id: number }) {
           </button>
         </div>
         <pre
+          role="region"
+          tabIndex={0}
           aria-label={`Output #${o.id}`}
-          className={`max-h-96 ${PRE}`}
+          className={`max-h-96 ${SCROLLS}`}
         >
           {o.text}
         </pre>
@@ -210,6 +216,8 @@ export function ToolCallCard(props: { call: ToolCallView }) {
   const chatId = useApp((s) => s.activeChatId);
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
+  // The labels above the opened card's blocks name them (WW2 R2-21).
+  const ids = useId();
   const result = c.text || c.progress || "";
   const shown = all ? result : result.slice(0, RESULT_PREVIEW_CHARS);
   // The name is the model's: only a card of its own, never something every object has.
@@ -237,10 +245,13 @@ export function ToolCallCard(props: { call: ToolCallView }) {
         <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent">
           <Wrench size={14} aria-hidden />
         </span>
-        <span className="font-medium">{c.name}</span>
+        {/* WW2 R2-25: a name of one long word is cut short, so the status always shows. */}
+        <span className="min-w-0 truncate font-medium" title={c.name}>
+          {c.name}
+        </span>
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg-muted">{argSummary(c.arguments)}</span>
         <StatusIcon status={c.status} />
-        <span className="text-meta whitespace-nowrap">{STATUS_TEXT[c.status] ?? c.status}</span>
+        <span className="shrink-0 text-meta whitespace-nowrap">{STATUS_TEXT[c.status] ?? c.status}</span>
       </button>
       {helperNow && !open && (
         // Under the tool's name: past the chevron and the icon.
@@ -260,13 +271,21 @@ export function ToolCallCard(props: { call: ToolCallView }) {
             <p className="text-xs text-warning">This call was recovered from the model&apos;s text.</p>
           )}
           <div>
-            <div className={LABEL}>Arguments</div>
-            <pre className={`max-h-60 ${PRE}`}>{JSON.stringify(c.arguments, null, 2)}</pre>
+            <div id={`${ids}-arguments`} className={LABEL}>
+              Arguments
+            </div>
+            <pre role="region" tabIndex={0} aria-labelledby={`${ids}-arguments`} className={`max-h-60 ${SCROLLS}`}>
+              {JSON.stringify(c.arguments, null, 2)}
+            </pre>
           </div>
           {result && (
             <div>
-              <div className={LABEL}>{c.status === "running" ? "Output so far" : "Result"}</div>
-              <pre className={`max-h-96 ${PRE}`}>{shown}</pre>
+              <div id={`${ids}-result`} className={LABEL}>
+                {c.status === "running" ? "Output so far" : "Result"}
+              </div>
+              <pre role="region" tabIndex={0} aria-labelledby={`${ids}-result`} className={`max-h-96 ${SCROLLS}`}>
+                {shown}
+              </pre>
               {result.length > RESULT_PREVIEW_CHARS && !all && (
                 <button type="button" className={`mt-2 ${CARD_BUTTON}`} onClick={() => setAll(true)}>
                   Show all ({result.length.toLocaleString()} characters)

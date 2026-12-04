@@ -428,7 +428,7 @@ export function Composer(props: {
         {/* [0.3.0 C3] One card in two rows, as Studio's composer: what is attached and the text,
             then the buttons. It reads (and tabs) in the order it is seen. */}
         <div className="composer flex flex-col gap-2 rounded-2xl p-2.5">
-          {(images.length > 0 || documents.length > 0 || draft.problem || draft.cut || draft.filesCut) && (
+          {(images.length > 0 || documents.length > 0) && (
             <div
               role="group"
               aria-label={COMPOSER_WORDS.attachments}
@@ -469,18 +469,21 @@ export function Composer(props: {
                   </button>
                 </span>
               ))}
-              {draft.cut && <span className="text-xs text-warning">{COMPOSER_WORDS.tooManyPictures(MAX_IMAGES)}</span>}
-              {draft.filesCut && (
-                <span className="text-xs text-warning">{COMPOSER_WORDS.tooManyFiles(MAX_DOCUMENTS)}</span>
-              )}
-              {draft.problem && <span className="text-xs text-danger">{draft.problem}</span>}
-              {picturesOff !== null && (
-                <span id={reasonId} className="w-full text-xs text-warning">
-                  {picturesOff}
-                </span>
-              )}
             </div>
           )}
+          {/* [WW2 R2-22] What the box says about what was attached, or could not be: said
+              politely, and always there (one that appears with its words is often not read).
+              Empty, it takes no room: its gap above is taken back. */}
+          <div data-composer-notices aria-live="polite" className="flex flex-col gap-1 px-1 text-xs empty:-mt-2">
+            {draft.cut && <span className="text-warning">{COMPOSER_WORDS.tooManyPictures(MAX_IMAGES)}</span>}
+            {draft.filesCut && <span className="text-warning">{COMPOSER_WORDS.tooManyFiles(MAX_DOCUMENTS)}</span>}
+            {draft.problem && <span className="text-danger">{draft.problem}</span>}
+            {picturesOff !== null && (
+              <span id={reasonId} className="text-warning">
+                {picturesOff}
+              </span>
+            )}
+          </div>
           {chips.length > 0 && (
             <ul aria-label="Mentions" className="flex flex-wrap gap-1.5 px-1">
               {chips.map((c) => (
@@ -617,8 +620,13 @@ export function Composer(props: {
             {props.busy ? (
               <button
                 type="button"
-                onClick={props.onStop}
-                className={`enter-fade ml-auto grid size-9 shrink-0 place-items-center rounded-full bg-danger text-white shadow-soft hover:brightness-110 ${FOCUS_RING}`}
+                // [WW2 R2-19] Stop and Send take each other's place: the message box keeps the
+                // keyboard's place, not the page.
+                onClick={() => {
+                  ref.current?.focus();
+                  props.onStop();
+                }}
+                className={`enter-fade ml-auto grid size-9 shrink-0 place-items-center rounded-full bg-danger text-danger-fg shadow-soft hover:bg-danger-hover ${FOCUS_RING}`}
                 aria-label="Stop"
                 title="Stop"
               >
@@ -627,7 +635,10 @@ export function Composer(props: {
             ) : (
               <button
                 type="button"
-                onClick={() => void submit()}
+                onClick={() => {
+                  ref.current?.focus();
+                  void submit();
+                }}
                 disabled={sendOff}
                 aria-busy={sending || undefined}
                 // No focus ring of its own: `.btn-primary`'s shadow would cover it, so it keeps

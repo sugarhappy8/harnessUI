@@ -445,7 +445,7 @@ export function Sidebar(props: {
                 Cancel
               </AlertDialog.Cancel>
               <AlertDialog.Action
-                className={`rounded-lg bg-danger px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 ${FOCUS_RING}`}
+                className={`rounded-lg bg-danger px-3 py-1.5 text-sm font-medium text-danger-fg hover:bg-danger-hover ${FOCUS_RING}`}
                 onClick={() => {
                   if (confirmDelete === null) return;
                   const at = chats.findIndex((c) => c.id === confirmDelete);

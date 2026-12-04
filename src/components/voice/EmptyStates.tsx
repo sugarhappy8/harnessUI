@@ -1,8 +1,9 @@
 import { useId } from "react";
-import { AudioLines, Info, Plus } from "lucide-react";
+import { ArrowRight, AudioLines, Info, Plus } from "lucide-react";
 import { VOICE } from "../../lib/words";
 import { useVoice } from "../../store/voice";
-import { NOTICE_CARD, SECONDARY_BUTTON } from "../studio/styles";
+import { NOTICE_CARD, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
+import { FOCUS_RING } from "../ui/styles";
 import { SuggestedModels } from "./SuggestedModels";
 import { chosenModel } from "./VoicePicker";
 
@@ -10,7 +11,8 @@ import { chosenModel } from "./VoicePicker";
 // are (studio/EmptyStates.tsx: an icon in a soft tile, one line, and what to do about it):
 // while no model is chosen, "Get a voice model" over the suggested models, each with its one
 // Download; with a model and no clip yet, "Nothing made yet." (and, with a model that clones
-// and no voice of the person's, *Make a voice from your audio*: Task W3).
+// and no voice of the person's, *Make a voice from your audio*: Task W3). Task WW1 (R2-01): with
+// clips made and no model left, the clips stay, under a short strip in the composer's place.
 
 /** The soft tile an empty state's icon sits in. */
 function IconTile() {
@@ -52,6 +54,33 @@ export function FirstRun() {
         </div>
       </div>
       <SuggestedModels />
+    </section>
+  );
+}
+
+/** No model left, with clips made (the only model deleted): one short strip over the clips, in
+ *  the composer's place. It says the clips stay and opens Get models; why Read aloud opened
+ *  Voice, when it did, is said in it too. */
+export function NoModelStrip() {
+  const titleId = useId();
+  return (
+    <section aria-labelledby={titleId} data-voice-no-model className={`${NOTICE_CARD} flex flex-wrap items-center gap-x-3.5 gap-y-2.5 py-3`}>
+      <IconTile />
+      <div className="flex min-w-56 flex-1 flex-col gap-0.5">
+        <h2 id={titleId} className="text-title">
+          {VOICE.firstRun.title}
+        </h2>
+        <p className="text-sm text-fg-muted">{VOICE.firstRun.clipsStay}</p>
+        <GetModelsWhy />
+      </div>
+      <button
+        type="button"
+        className={`${PRIMARY_BUTTON} inline-flex items-center gap-1.5 ${FOCUS_RING}`}
+        onClick={() => useVoice.getState().showGetModels(true)}
+      >
+        {VOICE.firstRun.choose}
+        <ArrowRight size={14} aria-hidden />
+      </button>
     </section>
   );
 }

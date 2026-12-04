@@ -305,8 +305,8 @@ fn smallest_mmproj(files: &[RepoFile]) -> Option<RepoFile> {
 
 /// The body of `voice_repo`: `repo`'s listing (remembered for the session), each of its
 /// mmprojs' verdicts ([`mmproj_verdicts`]), its pairs sized against `memory` (the computer's
-/// total memory, when known), the pair picked ([`chosen`]), its licence and the installed model
-/// made from it. A gated repository is not read without a token: it says it could not be read,
+/// total memory, when known), the pair picked ([`chosen`]), its licence, and on each pair the
+/// installed model made from it ([`name_installed`]). A gated repository is not read without a token: it says it could not be read,
 /// with `gated` set.
 pub(crate) async fn repo_detail(
     client: &HfClient,
@@ -340,9 +340,9 @@ pub(crate) async fn repo_detail(
             _ => None,
         })
         .collect();
-    let pairs = pairs(&backbones, &speech, memory);
+    let mut pairs = pairs(&backbones, &speech, memory);
     let chosen = chosen(&pairs, speech.first().map(|(f, _)| f.path.as_str()));
-    let installed_id = installed_model(store, &detail, chosen.map(|i| &pairs[i])).await?;
+    name_installed(store, &detail.id, &mut pairs).await?;
     Ok(VoiceRepoDetail {
         repo: detail.id.clone(),
         revision: detail.commit.clone(),
@@ -353,7 +353,6 @@ pub(crate) async fn repo_detail(
         gated: detail.gated != Gated::No,
         pairs,
         chosen,
-        installed_id,
     })
 }
 
@@ -468,6 +467,7 @@ fn pairs(
                 size_bytes,
                 label,
                 fit: fit(size_bytes, memory),
+                installed_id: None,
             });
         }
     }
@@ -514,26 +514,20 @@ fn chosen(pairs: &[VoicePair], first: Option<&str>) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
-/// The installed model made from `detail`'s repository: the one of the picked pair (`chosen`)
-/// when it is installed, else the newest one from the repository.
-async fn installed_model(
+/// Names on each of `pairs` of `repo` the installed model made from exactly it (Task WW1): its
+/// id is the pair's [`repo_model_id`], so a model of the repository made of other files names
+/// no pair, and each pair not installed keeps its Download.
+async fn name_installed(
     store: &store::Store,
-    detail: &RepoDetail,
-    chosen: Option<&VoicePair>,
-) -> AppResult<Option<String>> {
+    repo: &str,
+    pairs: &mut [VoicePair],
+) -> AppResult<()> {
     let rows = store.voice_models().await?;
-    let picked = chosen.map(|p| repo_model_id(&detail.id, &p.backbone, &p.mmproj));
-    let from_repo = |row: &&store::VoiceModelRow| {
-        row.repo
-            .as_deref()
-            .is_some_and(|r| r.eq_ignore_ascii_case(&detail.id))
-    };
-    Ok(rows
-        .iter()
-        .filter(from_repo)
-        .find(|row| picked.as_deref() == Some(row.id.as_str()))
-        .or_else(|| rows.iter().find(from_repo))
-        .map(|row| row.id.clone()))
+    for pair in pairs {
+        let id = repo_model_id(repo, &pair.backbone, &pair.mmproj);
+        pair.installed_id = rows.iter().any(|row| row.id == id).then_some(id);
+    }
+    Ok(())
 }
 
 // ---- download ----------------------------------------------------------------------------------

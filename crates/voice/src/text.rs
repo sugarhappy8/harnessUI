@@ -10,14 +10,14 @@
 //!   closing quote right after one stays with its sentence. Short sentences are not merged:
 //!   each is its own piece.
 //! - **Abbreviations.** The full stop of a title or a short form does not end a sentence:
-//!   "Dr. Smith is here." is one piece. The list is `ABBREVIATIONS`. "No." is one only
-//!   before a number ("No. 5"), and "etc." only before a small letter. An initial is one too
-//!   ("J. K. Rowling"): a single capital letter, but "I" and "A" only beside another initial
-//!   ("A. A. Milne"), as "So did I." is a whole sentence. So is any word of single letters
-//!   joined by full stops ("the U.S. Army", "e.g. a saw", "10 a.m. sharp"), whatever follows
-//!   it. "We met at 10 a.m. Then we left." is therefore one piece, on purpose: a piece that
-//!   is too long costs a listener nothing, while a cut inside "the U.S. Army" puts a gap in
-//!   the middle of a phrase.
+//!   "Dr. Smith is here." is one piece. The list is `ABBREVIATIONS`. "No." and "Fig." are
+//!   ones only before a number ("No. 5", "Fig. 3"), and "etc." only before a small letter.
+//!   An initial is one too ("J. K. Rowling"): a single capital letter, but "I" and "A" only
+//!   beside another initial ("A. A. Milne"), as "So did I." is a whole sentence. So is any
+//!   word of single letters joined by full stops ("the U.S. Army", "e.g. a saw", "10 a.m.
+//!   sharp"), whatever follows it. "We met at 10 a.m. Then we left." is therefore one piece,
+//!   on purpose: a piece that is too long costs a listener nothing, while a cut inside "the
+//!   U.S. Army" puts a gap in the middle of a phrase.
 //! - **Paragraphs.** An empty line ends a paragraph: the piece before it has
 //!   [`Piece::ends_paragraph`] set.
 //! - **Long sentences.** A piece holds at most [`MAX_PIECE_CHARS`] characters. A longer
@@ -43,9 +43,9 @@ pub const MAX_PIECE_CHARS: usize = 300;
 pub const MAX_UNKNOWN_NAMES: usize = 50;
 
 /// Words whose full stop does not end a sentence, in small letters and without that full
-/// stop: titles and short forms that another word always follows. Two more are
-/// abbreviations only some of the time and are in [`abbreviates`]: "no." before a number and
-/// "etc." before a small letter. Words of single letters joined by full stops ("e.g", "i.e",
+/// stop: titles and short forms that another word always follows. Three more are
+/// abbreviations only some of the time and are in [`abbreviates`]: "no." and "fig." before a
+/// number, and "etc." before a small letter. Words of single letters joined by full stops ("e.g", "i.e",
 /// "U.S", "a.m") need no place here: [`dotted_letters`] finds them all.
 const ABBREVIATIONS: [&str; 10] = [
     "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "mt",
@@ -212,8 +212,9 @@ fn abbreviates(before: &str, after: &str) -> bool {
         .unwrap_or_default();
     let earlier = &before[..before.len() - word.len()];
     let next_word = after.split_whitespace().next().unwrap_or_default();
-    if word.eq_ignore_ascii_case("no") {
-        // "No. 5" is a number. "No." before anything else is an answer.
+    if word.eq_ignore_ascii_case("no") || word.eq_ignore_ascii_case("fig") {
+        // "No. 5" and "Fig. 3" are numbers. "No." before anything else is an answer, and
+        // "a fig." is a fruit.
         next_word.starts_with(char::is_numeric)
     } else if word.eq_ignore_ascii_case("etc") {
         // "pens, etc. and paper" goes on. "pens, etc. Then we left" does not.
@@ -517,6 +518,19 @@ mod tests {
         assert_eq!(
             texts("See No. 5 for more. No. That is wrong."),
             ["See No. 5 for more.", "No.", "That is wrong."]
+        );
+    }
+
+    #[test]
+    fn fig_is_an_abbreviation_before_a_number() {
+        // Task WW1: as the webview cuts a reply read aloud (src/lib/speech.ts).
+        assert_eq!(
+            texts("See Fig. 3 for the route. It is short."),
+            ["See Fig. 3 for the route.", "It is short."]
+        );
+        assert_eq!(
+            texts("A tree, a fig. Then rain."),
+            ["A tree, a fig.", "Then rain."]
         );
     }
 

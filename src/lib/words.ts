@@ -1931,6 +1931,32 @@ export const NO_REPLY_WORDS = {
   nextStep: "Choose Continue to ask for the reply again.",
 } as const;
 
+/** [WW2] The chat's own words that are not the message box's. */
+export const CHAT_WORDS = {
+  /** [R2-17] The message box after the chat's own model failed to load: the failure's own next
+   *  step (`nextStep`), else what the header offers for it. */
+  loadFailed: (nextStep: string) => `The model didn't load. ${nextStep}`,
+  /** The header offers Try again: a new load may work (out of memory, a port in use). */
+  loadAgain: "Choose Try again at the top.",
+  /** The header offers another model: a new load fails the same way (an unreadable file, a kind
+   *  of model this runner has not learned). */
+  loadAnother: "Choose another model at the top.",
+  /** [R2-18] Said politely, outside the reply being written (which holds back what it says),
+   *  while this chat's reply waits for the person's answer on its cards. */
+  approvalsWaiting: (n: number) =>
+    n === 1
+      ? "The reply is waiting for your approval. The question is at the end of the chat."
+      : `The reply is waiting for ${n} approvals. The questions are at the end of the chat.`,
+  /** [R2-23] Read before each message's text, for a screen reader: who wrote it. */
+  you: "You",
+  app: APP_NAME,
+  /** [R2-21] The names of the blocks that scroll, which the keyboard can reach and scroll. */
+  code: "Code",
+  table: "Table",
+  /** An approval card's action as the app will run it. */
+  action: "The action in full",
+} as const;
+
 /** A result's name in Studio's gallery: "picture 2 of 4" among a run's results, "video" alone. */
 function resultName(kind: MediaKind, n: number, of: number): string {
   const noun = kind === "video" ? "video" : "picture";
@@ -3001,6 +3027,10 @@ export const VOICE = {
   firstRun: {
     title: "Get a voice model",
     intro: "A voice model speaks your text on this computer: free, and nothing is sent.",
+    /** Task WW1: with clips made and no model left, a strip over the clips in the composer's
+     *  place: one line, and the button that opens Get models. */
+    clipsStay: "Your clips stay here. To make new ones, get a voice model.",
+    choose: "Choose a model",
   },
   /** Get models: the top bar's button, and the view it opens. */
   getModels: {
@@ -3112,6 +3142,8 @@ export const VOICE = {
     speaking: (n: number, of: number) => `Speaking ${n} of ${of}…`,
     /** Before the first piece, while the voice engine starts. */
     starting: "Getting the voice ready…",
+    /** Made while an older clip is still being made (one clip at a time, first in first out). */
+    waiting: "Waiting for the clip before it…",
     /** Beside it, how long the clip has been spoken for: "0:42 so far". */
     soFar: STUDIO_CARD.soFar,
     progress: STUDIO_CARD.progress,
@@ -3400,6 +3432,16 @@ export const READ_ALOUD = {
   /** Read in place of a block that makes no sense spoken (design 6.6: "plain text"). */
   codeBlock: "Code block.",
   table: "Table.",
+  /** Read in place of a bare address with no site's name in it, such as "http://127.0.0.1:8080/x"
+   *  (Task WW1); one with a name is read as that name ("example.com"). */
+  link: "link",
+} as const;
+
+/** The first-run screen (ARCHITECTURE.md 6.3), which stands in for the whole app until it ends. */
+export const FIRST_RUN = {
+  /** Under a voice model file picked to chat with (Task WW1): Voice can't be reached from this
+   *  screen, so its button ends first run and opens Voice at Get models. */
+  openVoice: "Skip for now and open Voice",
 } as const;
 
 /** Settings → Voice (0.3.0 Task W4, design 6.7): the page after Studio. Opening it reads what

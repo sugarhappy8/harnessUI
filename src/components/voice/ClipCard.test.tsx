@@ -21,7 +21,7 @@ const api = await import("./api");
 const dialog = await import("@tauri-apps/plugin-dialog");
 const clipboard = await import("@tauri-apps/plugin-clipboard-manager");
 const { clip, CLIPS, ENGINE, KOKORO, models, PREFS, QWEN, QWEN_READY } = await import("./testing/fixtures");
-const { click, downloadListener, fakeSound, flush, heard, showVoice } = await import("./testing/voice");
+const { click, downloadListener, fakeSound, flush, heard, showVoice, wait } = await import("./testing/voice");
 const { useStudio } = await import("../../store/studio");
 const { useVoice } = await import("../../store/voice");
 const { useDownloads } = await import("../../store/downloads");
@@ -187,6 +187,44 @@ describe("a clip being spoken", () => {
     await act(async () => heard.engine!({ ...ENGINE, state: "ready", modelId: QWEN.id }));
     working.getByText("Speaking 1 of 12…");
     expect(working.getByRole("progressbar", { name: "Progress" }).getAttribute("aria-valuenow")).toBe("0");
+  });
+
+  it("made while an older clip is still being made, it waits its turn: it says so, with no time and a bar that does not move (WW1 R2-09)", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    try {
+      vi.setSystemTime(new Date("2026-11-30T09:40:00Z"));
+      // The queue is first in, first out: the clip made after WORKING (09:30) waits for it.
+      const after = clip({ id: "after", seq: 1, firstLine: "Made after it.", text: "Made after it.", state: "working", piecesDone: 0, piecesTotal: 3, seconds: 0, createdAt: "2026-11-30T09:35:00Z" });
+      await withClips({ clips: [after, WORKING] });
+      const waiting = within(card("Made after it."));
+      waiting.getByText("Waiting for the clip before it…");
+      expect(waiting.queryByText(/Speaking/)).toBeNull();
+      expect(card("Made after it.").querySelector("[data-clip-so-far]")).toBeNull();
+      expect(waiting.getByRole("progressbar", { name: "Progress" }).getAttribute("aria-valuenow")).toBe("0");
+      expect(waiting.getByRole("button", { name: "Cancel" })).toBeTruthy();
+      // The older one is the one being spoken.
+      within(card(WORKING.firstLine)).getByText("Speaking 4 of 12…");
+      // Its turn comes once the clip before it is done; its time counts from then, not from when it was made.
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      await act(async () => heard.clip!({ ...WORKING, seq: WORKING.seq + 1, state: "done", piecesDone: 12 }));
+      waiting.getByText("Speaking 1 of 3…");
+      await act(async () => {
+        vi.advanceTimersByTime(4000);
+      });
+      expect(card("Made after it.").querySelector("[data-clip-so-far]")?.textContent).toBe("0:04 so far");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("an older clip with nothing made yet is the one being spoken, not the one waiting (WW1 R2-09)", async () => {
+    const older = clip({ id: "older", seq: 1, firstLine: "Made first.", text: "Made first.", state: "working", piecesDone: 0, piecesTotal: 2, seconds: 0, createdAt: "2026-11-30T09:20:00Z" });
+    const newer = clip({ id: "newer", seq: 1, firstLine: "Made second.", text: "Made second.", state: "working", piecesDone: 0, piecesTotal: 2, seconds: 0, createdAt: "2026-11-30T09:25:00Z" });
+    await withClips({ clips: [newer, older] });
+    within(card("Made first.")).getByText("Speaking 1 of 2…");
+    within(card("Made second.")).getByText("Waiting for the clip before it…");
   });
 
   it("Cancel sends the clip's id; what was made is then kept as a shorter clip, labelled stopped, with its player", async () => {
@@ -391,6 +429,32 @@ describe("a finished clip", () => {
     expect(api.voiceClipDelete).toHaveBeenCalledExactlyOnceWith(DONE.id);
     expect(screen.queryByRole("article", { name: DONE.firstLine })).toBeNull();
     expect(screen.getAllByRole("article")).toHaveLength(3);
+  });
+
+  it("after a delete, focus goes to the next card's Delete, else the one before, else the text box (WW1 R1-3)", async () => {
+    await withClips();
+    vi.mocked(api.voiceClipDelete).mockResolvedValue({ sound: "removed" });
+    const del = (firstLine: string) => within(card(firstLine)).getByRole("button", { name: "Delete" });
+    // The next card.
+    del(DONE.firstLine).focus();
+    await click(del(DONE.firstLine));
+    await wait(20);
+    expect(document.activeElement).toBe(del(STOPPED.firstLine));
+    // The last card: the one before it (here the working clip, whose only button is Cancel).
+    await click(del(FAILED.firstLine));
+    await wait(20);
+    expect(document.activeElement).toBe(del(STOPPED.firstLine));
+    await click(del(STOPPED.firstLine));
+    await wait(20);
+    expect(document.activeElement).toBe(within(card(WORKING.firstLine)).getByRole("button", { name: "Cancel" }));
+  });
+
+  it("after the only clip is deleted, focus goes to the composer's text box (WW1 R1-3)", async () => {
+    await withClips({ clips: [DONE] });
+    vi.mocked(api.voiceClipDelete).mockResolvedValue({ sound: "removed" });
+    await click(within(card(DONE.firstLine)).getByRole("button", { name: "Delete" }));
+    await wait(20);
+    expect(document.activeElement).toBe(box());
   });
 
   it("a delete that fails is said on the card, which stays", async () => {
