@@ -218,6 +218,8 @@ export interface VoiceState {
   loadMoreClips(): Promise<void>;
   /** Deletes a clip; what became of a sound file it did not remove is `deletedSound`. */
   deleteClip(id: string): Promise<void>;
+  /** Lets `deletedSound` go: the clips page closed (Task RW3). */
+  forgetDeletedSound(): void;
   clipBytes(id: string): Promise<ArrayBuffer>;
   saveClipAs(id: string, path: string): Promise<void>;
   speak(requestId: string, text: string, modelId: string | null, voice: VoiceChoice | null): Promise<ArrayBuffer>;
@@ -804,7 +806,12 @@ export const useVoice = create<VoiceState>()((set, get) => {
     refreshEngine: () => readEngine(),
     stopEngine: () => api.voiceEngineStop(),
     refreshPrefs: async () => set({ prefs: await api.voicePrefs() }),
-    setPrefs: async (patch) => set({ prefs: await api.voiceSetPrefs(patch) }),
+    setPrefs: async (patch) => {
+      const before = get().prefs?.folder;
+      const prefs = await api.voiceSetPrefs(patch);
+      // Another Voice folder: a line about a sound file not in the one before is no longer true.
+      set(prefs.folder === before ? { prefs } : { prefs, deletedSound: null });
+    },
     consent: () => api.voiceConsent(),
     refreshVoices: async () => set({ voices: await api.voiceVoices() }),
     analyzeReference: (paths) => api.voiceReferenceAnalyze(paths),
@@ -853,6 +860,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
       const kept = sound === "notFound" || sound === "notRemoved" ? sound : null;
       set((s) => ({ clips: s.clips.filter((c) => c.id !== id), deletedSound: kept }));
     },
+    forgetDeletedSound: () => set({ deletedSound: null }),
     clipBytes: (id) => api.voiceClipBytes(id),
     saveClipAs: (id, path) => api.voiceClipSaveAs(id, path),
     speak: (requestId, text, modelId, voice) => api.voiceSpeak(requestId, text, modelId, voice),

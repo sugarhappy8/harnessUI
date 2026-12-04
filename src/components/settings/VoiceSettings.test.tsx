@@ -213,7 +213,7 @@ describe("Settings → Voice", () => {
     expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ folder: "/home/me/Voice clips" });
     screen.getByText("/home/me/Voice clips");
     screen.getByText(
-      "New clips and voices go to the new folder. Those made before keep their files in the old one: they work again only when you change the folder back, and deleting one leaves its file there.",
+      "New clips and voices go to the new folder. Those made before keep their files in the old one: they work again only when you change the folder back, and deleting one leaves its file there until Voice uses that folder again.",
     );
     await click(screen.getByRole("button", { name: "Use the default folder" }));
     expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ folder: null });

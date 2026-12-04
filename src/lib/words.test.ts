@@ -1591,10 +1591,10 @@ describe("Voice's words (0.3.0)", () => {
     expect(c.delete).toBe("Delete");
     // Task RW1: a clip made in an earlier Voice folder keeps its sound file there.
     expect(c.confirmDelete).toBe(
-      "Delete this clip? Its sound file is removed from the Voice folder. A clip made in an earlier Voice folder keeps its sound file there, and a copy you saved elsewhere stays.",
+      "Delete this clip? Its sound file is removed from the Voice folder. A clip made in an earlier Voice folder keeps its sound file in that folder until Voice uses it again. A copy you saved elsewhere stays.",
     );
     expect(c.soundNotFound).toBe(
-      "The clip was deleted. Its sound file was not in the Voice folder: a clip made in an earlier Voice folder keeps its sound file there.",
+      "The clip was deleted. Its sound file was not in the Voice folder: it stays in the earlier Voice folder it was made in until Voice uses that folder again.",
     );
     expect(c.soundNotRemoved).toBe("The clip was deleted, but its sound file could not be removed from the Voice folder.");
     expect(c.details).toBe("Details");
@@ -1903,7 +1903,7 @@ describe("Read aloud's and Settings → Voice's words (0.3.0 W4)", () => {
     // Task FW2: what was made before stays in the old folder, found again only from there; and
     // Task RW1: deleting one leaves its file there.
     expect(v.folderChanged).toBe(
-      "New clips and voices go to the new folder. Those made before keep their files in the old one: they work again only when you change the folder back, and deleting one leaves its file there.",
+      "New clips and voices go to the new folder. Those made before keep their files in the old one: they work again only when you change the folder back, and deleting one leaves its file there until Voice uses that folder again.",
     );
     expect(v.changeFolder).toBe("Change…");
     expect(v.manage).toBe("Manage voices");
