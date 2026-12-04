@@ -3207,12 +3207,14 @@ export const VOICE = {
     cancel: "Cancel",
     save: "Save",
     // 1. Add audio: the kinds of file the app reads (M4A is off in this version), the limits
-    // of a file, and what makes the best voice.
+    // (Task WW3: a file's size, 500 MiB as the backend checks it, said in the decimal MB the
+    // app shows sizes in; and the length of all the files together), and what makes the best
+    // voice.
     drop: "Drop audio files here",
     choose: "Choose files",
     /** The file dialog's name for the kinds it offers. */
     fileType: "Audio",
-    kinds: "MP3, WAV, FLAC or OGG, up to 500 MB and 30 minutes a file.",
+    kinds: "MP3, WAV, FLAC or OGG, up to 524 MB a file and 30 minutes in all.",
     advice: "1 to 2 minutes of clear speech by one person, with no music, makes the best voice.",
     files: "Files",
     /** On a file while it is read, and why Next waits meanwhile. */

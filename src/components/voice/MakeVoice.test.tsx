@@ -249,7 +249,7 @@ describe("Make a voice: 1 Add audio", () => {
   it("says which files it reads and what makes the best voice", async () => {
     await openMakeVoice();
     expect(inDialog().getByText("Drop audio files here")).toBeTruthy();
-    expect(inDialog().getByText("MP3, WAV, FLAC or OGG, up to 500 MB and 30 minutes a file.")).toBeTruthy();
+    expect(inDialog().getByText("MP3, WAV, FLAC or OGG, up to 524 MB a file and 30 minutes in all.")).toBeTruthy();
     expect(inDialog().getByText("1 to 2 minutes of clear speech by one person, with no music, makes the best voice.")).toBeTruthy();
   });
 

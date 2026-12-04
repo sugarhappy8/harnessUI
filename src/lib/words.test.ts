@@ -1641,7 +1641,7 @@ describe("Make a voice's words (0.3.0)", () => {
     expect(m.drop).toBe("Drop audio files here");
     expect(m.choose).toBe("Choose files");
     expect(m.fileType).toBe("Audio");
-    expect(m.kinds).toBe("MP3, WAV, FLAC or OGG, up to 500 MB and 30 minutes a file.");
+    expect(m.kinds).toBe("MP3, WAV, FLAC or OGG, up to 524 MB a file and 30 minutes in all.");
     expect(m.advice).toBe("1 to 2 minutes of clear speech by one person, with no music, makes the best voice.");
     expect(m.files).toBe("Files");
     expect(m.reading).toBe("Reading…");
