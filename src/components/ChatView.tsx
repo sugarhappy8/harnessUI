@@ -298,6 +298,7 @@ export function ChatView() {
   const liveContinues =
     lastShown?.role === "assistant" && (live?.since == null || lastShown.id > live.since);
   const chatApprovals = approvals.filter((a) => detail && a.chatId === detail.chat.id);
+  const newestApproval = chatApprovals.at(-1);
   // [0.0.7 P6] The running turn's messages come after its chat's last user message (ids grow
   // along a branch): a call stored before it without a result (the app closed while it ran)
   // was cancelled, whatever runs now.
@@ -813,9 +814,10 @@ export function ChatView() {
       </div>
       {/* [WW2 R2-18] The cards above sit in the reply's live region, which says nothing while
           the reply is written (aria-busy): a reply that waits for an answer is said here,
-          politely, without moving anyone's focus. Always there, so a change is heard. */}
+          politely, without moving anyone's focus. Always there, so a change is heard. [WW4] It
+          names what waits by the newest card's own title. */}
       <p data-approval-status aria-live="polite" aria-atomic="true" className="sr-only">
-        {chatApprovals.length > 0 ? CHAT_WORDS.approvalsWaiting(chatApprovals.length) : ""}
+        {newestApproval ? CHAT_WORDS.approvalsWaiting(chatApprovals.length, newestApproval.summary) : ""}
       </p>
 
       {detail && stopped && (

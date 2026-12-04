@@ -1859,11 +1859,16 @@ describe("the chat's words (WW2)", () => {
 
   it("say a reply waits for an answer, who wrote each message, and name the blocks that scroll", async () => {
     const { CHAT_WORDS } = await import("./words");
-    expect(CHAT_WORDS.approvalsWaiting(1)).toBe(
-      "The reply is waiting for your approval. The question is at the end of the chat.",
+    // Task WW4 (P-8): what waits is named, from its card's own title (the newest when several).
+    expect(CHAT_WORDS.approvalsWaiting(1, "Run a command")).toBe(
+      "The reply is waiting for your approval: “Run a command”. The question is at the end of the chat.",
     );
-    expect(CHAT_WORDS.approvalsWaiting(2)).toBe(
-      "The reply is waiting for 2 approvals. The questions are at the end of the chat.",
+    expect(CHAT_WORDS.approvalsWaiting(2, "Write notes.md")).toBe(
+      "The reply is waiting for 2 approvals. The newest is “Write notes.md”. The questions are at the end of the chat.",
+    );
+    // A title that ends its own sentence keeps one full stop.
+    expect(CHAT_WORDS.approvalsWaiting(1, " Run a command. ")).toBe(
+      "The reply is waiting for your approval: “Run a command”. The question is at the end of the chat.",
     );
     expect(CHAT_WORDS.you).toBe("You");
     expect(CHAT_WORDS.app).toBe("harnessUI");
@@ -1873,7 +1878,7 @@ describe("the chat's words (WW2)", () => {
     expect(CHAT_WORDS.codeIn(null)).toBe("Code");
     expect(CHAT_WORDS.table).toBe("Table");
     expect(CHAT_WORDS.action).toBe("The action in full");
-    for (const n of [1, 2]) plain(CHAT_WORDS.approvalsWaiting(n));
+    for (const n of [1, 2]) plain(CHAT_WORDS.approvalsWaiting(n, "Run a command"));
   });
 });
 

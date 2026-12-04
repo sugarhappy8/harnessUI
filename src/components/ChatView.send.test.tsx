@@ -718,14 +718,14 @@ describe("a reply that waits for an approval (WW2 R2-18)", () => {
     const typing = box();
     typing.focus();
     act(() => useApp.setState({ approvals: [approval("a1", 1)] }));
-    expect(status()!.textContent).toBe(CHAT_WORDS.approvalsWaiting(1));
+    expect(status()!.textContent).toBe(CHAT_WORDS.approvalsWaiting(1, "Run a command"));
     expect(status()!.closest("[aria-busy='true']")).toBeNull();
     expect(status()!.closest("[data-chat-scroller]")).toBeNull();
     expect(status()!.className.split(" ")).toContain("sr-only");
     // Whoever was typing goes on typing.
     expect(document.activeElement).toBe(typing);
     act(() => useApp.setState({ approvals: [approval("a1", 1), approval("a2", 1)] }));
-    expect(status()!.textContent).toBe(CHAT_WORDS.approvalsWaiting(2));
+    expect(status()!.textContent).toBe(CHAT_WORDS.approvalsWaiting(2, "Run a command"));
     act(() => useApp.setState({ approvals: [] }));
     expect(status()!.textContent).toBe("");
   });
@@ -734,5 +734,24 @@ describe("a reply that waits for an approval (WW2 R2-18)", () => {
     show(chat(1, `local:${A}`));
     act(() => useApp.setState({ approvals: [approval("a1", 2)] }));
     expect(status()!.textContent).toBe("");
+  });
+
+  // Task WW4 (P-8): it said a reply waited, not what waited.
+  it("names what waits, from the card's own title, and the newest card's when several wait (Task WW4, P-8)", () => {
+    show(chat(1, `local:${A}`));
+    const write = { ...approval("a2", 1), tool: "write_file", summary: "Write notes.md" } as ApprovalRequest;
+    act(() => useApp.setState({ approvals: [approval("a1", 1)] }));
+    expect(status()!.textContent).toBe(
+      "The reply is waiting for your approval: “Run a command”. The question is at the end of the chat.",
+    );
+    act(() => useApp.setState({ approvals: [approval("a1", 1), write] }));
+    expect(status()!.textContent).toBe(
+      "The reply is waiting for 2 approvals. The newest is “Write notes.md”. The questions are at the end of the chat.",
+    );
+    // Another chat's card is not this chat's newest.
+    act(() => useApp.setState({ approvals: [approval("a1", 1), approval("b1", 2)] }));
+    expect(status()!.textContent).toBe(
+      "The reply is waiting for your approval: “Run a command”. The question is at the end of the chat.",
+    );
   });
 });

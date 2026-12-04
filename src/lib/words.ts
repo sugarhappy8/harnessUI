@@ -1946,11 +1946,14 @@ export const CHAT_WORDS = {
    *  of model this runner has not learned). */
   loadAnother: "Choose another model at the top.",
   /** [R2-18] Said politely, outside the reply being written (which holds back what it says),
-   *  while this chat's reply waits for the person's answer on its cards. */
-  approvalsWaiting: (n: number) =>
-    n === 1
-      ? "The reply is waiting for your approval. The question is at the end of the chat."
-      : `The reply is waiting for ${n} approvals. The questions are at the end of the chat.`,
+   *  while this chat's reply waits for the person's answer on its cards. [WW4] It names what
+   *  waits by its card's own title ("Run a command"), the newest card's when several wait. */
+  approvalsWaiting: (n: number, title: string) => {
+    const what = `“${title.trim().replace(/\.$/, "")}”`;
+    return n === 1
+      ? `The reply is waiting for your approval: ${what}. The question is at the end of the chat.`
+      : `The reply is waiting for ${n} approvals. The newest is ${what}. The questions are at the end of the chat.`;
+  },
   /** [R2-23] Read before each message's text, for a screen reader: who wrote it. */
   you: "You",
   app: APP_NAME,
