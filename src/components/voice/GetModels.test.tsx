@@ -167,7 +167,7 @@ describe("Get models' search", () => {
     vi.mocked(api.voiceSearch).mockRejectedValueOnce(RATE_LIMITED);
     await search("kokoro");
     view.getByText("Hugging Face is limiting requests from this network. Wait a minute, then try again.");
-    expect(view.queryByText("Hugging Face found no voice models for that.")).toBeNull();
+    expect(view.queryByText(/No voice models found/)).toBeNull();
     expect(view.queryAllByRole("article")).toHaveLength(0);
     vi.mocked(api.voiceSearch).mockResolvedValueOnce(RESULTS);
     await click(view.getByRole("button", { name: "Try again" }));
@@ -201,7 +201,7 @@ describe("Get models' search", () => {
     await act(async () => answer.give(RESULTS));
     await flush();
     expect(live()).toBe(said);
-    expect(said.textContent).toBe(`${RESULTS.length} voice models found.`);
+    expect(said.textContent).toBe(`${RESULTS.length} voice models found for “voice”.`);
     // The next search empties it first, so its answer is said too.
     const next = held<VoiceSearchResult[]>();
     vi.mocked(api.voiceSearch).mockReturnValueOnce(next.promise);
@@ -210,20 +210,51 @@ describe("Get models' search", () => {
     expect(said.textContent).toBe("");
     await act(async () => next.give([RESULTS[0]!]));
     await flush();
-    expect(said.textContent).toBe("1 voice model found.");
+    expect(said.textContent).toBe("1 voice model found for “kokoro”.");
     vi.mocked(api.voiceSearch).mockResolvedValueOnce([]);
     await search("no such voice");
     expect(live()).toBe(said);
-    expect(said.textContent).toBe("Hugging Face found no voice models for that.");
+    expect(said.textContent).toBe("No voice models found for “no such voice”.");
     // Shown once: the words on the page are those said.
-    expect(view.getAllByText("Hugging Face found no voice models for that.")).toHaveLength(1);
+    expect(view.getAllByText("No voice models found for “no such voice”.")).toHaveLength(1);
+  });
+
+  // Task WW4 (P-6): a search answered with the same count as the one before it said the same
+  // words in the same node, which a screen reader does not read again.
+  it("says each search's answer once, with the words searched for, even when it found as many as the one before (Task WW4, P-6)", async () => {
+    await openGetModels();
+    const region = screen.getByRole("region", { name: "Get models" });
+    const said = () => region.querySelector<HTMLElement>('[aria-live="polite"]')!;
+    vi.mocked(api.voiceSearch).mockResolvedValue([RESULTS[0]!, RESULTS[1]!]);
+    await search("kokoro");
+    expect(said().textContent).toBe("2 voice models found for “kokoro”.");
+    const first = said().firstElementChild;
+    expect(first).not.toBeNull();
+    // The same words searched for again: the same answer, said again as a new line.
+    await click(screen.getByRole("button", { name: "Search" }));
+    await flush();
+    expect(api.voiceSearch).toHaveBeenCalledTimes(2);
+    expect(said().textContent).toBe("2 voice models found for “kokoro”.");
+    expect(said().firstElementChild).not.toBe(first);
+    expect(first!.isConnected).toBe(false);
+    // Other words, as many found: said with the new words.
+    await search("chatterbox");
+    expect(said().textContent).toBe("2 voice models found for “chatterbox”.");
+    vi.mocked(api.voiceSearch).mockResolvedValue([]);
+    await search("x");
+    const none = said().firstElementChild;
+    expect(said().textContent).toBe("No voice models found for “x”.");
+    await click(screen.getByRole("button", { name: "Search" }));
+    await flush();
+    expect(said().textContent).toBe("No voice models found for “x”.");
+    expect(said().firstElementChild).not.toBe(none);
   });
 
   it("says so when Hugging Face found nothing for the words asked", async () => {
     const view = await openGetModels();
     vi.mocked(api.voiceSearch).mockResolvedValue([]);
     await search("no such voice");
-    view.getByText("Hugging Face found no voice models for that.");
+    view.getByText("No voice models found for “no such voice”.");
   });
 
   it("a full repository id opens its page as it is searched for", async () => {

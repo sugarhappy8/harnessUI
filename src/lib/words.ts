@@ -3329,9 +3329,12 @@ export const VOICE = {
     sends: GET_MODELS.searchSends,
     results: GET_MODELS.results,
     searching: GET_MODELS.searching,
-    none: "Hugging Face found no voice models for that.",
-    /** Said to a screen reader as a search's results come (Task WW3, R3-24). */
-    found: (n: number) => (n === 1 ? "1 voice model found." : `${n} voice models found.`),
+    /** A search that found nothing, shown and said (Task WW4: with the words searched for, so a
+     *  search asked again is said again). */
+    none: (query: string) => `No voice models found for “${query}”.`,
+    /** Said to a screen reader as a search's results come (Task WW3, R3-24), with the words
+     *  searched for (Task WW4). */
+    found: (n: number, query: string) => (n === 1 ? `1 voice model found for “${query}”.` : `${n} voice models found for “${query}”.`),
     tryAgain: GET_MODELS.retry,
   },
   /** The verdict on a voice model, read from its two files' headers (design 6.3): "Works in
