@@ -51,7 +51,7 @@ export function ConfirmDialog(props: {
               }}
               className={
                 props.destructive
-                  ? "rounded-md bg-danger px-3 py-1.5 font-medium text-white hover:opacity-90"
+                  ? "rounded-md bg-danger px-3 py-1.5 font-medium text-danger-fg hover:bg-danger-hover"
                   : "btn-primary rounded-md px-3 py-1.5 font-medium"
               }
             >

@@ -704,7 +704,8 @@ describe("the sidebar's look, as Studio's (0.3.0)", () => {
     const question = screen.getByRole("alertdialog", { name: "Delete this chat?" });
     expect(within(question).getByRole("button", { name: "Cancel" }).className).toBe(SECONDARY_BUTTON);
     const remove = within(question).getByRole("button", { name: "Delete" });
-    for (const c of ["rounded-lg", "bg-danger", "text-white", "font-medium", "focus-visible:ring-2"]) {
+    // WW2 R2-24: the theme's words on the red (white was 2.8:1 on dark's light red).
+    for (const c of ["rounded-lg", "bg-danger", "text-danger-fg", "font-medium", "focus-visible:ring-2"]) {
       expect(classes(remove), c).toContain(c);
     }
     // Cancel first, then Delete, as before.

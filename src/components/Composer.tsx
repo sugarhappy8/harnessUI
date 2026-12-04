@@ -618,7 +618,7 @@ export function Composer(props: {
               <button
                 type="button"
                 onClick={props.onStop}
-                className={`enter-fade ml-auto grid size-9 shrink-0 place-items-center rounded-full bg-danger text-white shadow-soft hover:brightness-110 ${FOCUS_RING}`}
+                className={`enter-fade ml-auto grid size-9 shrink-0 place-items-center rounded-full bg-danger text-danger-fg shadow-soft hover:bg-danger-hover ${FOCUS_RING}`}
                 aria-label="Stop"
                 title="Stop"
               >

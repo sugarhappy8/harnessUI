@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createElement } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
@@ -137,5 +137,68 @@ describe("an off switch (0.3.0 VP2)", () => {
     expect(track.className).not.toMatch(/(^|\s)bg-bg-muted(\s|$)/);
     expect(track.className).toMatch(/data-\[state=checked\]:bg-accent/);
     expect(track.firstElementChild!.className).toMatch(/(^|\s)bg-surface(\s|$)/);
+  });
+});
+
+// WW2 R2-24: a solid danger button (Stop, Delete, Remove, Make a new key) set white words on
+// --danger: 7.2:1 on light's dark red, but 2.8:1 on dark's light red. --danger-fg is the theme's
+// own colour for them, as --accent-fg is for the accent; a hover that dimmed or brightened the
+// button lowered it further, so the hover only moves the red away from the words.
+describe("a solid danger button (WW2 R2-24)", () => {
+  const THEMES = [
+    ["light", LIGHT],
+    ["dark", DARK],
+  ] as const;
+  /** `--danger-hover`: `color-mix(in srgb, var(--danger) N%, black|white)`. */
+  function hover(decls: string): Rgb {
+    const mix = /^color-mix\(in srgb, var\(--danger\) (\d+)%, (black|white)\)$/.exec(token(decls, "danger-hover"));
+    expect(mix, "--danger-hover mixes --danger with black or white").toBeTruthy();
+    const other: Rgb = mix![2] === "black" ? [0, 0, 0] : [1, 1, 1];
+    return over(rgb(token(decls, "danger")), Number(mix![1]) / 100, other);
+  }
+
+  it("sets its words at 4.5:1 or more, and its icons at 3:1, on the red, also under the pointer", () => {
+    for (const [theme, decls] of THEMES) {
+      const words = rgb(token(decls, "danger-fg"));
+      const red = rgb(token(decls, "danger"));
+      expect(ratio(words, red), `${theme} words on --danger`).toBeGreaterThanOrEqual(4.5);
+      // Under the pointer it reads no worse than at rest.
+      expect(ratio(words, hover(decls)), `${theme} words on --danger-hover`).toBeGreaterThanOrEqual(ratio(words, red));
+    }
+  });
+
+  it("keeps the dark ones the same whether the system or the person picked it, each named once", () => {
+    for (const name of ["danger-fg", "danger-hover"]) {
+      expect(token(DARK_BY_SYSTEM, name), name).toBe(token(DARK, name));
+      expect(css).toMatch(new RegExp(`--color-${name}:\\s*var\\(--${name}\\);`));
+    }
+  });
+
+  it("is drawn with them everywhere, never white words or a hover that dims or brightens it", () => {
+    const sources: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = resolve(dir, entry.name);
+        if (entry.isDirectory()) walk(path);
+        else if (/\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) sources.push(path);
+      }
+    };
+    walk(__dirname);
+    const solid: string[] = [];
+    for (const path of sources) {
+      readFileSync(path, "utf8")
+        .split("\n")
+        .forEach((line, i) => {
+          // A solid red with words or an icon on it: `bg-danger` itself, not `bg-danger/10`.
+          if (!/(^|[\s"'`])bg-danger([\s"'`]|$)/.test(line) || !/(^|\s)text-/.test(line)) return;
+          const at = `${path.slice(__dirname.length + 1)}:${i + 1}`;
+          solid.push(at);
+          expect(line, at).toMatch(/(^|\s)text-danger-fg([\s"'`]|$)/);
+          expect(line, at).not.toMatch(/text-white|hover:(brightness|opacity)/);
+        });
+    }
+    // Stop, Delete this chat, Remove, Make a new key, Delete artifact, a model's danger answer,
+    // Studio's destructive confirm and the computer-use indicator's Stop.
+    expect(solid.length).toBeGreaterThanOrEqual(8);
   });
 });

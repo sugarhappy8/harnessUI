@@ -723,7 +723,7 @@ export function OtherApps() {
                   <button
                     type="button"
                     onClick={() => void makeNewKey()}
-                    className="rounded-md bg-danger px-3 py-1 text-white"
+                    className="rounded-md bg-danger px-3 py-1 text-danger-fg hover:bg-danger-hover"
                   >
                     Make a new key
                   </button>
