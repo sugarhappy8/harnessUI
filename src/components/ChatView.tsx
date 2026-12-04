@@ -49,8 +49,8 @@ export function replyModelName(modelRef: string | null, options: ModelOption[]):
   return /^remote:\d+:(.+)$/.exec(modelRef)?.[1] ?? null;
 }
 
-/** [0.3.0 C2] The small line above a reply: the app's mark and, when the stored reply says which
- *  model wrote it, that model's name. A reply still being written, and one stored before replies
+/** [0.3.0 C2] The small line above a reply: the app's mark (and its name, out of sight, for a
+ *  screen reader) and, when the stored reply says which model wrote it, that model's name. A reply still being written, and one stored before replies
  *  kept their model, has the mark alone: never the chat's model of now, which may not be the one
  *  that wrote it (a chat can change models, also while a reply is written). Memoised: it is not
  *  drawn again for each piece of a reply being written. */
@@ -60,6 +60,8 @@ const ReplyAuthor = memo(function ReplyAuthor(props: { modelRef: string | null }
   return (
     <div data-reply-author className="enter flex min-w-0 items-center gap-2">
       <BrandMark size={18} />
+      {/* [WW2 R2-23] Who wrote it, for a screen reader: the mark above is not read. */}
+      <span className="sr-only">{name !== null ? `${CHAT_WORDS.app}, ` : CHAT_WORDS.app}</span>
       {name !== null && (
         <bdi dir="ltr" className="truncate text-meta" title={visiblePath(name)}>
           {visiblePath(name)}
@@ -502,7 +504,15 @@ export function ChatView() {
       ),
     [send],
   );
-  const onRegenerate = useCallback((id: number) => void regenerate(id), [regenerate]);
+  // [WW2 R2-19] Regenerate goes away while the new reply is written: the message box takes the
+  // keyboard's place, not the page.
+  const onRegenerate = useCallback(
+    (id: number) => {
+      window.dispatchEvent(new Event("app:focus-input"));
+      void regenerate(id);
+    },
+    [regenerate],
+  );
   const onSwitchBranch = useCallback((id: number) => void switchBranch(id), [switchBranch]);
 
   return (
@@ -801,6 +811,12 @@ export function ChatView() {
           </button>
         )}
       </div>
+      {/* [WW2 R2-18] The cards above sit in the reply's live region, which says nothing while
+          the reply is written (aria-busy): a reply that waits for an answer is said here,
+          politely, without moving anyone's focus. Always there, so a change is heard. */}
+      <p data-approval-status aria-live="polite" aria-atomic="true" className="sr-only">
+        {chatApprovals.length > 0 ? CHAT_WORDS.approvalsWaiting(chatApprovals.length) : ""}
+      </p>
 
       {detail && stopped && (
         // [0.0.7 P6] Why this chat's last turn stopped: kept with the chat, so it never shows

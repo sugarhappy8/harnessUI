@@ -208,3 +208,30 @@ describe("ToolCallCard: a long tool name", () => {
     expect(screen.getAllByText("Done").find((e) => e.tagName === "SPAN")?.className.split(" ")).toContain("shrink-0");
   });
 });
+
+// WW2 R2-21: an opened card's arguments and result scroll when long, and only a pointer could
+// scroll them in WebKit. Each is a named region the keyboard can reach, with the focus ring.
+describe("ToolCallCard: what scrolls in an opened card (WW2 R2-21)", () => {
+  afterEach(cleanup);
+
+  it("lets the keyboard reach the arguments and the result, each by its name", () => {
+    render(<ToolCallCard call={call({ name: "read_file", status: "ok", arguments: { path: "a.txt" }, text: "hello" })} />);
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    for (const [name, text] of [
+      ["Arguments", '{\n  "path": "a.txt"\n}'],
+      ["Result", "hello"],
+    ] as const) {
+      const block = screen.getByRole("region", { name });
+      expect(block.tagName).toBe("PRE");
+      expect(block.textContent).toBe(text);
+      expect(block.tabIndex).toBe(0);
+      expect(block.className).toContain("focus-visible:ring-2");
+    }
+  });
+
+  it("names a running call's output as what it is so far", () => {
+    render(<ToolCallCard call={call({ name: "run_command", status: "running", arguments: {}, text: "building" })} />);
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    expect(screen.getByRole("region", { name: "Output so far" }).textContent).toBe("building");
+  });
+});

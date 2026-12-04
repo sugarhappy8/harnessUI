@@ -1941,6 +1941,20 @@ export const CHAT_WORDS = {
   /** The header offers another model: a new load fails the same way (an unreadable file, a kind
    *  of model this runner has not learned). */
   loadAnother: "Choose another model at the top.",
+  /** [R2-18] Said politely, outside the reply being written (which holds back what it says),
+   *  while this chat's reply waits for the person's answer on its cards. */
+  approvalsWaiting: (n: number) =>
+    n === 1
+      ? "The reply is waiting for your approval. The question is at the end of the chat."
+      : `The reply is waiting for ${n} approvals. The questions are at the end of the chat.`,
+  /** [R2-23] Read before each message's text, for a screen reader: who wrote it. */
+  you: "You",
+  app: APP_NAME,
+  /** [R2-21] The names of the blocks that scroll, which the keyboard can reach and scroll. */
+  code: "Code",
+  table: "Table",
+  /** An approval card's action as the app will run it. */
+  action: "The action in full",
 } as const;
 
 /** A result's name in Studio's gallery: "picture 2 of 4" among a run's results, "video" alone. */

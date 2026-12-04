@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import { useLayoutEffect, useRef, type ComponentType } from "react";
 import { BookOpen, Layers, ListChecks, PanelsTopLeft, X } from "lucide-react";
 import { useApp, type WorkbenchTab } from "../store/app";
 import { ArtifactsTab } from "./workbench/ArtifactsTab";
@@ -39,7 +39,22 @@ export function Workbench() {
   const chatId = useApp((s) => s.activeChatId);
   const openWorkbench = useApp((s) => s.openWorkbench);
   const closeWorkbench = useApp((s) => s.closeWorkbench);
+  // [WW2 R2-19] What had the focus as the panel opened (its Panel button, an artifact's or a
+  // pin's button): Close gives the focus back to it, else to the message box, never the page.
+  const opener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!workbench.open) return;
+    const now = document.activeElement;
+    opener.current = now instanceof HTMLElement && now !== document.body ? now : null;
+  }, [workbench.open]);
   if (!workbench.open || chatId === null) return null;
+  const close = () => {
+    const back = opener.current;
+    opener.current = null;
+    closeWorkbench();
+    if (back?.isConnected) back.focus();
+    else window.dispatchEvent(new Event("app:focus-input"));
+  };
   const current = TABS.find((t) => t.id === workbench.tab) ?? TABS[0]!;
   const View = current.view;
   return (
@@ -76,7 +91,7 @@ export function Workbench() {
         </div>
         <button
           type="button"
-          onClick={closeWorkbench}
+          onClick={close}
           aria-label="Close the panel"
           title="Close the panel"
           className={ICON_BUTTON}

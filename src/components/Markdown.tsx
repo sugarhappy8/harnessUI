@@ -7,6 +7,7 @@ import rehypeHighlight from "rehype-highlight";
 import { AlertDialog } from "radix-ui";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { isTauri } from "../lib/ipc";
+import { CHAT_WORDS } from "../lib/words";
 import { CITATION_ELEMENT, remarkCitations } from "./sources/citations";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
@@ -114,7 +115,15 @@ function CodeBlock(props: { children?: ReactNode }) {
           {copied ? "Copied" : "Copy code"}
         </button>
       </div>
-      <pre ref={ref} className="overflow-x-auto bg-surface p-3 font-mono text-[13px] leading-relaxed">
+      {/* [WW2 R2-21] It scrolls when a line is long: the keyboard can reach it and scroll it
+          (WebKit, which Tauri uses on macOS and Linux, does not let it reach a box that scrolls). */}
+      <pre
+        ref={ref}
+        role="region"
+        aria-label={CHAT_WORDS.code}
+        tabIndex={0}
+        className={`overflow-x-auto bg-surface p-3 font-mono text-[13px] leading-relaxed focus-visible:ring-inset ${FOCUS_RING}`}
+      >
         {props.children}
       </pre>
     </div>
@@ -188,7 +197,13 @@ const components: Components = {
   // never wider than 28rem: a word longer than that (an address, a hash) breaks inside it. A
   // column keeps the side the table set it to (numbers at the right).
   table: ({ children }) => (
-    <div className="my-3 w-fit max-w-full overflow-x-auto rounded-xl border border-border bg-surface">
+    // [WW2 R2-21] The keyboard can reach a wide table's frame and scroll it, as a code block's.
+    <div
+      role="region"
+      aria-label={CHAT_WORDS.table}
+      tabIndex={0}
+      className={`my-3 w-fit max-w-full overflow-x-auto rounded-xl border border-border bg-surface ${FOCUS_RING}`}
+    >
       <table className="text-sm wrap-normal">{children}</table>
     </div>
   ),

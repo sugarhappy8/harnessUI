@@ -1,8 +1,8 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { AtSign, ChevronLeft, ChevronRight, Copy, FileText, Pencil, RotateCcw, Check, Sparkles, X } from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ImageInput, MessageDto } from "../lib/types";
-import { STUDIO_CHAT_LINK } from "../lib/words";
+import { CHAT_WORDS, STUDIO_CHAT_LINK } from "../lib/words";
 import { toErrorInfo } from "../store/app";
 import { readState, useReadAloud } from "../store/readAloud";
 import { useStudio } from "../store/studio";
@@ -147,6 +147,29 @@ export const MessageItem = memo(function MessageItem(props: Props) {
   const citations = useCitations(m.role === "assistant");
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(m.text);
+  // [WW2 R2-19] The edit box takes the focus when it opens. Closed, it gives the focus back to
+  // Edit (Cancel), or to the message box once the app took the edited message (Edit is off
+  // then, while the new reply is written): never to the page.
+  const editBox = useRef<HTMLTextAreaElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const afterEdit = useRef<"edit" | "input" | null>(null);
+  useEffect(() => {
+    if (editing) {
+      const box = editBox.current;
+      box?.focus();
+      box?.setSelectionRange(box.value.length, box.value.length);
+      return;
+    }
+    const to = afterEdit.current;
+    afterEdit.current = null;
+    if (to === "edit") editButton.current?.focus();
+    else if (to === "input") window.dispatchEvent(new Event("app:focus-input"));
+  }, [editing]);
+  /** Closes the edit box, the focus going `to` Edit or the message box. */
+  function closeEdit(to: "edit" | "input") {
+    afterEdit.current = to;
+    setEditing(false);
+  }
   // [0.0.7 P6] The attachments the edited message keeps (by attachment id): all of them at
   // first; each can be removed in the edit box.
   const images = m.imageIds ?? [];
@@ -183,7 +206,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
   /** [0.3.0 F3] Sends the edit. The box closes once the app has taken the new message; one it
    *  refuses (the chat shows why) stays in the open box, with what is left attached. */
   async function resend(text: string) {
-    if (await props.onEditResend(m, text, kept)) setEditing(false);
+    if (await props.onEditResend(m, text, kept)) closeEdit("input");
   }
 
   async function copy() {
@@ -216,7 +239,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
               const text = draft.trim();
               // With attachments left, the text may be empty (a message with only an image).
               if (text || kept.length > 0) void resend(text);
-              else setEditing(false);
+              else closeEdit("edit");
             }}
           >
             {kept.length > 0 && (
@@ -274,6 +297,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
               </div>
             )}
             <textarea
+              ref={editBox}
               aria-label="Edit message"
               // Right-to-left text reads from the right, as in the bubble.
               dir="auto"
@@ -284,7 +308,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
               className={`${BOX} chat-text w-full`}
             />
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setEditing(false)} className={SECONDARY_BUTTON}>
+              <button type="button" onClick={() => closeEdit("edit")} className={SECONDARY_BUTTON}>
                 Cancel
               </button>
               <button
@@ -298,6 +322,9 @@ export const MessageItem = memo(function MessageItem(props: Props) {
           </form>
         ) : (
           <div className="flex max-w-[80%] min-w-0 flex-col items-end gap-2">
+            {/* [WW2 R2-23] Who wrote it, read first: outside the text, whose own first letters
+                set its direction. */}
+            <span className="sr-only">{CHAT_WORDS.you}</span>
             {(m.imageIds ?? []).length > 0 && (
               <div className="flex flex-wrap justify-end gap-2">
                 {m.imageIds.map((id, i) => (
@@ -363,6 +390,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
           {!editing && (
             <div className={ACTIONS}>
               <button
+                ref={editButton}
                 type="button"
                 aria-label="Edit and resend"
                 title="Edit and resend"

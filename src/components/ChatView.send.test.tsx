@@ -3,7 +3,8 @@
 // reason in the error line above, and a Stop the app could not do says so.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ChatDetail, ErrorInfo, MessageDto, RuntimeStatus, TurnStreamEvent } from "../lib/types";
+import type { ApprovalRequest, ChatDetail, ErrorInfo, MessageDto, RuntimeStatus, TurnStreamEvent } from "../lib/types";
+import { CHAT_WORDS } from "../lib/words";
 import { RUN } from "./studio/fixtures/models";
 
 type OnEvent = (e: TurnStreamEvent) => void;
@@ -638,5 +639,100 @@ describe("a reply written again", () => {
     });
     expect(lines()).toHaveLength(2);
     expect(liveBlock("Then this.").firstElementChild).toBe(lines()[1]);
+  });
+});
+
+// WW2 R2-19: Regenerate, Send and Stop each take themselves away (another button takes the
+// place, or none while the reply is written), and the keyboard's place fell to the page. The
+// message box takes it.
+describe("the focus after Regenerate, Send and Stop (WW2 R2-19)", () => {
+  /** Focuses `button` as the keyboard would, then presses it. */
+  async function press(button: HTMLElement) {
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    await act(async () => {
+      fireEvent.click(button);
+    });
+  }
+  /** The reply never ends by itself. */
+  function endless(_opts: unknown, onEvent: OnEvent) {
+    onEvent({ type: "started", userMessageId: 9 });
+    return new Promise<void>(() => undefined);
+  }
+
+  it("goes to the message box after Regenerate", async () => {
+    ipcMock.regenerate.mockImplementation(() => new Promise<void>(() => undefined));
+    show(chat(1, `local:${A}`, [message(1, "user", "Why?"), message(2, "assistant", "Because.")]));
+    await press(screen.getByRole("button", { name: "Regenerate" }));
+    expect(ipcMock.regenerate).toHaveBeenCalled();
+    expect(document.activeElement).toBe(box());
+  });
+
+  it("goes to the message box after Send, and after Stop", async () => {
+    ipcMock.sendMessage.mockImplementation(endless);
+    show(chat(1, `local:${A}`));
+    type("hi");
+    await press(screen.getByRole("button", { name: "Send" }));
+    expect(ipcMock.sendMessage).toHaveBeenCalled();
+    expect(document.activeElement).toBe(box());
+    await press(await screen.findByRole("button", { name: "Stop" }));
+    expect(ipcMock.stopGeneration).toHaveBeenCalledWith(1);
+    expect(document.activeElement).toBe(box());
+  });
+});
+
+// WW2 R2-18: a card that asks for an answer sat inside the reply's live region, which says
+// nothing while the reply is written (aria-busy), so a screen reader never heard that the
+// reply waited. A polite status outside it says so, and moves nobody's focus.
+describe("a reply that waits for an approval (WW2 R2-18)", () => {
+  function approval(id: string, chatId: number): ApprovalRequest {
+    return {
+      id,
+      chatId,
+      callId: `call-${id}`,
+      server: "terminal",
+      tool: "run_command",
+      summary: "Run a command",
+      preview: "rm -rf build",
+      card: "grantable",
+      reason: "normal",
+    } as ApprovalRequest;
+  }
+  const status = () => document.querySelector<HTMLElement>("[data-approval-status]");
+
+  it("is said in a polite status outside the reply being written, there before the card comes", async () => {
+    ipcMock.sendMessage.mockImplementation((_opts, onEvent) => {
+      onEvent({ type: "started", userMessageId: 9 });
+      return new Promise<void>(() => undefined);
+    });
+    show(chat(1, `local:${A}`));
+    type("Clean the build");
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+    });
+    // Mounted and quiet before anything waits, so what it says next is heard.
+    expect(status()).not.toBeNull();
+    expect(status()!.getAttribute("aria-live")).toBe("polite");
+    expect(status()!.textContent).toBe("");
+    expect(document.querySelector("[aria-busy='true']")).not.toBeNull();
+    const typing = box();
+    typing.focus();
+    act(() => useApp.setState({ approvals: [approval("a1", 1)] }));
+    expect(status()!.textContent).toBe(CHAT_WORDS.approvalsWaiting(1));
+    expect(status()!.closest("[aria-busy='true']")).toBeNull();
+    expect(status()!.closest("[data-chat-scroller]")).toBeNull();
+    expect(status()!.className.split(" ")).toContain("sr-only");
+    // Whoever was typing goes on typing.
+    expect(document.activeElement).toBe(typing);
+    act(() => useApp.setState({ approvals: [approval("a1", 1), approval("a2", 1)] }));
+    expect(status()!.textContent).toBe(CHAT_WORDS.approvalsWaiting(2));
+    act(() => useApp.setState({ approvals: [] }));
+    expect(status()!.textContent).toBe("");
+  });
+
+  it("says nothing of another chat's card", () => {
+    show(chat(1, `local:${A}`));
+    act(() => useApp.setState({ approvals: [approval("a1", 2)] }));
+    expect(status()!.textContent).toBe("");
   });
 });
