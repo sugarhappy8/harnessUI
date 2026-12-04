@@ -1906,7 +1906,8 @@ fn probed(kind: runtime::BackendKind, usable: bool) -> (runtime::Backend, runtim
             } else {
                 Vec::new()
             },
-            error: (!usable).then(|| runtime::llama::devices::ProbeError::Timeout { seconds: 45 }),
+            error: (!usable)
+                .then_some(runtime::llama::devices::ProbeError::Timeout { seconds: 45 }),
             output: Vec::new(),
         },
     )
