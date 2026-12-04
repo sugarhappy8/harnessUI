@@ -157,6 +157,21 @@ export function MakeVoice() {
   const asking = useRef(false);
 
   const close = useCallback(() => useVoice.getState().showMakeVoice(false), []);
+  // Whether the voice was saved, which lets go of the sound read from the recordings itself.
+  const saved = useRef(false);
+  // Task RW4 (S-1): once the dialog goes without a voice saved (Cancel, X, Escape, or Voice
+  // left), the backend lets go of the sound it read from the recordings, up to 30 minutes of
+  // it, instead of keeping it until the app quits.
+  useEffect(
+    () => () => {
+      if (saved.current) return;
+      useVoice
+        .getState()
+        .forgetReference()
+        .catch((e: unknown) => console.warn("Voice: the recordings' sound could not be let go", e));
+    },
+    [],
+  );
 
   // ---- 1. Add audio ----
   // Task WW1 (R2-08): the audio files to read, as one string, so the list keeps its identity
@@ -361,6 +376,7 @@ export function MakeVoice() {
       .getState()
       .createVoice({ name: name.trim(), language, transcript: null, paths: sent.paths, parts: sent.parts, consentVersion: c.version })
       .then((voice) => {
+        saved.current = true;
         setMade(voice);
         setStep("done");
       })

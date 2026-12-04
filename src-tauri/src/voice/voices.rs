@@ -172,6 +172,15 @@ pub async fn voice_reference_measure(
     measure(&paths, &parts).await
 }
 
+/// *Make a voice* closed without a voice saved: the sound read from the recordings is let go
+/// now, not kept until the app quits (Task RW4).
+#[tauri::command]
+pub async fn voice_reference_forget(window: tauri::WebviewWindow) -> AppResult<()> {
+    only_main_window(window.label())?;
+    forget_analysed();
+    Ok(())
+}
+
 /// Makes a voice: its reference in the Voice folder and its row.
 #[tauri::command]
 pub async fn voice_create_voice(
@@ -272,29 +281,79 @@ async fn analyze_within(paths: &[String], max_total: f64) -> ReferenceAnalysis {
 
 /// What the files of the last analysis gave, by each one's path, size and modified time, so
 /// the same list analysed again (as *Make a voice* does when a file is added) reads only the
-/// files that are new or changed (Task RW3). Each analysis keeps only its own files, and a
-/// voice made empties it, so it holds at most one list's sound.
+/// files that are new or changed (Task RW3). Each analysis keeps only its own files, so it
+/// holds at most one list's sound (up to about 170 MB). It is let go when a voice is made,
+/// when *Make a voice* closes without one (`voice_reference_forget`), and on its own after
+/// [`ANALYSED_IDLE`] unused, so a webview that crashed with the dialog open does not keep it
+/// until the app quits (Task RW4).
 static ANALYSED: std::sync::Mutex<Analysed> = std::sync::Mutex::new(Analysed::new());
+
+/// How long the sound an analysis kept stays unused before it is let go on its own: ten
+/// minutes, as for the other things the app keeps for a while (Task RW4).
+const ANALYSED_IDLE: Duration = Duration::from_secs(10 * 60);
 
 /// What earlier analyses learned of each file, by [`FileKey`].
 #[derive(Default)]
-pub(crate) struct Analysed(Option<HashMap<FileKey, Known>>);
+pub(crate) struct Analysed {
+    /// What each file gave; `None` when nothing is kept.
+    files: Option<HashMap<FileKey, Known>>,
+    /// How many times it was used (an analysis, a count of the parts), so a wait for it to go
+    /// unused knows whether it was used meanwhile.
+    uses: u64,
+    /// How many times it was let go, so an analysis still reading when the dialog closed
+    /// keeps nothing once it ends.
+    forgets: u64,
+}
 
 impl Analysed {
     const fn new() -> Self {
-        Self(None)
+        Self {
+            files: None,
+            uses: 0,
+            forgets: 0,
+        }
     }
 
     fn get(&self, key: &FileKey) -> Option<Known> {
-        self.0.as_ref()?.get(key).cloned()
+        self.files.as_ref()?.get(key).cloned()
     }
 }
 
-/// Forgets what the analyses learned: once a voice is made, its sound is not kept.
-pub(crate) fn forget_analysed() {
-    *ANALYSED
+/// `analysed`, locked.
+fn hold(analysed: &std::sync::Mutex<Analysed>) -> std::sync::MutexGuard<'_, Analysed> {
+    analysed
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Analysed::new();
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Lets go of the sound the analyses kept: once a voice is made, or *Make a voice* closes
+/// without one.
+pub(crate) fn forget_analysed() {
+    forget(&ANALYSED);
+}
+
+/// Lets go of what `analysed` kept, and of what an analysis still reading would keep.
+fn forget(analysed: &std::sync::Mutex<Analysed>) {
+    let mut analysed = hold(analysed);
+    analysed.files = None;
+    analysed.forgets += 1;
+}
+
+/// Counts a use of `analysed` now: unless it is used again within [`ANALYSED_IDLE`], what it
+/// kept is let go then. The wait holds no sound.
+fn keep_while_used(analysed: &'static std::sync::Mutex<Analysed>) {
+    let used = {
+        let mut analysed = hold(analysed);
+        analysed.uses += 1;
+        analysed.uses
+    };
+    tokio::spawn(async move {
+        tokio::time::sleep(ANALYSED_IDLE).await;
+        let mut analysed = hold(analysed);
+        if analysed.uses == used {
+            analysed.files = None;
+        }
+    });
 }
 
 /// A file as it was when it was read: its path, its size and when it was last changed.
@@ -332,17 +391,15 @@ async fn file_key(path: &str) -> Option<FileKey> {
 async fn analyze_with<D>(
     paths: &[String],
     max_total: f64,
-    analysed: &std::sync::Mutex<Analysed>,
+    analysed: &'static std::sync::Mutex<Analysed>,
     decode: D,
 ) -> ReferenceAnalysis
 where
     D: Fn(&Path) -> Result<decode::Decoded, DecodeError> + Clone + Send + 'static,
 {
-    let lock = || {
-        analysed
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    };
+    let lock = || hold(analysed);
+    // A close of the dialog while the files are read lets go of what this analysis learns.
+    let forgets = lock().forgets;
     let mut learned: HashMap<FileKey, Known> = HashMap::new();
     let mut files = Vec::with_capacity(paths.len());
     // The sound of each file that can be used, with its place in `paths`.
@@ -420,7 +477,17 @@ where
             },
         });
     }
-    *lock() = Analysed(Some(learned));
+    let still_open = {
+        let mut analysed = lock();
+        let open = analysed.forgets == forgets;
+        if open {
+            analysed.files = Some(learned);
+        }
+        open
+    };
+    if still_open {
+        keep_while_used(analysed);
+    }
     let picked = pick(kept).await;
     ReferenceAnalysis {
         files,
@@ -565,6 +632,8 @@ pub(crate) async fn measure(paths: &[String], parts: &[ReferencePart]) -> AppRes
     }
     let parts = usable_parts(paths, parts);
     let (sounds, _) = sounds_of(paths, &parts, Reading::Analysed, MAX_TOTAL_SECONDS).await?;
+    // The person is choosing the parts: what the analysis kept is in use.
+    keep_while_used(&ANALYSED);
     tokio::task::spawn_blocking(move || {
         let files: Vec<&[f32]> = sounds.iter().map(Sound::samples).collect();
         reference::kept_seconds(&files, &parts)
@@ -657,11 +726,7 @@ async fn sounds_of(
 /// since.
 async fn analysed_sound(path: &str) -> Option<Arc<Heard>> {
     let key = file_key(path).await?;
-    match ANALYSED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&key)?
-    {
+    match hold(&ANALYSED).get(&key)? {
         Known::Heard(heard) => Some(heard),
         Known::Long(_) | Known::Refused(_) => None,
     }

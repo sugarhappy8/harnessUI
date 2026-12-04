@@ -250,6 +250,40 @@ describe("Make a voice: closing it", () => {
   });
 });
 
+describe("Make a voice: the sound of the recordings is let go once it closes (Task RW4)", () => {
+  let confirm: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  });
+  afterEach(() => confirm.mockRestore());
+
+  it("tells the backend to let go of what it read when the dialog closes on Cancel", async () => {
+    await openMakeVoice();
+    await click(button("Choose files"));
+    expect(api.voiceReferenceAnalyze).toHaveBeenCalledTimes(1);
+    expect(api.voiceReferenceForget).not.toHaveBeenCalled();
+    await click(button("Cancel"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.voiceReferenceForget).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells it too when the person closes the dialog with X and says yes to dropping the parts", async () => {
+    await toChoose();
+    await click(button("Close"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.voiceReferenceForget).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks nothing of it once the voice is saved, since saving lets go of the sound itself", async () => {
+    await toConfirm();
+    await save();
+    expect(inDialog().getByText("Ada is ready.")).toBeTruthy();
+    await click(button("Done"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.voiceReferenceForget).not.toHaveBeenCalled();
+  });
+});
+
 describe("Make a voice: 1 Add audio", () => {
   it("says which files it reads and what makes the best voice", async () => {
     await openMakeVoice();

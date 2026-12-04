@@ -858,6 +858,9 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       const picked = parts.reduce((n, p) => n + (p.end - p.start), 0);
       return parts.length === 0 ? 0 : Math.max(0, picked - 0.3);
     }
+    case "voice_reference_forget":
+      // Make a voice closed without a voice saved (Task RW4): the mock keeps no sound.
+      return null;
     case "voice_create_voice": {
       await new Promise((r) => setTimeout(r, 500));
       const asked = String(a.voice?.name ?? "").trim().toLowerCase();

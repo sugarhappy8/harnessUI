@@ -392,8 +392,7 @@ async fn files_after_the_longest_total_is_reached_are_not_read() {
         .map(|name| text(&dir.write(&format!("{name}.wav"), &wav_of(speech(6.0)))))
         .collect();
     let (read, decoder) = counting_decoder();
-    let analysed = std::sync::Mutex::new(Analysed::default());
-    let analysis = analyze_with(&paths, 16.0, &analysed, decoder).await;
+    let analysis = analyze_with(&paths, 16.0, kept_apart(), decoder).await;
     let errors: Vec<Option<&str>> = analysis.files.iter().map(|f| f.error.as_deref()).collect();
     assert_eq!(
         errors,
@@ -418,12 +417,12 @@ async fn analysing_the_files_again_reads_only_those_new_or_changed() {
     let broken = text(&dir.write("broken.wav", b"RIFF not really a WAV file"));
     let (read, decoder) = counting_decoder();
     let reads = || read.load(std::sync::atomic::Ordering::SeqCst);
-    let analysed = std::sync::Mutex::new(Analysed::default());
+    let analysed = kept_apart();
     let list = vec![a.clone(), b.clone(), broken.clone()];
 
-    let first = analyze_with(&list, MAX_TOTAL_SECONDS, &analysed, decoder.clone()).await;
+    let first = analyze_with(&list, MAX_TOTAL_SECONDS, analysed, decoder.clone()).await;
     assert_eq!(reads(), 3);
-    let again = analyze_with(&list, MAX_TOTAL_SECONDS, &analysed, decoder.clone()).await;
+    let again = analyze_with(&list, MAX_TOTAL_SECONDS, analysed, decoder.clone()).await;
     assert_eq!(reads(), 3, "nothing changed, nothing is read");
     assert_eq!(again, first);
     assert_eq!(again.files[2].error.as_deref(), Some(errors::FILE_DAMAGED));
@@ -432,20 +431,129 @@ async fn analysing_the_files_again_reads_only_those_new_or_changed() {
     let c = text(&dir.write("c.wav", &wav_of(speech(4.0))));
     let mut longer = list.clone();
     longer.push(c);
-    let added = analyze_with(&longer, MAX_TOTAL_SECONDS, &analysed, decoder.clone()).await;
+    let added = analyze_with(&longer, MAX_TOTAL_SECONDS, analysed, decoder.clone()).await;
     assert_eq!(reads(), 4);
     assert_eq!(added.files.len(), 4);
     assert_eq!(added.files[3].error, None);
 
     // A file changed on the disk: it is read again, and answers as it is now.
     dir.write("b.wav", &wav_of(speech(2.0)));
-    let changed = analyze_with(&longer, MAX_TOTAL_SECONDS, &analysed, decoder.clone()).await;
+    let changed = analyze_with(&longer, MAX_TOTAL_SECONDS, analysed, decoder.clone()).await;
     assert_eq!(reads(), 5);
     assert!(
         (changed.files[1].seconds - 3.0).abs() < 0.01,
         "{}",
         changed.files[1].seconds
     );
+}
+
+/// What the analyses of one test keep, apart from the app's and the other tests'. It lives as
+/// long as the test's process, as the app's does: a wait for it to go unused outlives a call.
+fn kept_apart() -> &'static std::sync::Mutex<Analysed> {
+    Box::leak(Box::new(std::sync::Mutex::new(Analysed::default())))
+}
+
+/// Task RW4 (S-1): once *Make a voice* closes without a voice saved, the sound its analysis
+/// kept (up to 30 minutes of a person's recordings, about 170 MB) is let go at once, so the
+/// files are read again the next time instead of staying in memory until the app quits.
+#[tokio::test]
+async fn closing_make_a_voice_lets_go_of_the_sound_its_analysis_kept() {
+    let dir = Scratch::new();
+    let list = vec![
+        text(&dir.write("a.wav", &wav_of(speech(6.0)))),
+        text(&dir.write("b.wav", &wav_of(speech(6.0)))),
+    ];
+    let (read, decoder) = counting_decoder();
+    let reads = || read.load(std::sync::atomic::Ordering::SeqCst);
+    let analysed = kept_apart();
+    let first = analyze_with(&list, MAX_TOTAL_SECONDS, analysed, decoder.clone()).await;
+    analyze_with(&list, MAX_TOTAL_SECONDS, analysed, decoder.clone()).await;
+    assert_eq!(reads(), 2, "kept while the dialog is open");
+
+    forget(analysed);
+    let again = analyze_with(&list, MAX_TOTAL_SECONDS, analysed, decoder.clone()).await;
+    assert_eq!(reads(), 4, "nothing was kept after the close");
+    assert_eq!(again, first);
+}
+
+/// Task RW4 (S-1): an analysis still reading when *Make a voice* closes keeps nothing once it
+/// ends, so a close in the middle of a long read does not leave its sound behind.
+#[tokio::test]
+async fn an_analysis_still_reading_when_make_a_voice_closes_keeps_nothing() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let dir = Scratch::new();
+    let list = vec![text(&dir.write("a.wav", &wav_of(speech(6.0))))];
+    let read = Arc::new(AtomicUsize::new(0));
+    let (go, wait) = mpsc::channel::<()>();
+    let wait = Arc::new(std::sync::Mutex::new(wait));
+    let (began, mut first_began) = tokio::sync::mpsc::unbounded_channel();
+    // The first read says it began and waits for `go`; the others read at once.
+    let decoder = {
+        let read = read.clone();
+        move |path: &Path| {
+            if read.fetch_add(1, Ordering::SeqCst) == 0 {
+                let _ = began.send(());
+                let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(20));
+            }
+            decode::decode_file(path)
+        }
+    };
+    let analysed = kept_apart();
+    let running = tokio::spawn({
+        let (list, decoder) = (list.clone(), decoder.clone());
+        async move { analyze_with(&list, MAX_TOTAL_SECONDS, analysed, decoder).await }
+    });
+    tokio::time::timeout(Duration::from_secs(30), first_began.recv())
+        .await
+        .expect("the read began");
+    // The dialog closes while the file is read.
+    forget(analysed);
+    go.send(()).unwrap();
+    assert_eq!(running.await.unwrap().files[0].error, None);
+
+    analyze_with(&list, MAX_TOTAL_SECONDS, analysed, decoder).await;
+    assert_eq!(
+        read.load(Ordering::SeqCst),
+        2,
+        "the closed dialog's read was kept"
+    );
+}
+
+/// Task RW4 (S-1): the sound an analysis kept is let go on its own after ten minutes unused,
+/// so a webview that crashed with *Make a voice* open does not keep it until the app quits.
+/// Each analysis counts as a use.
+#[tokio::test(start_paused = true)]
+async fn the_sound_an_analysis_kept_is_let_go_after_ten_minutes_unused() {
+    use std::time::Duration;
+
+    /// Waits `minutes` on the test's clock, and lets what waited for it run.
+    async fn wait(minutes: f64) {
+        tokio::time::sleep(Duration::from_secs_f64(minutes * 60.0)).await;
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    let dir = Scratch::new();
+    let list = vec![text(&dir.write("a.wav", &wav_of(speech(6.0))))];
+    let (read, decoder) = counting_decoder();
+    let reads = || read.load(std::sync::atomic::Ordering::SeqCst);
+    let analysed = kept_apart();
+    analyze_with(&list, MAX_TOTAL_SECONDS, analysed, decoder.clone()).await;
+    assert_eq!(reads(), 1);
+    // Used again within ten minutes each time: kept, 18 minutes after the first read.
+    wait(9.0).await;
+    analyze_with(&list, MAX_TOTAL_SECONDS, analysed, decoder.clone()).await;
+    wait(9.0).await;
+    analyze_with(&list, MAX_TOTAL_SECONDS, analysed, decoder.clone()).await;
+    assert_eq!(reads(), 1, "let go while it was being used");
+    // Then ten minutes unused: let go.
+    wait(10.05).await;
+    analyze_with(&list, MAX_TOTAL_SECONDS, analysed, decoder.clone()).await;
+    assert_eq!(reads(), 2, "kept after ten minutes unused");
 }
 
 #[tokio::test]

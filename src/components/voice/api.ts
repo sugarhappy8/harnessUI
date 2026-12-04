@@ -65,6 +65,9 @@ export const voiceReferencePreview = (paths: string[], parts: ReferencePart[]) =
  *  the silence at its two ends is trimmed. Next and *Play the reference* go by it. */
 export const voiceReferenceMeasure = (paths: string[], parts: ReferencePart[]) =>
   invoke<number>("voice_reference_measure", { paths, parts });
+/** *Make a voice* closed without a voice saved (Task RW4): the backend lets go of the sound it
+ *  read from the recordings now, instead of keeping it until the app quits. */
+export const voiceReferenceForget = () => invoke<void>("voice_reference_forget");
 export const voiceCreateVoice = (voice: NewVoice) => invoke<Voice>("voice_create_voice", { voice });
 export const voiceRenameVoice = (id: string, name: string) => invoke<Voice>("voice_rename_voice", { id, name });
 export const voiceDeleteVoice = (id: string) => invoke<void>("voice_delete_voice", { id });

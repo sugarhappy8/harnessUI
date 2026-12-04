@@ -206,6 +206,9 @@ export interface VoiceState {
   /** How many seconds of `parts` the reference keeps once the silence at its two ends is
    *  trimmed (Task RW3). */
   measureReference(paths: string[], parts: ReferencePart[]): Promise<number>;
+  /** *Make a voice* closed without a voice saved: the backend lets go of the sound it read
+   *  from the recordings (Task RW4). */
+  forgetReference(): Promise<void>;
   createVoice(voice: NewVoice): Promise<Voice>;
   renameVoice(id: string, name: string): Promise<Voice>;
   /** Deletes a voice; when it was the one chosen, the model's own voice is. */
@@ -832,6 +835,9 @@ export const useVoice = create<VoiceState>()((set, get) => {
     analyzeReference: (paths) => api.voiceReferenceAnalyze(paths),
     previewReference: (paths, parts) => api.voiceReferencePreview(paths, parts),
     measureReference: async (paths, parts) => api.voiceReferenceMeasure(paths, parts),
+    forgetReference: async () => {
+      await api.voiceReferenceForget();
+    },
     createVoice: async (voice) => {
       const made = await api.voiceCreateVoice(voice);
       set((s) => ({ voices: [...s.voices.filter((v) => v.id !== made.id), made] }));
