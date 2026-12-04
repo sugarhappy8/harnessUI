@@ -1263,10 +1263,44 @@ async fn a_recording_that_cannot_be_opened_says_to_close_the_program_using_it() 
         errors::FILE_UNOPENABLE,
         "This file can't be opened. Close the program using it, or copy it to this computer."
     );
-    // One that went meanwhile is still called missing.
+    // One that went meanwhile is still called missing: the decoder says unreadable for a file
+    // that is not found.
     let gone = dir.path().join("gone.wav");
-    let answer = hear_with(gone, |_| Err(DecodeError::Unopenable)).await;
+    let answer = hear_with(gone.clone(), |_| Err(DecodeError::Unreadable)).await;
     assert_eq!(answer.err(), Some(errors::FILE_MISSING));
+    // Task RW4 (S-2): one the decoder could not open is never called moved or deleted, even
+    // when the app cannot see it either (a folder it may not enter looks the same).
+    let answer = hear_with(gone, |_| Err(DecodeError::Unopenable)).await;
+    assert_eq!(answer.err(), Some(errors::FILE_UNOPENABLE));
+}
+
+/// Task RW4 (S-2): a recording in a folder the app may not enter is there, so it is said to be
+/// one that can't be opened, with what to do, not one that was moved or deleted. Skipped where
+/// the folder's mode does not keep this process out (it runs as root).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_recording_in_a_folder_the_app_may_not_enter_is_called_not_openable() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = Scratch::new();
+    let shut = dir.path().join("shut");
+    std::fs::create_dir(&shut).unwrap();
+    let path = shut.join("mira.wav");
+    std::fs::write(&path, wav_of(speech(6.0))).unwrap();
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let kept_out = std::fs::metadata(&path).is_err();
+    let answer = if kept_out {
+        Some(hear_with(path, decode::decode_file).await)
+    } else {
+        None
+    };
+    // Opened again before anything is checked, so the scratch folder can be removed.
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let Some(answer) = answer else {
+        eprintln!("skipped: a folder of mode 000 does not keep this process out");
+        return;
+    };
+    assert_eq!(answer.err(), Some(errors::FILE_UNOPENABLE));
 }
 
 /// At start-up a folder of `voices` that no voice owns (the app closed between writing a

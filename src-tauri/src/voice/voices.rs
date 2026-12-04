@@ -480,16 +480,17 @@ async fn in_decode_turn<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'st
     .ok()
 }
 
-/// The sentence for a file `decode_file` could not read.
+/// The sentence for a file `decode_file` could not read. One it could not open is there (the
+/// decoder says unreadable for a file that is not found), so it is never called moved or
+/// deleted, even when this app cannot see it either, as in a folder it may not enter (Task
+/// RW4).
 fn file_problem(path: &Path, error: DecodeError) -> &'static str {
     match error {
         DecodeError::TooBig => errors::FILE_TOO_BIG,
         DecodeError::TooLong => errors::FILE_TOO_LONG,
         DecodeError::TooShort => errors::FILE_TOO_SHORT,
-        DecodeError::Unreadable | DecodeError::Unopenable if !path.is_file() => {
-            errors::FILE_MISSING
-        }
         DecodeError::Unopenable => errors::FILE_UNOPENABLE,
+        DecodeError::Unreadable if !path.is_file() => errors::FILE_MISSING,
         DecodeError::Unreadable => {
             let kind = path
                 .extension()
