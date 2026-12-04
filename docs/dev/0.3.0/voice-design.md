@@ -186,7 +186,7 @@ Each entry pins the repository, the 40-hex revision, the file names, sizes and S
 
 **1. Add audio.**
 - Pick or drop one or more MP3, WAV, FLAC or OGG Vorbis files.
-- Limits: at least 5 seconds of speech in total (a reference needs that much), at most 30 minutes, at most 500 MB a file. The dialog recommends 1 to 2 minutes of clear speech by one person, with no music. With less than 10 seconds of speech it only hints that more would make a better voice.
+- Limits: at least 5 seconds of speech in total (a reference needs that much), at most 30 minutes, at most 524 MB a file (500 MiB). The dialog recommends 1 to 2 minutes of clear speech by one person, with no music. With less than 10 seconds of speech it only hints that more would make a better voice.
 - Files are decoded in the app with Symphonia and resampled to 24 kHz mono with rubato.
 - A file that cannot be decoded, or holds less than one second of sound, is named with the reason. It does not stop the others.
 

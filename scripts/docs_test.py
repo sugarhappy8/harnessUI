@@ -1185,14 +1185,24 @@ class VoiceDocs(unittest.TestCase):
 
     def test_security_names_the_limits_on_a_persons_recordings(self):
         text = self.part("SECURITY.md")
-        for words in ("MP3, WAV, FLAC or Ogg Vorbis", "M4A", "500 MB", "30 minutes", "picture prompt check", "a voice's name"):
+        for words in ("MP3, WAV, FLAC or Ogg Vorbis", "M4A", "524 MB", "30 minutes", "picture prompt check", "a voice's name"):
             self.assertIn(words, text)
         decode = read("crates/voice/src/decode.rs")
         self.assertIn("pub const MAX_FILE_BYTES: u64 = 500 * 1024 * 1024;", decode)
         self.assertIn("pub const MAX_SECONDS: f64 = 30.0 * 60.0;", decode)
         row = paragraph(section("### 13.1 Trust boundaries"), "| Recordings a person adds (0.3.0)")
-        for words in ("Untrusted input", "Symphonia", "500 MB", "30 minutes"):
+        for words in ("Untrusted input", "Symphonia", "524 MB", "30 minutes"):
             self.assertIn(words, row)
+
+    def test_one_size_figure_for_a_recording_everywhere(self):
+        # Task WW4 (P-2): the check is 500 MiB, which is 524 MB as the app says sizes (decimal
+        # MB): Add audio's line, the backend's refusal and the docs say that one figure.
+        self.assertEqual(500 * 1024 * 1024 // 1_000_000, 524)
+        self.assertIn("up to 524 MB a file", read("src/lib/words.ts"))
+        self.assertIn('"This file is larger than 524 MB. Use a smaller one."', read("src-tauri/src/voice/errors.rs"))
+        self.assertIn("each at most 524 MB", self.arch_bullet("- **Making a voice**"))
+        for rel in ("SECURITY.md", "ARCHITECTURE.md"):
+            self.assertNotIn("500 MB", read(rel), f"{rel}: a recording's limit is 524 MB")
 
     # README.md.
 
