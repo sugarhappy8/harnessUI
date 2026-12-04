@@ -81,6 +81,7 @@ const { default: App } = await import("./App");
 const { useApp } = await import("./store/app");
 const { useStudio } = await import("./store/studio");
 const studioApi = await import("./components/studio/api");
+const voiceApi = await import("./components/voice/api");
 const { useVoice } = await import("./store/voice");
 
 const NAMES = ["approval-request", "approval-closed", "runtime-status", "turn-running"];
@@ -104,6 +105,10 @@ beforeEach(() => {
   vi.mocked(studioApi.studioLive).mockResolvedValue([]);
   // App listens for the quit question while a local job works (QuitWhileMaking).
   vi.mocked(studioApi.onQuitRequested).mockResolvedValue(() => {});
+  // App follows Voice's events (Task WW3, R3-26).
+  vi.mocked(voiceApi.onVoiceEngine).mockResolvedValue(() => {});
+  vi.mocked(voiceApi.onVoiceClip).mockResolvedValue(() => {});
+  vi.mocked(voiceApi.onVoiceModelsChanged).mockResolvedValue(() => {});
 });
 afterEach(cleanup);
 
@@ -509,6 +514,14 @@ describe("Voice", () => {
     act(() => useStudio.getState().showChat());
     fireEvent.keyDown(window, { key: "Escape" });
     expect(ipcMock.stopGeneration).toHaveBeenCalledWith(1);
+  });
+
+  it("Voice's events are followed by App from the start, outside Voice's boundary, so a crash in Voice stops none (Task WW3, R3-26)", async () => {
+    await renderApp();
+    expect(useStudio.getState().view).toBe("chat");
+    expect(voiceApi.onVoiceEngine).toHaveBeenCalledTimes(1);
+    expect(voiceApi.onVoiceClip).toHaveBeenCalledTimes(1);
+    expect(voiceApi.onVoiceModelsChanged).toHaveBeenCalledTimes(1);
   });
 
   it("the platform key opens it too (Cmd+J on a Mac), from Studio as from the chat", async () => {

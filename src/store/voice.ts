@@ -3,10 +3,10 @@
 //
 // Task W1, the shell: what Voice has saved (the installed and the suggested models, the person's
 // voices, the preferences, the engine's status and the newest clips), read when Voice is first
-// shown (`load`) and, but for the clips, again each time it is shown (`reread`); the three Voice
-// events and the app's downloads, followed while Voice is mounted (`followVoice`); the model
-// Voice speaks with, the voice chosen and the text typed; whether Get models is open; and one
-// action for every command of the Voice contract (../components/voice/api.ts).
+// shown (`load`) and again each time it is shown (`reread`); the three Voice events and the
+// app's downloads, followed for as long as the app runs (`followVoice`, which App starts); the
+// model Voice speaks with, the voice chosen and the text typed; whether Get models is open; and
+// one action for every command of the Voice contract (../components/voice/api.ts).
 //
 // Task W2, making clips: the first run's one rule (`isFirstRun`, and the model the store chooses
 // when one is installed and none chosen, whichever read found it); which voice a model can
@@ -122,8 +122,8 @@ export interface VoiceState {
   /** Reads everything Voice has saved, in five reads; rejects, with nothing marked read, when
    *  one fails (the view asks again the next time Voice is shown, or on *Try again*). */
   load(): Promise<void>;
-  /** Reads the models, the voices, the preferences and the engine's status again (the clips are
-   *  followed by their event). */
+  /** Reads the models, the voices, the preferences, the engine's status and the newest clips
+   *  again (the clips are followed by their event, which a clip may have ended without). */
   reread(): Promise<void>;
   /** Puts what went wrong on the section's banner. */
   fail(e: unknown): void;
@@ -690,8 +690,10 @@ export const useVoice = create<VoiceState>()((set, get) => {
       return loading;
     },
     reread: async () => {
-      const [voices, prefs] = await Promise.all([api.voiceVoices(), api.voicePrefs(), readEngine()]);
-      set({ voices, prefs });
+      const [voices, prefs, page] = await Promise.all([api.voiceVoices(), api.voicePrefs(), api.voiceClips(null), readEngine()]);
+      // The newest clips as they are now (Task WW3, R3-26): one that ended while its event was
+      // not heard is shown as it ended. The older pages read so far stay as they were read.
+      set((s) => ({ voices, prefs, clips: withClips(s.clips, page.clips) }));
       await readModels();
     },
     fail: (e) => set({ error: toErrorInfo(e) }),
@@ -885,9 +887,11 @@ useStudio.subscribe((now, before) => {
  *  (./downloads): each `download-progress` keeps the download groups up, which a suggested
  *  model's card reads, and a voice model's download that is done joins `doneDownloads` (and, for
  *  a repository whose page was read, marks the page's pair installed: Task W5); done or
- *  cancelled, the models are read again. VoiceView starts it as Voice first opens and keeps it
- *  while the app runs (App keeps Voice mounted), whatever is shown. Returns the function that
- *  stops following; outside the app it follows nothing. */
+ *  cancelled, the models are read again. App starts it as the app starts, as it starts Studio's
+ *  (`followStudio`), outside Voice's boundary (Task WW3, R3-26): a crash in Voice stops no event,
+ *  and a clip that ends meanwhile is shown as it ended once Voice draws again. Events that come
+ *  before Voice is first read are kept: the first read's clips join them (`load`). Returns the
+ *  function that stops following; outside the app it follows nothing. */
 export function followVoice(): () => void {
   if (!ipc.isTauri()) return () => undefined;
   let stopped = false;

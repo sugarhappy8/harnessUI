@@ -144,18 +144,26 @@ describe("what Voice has saved", () => {
     expect(api.voiceModels).toHaveBeenCalledTimes(2);
   });
 
-  it("read again, takes the models, voices, preferences and the engine, and leaves the clips", async () => {
-    saved({ models: models([KOKORO]), clips: [clip()] });
+  it("read again, takes the models, voices, preferences and the engine, and the newest clips as they are now (Task WW3, R3-26)", async () => {
+    const working = clip({ id: "a", state: "working", piecesDone: 1, piecesTotal: 3, seq: 4 });
+    const older = clip({ id: "b", createdAt: "2026-11-29T09:00:00Z" });
+    saved({ models: models([KOKORO]), clips: [working, older], next: "cursor-b" });
     vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, defaultModelId: KOKORO.id });
     await useVoice.getState().load();
     vi.clearAllMocks();
-    saved({ models: models([KOKORO, QWEN]) });
+    // The clip ended while its event was not heard (Voice's notice showed): the page has it done.
+    saved({ models: models([KOKORO, QWEN]), clips: [{ ...working, state: "done", piecesDone: 3, seq: 5 }], next: null });
     vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, defaultModelId: KOKORO.id, readAloud: true });
     await useVoice.getState().reread();
-    expect(api.voiceClips).not.toHaveBeenCalled();
+    expect(api.voiceClips).toHaveBeenCalledExactlyOnceWith(null);
     expect(useVoice.getState().models?.installed).toEqual([KOKORO, QWEN]);
     expect(useVoice.getState().prefs?.readAloud).toBe(true);
-    expect(useVoice.getState().clips).toHaveLength(1);
+    expect(useVoice.getState().clips.map((c) => [c.id, c.state])).toEqual([
+      ["a", "done"],
+      ["b", "done"],
+    ]);
+    // The older pages read so far stay as they were read.
+    expect(useVoice.getState().next).toBe("cursor-b");
   });
 
   it("Show older reads the page after the one held, with its cursor, and adds it below", async () => {

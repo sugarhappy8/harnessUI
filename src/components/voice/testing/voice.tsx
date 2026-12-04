@@ -4,10 +4,12 @@
 // "../../lib/ipc", "./api" and "../studio/api" itself before it imports this module.
 // Task W2 adds a menu opened as a pointer opens it, and the sound jsdom lacks (`fakeSound`).
 // Task W3 adds the canvas jsdom lacks (`fakeCanvas`), for the waveforms of *Make a voice*.
+import { useEffect, type ReactNode } from "react";
 import { act, fireEvent, render } from "@testing-library/react";
 import { vi } from "vitest";
 import type { DownloadGroup } from "../../../lib/types";
 import { useStudio } from "../../../store/studio";
+import { followVoice } from "../../../store/voice";
 import { UiProviders } from "../../ui/UiProviders";
 import * as api from "../api";
 import type { Voice, VoiceClip, VoiceEngineStatus, VoiceModels, VoicePrefs } from "../types";
@@ -83,6 +85,12 @@ export function answers(saved: Partial<Saved> = {}) {
   });
 }
 
+/** Follows Voice's events while it is drawn, as App does (Task WW3, R3-26: outside Voice). */
+function AsApp(props: { children: ReactNode }) {
+  useEffect(() => followVoice(), []);
+  return props.children;
+}
+
 /** Voice shown, as App draws it once its button is pressed, with `saved` as the backend reads
  *  it; `adjust` changes an answer after they are set (a read that fails once). */
 export async function showVoice(saved: Partial<Saved> = {}, adjust?: () => void) {
@@ -92,7 +100,9 @@ export async function showVoice(saved: Partial<Saved> = {}, adjust?: () => void)
   await act(async () => {
     render(
       <UiProviders>
-        <VoiceView />
+        <AsApp>
+          <VoiceView />
+        </AsApp>
       </UiProviders>,
     );
   });

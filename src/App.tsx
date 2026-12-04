@@ -18,7 +18,7 @@ import { VoiceView } from "./components/voice/VoiceView";
 import { VoiceBoundary } from "./components/voice/VoiceBoundary";
 import { followApprovals, followRunningTurn, turnChatId, useApp, toErrorInfo } from "./store/app";
 import { followStudio, useStudio } from "./store/studio";
-import { useVoice } from "./store/voice";
+import { followVoice, useVoice } from "./store/voice";
 import * as ipc from "./lib/ipc";
 import { listenInEffect } from "./lib/listen";
 
@@ -77,6 +77,13 @@ export default function App() {
   useEffect(() => {
     if (!ipc.isTauri()) return;
     return followStudio();
+  }, []);
+
+  // Voice's events and the app's downloads, here outside Voice's boundary (Task WW3, R3-26): a
+  // crash in Voice stops none of them, and a clip that ends meanwhile is shown as it ended.
+  useEffect(() => {
+    if (!ipc.isTauri()) return;
+    return followVoice();
   }, []);
 
   useEffect(() => {

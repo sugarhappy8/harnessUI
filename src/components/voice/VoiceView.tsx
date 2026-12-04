@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import * as ipc from "../../lib/ipc";
 import { VOICE } from "../../lib/words";
 import { useStudio } from "../../store/studio";
-import { engineFailure, followVoice, isFirstRun, noModelLeft, useVoice, voicesUnsure } from "../../store/voice";
+import { engineFailure, isFirstRun, noModelLeft, useVoice, voicesUnsure } from "../../store/voice";
 import { ErrorBanner } from "../ErrorBanner";
 import { AddFiles } from "./AddFiles";
 import { Clips } from "./Clips";
@@ -37,10 +37,11 @@ import { VoicesDialog } from "./VoicesList";
 // for each model, and never behind the chat or Studio. A failure goes to the banner.
 //
 // Opening Voice reads what is saved (`load`), and showing it again, or closing Settings over it,
-// reads the models, voices, preferences and engine again (`reread`); a first read that failed is
-// done again the next time, or on the banner's *Try again*. From the moment Voice first opens it
-// follows its events and the app's downloads (`followVoice`) for as long as the app runs (App
-// keeps this view mounted), so a model that finishes while the chat is shown is listed at once.
+// reads the models, voices, preferences, engine and newest clips again (`reread`); a first read
+// that failed is done again the next time, or on the banner's *Try again*. Its events and the
+// app's downloads are followed by App (`followVoice`) for as long as the app runs, outside
+// Voice's boundary (Task WW3, R3-26), so a model that finishes while the chat is shown is listed
+// at once, and a clip that ends while Voice's crash notice shows is shown as it ended.
 //
 // Task W3: *Make a voice* (MakeVoice.tsx) and the person's voices (VoicesList.tsx) are dialogs
 // over the view, one at a time (the store's `makeVoiceOpen` and `voicesOpen`), opened from the
@@ -80,9 +81,6 @@ export function VoiceView() {
     window.addEventListener("app:settings-closed", read);
     return () => window.removeEventListener("app:settings-closed", read);
   }, [shown]);
-
-  // Voice's events and the app's downloads, from the moment Voice first opens.
-  useEffect(() => followVoice(), []);
 
   // The voices of a cloning model never loaded, got once by Voice itself while it is shown.
   // (Its own ask on its way already, from *Use it* or the model sheet, is that same ask.)
