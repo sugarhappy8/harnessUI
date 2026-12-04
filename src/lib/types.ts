@@ -1099,6 +1099,9 @@ export interface FileFacts {
   /** With `engineKnows` false: why no newer version would change it (not for chat, or an
    *  early layout of the file). */
   cantOpenWhy?: CantOpenWhy | null;
+  /** Task RW3: a repository's file whose own first bytes could not be read now, or named no
+   *  kind: no "will it fit" verdict yet, as its row on the page says "Not checked yet". */
+  fileUnread?: boolean;
   parameters: number | null;
   contextLength: number | null;
   tools: boolean;

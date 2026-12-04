@@ -331,6 +331,11 @@ function willItFit(f: CompareFacts): Answer | null {
         : CANT_OPEN.compareNoKind;
     return { node: words, source: null };
   }
+  // Task RW3: the column's own file was not read (offline, a busy server, or its first bytes
+  // name no kind): no verdict yet, as its row on the repository's page says.
+  if (f.fileFacts?.fileUnread) {
+    return { node: <span title={CANT_OPEN.notChecked.title}>{CANT_OPEN.notChecked.short}</span>, source: null };
+  }
   return f.fit ? { node: <FitBadge fit={f.fit} />, source: fitSource(f.ctx) } : null;
 }
 

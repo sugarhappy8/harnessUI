@@ -43,8 +43,8 @@ use models::hf::{Gated, HfClient, HfError, RepoDetail, UPLOADER_TEXT_CAP, upload
 use models::placement::{Fits, MemoryKind};
 use models::summary::ModelSummary;
 
-use super::StoredSummary;
 use super::file_check::{FIRST_BYTES, Kind};
+use super::{RATE_LIMIT, StoredSummary};
 use crate::dto::{
     BaseModelFacts, CatalogFacts, CatalogListEntry, CompareFacts, CompareItem, CompareProblem,
     FileFacts, HubFacts, LicenseFacts, YourResult, YourResultKind,
@@ -825,6 +825,7 @@ fn file_facts(
         expert_count: s.expert_count,
         expert_used_count: s.expert_used_count,
         active_parameters: if moe { label_active } else { None },
+        file_unread: false,
     }
 }
 
@@ -848,6 +849,7 @@ fn stored_file_facts(st: &StoredSummary, vision: bool) -> Option<FileFacts> {
         expert_count: st.expert_count,
         expert_used_count: st.expert_used_count,
         active_parameters: if st.is_moe { label_active } else { None },
+        file_unread: false,
     })
 }
 
@@ -1281,15 +1283,22 @@ async fn repo_item<P: Plans>(
             // The column is one file of the repository. Where that file's own first bytes
             // say the chat cannot open it (an early layout among files that open, a helper
             // of another kind), the column says so, as its row on the page does and as the
-            // click on it would.
-            if judged.supported != Some(false)
-                && let Ok(Some(kind)) = hub.kind(repo, &d.commit, &file).await
-                && let Some(check) = kind.check(super::dev_engine())
-                && !check.opens()
-            {
-                ff.architecture = architecture_text(&kind.name);
-                ff.engine_knows = Some(false);
-                ff.cant_open_why = check.why();
+            // click on it would. Where they could not be read now, or name no kind, its
+            // verdict waits, as the row says "Not checked yet" (Task RW3), and a "too many
+            // requests" is noted so the page's own reads wait too.
+            if judged.supported != Some(false) {
+                match RATE_LIMIT.noted(hub.kind(repo, &d.commit, &file).await) {
+                    Ok(Some(kind)) => {
+                        if let Some(check) = kind.check(super::dev_engine())
+                            && !check.opens()
+                        {
+                            ff.architecture = architecture_text(&kind.name);
+                            ff.engine_knows = Some(false);
+                            ff.cant_open_why = check.why();
+                        }
+                    }
+                    Ok(None) | Err(_) => ff.file_unread = true,
+                }
             }
             if head_file != file {
                 // Another file's quantisation is not this one's.

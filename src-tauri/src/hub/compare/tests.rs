@@ -48,8 +48,11 @@ struct FakeHub {
     listings: HashMap<String, Result<RepoDetail, Fail>>,
     heads: HashMap<String, Result<ModelSummary, Fail>>,
     cached_heads: HashMap<String, ModelSummary>,
-    /// What a file's own first bytes say, by the file's path; a file not here cannot be read.
-    kinds: HashMap<String, Kind>,
+    /// What a file's own first bytes say, by the file's path (`None`: they name no kind); a
+    /// file not here cannot be read.
+    kinds: HashMap<String, Option<Kind>>,
+    /// How reading a file's first bytes fails, by the file's path (else offline).
+    kind_failures: HashMap<String, Fail>,
     listing_calls: AtomicUsize,
     head_calls: AtomicUsize,
     /// Every listing asked for: the repository and the revision.
@@ -76,7 +79,15 @@ impl FakeHub {
     }
     fn with_kind(mut self, file: &str, bytes: &[u8]) -> Self {
         let kind = Kind::of_first_bytes(bytes).expect("the bytes name a kind");
-        self.kinds.insert(file.into(), kind);
+        self.kinds.insert(file.into(), Some(kind));
+        self
+    }
+    fn with_no_kind(mut self, file: &str) -> Self {
+        self.kinds.insert(file.into(), None);
+        self
+    }
+    fn failing_kind(mut self, file: &str, f: Fail) -> Self {
+        self.kind_failures.insert(file.into(), f);
         self
     }
     fn requests(&self) -> usize {
@@ -116,8 +127,13 @@ impl Hub for FakeHub {
     }
     async fn kind(&self, _repo: &str, _commit: &str, file: &str) -> Result<Option<Kind>, HfError> {
         match self.kinds.get(file) {
-            Some(kind) => Ok(Some(kind.clone())),
-            None => Err(error(Fail::Offline)),
+            Some(kind) => Ok(kind.clone()),
+            None => Err(error(
+                self.kind_failures
+                    .get(file)
+                    .copied()
+                    .unwrap_or(Fail::Offline),
+            )),
         }
     }
     fn cached_head(&self, repo: &str, _commit: &str, _file: &str) -> Option<Arc<ModelSummary>> {
@@ -1433,6 +1449,40 @@ async fn a_column_says_what_its_own_file_is() {
         column(hub).await,
         (Some("futurearch".to_owned()), Some(false), None)
     );
+}
+
+/// 0.3.0 (Task RW3, R3-34): a column whose own file's first bytes could not be read now
+/// (offline, a busy Hugging Face) or named no kind says so, and its "will it fit" waits, as
+/// its row on the repository's page says "Not checked yet". A "too many requests" is noted, so
+/// the page's own reads wait too.
+#[tokio::test]
+async fn a_column_whose_own_file_was_not_read_says_so_and_a_busy_answer_is_noted() {
+    const REPO: &str = "example-quants/Sample-7B-GGUF";
+    const FILE: &str = "Sample-7B-Q8_0.gguf";
+    let listing = listing_naming(Some("inkling2"), None);
+    let unread = |hub: FakeHub| async move {
+        let k = known(Vec::new(), Vec::new());
+        let f = facts_for(&hub, &k, repo_item(REPO, FILE), CTX).await;
+        f.file_facts.expect("the header's facts").file_unread
+    };
+    let base = || {
+        FakeHub::default()
+            .with_listing(&listing)
+            .with_head(REPO, summary(&bytes_of("inkling2")))
+    };
+    // Read, and they say it opens: nothing more to say.
+    assert!(!unread(base().with_kind(FILE, &bytes_of("inkling2"))).await);
+    // Not read (offline), or they name no kind.
+    assert!(unread(base()).await);
+    assert!(unread(base().with_no_kind(FILE)).await);
+    // Hugging Face said "too many requests": noted for the page's reads.
+    assert!(unread(base().failing_kind(FILE, Fail::Busy)).await);
+    assert!(RATE_LIMIT.limits(tokio::time::Instant::now()));
+    // The repository already judged as one the chat cannot open needs no read of the file.
+    let hub = FakeHub::default()
+        .with_listing(&listing_naming(Some("futurearch"), None))
+        .with_head(REPO, summary(&bytes_of("futurearch")));
+    assert!(!unread(hub).await);
 }
 
 /// D5: a header read from the first megabytes of a file can stop before the chat template
