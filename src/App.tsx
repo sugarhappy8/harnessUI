@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Sidebar } from "./components/Sidebar";
 import { ChatView } from "./components/ChatView";
 import { Workbench } from "./components/Workbench";
@@ -32,11 +32,30 @@ function focusStudioPrompt() {
 function focusVoiceText() {
   requestAnimationFrame(() => window.dispatchEvent(new Event("app:focus-voice-text")));
 }
-/** Whether the Panel is open beside a chat now, read from the store: the key and event handlers
- *  of App keep the functions of its first drawing. */
-function panelOpenNow(): boolean {
+/** Whether the Panel shows beside the chat now (open, a chat open, and the chat the section
+ *  shown), read from the stores: the key and event handlers of App keep the functions of its
+ *  first drawing. */
+function panelShownNow(): boolean {
   const s = useApp.getState();
-  return s.workbench.open && s.activeChatId !== null;
+  return s.workbench.open && s.activeChatId !== null && useStudio.getState().view === "chat";
+}
+/** [WW6 R-1] The person shows the chat list. Where the Panel shows and the window cannot hold the
+ *  list, the Panel and a 360 px column side by side, the Panel closes ("closed"; its tab is kept,
+ *  so it opens again on what it showed); where all three fit, the list goes beside it ("beside");
+ *  with no Panel on screen, "alone". */
+function makeRoomForList(): "alone" | "beside" | "closed" {
+  if (!panelShownNow()) return "alone";
+  if (listFitsBesidePanel(window.innerWidth)) return "beside";
+  useApp.getState().closeWorkbench();
+  return "closed";
+}
+/** Sends the keyboard to the chat's message box on the next frame if nothing holds it then. */
+function focusInputIfLost() {
+  requestAnimationFrame(() => {
+    if (document.activeElement === null || document.activeElement === document.body) {
+      window.dispatchEvent(new Event("app:focus-input"));
+    }
+  });
 }
 
 export default function App() {
@@ -45,6 +64,12 @@ export default function App() {
   const [modelsOpen, setModelsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  // Whether the list shows, for the key and event handlers (they keep the first drawing's
+  // functions), set before any of them can run.
+  const listShownRef = useRef(sidebarOpen);
+  useLayoutEffect(() => {
+    listShownRef.current = sidebarOpen;
+  });
   // Each Ctrl/⌘ K: the list's search takes the focus once the list is there (it may be hidden).
   const [searchAsked, setSearchAsked] = useState(0);
   // null while loading; true once first run was completed or skipped.
@@ -70,9 +95,9 @@ export default function App() {
   // Where the window is too narrow to keep the chat's column 360 px wide beside both it and the
   // chat list, the list folds away as Ctrl/⌘ B folds it while the Panel shows, in the same
   // drawing, and comes back as the Panel goes, unless the person showed or folded the list
-  // themselves meanwhile. Ctrl/⌘ K still shows it. Task WW5: the room is measured again as the
-  // window is resized (below), and a list the person moved while the Panel was open (Show chats,
-  // Ctrl/⌘ B or K) is never folded for it again until the Panel closes.
+  // themselves meanwhile. Ctrl/⌘ K still shows it (WW6: in the Panel's place, below). Task WW5:
+  // the room is measured again as the window is resized (below), and a list the person moved while
+  // the Panel showed (Show chats, Ctrl/⌘ B or K) is never folded for it again until it closes.
   const panelOpen = useApp((s) => s.workbench.open && s.activeChatId !== null);
   const panelShown = panelOpen && chatShown;
   const [panelWas, setPanelWas] = useState(panelShown);
@@ -115,20 +140,36 @@ export default function App() {
     };
   }, [panelShown, sidebarOpen, movedBesidePanel]);
   // When the person moves the list, it is theirs: not the Panel's to bring back, and (moved
-  // while the Panel is open) not the Panel's to fold again.
+  // while the Panel shows) not the Panel's to fold again. [WW6 R-1] Where the window cannot hold
+  // the list, the Panel and a 360 px column side by side, the two take turns: the list shown by
+  // the person (Show chats, Ctrl/⌘ B or K) closes the Panel, which opens again on what it showed
+  // (its tab is kept), and opening the Panel folds the list as above. Wide enough for all three,
+  // both stay. A move made in Studio or Voice, where no Panel shows, is not one beside it: back in
+  // the chat, the Panel takes its turn again.
   /** The person shows or folds the chat list (Ctrl/⌘ B, Studio's and Voice's top bars). */
   const toggleList = () => {
-    setSidebarOpen((o) => !o);
+    const shown = listShownRef.current;
+    setSidebarOpen(!shown);
     setFoldedForPanel(false);
-    if (panelOpenNow()) setMovedBesidePanel(true);
+    if (shown) {
+      if (panelShownNow()) setMovedBesidePanel(true);
+      return;
+    }
+    const room = makeRoomForList();
+    if (room === "beside") setMovedBesidePanel(true);
+    // The keyboard was in the Panel that closed: to the message box, never the page (as the
+    // Panel's own Close does when what opened it is gone).
+    if (room === "closed") focusInputIfLost();
   };
   /** [WW5 Q-1] The chat's Show chats, at the start of its top bar while the list is folded, and
-   *  Ctrl/⌘ K: shows the list as Ctrl/⌘ B does, also beside the Panel, and the list's search
-   *  takes the keyboard's place (the button goes away with the fold). */
+   *  Ctrl/⌘ K: shows the list as Ctrl/⌘ B does (taking the Panel's place in a narrow window), and
+   *  the list's search takes the keyboard's place (the button goes away with the fold). */
   const showList = () => {
-    setSidebarOpen(true);
-    setFoldedForPanel(false);
-    if (panelOpenNow()) setMovedBesidePanel(true);
+    if (!listShownRef.current) {
+      setSidebarOpen(true);
+      setFoldedForPanel(false);
+      if (makeRoomForList() === "beside") setMovedBesidePanel(true);
+    }
     setSearchAsked((n) => n + 1);
   };
 
