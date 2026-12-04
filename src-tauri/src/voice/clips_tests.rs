@@ -1216,6 +1216,7 @@ async fn at_start_up_clip_files_no_clip_owns_are_removed_once_ten_minutes_old() 
 fn a_clip_whose_write_fails_halfway_leaves_no_partial_file() {
     let scratch = Scratch::new();
     let folder = scratch.path().join("voice");
+    std::fs::create_dir_all(&folder).unwrap();
     let failed = write_clip_with(
         &folder,
         "c1",
@@ -1236,6 +1237,7 @@ fn a_clip_whose_write_fails_halfway_leaves_no_partial_file() {
 fn a_clip_s_file_is_synced_to_the_disk_before_it_is_given_its_name() {
     let scratch = Scratch::new();
     let folder = scratch.path().join("voice");
+    std::fs::create_dir_all(&folder).unwrap();
     write_clip(&folder, "c2", "clips/2026-12/c2.wav", &sound(1, 0.5)).unwrap();
     let partial = folder.join(".partial").join("c2.wav");
     assert!(
@@ -1405,6 +1407,87 @@ async fn deleting_a_clip_made_in_an_earlier_voice_folder_says_its_sound_file_sta
         "the row goes all the same"
     );
     assert!(file.exists(), "the earlier folder is not touched");
+}
+
+/// Chooses `drive`/voice as the Voice folder, as Settings would (it is there then), and takes
+/// the drive out: the folder is gone, as on a drive that is not connected now.
+async fn choose_a_folder_on_a_drive_then_take_it_out(s: &Setup, drive: &Path) -> PathBuf {
+    let chosen = drive.join("voice");
+    std::fs::create_dir_all(&chosen).unwrap();
+    let mut prefs = prefs::load(&s.store).await;
+    prefs.folder = Some(chosen.to_string_lossy().into_owned());
+    prefs::save(&s.store, &prefs).await.unwrap();
+    std::fs::remove_dir_all(drive).unwrap();
+    chosen
+}
+
+/// Review round 3 (R3-17): a Voice folder the person chose on a drive that is not connected
+/// now is not made again on the disk the app runs from. A clip is refused at once, with words
+/// that say so, and nothing is recorded or made.
+#[tokio::test]
+async fn a_clip_is_refused_when_the_chosen_voice_folder_is_not_there() {
+    let s = setup().await;
+    let drive = s.scratch.path().join("usb-stick-7");
+    let chosen = choose_a_folder_on_a_drive_then_take_it_out(&s, &drive).await;
+
+    let err = s
+        .clips
+        .start("Hello.", "kokoro", &VoiceChoice::Default)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, errors::FOLDER_MISSING);
+    assert_eq!(err.message, "The Voice folder is not there.");
+    assert_eq!(
+        err.next_step,
+        "Connect its drive, or choose another folder in Settings, then Voice."
+    );
+    assert!(
+        !err.details.contains("usb-stick-7"),
+        "no path in the details"
+    );
+    assert!(s.store.voice_clips(None, 10).await.unwrap().is_empty());
+    assert!(s.speaker.asked().is_empty());
+    assert!(!chosen.exists() && !drive.exists(), "nothing is made again");
+}
+
+/// Review round 3 (R3-17): the drive taken out while a clip is made: the clip fails with the
+/// same words when its sound is to be written, and the folder is not made again.
+#[tokio::test]
+async fn a_clip_whose_chosen_voice_folder_goes_while_it_is_made_fails_and_writes_nothing() {
+    let mut s = setup().await;
+    let drive = s.scratch.path().join("usb-stick-7");
+    let chosen = drive.join("voice");
+    std::fs::create_dir_all(&chosen).unwrap();
+    let mut prefs = prefs::load(&s.store).await;
+    prefs.folder = Some(chosen.to_string_lossy().into_owned());
+    prefs::save(&s.store, &prefs).await.unwrap();
+    let go = Arc::new(Notify::new());
+    s.speaker.answer([Answer::Hold(go.clone())]);
+    let started = s.start("Hello.", "kokoro", VoiceChoice::Default).await;
+    s.speaker.until_asked(1).await;
+    std::fs::remove_dir_all(&drive).unwrap();
+    go.notify_one();
+
+    let ended = s.until_ended(&started.id).await.pop().unwrap();
+    assert_eq!(ended.state, VoiceClipState::Failed);
+    assert_eq!(
+        ended.error.as_ref().map(|e| e.code.as_str()),
+        Some(errors::FOLDER_MISSING)
+    );
+    assert_eq!(s.row(&started.id).await.unwrap().file, None);
+    assert!(!chosen.exists() && !drive.exists(), "nothing is made again");
+}
+
+/// Review round 3 (R3-17): the default Voice folder is the app's own, so it is made when it
+/// is not there (a first clip, or one after the person removed it).
+#[tokio::test]
+async fn a_clip_makes_the_default_voice_folder_when_it_is_not_there() {
+    let mut s = setup().await;
+    std::fs::remove_dir_all(s.folder()).unwrap();
+    let started = s.start("Hello.", "kokoro", VoiceChoice::Default).await;
+    let ended = s.until_ended(&started.id).await.pop().unwrap();
+    assert_eq!(ended.state, VoiceClipState::Done);
+    assert!(s.file(&started.id).await.is_file());
 }
 
 #[tokio::test]

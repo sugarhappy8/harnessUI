@@ -47,6 +47,21 @@ pub fn settings_newer() -> AppError {
     )
 }
 
+/// The code of [`folder_missing`].
+pub const FOLDER_MISSING: &str = "voice_folder_missing";
+
+/// The Voice folder the person chose is not there when a clip or a voice is to be written
+/// (Task RW3): most often a drive that is not connected now. It is not made again on the disk
+/// the app runs from. The details name no path.
+pub fn folder_missing() -> AppError {
+    AppError::new(
+        FOLDER_MISSING,
+        "The Voice folder is not there.",
+        "Connect its drive, or choose another folder in Settings, then Voice.",
+        "the Voice folder chosen in the settings is not there",
+    )
+}
+
 /// The voice engine could not start: its process did not start, ended while the model loaded,
 /// or did not answer. `details` are the engine's own last lines.
 pub fn engine_not_started(details: impl Into<String>) -> AppError {
@@ -694,6 +709,7 @@ mod tests {
         let errors = [
             folder_not_full_path(),
             settings_newer(),
+            folder_missing(),
             engine_not_started("lines"),
             no_runtime("no backend"),
             model_files_missing(),

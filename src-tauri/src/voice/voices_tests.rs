@@ -154,7 +154,13 @@ impl Bench {
     }
 
     async fn make(&self, name: &str) -> AppResult<Voice> {
-        create(&self.store, self.folder.path(), self.new_voice(name)).await
+        create(
+            &self.store,
+            self.folder.path(),
+            self.folder.path(),
+            self.new_voice(name),
+        )
+        .await
     }
 
     /// The folders under the Voice folder's `voices`, by name.
@@ -542,6 +548,7 @@ async fn a_voice_is_made_from_the_parts_and_its_row_holds_no_path_and_no_file_na
     let made = create(
         &bench.store,
         bench.folder.path(),
+        bench.folder.path(),
         NewVoice {
             name: "  Mira  ".into(),
             language: Some("en".into()),
@@ -690,7 +697,7 @@ async fn a_voice_is_made_only_with_the_statement_of_this_version() {
     for version in [None, Some(CONSENT_VERSION - 1), Some(CONSENT_VERSION + 1)] {
         let mut new = bench.new_voice("Mira");
         new.consent_version = version;
-        let err = create(&bench.store, bench.folder.path(), new)
+        let err = create(&bench.store, bench.folder.path(), bench.folder.path(), new)
             .await
             .unwrap_err();
         assert_eq!(err.code, "voice_consent_missing", "{version:?}");
@@ -709,18 +716,60 @@ async fn a_voice_whose_reference_is_refused_leaves_nothing_behind() {
     let bench = Bench::new();
     let mut short = bench.new_voice("Mira");
     short.parts.truncate(2);
-    let err = create(&bench.store, bench.folder.path(), short)
-        .await
-        .unwrap_err();
+    let err = create(
+        &bench.store,
+        bench.folder.path(),
+        bench.folder.path(),
+        short,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(err.code, "voice_audio_too_short");
     let mut gone = bench.new_voice("Mira");
     gone.paths = vec![text(&bench.recordings.path().join("gone.wav"))];
-    let err = create(&bench.store, bench.folder.path(), gone)
+    let err = create(&bench.store, bench.folder.path(), bench.folder.path(), gone)
         .await
         .unwrap_err();
     assert_eq!(err.code, "voice_audio_unreadable");
     assert!(bench.store.voices().await.unwrap().is_empty());
     assert_eq!(bench.voice_folders(), Vec::<String>::new());
+}
+
+/// Review round 3 (R3-17): a Voice folder the person chose on a drive that is not connected
+/// now is not made again on the disk the app runs from. The voice is refused with words that
+/// say the Voice folder is not there, and nothing is saved or made.
+#[tokio::test]
+async fn a_voice_is_refused_when_the_chosen_voice_folder_is_not_there() {
+    let bench = Bench::new();
+    let drive = bench.folder.path().join("usb-stick-7");
+    let chosen = drive.join("voice");
+    let default = bench.folder.path().join("default");
+    let err = create(&bench.store, &chosen, &default, bench.new_voice("Mira"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, errors::FOLDER_MISSING);
+    assert_eq!(err.message, "The Voice folder is not there.");
+    assert_private(&err, &["usb-stick-7", "Mira"]);
+    assert!(bench.store.voices().await.unwrap().is_empty());
+    assert!(!drive.exists() && !default.exists(), "nothing is made");
+}
+
+/// Review round 3 (R3-17): the default Voice folder is the app's own, so a voice made when it
+/// is not there makes it.
+#[tokio::test]
+async fn a_voice_makes_the_default_voice_folder_when_it_is_not_there() {
+    let bench = Bench::new();
+    let default = bench.folder.path().join("default");
+    let made = create(&bench.store, &default, &default, bench.new_voice("Mira"))
+        .await
+        .unwrap();
+    assert!(
+        default
+            .join("voices")
+            .join(&made.id)
+            .join("reference.wav")
+            .is_file()
+    );
 }
 
 // ---- rename, delete and the reference ---------------------------------------------------
@@ -938,7 +987,7 @@ fn a_folder_that_cannot_be_synced_still_keeps_the_written_reference() {
         .join("voices")
         .join(uuid::Uuid::new_v4().to_string());
     let bytes = wav_of(speech(6.0));
-    let written = write_reference_with(&home, &bytes, |_| {
+    let written = write_reference_with(dir.path(), &home, &bytes, |_| {
         Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
             "this folder cannot be synced",
@@ -965,7 +1014,7 @@ fn a_reference_that_cannot_be_written_is_a_failure_and_leaves_nothing() {
     // Something that is not a folder where the voice's folder goes.
     std::fs::create_dir_all(home.parent().unwrap()).unwrap();
     std::fs::write(&home, b"not a folder").unwrap();
-    let written = write_reference_with(&home, &wav_of(speech(6.0)), |_| Ok(()));
+    let written = write_reference_with(dir.path(), &home, &wav_of(speech(6.0)), |_| Ok(()));
     assert!(written.is_err());
     assert_eq!(std::fs::read(&home).unwrap(), b"not a folder");
 }

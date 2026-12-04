@@ -390,6 +390,44 @@ pub(crate) async fn voice_folder(store: &Store, default: &Path) -> PathBuf {
     }
 }
 
+/// Whether the Voice folder `folder` can be written in (Task RW3): it is there, or it is the
+/// default folder `default`, which is the app's own and is made when it is not. A folder the
+/// person chose that is not there, most often on a drive that is not connected now, is
+/// refused (`voice_folder_missing`), so nothing is made again on the disk the app runs from.
+/// `not_made` words a failure to make the default folder.
+pub(crate) fn ready_root(
+    folder: &Path,
+    default: &Path,
+    not_made: impl FnOnce(std::io::Error) -> AppError,
+) -> AppResult<()> {
+    if folder.is_dir() {
+        return Ok(());
+    }
+    if folder == default {
+        return std::fs::create_dir_all(folder).map_err(not_made);
+    }
+    Err(errors::folder_missing())
+}
+
+/// Makes the folder `dir` inside the Voice folder `root`, one level at a time and never `root`
+/// itself, so a Voice folder that went after [`ready_root`] is not made again: the write fails
+/// as not found instead.
+pub(crate) fn make_below(root: &Path, dir: &Path) -> std::io::Result<()> {
+    let below = dir
+        .strip_prefix(root)
+        .map_err(|_| std::io::Error::other("the folder is not inside the Voice folder"))?;
+    let mut at = root.to_path_buf();
+    for part in below.components() {
+        at.push(part);
+        match std::fs::create_dir(&at) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && at.is_dir() => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 /// Whether `id` can name a file or folder: not empty, and no separator or dot-dot in it. Ids
 /// are the app's own, so this only guards against a broken row.
 fn safe_id(id: &str) -> bool {
@@ -462,11 +500,11 @@ fn write_clip_with(
     let dest = within(folder, relative)
         .ok_or_else(|| std::io::Error::other("the clip's file name is not one the app makes"))?;
     let partial = partial_file(folder, id);
-    std::fs::create_dir_all(partial.parent().unwrap_or(folder))?;
+    make_below(folder, partial.parent().unwrap_or(folder))?;
     // Any error from here on removes what was written in `.partial/`.
     let placed = write(&partial, bytes).and_then(|()| {
         dest.parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
+            .map_or(Ok(()), |parent| make_below(folder, parent))
             .and_then(|()| std::fs::rename(&partial, &dest))
     });
     if placed.is_err() {
@@ -745,6 +783,15 @@ impl Clips {
             .iter()
             .map(|name| notes::no_voice_called(name))
             .collect();
+
+        // A chosen Voice folder that is not there is refused now, not after the clip is made.
+        let (folder, default) = (self.folder().await, self.deps.default_folder.clone());
+        if !tokio::task::spawn_blocking(move || folder.is_dir() || folder == default)
+            .await
+            .map_err(AppError::internal)?
+        {
+            return Err(errors::folder_missing());
+        }
 
         let row = VoiceClipRow {
             id: uuid::Uuid::new_v4().to_string(),
@@ -1032,12 +1079,17 @@ impl Clips {
         let relative = clip_file(id, &job.row.created_at);
         let written = {
             let (folder, id, relative) = (folder.clone(), id.clone(), relative.clone());
-            tokio::task::spawn_blocking(move || write_clip(&folder, &id, &relative, &bytes)).await
+            let default = self.deps.default_folder.clone();
+            let not_written = |e: std::io::Error| errors::clip_not_written(e.kind().to_string());
+            tokio::task::spawn_blocking(move || {
+                ready_root(&folder, &default, not_written)?;
+                write_clip(&folder, &id, &relative, &bytes).map_err(not_written)
+            })
+            .await
         };
         match written {
             Ok(Ok(())) => {}
-            Ok(Err(e)) => {
-                let failed = errors::clip_not_written(e.kind().to_string());
+            Ok(Err(failed)) => {
                 self.record(
                     id,
                     ClipState::Failed,

@@ -167,7 +167,7 @@ pub async fn voice_create_voice(
 ) -> AppResult<Voice> {
     only_main_window(window.label())?;
     let folder = prefs::voice_folder(&app, &prefs::load(&state.store).await);
-    create(&state.store, &folder, voice).await
+    create(&state.store, &folder, &folder, voice).await
 }
 
 /// Gives a voice another name, by the same rules as a new one.
@@ -579,7 +579,12 @@ fn is_folder_id(id: &str) -> bool {
 /// Makes the voice `new` in the Voice folder `folder` and the store: the consent of this
 /// version first, then the name, then the reference. Nothing is left behind when any of them
 /// is refused.
-pub(crate) async fn create(store: &store::Store, folder: &Path, new: NewVoice) -> AppResult<Voice> {
+pub(crate) async fn create(
+    store: &store::Store,
+    folder: &Path,
+    default: &Path,
+    new: NewVoice,
+) -> AppResult<Voice> {
     if new.consent_version != Some(CONSENT_VERSION) {
         return Err(errors::consent_missing());
     }
@@ -605,11 +610,14 @@ pub(crate) async fn create(store: &store::Store, folder: &Path, new: NewVoice) -
 
     let id = uuid::Uuid::new_v4().to_string();
     let home = folder.join(VOICES_FOLDER).join(&id);
-    let written = home.clone();
-    tokio::task::spawn_blocking(move || write_reference(&written, &bytes))
-        .await
-        .map_err(|_| errors::voice_not_saved("the write did not finish"))?
-        .map_err(|e| errors::voice_not_saved(e.to_string()))?;
+    let (root, default, written) = (folder.to_path_buf(), default.to_path_buf(), home.clone());
+    tokio::task::spawn_blocking(move || {
+        let not_saved = |e: std::io::Error| errors::voice_not_saved(e.to_string());
+        super::clips::ready_root(&root, &default, not_saved)?;
+        write_reference(&root, &written, &bytes).map_err(not_saved)
+    })
+    .await
+    .map_err(|_| errors::voice_not_saved("the write did not finish"))??;
 
     let now = format!("{:.3}", jiff::Timestamp::now());
     let row = store::VoiceRow {
@@ -634,10 +642,11 @@ pub(crate) async fn create(store: &store::Store, folder: &Path, new: NewVoice) -
     Ok(Voice::from(row))
 }
 
-/// Writes `bytes` as the reference in the voice's folder `home`, which it makes: under
-/// another name first, then given its own, so a reference is never half written.
-fn write_reference(home: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    write_reference_with(home, bytes, sync_folder)
+/// Writes `bytes` as the reference in the voice's folder `home`, which it makes inside the
+/// Voice folder `root` (never `root` itself): under another name first, then given its own,
+/// so a reference is never half written.
+fn write_reference(root: &Path, home: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_reference_with(root, home, bytes, sync_folder)
 }
 
 /// [`write_reference`], with `sync` to wait for the folder's names to be on the disk. The
@@ -645,11 +654,12 @@ fn write_reference(home: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// done where it can be: a network share or a FUSE drive refuses it, and the reference is
 /// whole by then, so its failure is logged by its kind alone and the reference kept.
 fn write_reference_with(
+    root: &Path,
     home: &Path,
     bytes: &[u8],
     sync: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    std::fs::create_dir_all(home)?;
+    super::clips::make_below(root, home)?;
     let partial = home.join(format!(
         "{PARTIAL_START}{}{PARTIAL_END}",
         uuid::Uuid::new_v4().simple()
