@@ -519,7 +519,8 @@
     "voice_not_cloning",
     "voice_needs_voice",
     "voice_audio_unreadable",
-    "voice_cant_run"
+    "voice_cant_run",
+    "voice_model"
   ],
   "limits": {
     "clipChars": 20000,
