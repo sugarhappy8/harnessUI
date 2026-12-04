@@ -16,6 +16,18 @@ vi.mock("./api");
 vi.mock("../studio/api");
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
+// Each card's player, counted as it is drawn (Task WW3): which cards a clip's event draws again.
+const drawn = vi.hoisted(() => new Map<string, number>());
+vi.mock("./Player", async (original) => {
+  const real = await original<typeof import("./Player")>();
+  return {
+    ...real,
+    Player: (props: Parameters<typeof real.Player>[0]) => {
+      drawn.set(props.clip.id, (drawn.get(props.clip.id) ?? 0) + 1);
+      return real.Player(props);
+    },
+  };
+});
 
 const api = await import("./api");
 const { clip, CLIPS, KOKORO, models, PREFS, QWEN } = await import("./testing/fixtures");
@@ -168,3 +180,24 @@ describe("a clip just started", () => {
     expect(scroller.scrollTop).toBe(400);
   });
 });
+
+describe("a clip's event (Task WW3)", () => {
+  it("draws that clip's card again, not every card held, and keeps the others in their places", async () => {
+    const held = page(30);
+    await showVoice({ models: models([KOKORO]), prefs: { ...PREFS, defaultModelId: KOKORO.id }, clips: held });
+    expect(firstLines()).toHaveLength(30);
+    const before = useVoice.getState().clips;
+    drawn.clear();
+    const changed = { ...held[4]!, seq: held[4]!.seq + 1, voiceLabel: "Mira" };
+    act(() => useVoice.getState().applyClip(changed));
+    expect([...drawn.keys()]).toEqual([changed.id]);
+    const after = useVoice.getState().clips;
+    expect(after[4]).toBe(changed);
+    expect(after.filter((_, i) => i !== 4).every((c, i) => c === before.filter((_, j) => j !== 4)[i])).toBe(true);
+    expect(firstLines()).toEqual(held.map((c) => c.firstLine));
+    // A copy that is not newer changes nothing at all.
+    act(() => useVoice.getState().applyClip({ ...held[7]!, voiceLabel: "Tom" }));
+    expect(useVoice.getState().clips).toBe(after);
+  });
+});
+

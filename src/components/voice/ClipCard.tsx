@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { ArrowDownToLine, Check, ChevronDown, CircleAlert, Copy, Hourglass, Info, Loader2, RotateCcw, Trash2 } from "lucide-react";
@@ -136,8 +136,9 @@ function focusAfterDelete(ids: string[]) {
   if (now === null || now === document.body) document.querySelector<HTMLElement>("[data-voice-get-models-button]")?.focus();
 }
 
-/** One clip's card. */
-export function ClipCard(props: { clip: VoiceClip }) {
+/** One clip's card. Drawn again only when its own clip changes (Task WW3): a clip's event,
+ *  one each piece spoken, leaves every other card as it is. */
+export const ClipCard = memo(function ClipCard(props: { clip: VoiceClip }) {
   const { clip } = props;
   const headingId = useId();
   const cardRef = useRef<HTMLElement>(null);
@@ -388,4 +389,4 @@ export function ClipCard(props: { clip: VoiceClip }) {
       )}
     </article>
   );
-}
+});

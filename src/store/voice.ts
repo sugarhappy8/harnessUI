@@ -245,17 +245,30 @@ export function waitsItsTurn(clips: readonly VoiceClip[], clip: VoiceClip): bool
 
 /** `clips` with each of `more` put in: a clip not held yet joins in its place, and one held is
  *  replaced only by a copy with a higher `seq` (or the same, with `readAgain`: a clip the
- *  backend labels again keeps its seq). */
+ *  backend labels again keeps its seq). Task WW3: a clip held is replaced in its own place, and
+ *  every other clip keeps its object, so a clip's event (one each piece spoken) neither sorts the
+ *  whole list again nor draws any card but its own; the list is sorted only when one joins. */
 function withClips(clips: VoiceClip[], more: VoiceClip[], readAgain = false): VoiceClip[] {
-  const byId = new Map(clips.map((c) => [c.id, c]));
-  let changed = false;
+  const at = new Map(clips.map((c, i) => [c.id, i]));
+  let out: VoiceClip[] | null = null;
+  let joined = false;
   for (const clip of more) {
-    const held = byId.get(clip.id);
+    const i = at.get(clip.id);
+    const held = i === undefined ? undefined : (out ?? clips)[i];
     if (held && (readAgain ? clip.seq < held.seq : clip.seq <= held.seq)) continue;
-    byId.set(clip.id, clip);
-    changed = true;
+    out ??= [...clips];
+    if (i !== undefined && held && held.createdAt === clip.createdAt) out[i] = clip;
+    else if (i !== undefined) {
+      out[i] = clip;
+      joined = true;
+    } else {
+      at.set(clip.id, out.length);
+      out.push(clip);
+      joined = true;
+    }
   }
-  return changed ? [...byId.values()].sort(newestFirst) : clips;
+  if (out === null) return clips;
+  return joined ? out.sort(newestFirst) : out;
 }
 
 /** Whether model `id` is installed. */
