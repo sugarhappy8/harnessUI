@@ -289,8 +289,12 @@ export function ChatView() {
   const shown = messages.slice(hidden);
   const live = generation && detail && generation.chatId === detail.chat.id ? generation : null;
   // [0.3.0 C2] The reply being written goes on from its steps already stored (the chat's last
-  // message is the model's): it follows them under the reply's one line.
-  const liveContinues = messages[messages.length - 1]?.role === "assistant";
+  // message is the model's): it follows them under the reply's one line. [WW2, R1-4] Only steps
+  // stored since this turn began are its own: until then the chat can still end with the reply
+  // Regenerate replaces, or the last turn's, and the reply being written is a reply of its own.
+  const lastShown = messages[messages.length - 1];
+  const liveContinues =
+    lastShown?.role === "assistant" && (live?.since == null || lastShown.id > live.since);
   const chatApprovals = approvals.filter((a) => detail && a.chatId === detail.chat.id);
   // [0.0.7 P6] The running turn's messages come after its chat's last user message (ids grow
   // along a branch): a call stored before it without a result (the app closed while it ran)

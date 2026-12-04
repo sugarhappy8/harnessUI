@@ -45,11 +45,17 @@ export interface Generation {
   completionTokens: number | null;
   contextUsed: number | null;
   nCtx: number | null;
+  /** [WW2, R1-4] The newest message the chat had when this turn began (0: none; null or absent:
+   *  not known). Only a reply stored after it is a step of the reply being written: until then
+   *  the chat can still end with an older reply (the one Regenerate replaces, or the last turn's
+   *  before the app has stored the new message), and the reply being written is not its step. */
+  since?: number | null;
 }
 
-function newGeneration(chatId: number): Generation {
+function newGeneration(chatId: number, since: number | null = null): Generation {
   return {
     chatId,
+    since,
     text: "",
     reasoning: "",
     tools: [],
@@ -215,6 +221,12 @@ function newestMessageId(detail: ChatDetail | null): number | null {
   let newest: number | null = null;
   for (const m of detail?.messages ?? []) if (newest === null || m.id > newest) newest = m.id;
   return newest;
+}
+
+/** [WW2, R1-4] `Generation.since` for a turn of chat `chatId` beginning now: the newest message
+ *  of `detail` (0 for a chat with none), or null when `detail` is another chat's. */
+function sinceNow(detail: ChatDetail | null, chatId: number): number | null {
+  return detail?.chat.id === chatId ? (newestMessageId(detail) ?? 0) : null;
 }
 
 /** [0.0.7 P6] The chat whose reply is being written: this window's own turn, else one the app
@@ -602,7 +614,7 @@ export const useApp = create<AppState>((set, get) => {
       }
       if (chatId === null || turnChatId(get()) !== null) return false;
       const parent = parentId === undefined ? lastMessageId(get().detail) : parentId;
-      const generation = newGeneration(chatId);
+      const generation = newGeneration(chatId, sinceNow(get().detail, chatId));
       // [0.3.0 F3] The chat's notice about its last turn (with Continue) goes when the next
       // message is sent; a message the app refuses was not sent, so the notice comes back.
       const notice = get().stoppedTurns[chatId];
@@ -669,7 +681,7 @@ export const useApp = create<AppState>((set, get) => {
       const chatId = get().activeChatId;
       // [0.0.7 P6a review] As for `send`: nothing while a reply runs.
       if (chatId === null || turnChatId(get()) !== null) return;
-      const generation = newGeneration(chatId);
+      const generation = newGeneration(chatId, sinceNow(get().detail, chatId));
       // [0.3.0 F3] As for `send`: a request the app refuses puts the chat's notice back.
       const notice = get().stoppedTurns[chatId];
       set({
