@@ -830,4 +830,30 @@ describe("Show chats, while the chat list is folded (Task WW5, Q-1)", () => {
     render(view(true, () => undefined));
     expect(screen.getByRole("button", { name: NAME })).toBeTruthy();
   });
+
+  // Task WW6 (R-2): at 720 px with the list folded, Show chats (28 px and its gap) pushed the
+  // chat's buttons onto a second row by 12 px: the row held Show chats, the model's chip at its
+  // narrowest (9.75rem), a "Not loaded · Load" state and the five buttons. jsdom has no layout:
+  // the spacing that makes room is checked here, the real widths in the preview harness and the
+  // e2e scenario header-layout.
+  it("leaves room for the chat's buttons on its row at 720 px: no gap kept for a status that is not there, and narrower gaps in a header under 48rem", () => {
+    useApp.setState({ activeChatId: 1, detail: detail("remote:1:m", null, [message(1, "user", "hi")]), generation: null, turnNotes: null, error: null, approvals: [] });
+    render(view(true, () => undefined));
+    const header = document.querySelector("main header") as HTMLElement;
+    const classes = (e: Element) => e.className.split(" ");
+    // The header's parts (Show chats, the model's group, the buttons) 4 px apart.
+    expect(classes(header)).toContain("gap-x-1");
+    expect(classes(header)).not.toContain("gap-x-1.5");
+    // The model's group keeps a column for the meter, the speed and Thinking from @2xl, and its
+    // gap only while they are there (6 px wasted on an empty column).
+    const model = header.querySelector("[data-header-model]") as HTMLElement;
+    expect(document.querySelector("[data-model-status]")).toBeNull();
+    expect(classes(model)).toContain("@2xl:has-[[data-model-status]]:gap-x-1.5");
+    expect(classes(model)).not.toContain("@2xl:gap-x-1.5");
+    // The chat's five buttons 4 px apart in a header under 48rem, 6 px from there.
+    const controls = header.querySelector("[data-header-controls]") as HTMLElement;
+    expect(classes(controls)).toContain("gap-1");
+    expect(classes(controls)).toContain("@3xl:gap-1.5");
+    expect(classes(controls)).not.toContain("@md:gap-1.5");
+  });
 });
