@@ -5,6 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="x-dns-prefetch-control" content="off" />
     <title>App</title>
+    <!-- Sets the theme chosen in the app on <html> before the first paint, so the startup
+         animation below is in its colours, not only the system's. A file, not inline: the CSP
+         allows no inline script. Without it the splash shows in the system's colours. -->
+    <script src="/theme-boot.js"></script>
     <!-- The startup animation. It is here, not in the stylesheet, so it shows from the first
          paint, before any script has run. It needs no script to go away: once the app has
          drawn into #root, the last two rules hide it and stop its halo. Colours fall back to the app's own values
@@ -47,14 +51,23 @@
         opacity: 0.3;
         animation: splash-breathe 1.6s ease-in-out 0.3s infinite alternate backwards;
       }
+      /* Dark: the system's, unless Light was chosen in the app, and Dark when it was chosen
+         (data-theme, set by theme-boot.js), as src/styles.css does for the app. */
       @media (prefers-color-scheme: dark) {
-        #splash {
+        :root:not([data-theme="light"]) #splash {
           background: var(--bg, #0e0f13);
         }
-        .splash-mark,
-        .splash-halo {
+        :root:not([data-theme="light"]) .splash-mark,
+        :root:not([data-theme="light"]) .splash-halo {
           background: linear-gradient(135deg, var(--accent, #8b93ff), var(--accent-2, #c084fc));
         }
+      }
+      :root[data-theme="dark"] #splash {
+        background: var(--bg, #0e0f13);
+      }
+      :root[data-theme="dark"] .splash-mark,
+      :root[data-theme="dark"] .splash-halo {
+        background: linear-gradient(135deg, var(--accent, #8b93ff), var(--accent-2, #c084fc));
       }
       @keyframes splash-rise {
         from {
