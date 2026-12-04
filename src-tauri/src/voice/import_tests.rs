@@ -423,7 +423,9 @@ async fn a_picked_file_that_is_gone_says_to_pick_it_again() {
 
 /// 0.3.0 (Task RW2, R2-29): a file beside the picked one whose name is not UTF-8 is not
 /// offered as its other half: its name could not come back from the webview to be added.
-#[cfg(unix)]
+/// Linux only: macOS refuses to make a file whose name is not UTF-8 ("Illegal byte sequence"),
+/// so there no such file can lie beside a picked one.
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_file_beside_whose_name_is_not_utf8_is_not_offered() {
     use std::os::unix::ffi::OsStrExt;
