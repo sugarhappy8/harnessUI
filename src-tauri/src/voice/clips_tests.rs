@@ -900,6 +900,37 @@ async fn a_voice_whose_recording_is_missing_fails_the_clip_before_speaking() {
     assert_eq!(s.row(&started.id).await.unwrap().file, None);
 }
 
+/// Task RW3 (C-7): a voice deleted between the look at its row and the read of its recording
+/// (a delete takes its row first, then its folder) is said to be gone, as a voice deleted
+/// before is, not to have a recording that cannot be read. While the voice is there, a
+/// recording that cannot be read says so as before, and one that can is read.
+#[tokio::test]
+async fn a_recording_read_after_its_voice_was_deleted_says_the_voice_is_gone() {
+    let s = setup().await;
+    let read = read_reference_of(&s.store, &s.folder(), "tom")
+        .await
+        .unwrap();
+    assert!(!read.is_empty());
+    std::fs::remove_file(reference_path(&s.folder(), "mira")).unwrap();
+    let there = read_reference_of(&s.store, &s.folder(), "mira")
+        .await
+        .unwrap_err();
+    assert_eq!(there.code, "voice_audio_unreadable");
+    s.store.delete_voice("mira").await.unwrap();
+    let gone = read_reference_of(&s.store, &s.folder(), "mira")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (gone.code.as_str(), gone.message.as_str()),
+        (
+            errors::voice_gone().code.as_str(),
+            errors::voice_gone().message.as_str()
+        )
+    );
+    let said = serde_json::to_string(&gone).unwrap();
+    assert!(!said.contains("Mira") && !said.contains("mira"), "{said}");
+}
+
 /// Clip B, queued behind clip A (held at its first piece), once `meanwhile` has run and A has
 /// ended: the events of B until it ended, and what the engine was asked.
 async fn queued_behind_a_clip_while(

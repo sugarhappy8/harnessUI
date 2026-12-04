@@ -22,7 +22,8 @@ use tokio_util::sync::CancellationToken;
 use voice::wav::Pcm;
 
 use super::clips::{
-    self, Speaker, SpokenIn, joined_wav, new_seed, read_reference, sound_of, speak_piece, voice_of,
+    self, Speaker, SpokenIn, joined_wav, new_seed, read_reference_of, sound_of, speak_piece,
+    voice_of,
 };
 use super::dto::VoiceChoice;
 use super::engine::RunKind;
@@ -146,7 +147,7 @@ impl Reading {
                     Some(folder) => PathBuf::from(folder),
                     None => self.default_folder.clone(),
                 };
-                Some(read_reference(&folder, id).await?)
+                Some(read_reference_of(&self.store, &folder, id).await?)
             }
             _ => None,
         };

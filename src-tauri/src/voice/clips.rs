@@ -453,6 +453,24 @@ pub(crate) async fn read_reference(folder: &Path, id: &str) -> AppResult<Vec<u8>
         .map_err(|e| errors::reference_unreadable(format!("its reference.wav: {}", e.kind())))
 }
 
+/// [`read_reference`] for a clip or a read aloud, whose voice row was looked at before. When the
+/// read fails, the row is looked up again: a voice deleted in between (a delete takes its row
+/// first, then its folder) is said to be gone ([`errors::voice_gone`]), not to have a recording
+/// that cannot be read (Task RW3).
+pub(crate) async fn read_reference_of(
+    store: &Store,
+    folder: &Path,
+    id: &str,
+) -> AppResult<Vec<u8>> {
+    match read_reference(folder, id).await {
+        Ok(bytes) => Ok(bytes),
+        Err(e) => match store.voice(id).await {
+            Ok(None) => Err(errors::voice_gone()),
+            Ok(Some(_)) | Err(_) => Err(e),
+        },
+    }
+}
+
 /// A clip's file, relative to the Voice folder (as the row keeps it, `/` between the parts):
 /// `clips/YYYY-MM/<id>.wav`, by the month it was started.
 fn clip_file(id: &str, created_at: &str) -> String {
@@ -941,14 +959,15 @@ impl Clips {
         let mut references: Vec<Option<Vec<u8>>> = Vec::with_capacity(job.voices.len());
         for voice in &job.voices {
             match voice {
-                SpokenIn::Own { id: voice_id, .. } => match read_reference(&folder, voice_id).await
-                {
-                    Ok(bytes) => references.push(Some(bytes)),
-                    Err(e) => {
-                        self.finish(&job, made, notes, Ended::Failed(e)).await;
-                        return;
+                SpokenIn::Own { id: voice_id, .. } => {
+                    match read_reference_of(store, &folder, voice_id).await {
+                        Ok(bytes) => references.push(Some(bytes)),
+                        Err(e) => {
+                            self.finish(&job, made, notes, Ended::Failed(e)).await;
+                            return;
+                        }
                     }
-                },
+                }
                 _ => references.push(None),
             }
         }
