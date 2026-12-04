@@ -443,6 +443,38 @@ async fn a_recording_that_cannot_be_read_now_is_refused_without_its_name() {
     assert_private(&err, &["mira-private", &text(dir.path())]);
 }
 
+/// 0.3.0 (Task RW2, R2-28): a recording swapped for a named pipe when the voice is made is
+/// refused at once, before it is hashed: opening a pipe would wait for a writer, and every
+/// later analysis, preview and voice would wait behind it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_recording_that_became_a_pipe_is_refused_without_waiting() {
+    let dir = Scratch::new();
+    let pipe = dir.path().join("mira-pipe.wav");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let paths = [text(&pipe)];
+    let parts = [part(0, 0.5, 6.5)];
+    let answer = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        make_reference(&paths, &parts, true, MAX_TOTAL_SECONDS),
+    )
+    .await;
+    let Ok(answer) = answer else {
+        // Let the reader that waits go, so nothing after this test waits behind it.
+        drop(std::fs::OpenOptions::new().write(true).open(&pipe));
+        panic!("making the voice waited for the pipe");
+    };
+    let Err(err) = answer else {
+        panic!("a pipe was made into a reference");
+    };
+    assert_eq!(err.code, "voice_audio_unreadable");
+    assert_private(&err, &["mira-pipe", &text(dir.path())]);
+}
+
 #[tokio::test]
 async fn parts_in_files_that_together_pass_the_longest_total_are_refused() {
     let dir = Scratch::new();

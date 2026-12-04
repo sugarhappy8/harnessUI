@@ -507,9 +507,16 @@ async fn read_again(path: &str, record: bool) -> AppResult<(Vec<f32>, Option<Sou
 }
 
 /// The SHA-256 of the file at `path`, in lowercase hex, and its size in bytes; `None` when it
-/// cannot be read. A file larger than `decode` reads is not read here either.
+/// cannot be read, or is not a regular file. A file larger than `decode` reads is not read
+/// here either.
 fn sha256_file(path: &Path) -> Option<(String, u64)> {
+    // Asked of the path first, as `decode_file` does: opening a pipe would wait for its other
+    // end, in the decode turn every other read waits for (Task RW2).
+    if !std::fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
     let file = std::fs::File::open(path).ok()?;
+    // Asked again of what was opened, which is the file that is hashed.
     if !file.metadata().ok()?.is_file() {
         return None;
     }
