@@ -1328,6 +1328,28 @@ fn a_clip_s_file_is_synced_to_the_disk_before_it_is_given_its_name() {
     assert!(!partial.exists());
 }
 
+/// Review round 3 (R3-29): nothing that can fail sits between a clip's row and its place in
+/// the queue. A database that refuses what the card is told refuses the clip before its row is
+/// written, so no clip is left working that nothing makes.
+#[tokio::test]
+async fn a_clip_whose_card_cannot_be_told_is_refused_before_its_row_is_written() {
+    let s = setup().await;
+    s.clips
+        .refuse_voice_ids
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let err = s
+        .clips
+        .start("Hello.", "kokoro", &VoiceChoice::Default)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "internal");
+    assert!(
+        s.store.voice_clips(None, 0).await.unwrap().is_empty(),
+        "no working clip is left that nothing makes"
+    );
+    assert!(s.speaker.asked().is_empty());
+}
+
 /// Task RW1: the clip's file is written, then its row is told; when the database refuses
 /// that, the file goes, and the card says the sound was not saved (not working for ever).
 #[tokio::test]

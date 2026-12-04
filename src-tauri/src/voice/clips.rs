@@ -676,6 +676,9 @@ pub struct Clips {
     /// A test's database that refuses the record naming a clip's file.
     #[cfg(test)]
     refuse_final_record: std::sync::atomic::AtomicBool,
+    /// A test's database that refuses the list of voices a new clip's card is told about.
+    #[cfg(test)]
+    refuse_voice_ids: std::sync::atomic::AtomicBool,
 }
 
 impl Clips {
@@ -686,11 +689,25 @@ impl Clips {
             queue: StdMutex::new(Queue::default()),
             #[cfg(test)]
             refuse_final_record: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            refuse_voice_ids: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
     fn queue(&self) -> MutexGuard<'_, Queue> {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The ids of the person's voices now, which a clip's card is told about.
+    async fn known_voice_ids(&self) -> AppResult<HashSet<String>> {
+        #[cfg(test)]
+        if self
+            .refuse_voice_ids
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(AppError::internal("the voices could not be read: refused"));
+        }
+        voice_ids(&self.deps.store).await
     }
 
     /// The Voice folder now.
@@ -811,9 +828,12 @@ impl Clips {
             file: None,
             created_at: format!("{:.3}", jiff::Timestamp::now()),
         };
+        // What the card is told is read first: nothing that can fail sits between the row and
+        // the clip's place in the queue, so no clip is left working that nothing makes.
+        let known = self.known_voice_ids().await?;
         store.insert_voice_clip(row.clone()).await?;
         tracing::info!(clip = %row.id, model = %model.id, pieces = pieces.len(), "a clip was started");
-        let dto = clip_dto(&row, &voice_ids(store).await?);
+        let dto = clip_dto(&row, &known);
 
         let job = Job {
             row,
