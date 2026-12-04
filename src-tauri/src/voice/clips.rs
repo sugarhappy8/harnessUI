@@ -1451,8 +1451,10 @@ pub async fn repair(store: &Store) -> AppResult<usize> {
 }
 
 /// After start-up, off the start (Task RW3): `.partial/` is swept of each clip file last
-/// changed before `started`, when the app started (the files the closed-on clips were written
-/// to, and those a failed write could not remove; a clip written since is being made now).
+/// changed at least `ORPHAN_QUIET` before `started`, when the app started (the files the
+/// closed-on clips were written to, and those a failed write could not remove; one changed
+/// since, or just before on a Voice folder whose clock runs behind, may be a clip being made
+/// now, Task RW4).
 /// Then a clip file in `clips/` that no clip's row names (the app closed between writing it
 /// and recording it, or its row was deleted) is removed once it was last changed more than
 /// `ORPHAN_QUIET` before. The Voice folder is the one in the settings, else `default_folder`.
@@ -1560,9 +1562,11 @@ fn quiet_clip_files(clips: &Path, now: std::time::SystemTime) -> Vec<(String, St
 }
 
 /// Removes the clip files in `folder`'s `.partial/` (`<id>.wav`, as [`partial_file`] names
-/// them; nothing else there, and no folder) last changed before `started`: one changed since
-/// is a clip being written now. A time that cannot be read is not before. Returns how many
-/// were removed.
+/// them; nothing else there, and no folder) last changed at least `ORPHAN_QUIET` before
+/// `started`, as the sweep of `clips/` waits: one changed since, or in the minutes before (a
+/// Voice folder on another computer whose clock runs behind), may be a clip being written now
+/// (Task RW4). A time that cannot be read, or one after `started`, is not that old. Returns
+/// how many were removed.
 fn sweep_partial(folder: &Path, started: std::time::SystemTime) -> usize {
     let Ok(entries) = std::fs::read_dir(folder.join(PARTIAL_FOLDER)) else {
         return 0;
@@ -1575,11 +1579,13 @@ fn sweep_partial(folder: &Path, started: std::time::SystemTime) -> usize {
             .and_then(|name| name.strip_suffix(".wav"))
             .is_some_and(safe_id);
         let is_file = entry.file_type().is_ok_and(|t| t.is_file());
-        let before = entry
+        let quiet = entry
             .metadata()
             .and_then(|meta| meta.modified())
-            .is_ok_and(|changed| changed <= started);
-        if is_clip && is_file && before && std::fs::remove_file(entry.path()).is_ok() {
+            .ok()
+            .and_then(|changed| started.duration_since(changed).ok())
+            .is_some_and(|age| age >= super::voices::ORPHAN_QUIET);
+        if is_clip && is_file && quiet && std::fs::remove_file(entry.path()).is_ok() {
             removed += 1;
         }
     }

@@ -1143,6 +1143,8 @@ async fn at_start_up_a_clip_the_app_closed_on_becomes_failed() {
     let partial = s.folder().join(".partial").join("closed-on.wav");
     std::fs::create_dir_all(partial.parent().unwrap()).unwrap();
     std::fs::write(&partial, b"half a clip").unwrap();
+    // Last written more than ten minutes before the start (Task RW4).
+    age(&partial, 11);
 
     assert_eq!(repair(&s.store).await.unwrap(), 1);
     // Review round 3 (R3-13): the start waits for the database alone; the Voice folder's
@@ -1178,6 +1180,7 @@ async fn at_start_up_files_left_in_partial_that_no_working_clip_owns_are_removed
     // Left by a write that failed when the app could not clean up after it.
     let left = partial.join("left-behind.wav");
     std::fs::write(&left, b"half a clip").unwrap();
+    age(&left, 11);
     // Not a file the app writes there.
     let other = partial.join("notes.txt");
     std::fs::write(&other, b"not the app's").unwrap();
@@ -1265,7 +1268,8 @@ async fn the_sweep_keeps_a_half_written_clip_from_after_the_app_started() {
     std::fs::create_dir_all(&partial).unwrap();
     let before = partial.join("before.wav");
     std::fs::write(&before, b"half a clip").unwrap();
-    age(&before, 2);
+    // Ten minutes and more before the start (Task RW4).
+    age(&before, 12);
     let since = partial.join("since.wav");
     std::fs::write(&since, b"a clip being written").unwrap();
     let started = SystemTime::now() - Duration::from_secs(60);
@@ -1273,6 +1277,44 @@ async fn the_sweep_keeps_a_half_written_clip_from_after_the_app_started() {
     assert_eq!(sweep(&s.store, &s.folder(), started).await.unwrap(), 1);
     assert!(!before.exists(), "left from before the start: gone");
     assert!(since.exists(), "written since the start: kept");
+}
+
+/// Task RW4 (S-4): a Voice folder on another computer can keep a clock that runs behind, so a
+/// clip being written in the first minutes after the start can look older than the start. A
+/// file in `.partial/` is removed only once it was last changed at least ten minutes before
+/// the start, as the sweep of `clips/` waits; one changed just before it stays.
+#[tokio::test]
+async fn the_sweep_keeps_a_half_written_clip_changed_just_before_the_app_started() {
+    let s = setup().await;
+    let partial = s.folder().join(".partial");
+    std::fs::create_dir_all(&partial).unwrap();
+    let started = SystemTime::now();
+    let put = |name: &str, before_start: Duration| -> PathBuf {
+        let path = partial.join(name);
+        std::fs::write(&path, b"half a clip").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(started - before_start)
+            .unwrap();
+        path
+    };
+    // Being written now, on a folder whose clock is half a minute behind.
+    let just_before = put("just-before.wav", Duration::from_secs(30));
+    let nine_before = put("nine-before.wav", Duration::from_secs(9 * 60));
+    let left = put("left.wav", Duration::from_secs(11 * 60));
+
+    assert_eq!(sweep(&s.store, &s.folder(), started).await.unwrap(), 1);
+    assert!(just_before.exists(), "changed just before the start: kept");
+    assert!(
+        nine_before.exists(),
+        "changed under ten minutes before: kept"
+    );
+    assert!(
+        !left.exists(),
+        "ten minutes and more before the start: gone"
+    );
 }
 
 /// Task RW3 (C-3): the sweep reads the clips' files once and compares in memory, so a Voice
