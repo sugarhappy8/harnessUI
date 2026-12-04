@@ -9,6 +9,10 @@ export const CHAT_LIST_WIDTH = 256;
  *  message box and its buttons fit in it. */
 export const MIN_CHAT_COLUMN = 360;
 
+/** How long the window's size must stay still before the room beside the Panel is measured again
+ *  (Task WW5): once a person stops dragging its edge, not on every pixel. */
+export const RESIZE_SETTLE_MS = 150;
+
 /** The Panel's width in a window `width` wide: 46 % of the window, at most 44rem, at least 20rem. */
 export function panelWidth(width: number): number {
   return Math.max(320, Math.min(0.46 * width, 704));
