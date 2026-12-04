@@ -385,6 +385,18 @@ describe("a voice model's page", () => {
     within(panel.getByRole("region", { name: "Licences" })).getByText(/This repository names no licence/);
   });
 
+  it("files that could not be read are badged Not checked yet, dashed, not Can't run in Voice in red (Task WW3, R3-23)", async () => {
+    vi.mocked(api.voiceRepo).mockResolvedValueOnce(
+      repoDetail({ verdict: { kind: "cantRun", reason: "notRead", projector: null }, pairs: [], chosen: null }),
+    );
+    const panel = await openPage();
+    const badge = panel.getByText("Not checked yet").closest<HTMLElement>("[data-voice-verdict]")!;
+    expect(badge.getAttribute("data-voice-verdict")).toBe("unknown");
+    expect(badge.getAttribute("data-exact")).toBe("false");
+    expect(badge.className).toContain("border-dashed");
+    expect(panel.queryByText("Can't run in Voice")).toBeNull();
+  });
+
   it("files that could not be read say so with Try again, which reads the repository again", async () => {
     vi.mocked(api.voiceRepo).mockResolvedValueOnce(
       repoDetail({ verdict: { kind: "cantRun", reason: "notRead", projector: null }, pairs: [], chosen: null }),

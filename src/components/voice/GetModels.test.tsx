@@ -220,6 +220,34 @@ describe("Get models' search", () => {
     screen.getByRole("dialog", { name: "ggml-org/chatterbox-turbo-GGUF" });
   });
 
+  it("a result whose files could not be read keeps its own verdict on its card, not Can't run in Voice (Task WW3, R3-23)", async () => {
+    await openGetModels();
+    vi.mocked(api.voiceSearch).mockResolvedValue(RESULTS);
+    await search("voice");
+    for (const [repo, words] of [
+      ["someone/new-voice-GGUF", "Not checked yet"],
+      ["ggml-org/chatterbox-turbo-GGUF", "Works in Voice · Clones voices"],
+    ] as const) {
+      vi.mocked(api.voiceRepo).mockResolvedValueOnce(
+        repoDetail({ repo, verdict: { kind: "cantRun", reason: "notRead", projector: null }, pairs: [], chosen: null }),
+      );
+      await click(card(repo).getByRole("button", { name: repo }));
+      await act(async () => useVoice.getState().closeRepo());
+      card(repo).getByText(words);
+      expect(card(repo).queryByText("Can't run in Voice")).toBeNull();
+    }
+  });
+
+  it("a result the search could not read the files of says neither that it can't run nor why (Task WW3, R3-23)", async () => {
+    await openGetModels();
+    const unread: VoiceSearchResult = { ...RESULTS[0]!, verdict: { kind: "cantRun", reason: "notRead", projector: null } };
+    vi.mocked(api.voiceSearch).mockResolvedValue([unread]);
+    await search("voice");
+    card(unread.repo).getByText("Not checked yet");
+    expect(card(unread.repo).queryByText("Its files could not be read.")).toBeNull();
+    expect(card(unread.repo).getByRole("button", { name: unread.repo }).hasAttribute("aria-describedby")).toBe(false);
+  });
+
   it("a gated result with no Hugging Face token saved says so, and Open Settings opens Settings on its Hugging Face page", async () => {
     await openGetModels();
     vi.mocked(api.voiceSearch).mockResolvedValue(RESULTS);
