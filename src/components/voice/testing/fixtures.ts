@@ -205,7 +205,7 @@ export const PREFS: VoicePrefs = {
 };
 
 /** The voice engine at rest. */
-export const ENGINE: VoiceEngineStatus = { state: "stopped", modelId: null, onProcessor: false, note: null, error: null };
+export const ENGINE: VoiceEngineStatus = { state: "stopped", modelId: null, onProcessor: false, note: null, error: null, behindClip: false };
 
 /** A finished clip; `patch` makes it another one. */
 export function clip(patch: Partial<VoiceClip> = {}): VoiceClip {

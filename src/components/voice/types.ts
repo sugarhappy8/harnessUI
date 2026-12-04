@@ -129,6 +129,9 @@ export interface VoiceEngineStatus {
   onProcessor: boolean;
   note: ProcessorNote | null;
   error: ErrorInfo | null;
+  /** A read aloud for another voice model waits for the clip being made to have all its pieces
+   *  (Task RW1). */
+  behindClip: boolean;
 }
 
 // ---- making a voice -----------------------------------------------------------------------

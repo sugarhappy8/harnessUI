@@ -403,7 +403,7 @@ describe("following the backend", () => {
     await useVoice.getState().load();
     const stop = followVoice();
     await flush();
-    const ready: VoiceEngineStatus = { state: "ready", modelId: KOKORO.id, onProcessor: true, note: "chatFillsCard", error: null };
+    const ready: VoiceEngineStatus = { state: "ready", modelId: KOKORO.id, onProcessor: true, note: "chatFillsCard", error: null, behindClip: false };
     heard.engine!(ready);
     expect(useVoice.getState().engine).toEqual(ready);
     stop();
@@ -415,7 +415,7 @@ describe("following the backend", () => {
     const stop = followVoice();
     const loading = useVoice.getState().load();
     await flush();
-    const ready: VoiceEngineStatus = { state: "ready", modelId: KOKORO.id, onProcessor: false, note: null, error: null };
+    const ready: VoiceEngineStatus = { state: "ready", modelId: KOKORO.id, onProcessor: false, note: null, error: null, behindClip: false };
     heard.engine!(ready);
     answer(ENGINE);
     await loading;

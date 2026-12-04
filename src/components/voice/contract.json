@@ -153,7 +153,8 @@
         "modelId": "string | null",
         "onProcessor": "boolean",
         "note": "ProcessorNote | null",
-        "error": "ErrorInfo | null"
+        "error": "ErrorInfo | null",
+        "behindClip": "boolean"
       }
     },
     "ReferenceFile": {

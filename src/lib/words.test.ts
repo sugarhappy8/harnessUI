@@ -1844,6 +1844,7 @@ describe("Read aloud's and Settings → Voice's words (0.3.0 W4)", () => {
     expect(READ_ALOUD.read).toBe("Read aloud");
     expect(READ_ALOUD.starting).toBe("Getting the voice ready…");
     expect(READ_ALOUD.stop).toBe("Stop reading");
+    expect(READ_ALOUD.behindClip).toBe("Waiting for the clip being made in Voice to finish.");
     expect(READ_ALOUD.noModel).toBe("Get a voice model to read replies aloud.");
     expect(READ_ALOUD.openVoice).toBe("Open Voice");
     expect(READ_ALOUD.nothing).toBe("This reply has no words to read aloud.");

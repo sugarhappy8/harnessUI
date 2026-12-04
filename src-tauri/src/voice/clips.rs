@@ -12,7 +12,8 @@
 //!   a voice of the person's sends its reference recording (`<Voice folder>/voices/<id>/
 //!   reference.wav`), one of the model's own voices its name, and the model's default voice
 //!   nothing. After each piece the row is updated and the `voice-clip` event sent, with a
-//!   higher `seq`.
+//!   higher `seq`. The engine is held for the clip's model from its first piece to its last
+//!   ([`Speaker::hold`]): a read aloud for another model waits for it (Task RW1).
 //! - **What the cloning check found** (design 5.1, `recon-clone.md`). A long piece is cut
 //!   without notice at 512 frames, so a model whose frame rate is known ([`FRAME_RATES`])
 //!   gets `n_predict` sized from the piece's length ([`n_predict`]); a piece whose sound
@@ -52,8 +53,8 @@ use voice::wav::{self, Pcm};
 use super::dto::{
     VoiceChoice, VoiceClip, VoiceClipDeleted, VoiceClipSound, VoiceClipState, VoiceClipsPage,
 };
-use super::engine::{VoiceEngine, longest_seconds};
-use super::errors::{self, notes};
+use super::engine::{RunHeld, RunKind, VoiceEngine, longest_seconds};
+use super::errors::{self, notes, why};
 use super::prefs;
 use crate::error::{AppError, AppResult};
 
@@ -102,7 +103,9 @@ const REFERENCE_FILE: &str = "reference.wav";
 // ---- what the clips ask of the app ---------------------------------------------------------
 
 /// The voice engine as clips and read aloud use it: one request for speech, ended as
-/// `voice_cancelled` when `cancel` fires (the app's is [`VoiceEngine::speak`]).
+/// `voice_cancelled` when `cancel` fires (the app's is [`VoiceEngine::speak`]), and the engine
+/// held for one model while a clip's or a read aloud's pieces are made (the app's is
+/// [`VoiceEngine::run`]).
 #[async_trait]
 pub trait Speaker: Send + Sync {
     /// Speaks `request` with `model` and returns the WAV file.
@@ -112,6 +115,12 @@ pub trait Speaker: Send + Sync {
         request: TtsRequest,
         cancel: CancellationToken,
     ) -> AppResult<Vec<u8>>;
+
+    /// Holds the engine for `model_id` while the guard lives, so no other model's work goes
+    /// between the pieces (Task RW1). A speaker with no engine to load holds nothing.
+    async fn hold(&self, _model_id: &str, _kind: RunKind) -> AppResult<Option<RunHeld>> {
+        Ok(None)
+    }
 }
 
 #[async_trait]
@@ -123,6 +132,10 @@ impl Speaker for VoiceEngine {
         cancel: CancellationToken,
     ) -> AppResult<Vec<u8>> {
         VoiceEngine::speak(self, model, request, cancel).await
+    }
+
+    async fn hold(&self, model_id: &str, kind: RunKind) -> AppResult<Option<RunHeld>> {
+        VoiceEngine::run(self, model_id, kind).await.map(Some)
     }
 }
 
@@ -861,6 +874,26 @@ impl Clips {
             }
         }
 
+        // The engine is held for the clip's model until its last piece (Task RW1): a read
+        // aloud for another model waits for it, so the engine loads each model once.
+        let held = tokio::select! {
+            biased;
+            () = job.cancel.cancelled() => Err(errors::cancelled(why::BY_REQUEST)),
+            held = self.deps.speaker.hold(&job.model.id, RunKind::Clip) => held,
+        };
+        let held = match held {
+            Ok(held) => held,
+            Err(e) => {
+                let ended = if job.cancel.is_cancelled() {
+                    Ended::Stopped
+                } else {
+                    Ended::Failed(e)
+                };
+                self.finish(&job, made, notes, ended).await;
+                return;
+            }
+        };
+
         let mut ended = Ended::Done;
         for (index, (piece, voice)) in job.pieces.iter().enumerate() {
             if job.cancel.is_cancelled() {
@@ -933,6 +966,7 @@ impl Clips {
                 }
             }
         }
+        drop(held);
         self.finish(&job, made, notes, ended).await;
     }
 

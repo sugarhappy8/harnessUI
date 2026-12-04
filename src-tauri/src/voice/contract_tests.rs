@@ -434,6 +434,7 @@ fn samples() -> Vec<(&'static str, Value)> {
                 on_processor: false,
                 note: None,
                 error: None,
+                behind_clip: false,
             }),
         ));
     }
@@ -450,6 +451,7 @@ fn samples() -> Vec<(&'static str, Value)> {
                 on_processor: true,
                 note: Some(note),
                 error: Some(failure()),
+                behind_clip: true,
             }),
         ));
     }

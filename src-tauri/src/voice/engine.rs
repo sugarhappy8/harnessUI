@@ -24,6 +24,14 @@
 //!   that runs when the engine is stopped, or gives way, ends as `voice_cancelled`; so do the
 //!   requests that waited when the engine was stopped. Those that waited when it gave way are
 //!   spoken by the engine started afresh.
+//! - **A clip's pieces with one model** ([`VoiceEngine::run`], Task RW1). A clip and a read
+//!   aloud each hold the engine for their model while their pieces are made. Work for the same
+//!   model goes between them, as one request at a time does; work for another model waits
+//!   until every run of the model held has ended, so the engine loads each model once, not once
+//!   a piece. A read aloud waits for at most the clip being made: the model of a read aloud's
+//!   run is kept for [`READ_ALOUD_KEEPS`] after it, for the reply's next part, before a clip
+//!   of another model may take the engine. While a read aloud waits behind a clip, the status
+//!   says so (`behind_clip`).
 //! - **Idle stop.** While a server runs, one task watches it ([`watch_server`]): every
 //!   [`IDLE_CHECK_EVERY`] it compares the injected clock with the last use and stops the
 //!   server after the minutes in Voice's settings (0: never). There is no timer per request,
@@ -41,6 +49,7 @@
 //! What the engine asks of the app is behind traits ([`EngineDeps`]), so its tests use fakes
 //! (`engine_tests.rs`); [`app_deps`] is the app's own.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
@@ -52,7 +61,8 @@ use runtime::llama::tts::{SpeechInfo, TtsError, TtsRequest};
 use runtime::{BackendKind, FineLaunch, GpuUse, LaunchConfig, RunningServer, StartSpec};
 use store::{VoiceFile, VoiceModelRow};
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::dto::{EngineState, ProcessorNote, VoiceEngineStatus};
@@ -100,6 +110,11 @@ const STOP_WAIT: Duration = Duration::from_secs(10);
 /// After an answer broke off: how long the engine's end is waited for before the failure
 /// counts as the request's own (the watcher reads the process's last output first).
 const DEATH_WAIT: Duration = Duration::from_secs(5);
+
+/// How long the model of a read aloud's run is kept after it for the reply's next part, which
+/// the webview asks for as soon as this one is back, before a clip of another model may take
+/// the engine (Task RW1).
+pub const READ_ALOUD_KEEPS: Duration = Duration::from_secs(5);
 
 /// How many times the size of its two files a running voice model is counted as. Measured
 /// with the pinned server on the processor, after a few requests: Qwen3-TTS (1.48 GB of
@@ -427,6 +442,8 @@ struct State {
     asked_to_give_way: u64,
     /// How many [`StartsHeld`] live: while any does, nothing new starts.
     starts_held: u32,
+    /// Who holds the engine for a run of pieces, and who waits to.
+    runs: Runs,
 }
 
 /// While it lives, the voice engine starts nothing new ([`VoiceEngine::hold_starts`]).
@@ -437,6 +454,186 @@ impl Drop for StartsHeld {
     fn drop(&mut self) {
         let mut state = self.0.state();
         state.starts_held = state.starts_held.saturating_sub(1);
+    }
+}
+
+/// What holds the engine for a run of pieces ([`VoiceEngine::run`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunKind {
+    /// A clip's pieces, made in Voice.
+    Clip,
+    /// One read-aloud request's pieces.
+    ReadAloud,
+}
+
+/// The runs of pieces: the model held, by how many, and who waits for the engine.
+#[derive(Default)]
+struct Runs {
+    held: Option<Held>,
+    /// In the order they came.
+    waiting: VecDeque<Waiter>,
+    next_ticket: u64,
+    /// The model of the last read aloud's run, and until when it is kept for the reply's next
+    /// part ([`READ_ALOUD_KEEPS`]).
+    kept: Option<(String, Instant)>,
+}
+
+/// The model the runs that hold the engine use.
+struct Held {
+    model_id: String,
+    runs: usize,
+    /// How many of them are clips.
+    clips: usize,
+}
+
+/// A run that waits for the engine.
+struct Waiter {
+    ticket: u64,
+    model_id: String,
+    kind: RunKind,
+}
+
+/// Whether a run that waits may take the engine now.
+enum May {
+    Now,
+    /// Not before this moment, unless something changes first.
+    After(Instant),
+    Not,
+}
+
+impl Runs {
+    /// Whether the run with `ticket` may take the engine for `model_id` at `now`. A run waits
+    /// while another model is held, and behind a run of another model that came before it. A
+    /// read aloud's next part goes before the clips that wait while its model is held by read
+    /// alouds only, or kept; a clip of another model waits until that model is no longer kept.
+    fn may(&self, ticket: u64, model_id: &str, kind: RunKind, now: Instant) -> May {
+        if self
+            .held
+            .as_ref()
+            .is_some_and(|held| held.model_id != model_id)
+        {
+            return May::Not;
+        }
+        let kept = self
+            .kept
+            .as_ref()
+            .filter(|(_, until)| *until > now)
+            .map(|(kept, until)| (kept.as_str(), *until));
+        let reading_on = kind == RunKind::ReadAloud
+            && (self
+                .held
+                .as_ref()
+                .is_some_and(|held| held.clips == 0 && held.model_id == model_id)
+                || kept.is_some_and(|(kept, _)| kept == model_id));
+        let behind_another = self
+            .waiting
+            .iter()
+            .take_while(|waiter| waiter.ticket != ticket)
+            .any(|waiter| {
+                waiter.model_id != model_id && !(reading_on && waiter.kind == RunKind::Clip)
+            });
+        if behind_another {
+            return May::Not;
+        }
+        match kept {
+            Some((kept, until)) if kind == RunKind::Clip && kept != model_id => May::After(until),
+            _ => May::Now,
+        }
+    }
+
+    /// The run with `ticket` takes the engine for `model_id`.
+    fn grant(&mut self, ticket: u64, model_id: &str, kind: RunKind) {
+        self.waiting.retain(|waiter| waiter.ticket != ticket);
+        let clip = usize::from(kind == RunKind::Clip);
+        match &mut self.held {
+            Some(held) => {
+                held.runs += 1;
+                held.clips += clip;
+            }
+            None => {
+                self.held = Some(Held {
+                    model_id: model_id.to_owned(),
+                    runs: 1,
+                    clips: clip,
+                });
+            }
+        }
+        if self.kept.as_ref().is_some_and(|(kept, _)| kept != model_id) {
+            self.kept = None;
+        }
+    }
+
+    /// A run of `kind` for `model_id` ended at `now`.
+    fn release(&mut self, model_id: &str, kind: RunKind, now: Instant) {
+        if let Some(held) = &mut self.held {
+            held.runs = held.runs.saturating_sub(1);
+            if kind == RunKind::Clip {
+                held.clips = held.clips.saturating_sub(1);
+            }
+            if held.runs == 0 {
+                self.held = None;
+            }
+        }
+        if kind == RunKind::ReadAloud {
+            self.kept = Some((model_id.to_owned(), now + READ_ALOUD_KEEPS));
+        }
+    }
+
+    /// A read aloud waits while a clip holds the engine.
+    fn behind_clip(&self) -> bool {
+        self.held.as_ref().is_some_and(|held| held.clips > 0)
+            && self
+                .waiting
+                .iter()
+                .any(|waiter| waiter.kind == RunKind::ReadAloud)
+    }
+}
+
+/// A run of pieces that holds the engine for its model while it lives ([`VoiceEngine::run`]).
+#[must_use = "the engine is held for the run only while this lives"]
+pub struct RunHeld {
+    engine: Weak<VoiceEngine>,
+    model_id: String,
+    kind: RunKind,
+}
+
+impl Drop for RunHeld {
+    fn drop(&mut self) {
+        let Some(engine) = self.engine.upgrade() else {
+            return;
+        };
+        {
+            let mut state = engine.state();
+            state
+                .runs
+                .release(&self.model_id, self.kind, Instant::now());
+            engine.show_runs(&mut state);
+        }
+        engine.runs_changed.notify_waiters();
+    }
+}
+
+/// A run that waits for the engine: given up (its caller stopped waiting), it leaves the line.
+struct Waiting<'a> {
+    engine: &'a VoiceEngine,
+    ticket: u64,
+    granted: bool,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        if self.granted {
+            return;
+        }
+        {
+            let mut state = self.engine.state();
+            state
+                .runs
+                .waiting
+                .retain(|waiter| waiter.ticket != self.ticket);
+            self.engine.show_runs(&mut state);
+        }
+        self.engine.runs_changed.notify_waiters();
     }
 }
 
@@ -514,6 +711,8 @@ pub struct VoiceEngine {
     /// [`State::stops`], told on each [`Self::stop`]: a start that waits for the card ends
     /// its wait at once.
     stopped: watch::Sender<u64>,
+    /// Told when the runs change, and on each stop: the runs that wait look again.
+    runs_changed: Notify,
 }
 
 impl VoiceEngine {
@@ -536,8 +735,10 @@ impl VoiceEngine {
                 stops: 0,
                 asked_to_give_way: 0,
                 starts_held: 0,
+                runs: Runs::default(),
             }),
             stopped: watch::Sender::new(0),
+            runs_changed: Notify::new(),
         })
     }
 
@@ -609,6 +810,7 @@ impl VoiceEngine {
             self.retire(&mut state, errors::why::ENGINE_STOPPED);
             self.show(&mut state, VoiceEngineStatus::default());
         }
+        self.runs_changed.notify_waiters();
         self.wait_for_endings().await;
     }
 
@@ -666,6 +868,72 @@ impl VoiceEngine {
         self.state().starts_held += 1;
     }
 
+    /// Holds the engine for a run of pieces of `kind` with `model_id` (a clip's, or one read
+    /// aloud request's) while the guard it returns lives. Runs for the model held take it at
+    /// once; a run for another model waits until every run that holds the engine has ended,
+    /// behind the runs of another model that came before it. A read aloud's next part goes
+    /// before the clips that wait while its model is kept ([`READ_ALOUD_KEEPS`]). The pieces
+    /// still wait their turn at [`Self::speak`]. A run that waits when the engine is stopped
+    /// ends as `voice_cancelled`, as a request that waits does.
+    pub async fn run(&self, model_id: &str, kind: RunKind) -> AppResult<RunHeld> {
+        let stops_seen = self.stops();
+        let ticket = {
+            let mut state = self.state();
+            let ticket = state.runs.next_ticket;
+            state.runs.next_ticket = ticket.wrapping_add(1);
+            state.runs.waiting.push_back(Waiter {
+                ticket,
+                model_id: model_id.to_owned(),
+                kind,
+            });
+            self.show_runs(&mut state);
+            ticket
+        };
+        let mut waiting = Waiting {
+            engine: self,
+            ticket,
+            granted: false,
+        };
+        loop {
+            // Told of any change from here on, so none is missed between the look and the wait.
+            let changed = self.runs_changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            let until = {
+                let mut state = self.state();
+                if state.stops != stops_seen {
+                    return Err(errors::cancelled(errors::why::ENGINE_STOPPED));
+                }
+                match state.runs.may(ticket, model_id, kind, Instant::now()) {
+                    May::Now => {
+                        state.runs.grant(ticket, model_id, kind);
+                        self.show_runs(&mut state);
+                        waiting.granted = true;
+                        drop(state);
+                        // Runs of the same model behind it may take it too.
+                        self.runs_changed.notify_waiters();
+                        return Ok(RunHeld {
+                            engine: self.me.clone(),
+                            model_id: model_id.to_owned(),
+                            kind,
+                        });
+                    }
+                    May::After(until) => Some(until),
+                    May::Not => None,
+                }
+            };
+            match until {
+                Some(until) => {
+                    tokio::select! {
+                        () = &mut changed => {}
+                        () = tokio::time::sleep_until(until) => {}
+                    }
+                }
+                None => changed.await,
+            }
+        }
+    }
+
     /// The engine as the webview shows it.
     pub fn status(&self) -> VoiceEngineStatus {
         self.state().status.clone()
@@ -684,13 +952,21 @@ impl VoiceEngine {
         InUse(self)
     }
 
-    /// Shows `status`, and sends it when it is not what was shown before. Sent with the
-    /// state held, so the events come in the order of the changes.
-    fn show(&self, state: &mut State, status: VoiceEngineStatus) {
+    /// Shows `status`, with whether a read aloud waits behind a clip as the runs say, and sends
+    /// it when it is not what was shown before. Sent with the state held, so the events come in
+    /// the order of the changes.
+    fn show(&self, state: &mut State, mut status: VoiceEngineStatus) {
+        status.behind_clip = state.runs.behind_clip();
         if state.status != status {
             state.status = status;
             self.deps.sink.status(&state.status);
         }
+    }
+
+    /// Shows what the runs say now ([`Runs::behind_clip`]), with the rest as it was.
+    fn show_runs(&self, state: &mut State) {
+        let status = state.status.clone();
+        self.show(state, status);
     }
 
     /// Takes the server (running or starting) out of the state and tells it to stop for
@@ -1096,6 +1372,8 @@ fn status_of(state: EngineState, model_id: &str, placement: Placement) -> VoiceE
         on_processor,
         note,
         error: None,
+        // What the runs say is put in by `VoiceEngine::show`.
+        behind_clip: false,
     }
 }
 
@@ -1107,6 +1385,7 @@ fn failed_status(model_id: &str, error: &AppError) -> VoiceEngineStatus {
         on_processor: false,
         note: None,
         error: Some(error.clone()),
+        behind_clip: false,
     }
 }
 

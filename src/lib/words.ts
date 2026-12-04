@@ -3385,6 +3385,9 @@ export const READ_ALOUD = {
   /** While the engine starts and the first sentence is made. */
   starting: VOICE.clip.starting,
   stop: "Stop reading",
+  /** Under the reply while it waits for a clip being made in Voice with another voice model to
+   *  have all its pieces (Task RW1). */
+  behindClip: "Waiting for the clip being made in Voice to finish.",
   /** Shown in Voice, opened by the button while no voice model is installed. */
   noModel: "Get a voice model to read replies aloud.",
   openVoice: "Open Voice",

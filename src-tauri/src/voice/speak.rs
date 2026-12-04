@@ -10,7 +10,9 @@
 //! - **Cancel** ([`Reading::cancel`]) drops the requests of one read-aloud request id, or of
 //!   all of them; each ends with `voice_cancelled`. A cancel that comes while the request is
 //!   still being checked is not lost: the request is known from its first moment.
-//! - Requests wait their turn at the voice engine behind a clip's pieces and each other.
+//! - Requests wait their turn at the voice engine behind a clip's pieces and each other. One
+//!   for another model than the clip being made waits until the clip's last piece (Task RW1),
+//!   and holds the engine for its own model until its own last piece ([`Speaker::hold`]).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError};
@@ -23,6 +25,7 @@ use super::clips::{
     self, Speaker, SpokenIn, joined_wav, new_seed, read_reference, sound_of, speak_piece, voice_of,
 };
 use super::dto::VoiceChoice;
+use super::engine::RunKind;
 use super::errors::{self, why};
 use super::prefs;
 use crate::error::AppResult;
@@ -136,6 +139,14 @@ impl Reading {
             _ => None,
         };
 
+        // The engine held for this model until the last piece (Task RW1).
+        let held = tokio::select! {
+            biased;
+            () = live.cancel.cancelled() => Err(errors::cancelled(why::BY_REQUEST)),
+            held = self.speaker.hold(&model.id, RunKind::ReadAloud) => held,
+        }
+        .map_err(errors::for_read_aloud)?;
+
         let seed = new_seed();
         let mut made: Vec<(Pcm, bool)> = Vec::with_capacity(pieces.len());
         for piece in &pieces {
@@ -157,6 +168,7 @@ impl Reading {
             }
             made.push((pcm, piece.ends_paragraph));
         }
+        drop(held);
         let (bytes, _) = joined_wav(&made)?;
         Ok(bytes)
     }
