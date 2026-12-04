@@ -492,13 +492,22 @@ pub fn run() {
             // 0.3.0: clips, made one at a time by the voice engine, and read aloud. A clip the
             // app closed on while it was being made is marked as failed first.
             let voice_folder = voice::prefs::app_default_folder(&handle);
-            if let Err(e) =
-                tauri::async_runtime::block_on(voice::clips::repair(&store, &voice_folder))
-            {
+            let started = std::time::SystemTime::now();
+            if let Err(e) = tauri::async_runtime::block_on(voice::clips::repair(&store)) {
                 tracing::warn!("clips the app closed on could not be marked as failed: {e}");
             }
-            // A voice's folder the app closed on before its row was saved goes too.
-            tauri::async_runtime::block_on(voice::voices::sweep_orphans(&store, &voice_folder));
+            // The Voice folder's files are swept off the start (Task RW3), as its disk may be
+            // slow or not there: the files of clips left half written or that no clip owns,
+            // and a voice's folder the app closed on before its row was saved.
+            {
+                let (store, folder) = (store.clone(), voice_folder.clone());
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = voice::clips::sweep(&store, &folder, started).await {
+                        tracing::warn!("the Voice folder's clip files could not be swept: {e}");
+                    }
+                    voice::voices::sweep_orphans(&store, &folder).await;
+                });
+            }
             // So does a send's file the app closed on before it was given its name (Task RW2),
             // off this thread: the attachments folder holds every attached file.
             if let Ok(attached) = attachments::store_dir(&handle) {

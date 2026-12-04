@@ -34,7 +34,7 @@
 //! - **Privacy.** The text, a voice's name and the Voice folder's path never reach a log
 //!   line or an error: clips are named by id.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Read;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
@@ -1352,24 +1352,11 @@ fn copy_clip(from: &Path, dest: &Path, id: &str) -> AppResult<()> {
 
 /// At start-up: every clip still marked as working was being made when the app closed. Each
 /// becomes `failed` with [`errors::app_closed`], nothing kept (its pieces were not written).
-/// `.partial/` is swept of every clip file in it: no clip is being made yet, so no working
-/// clip owns one (the files the closed-on clips were written to go too, as do those a failed
-/// write could not remove). Then a clip file in `clips/` that no clip's row names (the app
-/// closed between writing it and recording it, or its row was deleted) is removed once it
-/// was last changed more than `ORPHAN_QUIET` before ([`sweep_clip_files`]). Returns how many
-/// clips there were.
-pub async fn repair(store: &Store, default_folder: &Path) -> AppResult<usize> {
+/// Returns how many there were. Only the database is read and written: the start does not
+/// wait for the Voice folder's disk, which may be slow or not there (Task RW3); [`sweep`]
+/// cleans the folder afterwards.
+pub async fn repair(store: &Store) -> AppResult<usize> {
     let working = store.working_voice_clips().await?;
-    let folder = voice_folder(store, default_folder).await;
-    let swept = {
-        let folder = folder.clone();
-        tokio::task::spawn_blocking(move || sweep_partial(&folder))
-            .await
-            .map_err(AppError::internal)?
-    };
-    if swept > 0 {
-        tracing::info!(files = swept, "clip files left half written were removed");
-    }
     if !working.is_empty() {
         let closed = json_of(&errors::app_closed());
         for row in &working {
@@ -1391,11 +1378,36 @@ pub async fn repair(store: &Store, default_folder: &Path) -> AppResult<usize> {
             "clips the app closed on were marked as failed"
         );
     }
+    Ok(working.len())
+}
+
+/// After start-up, off the start (Task RW3): `.partial/` is swept of each clip file last
+/// changed before `started`, when the app started (the files the closed-on clips were written
+/// to, and those a failed write could not remove; a clip written since is being made now).
+/// Then a clip file in `clips/` that no clip's row names (the app closed between writing it
+/// and recording it, or its row was deleted) is removed once it was last changed more than
+/// `ORPHAN_QUIET` before. The Voice folder is the one in the settings, else `default_folder`.
+/// Returns how many files were removed.
+pub async fn sweep(
+    store: &Store,
+    default_folder: &Path,
+    started: std::time::SystemTime,
+) -> AppResult<usize> {
+    let folder = voice_folder(store, default_folder).await;
+    let swept = {
+        let folder = folder.clone();
+        tokio::task::spawn_blocking(move || sweep_partial(&folder, started))
+            .await
+            .map_err(AppError::internal)?
+    };
+    if swept > 0 {
+        tracing::info!(files = swept, "clip files left half written were removed");
+    }
     let orphans = sweep_clip_files(store, &folder).await?;
     if orphans > 0 {
         tracing::info!(files = orphans, "clip files no clip owns were removed");
     }
-    Ok(working.len())
+    Ok(swept + orphans)
 }
 
 /// Removes the clip files in `folder`'s `clips/` that no clip's row names, among those last
@@ -1407,13 +1419,16 @@ async fn sweep_clip_files(store: &Store, folder: &Path) -> AppResult<usize> {
         tokio::task::spawn_blocking(move || quiet_clip_files(&clips, std::time::SystemTime::now()))
             .await
             .map_err(AppError::internal)?;
-    let mut orphans = Vec::new();
-    for (id, relative, path) in quiet {
-        let row = store.voice_clip(&id).await?;
-        if row.and_then(|row| row.file).as_deref() != Some(relative.as_str()) {
-            orphans.push(path);
-        }
+    if quiet.is_empty() {
+        return Ok(0);
     }
+    // Every clip's file, read once, so a folder of many clips costs one query.
+    let kept: HashMap<String, String> = store.voice_clip_files().await?.into_iter().collect();
+    let orphans: Vec<PathBuf> = quiet
+        .into_iter()
+        .filter(|(id, relative, _)| kept.get(id) != Some(relative))
+        .map(|(_, _, path)| path)
+        .collect();
     tokio::task::spawn_blocking(move || {
         orphans
             .iter()
@@ -1476,9 +1491,10 @@ fn quiet_clip_files(clips: &Path, now: std::time::SystemTime) -> Vec<(String, St
 }
 
 /// Removes the clip files in `folder`'s `.partial/` (`<id>.wav`, as [`partial_file`] names
-/// them; nothing else there, and no folder), as at start-up no clip is being made. Returns
-/// how many were removed.
-fn sweep_partial(folder: &Path) -> usize {
+/// them; nothing else there, and no folder) last changed before `started`: one changed since
+/// is a clip being written now. A time that cannot be read is not before. Returns how many
+/// were removed.
+fn sweep_partial(folder: &Path, started: std::time::SystemTime) -> usize {
     let Ok(entries) = std::fs::read_dir(folder.join(PARTIAL_FOLDER)) else {
         return 0;
     };
@@ -1490,7 +1506,11 @@ fn sweep_partial(folder: &Path) -> usize {
             .and_then(|name| name.strip_suffix(".wav"))
             .is_some_and(safe_id);
         let is_file = entry.file_type().is_ok_and(|t| t.is_file());
-        if is_clip && is_file && std::fs::remove_file(entry.path()).is_ok() {
+        let before = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|changed| changed <= started);
+        if is_clip && is_file && before && std::fs::remove_file(entry.path()).is_ok() {
             removed += 1;
         }
     }

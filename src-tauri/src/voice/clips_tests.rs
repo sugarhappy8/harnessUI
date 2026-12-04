@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use runtime::llama::tts::TtsRequest;
@@ -1113,7 +1113,13 @@ async fn at_start_up_a_clip_the_app_closed_on_becomes_failed() {
     std::fs::create_dir_all(partial.parent().unwrap()).unwrap();
     std::fs::write(&partial, b"half a clip").unwrap();
 
-    assert_eq!(repair(&s.store, &s.folder()).await.unwrap(), 1);
+    assert_eq!(repair(&s.store).await.unwrap(), 1);
+    // Review round 3 (R3-13): the start waits for the database alone; the Voice folder's
+    // disk, which may be slow or not there, is swept afterwards.
+    assert!(partial.exists(), "repair reads and removes no file");
+    sweep(&s.store, &s.folder(), SystemTime::now())
+        .await
+        .unwrap();
 
     let row = s.row("closed-on").await.unwrap();
     assert_eq!(row.state, ClipState::Failed);
@@ -1130,7 +1136,7 @@ async fn at_start_up_a_clip_the_app_closed_on_becomes_failed() {
         (untouched.state, untouched.file),
         (ClipState::Done, done.file)
     );
-    assert_eq!(repair(&s.store, &s.folder()).await.unwrap(), 0);
+    assert_eq!(repair(&s.store).await.unwrap(), 0);
 }
 
 #[tokio::test]
@@ -1145,7 +1151,12 @@ async fn at_start_up_files_left_in_partial_that_no_working_clip_owns_are_removed
     let other = partial.join("notes.txt");
     std::fs::write(&other, b"not the app's").unwrap();
 
-    assert_eq!(repair(&s.store, &s.folder()).await.unwrap(), 0);
+    assert_eq!(
+        sweep(&s.store, &s.folder(), SystemTime::now())
+            .await
+            .unwrap(),
+        1
+    );
     assert!(!left.exists(), "the half-written clip is gone");
     assert!(
         other.exists(),
@@ -1204,12 +1215,75 @@ async fn at_start_up_clip_files_no_clip_owns_are_removed_once_ten_minutes_old() 
     let not_in_a_month = put(&format!("clips/{}.wav", new_id()), Some(60));
     let not_a_clip = put(&format!("clips/2026-12/{}.txt", new_id()), Some(60));
 
-    repair(&s.store, &s.folder()).await.unwrap();
+    sweep(&s.store, &s.folder(), SystemTime::now())
+        .await
+        .unwrap();
     assert!(!left.exists(), "a file its clip does not keep goes");
     assert!(!orphan.exists(), "a file no clip owns goes");
     for stays in [&kept, &fresh, &not_an_id, &not_in_a_month, &not_a_clip] {
         assert!(stays.exists(), "{stays:?} stays");
     }
+}
+
+/// Review round 3 (R3-13): the sweep runs after the start, while a clip may already be
+/// written: a file in `.partial/` changed since the app started is that clip's, and stays.
+#[tokio::test]
+async fn the_sweep_keeps_a_half_written_clip_from_after_the_app_started() {
+    let s = setup().await;
+    let partial = s.folder().join(".partial");
+    std::fs::create_dir_all(&partial).unwrap();
+    let before = partial.join("before.wav");
+    std::fs::write(&before, b"half a clip").unwrap();
+    age(&before, 2);
+    let since = partial.join("since.wav");
+    std::fs::write(&since, b"a clip being written").unwrap();
+    let started = SystemTime::now() - Duration::from_secs(60);
+
+    assert_eq!(sweep(&s.store, &s.folder(), started).await.unwrap(), 1);
+    assert!(!before.exists(), "left from before the start: gone");
+    assert!(since.exists(), "written since the start: kept");
+}
+
+/// Task RW3 (C-3): the sweep reads the clips' files once and compares in memory, so a Voice
+/// folder of many clips is swept as surely as one of a few.
+#[tokio::test]
+async fn the_sweep_compares_many_clip_files_with_the_clips_at_once() {
+    let s = setup().await;
+    let mut kept = Vec::new();
+    let mut gone = Vec::new();
+    for n in 0..400 {
+        let id = uuid::Uuid::new_v4().to_string();
+        let relative = format!("clips/2026-{:02}/{id}.wav", n % 12 + 1);
+        let path = s.folder().join(&relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"a clip").unwrap();
+        age(&path, 11);
+        if n % 2 == 0 {
+            let row = VoiceClipRow {
+                file: Some(relative),
+                ..clip_row(&id, "2026-11-02T07:00:00.000Z", ClipState::Done)
+            };
+            s.store.insert_voice_clip(row).await.unwrap();
+            kept.push(path);
+        } else {
+            gone.push(path);
+        }
+    }
+
+    assert_eq!(
+        sweep(&s.store, &s.folder(), SystemTime::now())
+            .await
+            .unwrap(),
+        200
+    );
+    assert!(
+        kept.iter().all(|path| path.exists()),
+        "each clip's file stays"
+    );
+    assert!(
+        gone.iter().all(|path| !path.exists()),
+        "each file no clip owns goes"
+    );
 }
 
 #[test]
