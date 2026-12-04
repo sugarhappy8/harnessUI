@@ -1,6 +1,7 @@
 // Voice's error boundary (0.3.0 Task W1): what Voice shows lives in its store, which outlives the
 // boundary, so Try again would draw the same failure. The notice has *Back to Voice*, which
-// leaves Get models; leaving Voice from the sidebar and coming back does the same.
+// leaves Get models and closes every dialog; leaving Voice from the sidebar and coming back does
+// the same.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
@@ -68,4 +69,34 @@ it("leaving Voice from the sidebar and coming back draws Voice again", () => {
   expect(screen.queryByRole("alert")).toBeNull();
   expect(useVoice.getState().getModelsOpen).toBe(false);
   expect(screen.getByText("Voice's page")).toBeTruthy();
+});
+
+it("Back to Voice closes the dialog that cannot be drawn, and any page or other dialog open, and Voice draws again (Task WW3, R3-25)", () => {
+  /** A page of Voice whose open dialog cannot be drawn. */
+  function DialogPage() {
+    const open = useVoice((s) => s.makeVoiceOpen || s.voicesOpen || s.addFilesOpen || s.detail !== null);
+    if (open) throw new TypeError("Cannot read properties of undefined (reading 'parts')");
+    return <p>Voice's page</p>;
+  }
+  render(
+    <UiProviders>
+      <VoiceBoundary>
+        <DialogPage />
+      </VoiceBoundary>
+    </UiProviders>,
+  );
+  for (const open of [
+    { makeVoiceOpen: true },
+    { voicesOpen: true },
+    { addFilesOpen: true },
+    { detail: "ggml-org/chatterbox-turbo-GGUF", detailError: { code: "network", message: "", nextStep: "", details: "" } },
+  ]) {
+    act(() => useVoice.setState(open));
+    expect(screen.getByRole("alert", { name: "Voice couldn't be shown." })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back to Voice" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Voice's page")).toBeTruthy();
+    const now = useVoice.getState();
+    expect([now.makeVoiceOpen, now.voicesOpen, now.addFilesOpen, now.detail, now.detailError]).toEqual([false, false, false, null, null]);
+  }
 });
