@@ -28,6 +28,15 @@ describe("the startup animation in index.html", () => {
     expect(/#splash\s*\{[^}]*pointer-events: none/.test(style)).toBe(true);
   });
 
+  // R3-14: the halo breathed forever behind the app, hidden, and kept waking the page to draw it.
+  it("stops moving once the app has drawn, and is hidden once its fade has ended", () => {
+    const still = /#root:not\(:empty\) ~ #splash \*\s*\{([^}]*)\}/.exec(style)?.[1] ?? "";
+    expect(still).toContain("animation: none");
+    // Hidden when the fade has ended: visibility waits for the opacity's 0.2 s.
+    const splash = /#splash\s*\{([^}]*)\}/.exec(style)?.[1] ?? "";
+    expect(splash).toContain("transition: opacity 0.2s ease-out, visibility 0s linear 0.2s");
+  });
+
   it("has its own colours for dark, so it does not wait for the stylesheet", () => {
     expect(style).toContain("@media (prefers-color-scheme: dark)");
     // The app's tokens win once the stylesheet is there; until then these are used.
