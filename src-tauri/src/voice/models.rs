@@ -512,6 +512,8 @@ pub(crate) async fn delete(
     // Out of the preferences first (Task RW1), held until the row is gone, so nothing asks for
     // it as the default model again; `changed` then tells the webview, which reads them again.
     let changing = prefs::changing().await;
+    // On purpose before the row's delete, which may then fail: a default the model no longer
+    // is costs one choice, while a default that names a deleted model fails every Read aloud.
     prefs::forget(store, &changing, prefs::Gone::Model(id)).await?;
     let row = store.delete_voice_model(id).await;
     drop(changing);

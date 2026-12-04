@@ -991,6 +991,8 @@ pub(crate) async fn delete(
     changed: impl FnOnce(),
 ) -> AppResult<()> {
     let changing = prefs::changing().await;
+    // On purpose before the row's delete, which may then fail: a default the voice no longer
+    // is costs one choice, while a default that names a deleted voice fails every Read aloud.
     let forgot = prefs::forget(store, &changing, prefs::Gone::Voice(id)).await?;
     let row = store.delete_voice(id).await;
     drop(changing);
