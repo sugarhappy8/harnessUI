@@ -1283,7 +1283,7 @@ async fn save_as_copies_the_clip_to_the_chosen_place_with_its_label() {
     std::fs::write(&chosen, b"a file that was there").unwrap();
 
     s.clips
-        .save_as(&started.id, chosen.to_str().unwrap())
+        .save_as(&started.id, chosen.to_str().unwrap(), &[])
         .await
         .unwrap();
     let copied = std::fs::read(&chosen).unwrap();
@@ -1297,17 +1297,71 @@ async fn save_as_copies_the_clip_to_the_chosen_place_with_its_label() {
 
     let refused = s
         .clips
-        .save_as(&started.id, "My clip.wav")
+        .save_as(&started.id, "My clip.wav", &[])
         .await
         .unwrap_err();
     assert_eq!(refused.code, "bad_request");
     std::fs::remove_file(s.file(&started.id).await).unwrap();
     let missing = s
         .clips
-        .save_as(&started.id, out.join("again.wav").to_str().unwrap())
+        .save_as(&started.id, out.join("again.wav").to_str().unwrap(), &[])
         .await
         .unwrap_err();
     assert_eq!(missing.code, "voice_clip_missing");
+}
+
+/// Task RW3 (R4-2): *Save as…* trusts no path from the webview. It goes through the export's own
+/// check (`artifacts::export_target`): a place inside a folder of the app's (its data folder, or
+/// the Voice folder's own `clips`, `voices` and `.partial`) and a name that does not end in
+/// `.wav` are refused in the export's words, and nothing is written; a good place gets the copy.
+#[tokio::test]
+async fn save_as_refuses_the_apps_own_folders_and_a_name_not_ending_in_wav() {
+    let mut s = setup().await;
+    let started = s.start("Hello.", "kokoro", VoiceChoice::Default).await;
+    s.until_ended(&started.id).await;
+    let app_data = s.scratch.path().join("app-data");
+    std::fs::create_dir_all(&app_data).unwrap();
+    let db = app_data.join("app.db");
+    std::fs::write(&db, b"the database").unwrap();
+    let forbidden = vec![app_data.clone()];
+    let folder = s.clips.folder().await;
+    let out = s.scratch.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    for own in ["clips", "voices", ".partial"] {
+        std::fs::create_dir_all(folder.join(own)).unwrap();
+    }
+
+    let save = |path: PathBuf| {
+        let clips = s.clips.clone();
+        let (id, forbidden) = (started.id.clone(), forbidden.clone());
+        async move { clips.save_as(&id, path.to_str().unwrap(), &forbidden).await }
+    };
+    for inside in [
+        app_data.join("app.wav"),
+        folder.join("clips").join("mine.wav"),
+        folder.join("voices").join("mine.wav"),
+        folder.join(".partial").join("mine.wav"),
+    ] {
+        let refused = save(inside.clone()).await.unwrap_err();
+        assert_eq!(refused.code, "bad_request");
+        assert_eq!(
+            refused.message, "That folder belongs to the app. Choose another one.",
+            "{inside:?}"
+        );
+        assert!(!inside.exists(), "nothing written at {inside:?}");
+    }
+    let refused = save(db.clone()).await.unwrap_err();
+    assert_eq!(refused.message, "Give the file a name that ends in .wav.");
+    let refused = save(out.join("clip.mp3")).await.unwrap_err();
+    assert_eq!(refused.message, "Give the file a name that ends in .wav.");
+    assert!(!out.join("clip.mp3").exists());
+    assert_eq!(std::fs::read(&db).unwrap(), b"the database");
+
+    save(out.join("clip.WAV")).await.unwrap();
+    assert_eq!(
+        std::fs::read(out.join("clip.WAV")).unwrap(),
+        std::fs::read(s.file(&started.id).await).unwrap()
+    );
 }
 
 #[tokio::test]
@@ -1509,7 +1563,7 @@ async fn a_clip_row_that_names_a_file_outside_clips_answers_as_a_missing_clip() 
         let saved = out.join(format!("{id}.wav"));
         let save = s
             .clips
-            .save_as(id, saved.to_str().unwrap())
+            .save_as(id, saved.to_str().unwrap(), &[])
             .await
             .unwrap_err();
         assert_eq!(save.code, "voice_clip_missing", "{id}");

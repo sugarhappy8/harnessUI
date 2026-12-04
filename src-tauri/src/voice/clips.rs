@@ -1245,14 +1245,19 @@ impl Clips {
             .map_err(AppError::internal)?
     }
 
-    /// Copies clip `id`'s file to `path`, a full path the person chose (*Save as…*). The
-    /// copy is written beside it first and then put in its place, so a file that was there
-    /// is never left half written.
-    pub async fn save_as(&self, id: &str, path: &str) -> AppResult<()> {
-        let dest = PathBuf::from(path);
-        if !dest.is_absolute() || dest.file_name().is_none() {
-            return Err(errors::save_place_not_full_path());
-        }
+    /// Copies clip `id`'s file to `path`, a full path the person chose (*Save as…*). The path
+    /// comes from the webview and is not trusted (Task RW3): it goes through the export's own
+    /// check (`artifacts::export_target`), which wants a name ending in `.wav` in a folder that
+    /// exists and is in none of `forbidden` (the app's own folders) nor the Voice folder's own
+    /// `clips`, `voices` and `.partial`; a refusal is in the export's words. The copy is written
+    /// beside the place the check answers first and then put in its place, so a file that was
+    /// there is never left half written.
+    pub async fn save_as(&self, id: &str, path: &str, forbidden: &[PathBuf]) -> AppResult<()> {
+        let folder = self.folder().await;
+        let mut forbidden = forbidden.to_vec();
+        forbidden.extend(["clips", "voices", PARTIAL_FOLDER].map(|own| folder.join(own)));
+        let dest = crate::artifacts::export_target(path, "wav", &forbidden)
+            .map_err(AppError::bad_request)?;
         let from = self.file_of(id).await?;
         let id = id.to_owned();
         tokio::task::spawn_blocking(move || copy_clip(&from, &dest, &id))

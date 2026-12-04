@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use tauri::State;
+use tauri::{Manager, State};
 
 use super::clips::Clips;
 use super::dto::{VoiceChoice, VoiceClip, VoiceClipDeleted, VoiceClipsPage, VoiceEngineStatus};
@@ -144,7 +144,8 @@ pub async fn voice_clip_bytes(
     Ok(tauri::ipc::Response::new(clips.bytes(&id).await?))
 }
 
-/// *Save as…*: copies clip `id`'s file, label and all, to `path`, chosen in the save dialog.
+/// *Save as…*: copies clip `id`'s file, label and all, to `path`, chosen in the save dialog,
+/// never into a folder of the app's (as Studio's export checks it: Task RW3).
 #[tauri::command]
 pub async fn voice_clip_save_as(
     window: tauri::WebviewWindow,
@@ -153,7 +154,12 @@ pub async fn voice_clip_save_as(
     path: String,
 ) -> AppResult<()> {
     only_main_window(window.label())?;
-    clips.save_as(&id, &path).await
+    let forbidden: Vec<std::path::PathBuf> =
+        crate::permissions::forbidden_for_tools(window.app_handle())
+            .into_iter()
+            .map(std::path::PathBuf::from)
+            .collect();
+    clips.save_as(&id, &path, &forbidden).await
 }
 
 /// Speaks `text` and answers the WAV file; nothing is kept. `None` for the model or the voice
