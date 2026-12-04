@@ -151,6 +151,8 @@ Get models:
   songs, a gated one and one whose files were not read yet (its page takes a few seconds).
 - `&search=limited`: Hugging Face limits requests. `&search=offline`: it cannot be reached.
   `&search=empty`: it finds nothing. `&search=slow`: the answer takes four seconds.
+  `&unread=1`: the page of the one whose files were not read yet comes back with them still
+  not read, as when Hugging Face limits file reads.
 - The gated repository's page is refused for want of a token unless `&hftoken=1` (a token is
   saved). `&hftoken=wait`: whether a token is saved is never told.
 - A suggested model's download moves by itself; `__preview.finishVoiceDownload("kokoro-82m")`
