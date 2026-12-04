@@ -385,3 +385,32 @@ describe("a played clip's sound is let go (Task WW3)", () => {
     expect(story().getByRole("button", { name: "Pause" })).toBeTruthy();
   });
 });
+
+describe("the keyboard's place (Task WW3)", () => {
+  it("a Play that fails puts focus on Try again, and a Try again that works puts it back on the play button", async () => {
+    await withClips();
+    vi.mocked(api.voiceClipBytes).mockRejectedValueOnce(GONE);
+    const play = news().getByRole("button", { name: "Play" });
+    play.focus();
+    await click(play);
+    await flush();
+    const again = within(news().getByRole("alert")).getByRole("button", { name: "Try again" });
+    expect(document.activeElement).toBe(again);
+    await click(again);
+    await flush();
+    expect(news().queryByRole("alert")).toBeNull();
+    expect(document.activeElement).toBe(news().getByRole("button", { name: "Pause" }));
+  });
+
+  it("takes no focus from elsewhere when a sound the webview cannot play fails", async () => {
+    await withClips();
+    await playNews();
+    const elsewhere = story().getByRole("button", { name: "Play" });
+    elsewhere.focus();
+    await act(async () => {
+      audioOf(NEWS.firstLine).dispatchEvent(new Event("error"));
+    });
+    expect(news().getByRole("alert")).toBeTruthy();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+});

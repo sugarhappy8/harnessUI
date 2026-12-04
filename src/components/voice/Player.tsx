@@ -110,6 +110,21 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
     held.current = url !== null;
   }, [url]);
 
+  // The keyboard's place (Task WW3): the player's buttons give way to the alert's Try again, and
+  // back, so focus that was on one goes to the other, never to the page. Focus that went
+  // elsewhere stays there.
+  const group = useRef<HTMLDivElement>(null);
+  const playButton = useRef<HTMLButtonElement>(null);
+  const againButton = useRef<HTMLButtonElement>(null);
+  const hadFocus = useRef(false);
+  const failed = problem !== null;
+  useLayoutEffect(() => {
+    if (!hadFocus.current) return;
+    const now = document.activeElement;
+    if (now !== null && now !== document.body && !group.current?.contains(now)) return;
+    (failed ? againButton : playButton).current?.focus();
+  }, [failed]);
+
   // When the card goes, the sound stops. (A layout effect: the element is still held.)
   useLayoutEffect(() => {
     const el = audio.current;
@@ -156,7 +171,19 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
   const label = loading ? VOICE.player.loading : playing ? VOICE.player.pause : VOICE.player.play;
 
   return (
-    <div role="group" aria-label={VOICE.player.name} data-voice-player className="flex min-w-0 flex-col">
+    <div
+      ref={group}
+      role="group"
+      aria-label={VOICE.player.name}
+      data-voice-player
+      className="flex min-w-0 flex-col"
+      onFocus={() => (hadFocus.current = true)}
+      onBlur={(e) => {
+        // Gone to another control: not ours any more. (A button that is taken away leaves focus
+        // nowhere, with no control to go to: still ours.)
+        if (e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) hadFocus.current = false;
+      }}
+    >
       {/* The app draws the player: no `controls`. */}
       <audio
         ref={audio}
@@ -195,7 +222,7 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
             <p className="text-sm font-medium break-words">{problem.message}</p>
             {problem.nextStep && <p className="text-sm break-words text-fg-muted">{problem.nextStep}</p>}
             <div className="mt-1.5 flex">
-              <button type="button" className={PANEL_BUTTON} aria-describedby={props.describedBy} onClick={again}>
+              <button ref={againButton} type="button" className={PANEL_BUTTON} aria-describedby={props.describedBy} onClick={again}>
                 <RotateCcw size={14} aria-hidden />
                 {VOICE.player.tryAgain}
               </button>
@@ -205,6 +232,7 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
       ) : (
         <div className="flex min-w-0 items-center gap-3">
           <button
+            ref={playButton}
             type="button"
             aria-label={label}
             aria-busy={loading || undefined}
