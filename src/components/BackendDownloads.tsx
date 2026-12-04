@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertDialog } from "radix-ui";
 import { Download, ExternalLink, Trash2, X } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { confirmBox } from "../lib/confirm";
 import * as ipc from "../lib/ipc";
 import type { ErrorInfo, PackInfo, PackProgress } from "../lib/types";
 import { formatBytes } from "../lib/format";
@@ -65,7 +66,7 @@ export function BackendDownloads(props: { onChanged: () => void }) {
   }
 
   async function remove(p: PackInfo) {
-    if (!window.confirm(`Remove the ${p.title} backend? You can download it again later.`)) return;
+    if (!(await confirmBox(`Remove the ${p.title} backend? You can download it again later.`))) return;
     try {
       await ipc.removePack(p.id);
       await load();
@@ -133,7 +134,7 @@ export function BackendDownloads(props: { onChanged: () => void }) {
                 ) : running ? (
                   <button
                     type="button"
-                    onClick={() => void ipc.cancelPackDownload(p.id)}
+                    onClick={() => void ipc.cancelPackDownload(p.id).catch((err) => setError(toErrorInfo(err)))}
                     className="flex items-center gap-1 text-xs text-fg-muted hover:text-danger"
                   >
                     <X size={13} aria-hidden /> Cancel

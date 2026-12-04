@@ -8,6 +8,7 @@ const ipcMock = vi.hoisted(() => ({
   getSetting: vi.fn<(key: string) => Promise<unknown>>(),
   setSetting: vi.fn<(key: string, value: unknown) => Promise<void>>(async () => undefined),
   previewMcpConfig: vi.fn(async () => [] as unknown[]),
+  removeMcpServer: vi.fn<(name: string) => Promise<void>>(async () => undefined),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
@@ -121,6 +122,59 @@ describe("McpSettings: programs with hidden and right-to-left characters", () =>
     expect(command.tagName).toBe("BDI");
     expect(command.getAttribute("dir")).toBe("ltr");
     expect(new XMLSerializer().serializeToString(document.body)).not.toContain("\u202E");
+  });
+});
+
+// In the app the box is tauri-plugin-dialog's: window.confirm returns a Promise of the answer,
+// not the answer. Remove waits for it.
+describe("McpSettings: removing a server", () => {
+  beforeEach(() => {
+    ipcMock.removeMcpServer.mockClear();
+    ipcMock.getSetting.mockReset();
+    ipcMock.getSetting.mockResolvedValue(null);
+    ipcMock.listMcpServers.mockResolvedValue([
+      {
+        id: 1,
+        name: "files",
+        kind: "stdio",
+        state: { type: "stopped" },
+        enabled: true,
+        builtin: false,
+        summary: "npx -y files-server",
+        protocolVersion: null,
+        stderrTail: [],
+        toolCount: 0,
+      },
+    ] as never);
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    ipcMock.listMcpServers.mockReset();
+    ipcMock.listMcpServers.mockResolvedValue([]);
+  });
+
+  it("keeps the server when the app's confirm box is answered Cancel", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockResolvedValue(false);
+    render(<McpSettings />);
+    const remove = await screen.findByRole("button", { name: "Remove" });
+    await act(async () => {
+      fireEvent.click(remove);
+    });
+    expect(confirm).toHaveBeenCalledWith("Remove files? Its saved secrets are deleted from the keychain.");
+    expect(ipcMock.removeMcpServer).not.toHaveBeenCalled();
+  });
+
+  it("removes the server once when the app's confirm box is answered OK", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockResolvedValue(true);
+    render(<McpSettings />);
+    const remove = await screen.findByRole("button", { name: "Remove" });
+    await act(async () => {
+      fireEvent.click(remove);
+    });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(ipcMock.removeMcpServer).toHaveBeenCalledTimes(1);
+    expect(ipcMock.removeMcpServer).toHaveBeenCalledWith("files");
   });
 });
 

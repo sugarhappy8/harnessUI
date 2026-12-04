@@ -766,7 +766,7 @@ export function Reverse() {
             <div className="mt-4 flex justify-end gap-2 text-sm">
               <AlertDialog.Cancel className="rounded-md px-3 py-1.5 hover:bg-bg-muted">Cancel</AlertDialog.Cancel>
               <AlertDialog.Action
-                className="rounded-md bg-danger px-3 py-1.5 text-white"
+                className="rounded-md bg-danger px-3 py-1.5 text-danger-fg hover:bg-danger-hover"
                 onClick={() => removing && void change({ kind: "remove", component: removing })}
               >
                 Remove

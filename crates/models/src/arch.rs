@@ -24,9 +24,12 @@ pub fn is_supported(architecture: &str) -> bool {
 pub enum Why {
     /// A picture or video model ([`is_diffusion`]): Studio makes those, the chat does not.
     Picture,
-    /// A speech or sound model ([`is_speech`], or an author's task of that kind): it can't chat,
-    /// and nothing in this app uses it.
+    /// A speech or sound model Voice cannot run ([`speech_why`]), or one only an author's task
+    /// says is of that kind: it can't chat, and nothing in this app uses it.
     Speech,
+    /// 0.3.0: a speech model whose kind is a family Voice runs ([`speech_why`]): it can't chat,
+    /// and Voice gets it.
+    Voice,
     /// A file in an early layout of a kind the engine does know ([`summary::early_layout`]
     /// (crate::summary::early_layout)): its maker uploaded it before the format was final, the
     /// runner cannot read it, and an update will not change that. A newer upload may work.
@@ -134,16 +137,21 @@ pub fn is_diffusion(architecture: &str) -> bool {
 }
 
 /// `general.architecture` values of speech and sound models: the four llama.cpp learned at
-/// v1.1.0 and the vocoder it had (`catalog/llama-architectures.txt` lists them, so the engine
-/// opens the file and the chat then fails on its first message), and the kinds of other
-/// engines (whisper.cpp, parakeet, audio.cpp and their kin) that no update of this app brings.
-/// From the repositories of the 2026-11-27 sweep; a kind that is not here is still caught by
-/// the author's task where the engine does not know it ([`page_architecture`]).
-const SPEECH: [&str; 24] = [
+/// v1.1.0, the two speech kinds and the vocoder it had (`catalog/llama-architectures.txt`
+/// lists them, so the engine opens the file and the chat then fails on its first message),
+/// and the kinds of other engines (whisper.cpp, parakeet, audio.cpp and their kin) that no
+/// update of this app brings. From the repositories of the 2026-11-27 sweep; a kind that is
+/// not here is still caught by the author's task where the engine does not know it
+/// ([`page_architecture`]).
+const SPEECH: [&str; 26] = [
     "kokoro",
     "tiny-voca",
     "zonos3",
     "moshi",
+    // The pinned list's own spellings of Qwen3-TTS and Pocket TTS (`qwen3-tts`, below, is
+    // another engine's).
+    "qwen3tts",
+    "pockettts",
     "wavtokenizer-dec",
     "whisper",
     "parakeet",
@@ -172,14 +180,45 @@ pub fn is_speech(architecture: &str) -> bool {
     SPEECH.iter().any(|d| d.eq_ignore_ascii_case(a))
 }
 
-/// What a kind says about the model: a picture or video model, a speech model, or nothing.
+/// The speech kinds ([`SPEECH`]) whose speech part is a family of the pinned engine
+/// ([`crate::voice::FAMILIES`]), each with that family's projector type. A backbone's kind and
+/// its mmproj's projector type are spelled differently (`tiny-voca` and `tiny_voca`, `zonos3` and
+/// `zonos3_gen`), so each pair is written here. Soprano's and Chatterbox's backbones have
+/// ordinary chat kinds (`qwen3`, `gpt2`): no kind tells those.
+const SPEECH_FAMILIES: [(&str, &str); 6] = [
+    ("kokoro", "kokoro"),
+    ("tiny-voca", "tiny_voca"),
+    ("zonos3", "zonos3_gen"),
+    ("qwen3tts", "qwen3tts_gen"),
+    ("pockettts", "pockettts_gen"),
+    ("moshi", "moshi_gen"),
+];
+
+/// Which sentence a speech or sound kind gets (0.3.0, design 6.3): [`Why::Voice`] ("This is a
+/// voice model. Get it in Voice.") for a kind whose family Voice runs, the ones `FAMILIES` lists
+/// as speech; [`Why::Speech`] ("It can't chat, and nothing in this app uses it.") for every other
+/// speech kind: a family that speaks only in a live conversation, a part of another model (the
+/// vocoder) and other engines' kinds. `None` for a kind that is not a speech or sound model's.
+pub fn speech_why(architecture: &str) -> Option<Why> {
+    if !is_speech(architecture) {
+        return None;
+    }
+    let a = architecture.trim();
+    let voice_runs = SPEECH_FAMILIES
+        .iter()
+        .find(|(kind, _)| kind.eq_ignore_ascii_case(a))
+        .and_then(|(_, projector)| crate::voice::family(projector))
+        .is_some_and(|family| family.kind == crate::voice::FamilyKind::Speech);
+    Some(if voice_runs { Why::Voice } else { Why::Speech })
+}
+
+/// What a kind says about the model: a picture or video model, a speech model (one Voice runs,
+/// or not), or nothing.
 fn kind_why(architecture: &str) -> Option<Why> {
     if is_diffusion(architecture) {
         Some(Why::Picture)
-    } else if is_speech(architecture) {
-        Some(Why::Speech)
     } else {
-        None
+        speech_why(architecture)
     }
 }
 
@@ -381,21 +420,106 @@ mod tests {
             "audiocpp",
             "qwen3_asr",
             " Kokoro ",
+            // 0.3.0 Voice: the two speech kinds the engine had before v1.1.0, as its list
+            // spells them (`qwen3-tts`, with a dash, is another engine's).
+            "qwen3tts",
+            "pockettts",
         ] {
+            // Which sentence it gets is `speech_why`'s (the next test).
             assert_eq!(
                 judged(Some(kind), None, None),
-                (Some(false), Some(Why::Speech)),
+                (Some(false), speech_why(kind)),
                 "{kind}"
             );
             assert_eq!(
                 judged(None, Some(kind), None),
-                (Some(false), Some(Why::Speech)),
+                (Some(false), speech_why(kind)),
                 "{kind}"
             );
             assert!(is_speech(kind), "{kind}");
         }
         for kind in ["qwen3", "llama", "lfm2", "bert", "kokoroish", ""] {
             assert!(!is_speech(kind), "{kind}");
+        }
+    }
+
+    /// 0.3.0 Voice (design 6.3): which sentence each speech or sound kind gets, one row per kind
+    /// of [`SPEECH`]. A kind whose speech part is a family Voice runs (`FAMILIES` lists it as
+    /// speech, tried or not) is a voice model: "Get it in Voice". Every other kind keeps "nothing
+    /// in this app uses it": Moshi's speech part speaks only in a live conversation, the vocoder
+    /// is a part of another model, and the rest are other engines' kinds (`qwen3-tts`, with a
+    /// dash, is one).
+    #[test]
+    fn each_speech_kind_gets_the_sentence_of_what_this_app_does_with_it() {
+        use Why::{Speech, Voice};
+        const ROWS: [(&str, Why); 26] = [
+            ("kokoro", Voice),
+            ("tiny-voca", Voice),
+            ("zonos3", Voice),
+            ("moshi", Speech),
+            ("qwen3tts", Voice),
+            ("pockettts", Voice),
+            ("wavtokenizer-dec", Speech),
+            ("whisper", Speech),
+            ("parakeet", Speech),
+            ("canary", Speech),
+            ("canary_qwen", Speech),
+            ("audiocpp", Speech),
+            ("asr", Speech),
+            ("qwen3_asr", Speech),
+            ("cohere_asr", Speech),
+            ("gigaam", Speech),
+            ("gigaam_zap", Speech),
+            ("funasr_nano", Speech),
+            ("granite_speech", Speech),
+            ("sortformer", Speech),
+            ("silero_vad", Speech),
+            ("qwen3-tts", Speech),
+            ("higgs_tts", Speech),
+            ("breeze-tts-2", Speech),
+            ("omnivoice-lm", Speech),
+            ("magpietts", Speech),
+        ];
+        assert_eq!(
+            ROWS.map(|(kind, _)| kind),
+            SPEECH,
+            "one row for each speech kind"
+        );
+        for (kind, why) in ROWS {
+            assert_eq!(speech_why(kind), Some(why), "{kind}");
+            // Every screen asks the same judge: the page, and the listing's hint.
+            assert_eq!(
+                judged(Some(kind), None, None),
+                (Some(false), Some(why)),
+                "{kind}"
+            );
+            assert_eq!(not_for_chat(Some(kind), None), Some(why), "{kind}");
+        }
+        assert_eq!(speech_why(" Kokoro "), Some(Voice));
+        // Not a speech kind: no sentence of these (a projector type is not a kind).
+        for kind in [
+            "qwen3",
+            "gpt2",
+            "flux",
+            "kokoroish",
+            "",
+            "qwen3tts_gen",
+            "tiny_voca",
+        ] {
+            assert_eq!(speech_why(kind), None, "{kind}");
+        }
+    }
+
+    /// Each kind written with a family names a speech kind and a family of the pinned engine:
+    /// a bump that renames a projector type fails here, not in a person's Models window.
+    #[test]
+    fn each_kind_of_a_family_names_a_family_of_the_pinned_engine() {
+        for (kind, projector) in SPEECH_FAMILIES {
+            assert!(is_speech(kind), "{kind}");
+            assert!(
+                crate::voice::family(projector).is_some(),
+                "{kind}: {projector}"
+            );
         }
     }
 

@@ -354,3 +354,75 @@ describe("ApprovalCard after the window comes back (0.0.7)", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+// WW2 R2-19: an answer takes the card away, and Add a note took itself away, each leaving the
+// keyboard's place on the page. An answer sends it to the message box; the note's box takes it.
+describe("the focus after an answer (WW2 R2-19)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    ipcMock.setChatApprovalMode.mockImplementation(async (_chat, mode) => mode);
+    useApprovalMode.setState({ modes: {} });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+  const arm = () =>
+    act(() => {
+      vi.advanceTimersByTime(CARD_INPUT_DELAY_MS + 10);
+    });
+
+  it("goes to the message box after each answer, and nowhere for a click it ignored", async () => {
+    const asked = vi.fn();
+    window.addEventListener("app:focus-input", asked);
+    try {
+      for (const answer of ["Allow once", "Allow for this chat", "Deny"]) {
+        const onDecide = vi.fn();
+        render(<ApprovalCard request={base} onDecide={onDecide} />);
+        fireEvent.click(screen.getByText(answer));
+        expect(asked, `${answer} too early`).not.toHaveBeenCalled();
+        arm();
+        fireEvent.click(screen.getByText(answer));
+        expect(onDecide).toHaveBeenCalledTimes(1);
+        expect(asked, answer).toHaveBeenCalledTimes(1);
+        // After the answer was given, never before it.
+        expect(asked.mock.invocationCallOrder[0]).toBeGreaterThan(onDecide.mock.invocationCallOrder[0]!);
+        asked.mockClear();
+        cleanup();
+      }
+      const onDecide = vi.fn();
+      render(<ApprovalCard request={base} onDecide={onDecide} />);
+      arm();
+      await act(async () => {
+        fireEvent.click(screen.getByText("Allow all in this chat"));
+      });
+      expect(onDecide).toHaveBeenCalledWith("allowOnce", null);
+      expect(asked).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("app:focus-input", asked);
+    }
+  });
+
+  it("goes to the note's box when Add a note shows it", () => {
+    render(<ApprovalCard request={base} onDecide={() => undefined} />);
+    fireEvent.click(screen.getByText("Add a note"));
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Note for the model (optional)" }));
+  });
+});
+
+// WW2 R2-21: the action in full scrolls when it is long, and only a pointer could scroll it.
+describe("the action in full (WW2 R2-21)", () => {
+  afterEach(cleanup);
+
+  it("is a named region the keyboard can reach, with the focus ring", () => {
+    render(<ApprovalCard request={base} onDecide={() => undefined} />);
+    const action = screen.getByRole("region", { name: "The action in full" });
+    expect(action.tagName).toBe("PRE");
+    expect(action.textContent).toBe("+hello");
+    expect(action.tabIndex).toBe(0);
+    expect(action.className).toContain("focus-visible:ring-2");
+    // Still what the card's question is described by.
+    expect(screen.getByRole("alertdialog").getAttribute("aria-describedby")).toBe(action.id);
+  });
+});

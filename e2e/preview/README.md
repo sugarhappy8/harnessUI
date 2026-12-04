@@ -18,17 +18,46 @@ never committed: they go to `.cache/preview/` (ignored).
 | File | What it is |
 | --- | --- |
 | `vite.config.ts` | Vite with the app's plugins (React, Tailwind 4), **root = the repo**, port 5199 (`PREVIEW_PORT`). |
-| `index.html`, `main.tsx` | The page `/e2e/preview/index.html`: the app's own `main.tsx` with the mocks installed first. `?view=studio` opens Studio. |
+| `index.html`, `main.tsx` | The page `/e2e/preview/index.html`: the app's own `main.tsx` with the mocks installed first. `?view=studio` opens Studio. Voice has no such flag: open it with the sidebar's Voice button or Ctrl+J. |
 | `mock/ipc.ts` | The mocked backend: one `case` per Tauri command. Unknown commands answer `null`, are logged once (`[preview] unhandled command ...`) and collected in `window.__preview.unhandled`. |
 | `mock/data.ts` | The records, built from `src/components/studio/fixtures/models.ts`: its cloud models, installed models (a generic SDXL model, an untested one, one that needs set-up) and a LoRA; plus an SDXL inpainting model, a second and a third LoRA (one of an unknown model type), Hugging Face hits and repositories (a supported one, an OpenRAIL one, a Lumina 2 one that cannot run, a Wan 2.2 A14B one with 15 quantisations, a LoRA one), set-up plans, finished runs, one local run in progress, chats and a loaded chat model. |
 | `mock/pictures.ts` | Sample pictures, drawn on a canvas per output id (PNG full size, JPEG thumbnails). |
+| `mock/chats.ts` | The chats, one per state of the chat screen (0.3.0), and the reply that is written piece by piece when a message is sent. |
 | `shoot.mjs` | The Playwright script: each screen from a fresh page, driven by clicks and typing; measures each screen. |
 | `pairs.mjs` | One HTML page with each screen's before and after, side by side, in both themes: first the five pairs design 10.5 names for the owner (main view `a`, model sheet `b`, Get models `c`, a result's detail panel `d2`, grid `g`), then every screen. |
 
 Query flags: `?view=studio` (open Studio), `?empty=1` (first use: nothing installed, no
 endpoint, no runs), `&fits=0` with it (nothing in the catalog fits this computer either),
 `&pictures=1` with it (the picture models stay installed; no video model is installed or fits),
-`?cantopen=1` opens Models (`window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }))`, or `installed`, `compare`) on the owner's Inkling 2 repository with its real file list and a made-up kind this version does not know (`mock/chatModels.ts`): a search card with the hint, the repository's page, an Installed row and a Compare column for a model that cannot open yet, beside one that opens, `?notice=0` (the local-model notice never accepted, so the first download shows it).
+`?cantopen=1` opens Models (`window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }))`, or `installed`, `compare`) on the owner's Inkling 2 repository with its real file list and a made-up kind this version does not know (`mock/chatModels.ts`): a search card with the hint, the repository's page, an Installed row and a Compare column for a model that cannot open yet, beside one that opens, `&checks=slow|mixed|limited` with it (how the checks of a repository page's files answer once the page shows: never, so the rows say "Checking…"; with one file in an early layout and one not read in time; or with no verdict, as under a Hugging Face rate limit; left out, at once, every file opens), `?notice=0` (the local-model notice never accepted, so the first download shows it),
+`?firstrun=voice` (the chat's first run, whose *I have a GGUF file* picks a voice model's file,
+which the backend refuses).
+`?names=1` puts a repository whose files share their names first among the picture results
+(`someone/Z-Image-Turbo-two-versions`: two main files and two decoders, each pair with one
+name, in folders of their own), to show in its detail panel what tells them apart; it also
+installs two files of one repository, which get one model name, and downloads two more, to show
+what tells them apart on Get models' cards, in the model sheet and in the downloads lists; and
+(Task M1) two files of one name added from this computer from two folders, one of them fetching
+its extra files, which say their folders.
+`?cut=1` puts a repository whose four files' names differ in two places far apart first among
+the picture results (`someone/flux-dev-long-names`), so a tile too narrow to show both shows each
+name whole, clipped at its edge with an ellipsis; (Task M1) it also installs four files of one
+repository whose long names differ only at their end (two of them run last, on the model sheet's
+Recent tiles, the others its rows), and downloads two more, so the model sheet and both downloads
+lists show them cut in their middle.
+`?wait=line` makes the loaded model's restart wait for a reply, so the chat header shows the
+waiting line with its Cancel (under the ready line, or under "Not loaded · Load" in a chat on
+another model); `?wait=studio` makes a load wait for a local Studio job, so the header says
+Studio is using the graphics card.
+`?load=arch` makes the loaded model's load fail as a file of a kind this version's runner has not
+learned fails (the header offers another model, no Try again); `?load=memory` makes it fail for
+want of memory (Try again can work). Both carry the backend's own words.
+`?toolname=long` gives the first tool of *Vulkan or ROCm on a 7600?* a long name of one word, as an
+MCP server's tool has (`github__list_pull_requests_for_repository`).
+`?dropped=1` says rea is installed and the chat's Reverse engineering group is off: a program
+file dropped on the window (`window.__preview.emit("tauri://drag-drop", { paths, position })`)
+goes into the message box with a note to turn the group on, and a second one gets a note with
+*Add a folder…*.
 `?real=1` answers Get models with real backend answers captured from Hugging Face
 (`src/components/studio/fixtures/real/`: the search for "qwen image uncensored" and the
 repositories saved there), and `&crash=detail` with it takes the parts out of their plans, so a
@@ -38,6 +67,115 @@ Trusted Types policy as `main.tsx` does; serve the built page with the CSP of
 `src-tauri/tauri.conf.json` as a header to check a screen under the app's real rules (the dev
 server sends none). `window.__preview` exposes `useStudio`, `useApp`, `state` (the mock's
 data) and `emit(event, payload)` to send a backend event such as `studio-progress`.
+
+## The chat's states
+
+Each chat in the sidebar holds one state of the chat screen (`mock/chats.ts`): *Refactor the
+download queue* a short exchange · *Lisbon in March* several turns, a long reply with headings,
+lists, a wide table and a small one with a column set to the right, a quote, a link, inline code
+and code blocks with and without a language, a reply by a model the list no longer holds and one
+stored without its model · *Vulkan or ROCm on a 7600?* tool calls (done and failed), a reply's
+thinking and a reply that failed · *Regex for nginx access logs* what must not break the column
+(a 128-character word, a wide table, a long line of code, right-to-left and mixed text) ·
+*Summarise the release notes* messages with a picture, a document and a mention, and one with two
+versions · *Sourdough schedule* no message yet. With no chat opened the page shows the welcome
+screen.
+
+Sending a message (or *Regenerate*) stores it and writes a reply back in small pieces, about 40
+a second, as a local model does; *Stop* ends it. With `?hold=1` the reply stops part of the way
+and stays "being written", so the state can be shot. With `?unstored=1` the reply is written to its
+end and nothing is stored for it (read aloud, what was queued is still read, Task FW1).
+
+The message box's states: `@` in the box finds a few files and a function of a project folder.
+`?gap=1`: the app never answers whether a message's mentions can be read, so a message with a
+mention stays on its way (Send waits). `?refuse=1`: the app refuses every message, as it does when
+it cannot take one: the box keeps it and the line above says why. `?agent=run`: a reply first
+runs a command, whose output comes line by line (with `hold=1` it keeps running). `?agent=ask`: a
+reply first asks to write a file, with an approval card, and goes on once the card is answered.
+The local model of the mock reads no pictures, so a picture in the box shows why Send is off.
+
+Reading aloud (0.3.0): a finished reply's *Read aloud* speaks it a piece at a time; the flags
+are under Voice's states below (`&speak=`, `&readaloud=1`, `&voiceengine=processor`).
+
+## Voice's states (0.3.0)
+
+Voice opens from the sidebar's Voice button or with Ctrl+J; there is no `?view=voice`. Its
+records are the fixtures of `src/components/voice/testing/fixtures.ts`, in the shapes of the
+Voice contract (`src/components/voice/types.ts`), and the Voice block of `mock/ipc.ts` answers
+its commands. `__preview.voice` (on `window`) holds the mock's records.
+
+What is installed and made:
+
+- No flag: a model of each kind, as the real engine has them (Kokoro with many named voices,
+  Chatterbox Turbo with one voice and cloning, Qwen3-TTS with none of its own and cloning,
+  never loaded yet, Soprano with one voice and no cloning), two voices the person made, and a
+  clip in every state (working, done, stopped, failed).
+- `?voice=none`: a new user's Voice, with no voice model installed; Read aloud in a chat is
+  refused as the backend refuses it, and its button opens Voice. `?voice=model`: Kokoro alone,
+  no voice of the person's, nothing made yet. `?voice=clones`: the same with Chatterbox Turbo,
+  which clones.
+- `&voices=0`: none of the person's voices. `&model=qwen3-tts-1.7b-base`: that suggested model
+  is the default in the preferences, so Voice opens on it without it ever having been loaded.
+  `&kokoro=54`: Kokoro has its real 54 voices, for the voice picker with a long list.
+  `&kokoro=unloaded`: Kokoro was never loaded, so its voices are not known yet.
+
+Making clips:
+
+- `&clips=12`: that many finished clips in place of the four; with `&page=5` they come five a
+  page, so *Show older* shows (the backend's page is 30, the default here too).
+- `&voicedownload=full`: the first Download of a suggested voice model is refused for want of
+  disk space, in the backend's words; the next one starts.
+- `&prepare=hold`: a model picked or opened in the voice picker stays at "Getting this model's
+  voices…" until the page calls `__preview.releaseVoicePrepare()`.
+- A clip made with *Create* is spoken piece by piece by itself, once no older clip is being made
+  (one clip at a time, first in first out, as the backend makes them); the fixture's working clip
+  moves only when told: `__preview.stepVoiceClip(id)` speaks its next piece and
+  `__preview.failVoiceClip(id)` fails it, so a clip made beside it waits until then.
+  `__preview.failVoiceBytes(id)` makes a clip's sound unreadable, and `failVoiceBytes(null)`
+  clears that.
+
+Making a voice:
+
+- *Choose files* in *Make a voice* answers two recordings, one of which cannot be read
+  ("voice-memo.ogg"); `__preview.dropFiles(paths)` drops files on the window instead. Reading
+  them finds 74 seconds of speech; `&speech=7` finds that many (under 10 the hint shows, under
+  5 Next stays off). A name the person already has is refused, as the backend refuses it.
+- `&sample=fail`: the sample after Save cannot be spoken.
+- `&voicedelete=stuck`: deleting a voice deletes it, but its recording cannot be removed, as the
+  backend says it.
+
+Get models:
+
+- Any search answers the fixture's results (those whose name holds the words, else all): one
+  that clones, one with built-in voices, one with one voice, one not tried yet, one that makes
+  songs, a gated one and one whose files were not read yet (its page takes a few seconds).
+- `&search=limited`: Hugging Face limits requests. `&search=offline`: it cannot be reached.
+  `&search=empty`: it finds nothing. `&search=slow`: the answer takes four seconds.
+  `&unread=1`: the page of the one whose files were not read yet comes back with them still
+  not read, as when Hugging Face limits file reads.
+- The gated repository's page is refused for want of a token unless `&hftoken=1` (a token is
+  saved). `&hftoken=wait`: whether a token is saved is never told.
+- A suggested model's download moves by itself; `__preview.finishVoiceDownload("kokoro-82m")`
+  finishes it (the fixture's catalog ids: `kokoro-82m`, `soprano-1.1-80m`,
+  `qwen3-tts-1.7b-base`, `chatterbox-turbo`). A repository's download moves by itself too, and
+  `__preview.finishVoiceRepoDownload(repo)` finishes it.
+- `__preview.refuseVoiceRepo(how)` refuses every page read from then on, for want of a
+  connection (`"offline"`), a token (`"token"`) or the model's terms (`"terms"`); `null` reads
+  again. `__preview.deleteVoiceModel(id)` deletes an installed model, as the backend says it.
+- *Add a model file* answers a voice model's two files. `&addfiles=one`: the model file alone,
+  its speech part found beside it. `&addfiles=cant`: a file with no speech part.
+  `&addfiles=inside`: two files already in the models folder. `&addfiles=many`: three files.
+  `&addfiles=cancel`: the chooser is closed after a moment, with no file.
+
+Reading aloud and the engine:
+
+- `&speak=hold`: each piece of a reply read aloud stays at "Getting the voice ready…" until the
+  page calls `__preview.releaseVoiceSpeak()`, or *Stop reading* cancels it, as the backend does.
+  `&speak=fail`: the voice engine stops while it speaks, in the backend's words.
+- `&readaloud=1`: *Read replies aloud* is on, so a sent message's reply is read as it is written
+  (with `hold=1` it stays being written).
+- `&voiceengine=processor`: the voice engine runs on the processor while Studio is working, so
+  its note shows.
 
 ## Run it
 

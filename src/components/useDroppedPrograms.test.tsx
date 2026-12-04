@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ApprovedFolder, DropAnswer, MentionCheck, MentionInput, MentionSearch } from "../lib/types";
+import { FOCUS_RING } from "./ui/styles";
 
 const CHAT = 3;
 
@@ -17,6 +18,7 @@ vi.mock("../lib/ipc", () => ipcMock);
 vi.mock("./AllowAllButton", () => ({ ApprovalHint: () => null }));
 
 const { Composer } = await import("./Composer");
+const { useDrafts } = await import("../store/drafts");
 const { dropNoteText, insertAtCaret, isProgramFile, isProgramHead, quotePath, MAX_DROPPED } = await import(
   "./useDroppedPrograms"
 );
@@ -33,7 +35,7 @@ const ELF = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]);
 
 async function setup(chatId: number | null = CHAT) {
   await act(async () => {
-    render(<Composer busy={false} disabledReason={null} chatId={chatId} onSend={() => undefined} onStop={() => undefined} />);
+    render(<Composer busy={false} disabledReason={null} chatId={chatId} onSend={async () => true} onStop={() => undefined} />);
   });
   return screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
 }
@@ -73,7 +75,12 @@ describe("dropping a program file on the window (0.0.6 item 5)", () => {
     }));
     ipcMock.searchMentions.mockImplementation(async () => ({ hits: [], indexing: false, files: 0, folders: 0 }));
   });
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    // [0.3.0 F3] What is written in the box is kept for its chat while the app runs: each test
+    // starts with an empty box.
+    useDrafts.setState({ byChat: {} });
+  });
 
   it("inserts the path of a program inside the chat's folders at the caret, in quotes", async () => {
     answers["/w/hello-linux-x64"] = { kind: "insert", path: "/w/hello-linux-x64", fileName: "hello-linux-x64" };
@@ -149,6 +156,8 @@ describe("dropping a program file on the window (0.0.6 item 5)", () => {
     await dropPaths(["/w/photo.png"]);
     expect(screen.getByText(/add its folder/)).toBeTruthy();
     cleanup();
+    // A box with nothing written in it (the chat's draft outlives the box).
+    useDrafts.setState({ byChat: {} });
     installed = false;
     const again = await setup();
     await dropPaths(["/elsewhere/tool.exe"]);
@@ -216,6 +225,21 @@ describe("dropping a program file on the window (0.0.6 item 5)", () => {
     }
   });
 
+  // [0.3.0 P1 item 9] The notes' buttons show the keyboard's focus ring and have the rounded
+  // shape of the card's other buttons, instead of the page's square outline.
+  it("gives the notes' buttons the focus ring and a rounded shape", async () => {
+    groupOn = false;
+    answers["/w/hello-linux-x64"] = { kind: "insert", path: "/w/hello-linux-x64", fileName: "hello-linux-x64" };
+    answers["/elsewhere/tool.exe"] = { kind: "addFolder", fileName: "tool.exe" };
+    await setup();
+    await dropPaths(["/w/hello-linux-x64", "/elsewhere/tool.exe"]);
+    const buttons = ["Add a folder…", "Open Tools panel", "Dismiss"].map((name) => screen.getByRole("button", { name }));
+    for (const b of buttons) {
+      for (const token of FOCUS_RING.split(" ")) expect(b.classList.contains(token), `${b.textContent || b.getAttribute("aria-label")}: ${token}`).toBe(true);
+      expect(b.classList.contains("rounded-md"), `${b.textContent || b.getAttribute("aria-label")}: rounded-md`).toBe(true);
+    }
+  });
+
   it("after Add a folder…, a file put in the box of a chat whose group is off gets one note to turn it on", async () => {
     groupOn = false;
     answers["/elsewhere/tool.exe"] = { kind: "addFolder", fileName: "tool.exe" };
@@ -275,10 +299,9 @@ describe("dropping a program file on the window (0.0.6 item 5)", () => {
       await act(async () => {
         fireEvent.drop(box, { dataTransfer: { files: files(), types: ["Files"] } });
       });
-      // Reading the files takes a few turns of the event loop.
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 20));
-      });
+      // Reading the files takes a few turns of the event loop, and longer on a busy machine:
+      // wait for notes.txt, which every drop here attaches in the same step as the rest.
+      await screen.findByText("notes.txt");
     }
 
     it("leaves a program file to the window's drop event while rea is installed", async () => {

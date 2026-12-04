@@ -48,6 +48,11 @@ struct FakeHub {
     listings: HashMap<String, Result<RepoDetail, Fail>>,
     heads: HashMap<String, Result<ModelSummary, Fail>>,
     cached_heads: HashMap<String, ModelSummary>,
+    /// What a file's own first bytes say, by the file's path (`None`: they name no kind); a
+    /// file not here cannot be read.
+    kinds: HashMap<String, Option<Kind>>,
+    /// How reading a file's first bytes fails, by the file's path (else offline).
+    kind_failures: HashMap<String, Fail>,
     listing_calls: AtomicUsize,
     head_calls: AtomicUsize,
     /// Every listing asked for: the repository and the revision.
@@ -70,6 +75,19 @@ impl FakeHub {
     }
     fn failing_head(mut self, repo: &str, f: Fail) -> Self {
         self.heads.insert(repo.into(), Err(f));
+        self
+    }
+    fn with_kind(mut self, file: &str, bytes: &[u8]) -> Self {
+        let kind = Kind::of_first_bytes(bytes).expect("the bytes name a kind");
+        self.kinds.insert(file.into(), Some(kind));
+        self
+    }
+    fn with_no_kind(mut self, file: &str) -> Self {
+        self.kinds.insert(file.into(), None);
+        self
+    }
+    fn failing_kind(mut self, file: &str, f: Fail) -> Self {
+        self.kind_failures.insert(file.into(), f);
         self
     }
     fn requests(&self) -> usize {
@@ -105,6 +123,17 @@ impl Hub for FakeHub {
             Some(Ok(s)) => Ok(Arc::new(s.clone())),
             Some(Err(f)) => Err(error(*f)),
             None => Err(error(Fail::Offline)),
+        }
+    }
+    async fn kind(&self, _repo: &str, _commit: &str, file: &str) -> Result<Option<Kind>, HfError> {
+        match self.kinds.get(file) {
+            Some(kind) => Ok(kind.clone()),
+            None => Err(error(
+                self.kind_failures
+                    .get(file)
+                    .copied()
+                    .unwrap_or(Fail::Offline),
+            )),
         }
     }
     fn cached_head(&self, repo: &str, _commit: &str, _file: &str) -> Option<Arc<ModelSummary>> {
@@ -181,6 +210,7 @@ fn known(installed: Vec<Installed>, results: Vec<LocalResult>) -> Known {
         usable_bytes: 16 * GB,
         results,
         plans: HashMap::new(),
+        newer_kinds: false,
     }
 }
 
@@ -1161,12 +1191,12 @@ fn the_facts_of_a_file_say_whether_the_model_runner_knows_its_kind() {
 
 /// A picture or speech model is not for chat whether or not the runner knows its kind (it knows
 /// kokoro, a speech model): the comparison says what it is instead of "this version can't open
-/// it yet", which promises an update that would change nothing.
+/// it yet", which promises an update that would change nothing. Kokoro is a voice model (0.3.0).
 #[test]
 fn the_facts_of_a_picture_or_speech_file_say_it_is_not_for_chat() {
     let facts = |arch: &str| file_facts(&summary(&bytes_of(arch)), None, false, None);
     for (arch, why) in [
-        ("kokoro", Some(models::arch::Why::Speech)),
+        ("kokoro", Some(models::arch::Why::Voice)),
         ("whisper", Some(models::arch::Why::Speech)),
         ("flux", Some(models::arch::Why::Picture)),
         ("qwen3", None),
@@ -1192,6 +1222,11 @@ fn the_facts_of_a_picture_or_speech_file_say_it_is_not_for_chat() {
         ..StoredSummary::default()
     };
     let saved = stored_file_facts(&stored("kokoro"), false).unwrap();
+    assert_eq!(
+        (saved.engine_knows, saved.cant_open_why),
+        (Some(false), Some(models::arch::Why::Voice))
+    );
+    let saved = stored_file_facts(&stored("whisper"), false).unwrap();
     assert_eq!(
         (saved.engine_knows, saved.cant_open_why),
         (Some(false), Some(models::arch::Why::Speech))
@@ -1245,6 +1280,332 @@ async fn a_listing_alone_says_what_it_can() {
     assert_eq!(ff.architecture.as_deref(), Some("sample"));
     assert_eq!(ff.engine_knows, Some(false));
     assert_eq!(f.fit, None);
+}
+
+/// The fixture's listing with its kind (`gguf.architecture`) and the author's task
+/// (`pipeline_tag`) replaced; `None` leaves the field out.
+fn listing_naming(kind: Option<&str>, task: Option<&str>) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(FULL).unwrap();
+    match kind {
+        Some(kind) => v["gguf"]["architecture"] = kind.into(),
+        None => {
+            v["gguf"].as_object_mut().unwrap().remove("architecture");
+        }
+    }
+    match task {
+        Some(task) => v["pipeline_tag"] = task.into(),
+        None => {
+            v.as_object_mut().unwrap().remove("pipeline_tag");
+        }
+    }
+    v.to_string()
+}
+
+/// D4: the comparison read the header of the repository's smallest file and judged the column
+/// by it alone, so a good repository whose smallest file is a helper (a patch file that names
+/// no kind, a draft model) read "Not checked. This file does not say what kind of model it is."
+/// A column is judged as the repository's page judges it (`hub::page_kind`): the header, the
+/// listing's kind and the author's task, where a header with no kind is not read, one witness
+/// decides, two that agree decide and two that disagree claim nothing.
+#[tokio::test]
+async fn a_repository_is_judged_as_its_page_judges_it() {
+    const REPO: &str = "example-quants/Sample-7B-GGUF";
+    let k = known(Vec::new(), Vec::new());
+    let nameless = models::gguf::testing::Writer::new()
+        .u32("general.file_type", 15)
+        .build();
+    let early = models::gguf::testing::Writer::new()
+        .str("general.architecture", "inkling2")
+        .u32("inkling2.block_count", 48)
+        .u32("inkling2.num_loops", 2)
+        .build();
+    let picture = Some(models::arch::Why::Picture);
+    let layout = Some(models::arch::Why::Layout);
+    type Judged<'a> = (Option<&'a str>, Option<bool>, Option<models::arch::Why>);
+    // The smallest file's header, the listing's kind, the author's task, and what is judged.
+    type Case<'a> = (&'a [u8], Option<&'a str>, Option<&'a str>, Judged<'a>);
+    let cases: [Case; 7] = [
+        // A helper that names no kind is not read: the listing's kind decides.
+        (
+            &nameless,
+            Some("qwen35"),
+            Some("text-generation"),
+            (Some("qwen35"), Some(true), None),
+        ),
+        // The smallest file is a helper of another kind: two witnesses that disagree claim
+        // nothing, and the name the runner knows is shown.
+        (
+            &bytes_of("deepseek4_mtp_support"),
+            Some("deepseek4"),
+            None,
+            (Some("deepseek4"), None, None),
+        ),
+        // Both name a kind the runner has not learned.
+        (
+            &bytes_of("futurearch"),
+            Some("futurearch"),
+            None,
+            (Some("futurearch"), Some(false), None),
+        ),
+        // The header alone, where the listing names no kind.
+        (
+            &bytes_of("qwen3"),
+            None,
+            None,
+            (Some("qwen3"), Some(true), None),
+        ),
+        // Nothing names a kind: nothing is claimed (the click reads the file itself).
+        (&nameless, None, Some("text-generation"), (None, None, None)),
+        // The author's task speaks where nothing else was read: a picture model is not for chat.
+        (
+            &nameless,
+            None,
+            Some("text-to-image"),
+            (None, Some(false), picture),
+        ),
+        // An early layout of a kind the runner knows, said by the header.
+        (
+            &early,
+            Some("inkling2"),
+            None,
+            (Some("inkling2"), Some(false), layout),
+        ),
+    ];
+    for (head, kind, task, expected) in cases {
+        let hub = FakeHub::default()
+            .with_listing(&listing_naming(kind, task))
+            .with_head(REPO, summary(head));
+        let f = facts_for(&hub, &k, repo_item(REPO, "Sample-7B-Q8_0.gguf"), CTX).await;
+        let ff = f.file_facts.expect("the header's facts");
+        assert_eq!(
+            (
+                ff.architecture.as_deref(),
+                ff.engine_knows,
+                ff.cant_open_why
+            ),
+            expected,
+            "listing {kind:?}, task {task:?}"
+        );
+        // The estimate is the page's, from the same header, whatever the verdict on the kind.
+        assert!(f.fit.is_some());
+    }
+}
+
+/// "An early layout hidden in a file that is not the smallest": the repository is judged by
+/// its smallest file, and a column is one file. Where that file's own first bytes say the chat
+/// cannot open it, the column says so (as its row on the repository's page does), instead of
+/// a memory verdict for a file the click then refuses.
+#[tokio::test]
+async fn a_column_says_what_its_own_file_is() {
+    const REPO: &str = "example-quants/Sample-7B-GGUF";
+    let k = known(Vec::new(), Vec::new());
+    let early = models::gguf::testing::Writer::new()
+        .str("general.architecture", "inkling2")
+        .u32("inkling2.block_count", 48)
+        .u32("inkling2.num_loops", 2)
+        .build();
+    let listing = listing_naming(Some("inkling2"), None);
+    let column = |hub: FakeHub| async move {
+        let k = known(Vec::new(), Vec::new());
+        let f = facts_for(&hub, &k, repo_item(REPO, "Sample-7B-Q8_0.gguf"), CTX).await;
+        let ff = f.file_facts.expect("the header's facts");
+        (ff.architecture, ff.engine_knows, ff.cant_open_why)
+    };
+    let _ = &k;
+    // The smallest file is a plain Inkling 2 that opens; the column's file is an early upload.
+    let hub = FakeHub::default()
+        .with_listing(&listing)
+        .with_head(REPO, summary(&bytes_of("inkling2")))
+        .with_kind("Sample-7B-Q8_0.gguf", &early);
+    assert_eq!(
+        column(hub).await,
+        (
+            Some("inkling2".to_owned()),
+            Some(false),
+            Some(models::arch::Why::Layout)
+        )
+    );
+    // Its own bytes say it opens, or they could not be read: as the page judged the repository.
+    let hub = FakeHub::default()
+        .with_listing(&listing)
+        .with_head(REPO, summary(&bytes_of("inkling2")))
+        .with_kind("Sample-7B-Q8_0.gguf", &bytes_of("inkling2"));
+    assert_eq!(
+        column(hub).await,
+        (Some("inkling2".to_owned()), Some(true), None)
+    );
+    let hub = FakeHub::default()
+        .with_listing(&listing)
+        .with_head(REPO, summary(&bytes_of("inkling2")));
+    assert_eq!(
+        column(hub).await,
+        (Some("inkling2".to_owned()), Some(true), None)
+    );
+    // A helper of another kind among files that open (a draft model beside the model).
+    let hub = FakeHub::default()
+        .with_listing(&listing_naming(Some("qwen3"), None))
+        .with_head(REPO, summary(&bytes_of("qwen3")))
+        .with_kind("Sample-7B-Q8_0.gguf", &bytes_of("futurearch"));
+    assert_eq!(
+        column(hub).await,
+        (Some("futurearch".to_owned()), Some(false), None)
+    );
+}
+
+/// 0.3.0 (Task RW3, R3-34): a column whose own file's first bytes could not be read now
+/// (offline, a busy Hugging Face) or named no kind says so, and its "will it fit" waits, as
+/// its row on the repository's page says "Not checked yet". A "too many requests" is noted, so
+/// the page's own reads wait too.
+#[tokio::test]
+async fn a_column_whose_own_file_was_not_read_says_so_and_a_busy_answer_is_noted() {
+    const REPO: &str = "example-quants/Sample-7B-GGUF";
+    const FILE: &str = "Sample-7B-Q8_0.gguf";
+    let listing = listing_naming(Some("inkling2"), None);
+    let unread = |hub: FakeHub| async move {
+        let k = known(Vec::new(), Vec::new());
+        let f = facts_for(&hub, &k, repo_item(REPO, FILE), CTX).await;
+        f.file_facts.expect("the header's facts").file_unread
+    };
+    let base = || {
+        FakeHub::default()
+            .with_listing(&listing)
+            .with_head(REPO, summary(&bytes_of("inkling2")))
+    };
+    // Read, and they say it opens: nothing more to say.
+    assert!(!unread(base().with_kind(FILE, &bytes_of("inkling2"))).await);
+    // Not read (offline), or they name no kind.
+    assert!(unread(base()).await);
+    assert!(unread(base().with_no_kind(FILE)).await);
+    // Hugging Face said "too many requests": noted for the page's reads.
+    assert!(unread(base().failing_kind(FILE, Fail::Busy)).await);
+    assert!(RATE_LIMIT.limits(tokio::time::Instant::now()));
+    // The repository already judged as one the chat cannot open needs no read of the file.
+    let hub = FakeHub::default()
+        .with_listing(&listing_naming(Some("futurearch"), None))
+        .with_head(REPO, summary(&bytes_of("futurearch")));
+    assert!(!unread(hub).await);
+}
+
+/// Task RW3 (C-1, the R2-16 rule followed through): where a load with the saved defaults
+/// starts on ROCm (or on a development engine), a kind the pinned list lacks may open
+/// (`Known::newer_kinds`, from `hub::newer_kinds_for_lists`), and a Compare column makes no
+/// claim that it cannot, as the chat's model list, Installed, the page, the Download click and
+/// the load do not. Where a load starts on the processor, it says so, as before.
+#[tokio::test]
+async fn a_kind_the_list_lacks_gets_the_loads_answer_in_a_compare_column() {
+    const REPO: &str = "example-quants/Sample-7B-GGUF";
+    const FILE: &str = "Sample-7B-Q8_0.gguf";
+    let dir = std::env::temp_dir().join(format!("newer-{}", uuid::Uuid::new_v4()));
+    let path = gguf_file(&dir, "Next-Q4_K_M.gguf", &bytes_of("futurearch"));
+    let stored = StoredSummary {
+        architecture: Some("futurearch".into()),
+        ..StoredSummary::default()
+    };
+    let gone = "/nowhere/Gone-Q4_K_M.gguf";
+    for newer_kinds in [false, true] {
+        let k = Known {
+            newer_kinds,
+            ..known(
+                vec![
+                    installed(&path, None, 9, None, stored.clone()),
+                    installed(gone, None, 9, None, stored.clone()),
+                ],
+                Vec::new(),
+            )
+        };
+        let refused = |ff: &FileFacts| ff.engine_knows == Some(false);
+        // A repository whose page, listing and file all name the kind.
+        let hub = FakeHub::default()
+            .with_listing(&listing_naming(Some("futurearch"), None))
+            .with_head(REPO, summary(&bytes_of("futurearch")))
+            .with_kind(FILE, &bytes_of("futurearch"));
+        let ff = facts_for(&hub, &k, repo_item(REPO, FILE), CTX)
+            .await
+            .file_facts
+            .unwrap();
+        assert_eq!(refused(&ff), !newer_kinds, "a repository's file: {ff:?}");
+        // The page judges the repository by the same rule (one judge, so they cannot disagree).
+        let page = crate::hub::page_kind(
+            Some(&summary(&bytes_of("futurearch"))),
+            &detail(&listing_naming(Some("futurearch"), None)),
+            newer_kinds,
+        );
+        assert_eq!(page.supported == Some(false), !newer_kinds, "the page");
+        // A repository of a known kind whose column's own file names one the list lacks.
+        let hub = FakeHub::default()
+            .with_listing(&listing_naming(Some("qwen3"), None))
+            .with_head(REPO, summary(&bytes_of("qwen3")))
+            .with_kind(FILE, &bytes_of("futurearch"));
+        let ff = facts_for(&hub, &k, repo_item(REPO, FILE), CTX)
+            .await
+            .file_facts
+            .unwrap();
+        assert_eq!(refused(&ff), !newer_kinds, "the column's own file: {ff:?}");
+        // An installed file, read now, and one whose saved facts are all there is.
+        for at in [path.as_str(), gone] {
+            let item = CompareItem::Installed {
+                installed_path: at.into(),
+            };
+            let ff = facts_for(&FakeHub::default(), &k, item, CTX)
+                .await
+                .file_facts
+                .unwrap();
+            assert_eq!(refused(&ff), !newer_kinds, "an installed file: {ff:?}");
+        }
+        // A picture model stays refused: no engine opens it as a chat model.
+        let hub = FakeHub::default()
+            .with_listing(&listing_naming(Some("flux"), None))
+            .with_head(REPO, summary(&bytes_of("flux")));
+        let ff = facts_for(&hub, &k, repo_item(REPO, FILE), CTX)
+            .await
+            .file_facts
+            .unwrap();
+        assert!(refused(&ff), "a picture model: {ff:?}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// D5: a header read from the first megabytes of a file can stop before the chat template
+/// (the tokenizer's lists come first), and then it says nothing about tools. The column said
+/// "no" for a model whose listing says it has them: the listing answers when the header could
+/// not, for a repository's file and for a catalog entry alike.
+#[tokio::test]
+async fn the_listing_answers_for_tools_when_the_header_read_stopped_before_the_template() {
+    let k = known(Vec::new(), Vec::new());
+    // `moe_bytes` holds no chat template; the fixture's listing has one with tools and thinking.
+    assert!(!summary(&moe_bytes()).has_chat_template);
+    let hub = FakeHub::default()
+        .with_listing(FULL)
+        .with_head("example-quants/Sample-7B-GGUF", summary(&moe_bytes()));
+    let f = facts_for(
+        &hub,
+        &k,
+        repo_item("example-quants/Sample-7B-GGUF", "Sample-7B-Q8_0.gguf"),
+        CTX,
+    )
+    .await;
+    let ff = f.file_facts.expect("the header's facts");
+    assert!(ff.tools && ff.thinking, "{ff:?}");
+    let f = facts_for(&hub, &k, catalog_item("sample-7b-q4km"), CTX).await;
+    let ff = f.file_facts.expect("the header's facts");
+    assert!(ff.tools && ff.thinking, "{ff:?}");
+    // A header that holds a template without them is the file's own word.
+    let plain = models::gguf::testing::Writer::new()
+        .str("general.architecture", "sample")
+        .str("tokenizer.chat_template", "{{ messages }}")
+        .build();
+    let hub = FakeHub::default()
+        .with_listing(FULL)
+        .with_head("example-quants/Sample-7B-GGUF", summary(&plain));
+    let f = facts_for(
+        &hub,
+        &k,
+        repo_item("example-quants/Sample-7B-GGUF", "Sample-7B-Q8_0.gguf"),
+        CTX,
+    )
+    .await;
+    let ff = f.file_facts.expect("the header's facts");
+    assert!(!ff.tools && !ff.thinking, "{ff:?}");
 }
 
 // ---- "Will it fit on this computer?" for an installed file (compare-fit-words) ----------
@@ -2202,6 +2563,7 @@ async fn forty_installed_models_plan_only_what_is_shown() {
             plans,
             asked: Default::default(),
         },
+        newer_kinds: base.newer_kinds,
     };
     let hub = FakeHub::default();
     let items = [

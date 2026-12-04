@@ -4132,6 +4132,15 @@ impl FakeLocal {
         self.starts.lock().unwrap().len()
     }
 
+    /// Waits until the engine was given its `n`th job (at most 10 s). A run is recorded and
+    /// told as `running` just before its engine job starts (a run whose start is not recorded
+    /// is never started), and its task works on another thread: a test that counts the
+    /// engine's jobs, or stops a `running` run and expects its engine job stopped, waits for
+    /// the job first.
+    async fn wait_started(&self, n: usize) {
+        eventually("the engine job starts", || self.starts() >= n).await;
+    }
+
     /// Gives installed model `id` a default guidance of `cfg` (above 1, it then offers a
     /// negative prompt).
     fn set_guidance(&self, id: &str, cfg: f32) {
@@ -4906,6 +4915,7 @@ async fn one_local_job_at_a_time_while_cloud_runs_go_on_beside_it() {
     let first = h.manager.start(h.local_req("one"), false).await.unwrap();
     let second = h.manager.start(h.local_req("two"), false).await.unwrap();
     h.wait_status(&first.id, "running").await;
+    h.local.wait_started(1).await;
     let waiting = h.run_dto(&second.id).await;
     assert_eq!(waiting.status, "queued");
     assert_eq!(waiting.queue_position, Some(1));
@@ -5336,6 +5346,7 @@ async fn stop_on_a_local_run_kills_it_and_says_nothing_was_charged() {
     h.local.hold();
     let run = h.manager.start(h.local_req("x"), false).await.unwrap();
     h.wait_status(&run.id, "running").await;
+    h.local.wait_started(1).await;
     let r = h.manager.cancel(&run.id).await.unwrap();
     assert_eq!(r.status, "cancelled");
     assert_eq!(h.local.cancels(), 1);
@@ -5785,6 +5796,7 @@ async fn an_update_stops_the_waiting_runs_first_and_frees_their_model() {
     h.local.hold();
     let running = h.manager.start(h.local_req("x"), false).await.unwrap();
     h.wait_status(&running.id, "running").await;
+    h.local.wait_started(1).await;
     let waiting = h.manager.start(h.local_req("y"), false).await.unwrap();
     h.wait_status(&waiting.id, "queued").await;
     assert!(h.manager.local_uses_model(KLEIN));
@@ -6100,6 +6112,7 @@ async fn quit_and_stop_stops_every_local_run_and_starts_none() {
     let first = h.manager.start(h.local_req("one"), false).await.unwrap();
     let second = h.manager.start(h.local_req("two"), false).await.unwrap();
     h.wait_status(&first.id, "running").await;
+    h.local.wait_started(1).await;
     h.manager.stop_local().await;
     for id in [&first.id, &second.id] {
         let run = h.run_dto(id).await;
@@ -6410,7 +6423,7 @@ async fn shutdown_during_a_local_run_stops_the_engine_and_records_nothing() {
     h.local.hold();
     let run = h.manager.start(h.local_req("x"), false).await.unwrap();
     h.wait_status(&run.id, "running").await;
-    let events = h.events_for(&run.id).len();
+    h.local.wait_started(1).await;
     h.manager.shutdown().await;
     assert_eq!(h.local.cancels(), 1, "the engine was stopped");
     assert_eq!(h.local.releases(), 0);
@@ -6418,7 +6431,14 @@ async fn shutdown_during_a_local_run_stops_the_engine_and_records_nothing() {
     assert_eq!(row.status, store::CreationStatus::Running);
     assert_eq!((row.error, row.finished_at), (None, None));
     assert!(row.outputs.is_empty());
-    assert_eq!(h.events_for(&run.id).len(), events, "nothing was sent");
+    // Nothing that ends the run was sent, whatever progress came before the shutdown (a
+    // progress event can land at any time while the engine works). Shutdown returns once the
+    // run's task has ended, so nothing can come after it: this is the last word.
+    assert_eq!(
+        h.statuses(&run.id),
+        ["queued", "running"],
+        "nothing ended it"
+    );
     assert_eq!(h.audit_rows_for(&run.id).await[0].result_status, None);
     // The card was let go, with nothing made.
     assert_eq!(h.lease.drops(), [false]);

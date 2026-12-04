@@ -167,6 +167,11 @@ pub struct RuntimeStatusDto {
     pub offloaded_layers: Option<u32>,
     pub total_layers: Option<u32>,
     pub error: Option<AppError>,
+    /// 0.3.0 (F7): after a failed load, why it failed as a typed value (`error` has the
+    /// words), so the chat header can tell a failure that a second try cannot pass (a file
+    /// the runner could not read, a kind it does not know) from one it may. `None` when
+    /// nothing failed, and for a failure without a reason of this kind.
+    pub load_failure: Option<runtime::LoadFailure>,
     /// 0.0.5: where the load is, as a typed value (the plain words are in
     /// `src/lib/words.ts`). `stage` above keeps the old text until the webview switches.
     pub load_stage: Option<runtime::LoadStage>,
@@ -219,6 +224,7 @@ impl Default for RuntimeStatusDto {
             offloaded_layers: None,
             total_layers: None,
             error: None,
+            load_failure: None,
             load_stage: None,
             adjustments: Vec::new(),
             ctx_source: None,
@@ -555,6 +561,11 @@ pub struct FileFacts {
     /// 0.0.5: for a mixture of experts, the parameters used at a time ("35 billion, using
     /// 3 billion at a time"), when they can be worked out from the file; `None` otherwise.
     pub active_parameters: Option<u64>,
+    /// 0.3.0 (Task RW3): a repository's file whose own first bytes could not be read now (the
+    /// network, a busy Hugging Face) or named no kind. The comparison then gives no "will it
+    /// fit" verdict for it yet, as its row on the repository's page says "Not checked yet".
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub file_unread: bool,
 }
 
 /// Which kind of local result.
@@ -1362,6 +1373,10 @@ pub struct InstalledLocalDto {
     /// A file from this computer used where it is (not Studio's copy of it), its model file
     /// or a part's: the person's own, which deleting the model never deletes.
     pub in_place: bool,
+    /// Task M1: what tells it from another installed model of its name, said beside the name
+    /// wherever it is listed (`studio::apart::tell_installed_apart`); `None` when no other
+    /// installed model has its name.
+    pub apart: Option<crate::studio::apart::ModelApart>,
 }
 
 /// Get models (`studio_local_models`). Nothing in it comes from the network.
@@ -1509,6 +1524,10 @@ pub struct RepoFileDto {
     /// Its quantisation (`Q4_K_M`), when its name says.
     pub quant: Option<String>,
     pub label: FileLabel,
+    /// What tells it from another file the page shows under the same name, a main file's
+    /// choice or a file under the choices (`studio::apart`); `None` when no other has its
+    /// name, and for a file not listed under the choices.
+    pub apart: Option<crate::studio::apart::Apart>,
 }
 
 /// A main file of a searched repository that works in Studio, with its set-up plan.
@@ -1518,6 +1537,9 @@ pub struct LocalFileChoiceDto {
     /// Its path in the repository (`studio_setup_plan`'s and `studio_local_download`'s
     /// `{"search":{…,"file":…}}`); a diffusers folder's UNet file.
     pub file: String,
+    /// The name its choice shows: its quantisation or precision when no other choice has the
+    /// same (`Q4_K_M`), else its file's name (`studio::apart::choice_names`).
+    pub name: String,
     /// Its quantisation (`Q4_K_M`), when its name says; `fp16` or `fp32` for a diffusers
     /// folder.
     pub quant: String,
@@ -1526,6 +1548,9 @@ pub struct LocalFileChoiceDto {
     pub plan: SetupPlanDto,
     /// "Best for this computer": the largest whose fit word is `fits` or `afterUnload`.
     pub best: bool,
+    /// What tells it from another file the page shows under the same name, another choice or
+    /// a file under the choices (`studio::apart`); `None` when no other has its name.
+    pub apart: Option<crate::studio::apart::Apart>,
 }
 
 /// A searched repository at its latest commit, as Studio reads it (`studio_local_repo`).
@@ -1537,7 +1562,8 @@ pub struct LocalRepoDto {
     pub commit: String,
     /// The repository's owner.
     pub author: String,
-    /// The model card's first paragraph, made safe; `None` when the card was not read.
+    /// The model card's first paragraph in plain words, made safe (`studio::card`); `None`
+    /// when the card was not read or has nothing to read.
     pub summary: Option<String>,
     /// From its files' labels, or its name's hint while files that could change it are not
     /// read.

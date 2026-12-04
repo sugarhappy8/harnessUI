@@ -7,7 +7,17 @@ import rehypeHighlight from "rehype-highlight";
 import { AlertDialog } from "radix-ui";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { isTauri } from "../lib/ipc";
+import { CHAT_WORDS } from "../lib/words";
 import { CITATION_ELEMENT, remarkCitations } from "./sources/citations";
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
+import { FOCUS_RING } from "./ui/styles";
+
+// How an answer's blocks look since 0.3.0 Task C2, on the section's grey page: headings on the
+// app's type scale; a table and a code block each in a frame of its own (`surface` inside, a
+// quiet `bg-subtle` head: the table's header row, the block's line with its language and Copy
+// code), which is also what scrolls when the content is wider than the column; a quote behind a
+// rule in the accent. Only class names: nothing here measures the page or runs an effect, since
+// a reply being written is drawn again many times a second.
 
 /** Shows a link's real destination and opens it in the system browser only after
  *  the user confirms (ARCHITECTURE.md 13.2). Model output never navigates the app. */
@@ -28,7 +38,7 @@ export function SafeLink(props: { href?: string; children?: React.ReactNode }) {
   return (
     <AlertDialog.Root open={open} onOpenChange={setOpen}>
       <AlertDialog.Trigger asChild>
-        <button type="button" className="text-accent underline">
+        <button type="button" className="rounded-sm text-left text-accent underline underline-offset-2 hover:text-fg">
           {props.children}
         </button>
       </AlertDialog.Trigger>
@@ -42,11 +52,9 @@ export function SafeLink(props: { href?: string; children?: React.ReactNode }) {
           <p className="mb-2 font-mono text-base font-semibold break-all">{host}</p>
           <p className="mb-4 font-mono text-xs break-all text-fg-muted">{display}</p>
           <div className="flex justify-end gap-2">
-            <AlertDialog.Cancel className="rounded-md border border-border px-3 py-1.5 text-sm">
-              Cancel
-            </AlertDialog.Cancel>
+            <AlertDialog.Cancel className={SECONDARY_BUTTON}>Cancel</AlertDialog.Cancel>
             <AlertDialog.Action
-              className="rounded-md bg-accent px-3 py-1.5 text-sm text-accent-fg"
+              className={`${PRIMARY_BUTTON} ${FOCUS_RING}`}
               onClick={() => {
                 if (isTauri()) void openUrl(display);
               }}
@@ -65,12 +73,14 @@ export function SafeLink(props: { href?: string; children?: React.ReactNode }) {
 function SafeImage(props: { src?: string | Blob; alt?: string }) {
   const src = typeof props.src === "string" ? props.src : "";
   if (src.startsWith("data:image/") || src.startsWith("blob:")) {
-    return <img src={src} alt={props.alt ?? ""} className="max-w-full rounded" />;
+    return <img src={src} alt={props.alt ?? ""} className="max-w-full rounded-xl border border-border" />;
   }
   return <span className="text-fg-muted">[image not loaded: {props.alt || "remote image"}]</span>;
 }
 
-/** A fenced code block: its language, and a button that copies the code as written. */
+/** A fenced code block: a head line with the language the fence gave (nothing when it gave
+ *  none) and a button that copies the code as written, then the code, which scrolls sideways
+ *  inside the block when a line is longer than the column. */
 function CodeBlock(props: { children?: ReactNode }) {
   const ref = useRef<HTMLPreElement>(null);
   const [copied, setCopied] = useState(false);
@@ -90,18 +100,32 @@ function CodeBlock(props: { children?: ReactNode }) {
   }
   return (
     <div className="my-3 overflow-hidden rounded-xl border border-border bg-bg-subtle">
-      <div className="flex items-center justify-between border-b border-border py-1 pr-1.5 pl-3 text-xs text-fg-muted">
-        <span className="font-mono">{language ?? "code"}</span>
+      <div className="flex min-h-8 items-center gap-2 border-b border-border py-1 pr-1.5 pl-3 text-meta">
+        {language !== null && (
+          <span data-code-language className="truncate font-mono">
+            {language}
+          </span>
+        )}
         <button
           type="button"
           onClick={() => void copy()}
-          className="flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-bg-muted hover:text-fg"
+          className={`ml-auto flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
         >
           {copied ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
           {copied ? "Copied" : "Copy code"}
         </button>
       </div>
-      <pre ref={ref} className="overflow-x-auto p-3 font-mono text-[13px] leading-relaxed">
+      {/* [WW2 R2-21] It scrolls when a line is long: the keyboard can reach it and scroll it
+          (WebKit, which Tauri uses on macOS and Linux, does not let it reach a box that scrolls).
+          [WW4] Named with the fence's language, as the head line shows it, so a list of regions
+          tells the blocks apart. */}
+      <pre
+        ref={ref}
+        role="region"
+        aria-label={CHAT_WORDS.codeIn(language)}
+        tabIndex={0}
+        className={`overflow-x-auto bg-surface p-3 font-mono text-[13px] leading-relaxed focus-visible:ring-inset ${FOCUS_RING}`}
+      >
         {props.children}
       </pre>
     </div>
@@ -144,6 +168,14 @@ function Citation(props: { n: number; children?: ReactNode }) {
   );
 }
 
+/** A heading of an answer: on the app's type scale, with no gap above it when it comes first. */
+const HEADING = "first:mt-0";
+
+/** The side a table's column is set to, as its own alignment row says (`:--`, `:-:`, `--:`).
+ *  The renderer hands it over as a `text-align` style; it is drawn with the matching class. */
+const ALIGN: Record<string, string> = { left: "text-left", center: "text-center", right: "text-right" };
+const sideOf = (style: React.CSSProperties | undefined) => ALIGN[String(style?.textAlign ?? "")];
+
 const components: Components = {
   a: ({ href, children }) => <SafeLink href={href}>{children}</SafeLink>,
   // Only the citation plugin makes this element (raw HTML in an answer stays text).
@@ -153,28 +185,97 @@ const components: Components = {
   },
   img: ({ src, alt }) => <SafeImage src={src} alt={alt} />,
   pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+  // Code reads left to right, also inside a sentence in Arabic or Hebrew; its own `dir` also
+  // leaves it out when a paragraph or a list finds its direction from its words.
   code: ({ children, className }) => (
-    <code className={(className ?? "") + " rounded-md bg-bg-muted px-1 py-0.5 font-mono text-[13px]"}>
+    <code dir="ltr" className={(className ?? "") + " rounded-md bg-bg-muted px-1 py-0.5 font-mono text-[13px]"}>
       {children}
     </code>
   ),
+  // A table in a frame of its own, as wide as the table needs and never wider than the column:
+  // a wide one scrolls sideways inside the frame. Its cells keep their words whole
+  // (`wrap-normal`; the chat's text breaks long words, which would squeeze a table's columns to
+  // a letter each instead of letting it scroll). A heading stays on one line, and one cell is
+  // never wider than 28rem: a word longer than that (an address, a hash) breaks inside it. A
+  // column keeps the side the table set it to (numbers at the right).
   table: ({ children }) => (
-    <div className="my-2 overflow-x-auto">
-      <table className="overflow-hidden rounded-lg border border-border text-sm">{children}</table>
+    // [WW2 R2-21] The keyboard can reach a wide table's frame and scroll it, as a code block's.
+    <div
+      role="region"
+      aria-label={CHAT_WORDS.table}
+      tabIndex={0}
+      className={`my-3 w-fit max-w-full overflow-x-auto rounded-xl border border-border bg-surface ${FOCUS_RING}`}
+    >
+      <table className="text-sm wrap-normal">{children}</table>
     </div>
   ),
-  th: ({ children }) => (
-    <th className="border-b border-border bg-bg-subtle px-3 py-1.5 text-left font-medium">{children}</th>
+  thead: ({ children }) => <thead className="bg-bg-subtle">{children}</thead>,
+  th: ({ children, style }) => (
+    <th className={`border-b border-border px-3 py-2 font-semibold whitespace-nowrap ${sideOf(style) ?? "text-left"}`}>
+      {children}
+    </th>
   ),
-  td: ({ children }) => <td className="border-t border-border px-3 py-1.5">{children}</td>,
-  ul: ({ children }) => <ul className="my-2 list-disc pl-6">{children}</ul>,
-  ol: ({ children }) => <ol className="my-2 list-decimal pl-6">{children}</ol>,
-  p: ({ children }) => <p className="my-2 first:mt-0 last:mb-0">{children}</p>,
-  h1: ({ children }) => <h1 className="mt-3 mb-2 text-lg font-semibold">{children}</h1>,
-  h2: ({ children }) => <h2 className="mt-3 mb-2 text-base font-semibold">{children}</h2>,
-  h3: ({ children }) => <h3 className="mt-3 mb-1 font-semibold">{children}</h3>,
+  td: ({ children, style }) => (
+    <td className={`max-w-[28rem] border-t border-border px-3 py-2 align-top wrap-break-word ${sideOf(style) ?? ""}`}>
+      {children}
+    </td>
+  ),
+  // Paragraphs, headings and lists take their direction from their own first letters
+  // (`dir="auto"`): Arabic or Hebrew reads from the right beside English in one answer. A list's
+  // bullets sit in the padding at its start (`ps-6`), the right for a list that reads from the
+  // right. A numbered list goes on from the number it was given (`start`), as when a paragraph
+  // breaks it.
+  ul: ({ children }) => (
+    <ul dir="auto" className="my-2 list-disc ps-6 marker:text-fg-muted">
+      {children}
+    </ul>
+  ),
+  ol: ({ children, start }) => (
+    <ol dir="auto" start={start} className="my-2 list-decimal ps-6 marker:text-fg-muted">
+      {children}
+    </ol>
+  ),
+  li: ({ children }) => <li className="my-0.5">{children}</li>,
+  p: ({ children }) => (
+    <p dir="auto" className="my-2 first:mt-0 last:mb-0">
+      {children}
+    </p>
+  ),
+  h1: ({ children }) => (
+    <h1 dir="auto" className={`${HEADING} mt-5 mb-2 text-view-title`}>
+      {children}
+    </h1>
+  ),
+  h2: ({ children }) => (
+    <h2 dir="auto" className={`${HEADING} mt-5 mb-2 text-title`}>
+      {children}
+    </h2>
+  ),
+  h3: ({ children }) => (
+    <h3 dir="auto" className={`${HEADING} mt-4 mb-1.5 text-section`}>
+      {children}
+    </h3>
+  ),
+  h4: ({ children }) => (
+    <h4 dir="auto" className={`${HEADING} mt-3 mb-1 text-section text-fg-muted`}>
+      {children}
+    </h4>
+  ),
+  h5: ({ children }) => (
+    <h5 dir="auto" className={`${HEADING} mt-3 mb-1 text-section text-fg-muted`}>
+      {children}
+    </h5>
+  ),
+  h6: ({ children }) => (
+    <h6 dir="auto" className={`${HEADING} mt-3 mb-1 text-section text-fg-muted`}>
+      {children}
+    </h6>
+  ),
+  hr: () => <hr className="my-4 border-border" />,
   blockquote: ({ children }) => (
-    <blockquote className="my-2 border-l-2 border-accent/50 pl-3 text-fg-muted">{children}</blockquote>
+    <blockquote className="my-3 rounded-r-lg border-l-2 border-accent/40 bg-surface/60 px-3 py-1 text-fg-muted">
+      {children}
+    </blockquote>
   ),
 };
 

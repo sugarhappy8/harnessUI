@@ -196,7 +196,7 @@ export function StudioView() {
       data-studio-view
     >
       <TopBar onError={fail} />
-      <Tabs.Content value={tab} className="flex min-h-0 flex-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40">
+      <Tabs.Content value={tab} className="flex min-h-0 flex-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
         <div data-results className="flex min-w-0 flex-1 flex-col">
           <main ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
             {localView ? (

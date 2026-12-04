@@ -8,8 +8,11 @@ and docs/dev/0.0.6/item5-spec.md may claim no more of those checks than ARCHITEC
 does. ARCHITECTURE.md and docs/dev/0.0.6/item6-spec.md state the `llama-fit-params` time
 limit the code sets. What the docs say about Studio (0.1.0: hosts, money rules, audit row,
 CSP, the engine pin, the local rules and the scope note) is checked against the code that
-keeps it, and CHANGELOG.md's 0.1.0 entry must say what Studio adds, local first. A failure
-names the sentence to correct.
+keeps it, and CHANGELOG.md's 0.1.0 entry must say what Studio adds, local first. What
+README.md, SECURITY.md and ARCHITECTURE.md say about Voice (0.3.0: the consent statement, the
+AI label, the loopback rule, what never leaves the computer, the files of its section) and the
+preview harness's Voice flags are checked against the code. A failure names the sentence to
+correct.
 
     python3 -I scripts/docs_test.py
 
@@ -410,6 +413,27 @@ class LlamaPinDocs(unittest.TestCase):
         for test in ("fetch_llama_test.py", "update_llama_archs_test.py", "docs_test.py"):
             self.assertIn(test, text)
             self.assertIn(f"scripts/{test}", ci, f"CI does not run {test}")
+
+    def test_the_bump_list_runs_the_voice_contract_test_with_its_own_model(self):
+        # Voice reads `/v1/models`, `/props` and `/tts` of the same pinned server (0.3.0): its
+        # contract test is in the contract run, with the model its own script fetches.
+        step = paragraph(section(self.HOWTO), "10. **The contract run")
+        self.assertRegex(step, r"`cargo test -p runtime(?: --test \w+)* --test llama_voice(?: --test \w+)*`")
+        test = read("crates/runtime/tests/llama_voice.rs")
+        script = read("scripts/fetch_test_voice.py")
+        self.assertIn("`export $(python3 scripts/fetch_test_voice.py .cache/models/voice)`", step)
+        self.assertIn('".cache/models/voice"', script, "the folder the step names is the script's own")
+        for name in ("TEST_VOICE_GGUF", "TEST_VOICE_MMPROJ"):
+            self.assertIn(f"`{name}`", step)
+            self.assertIn(f'print(f"{name}=', script, f"fetch_test_voice.py does not print {name}")
+            self.assertIn(f'var("{name}")', test, f"llama_voice.rs does not read {name}")
+        note = re.search(r'"(skipping \{test\}: set [^"]+)"', test)
+        self.assertIsNotNone(note, "llama_voice.rs has no skip note")
+        said = note.group(1).replace("{test}", "...").removesuffix(" to run it")
+        self.assertIn(f'"{said}"', step, "the skip note the step quotes is the test's")
+        ci = read(".github/workflows/ci.yml")
+        self.assertEqual(ci.count("python3 scripts/fetch_test_voice.py .cache/models/voice"), ci.count("TEST_GGUF="),
+                         "CI fetches the voice model wherever it sets TEST_GGUF")
 
     def test_what_the_server_does_with_foreign_headers_is_said_as_checked(self):
         # b12774 answers 403 to a foreign Origin, Sec-Fetch-Site or Host, and in the managed mode to
@@ -902,6 +926,341 @@ class ModelsCantOpenDocs(unittest.TestCase):
         # Only the chat search asks for the listing's gguf block.
         hf = read("crates/models/src/hf.rs")
         self.assertIn("fn chat_search_url", hf)
+
+
+
+def flat(text: str) -> str:
+    """`text` with every run of whitespace made one space, so a hard-wrapped quote reads whole."""
+    return " ".join(text.split())
+
+
+def rust_str(rel: str, name: str) -> str:
+    """The value of `pub const <name>: &str = "...";` in a Rust file, written on one or two lines."""
+    found = re.search(rf'pub const {name}: &str =\s*"((?:[^"\\]|\\.)*)";', read(rel))
+    if found is None:
+        raise AssertionError(f"{rel}: no `pub const {name}: &str`")
+    return found.group(1).replace('\\"', '"')
+
+
+def doc_section(rel: str, heading: str) -> str:
+    """The text under `heading` (a whole heading line) up to the next heading of the same or a
+    higher level, made flat."""
+    lines = read(rel).splitlines()
+    if lines.count(heading) != 1:
+        raise AssertionError(f"{rel}: expected one heading {heading!r}, found {lines.count(heading)}")
+    start = lines.index(heading) + 1
+    level = len(heading) - len(heading.lstrip("#"))
+    end = next(
+        (i for i in range(start, len(lines)) if re.match(rf"#{{1,{level}}} ", lines[i])),
+        len(lines),
+    )
+    return flat("\n".join(lines[start:end]))
+
+
+def named_paths(text: str) -> list[str]:
+    """The backticked repository paths in `text`: a folder ending in `/`, or a file with one of
+    `FILE_SUFFIXES`; a path with a placeholder (`<id>`) or a leading `/` (a URL path) is none."""
+    return [
+        token
+        for token in backticked(text)
+        if re.fullmatch(r"[\w.-]+(/[\w.-]+)+/?", token) and (token.endswith("/") or token.endswith(FILE_SUFFIXES))
+    ]
+
+
+class VoiceDocs(unittest.TestCase):
+    """What the docs say about Voice (0.3.0) is what its code does and names only what exists:
+    the consent statement, the AI label and the loopback rule are read from the code; each of
+    README.md, SECURITY.md and ARCHITECTURE.md says what never leaves this computer; the
+    Voice section of ARCHITECTURE.md names the files there are; the preview harness's README
+    names every Voice flag of its mock."""
+
+    PARTS = {
+        "README.md": "## Voice: speech made on this computer",
+        "SECURITY.md": "## Voice (0.3.0)",
+        "ARCHITECTURE.md": "### 7.11 Voice (0.3.0)",
+    }
+    ARCH = "### 7.11 Voice (0.3.0)"
+
+    def part(self, rel: str) -> str:
+        return doc_section(rel, self.PARTS[rel])
+
+    def arch_bullet(self, start: str) -> str:
+        return paragraph(section(self.ARCH), start)
+
+    # The consent statement, the label and the loopback rule, from the code.
+
+    def test_every_doc_quotes_the_consent_statement_as_the_code_has_it(self):
+        consent = rust_str("crates/voice/src/reference.rs", "CONSENT_TEXT")
+        warning = rust_str("crates/voice/src/reference.rs", "CONSENT_WARNING")
+        for rel in self.PARTS:
+            self.assertIn(f'"{consent}"', self.part(rel), f"{rel}: quote CONSENT_TEXT whole")
+        for rel in ("SECURITY.md", "ARCHITECTURE.md"):
+            self.assertIn(f'"{warning}"', self.part(rel), f"{rel}: quote CONSENT_WARNING whole")
+        for rel in self.PARTS:
+            text = flat(read(rel))
+            for start in [m.start() for m in re.finditer("This is my voice", text)]:
+                self.assertTrue(text.startswith(consent, start), f"{rel}: a quote of the consent statement differs from CONSENT_TEXT")
+            for start in [m.start() for m in re.finditer("Cloning a public figure", text)]:
+                self.assertTrue(text.startswith(warning, start), f"{rel}: a quote of the warning differs from CONSENT_WARNING")
+        self.assertIn("pub const CONSENT_VERSION: u32 = 1;", read("crates/voice/src/reference.rs"))
+        self.assertIn("`CONSENT_VERSION`", self.part("ARCHITECTURE.md"))
+
+    def test_every_doc_quotes_the_ai_label_as_the_code_writes_it(self):
+        wav = read("crates/voice/src/wav.rs")
+        label = rust_str("crates/voice/src/wav.rs", "AI_COMMENT")
+        software = rust_str("crates/voice/src/wav.rs", "SOFTWARE")
+        self.assertIn('put(&mut info, b"ICMT", &zero_ended(AI_COMMENT));', wav)
+        self.assertIn('put(&mut info, b"ISFT", &zero_ended(SOFTWARE));', wav)
+        for rel in self.PARTS:
+            self.assertIn(f'"{label}"', self.part(rel), f"{rel}: quote AI_COMMENT whole")
+        for rel in ("SECURITY.md", "ARCHITECTURE.md"):
+            for words in ("`LIST`", "`INFO`", "`ICMT`", "`ISFT`", f'"{software}"'):
+                self.assertIn(words, self.part(rel), rel)
+        for rel in self.PARTS:
+            for quote in re.findall(r'"Made with an AI[^"]*"', flat(read(rel))):
+                self.assertEqual(quote, f'"{label}"', f"{rel}: a quote of the label differs from AI_COMMENT")
+
+    def test_security_and_the_readme_agree_that_nothing_read_aloud_is_kept(self):
+        sentences = re.split(r"(?<=[.!?])\s+", flat(self.part("SECURITY.md")))
+        aloud = [s for s in sentences if "every sound read aloud" in s]
+        self.assertEqual(len(aloud), 1, "SECURITY.md: one sentence names every sound read aloud")
+        self.assertEqual("So is every sound read aloud, though that sound is not saved.", aloud[0],
+                         "SECURITY.md: the label's sentence says the sound read aloud is not saved")
+        # [WW2] The aside is the read-aloud sound's alone: the sentence about clips, which are
+        # saved, says nothing of not being saved.
+        clips = [s for s in sentences if "Every clip" in s]
+        self.assertEqual(len(clips), 1, "SECURITY.md: one sentence names every clip")
+        self.assertTrue(clips[0].endswith("Every clip is a WAV file that says in itself that it was made by AI."), clips[0])
+        self.assertIn("Nothing read aloud is kept.", self.part("README.md"))
+
+    def test_no_doc_says_the_token_goes_to_a_mirror(self):
+        # [WW2, R1-5] The client keeps the stored token only for the official endpoint
+        # (crates/models/src/hf.rs), so a mirror never gets it, gated repository or not.
+        hf = read("crates/models/src/hf.rs")
+        self.assertIn("The token is never sent to a mirror.", hf)
+        self.assertRegex(hf, r"token: if official \{\s*config\.token")
+        rows = [line for line in read("ARCHITECTURE.md").splitlines() if "the stored token, for gated" in line]
+        self.assertEqual(len(rows), 2, "ARCHITECTURE.md: the Studio and Voice rows name the stored token")
+        for row in rows:
+            self.assertIn("the stored token, for gated repositories, only to huggingface.co, never to a mirror or the CDN", row)
+        for rel in ("ARCHITECTURE.md", "SECURITY.md", "README.md"):
+            self.assertNotIn("or the mirror itself", flat(read(rel)), rel)
+
+    def test_the_voice_engine_listens_where_the_launch_code_says(self):
+        launch = read("crates/runtime/src/llama/launch.rs")
+        found = re.search(r'pub fn build_args\(.*?"--host",\s*"([^"]+)"', launch, re.S)
+        self.assertIsNotNone(found, "launch.rs: build_args no longer passes --host")
+        host = found.group(1)
+        key_env = rust_str("crates/runtime/src/llama/launch.rs", "API_KEY_ENV")
+        engine = read("src-tauri/src/voice/engine.rs")
+        for call in ("runtime::free_loopback_port()", "runtime::random_api_key()", "runtime::start(spec"):
+            self.assertIn(call, engine, "the voice engine no longer starts through the chat's start code")
+        for rel in ("SECURITY.md", "ARCHITECTURE.md"):
+            text = self.part(rel)
+            for words in (host, "random port", "key", "only the app's rust code"):
+                self.assertIn(words, text.lower(), rel)
+            others = set(re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", text)) - {host}
+            self.assertEqual(others, set(), f"{rel}: the voice engine listens on {host} only")
+            self.assertNotIn("localhost", text, rel)
+        self.assertIn(f"`{key_env}`", self.part("ARCHITECTURE.md"))
+
+    # What leaves the computer.
+
+    def test_every_doc_says_what_never_leaves_this_computer(self):
+        for rel in self.PARTS:
+            text = self.part(rel)
+            stays = [s for s in re.split(r"(?<=[.!?])\s+", text) if "never leave this computer" in s]
+            self.assertEqual(len(stays), 1, f"{rel}: one sentence says what never leaves this computer")
+            for words in ("text", "recordings", "voices", "clips"):
+                self.assertIn(words, stays[0], rel)
+            self.assertIn("Hugging Face only to search for and download voice models", text, rel)
+
+    def test_13_6_says_when_voice_reaches_hugging_face(self):
+        lines = section("### 13.6 Network use")
+        row = paragraph(lines, "| Voice (0.3.0) |")
+        for words in ("`huggingface.co`", "Range", "64 KiB", "4 at a time", "Search", "Download", "rate limit",
+                      "on a click", "nothing while it runs", "loopback only"):
+            self.assertIn(words, row)
+        self.assertIn("pub(crate) const FIRST_BYTES: u64 = 64 * 1024;", read("src-tauri/src/hub/file_check.rs"))
+        self.assertIn("pub const READS_AT_ONCE: usize = 4;", read("src-tauri/src/voice/search.rs"))
+        bullet = paragraph(lines, "- **Voice (0.3.0).**")
+        for words in ("sends nothing", "Read aloud", "Get models", "the voice engine"):
+            self.assertIn(words, bullet)
+        test = paragraph(lines, "- **Test:**")
+        self.assertIn("Voice", test)
+        self.assertIn('"Voice"', read("e2e/m8_offline.py"))
+
+    # The files ARCHITECTURE.md names.
+
+    def test_the_voice_section_names_only_files_that_exist(self):
+        text = "\n".join(section(self.ARCH))
+        named = named_paths(text)
+        for token in named:
+            self.assertTrue((ROOT / token.rstrip("/")).exists(), f"7.11 names {token}, which does not exist")
+        self.assertGreater(len(named), 10)
+        for path in (
+            "crates/voice/",
+            "crates/models/src/voice.rs",
+            "crates/runtime/src/llama/tts.rs",
+            "crates/store/src/voice.rs",
+            "src-tauri/src/voice/",
+            "src/components/voice/",
+            "src/store/voice.ts",
+            "src/store/readAloud.ts",
+            "src/lib/speech.ts",
+            "src/components/ReadAloudButton.tsx",
+            "src/components/settings/VoiceSettings.tsx",
+            "catalog/models.json",
+        ):
+            self.assertIn(f"`{path}`", text)
+
+    def test_the_voice_section_names_every_module_of_the_voice_crate_and_of_the_app(self):
+        for folder, start in (("crates/voice/src", "- **The `voice` crate"), ("src-tauri/src/voice", "- **In the app**")):
+            bullet = self.arch_bullet(start)
+            files = {p.name for p in (ROOT / folder).glob("*.rs") if p.stem not in ("lib", "mod") and not p.stem.endswith("_tests")}
+            named = {t for t in backticked(bullet) if re.fullmatch(r"[a-z_]+\.rs", t)}
+            self.assertEqual(named, files, f"7.11 {start}: name each module of {folder}, and only those")
+
+    def test_the_voice_section_names_the_webview_files_that_exist(self):
+        bullet = self.arch_bullet("- **In the webview.**")
+        bare = [t for t in backticked(bullet) if re.fullmatch(r"[\w.]+\.(tsx?|json)", t)]
+        self.assertGreater(len(bare), 5)
+        for name in bare:
+            self.assertTrue((ROOT / "src/components/voice" / name).exists(), f"7.11 names {name}, not in src/components/voice/")
+
+    def test_the_voice_section_names_the_stores_tables(self):
+        bullet = self.arch_bullet("- **In the other crates.**")
+        schema = read("crates/store/src/schema.rs")
+        for table in ("voice_models", "voices", "voice_clips"):
+            self.assertIn(f"`{table}`", bullet)
+            self.assertIn(f"CREATE TABLE {table} (", schema)
+
+    def test_the_voice_crate_row_says_what_it_depends_on(self):
+        row = paragraph(architecture(), "| `voice` (0.3.0) |")
+        for words in ("none of the others", "Symphonia", "rubato", "unicode-normalization"):
+            self.assertIn(words, row)
+        deps = read("crates/voice/Cargo.toml").split("[dependencies]", 1)[1].split("\n[", 1)[0]
+        self.assertEqual(
+            sorted(re.findall(r"^([\w-]+)\s*=", deps, re.M)), ["rubato", "symphonia", "unicode-normalization"]
+        )
+        self.assertIn("| `llama-server` for Voice (0.3.0) |", read("ARCHITECTURE.md"))
+
+    def test_the_voice_section_writes_down_the_known_limit_of_finding_a_speech_part(self):
+        bullet = self.arch_bullet("- **Known limit: a speech part is found by its name")
+        for words in ('"mmproj"', "VoxCPM2-Acoustic", "*Add a model file*", "headers"):
+            self.assertIn(words, bullet)
+        self.assertIn('.contains("mmproj")', read("crates/models/src/hf.rs"))
+        self.assertIn('.contains("mmproj")', read("crates/models/src/files.rs"))
+
+    def test_the_docs_say_the_voice_folder_belongs_to_one_install(self):
+        for rel in self.PARTS:
+            self.assertIn("one install", self.part(rel), rel)
+        for rel in ("SECURITY.md", "ARCHITECTURE.md"):
+            self.assertIn("10 minutes", self.part(rel), rel)
+        voices = read("src-tauri/src/voice/voices.rs")
+        self.assertIn("pub(crate) async fn sweep_orphans", voices)
+        self.assertIn("voice::voices::sweep_orphans", read("src-tauri/src/lib.rs"))
+        # The docs' 10 minutes are the sweep's grace for a file written lately.
+        self.assertIn("const ORPHAN_QUIET: Duration = Duration::from_secs(10 * 60);", voices)
+        self.assertIn("age < ORPHAN_QUIET", voices)
+        # And the clip files' grace at start-up (Task RW1).
+        self.assertIn("age >= super::voices::ORPHAN_QUIET", read("src-tauri/src/voice/clips.rs"))
+
+    def test_14_and_17_name_voices_screens_and_tests(self):
+        screens = paragraph(section("## 14. Frontend"), "- **Voice (0.3.0).**")
+        for words in ("`src/components/voice/`", "`src/store/voice.ts`", "`src/store/readAloud.ts`", "`src/lib/speech.ts`",
+                      "`src/components/ReadAloudButton.tsx`", "`src/components/settings/VoiceSettings.tsx`", "Ctrl/⌘ J", "`app:open-voice`"):
+            self.assertIn(words, screens)
+        app = read("src/App.tsx")
+        self.assertIn('event.key.toLowerCase() === "j"', app)
+        self.assertIn('"app:open-voice"', app)
+        tests = paragraph(section("## 17. Testing"), "**Added in 0.3.0 (Voice).**")
+        for path in named_paths(tests):
+            self.assertTrue((ROOT / path.rstrip("/")).exists(), f"17 names {path}, which does not exist")
+        for words in ("`crates/runtime/tests/llama_voice.rs`", "`src-tauri/src/voice/contract_tests.rs`",
+                      "`src/components/voice/contract.json`", "`src/components/voice/api.wire.test.ts`",
+                      "`src-tauri/src/voice/join_tests.rs`", "`TEST_VOICE_GGUF`", "`TEST_VOICE_MMPROJ`"):
+            self.assertIn(words, tests)
+        self.assertIn("TEST_VOICE_GGUF", read("src-tauri/src/voice/join_tests.rs"))
+
+    # SECURITY.md's recordings.
+
+    def test_security_names_the_limits_on_a_persons_recordings(self):
+        text = self.part("SECURITY.md")
+        for words in ("MP3, WAV, FLAC or Ogg Vorbis", "M4A", "524 MB", "30 minutes", "picture prompt check", "a voice's name"):
+            self.assertIn(words, text)
+        decode = read("crates/voice/src/decode.rs")
+        self.assertIn("pub const MAX_FILE_BYTES: u64 = 500 * 1024 * 1024;", decode)
+        self.assertIn("pub const MAX_SECONDS: f64 = 30.0 * 60.0;", decode)
+        row = paragraph(section("### 13.1 Trust boundaries"), "| Recordings a person adds (0.3.0)")
+        for words in ("Untrusted input", "Symphonia", "524 MB", "30 minutes"):
+            self.assertIn(words, row)
+
+    def test_one_size_figure_for_a_recording_everywhere(self):
+        # Task WW4 (P-2): the check is 500 MiB, which is 524 MB as the app says sizes (decimal
+        # MB): Add audio's line, the backend's refusal and the docs say that one figure.
+        self.assertEqual(500 * 1024 * 1024 // 1_000_000, 524)
+        self.assertIn("up to 524 MB a file", read("src/lib/words.ts"))
+        self.assertIn('"This file is larger than 524 MB. Use a smaller one."', read("src-tauri/src/voice/errors.rs"))
+        self.assertIn("each at most 524 MB", self.arch_bullet("- **Making a voice**"))
+        for rel in ("SECURITY.md", "ARCHITECTURE.md"):
+            self.assertNotIn("500 MB", read(rel), f"{rel}: a recording's limit is 524 MB")
+
+    # README.md.
+
+    def test_the_readme_has_a_voice_section_beside_studios(self):
+        lines = read("README.md").splitlines()
+        studio = lines.index("## Studio: pictures and short videos")
+        voice = lines.index(self.PARTS["README.md"])
+        self.assertLess(studio, voice)
+        self.assertLess(voice, lines.index("## Download"))
+        text = self.part("README.md")
+        names = [entry["name"] for entry in json.loads(read("catalog/models.json"))["voices"].values()]
+        self.assertEqual(len(names), 4)
+        for name in names:
+            self.assertIn(name, text)
+        for words in ("*Make a voice*", "*Read aloud*", "*Read replies aloud*", "Settings → Voice", "Ctrl+J", "*Get models*", "*Add a model file*"):
+            self.assertIn(words, text)
+        self.assertIn("Voice", lines[2])
+
+    def test_the_readme_gives_the_suggested_models_and_search_a_bullet_each(self):
+        lines = read("README.md").splitlines()
+        part = lines[lines.index(self.PARTS["README.md"]):lines.index("## Download")]
+        models = paragraph(part, "- **Models.**")
+        for name in [entry["name"] for entry in json.loads(read("catalog/models.json"))["voices"].values()]:
+            self.assertIn(name, models)
+        self.assertNotIn("Search Hugging Face", models, "README.md: search has a bullet of its own")
+        nxt = part[part.index(models) + 1]
+        self.assertTrue(nxt.startswith("- **Search and files you have.**"), "README.md: search follows the suggested models")
+        for words in ("Search Hugging Face", "*Add a model file*", "Known limit", '"mmproj"'):
+            self.assertIn(words, nxt)
+
+    def test_the_readme_has_no_stale_0_0_8_lines_and_names_the_voice_crate(self):
+        text = read("README.md")
+        for stale in ("until 0.0.8 is published", "the first release needs the owner's updater key", "Download 0.0.8 as above"):
+            self.assertFalse(stale in text, f"README.md still says {stale!r}")
+        self.assertIn("| `crates/voice` |", text)
+        self.assertIn("TEST_VOICE_GGUF", text)
+        self.assertTrue(json.loads(read("src-tauri/tauri.updater.conf.json"))["plugins"]["updater"]["pubkey"])
+
+    # The preview harness.
+
+    def test_the_preview_readme_names_every_voice_flag_and_helper(self):
+        mock = read("e2e/preview/mock/ipc.ts")
+        readme = read("e2e/preview/README.md")
+        flags = set(re.findall(r'voiceQuery\.get\("([a-z0-9]+)"\)', mock))
+        self.assertGreater(len(flags), 10)
+        for flag in sorted(flags):
+            self.assertTrue(re.search(rf"`[?&]{flag}=", readme), f"e2e/preview/README.md: name the Voice flag {flag}")
+        for value in ("?voice=none", "?voice=model", "?voice=clones"):
+            self.assertIn(f"`{value}`", readme)
+        helpers = re.search(r"__preview = \{(.*?)\n  \};", mock, re.S)
+        self.assertIsNotNone(helpers)
+        names = set(re.findall(r"^    (\w+)[,:]", helpers.group(1), re.M))
+        voice = {n for n in names if "Voice" in n or n in ("voice", "dropFiles")}
+        self.assertGreater(len(voice), 8)
+        for name in sorted(voice):
+            self.assertTrue(f"`__preview.{name}" in readme, f"e2e/preview/README.md: name __preview.{name}")
 
 
 if __name__ == "__main__":

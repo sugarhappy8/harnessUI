@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { UpdateInfo, UpdateState, UpdateStatus } from "../lib/types";
 
 // Settings → General → Updates on its own. The other sections are stubs, as in
@@ -175,5 +175,90 @@ describe("Settings → General → Updates", () => {
     expect(ipc.updateStatus).toHaveBeenCalledTimes(2);
     expect(screen.getByText("You have the latest version (0.0.8).")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Check now" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  // [0.3.0 F6] A status that could not be read left no section at all, and no word why.
+  it("says so, with the error and Try again, when the status cannot be read", async () => {
+    let fail: (e: unknown) => void = () => undefined;
+    vi.mocked(ipc.updateStatus).mockImplementationOnce(() => new Promise<UpdateStatus>((_, reject) => (fail = reject)));
+    await show();
+    // Still reading: nothing yet, and no failure either.
+    expect(screen.queryByRole("region", { name: "Updates" })).toBeNull();
+    expect(screen.queryByText("Couldn't check for updates.")).toBeNull();
+    await act(async () => fail("the app did not answer"));
+    const section = screen.getByRole("region", { name: "Updates" });
+    expect(within(section).getByText("Couldn't check for updates.")).toBeTruthy();
+    expect(within(section).getByRole("alert").textContent).toMatch(/Something went wrong/);
+    expect(screen.queryByRole("button", { name: "Check now" })).toBeNull();
+    // Try again reads the status again, and the section is whole once it works.
+    statusNow = status({ checked: true });
+    await act(async () => {
+      fireEvent.click(within(section).getByRole("button", { name: "Try again" }));
+    });
+    expect(ipc.updateStatus).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Couldn't check for updates.")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("You have the latest version (0.0.8).")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Check now" })).toBeTruthy();
+  });
+
+  it("stays, and says the error again, when Try again does not work either", async () => {
+    vi.mocked(ipc.updateStatus).mockRejectedValue("the app did not answer");
+    await show();
+    expect(screen.getByRole("alert")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    });
+    expect(ipc.updateStatus).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Couldn't check for updates.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toMatch(/Something went wrong/);
+  });
+
+  it("keeps the section and shows the error when a later read of the status fails", async () => {
+    let answer: (s: UpdateStatus) => void = () => undefined;
+    vi.mocked(ipc.updateStatus)
+      .mockImplementationOnce(() => new Promise<UpdateStatus>((resolve) => (answer = resolve)))
+      .mockRejectedValueOnce("the app did not answer");
+    await show();
+    // A change arrives before the status does, so the status is read again: that read fails.
+    act(() => onState(state(status({ checked: true }))));
+    await act(async () => answer(status({ checking: true })));
+    expect(ipc.updateStatus).toHaveBeenCalledTimes(2);
+    const notice = screen.getByRole("alert");
+    expect(notice.textContent).toMatch(/Something went wrong/);
+    expect(screen.getByRole("button", { name: "Check now" })).toBeTruthy();
+    expect(screen.queryByText("Couldn't check for updates.")).toBeNull();
+    // [fix round 1] The notice offers Try again, which reads the status again: what is shown
+    // is older than the change that was missed.
+    statusNow = status({ checked: true });
+    await act(async () => {
+      fireEvent.click(within(notice).getByRole("button", { name: "Try again" }));
+    });
+    expect(ipc.updateStatus).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByText("You have the latest version (0.0.8).")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Check now" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("offers Try again once, and only for a status that could not be read", async () => {
+    // Nothing read yet: Try again is beside the line, not also in the notice.
+    vi.mocked(ipc.updateStatus).mockRejectedValueOnce("the app did not answer");
+    await show();
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(1);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    });
+    // Another error (Check now's) is not a failed read: reading again would not help it.
+    vi.mocked(ipc.checkForUpdate).mockImplementation(async () => {
+      throw { code: "internal", message: "Something went wrong.", nextStep: "Try again.", details: "x" };
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    });
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 });

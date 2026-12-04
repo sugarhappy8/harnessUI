@@ -183,7 +183,7 @@ fn as_found(file: &DiskFile) -> String {
 }
 
 /// Whether the file at `path` (canonical) is inside the models folder `models_dir`.
-fn inside_models(models_dir: &Path, path: &Path) -> bool {
+pub(crate) fn inside_models(models_dir: &Path, path: &Path) -> bool {
     dunce::canonicalize(models_dir).is_ok_and(|root| inside_folder(path, &root))
 }
 
@@ -252,7 +252,9 @@ pub(crate) async fn prepare_import(
         &choice,
     )?;
     ready_to_fetch(&first, plan_deps.hf)?;
-    let used = deps.installed_files.except(&first.entry.id);
+    let used = deps
+        .installed_files
+        .except(&first.entry.id, &deps.models_dir);
     let fetched = plan_download(
         first.entry,
         Some(&first.plan),
@@ -344,7 +346,7 @@ pub(crate) async fn removing_copy_on_error<T>(
 /// (`local_models::remove_unused_files`): never while an installed model uses it or an
 /// unfinished download writes or will use it. Anything else, the person's own file above
 /// all, is left alone. A failure is logged: the import's own error is what the person sees.
-async fn remove_unused_copy(store: &store::Store, models_dir: &Path, copy: &Path) {
+pub(crate) async fn remove_unused_copy(store: &store::Store, models_dir: &Path, copy: &Path) {
     if !is_studios_copy(models_dir, copy) {
         return;
     }
@@ -415,7 +417,7 @@ pub async fn import_model(
 /// characters>/<its name>`, hashing it on the way ([`copy_to_partial`], then
 /// [`place_partial`]): a file already there with the same SHA-256 is reused, any other file
 /// there is replaced. Returns where the copy is and the SHA-256.
-fn copy_in(
+pub(crate) fn copy_in(
     src: &Path,
     size: u64,
     models_dir: &Path,
@@ -489,7 +491,7 @@ pub(crate) fn place_partial(
 /// Reads the file at `path` through (writing each chunk to `out` too, when copying) and gives
 /// its SHA-256 in lowercase hex, telling `report` how far it is. A file that is not `size`
 /// bytes long when read (something writes it) is `studio_import_changed`.
-fn read_through(
+pub(crate) fn read_through(
     path: &Path,
     size: u64,
     mut out: Option<&mut std::fs::File>,

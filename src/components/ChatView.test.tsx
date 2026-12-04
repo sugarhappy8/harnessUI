@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { ChatDetail, ErrorInfo, MessageDto, RuntimeStatus } from "../lib/types";
+import type { ChatDetail, ErrorInfo, MessageDto, ModelOption, RuntimeStatus, ToolCallDto } from "../lib/types";
+import { CHAT_WORDS } from "../lib/words";
+import { HEADER_CONTROL } from "./ui/styles";
 
 // The header's own components talk to the backend; the chat's layout is what is tested here.
 vi.mock("../lib/ipc", () => ({ isTauri: () => false }));
@@ -24,6 +26,7 @@ vi.mock("./MessageItem", () => ({
 Element.prototype.scrollTo = () => undefined;
 
 const { useApp } = await import("../store/app");
+const { UiProviders } = await import("./ui/UiProviders");
 const { ChatView, ContextMeter, ModelSettingsAction, SummaryDivider, contextMeterTitle, summaryDividerAfter } =
   await import("./ChatView");
 
@@ -201,8 +204,17 @@ describe("the header (header-layout)", () => {
     useApp.setState({ runtime: null });
   });
 
+  // The chat's own model (these chats are on /models/a.gguf), loaded and ready.
+  const READY = {
+    state: "ready",
+    modelPath: "/models/a.gguf",
+    nCtx: 4_096,
+    thinking: true,
+    supportsTools: true,
+  } as RuntimeStatus;
+
   it("keeps the model and its lines in one group and the chat's buttons in another that wraps under it", () => {
-    useApp.setState({ runtime: { state: "ready", nCtx: 4_096, thinking: true, supportsTools: true } as RuntimeStatus });
+    useApp.setState({ runtime: READY });
     const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
     show(detail("local:/models/a.gguf", null, [message(1, "user", "hi"), answered]));
     const header = document.querySelector("main header") as HTMLElement;
@@ -212,13 +224,14 @@ describe("the header (header-layout)", () => {
     const model = header.querySelector("[data-header-model]") as HTMLElement;
     const controls = header.querySelector("[data-header-controls]") as HTMLElement;
     expect([...header.children]).toEqual([model, controls]);
-    // The model's group asks for its parts at their shortest and takes the rest of the row; the
-    // buttons keep their width, right-aligned, and wrap among themselves only when a row of
-    // their own is too narrow.
+    // The model's group asks for its parts at their shortest and takes the rest of the row, so
+    // the buttons beside it sit at the row's right end; they keep their width and wrap among
+    // themselves only when a row of their own is too narrow.
     for (const c of ["w-min", "grow", "min-w-0"]) expect(model.className.split(" ")).toContain(c);
-    for (const c of ["ml-auto", "flex-wrap", "max-w-full", "justify-end"]) {
-      expect(controls.className.split(" ")).toContain(c);
-    }
+    for (const c of ["flex-wrap", "max-w-full"]) expect(controls.className.split(" ")).toContain(c);
+    // [0.3.0 C4 fix 1] On rows of their own (a narrow window) they start at the left edge, in line
+    // with the model's name, not right-aligned with a ragged left edge.
+    for (const c of ["ml-auto", "justify-end"]) expect(controls.className.split(" ")).not.toContain(c);
     // The meter and Thinking go with the model; the folder chip, System prompt and Panel with
     // the buttons.
     expect(model.contains(document.querySelector("[title^='How much it can remember']"))).toBe(true);
@@ -232,11 +245,76 @@ describe("the header (header-layout)", () => {
     expect(prompt.className).toBe("hidden @5xl:inline");
   });
 
+  // [0.3.0 C4] The header's own buttons share the header's one look (fix 1: one system, quiet
+  // ghost buttons, and only a control that holds a state shows it): the same height, radius,
+  // words, hover ground and focus ring as Tools, the folder chip and the approval mode. Thinking,
+  // the one toggle with a word, keeps its box while it is off; System prompt and Panel are bare
+  // icons; pressed, Thinking and Panel take the accent. The look only: every name, tooltip and
+  // pressed state is as it was.
+  it("draws Thinking, System prompt and Panel in the header's one ghost look, only Thinking boxed, pressed in the accent", () => {
+    useApp.setState({ runtime: READY, workbench: { open: true, tab: "artifacts" } });
+    const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
+    show(detail("local:/models/a.gguf", null, [message(1, "user", "hi"), answered]));
+    const thinking = screen.getByRole("button", { name: "Thinking on" });
+    const prompt = screen.getByRole("button", { name: "System prompt" });
+    const panel = screen.getByRole("button", { name: "Panel" });
+    const classes = (e: Element) => e.className.split(" ");
+    const pressed = ["aria-pressed:border-accent/40", "aria-pressed:bg-accent/10", "aria-pressed:text-accent", "aria-pressed:shadow-none"];
+    for (const b of [thinking, prompt, panel]) {
+      for (const c of HEADER_CONTROL.split(" ")) expect(classes(b), `${b.title}: ${c}`).toContain(c);
+      // Never a colour of its own for "on": the pressed state alone gives the accent.
+      expect(b.className).not.toMatch(/(^| )text-accent( |$)/);
+      for (const c of pressed) expect(classes(b), `${b.title}: ${c}`).toContain(c);
+    }
+    // Thinking keeps its box while off: the border, the surface and the soft shadow; pressed,
+    // the accent's border and ground and no shadow.
+    for (const c of ["border", "border-border", "bg-surface", "shadow-soft", "hover:border-border-strong"]) {
+      expect(classes(thinking), c).toContain(c);
+    }
+    // System prompt holds no state: no border, ground or shadow of its own at all.
+    expect(prompt.className).not.toMatch(/(^| )(border|border-border|bg-surface|shadow-soft)( |$)/);
+    // Panel is bare until pressed: an invisible border at rest, so the accent's border it takes
+    // while the panel is open does not move its icon.
+    for (const c of ["border", "border-transparent"]) expect(classes(panel), c).toContain(c);
+    expect(panel.className).not.toMatch(/(^| )(border-border|bg-surface|shadow-soft)( |$)/);
+    expect(thinking.getAttribute("aria-pressed")).toBe("true");
+    expect(panel.getAttribute("aria-pressed")).toBe("true");
+    // System prompt opens a dialog: it is not a toggle.
+    expect(prompt.hasAttribute("aria-pressed")).toBe(false);
+    expect(thinking.title).toBe("Thinking is on: slower, often better answers");
+    expect(prompt.title).toBe("System prompt");
+    expect(panel.title).toBe("Artifacts, task, sources and context beside the chat");
+    // The buttons' group starts level with the model's name, not half-way down its two rows.
+    const controls = document.querySelector("[data-header-controls]") as HTMLElement;
+    expect(controls.className.split(" ")).toContain("self-start");
+    expect([...controls.querySelectorAll("button")].slice(-2)).toEqual([prompt, panel]);
+    act(() => useApp.setState({ workbench: { open: false, tab: "artifacts" } }));
+    expect(panel.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  // [0.3.0 C4 fix 1] A failed load's words (or a note under the ready line) take two or three
+  // lines in a crowded header, and the model's name was centred against them, half a line below
+  // the buttons. While the model's state has lines under its first line (`data-lines-below`), the
+  // name, the meter beside it and the buttons all keep to the top row's 32 pixels, and the state
+  // puts its first line on that row's centre (RuntimeIndicator.test.tsx).
+  it("keeps the name, the meter and the buttons on one line while the state's lines run under it", () => {
+    useApp.setState({ runtime: READY });
+    const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
+    show(detail("local:/models/a.gguf", null, [message(1, "user", "hi"), answered]));
+    const classes = (selector: string) => (document.querySelector(selector) as HTMLElement).className.split(" ");
+    expect(classes("[data-model-line]")).toContain("items-center");
+    expect(classes("[data-model-line]")).toContain("has-[[data-lines-below]]:items-start");
+    expect(classes("[data-header-model]")).toContain("@2xl:has-[[data-lines-below]]:items-start");
+    // The meter's group is as high as that row, so it stays on the row's centre at the top.
+    expect(classes("[data-model-status]")).toContain("@2xl:min-h-8");
+    expect(classes("[data-header-controls]")).toContain("self-start");
+  });
+
   it("says whether Thinking is on in words at every width, never by its colour alone (header-layout r2)", () => {
     const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
     for (const on of [true, false]) {
       for (const messages of [[], [message(1, "user", "hi"), answered]]) {
-        useApp.setState({ runtime: { state: "ready", nCtx: 4_096, thinking: true, supportsTools: true } as RuntimeStatus });
+        useApp.setState({ runtime: READY });
         const d = detail("local:/models/a.gguf", null, messages);
         show({ ...d, chat: { ...d.chat, thinking: on } });
         const button = screen.getByRole("button", { name: on ? "Thinking on" : "Thinking off" });
@@ -259,7 +337,7 @@ describe("the header (header-layout)", () => {
   });
 
   it("places the model's parts by the header's width only, so nothing moves while a reply streams (header-layout r2)", () => {
-    useApp.setState({ runtime: { state: "ready", nCtx: 4_096, thinking: true, supportsTools: true } as RuntimeStatus });
+    useApp.setState({ runtime: READY });
     const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
     show(detail("local:/models/a.gguf", null, [message(1, "user", "hi"), answered]));
     act(() =>
@@ -373,5 +451,409 @@ describe("the chat's end while a reply runs", () => {
     act(() => useApp.setState({ generation: { ...generation, notes: ["The server reported a prompt of 50 tokens."] } }));
     expect(screen.getByText("The server reported a prompt of 50 tokens.")).toBeTruthy();
     expect(scrolled).toHaveBeenCalled();
+  });
+});
+
+// [0.3.0 P1 items 1 and 2] A chat's rows start at a guessed height (`content-visibility: auto`)
+// and take their real ones once drawn, after the jump to the end: the chat follows them while it
+// is at its end, and stops for a person who scrolls up. The welcome screen and an empty chat are
+// not message lists: they open at their top. jsdom has no layout, so the scroller's sizes are
+// set here and the column's ResizeObserver is called by hand.
+describe("where a chat opens (0.3.0 P1)", () => {
+  /** The scroller's sizes, as a browser would report them. */
+  const g = { height: 0, client: 400, top: 0 };
+  const isScroller = (el: Element) => el.hasAttribute("data-chat-scroller");
+  const observers: { callback: ResizeObserverCallback; targets: Element[] }[] = [];
+
+  beforeEach(() => {
+    Object.assign(g, { height: 1000, client: 400, top: 0 });
+    observers.length = 0;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        targets: Element[] = [];
+        constructor(callback: ResizeObserverCallback) {
+          observers.push({ callback, targets: this.targets });
+        }
+        observe(target: Element) {
+          this.targets.push(target);
+        }
+        unobserve() {}
+        disconnect() {
+          this.targets.length = 0;
+        }
+      },
+    );
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+      return isScroller(this) ? g.height : 0;
+    });
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
+      return isScroller(this) ? g.client : 0;
+    });
+    vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function (this: Element) {
+      return isScroller(this) ? g.top : 0;
+    });
+    vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (this: Element, top: number) {
+      if (isScroller(this)) g.top = Math.max(0, Math.min(top, g.height - g.client));
+    });
+    vi.spyOn(Element.prototype, "scrollTo").mockImplementation(function (this: Element, options?: ScrollToOptions | number) {
+      if (isScroller(this) && typeof options === "object") g.top = Math.max(0, Math.min(options.top ?? g.top, g.height - g.client));
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    useApp.setState({ generation: null });
+  });
+
+  const scroller = () => document.querySelector<HTMLElement>("[data-chat-scroller]")!;
+  /** The rows took their real heights: the browser calls the observers of what changed size. */
+  const resized = () =>
+    act(() => {
+      for (const o of observers) {
+        if (o.targets.some((t) => scroller().contains(t))) o.callback([], {} as ResizeObserver);
+      }
+    });
+  /** A scroll, by a person or by the page, to `top`. */
+  const scrollTo = (top: number) => {
+    g.top = top;
+    fireEvent.scroll(scroller());
+  };
+  const jump = () => screen.queryByRole("button", { name: "Jump to the latest message" });
+  const chat = () => detail("remote:1:m", null, Array.from({ length: 12 }, (_, i) => message(i + 1, i % 2 ? "assistant" : "user", `m${i + 1}`)));
+  const writing = {
+    chatId: 1,
+    text: "It is",
+    reasoning: "",
+    tools: [],
+    notes: [] as string[],
+    step: 1,
+    tokensPerSecond: null,
+    promptTokens: null,
+    completionTokens: null,
+    contextUsed: null,
+    nCtx: null,
+  };
+
+  it("lands at a chat's end once its rows have their real heights", () => {
+    show(chat());
+    expect(g.top).toBe(600);
+    // The rows drawn at the end are taller than their guess: the chat goes on to its new end.
+    g.height = 1800;
+    resized();
+    expect(g.top).toBe(1400);
+    // Rows above the view grow too, and the browser keeps what is on screen in place (scroll
+    // anchoring): its move down, short of the new end, is not a person scrolling up.
+    g.height = 2000;
+    scrollTo(1500);
+    expect(jump()).toBeNull();
+    resized();
+    expect(g.top).toBe(1600);
+    // Rows that turn out shorter than their guess: still at the end.
+    g.height = 1500;
+    g.top = 1000;
+    resized();
+    scrollTo(g.top);
+    expect(g.top).toBe(1100);
+    expect(jump()).toBeNull();
+  });
+
+  it("stops following for a person who scrolls up while a reply is written, even a little", () => {
+    useApp.setState({ activeChatId: 1, detail: chat(), generation: writing, turnNotes: null, error: null, approvals: [] });
+    render(<ChatView />);
+    expect(g.top).toBe(600);
+    // A small move up, as a touchpad makes: the reader wants to read, not to be pulled back.
+    scrollTo(570);
+    expect(jump()).toBeTruthy();
+    act(() => useApp.setState({ generation: { ...writing, text: "It is the missing semicolon" } }));
+    g.height = 1200;
+    resized();
+    expect(g.top).toBe(570);
+    // Back at the end, the chat follows again.
+    scrollTo(800);
+    expect(jump()).toBeNull();
+    g.height = 1300;
+    resized();
+    expect(g.top).toBe(900);
+  });
+
+  it("opens the welcome screen at its top in a short window", () => {
+    g.height = 810;
+    g.client = 480;
+    useApp.setState({ activeChatId: null, detail: null, generation: null, turnNotes: null, error: null, approvals: [] });
+    render(<ChatView />);
+    expect(g.top).toBe(0);
+    resized();
+    expect(g.top).toBe(0);
+  });
+
+  it("opens an empty chat at its top, with no jump button", () => {
+    g.height = 760;
+    g.client = 480;
+    show(detail("remote:1:m", null, []));
+    expect(g.top).toBe(0);
+    resized();
+    expect(g.top).toBe(0);
+    scrollTo(200);
+    scrollTo(100);
+    expect(jump()).toBeNull();
+  });
+
+  it("goes back to the top for the welcome screen after a chat", () => {
+    show(chat());
+    expect(g.top).toBe(600);
+    act(() => useApp.setState({ activeChatId: null, detail: null }));
+    expect(g.top).toBe(0);
+  });
+});
+
+// [0.3.0 C2] Above a reply, a small line says who wrote it: the app's mark and, when the stored
+// reply names its model, that model as the chat's list names it. Never the chat's model of now:
+// a chat can change models, and an older reply was written by the one it had then.
+describe("who wrote a reply (0.3.0 C2)", () => {
+  afterEach(() => {
+    cleanup();
+    useApp.setState({ modelOptions: [], generation: null });
+  });
+
+  const QWEN = "local:/models/Qwen3-8B-Q4_K_M.gguf";
+  const GEMMA = "local:C:\\models\\gemma-4-12b-it-Q4_K_M.gguf";
+  const OPUS = "remote:2:claude-opus-5-5";
+  const LISTED: ModelOption[] = [
+    { ref: QWEN, label: "Qwen3-8B-Q4_K_M.gguf", source: "local", contextLength: null },
+    { ref: OPUS, label: "Claude Opus 5.5 · Anthropic", source: "provider", contextLength: 200_000 },
+  ];
+
+  function reply(id: number, text: string, modelRef: string | null, calls: string[] = []): MessageDto {
+    const toolCalls: ToolCallDto[] = calls.map((name) => ({ id: `${name}-${id}`, name, arguments: {}, recovered: false }));
+    return { ...message(id, "assistant", text), modelRef, toolCalls };
+  }
+
+  const lines = () => [...document.querySelectorAll<HTMLElement>("[data-reply-author]")];
+  const rowOf = (id: number) => document.querySelector(`[data-message="${id}"]`)!.closest(".message-row") as HTMLElement;
+  /** The app's mark in a line: the brand mark at 18 px, not read aloud. */
+  const markOf = (line: HTMLElement) => line.querySelector<HTMLElement>(".brand-gradient[aria-hidden]");
+  /** [WW2 R2-23] What a line says only to a screen reader: who wrote the reply. */
+  const said = (line: HTMLElement) => line.querySelector<HTMLElement>(".sr-only")!;
+  /** What a line shows: the model's name, if any. */
+  const shown = (line: HTMLElement) => line.querySelector("bdi")?.textContent ?? "";
+
+  it("names the model that wrote the reply, as the chat's list names it", () => {
+    useApp.setState({ modelOptions: LISTED });
+    show(detail(QWEN, null, [message(1, "user", "hi"), reply(2, "hello", QWEN), message(3, "user", "again"), reply(4, "yes", OPUS)]));
+    // [WW2 R2-23] Read as the app and the model; the app's name is out of sight.
+    expect(lines().map((l) => l.textContent)).toEqual([
+      "harnessUI, Qwen3-8B-Q4_K_M.gguf",
+      "harnessUI, Claude Opus 5.5 · Anthropic",
+    ]);
+    for (const line of lines()) expect(said(line).className.split(" ")).toContain("sr-only");
+    // Each is the first thing in its reply's row, above the reply, with the mark.
+    expect(rowOf(2).firstElementChild).toBe(lines()[0]);
+    expect(rowOf(4).firstElementChild).toBe(lines()[1]);
+    for (const line of lines()) {
+      expect(markOf(line)?.style.width).toBe("18px");
+      expect(markOf(line)?.style.height).toBe("18px");
+    }
+    // My own messages have none.
+    expect(rowOf(1).querySelector("[data-reply-author]")).toBeNull();
+  });
+
+  it("names a model the list no longer holds by its file name, or by its id on an endpoint", () => {
+    show(
+      detail(QWEN, null, [
+        message(1, "user", "a"),
+        reply(2, "b", "local:/old models/Mistral-7B.Q5_K_M.gguf"),
+        message(3, "user", "c"),
+        reply(4, "d", GEMMA),
+        message(5, "user", "e"),
+        reply(6, "f", "remote:9:org/model:free"),
+      ]),
+    );
+    expect(lines().map(shown)).toEqual(["Mistral-7B.Q5_K_M.gguf", "gemma-4-12b-it-Q4_K_M.gguf", "org/model:free"]);
+  });
+
+  it("shows only the mark when the reply does not say which model wrote it", () => {
+    useApp.setState({ modelOptions: LISTED });
+    show(detail(QWEN, null, [message(1, "user", "hi"), reply(2, "hello", null)]));
+    expect(lines()).toHaveLength(1);
+    expect(markOf(lines()[0]!)).toBeTruthy();
+    // [WW2 R2-23] Only the app's name, out of sight, for a screen reader.
+    expect(lines()[0]!.textContent).toBe(CHAT_WORDS.app);
+    // Not the chat's model of now, as if it had written this reply.
+    expect(document.body.textContent).not.toContain("Qwen3");
+  });
+
+  // [0.3.0 P1 item 5] A reference of a shape the app does not know (or a broken one) is never
+  // shown raw: only the mark, as for a reply that names no model.
+  it("shows only the mark for a reference it cannot read", () => {
+    const odd = ["provider:2:claude-opus-5-5", "local:", "local:/models/", "remote:2:", "remote:x:model", "gpt-4o"];
+    show(detail(QWEN, null, odd.flatMap((ref, i) => [message(2 * i + 1, "user", `q${i}`), reply(2 * i + 2, `a${i}`, ref)])));
+    expect(lines()).toHaveLength(odd.length);
+    for (const line of lines()) {
+      expect(markOf(line)).toBeTruthy();
+      expect(line.textContent).toBe(CHAT_WORDS.app);
+    }
+    for (const ref of odd) expect(document.body.textContent).not.toContain(ref);
+  });
+
+  it("keeps an older reply's own model after the chat changed to another", () => {
+    useApp.setState({ modelOptions: LISTED });
+    show(detail(OPUS, null, [message(1, "user", "hi"), reply(2, "hello", QWEN)]));
+    expect(lines().map(shown)).toEqual(["Qwen3-8B-Q4_K_M.gguf"]);
+    expect(document.body.textContent).not.toContain("Claude Opus");
+  });
+
+  it("says it once for a reply of several steps, above the first", () => {
+    show(
+      detail(QWEN, null, [
+        message(1, "user", "read it"),
+        reply(2, "I'll read it first.", QWEN, ["read_file"]),
+        reply(3, "", QWEN, ["run_command"]),
+        reply(4, "Done.", QWEN),
+        message(5, "user", "thanks"),
+        reply(6, "Any time.", QWEN),
+      ]),
+    );
+    expect(lines()).toHaveLength(2);
+    expect(rowOf(2).firstElementChild).toBe(lines()[0]);
+    expect(rowOf(4).querySelector("[data-reply-author]")).toBeNull();
+    expect(rowOf(6).firstElementChild).toBe(lines()[1]);
+  });
+
+  it("goes above a reply that starts with a tool call and no words", () => {
+    show(detail(QWEN, null, [message(1, "user", "read it"), reply(2, "", QWEN, ["read_file"]), reply(3, "Done.", QWEN)]));
+    expect(lines()).toHaveLength(1);
+    const row = lines()[0]!.closest(".message-row") as HTMLElement;
+    expect(row.firstElementChild).toBe(lines()[0]);
+    expect(row.textContent).toContain("read_file");
+    expect(row.querySelector("[data-message]")).toBeNull();
+  });
+
+  it("is said for a long chat whose shown part starts in the middle of a reply", () => {
+    // Only the latest 80 messages are drawn at first: here the first two are left out.
+    const steps = Array.from({ length: 81 }, (_, i) => reply(i + 2, `step ${i + 2}`, QWEN));
+    show(detail(QWEN, null, [message(1, "user", "go"), ...steps]));
+    expect(document.querySelector('[data-message="2"]')).toBeNull();
+    expect(lines()).toHaveLength(1);
+    expect(rowOf(3).firstElementChild).toBe(lines()[0]);
+  });
+
+  const writing = {
+    chatId: 1,
+    text: "It is the missing",
+    reasoning: "",
+    tools: [],
+    notes: [] as string[],
+    step: 1,
+    tokensPerSecond: null,
+    promptTokens: null,
+    completionTokens: null,
+    contextUsed: null,
+    nCtx: null,
+  };
+
+  it("the reply being written has the mark and no name: it is known when the reply is stored", () => {
+    useApp.setState({ modelOptions: LISTED });
+    useApp.setState({
+      activeChatId: 1,
+      detail: detail(QWEN, null, [message(1, "user", "what is wrong?")]),
+      generation: writing,
+      turnNotes: null,
+      error: null,
+      approvals: [],
+    });
+    render(<ChatView />);
+    expect(lines()).toHaveLength(1);
+    expect(markOf(lines()[0]!)).toBeTruthy();
+    // [WW2 R2-23] The reply being written is said to be the app's too.
+    expect(lines()[0]!.textContent).toBe(CHAT_WORDS.app);
+    // Above the words being written.
+    expect(lines()[0]!.parentElement!.textContent).toContain("It is the missing");
+    expect(lines()[0]!.parentElement!.firstElementChild).toBe(lines()[0]);
+  });
+
+  it("a later step being written goes on under the reply's line, without a second one", () => {
+    useApp.setState({
+      activeChatId: 1,
+      detail: detail(QWEN, null, [message(1, "user", "read it"), reply(2, "I'll read it first.", QWEN, ["read_file"])]),
+      generation: writing,
+      turnNotes: null,
+      error: null,
+      approvals: [],
+    });
+    render(<ChatView />);
+    expect(lines()).toHaveLength(1);
+    expect(rowOf(2).firstElementChild).toBe(lines()[0]);
+    expect(screen.getByText("It is the missing")).toBeTruthy();
+  });
+});
+
+// Task WW5 (Q-1): once the chat list was folded (Ctrl/⌘ B, or by the Panel in a narrow window)
+// nothing on screen brought it back, so a person who uses only the mouse lost their chats.
+describe("Show chats, while the chat list is folded (Task WW5, Q-1)", () => {
+  afterEach(cleanup);
+  const NAME = "Show chats (Ctrl+B)";
+  const view = (folded: boolean, onShow: () => void) => (
+    <UiProviders>
+      <ChatView chatListFolded={folded} onShowChatList={onShow} />
+    </UiProviders>
+  );
+
+  it("is the first control of the top bar, a quiet icon button with the shortcut in its name and tooltip, and shows the list", async () => {
+    useApp.setState({ activeChatId: 1, detail: detail("remote:1:m", null, [message(1, "user", "hi")]), generation: null, turnNotes: null, error: null, approvals: [] });
+    const onShow = vi.fn();
+    const { rerender } = render(view(true, onShow));
+    const header = document.querySelector("main header") as HTMLElement;
+    const button = screen.getByRole("button", { name: NAME });
+    // At the start of the bar, before the model's group, level with the model's name.
+    expect(header.firstElementChild).toBe(button);
+    expect(header.querySelector("button")).toBe(button);
+    expect(button.className.split(" ")).toContain("self-start");
+    // The header's quiet look and the app's one focus ring; the keyboard reaches it.
+    for (const c of HEADER_CONTROL.split(" ")) expect(button.className.split(" ")).toContain(c);
+    expect(button.className).toContain("focus-visible:ring-2");
+    expect(button.tabIndex).toBe(0);
+    // Its tooltip says what it does and its shortcut, as its name does.
+    act(() => button.focus());
+    expect((await screen.findByRole("tooltip")).textContent).toBe(NAME);
+    fireEvent.click(button);
+    expect(onShow).toHaveBeenCalledTimes(1);
+    // Gone while the list shows.
+    rerender(view(false, onShow));
+    expect(screen.queryByRole("button", { name: NAME })).toBeNull();
+    expect([...header.children].map((c) => c.hasAttribute("data-header-model") || c.hasAttribute("data-header-controls"))).toEqual([true, true]);
+  });
+
+  it("is there too before any chat is opened", () => {
+    useApp.setState({ activeChatId: null, detail: null, generation: null, turnNotes: null, error: null, approvals: [] });
+    render(view(true, () => undefined));
+    expect(screen.getByRole("button", { name: NAME })).toBeTruthy();
+  });
+
+  // Task WW6 (R-2): at 720 px with the list folded, Show chats (28 px and its gap) pushed the
+  // chat's buttons onto a second row by 12 px: the row held Show chats, the model's chip at its
+  // narrowest (9.75rem), a "Not loaded · Load" state and the five buttons. jsdom has no layout:
+  // the spacing that makes room is checked here, the real widths in the preview harness and the
+  // e2e scenario header-layout.
+  it("leaves room for the chat's buttons on its row at 720 px: no gap kept for a status that is not there, and narrower gaps in a header under 48rem", () => {
+    useApp.setState({ activeChatId: 1, detail: detail("remote:1:m", null, [message(1, "user", "hi")]), generation: null, turnNotes: null, error: null, approvals: [] });
+    render(view(true, () => undefined));
+    const header = document.querySelector("main header") as HTMLElement;
+    const classes = (e: Element) => e.className.split(" ");
+    // The header's parts (Show chats, the model's group, the buttons) 4 px apart.
+    expect(classes(header)).toContain("gap-x-1");
+    expect(classes(header)).not.toContain("gap-x-1.5");
+    // The model's group keeps a column for the meter, the speed and Thinking from @2xl, and its
+    // gap only while they are there (6 px wasted on an empty column).
+    const model = header.querySelector("[data-header-model]") as HTMLElement;
+    expect(document.querySelector("[data-model-status]")).toBeNull();
+    expect(classes(model)).toContain("@2xl:has-[[data-model-status]]:gap-x-1.5");
+    expect(classes(model)).not.toContain("@2xl:gap-x-1.5");
+    // The chat's five buttons 4 px apart in a header under 48rem, 6 px from there.
+    const controls = header.querySelector("[data-header-controls]") as HTMLElement;
+    expect(classes(controls)).toContain("gap-1");
+    expect(classes(controls)).toContain("@3xl:gap-1.5");
+    expect(classes(controls)).not.toContain("@md:gap-1.5");
   });
 });

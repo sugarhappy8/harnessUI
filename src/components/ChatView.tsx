@@ -1,8 +1,10 @@
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, Brain, FileText, PanelRight, Settings2 } from "lucide-react";
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, Brain, ChevronRight, FileText, PanelLeft, PanelRight, Settings2 } from "lucide-react";
 import * as ipc from "../lib/ipc";
-import { aboutWords } from "../lib/words";
-import { useApp, toErrorInfo, turnChatId } from "../store/app";
+import { aboutWords, CANT_OPEN, CHAT_WORDS, COMPOSER_WORDS, retryCanWork, switchWaitingReason } from "../lib/words";
+import { NO_REPLY, useApp, toErrorInfo, turnChatId } from "../store/app";
+import { followReplies } from "../store/readAloud";
+import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
 import { MessageItem } from "./MessageItem";
 import { Composer } from "./Composer";
 import { ModelPicker } from "./ModelPicker";
@@ -15,13 +17,69 @@ import { ErrorBanner } from "./ErrorBanner";
 import { ToolCallCard, type ToolCallView } from "./ToolCallCard";
 import { ToolsPanel } from "./ToolsPanel";
 import { ApprovalModeMenu } from "./AllowAllButton";
-import { FolderChip } from "./FolderChip";
+import { FolderChip, visiblePath } from "./FolderChip";
 import { ApprovalCard } from "./ApprovalCard";
 import { Markdown } from "./Markdown";
+import { LiveReadAloud } from "./ReadAloudButton";
 import { EmptyChat, Welcome } from "./Welcome";
+import { BrandMark } from "./Brand";
+import { CARD_BUTTON, PANEL_BUTTON } from "./studio/styles";
+import { FOCUS_RING, HEADER_CONTROL } from "./ui/styles";
+import { Tip } from "./ui/Tip";
 import { formatCount } from "../lib/format";
 import { INPUT_DELAY_MS } from "../lib/useInputDelay";
-import type { MessageDto, ToolResultDto } from "../lib/types";
+import { usePageVisible, usePoll } from "../lib/usePoll";
+import type { MessageDto, ModelBusy, ModelOption, ToolResultDto } from "../lib/types";
+
+// The chat's page since 0.3.0 Task C2: the section's grey page (`studio-page` on the root, as
+// Studio's and Voice's), with the faint glow of the accent behind the messages. The messages,
+// the notices above the message box and the box itself share one column (`max-w-4xl`, Studio's
+// width); the messages of different turns are `space-y-5` apart, and the steps of one reply
+// follow each other closely.
+
+/** [0.3.0 C2] The name of the model that wrote a reply: as the chat's list names it, else (a
+ *  model the list no longer holds) its file's name, or its id on an endpoint. Null when the reply
+ *  does not say which model wrote it, and [0.3.0 P1] when its reference has a shape the app does
+ *  not know or is broken: the line then shows the mark alone, never the raw reference. */
+export function replyModelName(modelRef: string | null, options: ModelOption[]): string | null {
+  if (!modelRef) return null;
+  const listed = options.find((o) => o.ref === modelRef);
+  if (listed) return listed.label;
+  if (modelRef.startsWith("local:")) return modelRef.slice(6).split(/[\\/]/).pop() || null;
+  // "remote:<endpoint>:<the model's id there>".
+  return /^remote:\d+:(.+)$/.exec(modelRef)?.[1] ?? null;
+}
+
+/** [0.3.0 C2] The small line above a reply: the app's mark (and its name, out of sight, for a
+ *  screen reader) and, when the stored reply says which model wrote it, that model's name. A reply still being written, and one stored before replies
+ *  kept their model, has the mark alone: never the chat's model of now, which may not be the one
+ *  that wrote it (a chat can change models, also while a reply is written). Memoised: it is not
+ *  drawn again for each piece of a reply being written. */
+const ReplyAuthor = memo(function ReplyAuthor(props: { modelRef: string | null }) {
+  const options = useApp((s) => s.modelOptions);
+  const name = replyModelName(props.modelRef, options);
+  return (
+    <div data-reply-author className="enter flex min-w-0 items-center gap-2">
+      <BrandMark size={18} />
+      {/* [WW2 R2-23] Who wrote it, for a screen reader: the mark above is not read. */}
+      <span className="sr-only">{name !== null ? `${CHAT_WORDS.app}, ` : CHAT_WORDS.app}</span>
+      {name !== null && (
+        <bdi dir="ltr" className="truncate text-meta" title={visiblePath(name)}>
+          {visiblePath(name)}
+        </bdi>
+      )}
+    </div>
+  );
+});
+
+/** [0.3.0 C2] Whether the shown message `i` is a step of the reply the message above it began:
+ *  a reply that calls tools is stored as one message for each of its steps. */
+function continuesReply(shown: MessageDto[], i: number): boolean {
+  return shown[i]?.role === "assistant" && shown[i - 1]?.role === "assistant";
+}
+
+/** [0.3.0 C2] How such a step follows the one above it: closely, the turns' own gap taken back. */
+const CONTINUES = " -mt-4.5";
 
 /** The reply being written. Text arrives many times a second; when rendering it cannot
  *  keep up (a long answer with code), React shows the latest it has finished instead of
@@ -34,6 +92,25 @@ function LiveReply(props: { text: string }) {
     </div>
   );
 }
+
+/** [0.3.0 C4] The header's own buttons, in the look every control of the header shares
+ *  (`HEADER_CONTROL`: quiet ghost buttons, and only a control that holds a state shows it). No
+ *  button is wider than the one it replaces, so the header's parts fit on their rows at every
+ *  width as they did (the e2e scenario header-layout measures them); a button that shows its icon
+ *  alone is 1.75rem wide.
+ *  Thinking, the header's one toggle with a word (as Studio's top-bar toggles are), keeps its box
+ *  while off: a border, the surface and the soft shadow (its padding 0.375rem, with the border the
+ *  0.5rem of its neighbours); pressed, the accent's border, ground and words. */
+const THINKING_BUTTON = `${HEADER_CONTROL} border border-border bg-surface px-1.5 shadow-soft hover:border-border-strong`;
+/** System prompt opens a dialog and holds no state: a bare icon, with its name from @5xl. */
+const PROMPT_BUTTON = `${HEADER_CONTROL} justify-center @max-5xl:w-7 @5xl:px-2`;
+/** Panel is bare until pressed. Its border is there but clear, so the accent's border it takes
+ *  while the panel is open does not move its icon. */
+const HEADER_PANEL_BUTTON = `${HEADER_CONTROL} w-7 justify-center border border-transparent`;
+/** [WW5 Q-1] Show chats, at the start of the bar while the chat list is folded: a bare icon, the
+ *  Panel button's size on the other side, level with the model's name (`self-start`) as the
+ *  chat's buttons are. */
+const SHOW_CHATS_BUTTON = `${HEADER_CONTROL} w-7 justify-center self-start`;
 
 /** [0.0.5 memory] The meter's title: how much of what the model can remember the last
  *  request used, in tokens and in words. */
@@ -99,7 +176,7 @@ export function SummaryDivider(props: { text: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="space-y-2 pt-2" data-summary-divider>
-      <div className="flex items-center gap-2 text-xs text-fg-muted">
+      <div className="flex items-center gap-2 text-meta">
         <span className="h-px flex-1 bg-border" aria-hidden />
         <span>
           Above this line, the model sees a summary instead of the messages.{" "}
@@ -116,7 +193,7 @@ export function SummaryDivider(props: { text: string }) {
       </div>
       {open && (
         <div
-          className="rounded-lg border border-border bg-bg-subtle px-3 py-2 text-sm whitespace-pre-wrap break-words text-fg-muted"
+          className="rounded-xl border border-border bg-surface px-3 py-2 text-sm whitespace-pre-wrap break-words text-fg-muted"
           aria-label="Summary of earlier messages"
           data-summary-text
         >
@@ -139,7 +216,7 @@ export function ModelSettingsAction(props: { path: string }) {
       <button
         type="button"
         onClick={() => openModelSettings(props.path)}
-        className="flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-sm hover:bg-bg-muted"
+        className={PANEL_BUTTON}
       >
         <Settings2 size={14} aria-hidden />
         Model settings
@@ -151,7 +228,14 @@ export function ModelSettingsAction(props: { path: string }) {
 /** Messages rendered at first in a long chat. */
 const RECENT_MESSAGES = 80;
 
-export function ChatView() {
+/** [0.3.0 F2] Who uses the loaded model, for "The model changes when the reply ends": asked
+ *  every 1.5 seconds while a switch to the chat's model waits, as the header's waiting line asks. */
+const readBusy = () => ipc.modelBusy();
+const busyDelay = () => 1500;
+
+/** The chat. `chatListFolded`: the chat list is folded away (Ctrl/⌘ B, or by the Panel in a narrow
+ *  window), so the top bar starts with Show chats, which calls `onShowChatList` (Task WW5). */
+export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () => void } = {}) {
   const {
     detail,
     generation,
@@ -176,7 +260,14 @@ export function ChatView() {
     continueTurn,
     dismissStoppedTurn,
   } = useApp();
+  // A change of what is loaded that waits, and the model a switch loads while its call runs.
+  const waiting = useWaiting((s) => s.change);
+  const switchPath = useWaiting((s) => s.path);
+  const visible = usePageVisible();
   const [promptOpen, setPromptOpen] = useState(false);
+  // [0.3.0 W4] Reading aloud follows the chat: the reply being written, with *Read replies
+  // aloud* on, and what stops reading (a new send, Stop, another chat, leaving the chat).
+  useEffect(() => followReplies(), []);
   // Long chats render their latest messages; earlier ones on request.
   const [earlier, setEarlier] = useState<{ chatId: number | null; count: number }>({ chatId: null, count: 0 });
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -206,7 +297,15 @@ export function ChatView() {
   const hidden = Math.max(0, messages.length - RECENT_MESSAGES - extra);
   const shown = messages.slice(hidden);
   const live = generation && detail && generation.chatId === detail.chat.id ? generation : null;
+  // [0.3.0 C2] The reply being written goes on from its steps already stored (the chat's last
+  // message is the model's): it follows them under the reply's one line. [WW2, R1-4] Only steps
+  // stored since this turn began are its own: until then the chat can still end with the reply
+  // Regenerate replaces, or the last turn's, and the reply being written is a reply of its own.
+  const lastShown = messages[messages.length - 1];
+  const liveContinues =
+    lastShown?.role === "assistant" && (live?.since == null || lastShown.id > live.since);
   const chatApprovals = approvals.filter((a) => detail && a.chatId === detail.chat.id);
+  const newestApproval = chatApprovals.at(-1);
   // [0.0.7 P6] The running turn's messages come after its chat's last user message (ids grow
   // along a branch): a call stored before it without a result (the app closed while it ran)
   // was cancelled, whatever runs now.
@@ -244,42 +343,138 @@ export function ChatView() {
     chatApprovals.length,
   ].join(":");
 
+  // [0.3.0 P1] Only a list of messages follows its end: the welcome screen and an empty chat are
+  // read from their top.
+  const isList = detail !== null && (messages.length > 0 || live !== null || busyHere);
+  const isListRef = useRef(isList);
+  // Before the layout effects below, which read it.
+  useLayoutEffect(() => {
+    isListRef.current = isList;
+  });
+  const columnRef = useRef<HTMLDivElement>(null);
+  // Where the scroller was at its last scroll event: a move up from there is the reader's.
+  const lastTopRef = useRef(0);
+  const follow = useCallback((pin: boolean) => {
+    pinnedRef.current = pin;
+    setPinned(pin);
+  }, []);
   const onScroll = useCallback(() => {
     const el = scrollerRef.current;
     if (!el) return;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    pinnedRef.current = atBottom;
-    setPinned(atBottom);
-  }, []);
-  const toBottom = useCallback((smooth: boolean) => {
+    const fromEnd = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const up = el.scrollTop < lastTopRef.current;
+    lastTopRef.current = el.scrollTop;
+    // [0.3.0 P1] Any move up away from the very end stops following, even a touchpad's few
+    // pixels, so the reader is not pulled back by the next words. A move the page makes as rows
+    // grow (scroll anchoring) goes down, and never stops it; near the end it starts again.
+    if (up && fromEnd > 2) follow(false);
+    else if (fromEnd < 80) follow(true);
+  }, [follow]);
+  /** Puts the scroller at its end now (it is there before the browser paints). */
+  const toEnd = useCallback(() => {
     const el = scrollerRef.current;
     if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
-    pinnedRef.current = true;
-    setPinned(true);
+    el.scrollTo({ top: el.scrollHeight });
+    lastTopRef.current = el.scrollTop;
   }, []);
-  // Opening a chat starts at its end.
+  const toBottom = useCallback(
+    (smooth: boolean) => {
+      const el = scrollerRef.current;
+      if (!el) return;
+      el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+      lastTopRef.current = el.scrollTop;
+      follow(true);
+    },
+    [follow],
+  );
+  // Opening a chat starts at its end; the welcome screen and an empty chat at their top.
   useLayoutEffect(() => {
-    toBottom(false);
-  }, [chatKey, toBottom]);
+    if (isListRef.current) {
+      toBottom(false);
+    } else {
+      scrollerRef.current?.scrollTo({ top: 0 });
+      lastTopRef.current = 0;
+      follow(true);
+    }
+  }, [chatKey, toBottom, follow]);
   useLayoutEffect(() => {
-    if (pinnedRef.current) scrollerRef.current?.scrollTo({ top: scrollerRef.current.scrollHeight });
-  }, [scrollKey]);
+    if (pinnedRef.current && isListRef.current) toEnd();
+  }, [scrollKey, toEnd]);
+  // [0.3.0 P1] The rows are drawn at a guessed height (`content-visibility: auto` in styles.css)
+  // and take their real one once on screen, after the jump to the end; a picture or a code block
+  // can grow later too. While the chat follows its end it goes on to the new end each time the
+  // column changes size; the observer runs before the browser paints, so a short chat shows no
+  // jump, and a reader who scrolled up stays where they are.
+  useEffect(() => {
+    const column = columnRef.current;
+    if (!column || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (pinnedRef.current && isListRef.current) toEnd();
+    });
+    observer.observe(column);
+    return () => observer.disconnect();
+  }, [toEnd]);
 
   const modelRef = detail?.chat.modelRef ?? null;
+  const localPath = modelRef?.startsWith("local:") ? modelRef.slice(6) : null;
+  // [0.3.0 F7] The model list dims this chat's model: this version cannot open the file.
+  const cantOpen = useApp((s) => s.modelOptions.some((o) => o.ref === modelRef && o.cantOpen === true));
+  // [0.3.0 F2] One local model is loaded at a time, and each chat remembers its own. What the
+  // runtime reports (ready, how much it remembers, tools, thinking) is this chat's only while
+  // the loaded model is this chat's: the app refuses a message sent to any other.
+  const mine = localPath !== null && holdsModel(runtime, localPath);
+  const loadedHere = localPath !== null && isLoadedNow(runtime, localPath);
+  // A switch to this chat's model is on its way (a pick gives the chat its model, then asks
+  // for the load) and the app has not started the load yet: the header already says the
+  // model loads, or that the switch waits for the reply to end (RuntimeIndicator).
+  const switching = localPath !== null && switchingTo(runtime, localPath, switchPath);
+  const switchWaits = switching && changeWaits(runtime, waiting);
+  const busyCounts = usePoll<ModelBusy>(switchWaits && visible, readBusy, busyDelay);
+  // Another model is loaded, is loading or failed to load: here the header says
+  // "Not loaded · Load", which loads this chat's own.
+  const otherModel =
+    localPath !== null &&
+    !!runtime &&
+    !mine &&
+    (runtime.state === "ready" || runtime.state === "starting" || runtime.state === "failed");
   let disabledReason: string | null = null;
   // With no chat open, sending starts one with the loaded model.
-  if (!detail) disabledReason = runtime?.state === "ready" ? null : "Choose a model to start chatting";
+  if (!detail)
+    disabledReason =
+      runtime?.state === "ready"
+        ? null
+        : runtime?.state === "starting"
+          ? "The model is still loading…"
+          : "Choose a model to start chatting";
   else if (!modelRef) disabledReason = "Choose a model above to start chatting";
-  else if (modelRef.startsWith("local:") && runtime?.state === "starting")
+  else if (switchWaits) disabledReason = switchWaitingReason(busyCounts);
+  else if (switching) disabledReason = "The model is still loading…";
+  // [0.3.0 F7] A file this version cannot open: the header offers another model, not Load.
+  else if (cantOpen && !(mine && runtime?.state === "ready")) disabledReason = CANT_OPEN.messageBox;
+  else if (otherModel) {
+    // The model by its file name, as the list above names it.
+    const name = visiblePath(localPath.split(/[\\/]/).pop() ?? localPath);
+    disabledReason = `${name} is not loaded. Choose Load at the top.`;
+  } else if (modelRef.startsWith("local:") && runtime?.state === "starting")
     disabledReason = "The model is still loading…";
   else if (modelRef.startsWith("local:") && runtime?.state === "stopped" && runtime.unloadedPath)
     disabledReason = "The model was unloaded to free memory. Choose Load at the top to load it again.";
+  // [WW2, R2-17] The chat's own model failed to load: the step that can fix it, the failure's
+  // own, else what the header offers (RuntimeIndicator: no Try again when it cannot work).
+  else if (mine && runtime?.state === "failed")
+    disabledReason = CHAT_WORDS.loadFailed(
+      runtime.error?.nextStep || (retryCanWork(runtime.loadFailure) ? CHAT_WORDS.loadAgain : CHAT_WORDS.loadAnother),
+    );
   else if (modelRef.startsWith("local:") && runtime?.state !== "ready")
     disabledReason = "The model is not loaded. Pick it again from the list above.";
   // [0.0.7 P6] The app writes one reply at a time; the line above the box names the chat.
   if (disabledReason === null && elsewhere !== null)
     disabledReason = "You can send when the reply in the other chat is done";
+  // [0.3.0 F3] A local model loaded without its picture file reads no pictures, and the app
+  // refuses a message that has one. Known only once the model is ready, and about this chat
+  // only when the loaded model is its own (with no chat open, sending starts one on the loaded
+  // model). The message box says so under an attached picture, and only its Send is off.
+  const readsNoPictures = runtime?.state === "ready" && !runtime.vision && (detail ? loadedHere : true);
 
   // Context usage: the last known prompt + completion tokens against the context size.
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
@@ -291,10 +486,9 @@ export function ChatView() {
         : lastAssistant?.promptTokens !== null && lastAssistant?.promptTokens !== undefined
           ? lastAssistant.promptTokens + (lastAssistant.completionTokens ?? 0)
           : null;
-  const nCtx = live?.nCtx ?? (modelRef?.startsWith("local:") ? (runtime?.nCtx ?? null) : null);
+  const nCtx = live?.nCtx ?? (loadedHere ? (runtime?.nCtx ?? null) : null);
   // Thinking on and off: a local model that can think, or [0.0.7 P5] Claude on its endpoint.
-  const thinkingSwitch =
-    !!detail && ((!!modelRef?.startsWith("local:") && !!runtime?.thinking) || !!detail.chat.endpointThinking);
+  const thinkingSwitch = !!detail && ((loadedHere && !!runtime?.thinking) || !!detail.chat.endpointThinking);
   // [0.0.7 P5] A model whose thinking cannot stop (Claude Opus 5.5): "off" is "low".
   const offWord = detail?.chat.endpointThinkingLow ? "low" : "off";
 
@@ -302,34 +496,49 @@ export function ChatView() {
   // message its line goes under.
   const summary = detail?.summary ?? null;
   const dividerAfter = summary ? summaryDividerAfter(messages, summary.lastMessageId) : null;
-  const localPath = modelRef?.startsWith("local:") ? modelRef.slice(6) : null;
 
   // Stable callbacks, so the memoised messages are not rendered again for every token.
-  // [0.0.7 P6] The new message keeps the attachments left in the edit box.
+  // [0.0.7 P6] The new message keeps the attachments left in the edit box. [0.3.0 F3] The edit
+  // box hears whether the app took the message, and stays open with the edit when it did not.
+  // [WW4 P-4] An edit the app took sends the keyboard to the message box from here: the edited
+  // row may have left the list by then (the chat shows the edit's branch), with its edit box
+  // and the focus in it.
   const editResend = useCallback(
-    (m: MessageDto, text: string, attachmentIds: number[]) =>
-      void send(
+    async (m: MessageDto, text: string, attachmentIds: number[]) => {
+      const taken = await send(
         text,
         m.parentId,
         undefined,
         undefined,
         undefined,
         attachmentIds.length > 0 ? { messageId: m.id, attachmentIds } : undefined,
-      ),
+      );
+      if (taken) window.dispatchEvent(new Event("app:focus-input"));
+      return taken;
+    },
     [send],
   );
-  const onRegenerate = useCallback((id: number) => void regenerate(id), [regenerate]);
+  // [WW2 R2-19] Regenerate goes away while the new reply is written: the message box takes the
+  // keyboard's place, not the page.
+  const onRegenerate = useCallback(
+    (id: number) => {
+      window.dispatchEvent(new Event("app:focus-input"));
+      void regenerate(id);
+    },
+    [regenerate],
+  );
   const onSwitchBranch = useCallback((id: number) => void switchBranch(id), [switchBranch]);
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col">
+    <main className="studio-page flex min-w-0 flex-1 flex-col">
       {/* [0.0.6 header-layout] Two groups that share one row while they fit and wrap onto two
           when they do not: the model with what is known about it (its state or ready line, the
           meter, the reply's speed, Thinking, and this computer's usage under its name, item 6),
           then the chat's buttons. The model's group asks only for its parts at their shortest
           (`w-min`: the name at about 12 characters, the ready line's number, the usage line's
-          form for this width) and takes the rest of the row, so the buttons move under it,
-          right-aligned, before anything there is cut.
+          form for this width) and takes the rest of the row, so the buttons move under it
+          before anything there is cut ([0.3.0 C4 fix 1] starting at the left edge, in line with
+          the name).
           [header-layout r2] Where the model's parts go follows the header's width, never what is
           in them, so the meter, the speed and Thinking never jump to another row while a reply
           streams. From @2xl (a header of 42rem, where the whole first row always fits) the group
@@ -343,15 +552,41 @@ export function ChatView() {
           under @2xs the meter and Thinking go under the usage line. Thinking always says "On" or
           "Off" in words, and System prompt in words from @5xl (a window from about 1,300 pixels
           with the sidebar open), as does "Thinking on" while there is no meter yet (from @7xl
-          beside it, so the ready line keeps "Remembers about N words" at 1,440 pixels). */}
-      <header className="glass @container z-10 flex flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-3 py-2">
+          beside it, so the ready line keeps "Remembers about N words" at 1,440 pixels).
+          [0.3.0 C4 fix 1] A failed load's words, or a note under the ready line, can take two or
+          three lines. While the model's state has lines under its first line (RuntimeIndicator
+          marks it `data-lines-below`) the name, the meter's group (as high as the name, `min-h-8`)
+          and the buttons keep to the top row's 32 pixels instead of the name being centred against
+          those lines, and the state puts its first line on that row's centre, so all sit on one
+          line.
+          [WW6 R-2] With the chat list folded at 720 pixels, Show chats leaves the row a little
+          less room: the header's parts sit 4 pixels apart, the chat's buttons too in a header
+          under 48rem (6 from there), and the grid's column gap is kept only while the meter, the
+          speed or Thinking stand in its second column, so the name at its narrowest, a "Not
+          loaded · Load" state and the five buttons still share one row beside Show chats. */}
+      <header className="glass @container z-10 flex flex-wrap items-center gap-x-1 gap-y-1 border-b border-border px-3 py-2">
+        {/* [WW5 Q-1] While the chat list is folded, the one way back to it on screen (Ctrl/⌘ B
+            does the same): with the Panel open too, as the person asks for it. */}
+        {props.chatListFolded && (
+          <Tip content={CHAT_WORDS.showChats} side="bottom">
+            <button
+              type="button"
+              data-show-chats
+              aria-label={CHAT_WORDS.showChats}
+              onClick={props.onShowChatList}
+              className={SHOW_CHATS_BUTTON}
+            >
+              <PanelLeft size={16} aria-hidden />
+            </button>
+          </Tip>
+        )}
         <div
           data-header-model
-          className="flex w-min min-w-0 grow flex-col @2xl:grid @2xl:grid-cols-[auto_min-content] @2xl:items-center @2xl:gap-x-1.5"
+          className="flex w-min min-w-0 grow flex-col @2xl:grid @2xl:grid-cols-[auto_min-content] @2xl:items-center @2xl:has-[[data-model-status]]:gap-x-1.5 @2xl:has-[[data-lines-below]]:items-start"
         >
           <div
             data-model-line
-            className="flex items-center gap-x-1.5 gap-y-1 @max-[22.25rem]:flex-wrap @2xl:col-start-1 @2xl:row-start-1"
+            className="flex items-center gap-x-1.5 gap-y-1 has-[[data-lines-below]]:items-start @max-[22.25rem]:flex-wrap @2xl:col-start-1 @2xl:row-start-1"
           >
             <ModelPicker />
             <CloudMark host={detail?.chat.cloudHost} />
@@ -366,7 +601,7 @@ export function ChatView() {
             {(used !== null || live?.tokensPerSecond != null || thinkingSwitch) && (
               <div
                 data-model-status
-                className="ml-auto flex shrink-0 items-center gap-1.5 @2xl:col-start-2 @2xl:row-start-1"
+                className="ml-auto flex shrink-0 items-center gap-1.5 @2xl:col-start-2 @2xl:row-start-1 @2xl:min-h-8"
               >
                 {used !== null && <ContextMeter used={used} nCtx={nCtx} />}
                 {live?.tokensPerSecond != null && (
@@ -396,7 +631,7 @@ export function ChatView() {
                         .catch((e) => showError(toErrorInfo(e)))
                     }
                     // Lower on the usage line's row (under @2xl) than on the name's row.
-                    className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm whitespace-nowrap hover:bg-bg-muted @max-2xl:py-0 ${detail.chat.thinking ? "text-accent" : "text-fg-muted"}`}
+                    className={`${THINKING_BUTTON} @max-2xl:h-6`}
                   >
                     <Brain size={15} aria-hidden />
                     {/* "On" or "Off" at every width; "Thinking on" from @5xl while the chat has no
@@ -414,7 +649,11 @@ export function ChatView() {
           </div>
         </div>
         {detail && (
-          <div data-header-controls className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1 @md:gap-1.5">
+          // [0.3.0 C4] Level with the model's name (`self-start`): both are 32 pixels high, and
+          // the usage line under the name no longer pushes the buttons half a row down. Beside
+          // the model's group they sit at the row's right end (the group takes the rest of the
+          // row); on rows of their own (fix 1) they start at the left edge, in line with the name.
+          <div data-header-controls className="flex max-w-full flex-wrap items-center gap-1 self-start @3xl:gap-1.5">
             {/* [0.0.7 P6a review] A panel of its own for each chat: nothing it held for the
                 previous chat (its tools, its folders, a lookup on its way) can be saved here. */}
             <ToolsPanel
@@ -422,14 +661,14 @@ export function ChatView() {
               chatId={detail.chat.id}
               nCtx={nCtx}
               workingFolder={detail.chat.workingFolder ?? null}
-              unsupported={!!modelRef?.startsWith("local:") && runtime?.state === "ready" && !runtime.supportsTools}
+              unsupported={loadedHere && runtime?.state === "ready" && !runtime.supportsTools}
             />
             <FolderChip chatId={detail.chat.id} workingFolder={detail.chat.workingFolder ?? null} />
             <ApprovalModeMenu chatId={detail.chat.id} />
             <button
               type="button"
               onClick={() => setPromptOpen(true)}
-              className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm whitespace-nowrap text-fg-muted hover:bg-bg-muted hover:text-fg"
+              className={PROMPT_BUTTON}
               title="System prompt"
               aria-label="System prompt"
             >
@@ -442,7 +681,7 @@ export function ChatView() {
               aria-pressed={workbench.open}
               aria-label="Panel"
               title="Artifacts, task, sources and context beside the chat"
-              className={`flex shrink-0 items-center rounded-lg p-1.5 hover:bg-bg-muted ${workbench.open ? "text-accent" : "text-fg-muted hover:text-fg"}`}
+              className={HEADER_PANEL_BUTTON}
             >
               <PanelRight size={16} aria-hidden />
             </button>
@@ -454,26 +693,30 @@ export function ChatView() {
       <div
         ref={scrollerRef}
         onScroll={onScroll}
+        data-chat-scroller
         className="app-backdrop h-full overflow-y-auto"
         aria-live="polite"
         aria-busy={busyHere}
       >
         {!detail && <Welcome />}
         {detail && messages.length === 0 && !live && <EmptyChat />}
-        <div className={"mx-auto max-w-3xl space-y-6 px-4 py-6" + (detail ? "" : " hidden")}>
+        <div ref={columnRef} className={"mx-auto max-w-4xl space-y-5 px-4 py-6" + (detail ? "" : " hidden")}>
           {hidden > 0 && (
             <div className="text-center">
               <button
                 type="button"
                 onClick={() => setEarlier({ chatId: chatKey, count: extra + RECENT_MESSAGES })}
-                className="rounded-md border border-border px-3 py-1 text-sm text-fg-muted hover:bg-bg-muted"
+                className={`${CARD_BUTTON} text-fg-muted`}
               >
                 Show {Math.min(hidden, RECENT_MESSAGES)} earlier messages ({hidden} hidden)
               </button>
             </div>
           )}
-          {shown.map((m) => (
-            <div key={m.id} className="message-row space-y-2">
+          {shown.map((m, i) => (
+            // [0.3.0 C2] Who wrote a reply is said once, above its first step (also when that one
+            // is only a tool call); the steps after it follow closely.
+            <div key={m.id} className={"message-row space-y-2" + (continuesReply(shown, i) ? CONTINUES : "")}>
+              {m.role === "assistant" && !continuesReply(shown, i) && <ReplyAuthor modelRef={m.modelRef} />}
               {(m.text ||
                 m.reasoning ||
                 m.role === "user" ||
@@ -512,7 +755,10 @@ export function ChatView() {
             </div>
           ))}
           {live && (
-            <div className="enter-fade space-y-2" aria-live="polite">
+            // As tall as a stored message's row (its 3 px above and below), so nothing moves
+            // when the reply is stored.
+            <div className={"enter-fade space-y-2 py-[3px]" + (liveContinues ? CONTINUES : "")} aria-live="polite">
+              {!liveContinues && <ReplyAuthor modelRef={null} />}
               {live.tools
                 .filter((t) => !messages.some((m) => m.toolCalls.some((c) => c.id === t.callId)))
                 .map((t) => (
@@ -526,9 +772,15 @@ export function ChatView() {
                   />
                 ))}
               {live.reasoning && (
-                <details className="rounded-lg border border-border bg-bg-subtle px-3 py-2 text-sm" open>
-                  <summary className="cursor-pointer text-fg-muted select-none">Thinking…</summary>
-                  <div className="mt-1 whitespace-pre-wrap text-fg-muted">{live.reasoning}</div>
+                // The same look as a stored reply's thinking (MessageItem.tsx), open while written.
+                <details className="group/thinking rounded-xl border border-border bg-surface text-sm" open>
+                  <summary
+                    className={`flex cursor-pointer list-none items-center gap-1.5 rounded-xl px-3 py-1.5 text-fg-muted select-none hover:text-fg [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}
+                  >
+                    <ChevronRight size={14} className="shrink-0 transition-transform group-open/thinking:rotate-90" aria-hidden />
+                    Thinking…
+                  </summary>
+                  <div className="border-t border-border px-3 py-2 wrap-anywhere whitespace-pre-wrap text-fg-muted">{live.reasoning}</div>
                 </details>
               )}
               {live.text ? (
@@ -543,17 +795,22 @@ export function ChatView() {
                   </div>
                 )
               )}
+              {/* [0.3.0 W4] Read aloud as it is written: getting ready, Stop reading, or why not. */}
+              <LiveReadAloud />
               {live.notes.map((n, i) => (
-                <p key={i} className="text-xs text-fg-muted">
+                <p key={i} className="text-meta">
                   {n}
                 </p>
               ))}
             </div>
           )}
+          {/* Task FW1: a reply that ended with nothing stored keeps its read-aloud row, with Stop
+              reading, while what was queued of it is read. */}
+          {!live && <LiveReadAloud ended />}
           {busyHere && !live && (
             // [0.0.7 P6] A reply this window did not start (it went on while the window
             // reloaded) sends no text here: its messages are read when it ends.
-            <div className="flex items-center gap-3 text-xs text-fg-muted" data-turn-detached>
+            <div className="flex items-center gap-3 text-meta" data-turn-detached>
               <div className="typing-dots" aria-hidden>
                 <span />
                 <span />
@@ -565,7 +822,7 @@ export function ChatView() {
           {!live && detail && turnNotes?.chatId === detail.chat.id && (
             <div className="mb-6 space-y-1" aria-label="Notes from the last reply">
               {turnNotes.notes.map((n, i) => (
-                <p key={i} className="text-xs text-fg-muted">
+                <p key={i} className="text-meta">
                   {n}
                 </p>
               ))}
@@ -576,25 +833,34 @@ export function ChatView() {
           ))}
         </div>
       </div>
-        {!pinned && detail && (
+        {!pinned && isList && (
           <button
             type="button"
             onClick={() => toBottom(true)}
             aria-label="Jump to the latest message"
             title="Jump to the latest message"
-            className="enter absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-surface p-2 text-fg-muted shadow-float hover:text-fg"
+            className={`enter absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-surface p-2 text-fg-muted shadow-float hover:text-fg ${FOCUS_RING}`}
           >
             <ArrowDown size={16} aria-hidden />
           </button>
         )}
       </div>
+      {/* [WW2 R2-18] The cards above sit in the reply's live region, which says nothing while
+          the reply is written (aria-busy): a reply that waits for an answer is said here,
+          politely, without moving anyone's focus. Always there, so a change is heard. [WW4] It
+          names what waits by the newest card's own title. */}
+      <p data-approval-status aria-live="polite" aria-atomic="true" className="sr-only">
+        {newestApproval ? CHAT_WORDS.approvalsWaiting(chatApprovals.length, newestApproval.summary) : ""}
+      </p>
 
       {detail && stopped && (
         // [0.0.7 P6] Why this chat's last turn stopped: kept with the chat, so it never shows
         // in another one, and Continue goes on here.
-        <div className="mx-auto w-full max-w-3xl px-4 pb-2">
-          {stopped.code === "stepCap" ? (
+        <div className="mx-auto w-full max-w-4xl px-4 pb-2">
+          {stopped.code === "stepCap" || stopped.code === NO_REPLY ? (
             // Not a failure: the turn stopped at the step limit, and the model can go on.
+            // [0.3.0 F3] Or the app kept the person's message without starting the reply (the
+            // error line below says why): Continue asks for that reply again.
             // [0.0.7] Continue appears as the turn ends, when the app may also bring its window
             // back after stepping aside for computer use: it ignores clicks for a moment.
             <ErrorBanner
@@ -617,13 +883,13 @@ export function ChatView() {
         </div>
       )}
       {error && (
-        <div className="mx-auto w-full max-w-3xl px-4 pb-2">
+        <div className="mx-auto w-full max-w-4xl px-4 pb-2">
           <ErrorBanner error={error} onDismiss={() => showError(null)} />
         </div>
       )}
       {elsewhere !== null && (
         // [0.0.7 P6] Not a Stop here: it would stop the other chat's reply.
-        <div className="mx-auto w-full max-w-3xl px-4 pb-1">
+        <div className="mx-auto w-full max-w-4xl px-4 pb-1">
           <p data-turn-elsewhere className="text-sm text-fg-muted">
             {elsewhereTitle === null
               ? elsewhereWaits
@@ -645,8 +911,9 @@ export function ChatView() {
       <Composer
         busy={busyHere}
         disabledReason={disabledReason}
+        picturesReason={readsNoPictures ? COMPOSER_WORDS.cantReadPictures : null}
         chatId={detail?.chat.id ?? null}
-        onSend={(t, images, documents, mentions) => void send(t, undefined, images, documents, mentions)}
+        onSend={(t, images, documents, mentions) => send(t, undefined, images, documents, mentions)}
         onStop={() => void (detail ? stop(detail.chat.id) : undefined)}
       />
       <SystemPromptDialog

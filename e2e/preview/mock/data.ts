@@ -5,6 +5,7 @@
 // Face search results, chats, and a loaded chat model.
 import { LOCAL, LOCAL_RUN, MODELS, RUN } from "../../../src/components/studio/fixtures/models";
 import type {
+  Apart,
   Estimate,
   FileLabel,
   Gate,
@@ -19,6 +20,7 @@ import type {
   LocalSource,
   Lora,
   MediaModel,
+  ModelApart,
   ModelFiles,
   Output,
   ParamSpec,
@@ -184,6 +186,63 @@ const GRAIN_LORA: Lora = {
   missing: false,
 };
 
+/** `?names=1`: the picture results start with a repository whose files share their names, to
+ *  show what tells them apart in its detail panel (0.3.0 Task F8); and two files of one
+ *  repository are installed, which get one model name, and two more download, to show what tells
+ *  them apart on Get models' cards, in the model sheet and in the downloads lists (fix round 1). */
+const sameNames = params.get("names") === "1";
+const QWEN_REPO = "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized";
+
+/** A file of the reported repository installed as the backend names it (`setup_plan::plan_file`),
+ *  with what tells it from the other of its name (Task M1: `studio::apart`). */
+function qwenInstalled(path: string, name: string, apart: ModelApart): InstalledLocal {
+  const base = LOCAL.installed[0]!;
+  const id = `hf:${QWEN_REPO}:${path}`;
+  return { ...base, id, name, source: "search", model: { ...base.model, id, displayName: name }, apart };
+}
+
+/** Task M1: a file added from this computer, used where it is, as the backend lists it. */
+function addedInstalled(sha: string, name: string, apart: ModelApart): InstalledLocal {
+  const base = LOCAL.installed[0]!;
+  const id = `local:${sha.repeat(16)}`;
+  return { ...base, id, name, source: "import", inPlace: true, model: { ...base.model, id, displayName: name }, apart };
+}
+
+const SAME_NAMED_INSTALLED: InstalledLocal[] = sameNames
+  ? [
+      qwenInstalled("qwen-image-2.1-step90000-BF16.gguf", "Qwen-Image-2.1-Uncensored-Omni-Quantized (BF16)", { folder: "" }),
+      qwenInstalled(
+        "qwen-image-2.1-step90000-BF16/diffusion_pytorch_model.safetensors",
+        "Qwen-Image-2.1-Uncensored-Omni-Quantized (BF16)",
+        { folder: "qwen-image-2.1-step90000-BF16" },
+      ),
+      // Two files from this computer of one name, from two folders.
+      addedInstalled("a", "flux-schnell.safetensors", { folder: "flux" }),
+      addedInstalled("b", "flux-schnell.safetensors", { folder: "flux-old" }),
+    ]
+  : [];
+
+/** `?cut=1` (Task M1): four installed models, two of them run last, and two downloads, whose
+ *  long names differ only at their end (the quantisation), for the model sheet's rows and Recent
+ *  tiles and both downloads lists. */
+const cutEnds = params.get("cut") === "1";
+const CUT_REPO = "QuantStack/Qwen-Image-Edit-2509-Uncensored-Abliterated-Lightning-GGUF";
+const CUT_QUANTS = ["Q4_K_M", "Q8_0", "Q3_K_S", "Q5_K_S"] as const;
+/** The two of them run last, on the model sheet's Recent tiles; the others are its rows. */
+const CUT_RUN = CUT_QUANTS.slice(0, 2);
+/** The name the backend gives a file of `CUT_REPO`: the repository's, with its quantisation. */
+const cutName = (quant: string) => `Qwen-Image-Edit-2509-Uncensored-Abliterated-Lightning-GGUF (${quant})`;
+const cutId = (quant: string) => `hf:${CUT_REPO}:Qwen-Image-Edit-2509-${quant}.gguf`;
+
+const CUT_INSTALLED: InstalledLocal[] = cutEnds
+  ? CUT_QUANTS.map((quant) => {
+      const base = LOCAL.installed[0]!;
+      const id = cutId(quant);
+      const name = cutName(quant);
+      return { ...base, id, name, source: "search", model: { ...base.model, id, displayName: name }, apart: null };
+    })
+  : [];
+
 export const LOCAL_MODELS: LocalModels = {
   ...LOCAL,
   noticeAccepted,
@@ -193,6 +252,8 @@ export const LOCAL_MODELS: LocalModels = {
       m.kind === "video" ? { ...m, fit: { ...m.fit, eta: { lowMs: 330_000, highMs: 400_000, measured: true, leftMs: null } } } : m,
     ),
     SDXL_INPAINT,
+    ...SAME_NAMED_INSTALLED,
+    ...CUT_INSTALLED,
   ],
   loras: [...LOCAL.loras, ANIME_LORA, GRAIN_LORA],
 };
@@ -334,6 +395,23 @@ export const RUNS: Run[] = [
     finishedAt: now - minutes(55) + 96_000,
     outputs: outputs("balloons", 1, { mime: "video/mp4", width: 1280, height: 720, durationMs: 8000 }),
   }),
+  // `?cut=1` (Task M1): the two models whose names differ only at their end, run last, so the
+  // model sheet's Recent tiles show them too.
+  ...(cutEnds
+    ? CUT_RUN.map((quant, i) =>
+        run(`cut-${i}`, "fox", {
+          ...LOCAL_RUN,
+          id: `cut-${i}`,
+          seq: 60 + i,
+          model: cutId(quant),
+          modelLabel: cutName(quant),
+          createdAt: now - minutes(20 - i),
+          startedAt: now - minutes(20 - i) + 400,
+          finishedAt: now - minutes(20 - i) + 120_000,
+          outputs: outputs(`cut-${i}`, 1),
+        }),
+      )
+    : []),
 ];
 
 /** The run in progress: a local picture, the first of two, step 3 of 4. */
@@ -495,11 +573,12 @@ function planOf(
   };
 }
 
-const view = (path: string, gb: number, quant: string | null, label: FileLabel): RepoFileView => ({
+const view = (path: string, gb: number, quant: string | null, label: FileLabel, apart: Apart | null = null): RepoFileView => ({
   path,
   sizeBytes: Math.round(gb * GIB),
   quant,
   label,
+  apart,
 });
 
 const Z_IMAGE_WORKS: FileLabel = {
@@ -538,7 +617,7 @@ function hit(
   };
 }
 
-const Z_IMAGE_VERDICT: Verdict = { works: { version: "z-image", kind: "picture" } };
+const Z_IMAGE_VERDICT: Verdict = { works: { version: "z-image", kind: "picture", recipe: "z-image" } };
 
 /** What a search finds, by filter. */
 const HITS: Record<SearchFilter, LocalSearchHit[]> = {
@@ -546,14 +625,14 @@ const HITS: Record<SearchFilter, LocalSearchHit[]> = {
     hit("leejet/Z-Image-Turbo-GGUF", 48_213, 312, Z_IMAGE_VERDICT),
     hit("jayn7/Z-Image-Turbo-GGUF", 21_904, 96, Z_IMAGE_VERDICT),
     hit("Tongyi-MAI/Z-Image-Turbo", 402_117, 2_841, { cannotRun: { reason: "sharded", version: "z-image" } }),
-    hit("stabilityai/stable-diffusion-xl-base-1.0", 1_912_440, 6_804, { works: { version: "sdxl", kind: "picture" } }, "openrail++"),
+    hit("stabilityai/stable-diffusion-xl-base-1.0", 1_912_440, 6_804, { works: { version: "sdxl", kind: "picture", recipe: "sdxl-checkpoint" } }, "openrail++"),
     hit("Alpha-VLLM/Lumina-Image-2.0", 88_031, 541, { cannotRun: { reason: "lumina2", version: null } }),
     hit("unsloth/Z-Image-Turbo-GGUF", 9_377, 41, "unknown", "apache-2.0", false),
     hit("Comfy-Org/z_image_turbo", 156_220, 488, "unknown", "apache-2.0", false),
   ],
   video: [
-    hit("QuantStack/Wan2.2-T2V-A14B-GGUF", 61_870, 233, { works: { version: "wan2", kind: "video" } }),
-    hit("QuantStack/Wan2.2-TI2V-5B-GGUF", 30_144, 118, { works: { version: "wan2.2-ti2v", kind: "video" } }),
+    hit("QuantStack/Wan2.2-T2V-A14B-GGUF", 61_870, 233, { works: { version: "wan2", kind: "video", recipe: "wan22-a14b" } }),
+    hit("QuantStack/Wan2.2-TI2V-5B-GGUF", 30_144, 118, { works: { version: "wan2.2-ti2v", kind: "video", recipe: "wan22-ti2v-5b" } }),
   ],
   loras: [
     hit("someone/pixel-art-xl-lora", 12_208, 187, { lora: { base: "sdxl" } }, "other"),
@@ -561,7 +640,24 @@ const HITS: Record<SearchFilter, LocalSearchHit[]> = {
   ],
 };
 
+const SAME_NAMES = "someone/Z-Image-Turbo-two-versions";
+
+/** `?cut=1`: the picture results start with a repository whose four files' names differ in two
+ *  places far apart (`v1`/`v2`, then `fp16`/`fp8`), each far from its end of the name, so a tile
+ *  too narrow to show both and the extension (at 720 px) shows each name whole, clipped at the
+ *  tile's edge (0.3.0 Task P1, item 13). */
+const longNames = params.get("cut") === "1";
+const LONG_NAMES = "someone/flux-dev-long-names";
+const LONG_NAME_FILES: [string, number][] = [
+  ["flux-dev-community-finetune-v1-trained-on-many-pictures-of-cats-fp16-pruned-emaonly.safetensors", 23.8],
+  ["flux-dev-community-finetune-v1-trained-on-many-pictures-of-cats-fp8-pruned-emaonly.safetensors", 11.9],
+  ["flux-dev-community-finetune-v2-trained-on-many-pictures-of-cats-fp16-pruned-emaonly.safetensors", 23.8],
+  ["flux-dev-community-finetune-v2-trained-on-many-pictures-of-cats-fp8-pruned-emaonly.safetensors", 11.9],
+];
+
 export function searchFor(filter: SearchFilter): LocalSearchPage {
+  if (longNames && filter === "pictures") return { items: [hit(LONG_NAMES, 3_120, 17, Z_IMAGE_VERDICT), ...HITS.pictures] };
+  if (sameNames && filter === "pictures") return { items: [hit(SAME_NAMES, 7_412, 38, Z_IMAGE_VERDICT), ...HITS.pictures] };
   return { items: HITS[filter] };
 }
 
@@ -603,14 +699,14 @@ function wanRepo(repo: string): LocalRepo {
       ],
       [APACHE],
     );
-    return { file: high, quant, label: label("high"), plan, best: i === 3 };
+    return { file: high, name: quant, quant, label: label("high"), plan, best: i === 3, apart: null };
   });
   return {
     repo,
     commit: COMMIT,
     author: "QuantStack",
     summary: "GGUF quantisations of Wan 2.2 A14B text-to-video: a high-noise and a low-noise model, run one after the other.",
-    verdict: { works: { version: "wan2", kind: "video" } },
+    verdict: { works: { version: "wan2", kind: "video", recipe: "wan22-a14b" } },
     files,
     loras: [],
     fileViews,
@@ -638,6 +734,58 @@ export function repoFor(repo: string): LocalRepo {
     byHandRecipes: [],
   };
   if (repo.includes("Wan2.2")) return wanRepo(repo);
+  if (repo === SAME_NAMES) {
+    // Two versions of one model, each in a folder of its own with the same file names, and a
+    // GGUF file. Named and told apart as the backend does it (`studio::apart`): a choice by its
+    // quantisation when no other has it, else by its file's name; files of one name by the end
+    // of their folders.
+    const choices: [string, string, number, Apart | null][] = [
+      ["z_image_turbo-Q8_0.gguf", "Q8_0", 6.7, null],
+      ["turbo/z_image.safetensors", "", 12.3, { folder: "turbo" }],
+      ["base/z_image.safetensors", "", 12.3, { folder: "base" }],
+    ];
+    const fileViews = [
+      ...choices.map(([file, quant, gb]) => view(file, gb, quant || null, Z_IMAGE_WORKS)),
+      view("turbo/vae/ae.safetensors", 0.31, null, { extra: { role: "vae" } }, { folder: "turbo/vae" }),
+      view("base/vae/ae.safetensors", 0.31, null, { extra: { role: "vae" } }, { folder: "base/vae" }),
+      view("z_image_turbo_nf4.safetensors", 3.4, null, { cannotRun: { reason: "bnb4", version: "z-image" } }),
+    ];
+    return {
+      ...base,
+      summary: "Z-Image in two versions, Turbo and Base, each in a folder of its own.",
+      verdict: Z_IMAGE_VERDICT,
+      files: choices.map(([file, quant, gb, apart], i) => ({
+        file,
+        name: quant || file.split("/").pop()!,
+        quant,
+        label: Z_IMAGE_WORKS,
+        plan: zImagePlan(file, gb),
+        best: i === 0,
+        apart,
+      })),
+      fileViews,
+      readFiles: fileViews.length,
+    };
+  }
+  if (repo === LONG_NAMES) {
+    const fileViews = LONG_NAME_FILES.map(([file, gb]) => view(file, gb, null, Z_IMAGE_WORKS));
+    return {
+      ...base,
+      summary: "One model in four files whose names differ only in their middles and near their ends.",
+      verdict: Z_IMAGE_VERDICT,
+      files: LONG_NAME_FILES.map(([file, gb], i) => ({
+        file,
+        name: file,
+        quant: "",
+        label: Z_IMAGE_WORKS,
+        plan: zImagePlan(file, gb),
+        best: i === 1,
+        apart: null,
+      })),
+      fileViews,
+      readFiles: fileViews.length,
+    };
+  }
   if (repo.endsWith("-GGUF")) {
     const quants: [string, string, number][] = [
       ["z_image_turbo-Q4_K.gguf", "Q4_K", 3.6],
@@ -651,10 +799,12 @@ export function repoFor(repo: string): LocalRepo {
       verdict: Z_IMAGE_VERDICT,
       files: quants.map(([file, quant, gb], i) => ({
         file,
+        name: quant,
         quant,
         label: Z_IMAGE_WORKS,
         plan: zImagePlan(file, gb),
         best: i === 0,
+        apart: null,
       })),
       fileViews,
       readFiles: fileViews.length,
@@ -673,8 +823,8 @@ export function repoFor(repo: string): LocalRepo {
     return {
       ...base,
       summary: "SDXL 1.0 base: a general picture model, 1024 px.",
-      verdict: { works: { version: "sdxl", kind: "picture" } },
-      files: [{ file, quant: "fp16", label, plan, best: true }],
+      verdict: { works: { version: "sdxl", kind: "picture", recipe: "sdxl-checkpoint" } },
+      files: [{ file, name: "fp16", quant: "fp16", label, plan, best: true, apart: null }],
       licence: OPENRAIL,
       licences: [OPENRAIL],
       fileViews: [view(file, 6.46, "fp16", label)],
@@ -841,6 +991,55 @@ export function zimageDownload(): DownloadGroup {
   };
 }
 
+/** `?cut=1` (Task M1): two more files of `CUT_REPO` downloading, whose names differ only at
+ *  their end. */
+function cutDownloads(): DownloadGroup[] {
+  if (!cutEnds) return [];
+  return [
+    ["group-cut-q5", "Q5_K_M", 0.64],
+    ["group-cut-q6", "Q6_K", 0.21],
+  ].map(([id, quant, done]) => ({
+    ...zimageDownload(),
+    id: id as string,
+    repo: CUT_REPO,
+    label: cutName(quant as string),
+    bytesTotal: 16 * GIB,
+    bytesDone: Math.round((done as number) * 16 * GIB),
+    genModelId: cutId(quant as string),
+  }));
+}
+
+/** `?names=1`: two files of the reported repository downloading, which get one model name;
+ *  `?cut=1`: two whose names differ only at their end. */
+export function sameNamedDownloads(): DownloadGroup[] {
+  if (!sameNames) return cutDownloads();
+  const label = "Qwen-Image-2.1-Uncensored-Omni-Quantized";
+  const qwen = [
+    ["group-fp8", "qwen-image-2.1-step90000-FP8-comfy.safetensors", 0.42],
+    ["group-int8", "qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors", 0.17],
+  ].map(([id, path, done]) => ({
+    ...zimageDownload(),
+    id: id as string,
+    repo: QWEN_REPO,
+    label,
+    bytesTotal: 20 * GIB,
+    bytesDone: Math.round((done as number) * 20 * GIB),
+    genModelId: `hf:${QWEN_REPO}:${path as string}`,
+  }));
+  // Task M1: the extra files of a model added from this computer, which another installed model
+  // shares its name with: no repository, its file's name alone.
+  const extras: DownloadGroup = {
+    ...zimageDownload(),
+    id: "group-added-extras",
+    repo: "",
+    label: "flux-schnell.safetensors",
+    bytesTotal: 9 * GIB,
+    bytesDone: Math.round(0.6 * 9 * GIB),
+    genModelId: `local:${"a".repeat(16)}`,
+  };
+  return [...qwen, extras, ...cutDownloads()];
+}
+
 // ---- the chat side ---------------------------------------------------------------------------------
 
 export const CHATS: ChatSummary[] = [
@@ -853,6 +1052,48 @@ export const CHATS: ChatSummary[] = [
 ];
 
 const MODEL_PATH = "/home/me/models/Qwen3-8B-Q4_K_M.gguf";
+/** A second model on this computer, never the loaded one: a chat on it says "Not loaded · Load"
+ *  with the Model menu of the model that is loaded (chat 6). */
+const OTHER_MODEL_PATH = "/home/me/models/gemma-4-12b-it-Q4_K_M.gguf";
+/** A model with a long file name, for the header's model chip at its narrowest (chat 5). */
+const LONG_MODEL_PATH = "/home/me/models/Qwen3-Coder-Next-32B-Instruct-abliterated-uncensored-Q5_K_M.gguf";
+/** The model each chat is on; any other chat is on the loaded one. */
+const CHAT_MODEL: Record<number, string> = { 6: OTHER_MODEL_PATH, 5: LONG_MODEL_PATH };
+
+/** `?wait=line`: the loaded model's restart waits for a reply to end, so every chat on a local
+ *  model shows the waiting line with its Cancel; `?wait=studio`: a load waits for a local Studio
+ *  job, so the header says Studio is using the graphics card (0.3.0 Task P1, item 12). */
+const wait = params.get("wait");
+
+/** `?load=arch`: the loaded model failed to load, as a file of a kind this version's runner has
+ *  not learned fails (no Try again); `?load=memory`: for want of memory (Try again can work). The
+ *  error is the backend's own words for each (crates/runtime/src/llama/failure.rs), Task WW2. */
+const load = params.get("load");
+const LOAD_FAILED: Pick<RuntimeStatus, "state" | "loadFailure" | "error"> | null =
+  load === "arch"
+    ? {
+        state: "failed",
+        loadFailure: { code: "unknown_architecture" },
+        error: {
+          code: "model_load_failed",
+          message: "This version can't open this kind of model yet.",
+          nextStep: "Newer versions come with a newer model runner. Check for updates, or pick another model.",
+          details: "",
+        },
+      }
+    : load === "memory"
+      ? {
+          state: "failed",
+          loadFailure: { code: "out_of_memory" },
+          error: {
+            code: "model_load_failed",
+            message: "This model needs more memory than is free.",
+            nextStep:
+              "Close other programs or pick a smaller download. Lowering How much it can remember in Model settings also helps.",
+            details: "",
+          },
+        }
+      : null;
 
 export const RUNTIME: RuntimeStatus = {
   state: "ready",
@@ -876,26 +1117,31 @@ export const RUNTIME: RuntimeStatus = {
   adjustments: [],
   ctxSource: "automatic",
   settingsChanged: false,
-  reloadWaiting: false,
-  waitingForStudio: false,
+  reloadWaiting: wait === "line",
+  waitingForStudio: wait === "studio",
   unloadedPath: null,
   placement: null,
+  ...LOAD_FAILED,
 };
 
 export const MODEL_OPTIONS: ModelOption[] = [
   { ref: `local:${MODEL_PATH}`, label: "Qwen3-8B-Q4_K_M.gguf", source: "local", contextLength: 40960, recent: true },
-  { ref: "local:/home/me/models/gemma-4-12b-it-Q4_K_M.gguf", label: "gemma-4-12b-it-Q4_K_M.gguf", source: "local", contextLength: 131072, recent: true },
+  { ref: `local:${OTHER_MODEL_PATH}`, label: "gemma-4-12b-it-Q4_K_M.gguf", source: "local", contextLength: 131072, recent: true },
+  { ref: `local:${LONG_MODEL_PATH}`, label: "Qwen3-Coder-Next-32B-Instruct-abliterated-uncensored-Q5_K_M.gguf", source: "local", contextLength: 262144 },
   { ref: "provider:2:anthropic/claude-sonnet-4.5", label: "anthropic/claude-sonnet-4.5", source: "provider", contextLength: 200000 },
   { ref: "provider:2:openai/gpt-5.1", label: "openai/gpt-5.1", source: "provider", contextLength: 400000 },
 ];
 
-export function chatDetail(id: number): ChatDetail {
+/** A chat as `get_chat` answers it. `thinking`: what the header's Thinking button last set for
+ *  this chat (`set_chat_thinking`), so the button can be shown pressed. */
+export function chatDetail(id: number, thinking = false): ChatDetail {
   const summary = CHATS.find((c) => c.id === id) ?? CHATS[0]!;
   const t = summary.updatedAt;
+  const modelRef = `local:${CHAT_MODEL[summary.id] ?? MODEL_PATH}`;
   const base = {
     reasoning: null,
     status: "complete" as const,
-    modelRef: `local:${MODEL_PATH}`,
+    modelRef,
     promptTokens: null,
     completionTokens: null,
     tokensPerSecond: null,
@@ -909,12 +1155,12 @@ export function chatDetail(id: number): ChatDetail {
     chat: {
       id: summary.id,
       title: summary.title,
-      modelRef: `local:${MODEL_PATH}`,
+      modelRef,
       systemPrompt: null,
       leafMessageId: 102,
       createdAt: t - minutes(10),
       updatedAt: t,
-      thinking: false,
+      thinking,
       workingFolder: null,
     },
     messages: [
@@ -939,6 +1185,8 @@ export function chatDetail(id: number): ChatDetail {
           "3. The UI listens to one event stream, so it never polls.\n\n" +
           "```rust\nlet (tx, rx) = mpsc::channel(32);\nfor _ in 0..workers { spawn(worker(rx.clone(), tx.clone())); }\n```\n\n" +
           "That keeps cancellation simple: the scheduler drops a job, and its worker stops at the next chunk.",
+        // What the request used, so the header shows its meter of how much the model remembers.
+        promptTokens: 1250,
         completionTokens: 182,
         tokensPerSecond: 40.6,
         createdAt: t - minutes(8),

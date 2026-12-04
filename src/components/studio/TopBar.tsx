@@ -162,7 +162,7 @@ function SearchBox(props: { onError: (e: unknown) => void }) {
   }, []);
 
   return (
-    <label className="mr-1 flex h-8 min-w-0 items-center gap-1.5 rounded-lg border border-border bg-bg px-2 text-sm focus-within:border-border-strong focus-within:ring-2 focus-within:ring-accent/40">
+    <label className="mr-1 flex h-8 min-w-0 items-center gap-1.5 rounded-lg border border-border bg-bg px-2 text-sm focus-within:border-border-strong focus-within:ring-2 focus-within:ring-focus-ring">
       <Search size={14} aria-hidden className="text-fg-muted" />
       <input
         type="search"

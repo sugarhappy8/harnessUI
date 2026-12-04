@@ -1,12 +1,12 @@
 # harnessUI
 
-A local-first desktop app that gives AI models running on your own hardware the agentic features of the big desktop assistants: chat, tools, skills and MCP, and Studio for pictures and short videos, made on this computer or with a cloud model. Windows 10 and 11 (x64) and macOS 13.3 or later, on Apple silicon and Intel Macs.
+A local-first desktop app that gives AI models running on your own hardware the agentic features of the big desktop assistants: chat, tools, skills and MCP; Studio for pictures and short videos, made on this computer or with a cloud model; and Voice, which turns text into speech on this computer. Windows 10 and 11 (x64) and macOS 13.3 or later, on Apple silicon and Intel Macs.
 
 - Works offline once a model is downloaded. Network use happens only when you start it, apart from the check for updates: shortly after it starts and every 6 hours, harnessUI asks github.com whether a newer version is out. *Settings → General → Updates* turns that off.
 - No account, no telemetry, no remote crash reporting. Logs stay on disk.
 - Chats, settings and the audit log are stored locally.
 
-**Status:** all milestones of ARCHITECTURE.md section 19 are implemented (M0–M8): local and OpenAI-compatible chat, the model manager, the agent loop with approvals and an audit log, MCP servers, files, terminal, git (with a built-in fallback), skills, a browser tool and computer use. It has been tested automatically on Linux and built and unit-tested on Windows and macOS in CI; testing on real Windows and Mac hardware is the next step (docs/MILESTONES.md has the checklists). From 0.0.8 harnessUI updates itself; the first release needs the owner's updater key, made once (see [Signing](#signing)). macOS code signing waits for Apple's signing keys, and Windows code signing is not set up yet. See [CHANGELOG.md](CHANGELOG.md).
+**Status:** all milestones of ARCHITECTURE.md section 19 are implemented (M0–M8): local and OpenAI-compatible chat, the model manager, the agent loop with approvals and an audit log, MCP servers, files, terminal, git (with a built-in fallback), skills, a browser tool and computer use. It has been tested automatically on Linux and built and unit-tested on Windows and macOS in CI; testing on real Windows and Mac hardware is the next step (docs/MILESTONES.md has the checklists). From 0.0.8 harnessUI updates itself (see [Signing](#signing)). Studio came in 0.1.0 and Voice in 0.3.0. macOS code signing waits for Apple's signing keys, and Windows code signing is not set up yet. See [CHANGELOG.md](CHANGELOG.md).
 
 ## What works today
 
@@ -49,6 +49,17 @@ Studio makes pictures and short videos on this computer, free and private, with 
 - **Cloud models.** With an OpenRouter or OpenAI key saved in *Settings → Endpoints*, Studio can also use their picture models and OpenRouter's video models. Your prompt and the pictures you add then go to that company, the line above *Create* says where, and *Create* shows the price. Spending guards are off by default: a daily limit (suggested $10), asking before every video, before runs of $1 or more, and when the price is unknown are switches in *Settings → Studio*, and prices are still shown before every cloud run. Runs on this computer cost nothing and never count.
 - **Where files go.** What you make is saved in the `harnessUI/studio` folder in your home folder (*Settings → Studio* can change it), by month, with a small record of each run's settings and its prompt, never your key, beside the files. Pictures and videos made on this computer carry a label in the file saying they were made by AI, and never your prompt. *Send to chat* puts a picture into a chat, and a picture in a chat has *Open in Studio*. Esc and the stop hotkey never stop a Studio run; the buttons on its card do.
 
+## Voice: speech made on this computer
+
+Voice turns text into speech with a voice model on this computer, free and private, and can speak in a voice made from your own recordings. Open it with the sound-wave button in the sidebar or Ctrl+J (⌘J on a Mac), type or paste the text, pick a model and a voice, and click *Create*: the clip is saved and plays in the list. The text you type, your recordings, the voices you make and the clips never leave this computer. The app contacts Hugging Face only to search for and download voice models, as the chat's and Studio's Models screens do.
+
+- **Models.** *Get models* in Voice suggests four models, all free for any use, including commercial: Kokoro 82M (54 English voices, about 270 MB), Soprano 1.1 80M (one English voice, the smallest and fastest, about 146 MB), Qwen3-TTS 1.7B Base (ten languages, speaks only in voices you make, about 1.5 GB) and Chatterbox Turbo (English, one voice of its own and voices you make, about 1 GB). A voice model is two files, the model and its speech part: one *Download* fetches both, each checked against the checksum Hugging Face publishes.
+- **Search and files you have.** Search Hugging Face for any other model: Voice reads a small part of each result's speech file and says in plain words whether it works in Voice, whether it clones voices and which files fit this computer. Kokoro, Soprano, Tiny Voca, Qwen3-TTS and Chatterbox models have been tried; ZONOS3, LFM3-Audio, Fish Audio S2 Pro, VoxCPM2, Drama 3 and Pocket TTS "should work in Voice" and are not tried yet; music models and live-conversation models can't run in Voice. *Add a model file* uses files you already have, copied into the models folder or used where they are. Known limit: search finds a speech part by "mmproj" in its file name; for one named otherwise, *Add a model file* reads the file itself and finds it.
+- **Make a voice.** For a model that clones voices, *Make a voice* turns your own recordings (MP3, WAV, FLAC or Ogg Vorbis; not M4A or Opus) into a voice: it picks 5 to 15 seconds of the clearest speech, which you can move, and you give the voice a name. First you tick: "This is my voice, or I have the speaker's permission to clone it. I won't use it to pretend to be someone or to deceive people." Cloning a public figure, or anyone who has not agreed, is not allowed. The recordings themselves are not kept. In a clip, a line that starts with a voice's name and a colon ("Mira: Good morning.") is spoken in that voice.
+- **Clips.** A clip can be up to 20,000 characters. Each is saved as a WAV file in the `harnessUI/voice` folder in your home folder (*Settings → Voice* can change it), by month, and carries a label inside the file, "Made with an AI voice", never your text. *Cancel* keeps what was spoken so far, as a shorter clip. The Voice folder belongs to one install: two installs that share one folder can remove each other's voices and clips.
+- **Read aloud in a chat.** Each finished reply has *Read aloud* after Copy, which reads it with the model, voice and speed chosen in *Settings → Voice* (a code block is read as "Code block.", a table as "Table."). *Read replies aloud* there reads each new reply as it is written. Nothing read aloud is kept. With no voice model yet, the button opens Voice.
+- **Speed and memory.** Voice runs its model in a second copy of llama.cpp's `llama-server`: on the graphics card when it fits beside the chat model, otherwise on the processor, which is slower, and Voice says so. It never unloads the chat model and never waits for Studio. *Settings → Voice* sets how long the voice engine stays loaded after it was last used (5 minutes by default) and can keep Voice on the processor.
+
 ## Download
 
 Go to **[harnessui.site](https://harnessui.site)** and click **Download**. It offers the installer for your computer first, from the latest release. Or pick the link for your computer; both always give the newest version:
@@ -56,11 +67,11 @@ Go to **[harnessui.site](https://harnessui.site)** and click **Download**. It of
 - **Windows:** [harnessUI-setup.exe](https://github.com/sugarhappy8/harnessUI/releases/latest/download/harnessUI-setup.exe)
 - **Mac (Apple silicon or Intel):** [harnessUI-universal.dmg](https://github.com/sugarhappy8/harnessUI/releases/latest/download/harnessUI-universal.dmg)
 
-The repository's **Releases** page has the same files, also under names with the version in them (`harnessUI_<version>_x64-setup.exe` and `harnessUI_<version>_universal.dmg`). Releases before 0.0.8 have only those, so until 0.0.8 is published the two links above lead to GitHub's "Not Found" page and harnessui.site says *Coming soon*; take the installer from the Releases page instead.
+The repository's **Releases** page has the same files, also under names with the version in them (`harnessUI_<version>_x64-setup.exe` and `harnessUI_<version>_universal.dmg`); releases before 0.0.8 have only those.
 
 **Updates.** From 0.0.8 on, harnessUI updates itself. Shortly after it starts, and every 6 hours while it runs, it asks github.com whether a newer version is out. If there is one, it downloads it in the background and checks its signature. When it is ready, a small box appears in the window: "Update ready", with *Restart and update*, *Later* and *What's new*. *Restart and update* closes the model and any running tools, installs the new version and opens harnessUI again. *Later* hides the box until the next time you open harnessUI. Nothing is installed until you choose to. On a Mac, drag harnessUI into the Applications folder and open it from there: a copy run from the disk image or straight from Downloads cannot update itself, and *Restart and update* says so. To stop the automatic check, untick *Check for updates automatically* in *Settings → General → Updates*; *Check now* there still works.
 
-**Have 0.0.7 or older?** Those versions cannot update themselves. Download 0.0.8 as above and install it once by hand. After that, updates come by themselves.
+**Have 0.0.7 or older?** Those versions cannot update themselves. Download the newest version as above and install it once by hand. After that, updates come by themselves.
 
 Builds of work in progress: every push also builds both installers in GitHub Actions. Open the **Actions** tab, pick the latest green **CI** run, and under **Artifacts** download `windows-installer` or `macos-dmg` (a zip that contains the `-setup.exe` or the `.dmg`). These builds cannot update themselves.
 
@@ -125,7 +136,7 @@ npm run lint && npm run typecheck && npm test
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
 
-For development without an installer on Linux, unpack the pinned CPU build of `llama-server` (it goes to `.cache/llama-linux/`, and the script prints that path), then point the app at it:
+For development without an installer on Linux, unpack the pinned CPU build of `llama-server` (it goes to `.cache/llama-linux/`, and the script prints that path), then point the app at it (Voice's engine is the same program, so this covers Voice too):
 
 ```bash
 python3 scripts/fetch_llama.py linux
@@ -145,11 +156,11 @@ python3 scripts/fetch_sd.py linux
 APP_DEV_SD_DIR="$PWD/.cache/sd-linux" APP_DEV_LLAMA_DIR="$PWD/.cache/llama-linux" npx tauri dev
 ```
 
-Contract tests against the real llama-server run when `LLAMA_SERVER_BIN` and `TEST_GGUF` are set (`python3 scripts/fetch_test_model.py` downloads the pinned test model), and against the Studio engine when `SD_CLI_BIN` names the `sd-cli` built above. Tests against the real rea, Kuna and Ghidra run when `REVERSE_PACK_CACHE` names a folder filled by `python3 -I scripts/pin_reverse.py --download-to DIR`. End-to-end tests that drive the real app are described in [e2e/README.md](e2e/README.md).
+Contract tests against the real llama-server run when `LLAMA_SERVER_BIN` and `TEST_GGUF` are set (`python3 scripts/fetch_test_model.py` downloads the pinned test model), Voice's when `TEST_VOICE_GGUF` and `TEST_VOICE_MMPROJ` are set too (`export $(python3 scripts/fetch_test_voice.py .cache/models/voice)` downloads a small voice model, Soprano 1.1 80M, and sets both), and against the Studio engine when `SD_CLI_BIN` names the `sd-cli` built above. Tests against the real rea, Kuna and Ghidra run when `REVERSE_PACK_CACHE` names a folder filled by `python3 -I scripts/pin_reverse.py --download-to DIR`. End-to-end tests that drive the real app are described in [e2e/README.md](e2e/README.md).
 
 ## Architecture in one paragraph
 
-A Tauri 2 app: a Rust core and a React + TypeScript webview with no privileges. The core runs llama.cpp's `llama-server` as a child process bound to 127.0.0.1, talks to it (or to any OpenAI-compatible endpoint you add) over HTTP, and exposes every tool, built-in or user-added, through MCP. Every tool call passes one policy engine that shows an approval card before anything runs. The details, the security model and the decisions behind them are in [ARCHITECTURE.md](ARCHITECTURE.md); the research behind it is in [docs/research/](docs/research/README.md).
+A Tauri 2 app: a Rust core and a React + TypeScript webview with no privileges. The core runs llama.cpp's `llama-server` as a child process bound to 127.0.0.1 (a second one speaks for Voice), talks to it (or to any OpenAI-compatible endpoint you add) over HTTP, and exposes every tool, built-in or user-added, through MCP. Every tool call passes one policy engine that shows an approval card before anything runs. The details, the security model and the decisions behind them are in [ARCHITECTURE.md](ARCHITECTURE.md); the research behind it is in [docs/research/](docs/research/README.md).
 
 | Path | What |
 |---|---|
@@ -157,7 +168,7 @@ A Tauri 2 app: a Rust core and a React + TypeScript webview with no privileges. 
 | `src-tauri/` | Tauri app: windows, capabilities, commands |
 | `crates/policy` | Path sandbox, permission rules, command classifier |
 | `crates/store` | SQLite storage, audit log, keychain |
-| `crates/runtime` | Process spawning, llama-server lifecycle, and the Studio engine (`sd-cli`) |
+| `crates/runtime` | Process spawning, llama-server lifecycle (and its speech requests for Voice), and the Studio engine (`sd-cli`) |
 | `crates/models` | GGUF reader, hardware detection, Hugging Face downloads |
 | `crates/mcp-host` | MCP connections and tool registry |
 | `crates/tools` | Built-in tools (files, terminal, git, skills, PDF text extraction worker) |
@@ -166,6 +177,7 @@ A Tauri 2 app: a Rust core and a React + TypeScript webview with no privileges. 
 | `crates/agent` | Providers, agent loop, tool-call parsing, context management, and Studio's cloud picture and video companies |
 | `crates/reverse` | Reverse engineering: rea, Kuna and Ghidra downloads, the allow-listed `reverse` tools and their path checks |
 | `crates/usage` | How busy the graphics card and processor are, read on this computer |
+| `crates/voice` | Voice's own code with no network: a clip's text in pieces, WAV files with their AI label, reading recordings and making the reference a voice is made from |
 
 The app's display name is `productName` in `src-tauri/tauri.conf.json`; everything else reads it from there, except the download names `harnessUI-setup.exe` and `harnessUI-universal.dmg` (`STABLE_WINDOWS` and `STABLE_MAC` in `release.yml`), which harnessui.site and the links under [Download](#download) use. They stay the same on purpose when the app is renamed.
 

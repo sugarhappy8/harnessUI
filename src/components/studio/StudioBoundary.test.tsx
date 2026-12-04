@@ -27,6 +27,11 @@ const { StudioBoundary } = await import("./StudioBoundary");
 const { StudioView } = await import("./StudioView");
 const { UiProviders } = await import("../ui/UiProviders");
 
+// [0.3.0 P1 item 14] The file's first test draws the whole Studio tree for the first time: 2.9 to
+// 4.6 s alone on a busy computer, against vitest's default of 5 s. A timeout of its own for this
+// file, as the middle cut's many-lists test has (commit 9bea589): a slow computer is not a fault.
+vi.setConfig({ testTimeout: 30_000 });
+
 Element.prototype.scrollIntoView ??= () => {};
 
 const INITIAL = useStudio.getState();

@@ -1,0 +1,204 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { createElement } from "react";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { SwitchField } from "./components/ui/SwitchField";
+
+// [0.3.0 P1 items 8 and 10] The theme's colours and the primary button's focus mark, read from
+// styles.css as text: jsdom draws nothing and knows no cascade layers. The ratios are WCAG's.
+const css = readFileSync(resolve(__dirname, "styles.css"), "utf8");
+
+/** The declarations of the first top-level block whose selector is `selector`. */
+function block(selector: string): string {
+  const at = css.indexOf(`${selector} {`);
+  expect(at, selector).toBeGreaterThanOrEqual(0);
+  return css.slice(css.indexOf("{", at) + 1, css.indexOf("}", at));
+}
+
+/** The value of `--name` in a block's declarations. */
+function token(decls: string, name: string): string {
+  const value = new RegExp(`--${name}:\\s*([^;]+);`).exec(decls)?.[1]?.trim();
+  expect(value, `--${name}`).toBeTruthy();
+  return value!;
+}
+
+type Rgb = [number, number, number];
+const rgb = (hex: string): Rgb => {
+  expect(hex, "a #rrggbb colour").toMatch(/^#[0-9a-f]{6}$/i);
+  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as Rgb;
+};
+const luminance = (c: Rgb) => {
+  const [r, g, b] = c.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)) as Rgb;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const ratio = (a: Rgb, b: Rgb) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+  return (hi + 0.05) / (lo + 0.05);
+};
+/** `colour` at `alpha` over `ground`, as the browser blends a see-through colour. */
+const over = (colour: Rgb, alpha: number, ground: Rgb): Rgb => colour.map((v, i) => alpha * v + (1 - alpha) * ground[i]!) as Rgb;
+
+const LIGHT = block(":root");
+const DARK = block(':root[data-theme="dark"]');
+const DARK_BY_SYSTEM = block('  :root:not([data-theme="light"])');
+
+/** The see-through part of the focus ring's colour: `color-mix(in srgb, var(--focus) N%, transparent)`. */
+function ringAlpha(): number {
+  const mix = /^color-mix\(in srgb, var\(--focus\) (\d+)%, transparent\)$/.exec(token(css, "focus-ring"));
+  expect(mix, "--focus-ring mixes --focus with transparent").toBeTruthy();
+  return Number(mix![1]) / 100;
+}
+
+describe("the theme's colours (0.3.0 P1)", () => {
+  // The page (`--bg`), Studio's grey (`--bg-subtle`, the chat's page since 0.3.0) and a card.
+  const grounds = (theme: string) => ["bg", "bg-subtle", "surface"].map((name) => rgb(token(theme, name)));
+
+  it("sets warning and danger words on their own 10 % and 20 % grounds at 4.5:1 or more", () => {
+    // *Allow all* and *Full access* in the header (`bg-warning/10 text-warning`, under the
+    // pointer `bg-warning/20`), and the same pattern elsewhere.
+    for (const [theme, decls] of [["light", LIGHT], ["dark", DARK]] as const) {
+      for (const name of ["warning", "danger"]) {
+        const words = rgb(token(decls, name));
+        for (const ground of grounds(decls)) {
+          for (const alpha of [0.1, 0.2]) {
+            const shown = ratio(words, over(words, alpha, ground));
+            expect(shown, `${theme} ${name} on its ${alpha * 100} % ground over ${ground}`).toBeGreaterThanOrEqual(4.5);
+          }
+        }
+      }
+    }
+  });
+
+  it("draws the focus ring at 3:1 or more against white, the page and the grey, in both themes", () => {
+    const alpha = ringAlpha();
+    for (const [theme, decls] of [["light", LIGHT], ["dark", DARK]] as const) {
+      const focus = rgb(token(decls, "focus"));
+      const behind = [...grounds(decls), ...(theme === "light" ? [rgb("#ffffff")] : [])];
+      for (const ground of behind) {
+        expect(ratio(over(focus, alpha, ground), ground), `${theme} ring over ${ground}`).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+
+  it("keeps the dark theme the same whether the system or the person picked it", () => {
+    for (const name of ["warning", "danger", "focus", "bg", "bg-subtle", "surface"]) {
+      expect(token(DARK_BY_SYSTEM, name), name).toBe(token(DARK, name));
+    }
+  });
+
+  it("names the ring's colour once, for every focus ring", () => {
+    expect(css).toMatch(/--color-focus-ring:\s*var\(--focus-ring\);/);
+  });
+});
+
+describe("the primary button's focus mark (0.3.0 P1)", () => {
+  // `.btn-primary`'s own shadow is unlayered CSS, so it covers FOCUS_RING's ring (a box-shadow
+  // in the utilities layer), and FOCUS_RING's `outline-hidden` takes away the page's outline:
+  // a primary button showed no focus at all. An unlayered outline beats both.
+  it("is an outline in the theme's focus colour, outside the cascade layers", () => {
+    const at = css.indexOf(".btn-primary:focus-visible {");
+    expect(at).toBeGreaterThanOrEqual(0);
+    // Not inside any `@layer` block: every brace opened before it is closed.
+    const before = css.slice(0, at);
+    expect(before.split("{").length).toBe(before.split("}").length);
+    const rule = css.slice(at, css.indexOf("}", at));
+    expect(rule).toMatch(/outline:\s*2px solid var\(--focus\);/);
+    expect(rule).toMatch(/outline-offset:\s*2px;/);
+  });
+});
+
+// [0.3.0 VP2 item 15] A switch that is off was a track of --bg-muted on the dialog's white or
+// near-black: 1.2:1 in light and 1.1:1 in dark, so in dark the switch all but vanished, and its
+// thumb (the dialog's own colour) with it. The off track is filled with --switch-off, 3:1 or more
+// against the page, the grey and a dialog (WCAG 1.4.11), and the thumb stands out from it the same.
+describe("an off switch (0.3.0 VP2)", () => {
+  afterEach(cleanup);
+  const grounds = (theme: string) => ["bg", "bg-subtle", "surface"].map((name) => [name, rgb(token(theme, name))] as const);
+
+  it("has a track at 3:1 or more against the page, the grey and a dialog, in both themes", () => {
+    for (const [theme, decls] of [["light", LIGHT], ["dark", DARK]] as const) {
+      const off = rgb(token(decls, "switch-off"));
+      for (const [name, ground] of grounds(decls)) {
+        expect(ratio(off, ground), `${theme} off track on --${name}`).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+
+  it("keeps the dark one the same whether the system or the person picked it", () => {
+    expect(token(DARK_BY_SYSTEM, "switch-off")).toBe(token(DARK, "switch-off"));
+    expect(css).toMatch(/--color-switch-off:\s*var\(--switch-off\);/);
+  });
+
+  it("is what SwitchField's track is filled with while off, its thumb in the dialog's colour on it", () => {
+    render(createElement(SwitchField, { label: "Read replies aloud", checked: false, onChange: () => undefined }));
+    const track = screen.getByRole("switch", { name: "Read replies aloud" });
+    expect(track.className).toMatch(/(^|\s)bg-switch-off(\s|$)/);
+    expect(track.className).not.toMatch(/(^|\s)bg-bg-muted(\s|$)/);
+    expect(track.className).toMatch(/data-\[state=checked\]:bg-accent/);
+    expect(track.firstElementChild!.className).toMatch(/(^|\s)bg-surface(\s|$)/);
+  });
+});
+
+// WW2 R2-24: a solid danger button (Stop, Delete, Remove, Make a new key) set white words on
+// --danger: 7.2:1 on light's dark red, but 2.8:1 on dark's light red. --danger-fg is the theme's
+// own colour for them, as --accent-fg is for the accent; a hover that dimmed or brightened the
+// button lowered it further, so the hover only moves the red away from the words.
+describe("a solid danger button (WW2 R2-24)", () => {
+  const THEMES = [
+    ["light", LIGHT],
+    ["dark", DARK],
+  ] as const;
+  /** `--danger-hover`: `color-mix(in srgb, var(--danger) N%, black|white)`. */
+  function hover(decls: string): Rgb {
+    const mix = /^color-mix\(in srgb, var\(--danger\) (\d+)%, (black|white)\)$/.exec(token(decls, "danger-hover"));
+    expect(mix, "--danger-hover mixes --danger with black or white").toBeTruthy();
+    const other: Rgb = mix![2] === "black" ? [0, 0, 0] : [1, 1, 1];
+    return over(rgb(token(decls, "danger")), Number(mix![1]) / 100, other);
+  }
+
+  it("sets its words at 4.5:1 or more, and its icons at 3:1, on the red, also under the pointer", () => {
+    for (const [theme, decls] of THEMES) {
+      const words = rgb(token(decls, "danger-fg"));
+      const red = rgb(token(decls, "danger"));
+      expect(ratio(words, red), `${theme} words on --danger`).toBeGreaterThanOrEqual(4.5);
+      // Under the pointer it reads no worse than at rest.
+      expect(ratio(words, hover(decls)), `${theme} words on --danger-hover`).toBeGreaterThanOrEqual(ratio(words, red));
+    }
+  });
+
+  it("keeps the dark ones the same whether the system or the person picked it, each named once", () => {
+    for (const name of ["danger-fg", "danger-hover"]) {
+      expect(token(DARK_BY_SYSTEM, name), name).toBe(token(DARK, name));
+      expect(css).toMatch(new RegExp(`--color-${name}:\\s*var\\(--${name}\\);`));
+    }
+  });
+
+  it("is drawn with them everywhere, never white words or a hover that dims or brightens it", () => {
+    const sources: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = resolve(dir, entry.name);
+        if (entry.isDirectory()) walk(path);
+        else if (/\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) sources.push(path);
+      }
+    };
+    walk(__dirname);
+    const solid: string[] = [];
+    for (const path of sources) {
+      readFileSync(path, "utf8")
+        .split("\n")
+        .forEach((line, i) => {
+          // A solid red with words or an icon on it: `bg-danger` itself, not `bg-danger/10`.
+          if (!/(^|[\s"'`])bg-danger([\s"'`]|$)/.test(line) || !/(^|\s)text-/.test(line)) return;
+          const at = `${path.slice(__dirname.length + 1)}:${i + 1}`;
+          solid.push(at);
+          expect(line, at).toMatch(/(^|\s)text-danger-fg([\s"'`]|$)/);
+          expect(line, at).not.toMatch(/text-white|hover:(brightness|opacity)/);
+        });
+    }
+    // Stop, Delete this chat, Remove, Make a new key, Delete artifact, a model's danger answer,
+    // Studio's destructive confirm and the computer-use indicator's Stop.
+    expect(solid.length).toBeGreaterThanOrEqual(8);
+  });
+});

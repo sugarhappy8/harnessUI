@@ -35,13 +35,16 @@ use models::gen_catalog::{Commercial, GateMode, GenEntry, GenGate, GenKind, GenL
 use models::gen_eta::{self, FitWord};
 use models::gen_fit::{GenFit, GenSize};
 use models::gen_search::{repo_licence, verdict_hint};
-use models::hf::{HfClient, RepoSummary, uploader_text};
+use models::hf::{HfClient, RepoSummary};
 use models::sd::candidates::candidates;
 use models::sd::detect::SdVersion;
 use models::sd::matching::{RecipeKind, in_scope_recipes, kind_of, recipes_for};
 use models::sd::{CannotRunReason, FileLabel, Verdict, verdict_of};
 use tauri::{AppHandle, Manager, State};
 
+use super::apart::{
+    Installed, Listed, Place, choice_names, file_name, tell_apart, tell_installed_apart,
+};
 use super::deps::{AppHardware, LocalHardware, with_device_free};
 use super::detect::DetectService;
 use super::engine_cmd::{self, EngineNeed};
@@ -155,8 +158,10 @@ pub async fn local_models(deps: &LocalCmdDeps) -> AppResult<LocalModelsDto> {
             lora_base: entry.version.map(SdVersion::lora_family),
             source: row.source.as_str().to_owned(),
             in_place: in_place(&deps.models_dir, row),
+            apart: None,
         });
     }
+    say_what_tells_apart(&mut installed, &rows);
     // A recommended entry is installed by its row's catalog id, or by its id: a row the person
     // set up again (*Set it up yourself*) keeps the entry's id but is their own, with no
     // catalog id. Its card then offers no Download that would replace their set-up.
@@ -329,7 +334,61 @@ fn unreadable(deps: &LocalCmdDeps, row: &store::GenModel) -> InstalledLocalDto {
         lora_base: version.map(SdVersion::lora_family),
         source: row.source.as_str().to_owned(),
         in_place: in_place(&deps.models_dir, row),
+        apart: None,
     }
+}
+
+/// Task M1: gives each of `installed` (one per row of `rows`, in order) what tells it from
+/// another installed model of its name, every kind counted, from where its model file is
+/// ([`model_place`]).
+fn say_what_tells_apart(installed: &mut [InstalledLocalDto], rows: &[store::GenModel]) {
+    let places: Vec<Option<(String, String, bool)>> = rows.iter().map(model_place).collect();
+    let listed: Vec<Installed<'_>> = installed
+        .iter()
+        .zip(&places)
+        .map(|(dto, place)| Installed {
+            name: &dto.name,
+            place: place.as_ref().map(|(repo, path, disk)| {
+                if *disk {
+                    Place::Disk(path)
+                } else {
+                    Place::Hub { repo, path }
+                }
+            }),
+        })
+        .collect();
+    let said = tell_installed_apart(&listed);
+    for (dto, apart) in installed.iter_mut().zip(said) {
+        dto.apart = apart;
+    }
+}
+
+/// Where installed model `row`'s model file is, as `(repository, path, on this computer)`: a
+/// searched file's repository and path from its id (`hf:<owner>/<repo>:<path>`); else its
+/// first part of role `diffusion` or `model`: the file on this computer it uses where it is
+/// (or Studio's copy of it), or its repository and path. `None` when its parts do not say.
+fn model_place(row: &store::GenModel) -> Option<(String, String, bool)> {
+    if let Some((repo, path)) = row.id.strip_prefix("hf:").and_then(|r| r.split_once(':')) {
+        return Some((repo.to_owned(), path.to_owned(), false));
+    }
+    let main = row.parts.as_array()?.iter().find(|p| {
+        let role = p
+            .get("role")
+            .cloned()
+            .map(serde_json::from_value::<models::gen_catalog::GenRole>);
+        matches!(
+            role,
+            Some(Ok(
+                models::gen_catalog::GenRole::Diffusion | models::gen_catalog::GenRole::Model
+            ))
+        )
+    })?;
+    let text = |key: &str| main.get(key).and_then(serde_json::Value::as_str);
+    if let Some(local) = text("local") {
+        return Some((String::new(), local.to_owned(), true));
+    }
+    let (repo, path) = (text("repo")?, text("path")?);
+    (!repo.is_empty()).then(|| (repo.to_owned(), path.to_owned(), false))
 }
 
 /// Whether recipe `recipe_id` takes a high-noise part, and LoRAs; neither for a recipe the
@@ -552,35 +611,55 @@ pub async fn local_repo(deps: &LocalCmdDeps, repo: &str) -> AppResult<LocalRepoD
     Ok(repo_dto(deps, &read, card.ok().as_deref()).await)
 }
 
-/// The first paragraph of a model card after its front matter, made safe and cut at 400
-/// characters (`hf::uploader_text`); headings, pictures and HTML lines are passed over.
-/// `None` when it has none.
-fn card_summary(card: &str) -> Option<String> {
-    let mut lines = card.lines().peekable();
-    if lines.peek().is_some_and(|l| l.trim() == "---") {
-        lines.next();
-        for line in lines.by_ref() {
-            if line.trim() == "---" {
-                break;
-            }
-        }
+/// Whether a repository's file with `label` is among the files its page lists under the main
+/// file's choices (the webview's `listed`, and its LoRAs): a LoRA, an extra part, a file
+/// Studio can't run, or one not read for the budget or a failed read. A file that works is a
+/// choice, or part of one; one that needs a token or the model's terms is not listed.
+fn listed_under_the_choices(label: &FileLabel) -> bool {
+    match label {
+        FileLabel::Lora { .. } | FileLabel::Extra { .. } | FileLabel::CannotRun { .. } => true,
+        FileLabel::NotRead { reason } => matches!(
+            reason,
+            models::sd::NotRead::Budget | models::sd::NotRead::Failed
+        ),
+        FileLabel::Works { .. } => false,
     }
-    let paragraph: Vec<&str> = lines
-        .map(str::trim)
-        .skip_while(|l| l.is_empty() || !is_prose(l))
-        .take_while(|l| !l.is_empty() && is_prose(l))
-        .collect();
-    let text = uploader_text(&paragraph.join(" "), 400);
-    (!text.is_empty()).then_some(text)
 }
 
-/// A line of a paragraph: not a heading, a picture, an HTML tag or a rule.
-fn is_prose(line: &str) -> bool {
-    !(line.starts_with('#')
-        || line.starts_with("![")
-        || line.starts_with('<')
-        || line.starts_with("---")
-        || line.starts_with("```"))
+/// Names each main file's choice ([`choice_names`]), then gives every file the page shows
+/// under a name another file on it has what tells the two apart ([`tell_apart`]). The page is
+/// one list: the choices, by the names they show, and the files of `views` listed under them,
+/// by their files' names. So a choice named by a file name that a file under the choices has
+/// says its folder, as that file does.
+fn name_and_tell_apart(files: &mut [LocalFileChoiceDto], views: &mut [RepoFileDto]) {
+    let names = choice_names(
+        &files
+            .iter()
+            .map(|f| (f.file.as_str(), f.quant.as_str()))
+            .collect::<Vec<_>>(),
+    );
+    let rows: Vec<usize> = (0..views.len())
+        .filter(|&i| listed_under_the_choices(&views[i].label))
+        .collect();
+    let choices = files.iter().zip(&names).map(|(f, name)| Listed {
+        name,
+        format: Some(&f.quant),
+        path: &f.file,
+    });
+    let under_them = rows.iter().map(|&i| Listed {
+        name: file_name(&views[i].path),
+        format: views[i].quant.as_deref(),
+        path: &views[i].path,
+    });
+    let mut of_choices = tell_apart(&choices.chain(under_them).collect::<Vec<_>>());
+    let of_rows = of_choices.split_off(files.len());
+    for ((file, name), apart) in files.iter_mut().zip(names).zip(of_choices) {
+        file.name = name;
+        file.apart = apart;
+    }
+    for (i, apart) in rows.into_iter().zip(of_rows) {
+        views[i].apart = apart;
+    }
 }
 
 /// What a repository offers, from what reading it found (`read`) and its model card: every
@@ -606,13 +685,9 @@ async fn repo_dto(deps: &LocalCmdDeps, read: &ReadRepo, card: Option<&str>) -> L
         size_bytes: size_of(path),
         quant: models::files::quant_label(path),
         label: label.clone(),
+        apart: None,
     };
-    let file_views: Vec<RepoFileDto> = reading.labels.iter().map(view).collect();
-    let loras = file_views
-        .iter()
-        .filter(|f| matches!(f.label, FileLabel::Lora { .. }))
-        .cloned()
-        .collect();
+    let mut file_views: Vec<RepoFileDto> = reading.labels.iter().map(view).collect();
     let has_high = reading.labels.values().any(|l| {
         matches!(
             l,
@@ -653,12 +728,20 @@ async fn repo_dto(deps: &LocalCmdDeps, read: &ReadRepo, card: Option<&str>) -> L
         };
         files.push(LocalFileChoiceDto {
             file: path.clone(),
+            name: String::new(),
             quant,
             label: label.clone(),
             plan,
             best: false,
+            apart: None,
         });
     }
+    name_and_tell_apart(&mut files, &mut file_views);
+    let loras = file_views
+        .iter()
+        .filter(|f| matches!(f.label, FileLabel::Lora { .. }))
+        .cloned()
+        .collect();
     files.sort_by(|a, b| {
         b.plan
             .total_bytes
@@ -702,7 +785,7 @@ async fn repo_dto(deps: &LocalCmdDeps, read: &ReadRepo, card: Option<&str>) -> L
         repo: detail.id.clone(),
         commit: detail.commit.clone(),
         author: owner(&detail.id).to_owned(),
-        summary: card.and_then(card_summary),
+        summary: card.and_then(super::card::summary),
         verdict,
         files,
         loras,
@@ -848,7 +931,7 @@ pub(crate) fn plan(
     entry: GenEntry,
     setup: Option<&models::sd::setup::SetupPlan>,
 ) -> AppResult<DownloadPlan> {
-    let used = deps.installed_files.except(&entry.id);
+    let used = deps.installed_files.except(&entry.id, &deps.models_dir);
     let mut plan = plan_download(
         entry,
         setup,
@@ -894,7 +977,7 @@ fn parts_dto(plan: &DownloadPlan) -> Vec<PartDto> {
         .collect()
 }
 
-fn licence_dto(licence: &GenLicence) -> LicenceDto {
+pub(crate) fn licence_dto(licence: &GenLicence) -> LicenceDto {
     LicenceDto {
         id: licence.id.clone(),
         name: licence.name.clone(),
@@ -1177,6 +1260,7 @@ pub(crate) mod tests {
     use crate::dto::{EngineStatusDto, LocalEntryDto, RunDto};
     use crate::dto::{SlotFile, SlotOverride};
     use crate::error::AppResult;
+    use crate::studio::apart::ModelApart;
     use crate::studio::deps::{
         Clock, Endpoint, ForeignFetch, LocalHardware, ProviderSource, StudioSink,
     };
@@ -1976,6 +2060,103 @@ pub(crate) mod tests {
             local.installed_bytes,
             klein().total_bytes() + other.parts[0].size
         );
+    }
+
+    /// Task M1: two installed files of one repository got one name ("<repository> (BF16)"),
+    /// and two files from this computer one name (their file's): each says what tells it from
+    /// the other, its folder; a name no other installed model has says nothing. The names
+    /// stay as saved.
+    #[tokio::test]
+    async fn installed_models_of_one_name_say_what_tells_them_apart() {
+        let scratch = Scratch::new();
+        let deps = deps(gpu(8, 32), &scratch);
+        install_starter(&deps.store, &klein()).await;
+        let part = |path: &str| GenPart {
+            role: GenRole::Diffusion,
+            repo: "someone/Qwen-GGUF".into(),
+            revision: "e".repeat(40),
+            path: path.into(),
+            size: 1_000,
+            sha256: "f".repeat(64),
+            license: "apache-2.0".into(),
+            local: None,
+            folder: None,
+        };
+        for folder in ["turbo", "base"] {
+            let path = format!("{folder}/qwen-BF16.gguf");
+            let id = format!("hf:someone/Qwen-GGUF:{path}");
+            install(
+                &deps.store,
+                &deps.models_dir,
+                &id,
+                None,
+                "Qwen-GGUF (BF16)",
+                "a-future-family",
+                &[&part(&path)],
+            )
+            .await;
+        }
+        for (sha, folder) in [("a", "flux"), ("b", "qwen")] {
+            let file = scratch.path().join(folder).join("model.gguf");
+            let main = GenPart {
+                repo: String::new(),
+                revision: String::new(),
+                path: "model.gguf".into(),
+                local: Some(file.clone()),
+                license: String::new(),
+                ..part("model.gguf")
+            };
+            let mut saved = serde_json::to_value(&main).unwrap();
+            saved["file"] = json!(file.display().to_string());
+            deps.store
+                .insert_gen_model(store::NewGenModel {
+                    id: format!("local:{}", sha.repeat(16)),
+                    catalog_id: None,
+                    name: "model.gguf".into(),
+                    kind: "image".into(),
+                    family: "a-future-family".into(),
+                    recipe_id: None,
+                    parts: json!([saved]),
+                    size_bytes: 1_000,
+                    source: store::GenSource::Import,
+                })
+                .await
+                .unwrap();
+        }
+
+        let local = local_models(&deps).await.unwrap();
+        let said = |id: &str| {
+            let row = local.installed.iter().find(|m| m.id == id).unwrap();
+            (row.name.clone(), row.apart.clone())
+        };
+        let folder = |end: &str| Some(ModelApart::Folder(end.into()));
+        assert_eq!(said(KLEIN), (klein().name, None));
+        assert_eq!(
+            said("hf:someone/Qwen-GGUF:turbo/qwen-BF16.gguf"),
+            ("Qwen-GGUF (BF16)".into(), folder("turbo"))
+        );
+        assert_eq!(
+            said("hf:someone/Qwen-GGUF:base/qwen-BF16.gguf"),
+            ("Qwen-GGUF (BF16)".into(), folder("base"))
+        );
+        assert_eq!(
+            said(&format!("local:{}", "a".repeat(16))),
+            ("model.gguf".into(), folder("flux"))
+        );
+        assert_eq!(
+            said(&format!("local:{}", "b".repeat(16))),
+            ("model.gguf".into(), folder("qwen"))
+        );
+        // It goes to the webview as the lists read it.
+        let row = serde_json::to_value(&local.installed).unwrap();
+        let apart: Vec<&Value> = row
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| &m["apart"])
+            .collect();
+        assert!(apart.contains(&&json!({"folder": "turbo"})), "{apart:?}");
+        assert!(apart.contains(&&Value::Null), "{apart:?}");
     }
 
     /// An installed model this build cannot read (its catalog entry gone and its family
@@ -3263,6 +3444,124 @@ pub(crate) mod tests {
         );
     }
 
+    /// Known item D15: files a repository's page lists under one name say what tells them
+    /// apart (`studio::apart`). Two main files of one name in folders of their own, beside one
+    /// named by a quantisation no other choice has; and among the files under them two
+    /// decoders of one name, beside a file whose name no other has.
+    #[tokio::test]
+    async fn files_listed_under_one_name_say_what_tells_them_apart() {
+        use crate::studio::apart::Apart;
+        let scratch = Scratch::new();
+        let kontext = Some("flux1-kontext");
+        let repo = TestRepo::new("someone/two-versions")
+            .file("turbo/kontext.gguf", 6_931_817_760.0, kontext)
+            .file("base/kontext.gguf", 6_931_817_760.0, kontext)
+            .file("flux1-kontext-dev-Q8_0.gguf", 12_708_163_776.0, kontext)
+            .file("turbo/vae/ae.safetensors", 335_304_388.0, None)
+            .file("base/vae/ae.safetensors", 335_304_388.0, None)
+            .file("old.ckpt", 4_265_380_512.0, None)
+            .plain("README.md");
+        let hub = hub(vec![repo]).await;
+        let r = local_repo(
+            &repo_deps(&hub, gpu(24, 64), &scratch),
+            "someone/two-versions",
+        )
+        .await
+        .unwrap();
+        let folder = |end: &str| Some(Apart::Folder(end.to_owned()));
+        // The choices, largest set-up first: one named by its quantisation, two by the file
+        // name they share, each of those with its folder.
+        assert_eq!(
+            r.files
+                .iter()
+                .map(|f| (f.file.as_str(), f.name.as_str(), f.apart.clone()))
+                .collect::<Vec<_>>(),
+            [
+                ("flux1-kontext-dev-Q8_0.gguf", "Q8_0", None),
+                ("base/kontext.gguf", "kontext.gguf", folder("base")),
+                ("turbo/kontext.gguf", "kontext.gguf", folder("turbo")),
+            ]
+        );
+        // The files under them: the two decoders say their folders, as far up as differs.
+        let apart = |path: &str| {
+            let view = r.file_views.iter().find(|v| v.path == path);
+            view.unwrap_or_else(|| panic!("{path} is not labelled"))
+                .apart
+                .clone()
+        };
+        assert_eq!(apart("turbo/vae/ae.safetensors"), folder("turbo/vae"));
+        assert_eq!(apart("base/vae/ae.safetensors"), folder("base/vae"));
+        assert_eq!(apart("old.ckpt"), None);
+        // A main file is a choice, not one of the files under them.
+        assert_eq!(apart("turbo/kontext.gguf"), None);
+        assert_eq!(apart("base/kontext.gguf"), None);
+        // The webview reads them as `name` and `apart`.
+        let sent = serde_json::to_value(&r).unwrap();
+        assert_eq!(sent["files"][1]["name"], "kontext.gguf");
+        assert_eq!(sent["files"][1]["apart"], json!({"folder": "base"}));
+        assert_eq!(sent["files"][0]["apart"], Value::Null);
+        let decoder = sent["fileViews"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["path"] == "base/vae/ae.safetensors")
+            .unwrap();
+        assert_eq!(decoder["apart"], json!({"folder": "base/vae"}));
+    }
+
+    /// Known item D15, fix round 1 (the reported page: a main file
+    /// `diffusion_pytorch_model.safetensors` in a folder named after its precision, beside
+    /// three files of that name under the choices): the page is one list. A choice whose name
+    /// a file under the choices has says its folder, as that file does.
+    #[tokio::test]
+    async fn a_choice_says_its_folder_when_a_file_under_the_choices_has_its_name() {
+        use crate::studio::apart::Apart;
+        let scratch = Scratch::new();
+        let kontext = Some("flux1-kontext");
+        let repo = TestRepo::new("someone/one-name")
+            .file("kontext-BF16.gguf", 12_708_163_776.0, kontext)
+            .file("kontext-BF16/model.gguf", 12_708_163_000.0, kontext)
+            .file("kontext-Q4_K_M.gguf", 6_931_817_760.0, kontext)
+            // Nothing is served for these two: not read, and listed under the choices.
+            .file("kontext-FP8-other/model.gguf", 6_000_000_000.0, None)
+            .file("kontext-INT8-other/model.gguf", 5_000_000_000.0, None);
+        let hub = hub(vec![repo]).await;
+        let r = local_repo(&repo_deps(&hub, gpu(24, 64), &scratch), "someone/one-name")
+            .await
+            .unwrap();
+        let folder = |end: &str| Some(Apart::Folder(end.to_owned()));
+        // Two choices of one precision are named by their files; the one whose file's name
+        // the two unread files have says its folder.
+        assert_eq!(
+            r.files
+                .iter()
+                .map(|f| (f.file.as_str(), f.name.as_str(), f.apart.clone()))
+                .collect::<Vec<_>>(),
+            [
+                ("kontext-BF16.gguf", "kontext-BF16.gguf", None),
+                (
+                    "kontext-BF16/model.gguf",
+                    "model.gguf",
+                    folder("kontext-BF16")
+                ),
+                ("kontext-Q4_K_M.gguf", "Q4_K_M", None),
+            ]
+        );
+        let view = |path: &str| {
+            let view = r.file_views.iter().find(|v| v.path == path);
+            view.unwrap_or_else(|| panic!("{path} is not labelled"))
+        };
+        for (path, end) in [
+            ("kontext-FP8-other/model.gguf", "kontext-FP8-other"),
+            ("kontext-INT8-other/model.gguf", "kontext-INT8-other"),
+        ] {
+            assert!(listed_under_the_choices(&view(path).label), "{path}");
+            assert_eq!(view(path).apart, folder(end), "{path}");
+        }
+        // The choice's own file is not listed again under the choices: nothing said there.
+        assert_eq!(view("kontext-BF16/model.gguf").apart, None);
+    }
+
     #[tokio::test]
     async fn a_repo_shows_its_cards_first_paragraph() {
         let scratch = Scratch::new();
@@ -3271,16 +3570,19 @@ pub(crate) mod tests {
         let r = local_repo(&repo_deps(&hub, gpu(12, 32), &scratch), KONTEXT)
             .await
             .unwrap();
+        // Plain words: the emphasis marks are gone, the square brackets of a name stay
+        // (`studio::card` has the rules).
         assert_eq!(
             r.summary.as_deref(),
-            Some("Quantised **FLUX.1 Kontext [dev]** for stable-diffusion.cpp.[U+202E]")
+            Some("Quantised FLUX.1 Kontext [dev] for stable-diffusion.cpp.[U+202E]")
         );
-        assert_eq!(card_summary("---\na: b\n---\n# Only a heading\n"), None);
-        assert_eq!(card_summary("Plain text."), Some("Plain text.".to_owned()));
-        assert_eq!(
-            card_summary(&"word ".repeat(200)).unwrap().chars().count(),
-            400
-        );
+        // A card with nothing to read (a row of badges) gives no summary.
+        let badges = "[![Playground](https://img.shields.io/badge/Playground-Try_it-2563eb)](https://example.com/playground)\n";
+        let badges_only = self::hub(vec![flux_kontext_repo(&["Q4_K_M"]).card(badges)]).await;
+        let r = local_repo(&repo_deps(&badges_only, gpu(12, 32), &scratch), KONTEXT)
+            .await
+            .unwrap();
+        assert_eq!(r.summary, None);
     }
 
     /// A file on this computer is planned from its header, its parts from the companion
@@ -3683,6 +3985,7 @@ pub(crate) mod tests {
                 }],
                 gen_models: Vec::new(),
                 loras: Vec::new(),
+                voice: Vec::new(),
             })
         };
         for files_use in [FilesUse::Show, FilesUse::Write] {

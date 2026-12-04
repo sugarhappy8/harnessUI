@@ -20,6 +20,7 @@ import type {
   LocalRepo,
   LocalSearchHit,
   Lora,
+  ModelApart,
   Part,
   PlannedSlot,
   SetupPlan,
@@ -54,6 +55,12 @@ const klein = LOCAL.recommended.find((e) => e.id === "flux2-klein-4b-q4")!;
 const zimage = LOCAL.recommended.find((e) => e.id === "z-image-turbo-q4")!;
 const wan = LOCAL.recommended.find((e) => e.id === "wan22-ti2v-5b-fast-q6")!;
 const apache = zimage.licence;
+
+/** The reported repository (known item D15), and the names Studio gives its files once
+ *  installed: by the repository and the quantisation its name says, or by the repository alone. */
+const QWEN_REPO = "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized";
+const QWEN_BF16 = "Qwen-Image-2.1-Uncensored-Omni-Quantized (BF16)";
+const QWEN_BARE = "Qwen-Image-2.1-Uncensored-Omni-Quantized";
 
 /** A licence of another kind than Apache-2.0's. */
 function licence(patch: Partial<Licence>): Licence {
@@ -108,7 +115,7 @@ function supported(patch: Partial<LocalRepo> = {}): LocalRepo {
     author: "someone",
     summary: null,
     verdict: { works: { version: "z-image", kind: "picture", recipe: null } },
-    files: [{ file: "z-image-turbo-Q5_K_M.gguf", quant: "Q5_K_M", label: works, plan: plan(), best: true }],
+    files: [{ file: "z-image-turbo-Q5_K_M.gguf", name: "Q5_K_M", quant: "Q5_K_M", label: works, plan: plan(), best: true, apart: null }],
     loras: [],
     fileViews: [],
     licence: apache,
@@ -283,7 +290,7 @@ describe("the pieces", () => {
 
   it("a gated repository whose files could not be read needs a token, or its terms", () => {
     const unread = (reason: "needsToken" | "needsTerms" | "budget"): LocalRepo =>
-      supported({ files: [], fileViews: [{ path: "m.gguf", sizeBytes: 1, quant: null, label: { notRead: { reason } } }] });
+      supported({ files: [], fileViews: [{ path: "m.gguf", sizeBytes: 1, quant: null, label: { notRead: { reason } }, apart: null }] });
     expect(gateProblem(unread("needsToken"))).toBe("hf_needs_token");
     expect(gateProblem(unread("needsTerms"))).toBe("hf_needs_terms");
     expect(gateProblem(unread("budget"))).toBeNull();
@@ -714,6 +721,48 @@ describe("Get models", () => {
     within(section("On this computer")).getByRole("article", { name: "FLUX.2 klein 4B" });
   });
 
+  // Known item D15, fix round 1: two files of one repository, installed, get one model name.
+  it("two installed models of one name each say what tells them apart, read with the name", async () => {
+    const row = LOCAL.installed.find((m) => m.id === "flux2-klein-4b-q4")!;
+    // What tells them apart, as the backend says it (Task M1: `InstalledLocal.apart`).
+    const twin = (path: string, apart: ModelApart): InstalledLocal => {
+      const id = `hf:${QWEN_REPO}:${path}`;
+      return { ...row, id, name: QWEN_BF16, source: "search", model: { ...row.model, id, displayName: QWEN_BF16 }, apart };
+    };
+    const top = twin("qwen-image-2.1-step90000-BF16.gguf", { folder: "" });
+    const deep = twin("qwen-image-2.1-step90000-BF16/diffusion_pytorch_model.safetensors", { folder: "qwen-image-2.1-step90000-BF16" });
+    await showLocal({ ...LOCAL, installed: [top, deep, ...LOCAL.installed] });
+    const here = section("On this computer");
+    const a = within(here).getByRole("article", { name: `${QWEN_BF16} (Top folder)` });
+    const b = within(here).getByRole("article", { name: `${QWEN_BF16} (Folder: qwen-image-2.1-step90000-BF16)` });
+    // Beside the name, in its heading, muted.
+    const said = within(within(a).getByRole("heading")).getByText("Top folder");
+    expect(said.closest("[data-apart]")!.className).toContain("text-fg-muted");
+    within(within(b).getByRole("heading")).getByText("Folder: qwen-image-2.1-step90000-BF16");
+    // Delete asks about the one it deletes.
+    await click(within(b).getByRole("button", { name: "Delete" }));
+    within(screen.getByRole("alertdialog")).getByText(`Delete ${QWEN_BF16} (Folder: qwen-image-2.1-step90000-BF16)?`);
+    await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
+    // A name of its own says nothing more.
+    const k = within(here).getByRole("article", { name: "FLUX.2 klein 4B" });
+    expect(k.querySelector("[data-apart]")).toBeNull();
+  });
+
+  // Task M1: two files from this computer of one name, added from two folders.
+  it("two models added from this computer under one name each say their folder", async () => {
+    const row = LOCAL.installed.find((m) => m.id === "flux2-klein-4b-q4")!;
+    const added = (sha: string, folder: string): InstalledLocal => {
+      const id = `local:${sha.repeat(16)}`;
+      return { ...row, id, name: "model.gguf", source: "import", inPlace: true, model: { ...row.model, id, displayName: "model.gguf" }, apart: { folder } };
+    };
+    await showLocal({ ...LOCAL, installed: [added("a", "flux"), added("b", "qwen"), ...LOCAL.installed] });
+    const here = section("On this computer");
+    const flux = within(here).getByRole("article", { name: "model.gguf (Folder: flux)" });
+    within(within(flux).getByRole("heading")).getByText("Folder: flux");
+    within(here).getByRole("article", { name: "model.gguf (Folder: qwen)" });
+    expect(within(here).getByRole("article", { name: "FLUX.2 klein 4B" }).querySelector("[data-apart]")).toBeNull();
+  });
+
   it("a LoRA added from the file chooser joins On this computer", async () => {
     await showLocal();
     const added: Lora = { ...LOCAL.loras[0]!, id: "local:" + "e".repeat(64), name: "watercolour" };
@@ -808,7 +857,9 @@ describe("Get models", () => {
         repo: "black-forest-labs/FLUX.1-Kontext-dev",
         files: [],
         gate: { mode: "auto", collects: [] },
-        fileViews: [{ path: "flux1-kontext-dev.safetensors", sizeBytes: 23_800_000_000, quant: null, label: { notRead: { reason } } }],
+        fileViews: [
+          { path: "flux1-kontext-dev.safetensors", sizeBytes: 23_800_000_000, quant: null, label: { notRead: { reason } }, apart: null },
+        ],
         verdict: { works: { version: "flux", kind: "pictureEdit", recipe: null } },
       });
     await showLocal();
@@ -1075,6 +1126,59 @@ describe("Use it (Task U7)", () => {
     expect(useStudio.getState().drafts.image).toMatchObject({ target: "thisComputer", model: zimage.id });
     expect(screen.queryByRole("dialog", { name: "Downloads" })).toBeNull();
     expect(document.querySelector("[data-download-indicator]")).toBeNull();
+  });
+
+  // Known item D15, fix round 1: two downloads of one repository's files get one name.
+  it("two downloads of one name in the indicator each say what tells them apart, read with the name", async () => {
+    const fp8 = "qwen-image-2.1-step90000-FP8-comfy.safetensors";
+    const int8 = "qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors";
+    const twin = (id: string, path: string) =>
+      group({ id, repo: QWEN_REPO, label: QWEN_BARE, genModelId: `hf:${QWEN_REPO}:${path}` });
+    ipc.listDownloads.mockResolvedValue([twin("g-fp8", fp8), twin("g-int8", int8), group()]);
+    await showLocal();
+    await click(within(screen.getByRole("banner")).getByRole("button", { name: "3 downloading" }));
+    const list = screen.getByRole("dialog", { name: "Downloads" });
+    const row = (id: string) => list.querySelector<HTMLElement>(`[data-download-row="${id}"]`)!;
+    const said = within(row("g-fp8")).getByText(`File: ${fp8}`);
+    expect(said.closest("[data-apart]")!.className).toContain("text-fg-muted");
+    within(row("g-int8")).getByText(`File: ${int8}`);
+    // Its buttons are named with it.
+    within(row("g-fp8")).getByRole("button", { name: `Pause downloading ${QWEN_BARE} (File: ${fp8})` });
+    within(row("g-int8")).getByRole("button", { name: `Cancel downloading ${QWEN_BARE} (File: ${int8})` });
+    // A name of its own says nothing more.
+    expect(row("group-1").querySelector("[data-apart]")).toBeNull();
+    within(row("group-1")).getByRole("button", { name: "Pause downloading Z-Image Turbo" });
+  });
+
+  // Task M1 (Task F8's minor): a long name was cut at its end, so two files that differ only
+  // there (their quantisation) read the same in the indicator's list.
+  it("cuts long names that differ at their end in its middle in the indicator, each whole in its tooltip and read whole", async () => {
+    const repo = "QuantStack/Qwen-Image-Edit-2509-Uncensored-Abliterated-Lightning-GGUF";
+    const label = (quant: string) => `Qwen-Image-Edit-2509-Uncensored-Abliterated-Lightning-GGUF (${quant})`;
+    const long = (id: string, quant: string) => group({ id, repo, label: label(quant), genModelId: `hf:${repo}:${quant}.gguf` });
+    ipc.listDownloads.mockResolvedValue([long("g-q5", "Q5_K_M"), long("g-q6", "Q6_K"), group()]);
+    await showLocal();
+    await click(within(screen.getByRole("banner")).getByRole("button", { name: "3 downloading" }));
+    const list = screen.getByRole("dialog", { name: "Downloads" });
+    const line = (id: string) => list.querySelector<HTMLElement>(`[data-download-row="${id}"] [data-cut]`)!;
+    /** What a name's line draws: its words but those only a screen reader hears. */
+    const drawn = (id: string) => {
+      const copy = line(id).cloneNode(true) as HTMLElement;
+      copy.querySelectorAll(".sr-only").forEach((n) => n.remove());
+      return copy.textContent ?? "";
+    };
+    expect(drawn("g-q5")).not.toBe(drawn("g-q6"));
+    expect(drawn("g-q5")).toMatch(/^Qwen.*….*Q5_K_M\)$/u);
+    expect(drawn("g-q6")).toMatch(/^Qwen.*….*Q6_K\)$/u);
+    for (const [id, quant] of [
+      ["g-q5", "Q5_K_M"],
+      ["g-q6", "Q6_K"],
+    ] as const) {
+      expect(line(id).getAttribute("title")).toBe(label(quant));
+      expect(within(line(id)).getByText(label(quant)).className).toContain("sr-only");
+    }
+    // A name with room for it is as it was.
+    expect(drawn("group-1")).toBe("Z-Image Turbo");
   });
 
   it("a LoRA's download shows in the indicator, and once done the LoRAs are read again, with no Use it", async () => {

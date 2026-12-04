@@ -1,17 +1,37 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Pause, Play, X } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type { DownloadGroup, ErrorInfo } from "../../lib/types";
 import { formatBytes } from "../../lib/format";
-import { DOWNLOAD_KIND_WORDS, LOCAL_MODELS, downloadProgressWords } from "../../lib/words";
+import { DOWNLOAD_KIND_WORDS, DOWNLOAD_VOICE_KIND, LOCAL_MODELS, downloadProgressWords } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
+import { useStudio } from "../../store/studio";
 import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
+import { ApartWords } from "../studio/ApartWords";
+import { CutName, useCutNames } from "../studio/CutName";
+import { apartWords, downloadsApart, installedApart } from "../studio/sameName";
 import { Badge } from "./Badge";
+import { tokenAction } from "./gated";
+
+/** [Task M1] The room, in characters, a download's name has where nothing is laid out. */
+const NAME_ROOM = 80;
+
+/** The id a download is told apart by: the model's or the LoRA's it adds. Task X1: a voice model
+ *  from a search has an id that names no file (`repo:<hash>`), so its group's pair of files
+ *  stands for it, as a searched file's id would (`hf:<repo>:<path>`): its backbone's place, or
+ *  its speech part's when another download of the repository has that backbone with another
+ *  speech part. One pair downloaded twice is one model. */
+function apartId(g: DownloadGroup, groups: readonly DownloadGroup[]): string | null | undefined {
+  const { voiceModelId: id, voiceBackbone: backbone, voiceMmproj: mmproj } = g;
+  if (!id?.startsWith("repo:") || !backbone || !mmproj) return g.genModelId ?? g.loraId ?? id;
+  const shared = groups.some((o) => o.repo === g.repo && o.voiceBackbone === backbone && o.voiceMmproj !== mmproj);
+  return `hf:${g.repo}:${shared ? mmproj : backbone}`;
+}
 
 /** Models → Downloads: progress, pause, resume and cancel; a picture or video model's
- *  download (0.1.0 Studio) says which it is. */
+ *  download (0.1.0 Studio) says which it is, and so does a voice model's (0.3.0). */
 export function Downloads() {
   const [groups, setGroups] = useState<DownloadGroup[]>([]);
   const [error, setError] = useState<ErrorInfo | null>(null);
@@ -43,6 +63,32 @@ export function Downloads() {
     };
   }, []);
 
+  // 0.3.0: two picture or video models' downloads of one name each say what tells them apart
+  // (a voice model's too: one model downloaded twice is one model); Task M1: a download of an
+  // installed Studio model says what tells that model from another installed one of its name
+  // (known once Studio has read its models). Task FW1: on a first open, before Studio was
+  // opened, nothing has read them yet, so this screen asks.
+  const installed = useStudio((s) => s.local?.installed);
+  useEffect(() => {
+    useStudio
+      .getState()
+      .readLocalIfUnread()
+      .catch((e: unknown) => console.warn("Models → Downloads: Studio's local models could not be read", e));
+  }, []);
+  const apart = useMemo(
+    () =>
+      downloadsApart(
+        groups.map((g) => ({ name: `${g.repo} · ${g.label}`, id: apartId(g, groups) })),
+        installedApart(installed ?? []),
+      ),
+    [groups, installed],
+  );
+
+  // [Task M1] Each name cut in its middle where it has no room, the list's together.
+  const list = useRef<HTMLUListElement>(null);
+  const names = groups.map((g) => (g.repo ? `${visiblePath(g.repo)} · ${visiblePath(g.label)}` : visiblePath(g.label)));
+  const shown = useCutNames(list, "download-name", names, NAME_ROOM);
+
   async function act(f: () => Promise<void>) {
     try {
       await f();
@@ -55,24 +101,28 @@ export function Downloads() {
     <div className="space-y-2">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
       {groups.length === 0 && <p className="text-sm text-fg-muted">No downloads.</p>}
-      <ul className="space-y-2">
-        {groups.map((g) => {
+      <ul ref={list} className="space-y-2">
+        {groups.map((g, i) => {
           const savedPath = g.savedFile?.path;
+          const said = apart[i];
+          const toSettings = tokenAction(g.error);
           const pct = g.bytesTotal > 0 ? Math.min(100, (g.bytesDone / g.bytesTotal) * 100) : 0;
           return (
             <li key={g.id} className="rounded-md border border-border px-3 py-2 text-sm">
               <div className="flex items-center gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-center gap-2">
-                    <p className="truncate font-medium">
-                      {/* 0.2.0 Studio: a model file added from this computer has no repository
-                          (its group fetches the extra files): its name alone, as a downloaded
-                          model's after its repository. */}
-                      <bdi dir="ltr">{g.repo ? `${visiblePath(g.repo)} · ${visiblePath(g.label)}` : visiblePath(g.label)}</bdi>
-                    </p>
+                    {/* 0.2.0 Studio: a model file added from this computer has no repository (its
+                        group fetches the extra files): its name alone, as a downloaded model's
+                        after its repository. [Task M1] A long one is cut in its middle, its
+                        whole name its tooltip. */}
+                    <CutName as="p" mark="download-name" full={names[i] ?? ""} shown={shown[i] ?? names[i] ?? ""} className="font-medium" />
                     {/* 0.1.0 Studio: a picture or video model's download says so. */}
                     {g.generatorKind && <Badge>{DOWNLOAD_KIND_WORDS[g.generatorKind]}</Badge>}
+                    {/* 0.3.0 Voice: so does a voice model's. */}
+                    {g.voiceModelId && <Badge>{DOWNLOAD_VOICE_KIND}</Badge>}
                   </div>
+                  {said && <ApartWords apart={apartWords(said)} className="block text-xs break-words" />}
                   {/* 0.1.0 Studio: a picture or video model's row in Get models says it too. */}
                   <p className="text-xs text-fg-muted">{downloadProgressWords(g, formatBytes)}</p>
                 </div>
@@ -114,6 +164,15 @@ export function Downloads() {
               {g.error && (
                 <p className="mt-1 text-xs text-danger">
                   {g.error.message} {g.error.nextStep}
+                  {/* A gated model: the page the token goes on, one click away. */}
+                  {toSettings && (
+                    <>
+                      {" "}
+                      <button type="button" className="text-accent underline" onClick={toSettings.onClick}>
+                        {toSettings.label}
+                      </button>
+                    </>
+                  )}
                 </p>
               )}
             </li>

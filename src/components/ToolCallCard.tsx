@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { getToolOutput, isTauri, minimizeMainWindow, toolOutputForCall, type SavedToolOutput } from "../lib/ipc";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { useApp } from "../store/app";
 import { TOOL_CARD_EXTRAS } from "./toolcards";
+import { CARD_BUTTON } from "./studio/styles";
+import { FOCUS_RING } from "./ui/styles";
 import {
   Ban,
   CheckCircle2,
@@ -17,6 +19,17 @@ import {
 
 /** How much of a result is shown before "Show all". */
 const RESULT_PREVIEW_CHARS = 4000;
+
+/** [0.3.0 C3] A block of plain text on the card (arguments, a result, a saved output): Studio's
+ *  inset frame, scrolled inside itself. */
+const PRE = "overflow-auto rounded-lg border border-border bg-bg-subtle p-2.5 font-mono text-xs whitespace-pre-wrap break-all";
+
+/** [WW2 R2-21] A block that scrolls is a named region the keyboard can reach (`tabIndex` 0):
+ *  WebKit, which Tauri uses on macOS and Linux, does not let it reach a box that scrolls. */
+const SCROLLS = `${PRE} ${FOCUS_RING}`;
+
+/** A label above a block. */
+const LABEL = "mb-1 text-meta";
 
 export interface ToolCallView {
   callId: string;
@@ -43,17 +56,17 @@ function argSummary(args: Record<string, unknown>): string {
 function StatusIcon(props: { status: string }) {
   switch (props.status) {
     case "running":
-      return <Loader2 size={14} className="animate-spin text-fg-muted" aria-label="Running" />;
+      return <Loader2 size={14} className="shrink-0 animate-spin text-fg-muted" aria-label="Running" />;
     case "waiting":
-      return <Hand size={14} className="text-warning" aria-label="Waiting for your answer" />;
+      return <Hand size={14} className="shrink-0 text-warning" aria-label="Waiting for your answer" />;
     case "ok":
-      return <CheckCircle2 size={14} className="text-success" aria-label="Done" />;
+      return <CheckCircle2 size={14} className="shrink-0 text-success" aria-label="Done" />;
     case "denied":
     case "cancelled":
     case "refused":
-      return <Ban size={14} className="text-fg-muted" aria-label={props.status} />;
+      return <Ban size={14} className="shrink-0 text-fg-muted" aria-label={props.status} />;
     default:
-      return <XCircle size={14} className="text-danger" aria-label="Failed" />;
+      return <XCircle size={14} className="shrink-0 text-danger" aria-label="Failed" />;
   }
 }
 
@@ -134,12 +147,12 @@ function FullOutput(props: { id: number }) {
     }
   }
 
-  const button = "rounded-md border border-border px-2 py-1 text-xs hover:border-border-strong hover:bg-bg-muted";
+  const button = CARD_BUTTON;
   if (state.kind === "shown") {
     const o = state.output;
     return (
       <div className="space-y-1.5">
-        <div className="flex items-center gap-2 text-xs text-fg-muted">
+        <div className="flex items-center gap-2 text-meta">
           <span className="min-w-0 flex-1 truncate">
             Output #{o.id} · {o.lines.toLocaleString()} lines
           </span>
@@ -151,8 +164,10 @@ function FullOutput(props: { id: number }) {
           </button>
         </div>
         <pre
+          role="region"
+          tabIndex={0}
           aria-label={`Output #${o.id}`}
-          className="max-h-96 overflow-auto rounded bg-bg p-2 font-mono text-xs whitespace-pre-wrap break-all"
+          className={`max-h-96 ${SCROLLS}`}
         >
           {o.text}
         </pre>
@@ -171,7 +186,7 @@ function FullOutput(props: { id: number }) {
         {state.kind === "loading" ? "Opening…" : "Full output"}
       </button>
       {state.kind === "failed" && (
-        <span className="text-xs text-fg-muted">
+        <span className="text-meta">
           The full output could not be opened. A chat keeps only its 200 newest saved outputs.
         </span>
       )}
@@ -201,6 +216,8 @@ export function ToolCallCard(props: { call: ToolCallView }) {
   const chatId = useApp((s) => s.activeChatId);
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
+  // The labels above the opened card's blocks name them (WW2 R2-21).
+  const ids = useId();
   const result = c.text || c.progress || "";
   const shown = all ? result : result.slice(0, RESULT_PREVIEW_CHARS);
   // The name is the model's: only a card of its own, never something every object has.
@@ -208,53 +225,69 @@ export function ToolCallCard(props: { call: ToolCallView }) {
   const savedId = useSavedOutput(c.callId, c.text, c.status !== "running" && c.status !== "waiting");
   const helperNow =
     c.name === SUBAGENT_TOOL && (c.status === "running" || c.status === "waiting") ? lastLine(c.progress ?? "") : "";
+  // [0.3.0 C3] Whether anything shows under the header: the header's own corners follow.
+  const below = (helperNow !== "" && !open) || extra !== null || savedId !== null || open;
   return (
-    <div className="enter overflow-hidden rounded-xl border border-border bg-surface text-sm shadow-soft">
+    // [0.3.0 C3] A Studio card. The header is the whole width, so all of it opens the card and
+    // its hover fills the card's top; the card's padding is on the header and on each part.
+    <div className="enter overflow-hidden rounded-2xl border border-border bg-surface text-sm shadow-soft">
       <button
         type="button"
-        className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-bg-muted/60"
+        className={`flex w-full items-center gap-2.5 px-4 py-3 text-left hover:bg-bg-muted/60 focus-visible:ring-inset ${below ? "rounded-t-2xl" : "rounded-2xl"} ${FOCUS_RING}`}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        {open ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
-        <span className="rounded-md bg-bg-muted p-1 text-accent">
-          <Wrench size={13} aria-hidden />
+        {open ? (
+          <ChevronDown size={14} className="shrink-0 text-fg-muted" aria-hidden />
+        ) : (
+          <ChevronRight size={14} className="shrink-0 text-fg-muted" aria-hidden />
+        )}
+        <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent">
+          <Wrench size={14} aria-hidden />
         </span>
-        <span className="font-medium">{c.name}</span>
+        {/* WW2 R2-25: a name of one long word is cut short, so the status always shows. */}
+        <span className="min-w-0 truncate font-medium" title={c.name}>
+          {c.name}
+        </span>
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg-muted">{argSummary(c.arguments)}</span>
         <StatusIcon status={c.status} />
-        <span className="text-xs text-fg-muted">{STATUS_TEXT[c.status] ?? c.status}</span>
+        <span className="shrink-0 text-meta whitespace-nowrap">{STATUS_TEXT[c.status] ?? c.status}</span>
       </button>
       {helperNow && !open && (
-        <p className="truncate px-3 pb-1.5 pl-9 font-mono text-xs text-fg-muted" aria-live="off">
+        // Under the tool's name: past the chevron and the icon.
+        <p className="-mt-1 truncate pr-4 pb-3 pl-[4.875rem] font-mono text-xs text-fg-muted" aria-live="off">
           {helperNow}
         </p>
       )}
-      {extra && <div className="border-t border-border px-3 py-2">{extra}</div>}
+      {extra && <div className="border-t border-border px-4 py-3">{extra}</div>}
       {savedId !== null && (
-        <div className="border-t border-border px-3 py-2">
+        <div className="border-t border-border px-4 py-3">
           <FullOutput key={savedId} id={savedId} />
         </div>
       )}
       {open && (
-        <div className="enter-fade space-y-2 border-t border-border px-3 py-2">
+        <div className="enter-fade space-y-3 border-t border-border px-4 py-3">
           {c.recovered && (
             <p className="text-xs text-warning">This call was recovered from the model&apos;s text.</p>
           )}
           <div>
-            <div className="text-xs text-fg-muted">Arguments</div>
-            <pre className="max-h-60 overflow-auto rounded bg-bg p-2 font-mono text-xs whitespace-pre-wrap break-all">
+            <div id={`${ids}-arguments`} className={LABEL}>
+              Arguments
+            </div>
+            <pre role="region" tabIndex={0} aria-labelledby={`${ids}-arguments`} className={`max-h-60 ${SCROLLS}`}>
               {JSON.stringify(c.arguments, null, 2)}
             </pre>
           </div>
           {result && (
             <div>
-              <div className="text-xs text-fg-muted">{c.status === "running" ? "Output so far" : "Result"}</div>
-              <pre className="max-h-96 overflow-auto rounded bg-bg p-2 font-mono text-xs whitespace-pre-wrap break-all">
+              <div id={`${ids}-result`} className={LABEL}>
+                {c.status === "running" ? "Output so far" : "Result"}
+              </div>
+              <pre role="region" tabIndex={0} aria-labelledby={`${ids}-result`} className={`max-h-96 ${SCROLLS}`}>
                 {shown}
               </pre>
               {result.length > RESULT_PREVIEW_CHARS && !all && (
-                <button type="button" className="text-xs text-accent" onClick={() => setAll(true)}>
+                <button type="button" className={`mt-2 ${CARD_BUTTON}`} onClick={() => setAll(true)}>
                   Show all ({result.length.toLocaleString()} characters)
                 </button>
               )}
@@ -266,12 +299,12 @@ export function ToolCallCard(props: { call: ToolCallView }) {
             <button
               type="button"
               onClick={() => void minimizeMainWindow(chatId)}
-              className="rounded-md border border-border px-2 py-1 text-xs"
+              className={CARD_BUTTON}
             >
               Minimise this window while the agent works
             </button>
           )}
-          <div className="flex gap-3 text-xs text-fg-muted">
+          <div className="flex gap-3 text-meta empty:hidden">
             {c.decision && <span>{c.decision}</span>}
             {c.durationMs != null && <span>{(c.durationMs / 1000).toFixed(1)} s</span>}
           </div>

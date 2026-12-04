@@ -1,12 +1,16 @@
 import { useState } from "react";
-import { X } from "lucide-react";
+import { CircleAlert, Info, X } from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ErrorInfo } from "../lib/types";
 import { isTauri } from "../lib/ipc";
 import { useInputDelay } from "../lib/useInputDelay";
+import { CARD_BUTTON, ICON_BUTTON, PRIMARY_BUTTON } from "./studio/styles";
 
 /** A plain-language error with a next step and the technical details behind
- *  "Copy details". Never a raw stack trace (ARCHITECTURE.md 15). */
+ *  "Copy details". Never a raw stack trace (ARCHITECTURE.md 15).
+ *
+ *  [0.3.0 C3] A Studio card: its icon in a soft tile of its colour (danger for an error, warning
+ *  for a notice), its two lines, then its buttons under them; Dismiss at the top right. */
 export function ErrorBanner(props: {
   error: ErrorInfo;
   onDismiss?: () => void;
@@ -15,6 +19,8 @@ export function ErrorBanner(props: {
   /** The one thing to do about it, as a button. With `delayMs`, clicks on it are ignored for
    *  that long after it appears and after the app brings its window back (`useInputDelay`). */
   action?: { label: string; onClick: () => void; delayMs?: number };
+  /** A second thing to do, beside the first in a quieter button (Task WW1). */
+  also?: { label: string; onClick: () => void };
 }) {
   const notice = props.tone === "notice";
   const [copied, setCopied] = useState(false);
@@ -29,37 +35,50 @@ export function ErrorBanner(props: {
       setCopied(false);
     }
   }
+  const Icon = notice ? Info : CircleAlert;
   return (
     <div
       role={notice ? "status" : "alert"}
-      className={
-        "enter flex items-start gap-3 rounded-xl border px-3.5 py-2.5 text-sm shadow-soft " +
-        (notice ? "border-warning/40 bg-warning/10" : "border-danger/40 bg-danger/10")
-      }
+      className="enter flex items-start gap-3 rounded-2xl border border-border bg-surface p-4 text-sm shadow-soft"
     >
-      <div className="flex-1">
-        <p className="font-medium">{props.error.message}</p>
-        <p className="text-fg-muted">{props.error.nextStep}</p>
+      <span
+        className={
+          "grid size-8 shrink-0 place-items-center rounded-lg " +
+          (notice ? "bg-warning/10 text-warning" : "bg-danger/10 text-danger")
+        }
+      >
+        <Icon size={16} aria-hidden />
+      </span>
+      <div className="min-w-0 flex-1 pt-1.5">
+        <p className="font-medium break-words">{props.error.message}</p>
+        {props.error.nextStep && <p className="break-words text-fg-muted">{props.error.nextStep}</p>}
+        {(props.action || props.also || props.error.details) && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            {props.action &&
+              (props.action.delayMs === undefined ? (
+                // No focus ring of its own: `.btn-primary`'s shadow would cover it, so it keeps
+                // the page's focus outline.
+                <button type="button" className={PRIMARY_BUTTON} onClick={props.action.onClick}>
+                  {props.action.label}
+                </button>
+              ) : (
+                <DelayedAction label={props.action.label} onClick={props.action.onClick} delayMs={props.action.delayMs} />
+              ))}
+            {props.also && (
+              <button type="button" className={CARD_BUTTON} onClick={props.also.onClick}>
+                {props.also.label}
+              </button>
+            )}
+            {props.error.details && (
+              <button type="button" className={`${CARD_BUTTON} text-fg-muted`} onClick={() => void copy()}>
+                {copied ? "Copied" : "Copy details"}
+              </button>
+            )}
+          </div>
+        )}
       </div>
-      {props.action &&
-        (props.action.delayMs === undefined ? (
-          <button
-            type="button"
-            className="btn-primary rounded-lg px-3 py-1 text-sm font-medium"
-            onClick={props.action.onClick}
-          >
-            {props.action.label}
-          </button>
-        ) : (
-          <DelayedAction label={props.action.label} onClick={props.action.onClick} delayMs={props.action.delayMs} />
-        ))}
-      {props.error.details && (
-        <button type="button" className="text-xs underline" onClick={() => void copy()}>
-          {copied ? "Copied" : "Copy details"}
-        </button>
-      )}
       {props.onDismiss && (
-        <button type="button" aria-label="Dismiss" onClick={props.onDismiss}>
+        <button type="button" aria-label="Dismiss" onClick={props.onDismiss} className={`${ICON_BUTTON} -mr-1`}>
           <X size={14} aria-hidden />
         </button>
       )}
@@ -74,7 +93,7 @@ function DelayedAction(props: { label: string; onClick: () => void; delayMs: num
     <button
       type="button"
       aria-disabled={!armed}
-      className="btn-primary rounded-lg px-3 py-1 text-sm font-medium aria-disabled:opacity-50"
+      className={`${PRIMARY_BUTTON} aria-disabled:opacity-50`}
       onClick={() => armedRef.current && props.onClick()}
     >
       {props.label}

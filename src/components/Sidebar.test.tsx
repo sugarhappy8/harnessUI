@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { RuntimeStatus } from "../lib/types";
 import type { Run } from "./studio/types";
 import { RUN } from "./studio/fixtures/models";
@@ -7,7 +7,8 @@ import { RUN } from "./studio/fixtures/models";
 vi.mock("../lib/ipc", () => ({ isTauri: () => false }));
 vi.mock("./studio/api");
 
-const { Sidebar } = await import("./Sidebar");
+const { Sidebar, SECTION_BUTTON } = await import("./Sidebar");
+const { ICON_BUTTON, SECONDARY_BUTTON } = await import("./studio/styles");
 const { useApp } = await import("../store/app");
 const { useStudio } = await import("../store/studio");
 
@@ -196,11 +197,11 @@ describe("the Studio button", () => {
     render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
   }
 
-  it("the Studio button sits between Models and Settings and counts working runs", () => {
+  it("the Studio button sits after Models, before Voice and Settings, and counts working runs", () => {
     useStudio.setState({ view: "chat", live: { r1: run({ status: "waiting", watching: true }) } });
     show();
     const buttons = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label")).filter(Boolean);
-    expect(buttons.slice(0, 3)).toEqual(["Models", "Studio (1 working)", "Settings"]);
+    expect(buttons.slice(0, 4)).toEqual(["Models", "Studio (1 working)", "Voice", "Settings"]);
     const studio = screen.getByRole("button", { name: "Studio (1 working)" });
     expect(studio.title).toBe("Studio (Ctrl+G)");
     expect(studio.textContent).toBe("1");
@@ -258,5 +259,456 @@ describe("the Studio button", () => {
     } finally {
       useApp.setState({ openChat: original.openChat, newChat: original.newChat });
     }
+  });
+});
+
+// [0.3.0 F6] Rename and Delete were `display: none` until the pointer was over their row, and a
+// button that is not drawn takes no focus: no key and no touch reached them. And a rename or a
+// delete that failed said nothing.
+describe("a chat's Rename and Delete", () => {
+  afterEach(cleanup);
+
+  const chats = [
+    { id: 1, title: "Install the toolchain", updatedAt: 0, snippet: null },
+    { id: 2, title: "Holiday plans", updatedAt: 0, snippet: null },
+  ];
+  const failure = {
+    code: "storage",
+    message: "The chat could not be changed.",
+    nextStep: "Try again.",
+    details: "disk I/O error",
+  };
+
+  function show(patch: Partial<ReturnType<typeof useApp.getState>> = {}) {
+    useStudio.setState({ view: "chat", live: {} });
+    useApp.setState({
+      runtime: null,
+      chats: chats as never,
+      activeChatId: 2,
+      search: "",
+      approvals: [],
+      generation: null,
+      runningTurn: null,
+      error: null,
+      ...patch,
+    });
+    render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
+  }
+
+  it("stay in the tab order, after their chat, and show while focus is in its row", () => {
+    show();
+    const open = screen.getByRole("button", { name: "Install the toolchain" });
+    const rename = screen.getByRole("button", { name: "Rename Install the toolchain" });
+    const remove = screen.getByRole("button", { name: "Delete Install the toolchain" });
+    // Never `display: none`: a button that is not drawn takes no focus.
+    for (const b of [rename, remove]) {
+      expect(b.tagName).toBe("BUTTON");
+      expect(b.getAttribute("tabindex")).not.toBe("-1");
+      expect(b.classList.contains("hidden"), "display: none").toBe(false);
+    }
+    // Both sit in one box at the end of the chat's row, see-through until they are wanted.
+    const actions = rename.parentElement as HTMLElement;
+    expect(remove.parentElement).toBe(actions);
+    expect(actions.parentElement).toBe(open.parentElement);
+    expect(actions.classList.contains("hidden"), "display: none").toBe(false);
+    expect(actions.classList.contains("opacity-0")).toBe(true);
+    // Shown on hover and while focus is in the row (on the chat or on either of them).
+    expect(actions.closest(".group")).toBe(open.closest("li"));
+    expect(actions.className).toContain("group-hover:opacity-100");
+    expect(actions.className).toContain("group-focus-within:opacity-100");
+    // Where nothing can hover (a touch screen) they are always shown.
+    expect(actions.className).toContain("[@media(hover:none)]:opacity-100");
+    // The chat's button leaves them room whenever they show, so they never cover its title.
+    for (const when of ["group-hover", "group-focus-within", "[@media(hover:none)]"]) {
+      expect(open.className.split(" ").some((c) => c.startsWith(`${when}:pr-`)), when).toBe(true);
+    }
+    // Tab goes from the chat to its Rename, to its Delete, then to the next chat.
+    const order = screen.getAllByRole("button");
+    const at = order.indexOf(open);
+    expect(order.slice(at, at + 4)).toEqual([
+      open,
+      rename,
+      remove,
+      screen.getByRole("button", { name: "Holiday plans" }),
+    ]);
+  });
+
+  it("a rename that fails shows the error and leaves the old title", async () => {
+    const renameChat = vi.fn(async () => {
+      throw failure;
+    });
+    const original = useApp.getState();
+    try {
+      show({ renameChat });
+      fireEvent.click(screen.getByRole("button", { name: "Rename Install the toolchain" }));
+      const title = screen.getByRole("textbox", { name: "Chat title" });
+      fireEvent.change(title, { target: { value: "Set up the compiler" } });
+      await act(async () => {
+        fireEvent.submit(title.closest("form") as HTMLFormElement);
+      });
+      expect(renameChat).toHaveBeenCalledWith(1, "Set up the compiler");
+      expect(useApp.getState().error).toEqual(failure);
+      expect(screen.getByRole("button", { name: "Install the toolchain" })).toBeTruthy();
+      expect(screen.queryByText("Set up the compiler")).toBeNull();
+    } finally {
+      useApp.setState({ renameChat: original.renameChat, error: null });
+    }
+  });
+
+  it("a delete that fails shows the error and keeps the chat in the list", async () => {
+    const deleteChat = vi.fn(async () => {
+      throw failure;
+    });
+    const original = useApp.getState();
+    try {
+      show({ deleteChat });
+      fireEvent.click(screen.getByRole("button", { name: "Delete Install the toolchain" }));
+      await act(async () => {
+        fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+      });
+      expect(deleteChat).toHaveBeenCalledWith(1);
+      expect(useApp.getState().error).toEqual(failure);
+      expect(screen.getByRole("button", { name: "Install the toolchain" })).toBeTruthy();
+    } finally {
+      useApp.setState({ deleteChat: original.deleteChat, error: null });
+    }
+  });
+
+  // [0.3.0 F6 fix round 1] The same for a click on a chat and for New chat.
+  it("a chat that cannot be opened, and a new chat that cannot be started, show the error", async () => {
+    const notStarted = { ...failure, message: "The chat could not be started." };
+    const openChat = vi.fn(async () => {
+      throw failure;
+    });
+    const newChat = vi.fn(async () => {
+      throw notStarted;
+    });
+    const original = useApp.getState();
+    try {
+      show({ openChat, newChat });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Install the toolchain" }));
+      });
+      expect(openChat).toHaveBeenCalledWith(1);
+      expect(useApp.getState().error).toEqual(failure);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+      });
+      expect(newChat).toHaveBeenCalledTimes(1);
+      expect(useApp.getState().error).toEqual(notStarted);
+    } finally {
+      useApp.setState({ openChat: original.openChat, newChat: original.newChat, error: null });
+    }
+  });
+});
+
+// [0.3.0 F6 fix round 1] Now that the keyboard reaches Rename and Delete, the focus must not fall
+// to the page when the edit box or the deleted chat's row goes away: the next Tab would start
+// again from the top of the window.
+describe("where the focus goes after a rename or a delete", () => {
+  const original = useApp.getState();
+  afterEach(() => {
+    cleanup();
+    useApp.setState({ renameChat: original.renameChat, deleteChat: original.deleteChat });
+  });
+
+  const three = [
+    { id: 1, title: "Install the toolchain", updatedAt: 0, snippet: null },
+    { id: 2, title: "Holiday plans", updatedAt: 0, snippet: null },
+    { id: 3, title: "Sourdough schedule", updatedAt: 0, snippet: null },
+  ];
+
+  /** The list with `chats`; a delete takes its chat out of the list, as the app's does. */
+  function show(chats = three) {
+    useStudio.setState({ view: "chat", live: {} });
+    useApp.setState({
+      runtime: null,
+      chats: chats as never,
+      activeChatId: null,
+      search: "",
+      approvals: [],
+      generation: null,
+      runningTurn: null,
+      error: null,
+      renameChat: vi.fn(async () => undefined),
+      deleteChat: vi.fn(async (id: number) => {
+        useApp.setState({ chats: useApp.getState().chats.filter((c) => c.id !== id) });
+      }),
+    });
+    render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
+  }
+
+  const row = (title: string) => screen.getByRole("button", { name: title });
+
+  /** A rename started from the chat's Rename button, as Enter on it does: the title's box. */
+  function startRename(title: string): HTMLElement {
+    fireEvent.click(screen.getByRole("button", { name: `Rename ${title}` }));
+    return screen.getByRole("textbox", { name: "Chat title" });
+  }
+
+  /** The question's box hands the focus on a moment after it closes. */
+  const closed = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+
+  /** Delete on the chat's row, then Delete in the question. */
+  async function deleteChat(title: string) {
+    fireEvent.click(screen.getByRole("button", { name: `Delete ${title}` }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    });
+    await closed();
+    expect(screen.queryByRole("button", { name: title })).toBeNull();
+  }
+
+  it("after a rename is saved, it is back on that chat", async () => {
+    show();
+    const box = startRename("Holiday plans");
+    expect(document.activeElement).toBe(box);
+    fireEvent.change(box, { target: { value: "Summer plans" } });
+    await act(async () => {
+      fireEvent.submit(box.closest("form") as HTMLFormElement);
+    });
+    expect(useApp.getState().renameChat).toHaveBeenCalledWith(2, "Summer plans");
+    expect(document.activeElement).toBe(row("Holiday plans"));
+  });
+
+  it("after a rename is cancelled with Escape, it is back on that chat", () => {
+    show();
+    const box = startRename("Holiday plans");
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Chat title" })).toBeNull();
+    expect(useApp.getState().renameChat).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(row("Holiday plans"));
+  });
+
+  it("stays where a click elsewhere put it, which also ends the rename", () => {
+    show();
+    startRename("Holiday plans");
+    const search = screen.getByRole("textbox", { name: "Search chats" });
+    // A click on another field moves the focus there, and the title's box loses it.
+    act(() => search.focus());
+    expect(screen.queryByRole("textbox", { name: "Chat title" })).toBeNull();
+    expect(document.activeElement).toBe(search);
+  });
+
+  it("is not moved after a rename started with a double click on the title", () => {
+    show();
+    fireEvent.doubleClick(row("Holiday plans"));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Chat title" }), { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Chat title" })).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("after a delete, it is on the chat that followed", async () => {
+    show();
+    await deleteChat("Holiday plans");
+    expect(useApp.getState().deleteChat).toHaveBeenCalledWith(2);
+    expect(document.activeElement).toBe(row("Sourdough schedule"));
+  });
+
+  it("after the last chat of the list is deleted, it is on the one before it", async () => {
+    show();
+    await deleteChat("Sourdough schedule");
+    expect(document.activeElement).toBe(row("Holiday plans"));
+  });
+
+  it("after the only chat is deleted, it is on New chat", async () => {
+    show([three[0]!]);
+    await deleteChat("Install the toolchain");
+    expect(screen.getByText("No chats yet.")).toBeTruthy();
+    expect(document.activeElement).toBe(row("New chat"));
+  });
+
+  it("after Cancel in the question, it is back on the Delete button that asked", async () => {
+    show();
+    const asked = screen.getByRole("button", { name: "Delete Holiday plans" });
+    fireEvent.click(asked);
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
+    await closed();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(useApp.getState().deleteChat).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(asked);
+  });
+});
+
+// 0.3.0 Voice: the third section's button sits between Studio and Settings; going to a chat (or
+// starting one) leaves Voice, as it leaves Studio.
+describe("the Voice button", () => {
+  afterEach(cleanup);
+
+  const chats = [{ id: 1, title: "Install the toolchain", updatedAt: 0, snippet: null }];
+
+  function show(patch: Partial<ReturnType<typeof useApp.getState>> = {}) {
+    useApp.setState({
+      runtime: null,
+      chats: chats as never,
+      activeChatId: null,
+      search: "",
+      approvals: [],
+      generation: null,
+      runningTurn: null,
+      ...patch,
+    });
+    render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
+  }
+
+  it("sits between Studio and Settings, says its shortcut, and opens Voice", () => {
+    useStudio.setState({ view: "chat", live: {} });
+    show();
+    const buttons = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label")).filter(Boolean);
+    expect(buttons.slice(0, 4)).toEqual(["Models", "Studio", "Voice", "Settings"]);
+    const voice = screen.getByRole("button", { name: "Voice" });
+    expect(voice.title).toBe("Voice (Ctrl+J)");
+    expect(voice.getAttribute("aria-current")).toBeNull();
+    fireEvent.click(voice);
+    expect(useStudio.getState().view).toBe("voice");
+    expect(voice.getAttribute("aria-current")).toBe("page");
+  });
+
+  it("while Voice is shown, only the Voice button is current: not Studio's, not the open chat", () => {
+    useStudio.setState({ view: "voice", live: {} });
+    show({ activeChatId: 1 });
+    const chat = screen.getByRole("button", { name: "Install the toolchain" });
+    const row = chat.parentElement as HTMLElement;
+    expect(screen.getByRole("button", { name: "Voice" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("button", { name: "Studio" }).getAttribute("aria-current")).toBeNull();
+    expect(chat.getAttribute("aria-current")).toBeNull();
+    expect(row.className).not.toContain("before:bg-accent");
+    // In Studio, the Voice button is not current.
+    act(() => useStudio.getState().showStudio());
+    expect(screen.getByRole("button", { name: "Voice" }).getAttribute("aria-current")).toBeNull();
+    // Back in the chat, the open chat is current again.
+    act(() => useStudio.getState().showChat());
+    expect(chat.getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("button", { name: "Voice" }).getAttribute("aria-current")).toBeNull();
+  });
+
+  // As in Studio (design 10.4): the gradient is the section's own main button's, so New chat is
+  // a quiet button while Voice is shown.
+  it("in Voice, New chat is a quiet button", () => {
+    useStudio.setState({ view: "voice", live: {} });
+    show();
+    expect(screen.getByRole("button", { name: "New chat" }).className).not.toContain("btn-primary");
+    act(() => useStudio.getState().showChat());
+    expect(screen.getByRole("button", { name: "New chat" }).className).toContain("btn-primary");
+  });
+
+  it("a chat click or New chat leaves Voice", () => {
+    const openChat = vi.fn(async () => undefined);
+    const newChat = vi.fn(async () => undefined);
+    const original = useApp.getState();
+    try {
+      useStudio.setState({ view: "voice", live: {} });
+      show({ openChat, newChat });
+      fireEvent.click(screen.getByText("Install the toolchain"));
+      expect(useStudio.getState().view).toBe("chat");
+      expect(openChat).toHaveBeenCalledWith(1);
+      useStudio.setState({ view: "voice" });
+      fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+      expect(useStudio.getState().view).toBe("chat");
+      expect(newChat).toHaveBeenCalledTimes(1);
+    } finally {
+      useApp.setState({ openChat: original.openChat, newChat: original.newChat });
+    }
+  });
+});
+
+// [0.3.0 C4] The sidebar in Studio's look: the open chat is a card on the list, the top row's
+// buttons are Studio's small icon buttons with one shared look, and the delete question's
+// buttons are Studio's. The look only: names, order and what each button does are as they were.
+describe("the sidebar's look, as Studio's (0.3.0)", () => {
+  afterEach(cleanup);
+
+  const chats = [
+    { id: 1, title: "Install the toolchain", updatedAt: 0, snippet: null },
+    { id: 2, title: "Holiday plans", updatedAt: 0, snippet: null },
+  ];
+
+  function show(view: "chat" | "studio" = "chat") {
+    useStudio.setState({ view, live: {} });
+    useApp.setState({
+      runtime: null,
+      chats: chats as never,
+      activeChatId: 2,
+      search: "",
+      approvals: [],
+      generation: null,
+      runningTurn: null,
+      error: null,
+    });
+    render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
+  }
+  const classes = (e: Element | null) => (e as HTMLElement).className.split(" ");
+
+  it("draws Models, Studio, Voice and Settings with one shared look, the section shown in the accent", () => {
+    show("studio");
+    // Studio's small icon button, and the accent while `aria-current="page"` (as a pressed
+    // toggle of Studio's top bar), which hover's grey does not look like.
+    for (const c of [...ICON_BUTTON.split(" "), "relative", "aria-[current=page]:bg-accent/10", "aria-[current=page]:text-accent"]) {
+      expect(SECTION_BUTTON.split(" "), c).toContain(c);
+    }
+    for (const name of ["Models", "Studio", "Voice", "Settings"]) {
+      expect(screen.getByRole("button", { name }).className, name).toBe(SECTION_BUTTON);
+    }
+    expect(screen.getByRole("button", { name: "Studio" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("button", { name: "Settings" }).hasAttribute("aria-current")).toBe(false);
+  });
+
+  it("draws the open chat as a card on the list, with its accent bar, and no other chat", () => {
+    show();
+    const open = screen.getByRole("button", { name: "Holiday plans" }).parentElement;
+    const other = screen.getByRole("button", { name: "Install the toolchain" }).parentElement;
+    for (const c of ["bg-surface", "shadow-soft", "before:bg-accent"]) {
+      expect(classes(open), c).toContain(c);
+      expect(classes(other), c).not.toContain(c);
+    }
+    expect(classes(open)).not.toContain("bg-bg-muted");
+    // In a dark theme the surface is almost the list's own ground, and a chat under the pointer
+    // would be brighter than the open one: there the open chat keeps the muted ground it had.
+    // Dark is the theme chosen in Settings, or the system's unless light is chosen (the two
+    // rules of styles.css; jsdom has no stylesheet, the preview harness measures the colours).
+    for (const c of [
+      "[:root[data-theme=dark]_&]:bg-bg-muted",
+      "[@media(prefers-color-scheme:dark)]:[:root:not([data-theme=light])_&]:bg-bg-muted",
+    ]) {
+      expect(classes(open), c).toContain(c);
+      expect(classes(other), c).not.toContain(c);
+    }
+  });
+
+  it("writes the day headings as meta text, not as small capitals", () => {
+    show();
+    const heading = document.querySelector("nav li[aria-hidden]");
+    expect(heading?.textContent).toBeTruthy();
+    expect(classes(heading)).toContain("text-meta");
+    expect((heading as HTMLElement).className).not.toMatch(/uppercase|text-\[11px\]/);
+  });
+
+  it("draws a chat's Rename and Delete as icon buttons that fit the room their row leaves", () => {
+    show();
+    const rename = screen.getByRole("button", { name: "Rename Holiday plans" });
+    const remove = screen.getByRole("button", { name: "Delete Holiday plans" });
+    for (const b of [rename, remove]) for (const c of ICON_BUTTON.split(" ")) expect(classes(b), c).toContain(c);
+    // Two buttons of 1.75rem: the 3.5rem the chat's own button leaves while they show.
+    expect(classes(rename)).toContain("size-7");
+    expect(classes(screen.getByRole("button", { name: "Holiday plans" }))).toContain("group-hover:pr-14");
+    // Delete's icon takes the danger colour under the pointer. On the icon, by the button's own
+    // group: a colour on the button would lose to the icon button's hover colour.
+    expect(classes(remove)).toContain("group/delete");
+    expect(remove.querySelector("svg")?.classList.contains("group-hover/delete:text-danger")).toBe(true);
+    expect(rename.querySelector("svg")?.classList.contains("group-hover/delete:text-danger")).toBe(false);
+  });
+
+  it("asks before a delete with Studio's buttons", () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Delete Holiday plans" }));
+    const question = screen.getByRole("alertdialog", { name: "Delete this chat?" });
+    expect(within(question).getByRole("button", { name: "Cancel" }).className).toBe(SECONDARY_BUTTON);
+    const remove = within(question).getByRole("button", { name: "Delete" });
+    // WW2 R2-24: the theme's words on the red (white was 2.8:1 on dark's light red).
+    for (const c of ["rounded-lg", "bg-danger", "text-danger-fg", "font-medium", "focus-visible:ring-2"]) {
+      expect(classes(remove), c).toContain(c);
+    }
+    // Cancel first, then Delete, as before.
+    expect(within(question).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cancel", "Delete"]);
   });
 });

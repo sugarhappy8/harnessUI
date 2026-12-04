@@ -1,13 +1,16 @@
 import { useEffect, useRef } from "react";
 import { DropdownMenu } from "radix-ui";
-import { RotateCcw, Settings2, PowerOff } from "lucide-react";
+import { Ellipsis, RotateCcw, Settings2, PowerOff } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import type { LoadStage, ModelBusy, RuntimeStatus, ShareStatus } from "../lib/types";
 import {
   adjustmentWords,
   backendWords,
+  CANT_OPEN,
+  cantOpenReason,
   loadStageWords,
   readyLineParts,
+  retryCanWork,
   SLOW_WORDS,
   slowSpeedWords,
   STUDIO_CHAT_WAIT,
@@ -16,10 +19,22 @@ import {
 } from "../lib/words";
 import { usePageVisible, usePoll } from "../lib/usePoll";
 import { toErrorInfo, useApp } from "../store/app";
-import { reloadModel, switchModel, unloadModel, useRestartNote, useWaiting } from "../store/modelChange";
+import {
+  changeWaits,
+  holdsModel,
+  reloadModel,
+  switchingTo,
+  switchModel,
+  unloadModel,
+  useRestartNote,
+  useWaiting,
+} from "../store/modelChange";
 import { useStudio } from "../store/studio";
+import { openVoiceModels } from "../lib/openVoice";
 import { visiblePath } from "./FolderChip";
 import { ModelSettingsHost, openModelSettings, QuestionHost } from "./ModelSettings";
+import { FOCUS_RING } from "./ui/styles";
+import { Tip } from "./ui/Tip";
 
 /** What a note's one button does ([0.0.7 P2] "installed": Models → Installed, for the image file). */
 export type NoteAction = "reload" | "apply" | "settings" | "installed";
@@ -79,6 +94,12 @@ export function openInstalledModels() {
   window.dispatchEvent(new CustomEvent("app:open-models", { detail: "installed" }));
 }
 
+/** [0.3.0 F7] Opens the chat's model list (ModelPicker listens): the way out after a load that
+ *  no second try can pass. */
+function chooseAnotherModel() {
+  window.dispatchEvent(new Event("app:choose-model"));
+}
+
 /**
  * Whether part of the loaded model runs on the processor and the rest on the graphics card
  * (the "part on the processor" slow state). From where the model went (0.0.6 item 6, the
@@ -127,12 +148,29 @@ const shareDelay = (last: ShareStatus | null) => (last && !last.enabled ? 10_000
 
 const MENU_ITEM =
   "flex cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[highlighted]:bg-bg-muted";
+/** The Model menu's button (the state's own words) and its list, wherever the menu is. */
+const MENU_BUTTON =
+  "flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded hover:text-fg hover:underline focus-visible:underline";
+/** [0.3.0 C4] The Model menu's button in a chat whose own model is not loaded: a menu button at
+ *  every width. The app's "more" mark (three dots, as Studio's menu) before the state's words, in
+ *  a box 24 pixels high and at least as wide for the pointer, with a ground under the pointer
+ *  and the one focus ring. In the narrowest header the words go and the mark stays, 24 by 24. */
+const MORE_BUTTON =
+  "flex h-6 max-w-full min-w-6 items-center gap-1 overflow-hidden rounded-md px-1 hover:bg-bg-muted hover:text-fg " +
+  "@max-xl:size-6 @max-xl:justify-center @max-xl:px-0 " +
+  FOCUS_RING;
+const MENU_LIST = "z-50 max-w-sm min-w-64 rounded-xl border border-border bg-surface p-1.5 shadow-pop";
 
 /**
  * The local model's state in the chat header (0.0.6 D1, D3, D4): loading in plain words,
  * the ready line with a menu (Reload, Model settings…, Unload to free memory), the slow
  * states and step-downs as visible text with one action, and the D3 waiting line. It also
  * hosts the model settings panel and the D3 question for the whole chat window.
+ * [0.3.0 F2] One local model is loaded at a time, and each chat remembers its own: loading,
+ * ready and failed are shown only in a chat on that model. Any other local chat says
+ * "Not loaded · Load", and Load loads its own; while another model is ready, the state's
+ * words are a Model menu that can unload that model. A chat says its model loads from the
+ * moment a switch to it is asked for, before the runtime does.
  */
 export function RuntimeIndicator() {
   return (
@@ -147,16 +185,28 @@ export function RuntimeIndicator() {
 /**
  * 0.1.0 Studio: a chat model's load waits while a local Studio job holds the graphics card
  * (`waitingForStudio`), with *Stop Studio job* for the local run holding it when it is known.
+ * [0.3.0 P1] Under the ready line it is one line, like the waiting line (`under`); in place of
+ * the state it has two lines 16 pixels high, and *Stop Studio job* stays on the first, as a
+ * note's action does. The sentence is whole in its tooltip.
+ * [Task M1] Wrapped whole it would make the header 150 pixels high at 720 pixels wide, past the
+ * e2e limit of 112, so it stays cut, and the keyboard reaches it: its tooltip is the app's own
+ * (shown on hover and on focus, as PlaceMark's), which also describes it to a screen reader, and
+ * its words are the whole sentence (the page only hides its end).
  */
-function StudioWait(props: { onError: (err: unknown) => void }) {
+function StudioWait(props: { onError: (err: unknown) => void; under: boolean }) {
   const holding = useStudio(
     (s) => Object.values(s.live).find((r) => r.runsOn === "local" && r.status === "running")?.id ?? null,
   );
   return (
-    <div className="flex max-w-[34rem] min-w-0 items-center gap-1.5 text-[11px] text-warning" role="status">
-      <span className="line-clamp-2 min-w-0" title={STUDIO_CHAT_WAIT.waiting}>
-        {STUDIO_CHAT_WAIT.waiting}
-      </span>
+    <div
+      className={`flex max-w-[34rem] min-w-0 items-start gap-1.5 text-[11px] text-warning${props.under ? "" : " leading-4"}`}
+      role="status"
+    >
+      <Tip content={STUDIO_CHAT_WAIT.waiting} side="bottom">
+        <span tabIndex={0} className={`${props.under ? "truncate" : "line-clamp-2"} min-w-0 rounded-sm ${FOCUS_RING}`}>
+          {STUDIO_CHAT_WAIT.waiting}
+        </span>
+      </Tip>
       {holding !== null && (
         <>
           <span aria-hidden>·</span>
@@ -173,6 +223,25 @@ function StudioWait(props: { onError: (err: unknown) => void }) {
   );
 }
 
+/** The D3 waiting line: a change waits for the loaded model to be free, and Cancel drops it. */
+function WaitingLine(props: { words: string; onError: (err: unknown) => void }) {
+  return (
+    <div className="flex max-w-[34rem] min-w-0 items-center gap-1.5 text-[11px] text-warning" role="status">
+      <span className="truncate" title={props.words}>
+        {props.words}
+      </span>
+      <span aria-hidden>·</span>
+      <button
+        type="button"
+        onClick={() => void ipc.cancelPendingReload().catch(props.onError)}
+        className="shrink-0 underline hover:text-fg"
+      >
+        Cancel
+      </button>
+    </div>
+  );
+}
+
 function Status() {
   const runtime = useApp((s) => s.runtime);
   const detail = useApp((s) => s.detail);
@@ -180,12 +249,23 @@ function Status() {
   const showError = useApp((s) => s.showError);
   const waiting = useWaiting((s) => s.change);
   const running = useWaiting((s) => s.kind);
+  const switchPath = useWaiting((s) => s.path);
   const restarted = useRestartNote((s) => s.shown);
   const visible = usePageVisible();
   const modelRef = detail?.chat.modelRef ?? null;
+  // [0.3.0 F7] This chat's model as the model list has it: dimmed there when this version
+  // cannot open the file (its kind, a speech or picture model, an early layout).
+  const cantOpen = useApp((s) => s.modelOptions.find((o) => o.ref === modelRef && o.cantOpen) ?? null);
   const isLocal = modelRef?.startsWith("local:") ?? false;
-  const ready = isLocal && runtime?.state === "ready";
-  const waitingLine = ready && (runtime.reloadWaiting || waiting !== null);
+  const chatPath = isLocal && modelRef ? modelRef.slice(6) : null;
+  // [0.3.0 F2] The state is the loaded model's: it is this chat's only when the model is.
+  const mine = chatPath !== null && holdsModel(runtime, chatPath);
+  const ready = mine && runtime?.state === "ready";
+  // A change waits for the loaded model to be free: said in every local chat, with its Cancel.
+  const waitingLine = isLocal && changeWaits(runtime, waiting);
+  // A switch to this chat's model is on its way (a pick gives the chat its model, then asks
+  // for the load): the runtime still holds another model, or none.
+  const switching = chatPath !== null && switchingTo(runtime, chatPath, switchPath);
 
   // The first reply after a restart is slower; the note goes once a reply has ended.
   const wasGenerating = useRef(generating);
@@ -202,25 +282,35 @@ function Status() {
   const fail = (err: unknown) => showError(toErrorInfo(err));
   const reload = (force: boolean) => void reloadModel(useApp.getState().runtime, force).catch(fail);
   const settings = () => runtime.modelPath && openModelSettings(runtime.modelPath);
-  const chatPath = modelRef ? modelRef.slice(6) : null;
+  const unload = () => void unloadModel(useApp.getState().runtime).catch(fail);
   // A load waits for a local Studio job: the line says so in place of the state of the model
-  // loaded now, except a ready model's line (it still writes replies), which it goes under.
+  // loaded now, except this chat's own ready model's line (it still writes replies), which it
+  // goes under.
   const studioWait = runtime.waitingForStudio === true;
-  if (studioWait && runtime.state !== "ready") {
+  if (studioWait && !ready) {
+    // [0.3.0 P1] The sentence's first line on the chip's centre line, as a failed load's (below).
     return (
-      <div data-header-state="waiting-for-studio" className="flex min-w-[12rem] flex-1 flex-col justify-center text-xs">
-        <StudioWait onError={fail} />
+      <div
+        data-header-state="waiting-for-studio"
+        data-lines-below
+        className="flex min-w-[12rem] flex-1 flex-col justify-center text-xs @min-[22.25rem]:pt-2"
+      >
+        <StudioWait onError={fail} under={false} />
       </div>
     );
   }
 
-  if (runtime.state === "starting") {
-    const pct = runtime.progress !== null ? Math.round(runtime.progress * 100) : null;
-    const stage = runtime.loadStage ? ` · ${loadStageWords(runtime.loadStage)}` : "";
+  // This chat's model loads. [0.3.0 F2] Also from the moment a switch to it is asked for
+  // until the app starts the load, with no stage or percentage yet. A switch that waits for
+  // a reply says so instead (below); one to another chat's model changes nothing here.
+  const loading = mine ? runtime.state === "starting" : switching && !waitingLine;
+  if (loading) {
+    const pct = mine && runtime.progress !== null ? Math.round(runtime.progress * 100) : null;
+    const stage = mine && runtime.loadStage ? ` · ${loadStageWords(runtime.loadStage)}` : "";
     const end = pct !== null ? ` ${pct}%` : "…";
-    // [0.0.6 header-layout] The bar first, where the ready line's dot will be, then the words
-    // on a row one line high: what does not fit moves onto its hidden second line whole (the
-    // percentage, which the bar also shows, then the stage), so "Loading model" is never cut.
+    // [0.0.6 header-layout] The bar first, then the words on a row one line high: what does not
+    // fit moves onto its hidden second line whole (the percentage, which the bar also shows,
+    // then the stage), so "Loading model" is never cut.
     // The whole line is the tooltip. The line asks the header for the bar and "Loading model…"
     // only (`min-w`, a size container), and takes what the row has left.
     return (
@@ -258,7 +348,7 @@ function Status() {
     );
   }
 
-  if (runtime.state === "ready") {
+  if (mine && runtime.state === "ready") {
     const notes = runtimeNotes(runtime, { restarted, hasMessages: (detail?.messages.length ?? 0) > 0 });
     const top = notes[0] ?? null;
     const run = (action: NoteAction) =>
@@ -281,12 +371,26 @@ function Status() {
     const parts = runtime.nCtx ? readyLineParts(runtime.nCtx, runtime.ctxSource) : null;
     const full = parts ? parts.remembers + parts.reason : "Ready";
     const shared = share?.inUse ?? false;
+    // [0.3.0 P1] The waiting line and Studio's wait are one line each.
+    const waitLine = waitingLine || studioWait;
     return (
       <div
         data-header-state="ready"
+        // [0.3.0 C4 fix 1] With a line under it (a note, the waiting line, Studio's wait), the
+        // ready line goes on the chip's centre line as a failed load's first line does (below).
+        // [0.3.0 P1] For the waiting line and Studio's wait only from 42rem, where the header
+        // keeps every control on the name's row. Below it Thinking and the buttons have rows of
+        // their own and the header is 109 pixels high, against the e2e limit of 112: a line 8
+        // pixels down would make it 117. There the two lines take the chip's 32 pixels, centred
+        // on it as a pair. (A note may make the header taller; the e2e allows it.)
+        data-lines-below={top || waitLine ? true : undefined}
         className={
           "@container/ready enter-fade flex flex-1 flex-col justify-center gap-0.5 text-xs leading-tight " +
-          (top || waitingLine || studioWait ? "min-w-[12rem]" : "min-w-[6.25rem] @md:min-w-[9.5rem]")
+          (waitLine
+            ? "min-w-[12rem] @2xl:pt-2"
+            : top
+              ? "min-w-[12rem] @min-[22.25rem]:pt-2"
+              : "min-w-[6.25rem] @md:min-w-[9.5rem]")
         }
       >
         <div
@@ -301,9 +405,10 @@ function Status() {
                 title={[full, shared ? "Used by another app" : null, runtime.modelPath && visiblePath(runtime.modelPath)]
                   .filter(Boolean)
                   .join("\n")}
-                className="flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded hover:text-fg hover:underline focus-visible:underline"
+                className={MENU_BUTTON}
               >
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" aria-hidden />
+                {/* [0.3.0 C4] No dot of its own: the model chip beside the line has the green dot
+                    while its model is ready, and two side by side said one thing twice. */}
                 {parts ? (
                   <>
                     <span className="hidden h-4 min-w-0 flex-wrap items-center overflow-hidden leading-4 @min-[13.5rem]/ready:flex">
@@ -329,11 +434,7 @@ function Status() {
               </button>
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
-              <DropdownMenu.Content
-                align="start"
-                sideOffset={4}
-                className="z-50 max-w-sm min-w-64 rounded-xl border border-border bg-surface p-1.5 shadow-pop"
-              >
+              <DropdownMenu.Content align="start" sideOffset={4} className={MENU_LIST}>
                 <DropdownMenu.Label className="px-2.5 py-1 text-xs text-fg-muted">
                   <bdi dir="ltr">{visiblePath(runtime.modelName ?? "Local model")}</bdi> · runs on{" "}
                   {backendWords(runtime.backend)}
@@ -352,10 +453,7 @@ function Status() {
                 <DropdownMenu.Item className={MENU_ITEM} onSelect={settings}>
                   <Settings2 size={14} aria-hidden /> Model settings…
                 </DropdownMenu.Item>
-                <DropdownMenu.Item
-                  className={MENU_ITEM}
-                  onSelect={() => void unloadModel(useApp.getState().runtime).catch(fail)}
-                >
+                <DropdownMenu.Item className={MENU_ITEM} onSelect={unload}>
                   <PowerOff size={14} aria-hidden /> Unload to free memory
                 </DropdownMenu.Item>
               </DropdownMenu.Content>
@@ -376,19 +474,9 @@ function Status() {
           </span>
         </div>
         {studioWait ? (
-          <StudioWait onError={fail} />
+          <StudioWait onError={fail} under />
         ) : waitingLine ? (
-          <div className="flex max-w-[34rem] min-w-0 items-center gap-1.5 text-[11px] text-warning" role="status">
-            <span className="truncate">{waitingWords(waiting ?? running ?? "reload", busy)}</span>
-            <span aria-hidden>·</span>
-            <button
-              type="button"
-              onClick={() => void ipc.cancelPendingReload().catch(fail)}
-              className="shrink-0 underline hover:text-fg"
-            >
-              Cancel
-            </button>
-          </div>
+          <WaitingLine words={waitingWords(waiting ?? running ?? "reload", busy)} onError={fail} />
         ) : (
           top && (
             <div className="flex max-w-[34rem] min-w-0 items-start gap-1.5 text-[11px] text-warning" role="status">
@@ -407,9 +495,22 @@ function Status() {
     );
   }
 
-  if (runtime.state === "failed") {
+  if (mine && runtime.state === "failed") {
+    // [0.3.0 F7] A file this version cannot open, or one the runner could not read, fails the
+    // same way every time: no Try again. The reason is the sentence of the model's own page
+    // when the file's kind is the cause, and the way out is another model.
+    const dead = cantOpen !== null || !retryCanWork(runtime.loadFailure);
+    const unreadable = !cantOpen && runtime.loadFailure?.code === "model_file_invalid";
+    const pageWords = cantOpen
+      ? cantOpenReason(cantOpen.cantOpenWhy)
+      : runtime.loadFailure?.code === "unknown_architecture"
+        ? CANT_OPEN.title
+        : unreadable
+          ? CANT_OPEN.unreadable
+          : null;
     // Why, as visible text: the error, else what the load had to change before it gave up.
     const why =
+      pageWords ||
       runtime.error?.message ||
       runtime.adjustments.map(adjustmentWords).find((t): t is string => t !== null) ||
       null;
@@ -417,12 +518,17 @@ function Status() {
     // cannot be seen: "Didn't load · Model settings…" on the first line (the line asks the header
     // for that much, `min-w`), and "Try again" after the reason on the second, the way a note's
     // action follows its words. The reason shows in two lines at most; its tooltip has it whole.
+    // [0.3.0 C4 fix 1] Lines under the first line (`data-lines-below`): the chip keeps to the top
+    // of the header's row (ChatView), and the first line is 16 pixels high and 8 pixels down, on
+    // the chip's centre line, level with the name and the buttons, with the reason under it.
+    // Under 22.25rem these lines go under the chip and need no such room.
     return (
       <div
         data-header-state="failed"
-        className="flex min-w-[10.5rem] flex-1 flex-col justify-center gap-0.5 text-xs leading-tight"
+        data-lines-below
+        className="flex min-w-[10.5rem] flex-1 flex-col justify-center gap-0.5 text-xs leading-tight @min-[22.25rem]:pt-2"
       >
-        <span data-failed-line className="flex min-w-0 items-center gap-x-1.5 whitespace-nowrap">
+        <span data-failed-line className="flex min-h-4 min-w-0 items-center gap-x-1.5 whitespace-nowrap">
           <span className="shrink-0 text-danger">Didn't load</span>
           <span aria-hidden className="text-fg-muted">
             ·
@@ -434,11 +540,26 @@ function Status() {
         {(why || runtime.modelPath) && (
           <span className="flex max-w-[34rem] min-w-0 items-start gap-1.5 text-[11px] text-fg-muted">
             {why && (
-              <span className="line-clamp-2 min-w-0 wrap-anywhere" role="status" title={why}>
+              <span
+                className="line-clamp-2 min-w-0 wrap-anywhere"
+                role="status"
+                // The short words stand for the failure's own long sentence: that is the tooltip.
+                title={(unreadable && runtime.error?.message) || why}
+              >
                 {why}
               </span>
             )}
-            {runtime.modelPath && (
+            {runtime.modelPath && dead && cantOpen?.cantOpenWhy === "voice" && (
+              <button type="button" onClick={openVoiceModels} className="shrink-0 underline hover:text-fg">
+                {CANT_OPEN.openVoice}
+              </button>
+            )}
+            {runtime.modelPath && dead && (
+              <button type="button" onClick={chooseAnotherModel} className="shrink-0 underline hover:text-fg">
+                {CANT_OPEN.chooseAnother}
+              </button>
+            )}
+            {runtime.modelPath && !dead && (
               <button
                 type="button"
                 onClick={() => runtime.modelPath && void switchModel(runtime, runtime.modelPath).catch(fail)}
@@ -457,24 +578,84 @@ function Status() {
     return <span className="text-xs whitespace-nowrap text-fg-muted">Unloading…</span>;
   }
 
-  // Stopped: unloaded by the user, or never loaded since the app started. In the narrowest
-  // header, where the usage line's icons keep their room (0.0.6 item 6), only "Load" shows,
-  // whole; the state is its tooltip (and the message box's placeholder says it too).
+  // Stopped: unloaded by the user, or never loaded since the app started. [0.3.0 F2] Or the
+  // model that is loaded, is loading or failed to load is another chat's: this chat's own is
+  // not loaded, and Load loads it. In the narrowest header, where the usage line's icons keep
+  // their room (0.0.6 item 6), only "Load" shows, whole; the state is its tooltip (and the
+  // message box's placeholder says it too).
+  // [0.3.0 F7] A chat on a file the app refuses to load (the list dims it) says why in place of
+  // the state, and Choose another model in place of Load, which could only be refused again.
   const unloaded = runtime.unloadedPath !== null;
-  const stateWords = unloaded ? "Unloaded to free memory" : "Not loaded";
-  return (
-    <span className="flex min-w-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-muted" title={stateWords}>
-      <span className="truncate @max-xl:hidden">{stateWords}</span>
+  const stateWords = cantOpen
+    ? cantOpenReason(cantOpen.cantOpenWhy)
+    : unloaded
+      ? "Unloaded to free memory"
+      : "Not loaded";
+  const words = <span className="truncate @max-xl:hidden">{stateWords}</span>;
+  const notLoaded = (
+    // [0.3.0 C4] Never squeezed (`shrink-0`): the model's name beside it gives way first, so
+    // the menu's button keeps its box and Load stays inside the header. [0.3.0 P1] As high as
+    // the menu's button (`min-h-6`) with or without it, so a waiting line under it can put
+    // this line's centre on the chip's.
+    <span className="flex min-h-6 shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-muted" title={stateWords}>
+      {runtime.state === "ready" ? (
+        // Another chat's model is loaded and ready: its memory can be freed from here, as from
+        // its own chat. The state's words are the Model menu's button, as on the ready line,
+        // after the "more" mark that says it opens a menu. In the narrowest header the words go
+        // and the mark stays, in a box a pointer can hit, so the menu can be reached at every
+        // width. Reload and Model settings… are that model's, and stay in a chat on it.
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <button type="button" aria-label="Model menu" className={MORE_BUTTON}>
+              <Ellipsis size={14} className="shrink-0" aria-hidden />
+              {words}
+            </button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content align="start" sideOffset={4} className={MENU_LIST}>
+              <DropdownMenu.Item className={MENU_ITEM} onSelect={unload}>
+                <PowerOff size={14} aria-hidden />
+                <span className="min-w-0 wrap-anywhere">
+                  Unload <bdi dir="ltr">{visiblePath(runtime.modelName ?? "Local model")}</bdi> to free memory
+                </span>
+              </DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
+      ) : (
+        words
+      )}
       <span aria-hidden className="@max-xl:hidden">
         ·
       </span>
+      {/* 0.3.0 Voice: a voice model is got in Voice; the way there comes first. */}
+      {cantOpen?.cantOpenWhy === "voice" && (
+        <>
+          <button type="button" onClick={openVoiceModels} className="underline hover:text-fg">
+            {CANT_OPEN.openVoice}
+          </button>
+          <span aria-hidden>·</span>
+        </>
+      )}
       <button
         type="button"
-        onClick={() => chatPath && void useApp.getState().pickModel(`local:${chatPath}`)}
+        onClick={() => (cantOpen ? chooseAnotherModel() : chatPath && void useApp.getState().pickModel(`local:${chatPath}`))}
         className="underline hover:text-fg"
       >
-        Load
+        {cantOpen ? CANT_OPEN.chooseAnother : "Load"}
       </button>
     </span>
+  );
+  if (!waitingLine) return notLoaded;
+  // A change still waits for the model that is loaded (this chat picked its own while a reply
+  // was being written): the waiting line and its Cancel stay in sight under the state.
+  // [0.3.0 P1] The state's line (24 pixels high) 4 pixels down, its centre on the chip's, as a
+  // failed load's first line; the waiting line right under it (no gap: the line's box already
+  // has 4 pixels below its words). 110 pixels high at 720 pixels wide.
+  return (
+    <div data-lines-below className="flex min-w-[12rem] flex-1 flex-col justify-center text-xs leading-tight @min-[22.25rem]:pt-1">
+      {notLoaded}
+      <WaitingLine words={waitingWords(waiting ?? running ?? "reload", busy)} onError={fail} />
+    </div>
   );
 }

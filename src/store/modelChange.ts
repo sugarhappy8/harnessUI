@@ -9,6 +9,7 @@
 // store imports this module and this module reads the store only inside `reloadModel`
 // (never while the modules load), so the two can import each other.
 import { create } from "zustand";
+import { confirmBox } from "../lib/confirm";
 import * as ipc from "../lib/ipc";
 import type { RuntimeStatus } from "../lib/types";
 import { busyQuestion, TOO_LARGE_QUESTION, type WaitingChange } from "../lib/words";
@@ -55,7 +56,7 @@ export function ask(question: Omit<Question, "id">): Promise<string | null> {
   if (useQuestion.getState().hosts === 0) {
     // No host on screen (only before the first screen has rendered): ask the plain way.
     const last = question.choices[question.choices.length - 1];
-    return Promise.resolve(window.confirm(question.text) && last ? last.value : null);
+    return confirmBox(question.text).then((yes) => (yes && last ? last.value : null));
   }
   return new Promise((resolve) => {
     open = { id, resolve };
@@ -153,29 +154,46 @@ interface WaitingState {
    * (`reloadWaiting`) names this change.
    */
   kind: WaitingChange | null;
+  /**
+   * [0.3.0 F2] The model a switch loads, while its call runs; null for any other change. A
+   * pick gives the chat its model and then asks for the load, so the chat on this model
+   * says it loads (or waits) from then on, before the runtime's status does.
+   */
+  path: string | null;
   token: number;
 }
 
-export const useWaiting = create<WaitingState>(() => ({ change: null, kind: null, token: 0 }));
+export const useWaiting = create<WaitingState>(() => ({ change: null, kind: null, path: null, token: 0 }));
 
 /**
  * Runs a change of what is loaded. With `whenIdle` (the user's "Restart when it ends") the
  * call can last until the reply ends, so the change is remembered meanwhile and the waiting
  * line shows at once. Resolves with the wrapper's answer: false when the change was
- * cancelled or replaced.
+ * cancelled or replaced. A switch says which model it loads (`path`).
  */
 export async function runChange(
   change: WaitingChange,
   whenIdle: boolean | undefined,
   run: () => Promise<boolean>,
+  path: string | null = null,
 ): Promise<boolean> {
   const token = useWaiting.getState().token + 1;
-  useWaiting.setState({ change: whenIdle ? change : null, kind: change, token });
+  useWaiting.setState({ change: whenIdle ? change : null, kind: change, path: change === "switch" ? path : null, token });
   try {
     return await run();
   } finally {
-    if (useWaiting.getState().token === token) useWaiting.setState({ change: null, kind: null });
+    if (useWaiting.getState().token === token) useWaiting.setState({ change: null, kind: null, path: null });
   }
+}
+
+/**
+ * [0.3.0 F2] Whether a change waits for the loaded model to be free (the header's waiting
+ * line): the backend says so (`reloadWaiting`), or the user asked the change to wait and its
+ * call runs (`waiting`, the `change` of `useWaiting`). Once the loaded model is being
+ * stopped the wait is over.
+ */
+export function changeWaits(runtime: RuntimeStatus | null, waiting: WaitingChange | null): boolean {
+  return runtime?.state === "ready" && (runtime.reloadWaiting || waiting !== null);
 }
 
 /** Shows "The first reply after a restart takes longer…" until the next reply ends. */
@@ -222,10 +240,31 @@ export async function unloadModel(runtime: RuntimeStatus | null): Promise<boolea
 export async function switchModel(runtime: RuntimeStatus | null, path: string): Promise<boolean> {
   const answer = await askBeforeChange(runtime);
   if (!answer) return false;
-  return runChange("switch", answer.whenIdle, () => ipc.loadLocalModel(path, null, backendWhenIdle(answer)));
+  return runChange("switch", answer.whenIdle, () => ipc.loadLocalModel(path, null, backendWhenIdle(answer)), path);
 }
 
 /** Whether `path` is the local model loaded or loading now (picking it again loads nothing). */
 export function isLoadedNow(runtime: RuntimeStatus | null, path: string): boolean {
   return !!runtime && runtime.modelPath === path && (runtime.state === "ready" || runtime.state === "starting");
+}
+
+/**
+ * [0.3.0 F2] Whether the model the runtime holds is the one at `path`, whatever its state
+ * (ready, loading, failed to load, being unloaded). One local model is held at a time and
+ * each chat remembers its own: what the runtime reports is about a chat's model only when
+ * this is true of it. The paths are compared as the app compares them before it sends a
+ * message (`chat.rs`, `target_for`).
+ */
+export function holdsModel(runtime: RuntimeStatus | null, path: string): boolean {
+  return !!runtime && runtime.modelPath === path;
+}
+
+/**
+ * [0.3.0 F2] Whether a switch to the model at `path` is on its way: its call runs
+ * (`switchPath`, the `path` of `useWaiting`) and the runtime does not hold that model yet. A
+ * chat on it then says the model loads, or that the switch waits (`changeWaits`); once the
+ * runtime holds the model, its own state says the rest.
+ */
+export function switchingTo(runtime: RuntimeStatus | null, path: string, switchPath: string | null): boolean {
+  return switchPath === path && !holdsModel(runtime, path);
 }

@@ -10,8 +10,9 @@
 //!   survived a crash of the previous run.
 //! - [`reaper`]: the macOS crash-safety helper process (a no-op on Windows).
 //! - [`llama`]: the pinned build ([`llama::lock`]), backend discovery and probing, launch
-//!   arguments, the managed-child protocol, failure classification, `/props`, and the
-//!   server lifecycle with its restart and step-down policy.
+//!   arguments, the managed-child protocol, failure classification, `/props`, the
+//!   server lifecycle with its restart and step-down policy, and speech from a voice model
+//!   ([`llama::tts`]).
 //! - [`sd`]: the pinned stable-diffusion.cpp build that makes Studio's local pictures and
 //!   videos ([`sd::lock`]).
 //!
@@ -54,6 +55,7 @@ pub use llama::server::{
     SupervisorExit, start, step_down,
 };
 pub use llama::stage::LoadStage;
+pub use llama::tts::{SpeechInfo, TtsError, TtsRequest, speak, speech_info};
 pub use reaper::{ReaperClient, reaper_main};
 pub use registry::{ChildRegistry, process_alive};
 // `RunEvent` stays at `sd::RunEvent`: the root name would read as Tauri's `RunEvent` in the app.

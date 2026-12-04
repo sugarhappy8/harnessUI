@@ -28,6 +28,7 @@ import {
   MODEL_SHEET,
   REGIONAL_USE,
   revenueLimit,
+  SAME_NAME,
   SETUP,
   STUDIO_DOWNLOADS,
   STUDIO_TIME,
@@ -40,12 +41,13 @@ import { canPick, useStudio } from "../../store/studio";
 import { visiblePath } from "../FolderChip";
 import { Tip } from "../ui/Tip";
 import { FOCUS_RING } from "../ui/styles";
+import { ApartWords } from "./ApartWords";
 import { BrowserLink, modelPage } from "./BrowserLink";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { DownloadState, pickNewModelAndFocus, useModelDownload, useShownDownload } from "./DownloadState";
 import { etaText } from "./eta";
 import { sizeWords, typeLabel } from "./sheetModels";
-import { CARD_BUTTON, MODEL_CARD, PRIMARY_BUTTON } from "./styles";
+import { CARD_BUTTON, CARD_OPEN_BUTTON, MODEL_CARD, PRIMARY_BUTTON, RESULT_CARD } from "./styles";
 import type {
   InstalledLocal,
   Licence,
@@ -256,7 +258,7 @@ export function TimeLine(props: { fit: LocalFit; kind: MediaKind }) {
 }
 
 /** What a verdict is, for its badge's colour and icon. */
-type VerdictTone = "works" | "needsFiles" | "lora" | "cantRun" | "unknown";
+export type VerdictTone = "works" | "needsFiles" | "lora" | "cantRun" | "unknown";
 
 function verdictTone(verdict: Verdict): VerdictTone {
   if (verdict === "unknown") return "unknown";
@@ -266,7 +268,9 @@ function verdictTone(verdict: Verdict): VerdictTone {
   return "cantRun";
 }
 
-const VERDICT_STYLE: Record<VerdictTone, { exact: string; hint: string; icon: typeof CircleCheck }> = {
+/** A verdict badge's colours, exact (filled) and as a hint (lighter: drawn dashed), and its icon,
+ *  by tone. Voice's verdict badge is drawn with them too (0.3.0 Task W5). */
+export const VERDICT_STYLE: Record<VerdictTone, { exact: string; hint: string; icon: typeof CircleCheck }> = {
   works: { exact: "border-success/30 bg-success/10 text-success", hint: "border-success/40 text-success", icon: CircleCheck },
   needsFiles: { exact: "border-warning/30 bg-warning/10 text-warning", hint: "border-warning/40 text-warning", icon: TriangleAlert },
   lora: { exact: "border-accent/30 bg-accent/10 text-accent", hint: "border-accent/40 text-accent", icon: Layers },
@@ -492,7 +496,7 @@ export function ResultCard(props: { hit: LocalSearchHit; onOpen(): void }) {
     <article
       aria-label={repo}
       data-result-card
-      className={`${MODEL_CARD} relative transition-[border-color,box-shadow] hover:border-border-strong hover:shadow-float`}
+      className={RESULT_CARD}
     >
       {/* Above the button's area, so its tooltip shows on hover too. */}
       <div className="relative z-10 self-start">
@@ -510,7 +514,7 @@ export function ResultCard(props: { hit: LocalSearchHit; onOpen(): void }) {
               e.currentTarget.focus();
               props.onOpen();
             }}
-            className="max-w-full truncate text-left underline-offset-2 outline-none before:absolute before:inset-0 before:rounded-2xl hover:underline focus-visible:before:ring-2 focus-visible:before:ring-accent/40"
+            className={CARD_OPEN_BUTTON}
           >
             <bdi dir="ltr">{name}</bdi>
           </button>
@@ -618,22 +622,30 @@ function DeleteButton(props: {
   );
 }
 
-/** A model on this computer: its name, type, size and fit, then *Repair* (when this version can
- *  run it; else why it cannot) and *Delete*. While it downloads again, how far that got in place
- *  of *Repair*. */
-export function InstalledCard(props: { row: InstalledLocal; onError: (e: unknown) => void }) {
+/** A model on this computer: its name (with what tells it from another installed model of that
+ *  name, `apart`, muted under it), type, size and fit, then *Repair* (when this version can run
+ *  it; else why it cannot) and *Delete*. While it downloads again, how far that got in place of
+ *  *Repair*. */
+export function InstalledCard(props: { row: InstalledLocal; apart?: string | null; onError: (e: unknown) => void }) {
   const { row } = props;
   const deleteLocal = useStudio((s) => s.deleteLocal);
   const download = useModelDownload(row.id);
-  // A name from a search can hold any character: shown with invisible ones as codes.
-  const name = visiblePath(row.name);
+  // A name from a search can hold any character: shown with invisible ones as codes. With what
+  // tells it apart, it names the card, its question and its download's buttons.
+  const shownName = visiblePath(row.name);
+  const name = SAME_NAME.named(shownName, props.apart);
   const usable = row.model.usable;
   const type = typeLabel(row);
   return (
     <article aria-label={name} data-installed-card={row.id} className={MODEL_CARD}>
       <div className="min-w-0">
-        <h3 className="truncate text-[15px] leading-snug font-semibold">
-          <bdi dir="ltr">{name}</bdi>
+        <h3 className="text-[15px] leading-snug font-semibold">
+          {/* Two lines for a long name, so that its end shows: names of one repository differ
+              there ("… (BF16)", "… (Q8_0)"). */}
+          <span className="line-clamp-2 break-words">
+            <bdi dir="ltr">{shownName}</bdi>
+          </span>
+          {props.apart && <ApartWords apart={props.apart} className="block text-xs font-normal break-words" />}
         </h3>
         <p className="text-meta">{type ?? MODEL_SHEET.needsSetup}</p>
       </div>

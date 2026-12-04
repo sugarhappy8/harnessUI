@@ -2,6 +2,8 @@ import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { create } from "zustand";
 import * as ipc from "../lib/ipc";
 import { listenInEffect } from "../lib/listen";
+import { NO_REPLY_WORDS } from "../lib/words";
+import { adoptNewChatDraft, dropDraft } from "./drafts";
 import { askBeforeChange, backendWhenIdle, isLoadedNow, runChange, useWaiting } from "./modelChange";
 import type {
   ApprovalRequest,
@@ -43,11 +45,17 @@ export interface Generation {
   completionTokens: number | null;
   contextUsed: number | null;
   nCtx: number | null;
+  /** [WW2, R1-4] The newest message the chat had when this turn began (0: none; null or absent:
+   *  not known). Only a reply stored after it is a step of the reply being written: until then
+   *  the chat can still end with an older reply (the one Regenerate replaces, or the last turn's
+   *  before the app has stored the new message), and the reply being written is not its step. */
+  since?: number | null;
 }
 
-function newGeneration(chatId: number): Generation {
+function newGeneration(chatId: number, since: number | null = null): Generation {
   return {
     chatId,
+    since,
     text: "",
     reasoning: "",
     tools: [],
@@ -95,6 +103,10 @@ interface AppState {
   newChat: () => Promise<void>;
   renameChat: (chatId: number, title: string) => Promise<void>;
   deleteChat: (chatId: number) => Promise<void>;
+  /** [0.3.0 F3] Sends a message in the open chat (a new chat when none is open). Answers
+   *  whether the app took it: `true` once it has stored the message and started the reply
+   *  (long before the reply is done); `false` when it refused (the reason goes to `error`) or
+   *  a reply is already being written. Never rejects. What was typed is cleared only on `true`. */
   send: (
     text: string,
     parentId?: number | null,
@@ -103,12 +115,18 @@ interface AppState {
     mentions?: MentionInput[],
     /** [0.0.7 P6] Edit and resend: the attachments of the edited message the new one keeps. */
     copyAttachments?: ipc.CopyAttachments,
-  ) => Promise<void>;
-  regenerate: (assistantMessageId: number) => Promise<void>;
-  /** [0.0.7 P6] Continue after a stop at the step limit: only in that chat, while it is open. */
+  ) => Promise<boolean>;
+  /** Writes the reply again: to the message `messageId` answers, or [0.3.0 F3] to `messageId`
+   *  itself when it is the person's own (the app answers the last message of the person's at or
+   *  before it). */
+  regenerate: (messageId: number) => Promise<void>;
+  /** [0.0.7 P6] Continue after a stop at the step limit: only in that chat, while it is open.
+   *  [0.3.0 F3] After a message the app kept without starting its reply (`NO_REPLY`), Continue
+   *  asks for that reply and sends nothing. */
   continueTurn: (chatId: number) => Promise<void>;
   dismissStoppedTurn: (chatId: number) => void;
-  /** Stops the reply being written. [0.0.7 P6] With a chat, only that chat's reply. */
+  /** Stops the reply being written. [0.0.7 P6] With a chat, only that chat's reply. [0.3.0 F3]
+   *  Never rejects: a Stop the app could not do shows its error (`error`). */
   stop: (chatId?: number | null) => Promise<void>;
   /** [0.0.7 P6] What the app says about which chat's reply it is writing. */
   setRunningTurn: (chatId: number | null) => void;
@@ -178,8 +196,38 @@ function lastMessageId(detail: ChatDetail | null): number | null {
   return last ? last.id : null;
 }
 
+/** [0.3.0 W4] Said on `window` (with the chat's id) when the app throws away an attempt at a
+ *  reply it was writing, and when Stop is pressed (with the chat's id, or `null`): reading the
+ *  reply aloud (store/readAloud.ts) follows them. */
+export const REPLY_DISCARDED = "app:reply-discarded";
+export const REPLY_STOP = "app:reply-stop";
+
 /** [0.0.7 P6] What Continue sends after a turn stopped at the step limit. */
 export const CONTINUE_MESSAGE = "Continue where you left off.";
+
+/**
+ * [0.3.0 F3] The code of a chat's notice (in `stoppedTurns`) when the app kept the person's
+ * message but could not start the reply to it. The chat shows the message, the error line says
+ * why, and the notice's Continue asks for the reply again (`continueTurn`).
+ */
+export const NO_REPLY = "noReply";
+
+function noReplyNotice(): ErrorInfo {
+  return { code: NO_REPLY, message: NO_REPLY_WORDS.message, nextStep: NO_REPLY_WORDS.nextStep, details: "" };
+}
+
+/** The newest message of `detail` (ids grow as messages are stored); null when it has none. */
+function newestMessageId(detail: ChatDetail | null): number | null {
+  let newest: number | null = null;
+  for (const m of detail?.messages ?? []) if (newest === null || m.id > newest) newest = m.id;
+  return newest;
+}
+
+/** [WW2, R1-4] `Generation.since` for a turn of chat `chatId` beginning now: the newest message
+ *  of `detail` (0 for a chat with none), or null when `detail` is another chat's. */
+function sinceNow(detail: ChatDetail | null, chatId: number): number | null {
+  return detail?.chat.id === chatId ? (newestMessageId(detail) ?? 0) : null;
+}
 
 /** [0.0.7 P6] The chat whose reply is being written: this window's own turn, else one the app
  *  reports (null: none). The app writes one reply at a time. */
@@ -228,6 +276,50 @@ export const useApp = create<AppState>((set, get) => {
       .catch(() => undefined);
   }
 
+  /**
+   * [0.3.0 F3] After the app rejected a message before its reply started: whether it had
+   * stored the message all the same. The app checks a message, stores it, and only then gets
+   * the turn ready; a failure there (pinned text that does not fit what the model remembers)
+   * comes back like a refusal, with the message already in the chat. The chat is read again
+   * to tell the two apart, by id and never by text (the same words can be sent twice on
+   * purpose): a message of the person's newer than `newest`, the newest one the chat had
+   * before the call, was stored by this call. Returns the chat as read then, else null.
+   *
+   * Null too when the chat cannot be read again: the message then counts as refused and stays
+   * in the box. Nothing is lost that way; at worst it is in the chat as well, and sending it
+   * again makes a second version of it.
+   */
+  async function keptAllTheSame(chatId: number, newest: number | null): Promise<ChatDetail | null> {
+    try {
+      const detail = await ipc.getChat(chatId);
+      const kept = detail.messages.some((m) => m.role === "user" && (newest === null || m.id > newest));
+      return kept ? detail : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * [0.3.0 F3] Ends a send or a regenerate of chat `chatId` that the app rejected: shows
+   * `error`, clears the reply's view when it is still this request's own (`generation`), never
+   * one that took its place, and, when nothing of the turn had started, puts back the notice
+   * the chat had (`notice`): no message was sent, so its Continue is still the way on.
+   */
+  function rejected(
+    chatId: number,
+    generation: Generation,
+    error: ErrorInfo,
+    notice: ErrorInfo | undefined,
+    started: boolean,
+  ) {
+    const back = !started && notice !== undefined && !(chatId in get().stoppedTurns);
+    set({
+      ...(get().generation === generation ? { generation: null } : {}),
+      ...(back ? { stoppedTurns: { ...get().stoppedTurns, [chatId]: notice } } : {}),
+      error,
+    });
+  }
+
   function updateGen(chatId: number, f: (g: Generation) => Generation) {
     const g = get().generation;
     if (g && g.chatId === chatId) set({ generation: f(g) });
@@ -249,6 +341,8 @@ export const useApp = create<AppState>((set, get) => {
         updateGen(chatId, (g) => ({ ...g, reasoning: g.reasoning + e.text }));
         return;
       case "discarded":
+        // [0.3.0 W4] Said first, so reading the reply aloud drops what it took of this attempt.
+        window.dispatchEvent(new CustomEvent(REPLY_DISCARDED, { detail: chatId }));
         updateGen(chatId, (g) => ({ ...g, text: "", reasoning: "" }));
         return;
       case "messageSaved":
@@ -414,6 +508,8 @@ export const useApp = create<AppState>((set, get) => {
       const chat = await ipc.createChat(modelRef);
       await get().refreshChats();
       await get().openChat(chat.id);
+      // [0.3.0 F3] What was written in the message box before the chat had an id is its draft.
+      adoptNewChatDraft(chat.id);
       return chat.id;
     }
     await ipc.setChatModel(chatId, modelRef);
@@ -440,7 +536,10 @@ export const useApp = create<AppState>((set, get) => {
 
     setSearch: (q) => {
       set({ search: q });
-      void get().refreshChats();
+      // A search that could not be read is said, never dropped: the list stays as it was.
+      get()
+        .refreshChats()
+        .catch((err: unknown) => set({ error: toErrorInfo(err) }));
     },
 
     refreshChats: async () => {
@@ -459,16 +558,25 @@ export const useApp = create<AppState>((set, get) => {
     },
 
     newChat: async () => {
+      // [0.3.0 F3] From the first screen (no chat open), the new chat is the one the message
+      // box was written for: it takes that draft. Made from another chat, it starts empty.
+      const fromFirstScreen = get().activeChatId === null;
       const options = get().modelOptions;
       // The open chat's model, else the one that is loaded, else the most recent.
       const rt = get().runtime;
       const loaded =
         rt && rt.modelPath && (rt.state === "ready" || rt.state === "starting") ? `local:${rt.modelPath}` : null;
+      // [0.3.0 F2] One local model is loaded at a time. The open chat's local model, when another
+      // one is loaded, could not answer in the new chat either (a send to it is refused): the
+      // new chat takes the loaded one. An endpoint's model needs no load and is kept.
+      const open = get().detail?.chat.modelRef ?? null;
+      const notLoaded = open !== null && open.startsWith("local:") && loaded !== null && open !== loaded;
       // The most recent that this version can open: a chat started on one it cannot is stuck.
-      const lastUsed = get().detail?.chat.modelRef ?? loaded ?? options.find((o) => !o.cantOpen)?.ref ?? null;
+      const lastUsed = (notLoaded ? null : open) ?? loaded ?? options.find((o) => !o.cantOpen)?.ref ?? null;
       const chat = await ipc.createChat(lastUsed);
       await get().refreshChats();
       await get().openChat(chat.id);
+      if (fromFirstScreen) adoptNewChatDraft(chat.id);
     },
 
     renameChat: async (chatId, title) => {
@@ -481,6 +589,8 @@ export const useApp = create<AppState>((set, get) => {
       await ipc.deleteChat(chatId);
       newestPick.delete(chatId);
       beforeSwitch.delete(chatId);
+      // [0.3.0 F3] What was written in its message box goes with it.
+      dropDraft(chatId);
       set({ stoppedTurns: withoutChat(get().stoppedTurns, chatId) });
       if (get().activeChatId === chatId) set({ activeChatId: null, detail: null });
       await get().refreshChats();
@@ -490,15 +600,29 @@ export const useApp = create<AppState>((set, get) => {
       // [0.0.7 P6a review] The app writes one reply at a time: while one runs (also one this
       // window did not start), a send would only be refused, and must leave that reply's view,
       // its chat's notice and the error line as they are.
-      if (turnChatId(get()) !== null) return;
+      if (turnChatId(get()) !== null) return false;
       let chatId = get().activeChatId;
       if (chatId === null) {
-        await get().newChat();
+        try {
+          await get().newChat();
+        } catch (err) {
+          // [0.3.0 F3] No chat to send in: nothing was sent, and the reason is shown.
+          set({ error: toErrorInfo(err) });
+          return false;
+        }
         chatId = get().activeChatId;
       }
-      if (chatId === null || turnChatId(get()) !== null) return;
+      if (chatId === null || turnChatId(get()) !== null) return false;
       const parent = parentId === undefined ? lastMessageId(get().detail) : parentId;
-      const generation = newGeneration(chatId);
+      const generation = newGeneration(chatId, sinceNow(get().detail, chatId));
+      // [0.3.0 F3] The chat's notice about its last turn (with Continue) goes when the next
+      // message is sent; a message the app refuses was not sent, so the notice comes back.
+      const notice = get().stoppedTurns[chatId];
+      // [0.3.0 F3] The newest message the chat has now (a chat made a moment ago has none), to
+      // tell afterwards whether a call that failed had stored the message (`keptAllTheSame`).
+      // Not known when the chat on screen is not this one: such a failure counts as a refusal.
+      const known = get().detail?.chat.id === chatId;
+      const newest = newestMessageId(get().detail);
       set({
         generation,
         turnNotes: null,
@@ -506,47 +630,103 @@ export const useApp = create<AppState>((set, get) => {
         error: null,
       });
       const id = chatId;
-      try {
-        await ipc.sendMessage(
-          { chatId: id, text, parentId: parent, images, documents, mentions, copyAttachments },
-          (e) => onStreamEvent(id, e),
-        );
-      } catch (err) {
-        // Only this send's own view is cleared, never one that took its place.
-        const error = toErrorInfo(err);
-        set(get().generation === generation ? { generation: null, error } : { error });
-      }
+      // [0.3.0 F3] The call to the app ends when the whole reply is written. The message is
+      // taken long before: when the app has checked and stored it and says the reply started.
+      // Until then it can still be refused, with nothing stored.
+      return new Promise<boolean>((taken) => {
+        let started = false;
+        const run = async () => {
+          try {
+            await ipc.sendMessage(
+              { chatId: id, text, parentId: parent, images, documents, mentions, copyAttachments },
+              (e) => {
+                if (e.type === "started") {
+                  started = true;
+                  taken(true);
+                }
+                onStreamEvent(id, e);
+              },
+            );
+            taken(true);
+          } catch (err) {
+            const error = toErrorInfo(err);
+            // The message may be in the chat although the call failed before the reply started.
+            const kept = started || !known ? null : await keptAllTheSame(id, newest);
+            if (kept === null) {
+              rejected(id, generation, error, notice, started);
+              taken(false);
+              return;
+            }
+            // It is: the chat shows it (when it is still the open chat), the error says why no
+            // reply came, and the chat's notice offers to ask for the reply again. The message
+            // counts as taken, so the box that sent it empties and it is not sent twice.
+            set({
+              ...(get().generation === generation ? { generation: null } : {}),
+              ...(get().activeChatId === id ? { detail: kept } : {}),
+              stoppedTurns: { ...get().stoppedTurns, [id]: noReplyNotice() },
+              error,
+            });
+            // The list shows a new chat's title and the chat's place by its last message.
+            get()
+              .refreshChats()
+              .catch(() => undefined);
+            taken(true);
+          }
+        };
+        void run();
+      });
     },
 
-    regenerate: async (assistantMessageId) => {
+    regenerate: async (messageId) => {
       const chatId = get().activeChatId;
       // [0.0.7 P6a review] As for `send`: nothing while a reply runs.
       if (chatId === null || turnChatId(get()) !== null) return;
-      const generation = newGeneration(chatId);
+      const generation = newGeneration(chatId, sinceNow(get().detail, chatId));
+      // [0.3.0 F3] As for `send`: a request the app refuses puts the chat's notice back.
+      const notice = get().stoppedTurns[chatId];
       set({
         generation,
         turnNotes: null,
         stoppedTurns: withoutChat(get().stoppedTurns, chatId),
         error: null,
       });
+      let started = false;
       try {
-        await ipc.regenerate(chatId, assistantMessageId, (e) => onStreamEvent(chatId, e));
+        await ipc.regenerate(chatId, messageId, (e) => {
+          if (e.type === "started") started = true;
+          onStreamEvent(chatId, e);
+        });
       } catch (err) {
-        const error = toErrorInfo(err);
-        set(get().generation === generation ? { generation: null, error } : { error });
+        rejected(chatId, generation, toErrorInfo(err), notice, started);
       }
     },
 
     continueTurn: async (chatId) => {
       // The notice is shown in its own chat only; never send the message to another one.
-      if (get().activeChatId !== chatId || get().detail?.chat.id !== chatId) return;
+      const detail = get().detail;
+      if (get().activeChatId !== chatId || detail?.chat.id !== chatId) return;
+      // [0.3.0 F3] The app kept the chat's last message but never started the reply to it:
+      // Continue asks for that reply. Nothing more is sent, so trying again while the reason
+      // is still there adds no message to the chat.
+      const last = detail.messages[detail.messages.length - 1];
+      if (get().stoppedTurns[chatId]?.code === NO_REPLY && last?.role === "user") {
+        await get().regenerate(last.id);
+        return;
+      }
       await get().send(CONTINUE_MESSAGE);
     },
 
     dismissStoppedTurn: (chatId) => set({ stoppedTurns: withoutChat(get().stoppedTurns, chatId) }),
 
     stop: async (chatId) => {
-      await ipc.stopGeneration(chatId ?? null);
+      // [0.3.0 W4] Stop also stops reading the reply aloud, at once.
+      window.dispatchEvent(new CustomEvent(REPLY_STOP, { detail: chatId ?? null }));
+      try {
+        await ipc.stopGeneration(chatId ?? null);
+      } catch (err) {
+        // [0.3.0 F3] The reply goes on: say why instead of nothing.
+        set({ error: toErrorInfo(err) });
+      }
     },
 
     setRunningTurn: (chatId) => {
@@ -631,8 +811,11 @@ export const useApp = create<AppState>((set, get) => {
         const switches = (): SwitchOf[] => [...(chatId !== null ? [{ chatId, pick }] : []), ...load.riders];
         let done: boolean;
         try {
-          done = await runChange("switch", answer.whenIdle, () =>
-            ipc.loadLocalModel(path, null, backendWhenIdle(answer)),
+          done = await runChange(
+            "switch",
+            answer.whenIdle,
+            () => ipc.loadLocalModel(path, null, backendWhenIdle(answer)),
+            path,
           );
         } catch (err) {
           // A load that failed (its error is shown) leaves its chats on the model they picked.

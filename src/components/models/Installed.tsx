@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { Check, FolderOpen, Plus, Settings2, Trash2 } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { confirmBox } from "../../lib/confirm";
 import * as ipc from "../../lib/ipc";
 import type { DiskUsage, ErrorInfo, InstalledModel, ModelLoadInfo, Verdict } from "../../lib/types";
 import { formatBytes } from "../../lib/format";
@@ -13,6 +14,7 @@ import { visiblePath } from "../FolderChip";
 import { ModelSettings } from "../ModelSettings";
 import { Badge } from "./Badge";
 import { CantOpenLine } from "./CantOpen";
+import { tokenAction } from "./gated";
 import { ImageFileLine, seesImages } from "./ImageFile";
 import * as studioApi from "../studio/api";
 
@@ -168,7 +170,7 @@ export function Installed(props: { onClose: () => void }) {
     const files = m.source === "download";
     const shown = visiblePath(m.fileName);
     const question = files ? deleteQuestion(m, shown) : `Remove ${shown} from the list? The file itself stays where it is.`;
-    if (!window.confirm(question)) return;
+    if (!(await confirmBox(question))) return;
     setNote(null);
     try {
       // The loaded model is unloaded first, the way Unload does it: when something uses it,
@@ -198,7 +200,7 @@ export function Installed(props: { onClose: () => void }) {
 
   return (
     <div className="space-y-3">
-      {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
+      {error && <ErrorBanner error={error} action={tokenAction(error)} onDismiss={() => setError(null)} />}
       {note && (
         <p className="text-xs text-fg-muted" role="status">
           {note}
@@ -272,8 +274,10 @@ function Row(props: {
 }) {
   const { model: m, info } = props;
   const compare = useAddToComparison({ installedPath: m.path });
-  // This version's model runner does not know the file's kind (the list is of the pinned build,
-  // judged from the file's own header): nothing that says it could run is shown with it.
+  // This version's model runner cannot open the file: it does not know its kind (the list is of
+  // the pinned build), or the file is a speech or picture model or in an early layout
+  // (`cantOpenWhy`). Judged from the file's own header; nothing that says it could run is shown
+  // with it.
   const cantOpen = m.architectureSupported === false;
   const whyId = useId();
   const verdict: Verdict | null = info && !cantOpen ? (info.tooLarge ? "red" : info.fit) : null;
@@ -303,7 +307,7 @@ function Row(props: {
           )}
           {m.source === "import" && <Badge>imported</Badge>}
         </div>
-        {cantOpen && <CantOpenLine id={whyId} architecture={m.summary?.architecture} />}
+        {cantOpen && <CantOpenLine id={whyId} architecture={m.summary?.architecture} why={m.cantOpenWhy} />}
         {!cantOpen && <ImageFileLine model={m} onChanged={props.onChanged} />}
         <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-fg-muted">
           {info && verdict && (
@@ -351,7 +355,7 @@ function Row(props: {
         type="button"
         onClick={props.onUse}
         disabled={cantOpen}
-        title={cantOpen ? CANT_OPEN.title : undefined}
+        title={cantOpen ? (m.cantOpenWhy ? CANT_OPEN[m.cantOpenWhy].title : CANT_OPEN.title) : undefined}
         aria-describedby={cantOpen ? whyId : undefined}
         className="rounded-md bg-accent px-3 py-1 text-xs text-accent-fg disabled:opacity-40"
       >

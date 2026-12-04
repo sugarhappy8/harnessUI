@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 description = "Reverse engineering with rea: pinned downloads, the rea process and the built-in `reverse` tool server (item5-spec.md)."
 

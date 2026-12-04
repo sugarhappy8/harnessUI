@@ -127,6 +127,10 @@ pub trait ChatSide: Send + Sync {
     /// whose load waits at the gate or is in flight (`loads_in_flight` chat loads passed the
     /// gate and have not started their server yet) is theirs, and goes ahead instead.
     async fn reload(&self, path: &str, loads_in_flight: usize);
+    /// 0.3.0 Voice: a local job has the card. A voice engine that is on the card is stopped
+    /// (it starts again at its next use, on the processor while the job works); one on the
+    /// processor is left running. Nothing unless the chat side has a voice engine.
+    async fn stop_voice_on_card(&self) {}
 }
 
 /// The app's chat side: the local llama-server and everything that uses it.
@@ -208,6 +212,10 @@ impl ChatSide for RuntimeChat {
         {
             tracing::warn!(code = %e.code, "the chat model did not load again after Studio");
         }
+    }
+
+    async fn stop_voice_on_card(&self) {
+        crate::voice::stop_if_on_card(self.runtime.app()).await;
     }
 }
 
@@ -333,13 +341,25 @@ impl GpuLease {
         let permit = self.take_place(cancel, on_wait).await?;
         // Marks the card as held when it returns a grant.
         let grant = self.decide(need, policy, answered, cancel, on_wait).await?;
-        Ok((
-            grant,
-            StudioHold {
-                lease: Arc::clone(self),
-                _permit: permit,
-            },
-        ))
+        let hold = StudioHold {
+            lease: Arc::clone(self),
+            _permit: permit,
+        };
+        // 0.3.0 Voice: the card is this job's from here, so a voice engine that starts now
+        // goes on the processor; one that is on the card, or starts there, is stopped before
+        // the job gets its grant. The hold is made first: a job dropped during the stop
+        // frees the card.
+        self.chat.stop_voice_on_card().await;
+        Ok((grant, hold))
+    }
+
+    /// 0.3.0 Voice: returns once no chat load is between the gate and its server starting
+    /// (at once when none is). Such a load is about to take the card, and the card does not
+    /// show it yet: the voice engine reads the card only after it.
+    pub async fn chat_loads_settled(&self) {
+        let mut card = self.card.subscribe();
+        // The sender lives as long as `self`, so this cannot fail.
+        let _ = card.wait_for(|card| card.loads == 0).await;
     }
 
     /// "Reload it after Studio": the manager calls this once, when the local queue is empty,

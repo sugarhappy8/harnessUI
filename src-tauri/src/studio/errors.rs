@@ -336,6 +336,17 @@ pub fn speech_model() -> AppError {
     )
 }
 
+/// 0.3.0: the file is a speech model of a family Voice runs (`models::arch::speech_why`): it
+/// can't chat, and Voice gets it. The same words as the repository page's box.
+pub fn voice_model() -> AppError {
+    AppError::new(
+        "voice_model",
+        "This is a voice model.",
+        "Get it in Voice.",
+        String::new(),
+    )
+}
+
 /// The settings `spec::validate` refused (or an extra setting no routed company takes), each
 /// in a sentence that names the field by its label.
 pub fn invalid_settings(problems: &[Invalid], model: &MediaModel) -> AppError {
@@ -1552,7 +1563,7 @@ pub fn lora_hub_error(e: HfError) -> AppError {
         HfError::NeedsToken => (
             "hf_needs_token",
             LORA_GATED,
-            "Add a Hugging Face token in Settings → Models.",
+            "Add a Hugging Face token in Settings → Hugging Face.",
         ),
         HfError::NeedsTerms => (
             "hf_needs_terms",
@@ -2161,6 +2172,8 @@ mod tests {
             gallery_full(),
             no_local_engine(),
             picture_model(),
+            speech_model(),
+            voice_model(),
             invalid_settings(&[Invalid::EmptyPrompt], &model(Vec::new())),
             org_verification(),
             disk_full(),
@@ -2673,8 +2686,8 @@ mod tests {
     }
 
     /// Ruling S10-lora-words: what a LoRA's refusals say never names a model or a part (the
-    /// models folder and Settings → Models are places, not models). Hub refusals that name no
-    /// model keep `hub::hf_error`'s words.
+    /// models folder is a place, not a model). Hub refusals that name no model keep
+    /// `hub::hf_error`'s words.
     #[test]
     fn a_loras_refusals_never_name_a_model() {
         let all = [
@@ -2692,10 +2705,7 @@ mod tests {
         ];
         for e in &all {
             for text in [&e.message, &e.next_step] {
-                let places = text
-                    .to_lowercase()
-                    .replace("models folder", "")
-                    .replace("settings → models", "");
+                let places = text.to_lowercase().replace("models folder", "");
                 assert!(
                     !places.contains("model") && !places.contains("this part"),
                     "{e:?} says {text:?}"
@@ -2708,7 +2718,7 @@ mod tests {
             (
                 "hf_needs_token".into(),
                 "This LoRA is gated.".into(),
-                "Add a Hugging Face token in Settings → Models.".into()
+                "Add a Hugging Face token in Settings → Hugging Face.".into()
             )
         );
         assert_eq!(

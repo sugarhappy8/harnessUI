@@ -200,6 +200,26 @@ pub struct RepoDetail {
     pub not_for_all_audiences: bool,
 }
 
+/// A repository a voice search found ([`HfClient::search_voice`], 0.3.0 Voice): what the
+/// search said of it, the commit its answer described (`None` when it named none) and its
+/// `.gguf` files. A search answer names files without sizes or checksums (0 and `None`); a
+/// full repository id is answered by its listing, which gives both.
+#[derive(Debug, Clone)]
+pub struct VoiceSearchHit {
+    pub summary: RepoSummary,
+    pub commit: Option<String>,
+    pub files: Vec<RepoFile>,
+}
+
+/// The pipeline tags a voice model's repository carries on Hugging Face.
+const VOICE_PIPELINE_TAGS: [&str; 2] = ["text-to-speech", "text-to-audio"];
+
+/// The most results a voice search gives.
+pub const VOICE_SEARCH_MOST: usize = 30;
+
+/// The most characters of typed text a voice search sends; the rest is cut (Task VB).
+pub const VOICE_SEARCH_TEXT_MOST: usize = 200;
+
 /// What a picture and video search looks for (`HfClient::search_generators`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -911,6 +931,133 @@ impl HfClient {
         ))
     }
 
+    /// 0.3.0 Voice: GGUF repositories tagged text-to-speech or text-to-audio, and when text is
+    /// typed, GGUF repositories without a tag that match it ([`merge_voice_searches`]); each
+    /// with its commit and file names, at most [`VOICE_SEARCH_MOST`]. An exact owner/repository
+    /// query is answered by its listing, as [`HfClient::search_generators`] does. Text past
+    /// [`VOICE_SEARCH_TEXT_MOST`] characters is cut first.
+    pub async fn search_voice(&self, text: &str) -> Result<Vec<VoiceSearchHit>, HfError> {
+        let text = text.trim();
+        // 0.3.0 (Task VB): text past the most a search sends is cut, before anything is asked.
+        let text = match text.char_indices().nth(VOICE_SEARCH_TEXT_MOST) {
+            Some((end, _)) => text[..end].trim_end(),
+            None => text,
+        };
+        if validate_repo_id(text).is_ok() {
+            match self.repo(text, None).await {
+                Ok(repo) => {
+                    let files = repo
+                        .files
+                        .iter()
+                        .filter(|f| is_gguf_path(&f.path))
+                        .cloned()
+                        .collect();
+                    return Ok(vec![VoiceSearchHit {
+                        summary: RepoSummary {
+                            id: repo.id,
+                            gated: repo.gated,
+                            license: repo.license,
+                            downloads: repo.info.downloads.unwrap_or_default(),
+                            likes: repo.info.likes.unwrap_or_default(),
+                            pipeline_tag: repo.info.pipeline_tag,
+                            last_modified: repo.info.last_modified,
+                            not_for_all_audiences: repo.not_for_all_audiences,
+                            unknown_architecture: None,
+                        },
+                        commit: Some(repo.commit),
+                        files,
+                    }]);
+                }
+                Err(HfError::NotFound) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        let pages = futures_util::future::try_join_all(
+            self.voice_search_urls(text)
+                .into_iter()
+                .map(|url| self.voice_search_page(url)),
+        )
+        .await?;
+        let mut pages = pages.into_iter();
+        let tagged: Vec<VoiceSearchHit> = pages
+            .by_ref()
+            .take(VOICE_PIPELINE_TAGS.len())
+            .flatten()
+            .collect();
+        let untagged: Vec<VoiceSearchHit> = pages.flatten().collect();
+        Ok(merge_voice_searches(tagged, untagged, text))
+    }
+
+    /// The addresses [`HfClient::search_voice`] asks: each voice tag, then (only when `text`
+    /// is not empty) no tag; all for GGUF repositories, most downloads first, with their files
+    /// and commit.
+    fn voice_search_urls(&self, text: &str) -> Vec<Url> {
+        let mut tags: Vec<Option<&str>> = VOICE_PIPELINE_TAGS.iter().copied().map(Some).collect();
+        if !text.is_empty() {
+            tags.push(None);
+        }
+        tags.into_iter()
+            .map(|tag| {
+                let mut url = self.url("/api/models");
+                {
+                    let mut p = url.query_pairs_mut();
+                    if let Some(tag) = tag {
+                        p.append_pair("pipeline_tag", tag);
+                    }
+                    p.append_pair("filter", "gguf");
+                    if !text.is_empty() {
+                        p.append_pair("search", text);
+                    }
+                    p.append_pair("sort", Sort::Downloads.as_str());
+                    p.append_pair("limit", &VOICE_SEARCH_MOST.to_string());
+                    for e in SEARCH_EXPAND.iter().chain(&["siblings", "sha"]) {
+                        p.append_pair("expand[]", e);
+                    }
+                }
+                url
+            })
+            .collect()
+    }
+
+    /// One answer of a voice search, read with each item's commit and `.gguf` file names.
+    async fn voice_search_page(&self, url: Url) -> Result<Vec<VoiceSearchHit>, HfError> {
+        let (v, _) = self.json(url).await?;
+        let arr = v
+            .as_array()
+            .ok_or_else(|| HfError::Parse("expected a list".into()))?;
+        Ok(arr
+            .iter()
+            .filter_map(|m| {
+                let summary = parse_search_item(m)?;
+                let commit = m
+                    .get("sha")
+                    .and_then(|s| s.as_str())
+                    .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .map(str::to_ascii_lowercase);
+                let files = m
+                    .get("siblings")
+                    .and_then(|s| s.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|f| f.get("rfilename")?.as_str())
+                            .filter(|path| is_gguf_path(path) && validate_repo_path(path).is_ok())
+                            .map(|path| RepoFile {
+                                path: path.to_string(),
+                                size: 0,
+                                sha256: None,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Some(VoiceSearchHit {
+                    summary,
+                    commit,
+                    files,
+                })
+            })
+            .collect())
+    }
+
     /// The three addresses [`HfClient::search_generators`] asks: the two pipeline tags of
     /// `kind`, then none; each with `kind`'s filter, if any.
     fn generator_search_urls(&self, text: &str, kind: GenSearchKind) -> [Url; 3] {
@@ -1186,29 +1333,80 @@ impl HfClient {
 
 /// The search answer's items that are repositories (others are left out).
 fn parse_search_items(arr: &[serde_json::Value]) -> Vec<RepoSummary> {
-    arr.iter()
-        .filter_map(|m| {
-            let id = m.get("id")?.as_str()?.to_string();
-            validate_repo_id(&id).ok()?;
-            Some(RepoSummary {
-                downloads: m.get("downloads").and_then(|d| d.as_u64()).unwrap_or(0),
-                likes: m.get("likes").and_then(|d| d.as_u64()).unwrap_or(0),
-                gated: gated_of(m.get("gated").unwrap_or(&serde_json::Value::Bool(false))),
-                license: m.get("tags").and_then(license_from_tags),
-                last_modified: m
-                    .get("lastModified")
-                    .and_then(|d| d.as_str())
-                    .map(str::to_string),
-                pipeline_tag: m
-                    .get("pipeline_tag")
-                    .and_then(|d| d.as_str())
-                    .map(str::to_string),
-                not_for_all_audiences: not_for_all_audiences(m.get("tags")),
-                unknown_architecture: unknown_kind(m),
-                id,
-            })
-        })
-        .collect()
+    arr.iter().filter_map(parse_search_item).collect()
+}
+
+/// One search answer's item, when it is a repository.
+fn parse_search_item(m: &serde_json::Value) -> Option<RepoSummary> {
+    let id = m.get("id")?.as_str()?.to_string();
+    validate_repo_id(&id).ok()?;
+    Some(RepoSummary {
+        downloads: m.get("downloads").and_then(|d| d.as_u64()).unwrap_or(0),
+        likes: m.get("likes").and_then(|d| d.as_u64()).unwrap_or(0),
+        gated: gated_of(m.get("gated").unwrap_or(&serde_json::Value::Bool(false))),
+        license: m.get("tags").and_then(license_from_tags),
+        last_modified: m
+            .get("lastModified")
+            .and_then(|d| d.as_str())
+            .map(str::to_string),
+        pipeline_tag: m
+            .get("pipeline_tag")
+            .and_then(|d| d.as_str())
+            .map(str::to_string),
+        not_for_all_audiences: not_for_all_audiences(m.get("tags")),
+        unknown_architecture: unknown_kind(m),
+        id,
+    })
+}
+
+/// Whether `path` names a GGUF file.
+fn is_gguf_path(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".gguf")
+}
+
+/// Whether a file of a repository is an mmproj, by its name, as [`crate::classify`] tells
+/// one.
+fn is_mmproj_path(path: &str) -> bool {
+    path.rsplit('/')
+        .next()
+        .is_some_and(|name| name.to_ascii_lowercase().contains("mmproj"))
+}
+
+/// A voice search's results ([`HfClient::search_voice`]): every repository the voice tags
+/// found, and of the untagged search's, the exact repository and the ones that name no other
+/// task and have an mmproj to read (an untagged chat model with no speech part is left out);
+/// each repository once, the exact one first, then the most downloaded, at most
+/// [`VOICE_SEARCH_MOST`].
+fn merge_voice_searches(
+    tagged: Vec<VoiceSearchHit>,
+    untagged: Vec<VoiceSearchHit>,
+    query: &str,
+) -> Vec<VoiceSearchHit> {
+    let exact = |hit: &VoiceSearchHit| hit.summary.id.eq_ignore_ascii_case(query);
+    let speech_tag = |hit: &VoiceSearchHit| {
+        hit.summary
+            .pipeline_tag
+            .as_deref()
+            .is_none_or(|tag| VOICE_PIPELINE_TAGS.contains(&tag))
+    };
+    let has_mmproj = |hit: &VoiceSearchHit| hit.files.iter().any(|f| is_mmproj_path(&f.path));
+    let mut by_id: BTreeMap<String, VoiceSearchHit> = BTreeMap::new();
+    let kept = untagged
+        .into_iter()
+        .filter(|hit| exact(hit) || (speech_tag(hit) && has_mmproj(hit)));
+    for hit in tagged.into_iter().chain(kept) {
+        by_id.entry(hit.summary.id.clone()).or_insert(hit);
+    }
+    let mut out: Vec<VoiceSearchHit> = by_id.into_values().collect();
+    out.sort_by_cached_key(|hit| {
+        (
+            !exact(hit),
+            std::cmp::Reverse(hit.summary.downloads),
+            hit.summary.id.clone(),
+        )
+    });
+    out.truncate(VOICE_SEARCH_MOST);
+    out
 }
 
 /// The kind a search item's `gguf` block names, when the model runner does not know it. The
@@ -2483,6 +2681,291 @@ mod tests {
             parse_repo_detail("a/b", &v, &official())
                 .unwrap()
                 .not_for_all_audiences
+        );
+    }
+
+    // ---- 0.3.0 Voice: searching for voice models ------------------------------------------
+
+    /// A search item as Hugging Face sends it with `expand[]=siblings` and `expand[]=sha`:
+    /// file names only, no sizes.
+    fn voice_item(
+        id: &str,
+        tag: Option<&str>,
+        downloads: u64,
+        files: &[&str],
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "_id": "x",
+            "id": id,
+            "gated": false,
+            "lastModified": "2026-11-20T10:00:00.000Z",
+            "likes": 3,
+            "downloads": downloads,
+            "sha": format!("{:0>40}", downloads),
+            "pipeline_tag": tag,
+            "tags": ["gguf", "license:apache-2.0"],
+            "siblings": files.iter().map(|f| serde_json::json!({"rfilename": f})).collect::<Vec<_>>(),
+        })
+    }
+
+    /// With no text, the voice search asks both speech tags for GGUF repositories, with
+    /// their files and commit, and gives one list without the same repository twice, most
+    /// downloads first.
+    #[tokio::test]
+    async fn voice_search_asks_both_speech_tags_and_merges_them() {
+        let (url, mut seen) = answer_each(2, "200 OK", "", |line| {
+            let kokoro = voice_item(
+                "ggml-org/Kokoro-82M-GGUF",
+                Some("text-to-speech"),
+                500,
+                &[
+                    "README.md",
+                    "Kokoro-82M-F32.gguf",
+                    "mmproj-Kokoro-82M-F16.gguf",
+                ],
+            );
+            if line.contains("pipeline_tag=text-to-speech") {
+                serde_json::json!([
+                    voice_item(
+                        "a/Small-TTS-GGUF",
+                        Some("text-to-speech"),
+                        20,
+                        &["small-Q8_0.gguf"]
+                    ),
+                    kokoro,
+                ])
+                .to_string()
+            } else {
+                serde_json::json!([
+                    kokoro,
+                    voice_item(
+                        "b/Songs-GGUF",
+                        Some("text-to-audio"),
+                        900,
+                        &["songs.gguf", "mmproj-songs.gguf"]
+                    ),
+                ])
+                .to_string()
+            }
+        })
+        .await;
+        let found = HfClient::for_test(&url).search_voice("  ").await.unwrap();
+        let mut lines = vec![seen.recv().await.unwrap(), seen.recv().await.unwrap()];
+        lines.sort();
+        assert!(
+            lines[0].contains("pipeline_tag=text-to-audio"),
+            "{}",
+            lines[0]
+        );
+        assert!(
+            lines[1].contains("pipeline_tag=text-to-speech"),
+            "{}",
+            lines[1]
+        );
+        for line in &lines {
+            assert!(line.starts_with("GET /api/models?"), "{line}");
+            assert!(line.contains("filter=gguf"), "{line}");
+            assert!(line.contains("expand%5B%5D=siblings"), "{line}");
+            assert!(line.contains("expand%5B%5D=sha"), "{line}");
+            assert!(line.contains("limit=30"), "{line}");
+            assert!(!line.contains("search="), "{line}");
+        }
+        let ids: Vec<&str> = found.iter().map(|h| h.summary.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "b/Songs-GGUF",
+                "ggml-org/Kokoro-82M-GGUF",
+                "a/Small-TTS-GGUF"
+            ]
+        );
+        let kokoro = &found[1];
+        assert_eq!(
+            kokoro.commit.as_deref(),
+            Some(format!("{:0>40}", 500).as_str())
+        );
+        // Only the GGUF files, with no size or checksum (the search does not give them).
+        let files: Vec<&str> = kokoro.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(files, ["Kokoro-82M-F32.gguf", "mmproj-Kokoro-82M-F16.gguf"]);
+        assert!(
+            kokoro
+                .files
+                .iter()
+                .all(|f| f.size == 0 && f.sha256.is_none())
+        );
+        assert_eq!(kokoro.summary.license.as_deref(), Some("apache-2.0"));
+    }
+
+    /// Typed text also searches GGUF repositories without a tag; of those it keeps the ones
+    /// that name no other task and have a speech part to read, not a chat model's.
+    #[tokio::test]
+    async fn voice_search_with_text_also_asks_without_a_tag() {
+        let (url, mut seen) = answer_each(3, "200 OK", "", |line| {
+            if line.contains("pipeline_tag=") {
+                "[]".to_string()
+            } else {
+                serde_json::json!([
+                    voice_item(
+                        "c/Chat-Vision-GGUF",
+                        Some("image-text-to-text"),
+                        9000,
+                        &["chat-Q4_K_M.gguf", "mmproj-F16.gguf"]
+                    ),
+                    voice_item("d/Chat-GGUF", None, 8000, &["chat-Q4_K_M.gguf"]),
+                    voice_item(
+                        "e/Untagged-TTS-GGUF",
+                        None,
+                        10,
+                        &["tts-Q8_0.gguf", "mmproj-tts-F16.gguf"]
+                    ),
+                ])
+                .to_string()
+            }
+        })
+        .await;
+        let found = HfClient::for_test(&url).search_voice("tts").await.unwrap();
+        let mut lines = Vec::new();
+        for _ in 0..3 {
+            lines.push(seen.recv().await.unwrap());
+        }
+        assert!(
+            lines
+                .iter()
+                .all(|l| l.contains("search=tts") && l.contains("filter=gguf"))
+        );
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|l| !l.contains("pipeline_tag="))
+                .count(),
+            1
+        );
+        let ids: Vec<&str> = found.iter().map(|h| h.summary.id.as_str()).collect();
+        assert_eq!(ids, ["e/Untagged-TTS-GGUF"]);
+    }
+
+    /// 0.3.0 (Task VB): typed text over 200 characters is cut to its first 200 (characters,
+    /// not bytes) before anything is asked: no request carries more.
+    #[tokio::test]
+    async fn voice_search_cuts_text_over_two_hundred_characters_before_it_asks() {
+        let (url, mut seen) = answer_each(3, "200 OK", "", |_| "[]".to_string()).await;
+        let typed = format!("  {}{}  ", "é".repeat(150), "b".repeat(150));
+        HfClient::for_test(&url).search_voice(&typed).await.unwrap();
+        let searched = format!("search={}{}&", "%C3%A9".repeat(150), "b".repeat(50));
+        for _ in 0..3 {
+            let line = seen.recv().await.unwrap();
+            assert!(line.contains(&searched), "{line}");
+        }
+    }
+
+    /// The search gives at most 30 results, however many the two tags answer.
+    #[tokio::test]
+    async fn voice_search_gives_at_most_thirty() {
+        let (url, _seen) = answer_each(2, "200 OK", "", |line| {
+            let tag = if line.contains("text-to-speech") {
+                "tts"
+            } else {
+                "tta"
+            };
+            let items: Vec<_> = (0..25)
+                .map(|i| {
+                    voice_item(
+                        &format!("o/{tag}-{i}"),
+                        Some("text-to-speech"),
+                        i,
+                        &["m.gguf"],
+                    )
+                })
+                .collect();
+            serde_json::Value::Array(items).to_string()
+        })
+        .await;
+        let found = HfClient::for_test(&url).search_voice("").await.unwrap();
+        assert_eq!(found.len(), VOICE_SEARCH_MOST);
+        assert_eq!(VOICE_SEARCH_MOST, 30);
+        assert!(
+            found
+                .windows(2)
+                .all(|w| w[0].summary.downloads >= w[1].summary.downloads)
+        );
+    }
+
+    /// A full repository id is answered by its listing alone, with each file's size and
+    /// checksum, even when it carries no speech tag.
+    #[tokio::test]
+    async fn voice_search_for_a_repository_id_reads_its_listing() {
+        let (url, mut seen) = answer_each(1, "200 OK", "", |_| {
+            serde_json::json!({
+                "id": "someone/My-Voice-GGUF",
+                "sha": "a".repeat(40),
+                "gated": "auto",
+                "downloads": 7,
+                "likes": 1,
+                "tags": ["gguf"],
+                "siblings": [
+                    {"rfilename": "voice-Q8_0.gguf", "size": 100, "lfs": {"size": 100, "sha256": "b".repeat(64)}},
+                    {"rfilename": "mmproj-voice-F16.gguf", "lfs": {"size": 40, "sha256": "c".repeat(64)}},
+                    {"rfilename": "README.md", "size": 5},
+                ],
+            })
+            .to_string()
+        })
+        .await;
+        let found = HfClient::for_test(&url)
+            .search_voice(" someone/My-Voice-GGUF ")
+            .await
+            .unwrap();
+        let line = seen.recv().await.unwrap();
+        assert!(
+            line.starts_with("GET /api/models/someone/My-Voice-GGUF?"),
+            "{line}"
+        );
+        assert_eq!(found.len(), 1);
+        let hit = &found[0];
+        assert_eq!(hit.summary.id, "someone/My-Voice-GGUF");
+        assert_eq!(hit.summary.gated, Gated::Auto);
+        assert_eq!(hit.commit.as_deref(), Some("a".repeat(40).as_str()));
+        let files: Vec<(&str, u64)> = hit
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), f.size))
+            .collect();
+        assert_eq!(
+            files,
+            [("voice-Q8_0.gguf", 100), ("mmproj-voice-F16.gguf", 40)]
+        );
+    }
+
+    /// A repository id that is not there falls back to the searches.
+    #[tokio::test]
+    async fn voice_search_for_a_missing_repository_id_searches() {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let url = crate::sd::testing::serve(move |line, _| {
+            log.lock().unwrap().push(line.clone());
+            let (status, extra, body) = if line.starts_with("GET /api/models/") {
+                ("404 Not Found", "x-error-code: RepoNotFound\r\n", "{}".to_string())
+            } else {
+                ("200 OK", "", serde_json::json!([voice_item("o/missing-TTS", Some("text-to-speech"), 1, &["a.gguf"])]).to_string())
+            };
+            format!(
+                "HTTP/1.1 {status}\r\n{extra}content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .into_bytes()
+        })
+        .await;
+        let found = HfClient::for_test(&url)
+            .search_voice("o/missing")
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].summary.id, "o/missing-TTS");
+        let lines = seen.lock().unwrap().clone();
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(
+            lines[0].starts_with("GET /api/models/o/missing?"),
+            "{lines:?}"
         );
     }
 }

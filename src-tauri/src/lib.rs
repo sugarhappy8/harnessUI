@@ -57,6 +57,8 @@ mod toolset;
 mod turns;
 mod updates;
 mod usage_cmd;
+// 0.3.0: Voice, speech from local voice models with its own llama-server.
+mod voice;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -154,6 +156,7 @@ pub fn run() {
             hub::hub_search,
             hub::hub_search_next,
             hub::hub_repo,
+            hub::hub_file_checks,
             hub::hub_token_status,
             hub::hub_set_token,
             hub::hub_clear_token,
@@ -362,6 +365,38 @@ pub fn run() {
             studio::loras::studio_lora_download,
             studio::loras::studio_lora_import,
             studio::loras::studio_lora_delete,
+            // 0.3.0: Voice.
+            voice::commands::voice_engine_status,
+            voice::commands::voice_engine_stop,
+            voice::commands::voice_prefs,
+            voice::commands::voice_set_prefs,
+            voice::voices::voice_consent,
+            voice::voices::voice_voices,
+            voice::voices::voice_reference_analyze,
+            voice::voices::voice_reference_preview,
+            voice::voices::voice_reference_measure,
+            voice::voices::voice_reference_forget,
+            voice::voices::voice_create_voice,
+            voice::voices::voice_rename_voice,
+            voice::voices::voice_delete_voice,
+            voice::voices::voice_voice_reference,
+            voice::commands::voice_clip_start,
+            voice::commands::voice_clip_cancel,
+            voice::commands::voice_clips,
+            voice::commands::voice_clip_delete,
+            voice::commands::voice_clip_bytes,
+            voice::commands::voice_clip_save_as,
+            voice::commands::voice_speak,
+            voice::commands::voice_speak_cancel,
+            voice::models::voice_models,
+            voice::models::voice_download_suggested,
+            voice::models::voice_model_prepare,
+            voice::models::voice_model_delete,
+            voice::search::voice_search,
+            voice::search::voice_repo,
+            voice::search::voice_download_repo,
+            voice::import::voice_inspect_files,
+            voice::import::voice_add_files,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -451,6 +486,49 @@ pub fn run() {
             app.manage(studio.clone());
             // 0.2.0: the headers of the Hugging Face files Studio read, and each repo's verdict.
             app.manage(Arc::new(studio::detect::DetectService::new()));
+            // 0.3.0: the voice engine (its server starts at its first use), with how long it
+            // stays loaded and where it runs as Voice's settings have them saved.
+            let voice_engine =
+                voice::engine::VoiceEngine::new(voice::engine::app_deps(handle.clone()));
+            voice_engine.set_prefs(&tauri::async_runtime::block_on(voice::prefs::load(&store)));
+            // 0.3.0: clips, made one at a time by the voice engine, and read aloud. A clip the
+            // app closed on while it was being made is marked as failed first.
+            let voice_folder = voice::prefs::app_default_folder(&handle);
+            let started = std::time::SystemTime::now();
+            if let Err(e) = tauri::async_runtime::block_on(voice::clips::repair(&store)) {
+                tracing::warn!("clips the app closed on could not be marked as failed: {e}");
+            }
+            // The Voice folder's files are swept off the start (Task RW3), as its disk may be
+            // slow or not there: the files of clips left half written or that no clip owns,
+            // and a voice's folder the app closed on before its row was saved.
+            {
+                let (store, folder) = (store.clone(), voice_folder.clone());
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = voice::clips::sweep(&store, &folder, started).await {
+                        tracing::warn!("the Voice folder's clip files could not be swept: {e}");
+                    }
+                    voice::voices::sweep_orphans(&store, &folder).await;
+                });
+            }
+            // So does a send's file the app closed on before it was given its name (Task RW2),
+            // off this thread: the attachments folder holds every attached file.
+            if let Ok(attached) = attachments::store_dir(&handle) {
+                tauri::async_runtime::spawn_blocking(move || {
+                    attachments::sweep_temporary(&attached, std::time::SystemTime::now())
+                });
+            }
+            app.manage(voice::clips::Clips::new(voice::clips::ClipDeps {
+                store: store.clone(),
+                speaker: voice_engine.clone(),
+                sink: Arc::new(voice::clips::AppClipSink(handle.clone())),
+                default_folder: voice_folder.clone(),
+            }));
+            app.manage(Arc::new(voice::speak::Reading::new(
+                store.clone(),
+                voice_engine.clone(),
+                voice_folder,
+            )));
+            app.manage(voice_engine);
             let skills = Arc::new(tools::SkillsServer::new());
             let pass_through: Vec<String> =
                 tauri::async_runtime::block_on(store.get_setting(toolset::TERMINAL_PASS_THROUGH))
@@ -490,6 +568,18 @@ pub fn run() {
                 usage: Default::default(),
             });
             app.manage(turns::PendingApprovals::default());
+            // 0.3.0 Task RW3: a voice model's files recorded relative to the models folder are
+            // recorded whole (the database only), so a change of the folder strands no model.
+            {
+                let state = handle.state::<state::AppState>();
+                let models_dir = tauri::async_runtime::block_on(hub::models_dir(&handle));
+                if let Err(e) = tauri::async_runtime::block_on(voice::models::pin_file_paths(
+                    &state.store,
+                    &models_dir,
+                )) {
+                    tracing::warn!(code = %e.code, "voice models' files stay recorded as they were");
+                }
+            }
             // 0.0.6 item 5: the decompiler chosen in Settings → Reverse engineering.
             reverse_cmd::load_saved_choice(&handle);
             // 0.0.5: sharing the loaded model with other apps; listens again only if the
@@ -601,6 +691,10 @@ pub fn run() {
             handle.exit(0);
         }
         if let RunEvent::Exit = event {
+            // 0.3.0 Task RW1: the voice engine starts nothing more, so a clip that waited its
+            // turn starts no llama-server while the app ends (nothing would stop it on macOS
+            // and Linux). Taken before anything here waits, and never let go.
+            voice::hold_starts_for_good(handle);
             // Stop llama-server cleanly; the Job Object / reaper is the backstop.
             if let Some(state) = handle.try_state::<state::AppState>() {
                 let runtime = state.runtime.clone();
@@ -630,6 +724,8 @@ pub fn run() {
                         b.shutdown().await;
                     }
                     host.shutdown().await;
+                    // 0.3.0: the voice engine's own llama-server stops too.
+                    voice::stop(handle).await;
                     runtime.shutdown().await;
                 });
             }

@@ -2902,5 +2902,164 @@
         "reason": "Studio runs this type from a full checkpoint, which has its text encoder inside the file. A file without one can't be set up here."
       }
     ]
+  },
+  "voices": {
+    "kokoro-82m-f32": {
+      "order": 1,
+      "name": "Kokoro 82M",
+      "family": "kokoro",
+      "clones": false,
+      "voicesNote": "54 built-in voices",
+      "languagesNote": "English",
+      "languages": [
+        "en"
+      ],
+      "why": "Reading aloud: 54 voices, fast on any computer",
+      "repo": "ggml-org/Kokoro-82M-GGUF",
+      "revision": "ed4a98eab16351c7d803ff011e88267a5b036666",
+      "backbone": {
+        "path": "Kokoro-82M-F32.gguf",
+        "size": 61774240,
+        "sha256": "be19298184f1a2577eb20e4689f1e2b315cbf474c39e113f192991fef3c85c6e"
+      },
+      "mmproj": {
+        "path": "mmproj-Kokoro-82M-F16.gguf",
+        "size": 208456512,
+        "sha256": "071d20f53b7c5d64b08a24bff5dfb77c2ea0df843a7c6c2356998a735ec6929d"
+      },
+      "licence": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://huggingface.co/hexgrad/Kokoro-82M/blob/f3ff3571791e39611d31c381e3a41a3af07b4987/README.md",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "commercialOutputs": "yes",
+        "revenueLimitUsd": null,
+        "excludedRegions": [],
+        "obligations": [
+          "Keep the licence and copyright notices with the files."
+        ],
+        "plainWords": "Free for any use, including commercial."
+      }
+    },
+    "soprano-1.1-80m-q8": {
+      "order": 2,
+      "name": "Soprano 1.1 80M",
+      "family": "soprano",
+      "clones": false,
+      "voicesNote": "One voice",
+      "languagesNote": "English",
+      "languages": [
+        "en"
+      ],
+      "why": "The smallest and fastest, one voice",
+      "repo": "ggml-org/Soprano-1.1-80M-GGUF",
+      "revision": "29f9f7b1871033ff9f35aa08cc6c44d2f324809a",
+      "backbone": {
+        "path": "Soprano-1.1-80M-Q8_0.gguf",
+        "size": 84921216,
+        "sha256": "749b45e4cfecdde096d15def0ad9311453dcaff2ad44685278281e1d0d48bb2a"
+      },
+      "mmproj": {
+        "path": "mmproj-Soprano-1.1-80M-F16.gguf",
+        "size": 60821216,
+        "sha256": "6ffe378cf5a89512bcd78d87f1b0bbcc95f76afdddaab44896bc11f144c08286"
+      },
+      "licence": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://huggingface.co/ekwek/Soprano-1.1-80M/blob/27b5a5f5f541a1db3a51d6fd1b0fc7147b92cd01/README.md",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "commercialOutputs": "yes",
+        "revenueLimitUsd": null,
+        "excludedRegions": [],
+        "obligations": [
+          "Keep the licence and copyright notices with the files."
+        ],
+        "plainWords": "Free for any use, including commercial."
+      }
+    },
+    "qwen3-tts-1.7b-base-q4km": {
+      "order": 3,
+      "name": "Qwen3-TTS 1.7B Base",
+      "family": "qwen3tts_gen",
+      "clones": true,
+      "voicesNote": "No built-in voices: it uses voices you make from your own audio",
+      "languagesNote": "Chinese, English, German, Italian, Portuguese, Spanish, Japanese, Korean, French, Russian",
+      "languages": [
+        "zh",
+        "en",
+        "de",
+        "it",
+        "pt",
+        "es",
+        "ja",
+        "ko",
+        "fr",
+        "ru"
+      ],
+      "why": "Cloning your own voices, 10 languages",
+      "repo": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+      "revision": "ca27d74bc954b73dadab5b71ca265d87fc861a7c",
+      "backbone": {
+        "path": "Qwen3-TTS-12Hz-1.7B-Base-Q4_K_M.gguf",
+        "size": 1035965280,
+        "sha256": "8d18c94acb2addd042f97da63c98be144eafa76d0d9495177eab65130cf85129"
+      },
+      "mmproj": {
+        "path": "mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf",
+        "size": 446422912,
+        "sha256": "6fd65188839bcd6ecc91b277ad471e22a0edfada4699a0fe82f1165c18cfcce2"
+      },
+      "licence": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base/blob/fd4b254389122332181a7c3db7f27e918eec64e3/README.md",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "commercialOutputs": "yes",
+        "revenueLimitUsd": null,
+        "excludedRegions": [],
+        "obligations": [
+          "Keep the licence and copyright notices with the files."
+        ],
+        "plainWords": "Free for any use, including commercial."
+      }
+    },
+    "chatterbox-turbo-q8": {
+      "order": 4,
+      "name": "Chatterbox Turbo",
+      "family": "chatterbox",
+      "clones": true,
+      "voicesNote": "One built-in voice, and voices you make from your own audio",
+      "languagesNote": "English",
+      "languages": [
+        "en"
+      ],
+      "why": "Cloning in English, lighter than Qwen3-TTS",
+      "repo": "ggml-org/chatterbox-turbo-GGUF",
+      "revision": "66f0393558d0ac1e0337e23a4d15f26e8eca0e12",
+      "backbone": {
+        "path": "chatterbox-turbo-Q8_0.gguf",
+        "size": 481791712,
+        "sha256": "c3b93d3c65327ef5affbdf6c7975475782bb29bc70357c7e863e2d564cadf70f"
+      },
+      "mmproj": {
+        "path": "mmproj-chatterbox-turbo-F16.gguf",
+        "size": 555371392,
+        "sha256": "de86b2ead959ba7ffc487ac2ba278e99aed0ef3b5bd04f083352b36c9b86738f"
+      },
+      "licence": {
+        "id": "mit",
+        "name": "MIT License",
+        "url": "https://huggingface.co/ResembleAI/chatterbox-turbo/blob/749d1c1a46eb10492095d68fbcf55691ccf137cd/README.md",
+        "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+        "commercialOutputs": "yes",
+        "revenueLimitUsd": null,
+        "excludedRegions": [],
+        "obligations": [
+          "Keep the licence and copyright notices with the files."
+        ],
+        "plainWords": "Free for any use, including commercial."
+      }
+    }
   }
 }

@@ -33,6 +33,11 @@ const MAX_DEPTH: u32 = 4;
 const MAX_KEPT_TOTAL: u64 = 16 * 1024 * 1024;
 /// What one kept value costs in memory besides its text (a [`Value`] is 32 bytes).
 const VALUE_COST: u64 = 32;
+/// The buffer a file's header is read through.
+const READ_BUFFER: usize = 256 * 1024;
+/// Runs of bytes read past up to this long are read and dropped, not sought past: as long as
+/// [`READ_BUFFER`].
+const SKIP_BY_READING: u64 = READ_BUFFER as u64;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GgufError {
@@ -138,7 +143,7 @@ impl GgufHeader {
 pub fn read_file(path: &Path) -> Result<GgufHeader, GgufError> {
     let file = File::open(path)?;
     let len = file.metadata()?.len();
-    read(BufReader::with_capacity(256 * 1024, file), len)
+    read(BufReader::with_capacity(READ_BUFFER, file), len)
 }
 
 /// Reads as much metadata as `prefix` (the first bytes of a GGUF file, for example
@@ -286,7 +291,7 @@ pub fn read_tensor_table(path: &Path) -> Result<Vec<TensorEntry>, GgufError> {
 pub fn read_file_with_tensors(path: &Path) -> Result<(GgufHeader, Vec<TensorEntry>), GgufError> {
     let file = File::open(path)?;
     let len = file.metadata()?.len();
-    read_with_tensors(BufReader::with_capacity(256 * 1024, file), len)
+    read_with_tensors(BufReader::with_capacity(READ_BUFFER, file), len)
 }
 
 /// [`read`] followed by the tensor table, from `reader`, which holds `len` bytes in total.
@@ -326,7 +331,7 @@ pub fn read_tensor_shapes(path: &Path) -> Result<Vec<TensorShape>, GgufError> {
 fn file_shapes(path: &Path, max_dims: u32) -> Result<Vec<TensorShape>, GgufError> {
     let file = File::open(path)?;
     let len = file.metadata()?.len();
-    read_shapes(BufReader::with_capacity(256 * 1024, file), len, max_dims)
+    read_shapes(BufReader::with_capacity(READ_BUFFER, file), len, max_dims)
 }
 
 /// [`read_tensor_shapes`] from `reader`, which holds `len` bytes in total.
@@ -596,12 +601,24 @@ impl<R: Read + Seek> Reader<R> {
         Ok(())
     }
 
+    /// Reads past `n` bytes. Up to [`SKIP_BY_READING`] they are read and dropped, so a
+    /// buffered file is read on from its buffer: a seek would drop the buffer and the next
+    /// small read would fill it again, once for each value read past (Task RW2). Longer runs
+    /// are sought past; each of those is at least as long as what the buffer refills.
     fn skip(&mut self, n: u64) -> Result<(), GgufError> {
         if n > self.remaining() {
             return Err(self.short(n, "unexpected end of file"));
         }
-        let n_i64 = i64::try_from(n).map_err(|_| GgufError::Corrupt("length overflow".into()))?;
-        self.inner.seek(SeekFrom::Current(n_i64))?;
+        if n <= SKIP_BY_READING {
+            let read = io::copy(&mut (&mut self.inner).take(n), &mut io::sink())?;
+            if read < n {
+                return Err(self.short(n, "unexpected end of file"));
+            }
+        } else {
+            let n_i64 =
+                i64::try_from(n).map_err(|_| GgufError::Corrupt("length overflow".into()))?;
+            self.inner.seek(SeekFrom::Current(n_i64))?;
+        }
         self.pos += n;
         Ok(())
     }
@@ -1430,6 +1447,71 @@ mod tests {
             .iter()
             .map(|(k, v)| k.len() as u64 + VALUE_COST + value(v))
             .sum()
+    }
+
+    /// A file whose reads are counted: each read of the file itself, not of the reader's
+    /// buffer. Past `most` reads it refuses, so a reader that reads the file again and again
+    /// fails at once rather than after minutes.
+    struct CountedFile {
+        inner: Cursor<Vec<u8>>,
+        reads: std::rc::Rc<std::cell::Cell<usize>>,
+        most: usize,
+    }
+
+    impl Read for CountedFile {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.reads.set(self.reads.get() + 1);
+            if self.reads.get() > self.most {
+                return Err(io::Error::other("the file was read too many times"));
+            }
+            self.inner.read(buf)
+        }
+    }
+
+    impl Seek for CountedFile {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+            self.inner.seek(to)
+        }
+    }
+
+    /// 0.3.0 (Task RW2, R2-26): a header with many values read past (100,000 empty strings
+    /// in a long array, then strings past the size kept) reads its file through the
+    /// buffer, a few reads for the whole file, not one buffer's refill for each value read
+    /// past; and what follows still reads.
+    #[test]
+    fn values_read_past_are_read_through_the_buffer() {
+        let empty = vec![""; 100_000];
+        let long = "x".repeat(5 * 1024 * 1024);
+        let bytes = Writer::new()
+            .str("general.architecture", "llama")
+            .str_array("tokenizer.ggml.tokens", &empty)
+            .str("long.0", &long)
+            .str("long.1", &long)
+            .u32("after", 5)
+            .build();
+        let len = bytes.len() as u64;
+        let reads = std::rc::Rc::new(std::cell::Cell::new(0));
+        let file = CountedFile {
+            inner: Cursor::new(bytes),
+            reads: std::rc::Rc::clone(&reads),
+            most: 200,
+        };
+        let h = read(BufReader::with_capacity(READ_BUFFER, file), len).unwrap();
+        assert_eq!(h.architecture(), Some("llama"));
+        assert_eq!(
+            h.get("tokenizer.ggml.tokens"),
+            Some(&Value::SkippedArray {
+                elem_type: 8,
+                len: 100_000
+            })
+        );
+        assert_eq!(
+            h.get("long.1"),
+            Some(&Value::SkippedString(long.len() as u64))
+        );
+        assert_eq!(h.get_u64("after"), Some(5));
+        // An 11 MB file in 256 KiB reads is about 45 of them.
+        assert!(reads.get() <= 60, "{} reads", reads.get());
     }
 
     /// A crafted header cannot make the app keep more than `MAX_KEPT_TOTAL` of metadata,

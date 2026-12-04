@@ -7,7 +7,7 @@ import * as ipc from "../lib/ipc";
 import type { AppInfo } from "../lib/ipc";
 import type { FirstRunInfo, UpdateStatus } from "../lib/types";
 import { APP_NAME } from "../lib/app";
-import { STUDIO_NAV, updateLine } from "../lib/words";
+import { STUDIO_NAV, updateLine, VOICE_NAV } from "../lib/words";
 import { toErrorInfo, turnChatId, useApp } from "../store/app";
 import { listenInEffect } from "../lib/listen";
 import { PanelBoundary } from "./CrashNotice";
@@ -29,6 +29,7 @@ import { Reverse } from "./settings/Reverse";
 import { Endpoints } from "./settings/Endpoints";
 import { SameCallLimit } from "./settings/SameCallLimit";
 import { StudioSettings } from "./settings/StudioSettings";
+import { VoiceSettings } from "./settings/VoiceSettings";
 import type { DiagnosticsReport, ErrorInfo } from "../lib/types";
 
 const THEMES: { value: ThemeChoice; label: string }[] = [
@@ -44,7 +45,9 @@ const tabClass =
  * section), it scrolls so the chosen section's row is in view, centred. In a short window the
  * list shows only part of itself, and a link elsewhere (the notice's Permissions link, the
  * Tools panel's Browser link) opens Settings on a section further down. Layout offsets, not
- * screen rectangles, because the dialog is scaled while it opens. */
+ * screen rectangles, because the dialog is scaled while it opens. A row scrolled into view
+ * another way (clicked, or reached with the arrow keys) keeps the list's own room above and
+ * below it (`scroll-py-3`, Task FW2), so its focus ring never meets the header's line. */
 function showChosenSection(list: HTMLDivElement | null) {
   const tab = list?.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
   if (!list || !tab) return;
@@ -297,9 +300,14 @@ function ModelCatalog() {
  */
 export function Updates() {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
+  // The status could not be read, and none was read before it: the section says so. Try again
+  // reads it again (`attempt` counts the tries).
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [installing, setInstalling] = useState(false);
-  const [error, setError] = useState<ErrorInfo | null>(null);
+  // The notice's error, and whether a read of the status gave it: that one can be tried again.
+  const [error, setError] = useState<{ info: ErrorInfo; read: boolean } | null>(null);
   const replying = useApp((s) => turnChatId(s) !== null);
   useEffect(() => {
     let alive = true;
@@ -313,14 +321,19 @@ export function Updates() {
         .then((s) => {
           if (!alive) return;
           loaded = true;
+          setFailed(false);
           setStatus(s);
           if (missed) {
             missed = false;
             void read();
           }
         })
-        .catch(() => {
-          if (alive && !loaded) setStatus(null);
+        .catch((e: unknown) => {
+          if (!alive) return;
+          // Said in the section, never dropped. A status read before this one stays on screen,
+          // older than the change that was missed: the notice offers Try again.
+          setError({ info: toErrorInfo(e), read: true });
+          if (!loaded) setFailed(true);
         });
     // Checking, downloading, ready or failed, also when the automatic check does it.
     const stop = listenInEffect(() =>
@@ -335,15 +348,34 @@ export function Updates() {
       alive = false;
       stop();
     };
-  }, []);
-  if (!status) return null;
+  }, [attempt]);
+  const readAgain = () => {
+    setError(null);
+    setAttempt((n) => n + 1);
+  };
+  if (!status) {
+    // Still reading: nothing to show yet.
+    if (!failed) return null;
+    return (
+      <section aria-label="Updates">
+        <h3 className="mb-1 text-sm font-medium">Updates</h3>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-fg-muted">Couldn&apos;t check for updates.</span>
+          <button type="button" onClick={readAgain} className="rounded-md border border-border px-3 py-1">
+            Try again
+          </button>
+        </div>
+        {error && <ErrorBanner error={error.info} onDismiss={() => setError(null)} />}
+      </section>
+    );
+  }
   async function run(f: () => Promise<unknown>) {
     setBusy(true);
     setError(null);
     try {
       await f();
     } catch (e) {
-      setError(toErrorInfo(e));
+      setError({ info: toErrorInfo(e), read: false });
     } finally {
       setBusy(false);
     }
@@ -368,7 +400,7 @@ export function Updates() {
       // On success the app restarts and this never returns.
       await ipc.installUpdate();
     } catch (e) {
-      setError(toErrorInfo(e));
+      setError({ info: toErrorInfo(e), read: false });
     } finally {
       setInstalling(false);
     }
@@ -435,7 +467,13 @@ export function Updates() {
           )}
         </div>
       )}
-      {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
+      {error && (
+        <ErrorBanner
+          error={error.info}
+          onDismiss={() => setError(null)}
+          action={error.read ? { label: "Try again", onClick: readAgain } : undefined}
+        />
+      )}
     </section>
   );
 }
@@ -670,7 +708,14 @@ export function SettingsDialog(props: {
     <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 flex h-[40rem] max-h-[calc(100vh-9rem)] w-[48rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop">
+        <Dialog.Content
+          // Escape in a voice's name box (Voice's *Manage voices*) leaves the name as it was; it
+          // does not close Settings.
+          onEscapeKeyDown={(e) => {
+            if (e.target instanceof Element && e.target.closest("[data-voice-rename]")) e.preventDefault();
+          }}
+          className="fixed top-1/2 left-1/2 flex h-[41rem] max-h-[calc(100vh-9rem)] w-[48rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop"
+        >
           <div className="flex items-center justify-between border-b border-border px-5 py-3">
             <Dialog.Title className="text-base font-semibold">Settings</Dialog.Title>
             <Dialog.Close className="rounded-md p-1 text-fg-muted hover:bg-bg-muted hover:text-fg" aria-label="Close settings">
@@ -679,13 +724,14 @@ export function SettingsDialog(props: {
           </div>
           <Dialog.Description className="sr-only">App settings</Dialog.Description>
           <Tabs.Root key={props.initialTab ?? "general"} defaultValue={props.initialTab ?? "general"} orientation="vertical" className="flex min-h-0 flex-1">
-            <Tabs.List ref={showChosenSection} className="flex min-h-0 w-48 flex-col gap-0.5 overflow-y-auto border-r border-border p-3" aria-label="Settings sections">
+            <Tabs.List ref={showChosenSection} className="flex min-h-0 w-48 flex-col gap-0.5 overflow-y-auto scroll-py-3 border-r border-border p-3" aria-label="Settings sections">
               <Tabs.Trigger value="general" className={tabClass}>General</Tabs.Trigger>
               <Tabs.Trigger value="runtime" className={tabClass}>Local models</Tabs.Trigger>
               <Tabs.Trigger value="reverse" className={tabClass}>Reverse engineering</Tabs.Trigger>
               <Tabs.Trigger value="otherApps" className={tabClass}>Other apps</Tabs.Trigger>
               <Tabs.Trigger value="endpoints" className={tabClass}>Endpoints</Tabs.Trigger>
               <Tabs.Trigger value="studio" className={tabClass}>{STUDIO_NAV.name}</Tabs.Trigger>
+              <Tabs.Trigger value="voice" className={tabClass}>{VOICE_NAV.name}</Tabs.Trigger>
               <Tabs.Trigger value="huggingface" className={tabClass}>Hugging Face</Tabs.Trigger>
               <Tabs.Trigger value="mcp" className={tabClass}>MCP servers</Tabs.Trigger>
               <Tabs.Trigger value="skills" className={tabClass}>Skills</Tabs.Trigger>
@@ -704,6 +750,7 @@ export function SettingsDialog(props: {
               <Tabs.Content value="otherApps"><Page><OtherApps /></Page></Tabs.Content>
               <Tabs.Content value="endpoints"><Page><Endpoints /></Page></Tabs.Content>
               <Tabs.Content value="studio"><Page><StudioSettings /></Page></Tabs.Content>
+              <Tabs.Content value="voice"><Page><VoiceSettings /></Page></Tabs.Content>
               <Tabs.Content value="huggingface"><Page><HuggingFace /></Page></Tabs.Content>
               <Tabs.Content value="mcp"><Page><McpSettings /></Page></Tabs.Content>
               <Tabs.Content value="skills"><Page><SkillsSettings /></Page></Tabs.Content>

@@ -1,9 +1,23 @@
-import { FileText, FolderOpen, FolderSearch, Globe, HardDrive, ShieldCheck, TerminalSquare, WifiOff } from "lucide-react";
+import {
+  FileText,
+  FolderOpen,
+  FolderSearch,
+  Globe,
+  HardDrive,
+  History,
+  ShieldCheck,
+  Sparkles,
+  TerminalSquare,
+  WifiOff,
+  type LucideIcon,
+} from "lucide-react";
 import { useApp } from "../store/app";
 import { APP_NAME } from "../lib/app";
 import { backendWords, loadStageWords, readyLine } from "../lib/words";
 import { BrandMark } from "./Brand";
 import { visiblePath } from "./FolderChip";
+import { GHOST_BUTTON, NOTICE_CARD, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
+import { FOCUS_RING } from "./ui/styles";
 
 /** Things to try. Choosing one writes it into the message box; nothing is sent. The
  *  wording avoids the labels of buttons elsewhere in the app. */
@@ -30,6 +44,16 @@ const IDEAS = [
   },
 ];
 
+/** [0.3.0 C3] A card's icon in a soft tile of the accent, as Studio's empty states draw it. */
+function Tile(props: { icon: LucideIcon }) {
+  const Icon = props.icon;
+  return (
+    <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent/10 text-accent">
+      <Icon size={20} aria-hidden />
+    </span>
+  );
+}
+
 /** Puts `text` into the message box (the composer listens for this). */
 function compose(text: string) {
   window.dispatchEvent(new CustomEvent("app:compose", { detail: text }));
@@ -37,24 +61,26 @@ function compose(text: string) {
 
 function Ideas() {
   return (
-    <div className="grid w-full gap-3 sm:grid-cols-2">
-      {IDEAS.map((idea, i) => (
-        <button
-          key={idea.title}
-          type="button"
-          onClick={() => compose(idea.text)}
-          className="card-interactive enter flex items-start gap-3 rounded-xl p-3.5 text-left"
-          style={{ animationDelay: `${80 + i * 50}ms` }}
-        >
-          <span className="mt-0.5 rounded-lg bg-bg-muted p-2 text-accent">
-            <idea.icon size={16} aria-hidden />
-          </span>
-          <span className="min-w-0">
-            <span className="block text-sm font-medium">{idea.title}</span>
-            <span className="block text-xs leading-relaxed text-fg-muted">{idea.text}</span>
-          </span>
-        </button>
-      ))}
+    // [0.3.0 C3] Studio's cards in a grid: two columns where the column is wide enough, one in a
+    // narrow window, never three (four ideas, two by two).
+    <div className="@container w-full">
+      <div className="grid gap-3 @lg:grid-cols-2">
+        {IDEAS.map((idea, i) => (
+          <button
+            key={idea.title}
+            type="button"
+            onClick={() => compose(idea.text)}
+            className={`card-interactive enter flex items-start gap-3.5 rounded-2xl p-3.5 text-left ${FOCUS_RING}`}
+            style={{ animationDelay: `${80 + i * 50}ms` }}
+          >
+            <Tile icon={idea.icon} />
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-title">{idea.title}</span>
+              <span className="text-sm text-fg-muted">{idea.text}</span>
+            </span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -72,25 +98,30 @@ function ModelCard(props: { onOpenModels: () => void }) {
     const where = runtime.backend ? ` on ${backendWords(runtime.backend)}` : "";
     const remembers = runtime.nCtx ? ` · ${readyLine(runtime.nCtx, runtime.ctxSource)}` : "";
     return (
-      <div className="enter flex w-full items-center gap-3 rounded-xl border border-border bg-surface p-3.5 shadow-soft">
-        <span className={"h-2.5 w-2.5 shrink-0 rounded-full " + (ready ? "bg-success" : "pulse bg-warning")} aria-hidden />
+      <div className={`${NOTICE_CARD} flex w-full items-center gap-3.5`}>
+        <Tile icon={HardDrive} />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium">
+          <p className="truncate text-title">
             <bdi dir="ltr">{visiblePath(runtime.modelName ?? "Local model")}</bdi>
           </p>
-          <p className="truncate text-xs text-fg-muted">
-            {ready
-              ? `Ready${where}${remembers}`
-              : runtime.loadStage
-                ? `Loading · ${loadStageWords(runtime.loadStage)}`
-                : "Loading…"}
+          <p className="flex items-center gap-1.5 text-sm text-fg-muted">
+            <span className={"size-2 shrink-0 rounded-full " + (ready ? "bg-success" : "pulse bg-warning")} aria-hidden />
+            <span className="truncate">
+              {ready
+                ? `Ready${where}${remembers}`
+                : runtime.loadStage
+                  ? `Loading · ${loadStageWords(runtime.loadStage)}`
+                  : "Loading…"}
+            </span>
           </p>
         </div>
         {ready && runtime.modelPath && (
+          // No focus ring of its own: `.btn-primary`'s shadow would cover it, so it keeps the
+          // page's focus outline.
           <button
             type="button"
             onClick={() => void pickModel(`local:${runtime.modelPath}`)}
-            className="btn-primary rounded-lg px-3 py-1.5 text-sm font-medium"
+            className={`${PRIMARY_BUTTON} shrink-0`}
           >
             Chat with it
           </button>
@@ -102,37 +133,36 @@ function ModelCard(props: { onOpenModels: () => void }) {
   // A model this version can't use is not one click away: the picker lists it with its reason.
   const recent = options.filter((o) => !o.cantOpen).slice(0, 3);
   return (
-    <div className="enter w-full rounded-xl border border-border bg-surface p-3.5 shadow-soft">
-      <p className="mb-2 text-sm font-medium">{recent.length > 0 ? "Pick up where you left off" : "Start with a model"}</p>
-      <div className="flex flex-wrap gap-2">
-        {recent.map((o) => (
+    <div className={`${NOTICE_CARD} flex w-full items-start gap-3.5`}>
+      <Tile icon={recent.length > 0 ? History : Sparkles} />
+      <div className="flex min-w-0 flex-1 flex-col gap-2 pt-1">
+        <p className="text-title">{recent.length > 0 ? "Pick up where you left off" : "Start with a model"}</p>
+        <div className="flex flex-wrap gap-2">
+          {recent.map((o) => (
+            <button
+              key={o.ref}
+              type="button"
+              onClick={() => void pickModel(o.ref)}
+              title={visiblePath(o.label)}
+              className={`flex max-w-full items-center gap-1.5 ${SECONDARY_BUTTON}`}
+            >
+              {o.source === "local" ? <HardDrive size={14} aria-hidden /> : <Globe size={14} aria-hidden />}
+              <bdi dir="ltr" className="truncate">
+                {visiblePath(o.label)}
+              </bdi>
+            </button>
+          ))}
           <button
-            key={o.ref}
             type="button"
-            onClick={() => void pickModel(o.ref)}
-            title={visiblePath(o.label)}
-            className="flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-bg px-2.5 py-1.5 text-sm hover:border-border-strong hover:bg-bg-muted"
+            onClick={() => void openModelFile()}
+            className={`flex items-center gap-1.5 ${SECONDARY_BUTTON}`}
           >
-            {o.source === "local" ? <HardDrive size={14} aria-hidden /> : <Globe size={14} aria-hidden />}
-            <bdi dir="ltr" className="truncate">
-              {visiblePath(o.label)}
-            </bdi>
+            <FolderOpen size={14} aria-hidden /> Open a GGUF file…
           </button>
-        ))}
-        <button
-          type="button"
-          onClick={() => void openModelFile()}
-          className="flex items-center gap-1.5 rounded-lg border border-border bg-bg px-2.5 py-1.5 text-sm hover:border-border-strong hover:bg-bg-muted"
-        >
-          <FolderOpen size={14} aria-hidden /> Open a GGUF file…
-        </button>
-        <button
-          type="button"
-          onClick={props.onOpenModels}
-          className="rounded-lg px-2.5 py-1.5 text-sm text-fg-muted hover:bg-bg-muted hover:text-fg"
-        >
-          Find a model to download
-        </button>
+          <button type="button" onClick={props.onOpenModels} className={GHOST_BUTTON}>
+            Find a model to download
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -142,27 +172,33 @@ function ModelCard(props: { onOpenModels: () => void }) {
 export function Welcome() {
   const openModels = () => window.dispatchEvent(new Event("app:open-models"));
   return (
-    <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center gap-6 px-4 py-10">
-      <div className="enter flex flex-col items-center gap-3 text-center">
-        <BrandMark size={52} glow />
-        <h1 className="text-2xl font-semibold tracking-tight">
-          What should <span className="brand-text">{APP_NAME}</span> work on?
-        </h1>
-        <p className="max-w-md text-sm text-fg-muted">
-          Start a new chat or pick one from the list. The model runs on this computer. It asks before it changes
-          anything, unless you switch a chat to Allow all or Full access.
-        </p>
+    // [0.3.0 C3] The message box's column, so the cards line up with it; short enough to be whole
+    // above the box in the window's first size (1200x800), with or without a model loaded.
+    // [0.3.0 P1] With room to spare there with nothing loaded (the tallest card), also in the
+    // wider fonts of Windows and macOS: the gaps, the mark and the cards' padding a step smaller.
+    <div className="flex min-h-full flex-col justify-center px-4 py-3">
+      <div className="mx-auto flex w-full max-w-4xl flex-col items-center gap-3">
+        <div className="enter flex flex-col items-center gap-2 text-center">
+          <BrandMark size={44} glow />
+          <h1 className="text-2xl font-semibold tracking-tight">
+            What should <span className="brand-text">{APP_NAME}</span> work on?
+          </h1>
+          <p className="max-w-xl text-sm text-fg-muted">
+            Start a new chat or pick one from the list. The model runs on this computer.
+          </p>
+        </div>
+        <ModelCard onOpenModels={openModels} />
+        <Ideas />
+        <ul className="enter-fade flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-meta">
+          <li className="flex items-center gap-1.5">
+            <ShieldCheck size={13} className="shrink-0" aria-hidden /> It asks before it changes anything, unless you
+            choose Allow all or Full access.
+          </li>
+          <li className="flex items-center gap-1.5">
+            <WifiOff size={13} aria-hidden /> Works offline, no account
+          </li>
+        </ul>
       </div>
-      <ModelCard onOpenModels={openModels} />
-      <Ideas />
-      <ul className="enter-fade flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-xs text-fg-muted">
-        <li className="flex items-center gap-1.5">
-          <ShieldCheck size={13} aria-hidden /> Every action needs your approval
-        </li>
-        <li className="flex items-center gap-1.5">
-          <WifiOff size={13} aria-hidden /> Works offline, no account
-        </li>
-      </ul>
     </div>
   );
 }
@@ -170,13 +206,15 @@ export function Welcome() {
 /** An open chat with nothing in it yet. */
 export function EmptyChat() {
   return (
-    <div className="mx-auto flex max-w-2xl flex-col items-center gap-5 px-4 py-12">
-      <div className="enter flex flex-col items-center gap-2 text-center">
-        <BrandMark size={40} glow />
-        <p className="text-lg font-semibold tracking-tight">Send a message to start.</p>
-        <p className="text-sm text-fg-muted">Or begin with one of these.</p>
+    <div className="px-4 py-12">
+      <div className="mx-auto flex max-w-4xl flex-col items-center gap-5">
+        <div className="enter flex flex-col items-center gap-2 text-center">
+          <BrandMark size={40} glow />
+          <p className="text-title">Send a message to start.</p>
+          <p className="text-sm text-fg-muted">Or begin with one of these.</p>
+        </div>
+        <Ideas />
       </div>
-      <Ideas />
     </div>
   );
 }

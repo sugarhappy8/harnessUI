@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 description = "The built-in browser tool server: Chrome/Edge over CDP with request enforcement (ARCHITECTURE.md 9.3, 13.3, D8)."
 

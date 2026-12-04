@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import { useLayoutEffect, useRef, type ComponentType } from "react";
 import { BookOpen, Layers, ListChecks, PanelsTopLeft, X } from "lucide-react";
 import { useApp, type WorkbenchTab } from "../store/app";
 import { ArtifactsTab } from "./workbench/ArtifactsTab";
@@ -6,14 +6,31 @@ import { TaskTab } from "./workbench/TaskTab";
 import { SourcesTab } from "./workbench/SourcesTab";
 import { ContextTab } from "./workbench/ContextTab";
 import { PanelBoundary } from "./CrashNotice";
+import { ICON_BUTTON } from "./studio/styles";
+import { FOCUS_RING } from "./ui/styles";
 
 /** The tabs, in order. Each tab is one file in `workbench/`, owned by its feature. */
-const TABS: { id: WorkbenchTab; label: string; icon: ComponentType<{ size?: number }>; view: ComponentType<{ chatId: number }> }[] = [
+const TABS: {
+  id: WorkbenchTab;
+  label: string;
+  icon: ComponentType<{ size?: number; className?: string }>;
+  view: ComponentType<{ chatId: number }>;
+}[] = [
   { id: "artifacts", label: "Artifacts", icon: PanelsTopLeft, view: ArtifactsTab },
   { id: "task", label: "Task", icon: ListChecks, view: TaskTab },
   { id: "sources", label: "Sources", icon: BookOpen, view: SourcesTab },
   { id: "context", label: "Context", icon: Layers, view: ContextTab },
 ];
+
+/** [0.3.0 C4] A tab of the panel's segmented control, as Studio's [Pictures | Video]
+ *  (studio/KindTabs.tsx): the one shown (`aria-selected`) is raised on the surface. In a panel
+ *  under 28rem (the window at its smallest) the tabs lose their icons and some padding, so the
+ *  four names and Close still fit on the row. */
+const TAB =
+  "flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1 text-sm whitespace-nowrap hover:text-fg " +
+  "aria-selected:bg-surface aria-selected:font-medium aria-selected:text-fg aria-selected:shadow-soft " +
+  "@max-md:px-2 " +
+  FOCUS_RING;
 
 /** The panel beside the chat: what the model made, what it is working on, what it read
  *  and what it will be sent. Shown only while a chat is open. */
@@ -22,38 +39,62 @@ export function Workbench() {
   const chatId = useApp((s) => s.activeChatId);
   const openWorkbench = useApp((s) => s.openWorkbench);
   const closeWorkbench = useApp((s) => s.closeWorkbench);
+  // [WW2 R2-19] What had the focus as the panel opened (its Panel button, an artifact's or a
+  // pin's button): Close gives the focus back to it, else to the message box, never the page.
+  const opener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!workbench.open) return;
+    const now = document.activeElement;
+    opener.current = now instanceof HTMLElement && now !== document.body ? now : null;
+  }, [workbench.open]);
   if (!workbench.open || chatId === null) return null;
+  const close = () => {
+    const back = opener.current;
+    opener.current = null;
+    closeWorkbench();
+    if (back?.isConnected) back.focus();
+    else window.dispatchEvent(new Event("app:focus-input"));
+  };
   const current = TABS.find((t) => t.id === workbench.tab) ?? TABS[0]!;
   const View = current.view;
   return (
+    // [0.3.0 C4] On the surface, like Studio's side panel, so it reads as a panel beside the
+    // page whether the page is the chat's or Studio's grey. Above the chat's header (`z-10`, and
+    // later in the page): in the smallest window the header's model chip is wider than the
+    // chat's column, and must go under the panel, not over its tabs.
     <aside
-      className="enter-fade flex w-[min(46vw,44rem)] min-w-80 shrink-0 flex-col border-l border-border bg-bg-subtle"
+      className="@container enter-fade relative z-10 flex w-[min(46vw,44rem)] min-w-80 shrink-0 flex-col border-l border-border bg-surface"
       aria-label="Workbench"
     >
-      <div className="flex items-center gap-1 border-b border-border px-2 py-1.5" role="tablist" aria-label="Workbench tabs">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            aria-selected={t.id === current.id}
-            onClick={() => openWorkbench(t.id)}
-            className={
-              "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm whitespace-nowrap " +
-              (t.id === current.id ? "bg-bg-muted font-medium text-fg" : "text-fg-muted hover:bg-bg-muted/70 hover:text-fg")
-            }
-          >
-            <t.icon size={14} aria-hidden />
-            {t.label}
-          </button>
-        ))}
-        <div className="flex-1" />
+      <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2 @max-md:px-2">
+        {/* [0.3.0 P1] Where the four do not fit (a wider font, larger text), they scroll inside
+            this row and the page never scrolls sideways; a focused tab's ring fits in the 2 px
+            padding, so the row does not cut it. */}
+        <div
+          className="flex min-w-0 gap-0.5 overflow-x-auto rounded-lg bg-bg-muted p-0.5 text-fg-muted"
+          role="tablist"
+          aria-label="Workbench tabs"
+        >
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={t.id === current.id}
+              onClick={() => openWorkbench(t.id)}
+              className={TAB}
+            >
+              <t.icon size={14} aria-hidden className="shrink-0 @max-md:hidden" />
+              {t.label}
+            </button>
+          ))}
+        </div>
         <button
           type="button"
-          onClick={closeWorkbench}
+          onClick={close}
           aria-label="Close the panel"
           title="Close the panel"
-          className="rounded-lg p-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg"
+          className={ICON_BUTTON}
         >
           <X size={15} aria-hidden />
         </button>

@@ -5,6 +5,8 @@ import * as ipc from "../lib/ipc";
 import type { CatalogSuggestion, ErrorInfo, FirstRunInfo } from "../lib/types";
 import { formatBytes } from "../lib/format";
 import { APP_NAME } from "../lib/app";
+import { openVoiceModels } from "../lib/openVoice";
+import { FIRST_RUN } from "../lib/words";
 import { toErrorInfo, useApp } from "../store/app";
 import { switchModel } from "../store/modelChange";
 import { ErrorBanner } from "./ErrorBanner";
@@ -55,19 +57,28 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
     };
   }, []);
 
-  /** Runs `action`, then ends first run; an action that resolves `false` was cancelled. */
-  async function finish(action: () => Promise<unknown>) {
+  /** Runs `action`, then ends first run; an action that resolves `false` was cancelled. Whether
+   *  first run ended. */
+  async function finish(action: () => Promise<unknown>): Promise<boolean> {
     setBusy(true);
     setError(null);
     try {
-      if ((await action()) === false) return;
+      if ((await action()) === false) return false;
       await ipc.completeFirstRun();
       props.onDone();
+      return true;
     } catch (err) {
       setError(toErrorInfo(err));
+      return false;
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Task WW1: a voice model file can't be used from this screen, which has no way to Voice:
+   *  first run ends and Voice opens at Get models, where the file can be added. */
+  async function skipToVoice() {
+    if (await finish(async () => undefined)) openVoiceModels();
   }
 
   async function importFile() {
@@ -110,7 +121,14 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
             Everything runs on this computer. Pick a model to download, or use one you already have.
           </p>
         </div>
-        {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
+        {error && (
+          <ErrorBanner
+            // A voice model's file (Task WW4): Voice is offered instead, and the chat can wait.
+            error={error.code === "voice_model" ? { ...error, nextStep: FIRST_RUN.chatLater } : error}
+            onDismiss={() => setError(null)}
+            action={error.code === "voice_model" ? { label: FIRST_RUN.openVoice, onClick: () => void skipToVoice() } : undefined}
+          />
+        )}
         {info && (
           <p className="flex items-center gap-2 text-sm">
             <Cpu size={16} aria-hidden className="text-fg-muted" /> {hardwareLine(info)}

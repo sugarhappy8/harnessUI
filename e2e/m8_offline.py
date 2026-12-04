@@ -65,6 +65,7 @@ SETTINGS_PAGES = [
     "Other apps",
     "Endpoints",
     "Studio",
+    "Voice",
     "Hugging Face",
     "MCP servers",
     "Skills",

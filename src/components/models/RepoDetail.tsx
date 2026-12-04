@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, Check, CircleSlash, Download, ExternalLink, Lock } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type { ErrorInfo, RepoView, VariantView } from "../../lib/types";
 import { licenseWords } from "../../lib/abilities";
 import { formatBytes, formatParams } from "../../lib/format";
-import { CANT_OPEN, tokensWithWords } from "../../lib/words";
+import { CANT_OPEN, refusedFileWords, tokensWithWords } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { COMPARE_FULL, COMPARE_LIMIT, useAddToComparison, useCompare } from "../../store/compare";
 import { ErrorBanner } from "../ErrorBanner";
@@ -13,6 +13,8 @@ import { SafeLink } from "../Markdown";
 import { Badge } from "./Badge";
 import { CantOpenBox } from "./CantOpen";
 import { AddToComparison, Outside, shown } from "./Compare";
+import { tokenAction } from "./gated";
+import { useFileChecks } from "./useFileChecks";
 
 /** The most of a model card shown (the backend reads at most 256 KB of it). */
 const CARD_CHARS = 262_144;
@@ -41,14 +43,81 @@ function CompareVariant(props: { view: RepoView; variant: VariantView }) {
 }
 
 /**
+ * Where Download is on a file's row, for a file whose own first bytes say what the click would
+ * find (`check`, 0.3.0 F7): Download when the chat can open it; the reason in words when it
+ * cannot (an early layout, a speech or picture model, a kind the runner has not learned);
+ * and "Not checked yet" beside a plain Download when they could not be read ("Checking…" while
+ * the checks of the page's files run, `checking`). That click reads the file first, as every
+ * click does, and then starts or says why not.
+ */
+function DownloadSlot(props: { variant: VariantView; checking: boolean; starting: boolean; onDownload: () => void }) {
+  const labelId = useId();
+  const check = props.variant.check ?? null;
+  const refused = refusedFileWords(check);
+  if (refused) {
+    // As tall as the Download it stands for, so the row keeps its height when a check answers.
+    // Its reason is the row's line under the file's name (R3-33).
+    return <span className="border border-transparent py-1 text-xs text-fg-muted">{refused.short}</span>;
+  }
+  const read = check === "opens";
+  // One line whatever it says, so the row keeps its height when the check answers.
+  const label = props.checking ? CANT_OPEN.checkingFile : CANT_OPEN.notChecked;
+  return (
+    <>
+      {!read && (
+        <span id={labelId} title={label.title} className="text-xs whitespace-nowrap text-fg-muted">
+          {label.short}
+        </span>
+      )}
+      <button
+        type="button"
+        onClick={props.onDownload}
+        disabled={props.starting}
+        aria-describedby={read ? undefined : labelId}
+        className={
+          "flex items-center gap-1 rounded-md px-3 py-1 text-xs disabled:opacity-40 " +
+          // Filled only once the file was read and opens: no promise before the check. The same
+          // box either way, so the row keeps its height when the check answers.
+          (read ? "border border-transparent bg-accent text-accent-fg" : "border border-border hover:bg-bg-muted")
+        }
+      >
+        <Download size={12} aria-hidden /> Download
+      </button>
+    </>
+  );
+}
+
+/**
+ * [R3-33] Why the check of a file refused it, as its row's line under the file's name, where a
+ * verdict would be: a keyboard and a screen reader reach it, where a tooltip reached only a
+ * mouse. One line, like the line kept for a verdict while the check runs, so the row keeps its
+ * height when the check answers.
+ */
+function RefusedLine(props: { check: VariantView["check"] }) {
+  const refused = refusedFileWords(props.check);
+  return refused && <p className="mt-0.5 text-xs text-fg-muted">{refused.line}</p>;
+}
+
+/**
  * One Hugging Face repository: its files with a fit badge each, and Download. For a model this
  * version cannot open yet (the model runner it comes with does not know its kind) the page says
  * that once, in a box, and nothing contradicts it: no memory verdict, no image-file offer, and
  * words where Download would be, never a dimmed button.
  */
-export function RepoDetail(props: { repoId: string; onBack: () => void; onStarted: () => void }) {
-  const [view, setView] = useState<RepoView | null>(null);
+export function RepoDetail(props: {
+  repoId: string;
+  /** The page as Browse has just read it, to know the repository is there: not read again. */
+  loaded?: RepoView;
+  onBack: () => void;
+  onStarted: () => void;
+}) {
+  const [read, setView] = useState<RepoView | null>(props.loaded ?? null);
+  // [0.3.0 F7, fix round 1] The page shows at once; its rows fill in when the checks of its
+  // files answer, asked once it shows.
+  const { view, checking } = useFileChecks(read);
   const [error, setError] = useState<ErrorInfo | null>(null);
+  // Counts the reads asked for after the first (one that failed for want of a token).
+  const [again, setAgain] = useState(0);
   const [withProjector, setWithProjector] = useState(true);
   const [showCard, setShowCard] = useState(false);
   // [0.0.7 P6] While a download starts (the app asks Hugging Face first), Download is off: a
@@ -58,6 +127,7 @@ export function RepoDetail(props: { repoId: string; onBack: () => void; onStarte
   const compareFull = useCompare((s) => s.entries.length >= COMPARE_LIMIT);
 
   useEffect(() => {
+    if (props.loaded) return;
     let alive = true;
     ipc
       .hubRepo(props.repoId, null)
@@ -66,7 +136,22 @@ export function RepoDetail(props: { repoId: string; onBack: () => void; onStarte
     return () => {
       alive = false;
     };
-  }, [props.repoId]);
+  }, [props.repoId, props.loaded, again]);
+
+  // A token saved in Settings changes the answer. Once Settings closes, the page no longer
+  // says one is missing, and a page that could not be read without it is read again (as
+  // Studio's is).
+  const needsToken = error?.code === "hf_needs_token";
+  const unread = view === null;
+  useEffect(() => {
+    if (!needsToken) return;
+    const closed = () => {
+      setError(null);
+      if (unread) setAgain((n) => n + 1);
+    };
+    window.addEventListener("app:settings-closed", closed);
+    return () => window.removeEventListener("app:settings-closed", closed);
+  }, [needsToken, unread]);
 
   const cantOpen = view?.architectureSupported === false;
   // Picture, video, speech, an early layout: no update would change it, so the words say what
@@ -94,7 +179,7 @@ export function RepoDetail(props: { repoId: string; onBack: () => void; onStarte
       <button type="button" onClick={props.onBack} className="flex items-center gap-1 text-xs text-fg-muted hover:text-fg">
         <ArrowLeft size={12} aria-hidden /> Back to results
       </button>
-      {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
+      {error && <ErrorBanner error={error} action={tokenAction(error)} onDismiss={() => setError(null)} />}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="truncate text-base font-semibold" title={props.repoId}>
@@ -163,7 +248,21 @@ export function RepoDetail(props: { repoId: string; onBack: () => void; onStarte
                       {v.files.length > 1 ? ` · ${v.files.length} parts` : ""}
                     </span>
                   </p>
-                  {v.fit && !cantOpen && <FitBadge fit={v.fit} />}
+                  {/* A verdict only for a file that was read and opens (or is on this computer):
+                      "Fits" beside "Not checked yet" or "Can't be read" would promise too much. */}
+                  {v.fit &&
+                    !cantOpen &&
+                    (v.installed || v.check === "opens" ? (
+                      <FitBadge fit={v.fit} />
+                    ) : (
+                      // [0.3.0 F7, fix round 1] The verdict's line, kept blank while the check of
+                      // its file runs: the row keeps its height if a verdict comes. [Task M1] Only
+                      // then: "Not checked yet" gets no verdict, so no line; "Can't be read" and
+                      // the other refusals get their reason on it (R3-33, `RefusedLine`).
+                      checking &&
+                      (v.check ?? null) === null && <p aria-hidden className="mt-0.5 h-4" />
+                    ))}
+                  {!v.installed && !cantOpen && <RefusedLine check={v.check} />}
                   {!v.hasChecksum && (
                     <p className="text-xs text-fg-muted">No checksum is published for this file.</p>
                   )}
@@ -178,14 +277,7 @@ export function RepoDetail(props: { repoId: string; onBack: () => void; onStarte
                     {noUpdate ? noUpdate.short : CANT_OPEN.short}
                   </span>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => void download(v)}
-                    disabled={starting}
-                    className="flex items-center gap-1 rounded-md bg-accent px-3 py-1 text-xs text-accent-fg disabled:opacity-40"
-                  >
-                    <Download size={12} aria-hidden /> Download
-                  </button>
+                  <DownloadSlot variant={v} checking={checking} starting={starting} onDownload={() => void download(v)} />
                 )}
               </li>
             ))}

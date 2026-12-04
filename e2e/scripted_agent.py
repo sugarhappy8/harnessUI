@@ -482,7 +482,7 @@ def settings_section_list(s, notes):
                      f"{geo['dialogBottom']:.0f}, list {geo['listTop']:.0f}-{geo['listBottom']:.0f}, last tab ends at "
                      f"{geo['tabs'][-1]['bottom']:.0f}; on two lines: {wrapped}; outside: {outside}")
         s.screenshot(str(OUT / "settings-sections-1200x800.png"))
-        assert len(labels) == 16 and labels[-1] == "Diagnostics", labels
+        assert len(labels) == 17 and labels[-1] == "Diagnostics", labels
         assert geo["dialogTop"] >= 0 and geo["dialogBottom"] <= geo["inner"] + 0.5, geo
         assert geo["uncovered"], f"the dialog's title or Close button is covered at 1200x800: {geo['covered']}"
         assert not outside, f"sections drawn outside the dialog at 1200x800: {outside}"
@@ -732,8 +732,16 @@ def p_folders(c, notes):
     Fake.queue.append({"content": "listed"})
     s.execute("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));")
     time.sleep(0.3)
+
+    def tool_results():
+        return len([m for m in messages(s, chat) if m["role"] == "tool"])
+
+    # Waits for the turn's card or its tool result, not for "idle": before the turn has started
+    # there is no Stop either, and on a busy machine the chat was read before the reply (the box
+    # already empty, the message taken).
+    results = tool_results()
     send(s, "list")
-    s.wait_for(lambda: "Allow once" in s.page_text() or idle(s), 30, "card or done")
+    s.wait_for(lambda: "Allow once" in s.page_text() or tool_results() > results, 30, "card or done")
     card = s.page_text()
     if "Allow once" in card:
         assert other in card, card[-500:]
@@ -748,8 +756,9 @@ def p_folders(c, notes):
     s.invoke("remove_approved_folder", {"id": fid})
     Fake.queue.append({"tool_calls": [{"name": "list_dir", "arguments": {"path": "."}}]})
     Fake.queue.append({"content": "listed again"})
+    results = tool_results()
     send(s, "list again")
-    s.wait_for(lambda: "Allow once" in s.page_text() or idle(s), 30, "card or done")
+    s.wait_for(lambda: "Allow once" in s.page_text() or tool_results() > results, 30, "card or done")
     if "Allow once" in s.page_text():
         time.sleep(0.9)
         s.click_button("Allow once")
@@ -1045,7 +1054,9 @@ def p_delete(c, notes):
     Fake.queue.append({"content": "alive after delete"})
     send(s, "hello")
     wait_idle(s, 40)
-    assert "alive after delete" in s.page_text(), s.page_text()[-300:]
+    # The reply's text reaches the page's innerText a rendering update after the turn ends
+    # (reply_shown): read at once, it was missing in two of three runs, though shown.
+    reply_shown(s, "alive after delete")
     del chat2
 
 
@@ -1329,7 +1340,10 @@ def p_step_limit(c, notes):
         # Five model calls, then the wrap-up request in which tools are off.
         assert len(Fake.requests) == 6, len(Fake.requests)
         assert Fake.requests[-1].get("tool_choice") == "none", Fake.requests[-1].get("tool_choice")
-        notice = s.execute("const n = document.querySelector('[role=status]'); return n ? n.innerText : null;")
+        # The chat's own notice, under its messages. Not the first [role=status] of the page:
+        # that is the update box's live region (UpdateBox.tsx), always there and empty until a
+        # version is ready, which comes before the chat in the page since 0.0.8.
+        notice = s.execute("const n = document.querySelector('main [role=status]'); return n ? n.innerText : null;")
         notes.append("notice: " + str(notice).replace("\n", " | "))
         assert notice and "step limit" in notice and "Continue" in notice, notice
         assert s.execute("return document.querySelector('[role=alert]') === null"), "the stop is shown as an error"
@@ -6636,6 +6650,18 @@ def p_webp_picture(c, notes):
     took = time.time() - started
     assert not Fake.requests, "the crafted picture reached the model"
     dismiss()
+    # [0.3.0 F3] A refused message stays in its box, picture and all, so nothing is lost: the
+    # person takes the picture off and writes the next message, as here.
+    box = s.execute("return document.querySelector('textarea').value;")
+    assert box == "And this one?", box
+    s.execute("document.querySelector('button[aria-label=\"Remove crafted.webp\"]').click();")
+    s.wait_for(lambda: s.execute("return !document.querySelector('img[alt=\"crafted.webp\"]');"),
+               10, "the crafted picture taken off")
+    s.execute("""
+        const el = document.querySelector('textarea');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, '');
+        el.dispatchEvent(new Event('input', {bubbles: true}));
+    """)
     Fake.queue.append({"content": "Still here."})
     send(s, "Are you still there?")
     wait_idle(s)
@@ -6713,6 +6739,12 @@ const failedBox = h.querySelector('[data-header-state="failed"]');
 const speed = h.querySelector('[data-speed]');
 const where = e => { if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)]; };
 const noteBox = h.querySelector('[data-header-state="ready"] [role="status"]');
+// [WW6 R-1, R-3] Show chats (at the start of the header while the chat list is folded, Task WW5),
+// whether the chat list shows, the chat's column and the Panel beside it, and a local model's
+// "Not loaded · Load" line.
+const showChats = h.querySelector('[data-show-chats]');
+const notLoaded = h.querySelector('[title="Not loaded"]');
+const aside = document.querySelector('aside[aria-label="Workbench"]');
 // Everything one can click or read on its own: none of them may cover another.
 const parts = [...h.querySelectorAll('button, [title^="How much it can remember"], [data-loading-line]')].filter(shown);
 const overlaps = [];
@@ -6755,7 +6787,7 @@ return {
   meter: meter && { text: shownText(meter), title: meter.title, cut: cut(meter) },
   thinking: think && { text: shownText(think), label: think.getAttribute('aria-label') },
   prompt: (() => { const b = h.querySelector('button[aria-label="System prompt"]'); return b && shownText(b); })(),
-  controls: controls && { height: Math.round(controls.getBoundingClientRect().height) },
+  controls: controls && { height: Math.round(controls.getBoundingClientRect().height), top: Math.round(controls.getBoundingClientRect().top) },
   tools: toolsButton && shownText(toolsButton),
   failed: failedBox && { text: shownText(failedBox),
     buttons: [...failedBox.querySelectorAll('button')].map(b => ({ text: text(b), shown: shown(b), cut: cut(b), focusable: b.tabIndex >= 0 })) },
@@ -6763,14 +6795,30 @@ return {
   line: where(h.querySelector('[data-model-line]')),
   status: where(h.querySelector('[data-model-status]')),
   note: noteBox && shownText(noteBox),
+  showChats: showChats && { first: h.firstElementChild === showChats, shown: shown(showChats), label: showChats.getAttribute('aria-label'),
+                            focusable: showChats.tabIndex >= 0 && !showChats.disabled },
+  list: !!document.querySelector('nav[aria-label="Chat history"]'),
+  chat: Math.round(h.closest('main').getBoundingClientRect().width),
+  panel: aside ? Math.round(aside.getBoundingClientRect().width) : 0,
+  notLoaded: notLoaded && shownText(notLoaded),
   content: Math.round(h.clientWidth - parseFloat(getComputedStyle(h).paddingLeft) - parseFloat(getComputedStyle(h).paddingRight)),
 };
 """
 
 HEADER_WIDTHS = (720, 900, 1024, 1200, 1366, 1440)
-# [header-layout r2] With the Panel open beside the chat: a chat area of about 300, 390 and 480
-# pixels at these windows (the sidebar open too).
+# [header-layout r2] With the Panel open beside the chat. [WW6 R-3] The Panel is opened at each
+# width: where the window cannot hold the chat list, the Panel and a 360 px chat column side by
+# side (Tasks WW4 and WW6), the list folds and the header starts with Show chats (a chat area of
+# about 550 pixels at 1,024); at 1,200 and 1,366 the list stays (about 390 and 480).
 HEADER_PANEL_WIDTHS = (1024, 1200, 1366)
+# [WW6 R-2, R-3] With the chat list folded by the person (Ctrl+B) and no Panel: Show chats first.
+HEADER_FOLDED_WIDTHS = (720,)
+
+
+def list_fits_beside_panel(width):
+    """src/lib/layout.ts: whether a window this wide keeps a 360 px chat column beside the chat
+    list (16rem) and the Panel (46 % of the window, between 20rem and 44rem)."""
+    return width - 256 - max(320, min(0.46 * width, 704)) >= 360
 
 
 @probe("header-layout")
@@ -6788,7 +6836,14 @@ def p_header_layout(c, notes):
     With the Panel closed the header is two rows at most and the chat's buttons one row
     (without a note or a failed load; the Panel leaves too little room for that). A failed
     load's two actions are always in sight. While a reply streams, below @2xl the model's
-    parts stay where they were. A screenshot is taken at every width."""
+    parts stay where they were. A screenshot is taken at every width.
+    [WW6 R-3] The Panel is opened at each of its widths: the chat list stays beside it only where
+    the window holds the list, the Panel and a 360 px chat column (it folds at 1,024), the chat's
+    column is never under 360 px beside the Panel, and while the list is folded the header starts
+    with Show chats, in sight and reachable with the keyboard. At 720 with the list folded by the
+    person (no Panel) the header is never taller than with the list, and (R-2) a local model that
+    is not loaded in an empty chat ("Not loaded · Load") keeps the chat's buttons on its row
+    beside Show chats."""
     s = c.s
     model = os.environ.get("TEST_GGUF", "/home/user/llama-dev/Qwen3-0.6B-Q8_0.gguf")
     folder = c.work.name
@@ -6816,6 +6871,13 @@ def p_header_layout(c, notes):
         s.wait_for(lambda: s.execute("return !!document.querySelector('main header [data-header-controls]');"), 20, "the chat open again")
         return False
 
+    def fold(on):
+        """[WW6] Folds or shows the chat list as a person does with Ctrl+B."""
+        shown = s.execute("return !!document.querySelector('nav[aria-label=\"Chat history\"]');")
+        if shown == on:
+            s.execute("window.dispatchEvent(new KeyboardEvent('keydown', {key: 'b', ctrlKey: true, bubbles: true}));")
+            time.sleep(0.6)
+
     def panel(on):
         """Opens or closes the Panel beside the chat with its header button."""
         pressed = s.execute(
@@ -6825,11 +6887,14 @@ def p_header_layout(c, notes):
             time.sleep(0.8)
 
     problems = []
+    # [WW6 R-3] The header's height at 720 with the chat list shown, by state: with the list
+    # folded it may not be taller.
+    with_list = {}
 
-    def check(state, local, mode, r, with_panel=False):
+    def check(state, local, mode, r, with_panel=False, folded=False):
         """One width of one state: what must hold (each miss is noted, and the scenario fails at
         its end with all of them), with what the header showed in the notes."""
-        where = f"{state} at {r['inner']} px{' with the Panel' if with_panel else ''}"
+        where = f"{state} at {r['inner']} px{' with the Panel' if with_panel else ''}{' with the list folded' if folded else ''}"
         p, u, rd, lo = r["picker"] or {}, r["usage"], r["ready"], r["loading"]
         notes.append(f"{where}: height {r['height']} | model {p.get('text', '')[:30]!r} {p.get('width')} px"
                      f"{' whole' if p.get('whole') else ''} | ready {rd and rd['line']!r} | "
@@ -6845,6 +6910,31 @@ def p_header_layout(c, notes):
 
         need(not r["over"], f"runs past the header: {r['outside']}")
         need(not r["overlaps"], f"parts cover each other: {r['overlaps']}")
+        # [WW6 R-1, R-3] The chat list and the Panel take turns where the window cannot hold both
+        # beside a 360 px chat column; while the list is folded, Show chats starts the header.
+        if with_panel:
+            fits = list_fits_beside_panel(r["inner"])
+            need(r["panel"] > 0, "the Panel is not open")
+            need(r["list"] == fits, f"the chat list is {'folded' if fits else 'shown'} beside the Panel (fits: {fits})")
+            need(r["chat"] >= 360, f"the chat's column is {r['chat']} px beside the Panel")
+        if folded:
+            need(not r["list"], "the chat list is shown")
+        sc = r["showChats"]
+        if r["list"]:
+            need(sc is None, f"Show chats beside the chat list: {sc}")
+        else:
+            need(sc and sc["first"] and sc["shown"] and sc["focusable"] and sc["label"] == "Show chats (Ctrl+B)",
+                 f"Show chats is not first, in sight and reachable: {sc}")
+        if not with_panel and not folded and r["inner"] in HEADER_FOLDED_WIDTHS:
+            with_list[state] = r["height"]
+        if folded and state in with_list:
+            need(r["height"] <= with_list[state], f"the header is {r['height']} px high, {with_list[state]} px with the chat list")
+        if folded and state == "elsewhere-empty-ask" and r["controls"] and r["line"]:
+            # [WW6 R-2] One row: the chat's buttons level with the model's name, beside Show chats
+            # (in Ask first; Full access says its mode and "Whole computer" in words, which need
+            # a second row at 720 with or without Show chats).
+            need(abs(r["controls"]["top"] - r["line"][1]) <= 1,
+                 f"the chat's buttons went under the model (top {r['controls']['top']}, the name's row {r['line'][1]})")
         tall = state.startswith(("note", "failed"))
         if not with_panel and not tall:
             # Two rows at most: the model with its lines, then the buttons, on one row.
@@ -6877,6 +6967,13 @@ def p_header_layout(c, notes):
         if not local:
             need(rd is None and lo is None, f"a local model's line in an endpoint chat: {rd} {lo}")
             return
+        if state.startswith("elsewhere"):
+            # [WW6 R-2] Another model is loaded: this chat's says "Not loaded · Load"; in a header
+            # under @xl (36rem) "Load" alone, whole, with the state in its tooltip.
+            want = "Load" if r["content"] < 576 else "Notloaded·Load"
+            got = (r["notLoaded"] or "").replace(" ", "")
+            need(got == want or (want != "Load" and got.endswith(want)), f"the not-loaded line: {r['notLoaded']!r} (want {want!r})")
+            return
         if state.startswith("loading"):
             need(lo and lo["text"].startswith("Loading model") and not lo["cut"], f"the loading line is cut: {lo}")
             need(lo and lo["title"] == "Loading model · Reading the model file 45%", f"the loading line's tooltip: {lo}")
@@ -6905,24 +7002,33 @@ def p_header_layout(c, notes):
         if state.startswith("note"):
             need(r["note"] and r["note"].startswith("Settings changed"), f"the note is not shown: {r['note']}")
 
-    def sizes(widths=HEADER_WIDTHS, panel_widths=HEADER_PANEL_WIDTHS):
-        return [(w, False) for w in widths] + [(w, True) for w in panel_widths]
+    def sizes(widths=HEADER_WIDTHS, panel_widths=HEADER_PANEL_WIDTHS, folded_widths=HEADER_FOLDED_WIDTHS):
+        return ([(w, False, False) for w in widths] + [(w, True, False) for w in panel_widths]
+                + [(w, False, True) for w in folded_widths])
 
     def at_widths(state, local, mode, before=None, widths=None):
         rect = s._req("GET", s._s("/window/rect"))
         try:
-            for width, with_panel in widths or sizes():
+            for width, with_panel, folded in widths or sizes():
                 still_open()
-                panel(with_panel)
+                # [WW6 R-3] Each width from the chat list shown and no Panel; then the Panel is
+                # opened, or the list folded, at that width, as a person does there.
+                panel(False)
+                fold(False)
                 s._req("POST", s._s("/window/rect"), {"width": width, "height": rect["height"]})
                 time.sleep(1.0)
+                if folded:
+                    fold(True)
+                if with_panel:
+                    panel(True)
                 if before:
                     before()
                 r = s.wait_for(lambda: s.execute(HEADER_CHECK), 10, "the chat header")
-                s.screenshot(str(OUT / f"header-{state}-{width}{'-panel' if with_panel else ''}.png"))
-                check(state, local, mode, r, with_panel)
+                s.screenshot(str(OUT / f"header-{state}-{width}{'-panel' if with_panel else ''}{'-folded' if folded else ''}.png"))
+                check(state, local, mode, r, with_panel, folded)
         finally:
             panel(False)
+            fold(False)
             s._req("POST", s._s("/window/rect"), {"width": rect["width"], "height": rect["height"]})
             time.sleep(0.8)
 
@@ -6941,14 +7047,19 @@ def p_header_layout(c, notes):
         def again():
             s.invoke("plugin:event|emit", {"event": "runtime-status", "payload": payload})
             want = {"starting": "[data-loading-line]", "failed": '[data-header-state="failed"]'}.get(payload["state"], '[data-header-state="ready"]')
+            if payload["state"] == "ready" and payload.get("modelPath") != real_path[0]:
+                want = '[title="Not loaded"]'  # [WW6] another model is loaded
             s.wait_for(lambda: s.execute("return !!document.querySelector(arguments[0]);", "main header " + want), 10, f"the header in {payload['state']}")
             time.sleep(0.3)
         return again
+
+    real_path = [None]  # the loaded model's path, as the app says it
 
     def with_state(chat, state, patch, modes=("ask", "fullAccess"), widths=None):
         """The local model in another state, as the page sees it (a runtime event); the real state
         is sent again afterwards."""
         real = s.invoke("runtime_status")
+        real_path[0] = real.get("modelPath")
         again = emitting(dict(real, **patch))
         try:
             again()
@@ -7057,6 +7168,10 @@ def p_header_layout(c, notes):
                    20, "the ready line")
         both_modes(local["id"], "ready-empty", True)
         with_state(local["id"], "loading-empty", {"state": "starting", "progress": 0.45, "loadStage": {"kind": "readingModel"}})
+        # [WW6 R-2] Another model loaded and ready: this empty chat's says "Not loaded · Load" (the
+        # widest state beside the name with no meter), at 720 with the list shown and folded.
+        with_state(local["id"], "elsewhere-empty", {"modelPath": "/elsewhere/Other-Model-Q4_K_M.gguf", "modelName": "Other-Model-Q4_K_M.gguf"},
+                   widths=[(720, False, False), (720, False, True), (1024, True, False)])
         # The chat with messages on the local model: the meter has its longest form.
         s.invoke("set_chat_model", {"chatId": chat, "modelRef": f"local:{model}"})
         open_chat("Header remote")

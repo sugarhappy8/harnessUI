@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ApprovalModeName } from "../lib/ipc";
+import { HEADER_CONTROL, HEADER_CONTROL_BOX } from "./ui/styles";
 
 // Radix positions the menu with ResizeObserver, which jsdom does not have.
 globalThis.ResizeObserver ??= class {
@@ -107,6 +108,27 @@ describe("ApprovalModeMenu", () => {
     ]);
     // Opening the menu changes nothing.
     expect(ipcMock.setChatApprovalMode).not.toHaveBeenCalled();
+  });
+
+  // [0.3.0 C4 fix 1] One look for the whole header. Ask first is the header's quiet ghost button;
+  // Allow all and Full access lay their warning and danger grounds on the same box (height,
+  // radius, words, ring), so all three sit level with their neighbours, and nothing of the quiet
+  // look is left under a warning to fight its colour. One weight of words in every mode.
+  it("is the header's ghost button in Ask first and the same box in the warning and danger colours", async () => {
+    const classes = (name: string) => screen.getByRole("button", { name }).className.split(" ");
+    await show();
+    for (const c of [...HEADER_CONTROL.split(" "), "px-2"]) expect(classes("Ask first"), c).toContain(c);
+    await pick("Ask first", "Allow all");
+    for (const c of [...HEADER_CONTROL_BOX.split(" "), "px-2", "bg-warning/10", "text-warning", "hover:bg-warning/20"]) {
+      expect(classes("Allow all"), c).toContain(c);
+    }
+    await pick("Allow all", "Full access");
+    for (const c of [...HEADER_CONTROL_BOX.split(" "), "px-2", "bg-danger/10", "text-danger", "hover:bg-danger/20"]) {
+      expect(classes("Full access"), c).toContain(c);
+    }
+    for (const c of ["text-fg-muted", "hover:text-fg", "hover:bg-bg-muted", "font-medium"]) expect(classes("Full access"), c).not.toContain(c);
+    await pick("Full access", "Allow all");
+    for (const c of ["text-fg-muted", "hover:text-fg", "hover:bg-bg-muted", "font-medium"]) expect(classes("Allow all"), c).not.toContain(c);
   });
 
   it("switching to Allow all or Full access applies at once", async () => {

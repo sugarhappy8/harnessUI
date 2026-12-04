@@ -7,6 +7,7 @@ import type { ApprovedFolder, CodingAppsStatus, ToolDto } from "../lib/types";
 import { useApp, toErrorInfo } from "../store/app";
 import { useChatMode } from "../lib/approvalMode";
 import { visiblePath } from "./FolderChip";
+import { HEADER_CONTROL } from "./ui/styles";
 
 const SERVER_LABEL: Record<string, string> = {
   files: "Files",
@@ -131,6 +132,9 @@ const MARK = {
 export function ToolsPanel(props: {
   chatId: number;
   nCtx: number | null;
+  /** The chat's own loaded model can't call tools. [0.3.0 F2] The panel says why, no tool can
+   *  be switched, and nothing says what a request carries (it carries no tool): the token
+   *  cost, the "shown" and "on request" marks, the tools that always come along. */
   unsupported?: boolean;
   /** The chat's stored working folder (null: the first approved folder). */
   workingFolder?: string | null;
@@ -338,7 +342,8 @@ export function ToolsPanel(props: {
       <Popover.Trigger asChild>
         <button
           type="button"
-          className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm whitespace-nowrap text-fg-muted hover:bg-bg-muted hover:text-fg"
+          // [0.3.0 C4] The header's quiet ghost button, as wide and high as before.
+          className={`${HEADER_CONTROL} px-2`}
           title="Tools for this chat"
         >
           <Wrench size={15} aria-hidden />{" "}
@@ -366,10 +371,12 @@ export function ToolsPanel(props: {
         >
           <div className="mb-2 flex items-baseline justify-between">
             <h2 className="font-medium">Tools for this chat</h2>
-            <span className="text-xs text-fg-muted" title="Context the tool descriptions take on every request">
-              ~{cost.toLocaleString()} tokens
-              {props.nCtx ? ` (${Math.round((cost / props.nCtx) * 100)}% of context)` : ""}
-            </span>
+            {!props.unsupported && (
+              <span className="text-xs text-fg-muted" title="Context the tool descriptions take on every request">
+                ~{cost.toLocaleString()} tokens
+                {props.nCtx ? ` (${Math.round((cost / props.nCtx) * 100)}% of context)` : ""}
+              </span>
+            )}
           </div>
           {props.unsupported && (
             <p className="mb-2 flex items-start gap-1 text-xs text-warning">
@@ -378,7 +385,7 @@ export function ToolsPanel(props: {
               with the Tools badge to use files, terminal or browser.
             </p>
           )}
-          {props.nCtx && cost > props.nCtx * 0.25 && (
+          {!props.unsupported && props.nCtx && cost > props.nCtx * 0.25 && (
             <p className="mb-2 flex items-start gap-1 text-xs text-warning">
               <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden />
               The switched-on tools take a large part of the context. Switch off the ones this chat does not need.
@@ -390,6 +397,7 @@ export function ToolsPanel(props: {
                 type="checkbox"
                 role="switch"
                 checked={auto}
+                disabled={props.unsupported}
                 onChange={(e) => void chooseAutomatically(e.target.checked)}
               />
               <span className="font-medium">Choose tools for each task automatically</span>
@@ -418,7 +426,7 @@ export function ToolsPanel(props: {
                   <input
                     type="checkbox"
                     checked={allOn}
-                    disabled={switches.length === 0}
+                    disabled={props.unsupported || switches.length === 0}
                     onChange={(e) => toggle(switches, e.target.checked)}
                   />
                   {SERVER_LABEL[server] ?? server}
@@ -480,14 +488,14 @@ export function ToolsPanel(props: {
                           type="checkbox"
                           className="mt-0.5"
                           checked={t.enabledInChat && t.available}
-                          disabled={!t.available || t.schemaError !== null}
+                          disabled={props.unsupported || !t.available || t.schemaError !== null}
                           onChange={(e) => toggle([t.exposed], e.target.checked)}
                         />
                         <span className="min-w-0 flex-1">
                           <span className={`font-mono text-xs${server === REVERSE && !t.available ? " text-fg-muted" : ""}`}>
                             {t.exposed}
                           </span>
-                          {usable(t) && (
+                          {usable(t) && !props.unsupported && (
                             <span
                               className={`ml-1.5 rounded px-1 text-[10px] ${t.shown ? "bg-bg-muted text-fg-muted" : "text-fg-muted"}`}
                               title={(t.shown ? MARK.shown : MARK.onRequest).title}
@@ -506,7 +514,7 @@ export function ToolsPanel(props: {
                             <span className="ml-1 text-xs text-danger">{t.schemaError}</span>
                           )}
                         </span>
-                        <span className="text-xs text-fg-muted">~{t.tokenEstimate}</span>
+                        {!props.unsupported && <span className="text-xs text-fg-muted">~{t.tokenEstimate}</span>}
                       </label>
                     </li>
                   ))}
@@ -521,7 +529,7 @@ export function ToolsPanel(props: {
                   type="checkbox"
                   role="switch"
                   checked={codingOn}
-                  disabled={finding}
+                  disabled={props.unsupported || finding}
                   onChange={(e) => void switchCodingApps(e.target.checked)}
                 />
                 Coding apps (experimental)
@@ -547,7 +555,7 @@ export function ToolsPanel(props: {
                           className="mt-0.5"
                           aria-label={`Let the model ask ${a.label} in this chat`}
                           checked={!!t && t.enabledInChat && t.available}
-                          disabled={!t || !t.available || t.schemaError !== null}
+                          disabled={props.unsupported || !t || !t.available || t.schemaError !== null}
                           onChange={(e) => t && toggle([t.exposed], e.target.checked)}
                         />
                         <span className="min-w-0 flex-1">
@@ -560,7 +568,7 @@ export function ToolsPanel(props: {
                           )}
                           {a.problem && <span className="block text-xs text-warning">{a.problem}</span>}
                         </span>
-                        {t && <span className="text-xs text-fg-muted">~{t.tokenEstimate}</span>}
+                        {t && !props.unsupported && <span className="text-xs text-fg-muted">~{t.tokenEstimate}</span>}
                       </label>
                     </li>
                   );
@@ -568,7 +576,7 @@ export function ToolsPanel(props: {
               </ul>
             )}
           </section>
-          {companions.length > 0 && (
+          {companions.length > 0 && !props.unsupported && (
             <p className="mb-3 text-xs text-fg-muted">
               Always included with the tools above:{" "}
               <span className="font-mono">{companions.map((t) => t.exposed).join(", ")}</span>

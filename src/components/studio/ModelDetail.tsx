@@ -38,11 +38,14 @@ import * as api from "./api";
 import { BrowserLink, modelPage } from "./BrowserLink";
 import { LocalNotice } from "./LocalNotice";
 import { DownloadState, pickNewModelAndFocus, useShownDownload } from "./DownloadState";
+import { middleCut, unitCount } from "./middleCut";
+import { useRoom } from "./useRoom";
 import { Licences, nameOf, PlanParts, Section, verdict, warningsFor } from "./PlanParts";
 import { fitDotClass, GateLine, gateProblem, useTokenSaved, VerdictBadge, WarningLines } from "./ModelCard";
 import { CARD_BUTTON } from "./styles";
 import { PanelBoundary } from "../CrashNotice";
 import type {
+  Apart,
   Gate,
   Licence,
   LocalEntry,
@@ -65,7 +68,8 @@ import type {
 // 1. what it is (its verdict and who published it) and its summary;
 // 2. *Main file*: one choice per quantisation or precision, each with its size and fit word,
 //    *Best for this computer* marked and chosen first (with none, the smallest is). A file that
-//    may not fit stays choosable: a warning, never a refusal (design 9.2);
+//    may not fit stays choosable: a warning, never a refusal (design 9.2). Two choices never
+//    read the same: one whose name another has says its precision or its folder too (0.3.0);
 // 3. *Model type*, when the file's version can run with more than one recipe;
 // 4. *Extra files Studio adds* (PlanParts): each part's role, size, licence and whether it is
 //    already on this computer; a part with no file offers *Choose a file* (.safetensors, .sft or
@@ -83,7 +87,7 @@ import type {
 //    too;
 // 7. OtherFiles: the LoRAs, each with *Download LoRA*, and the files Studio can't run (or only
 //    adds to a model), each with what it is and a quiet *Download file anyway* (0.1.2's plain
-//    download). A file Studio can't place (weights of no known kind, or one not read for the
+//    download); one whose name another of them has says its folder beside it (0.3.0). A file Studio can't place (weights of no known kind, or one not read for the
 //    budget or a failed read) also offers *Set it up yourself* (design 7.5; never a pickle
 //    file): ByHandSetup, a Model type, its plan as in 4–6, and Download with that choice, an
 //    untested set-up.
@@ -144,12 +148,14 @@ function firstChoice(repo: LocalRepo): LocalFileChoice | null {
   return repo.files.reduce<LocalFileChoice | null>((small, f) => (small === null || sizeOf(repo, f) < sizeOf(repo, small) ? f : small), null);
 }
 
-/** Each main file's name on its choice: its quantisation, else (none, or two files with the
- *  same one) the file's name. */
-function choiceLabels(files: LocalFileChoice[]): Map<string, string> {
-  const count = new Map<string, number>();
-  for (const f of files) count.set(f.quant, (count.get(f.quant) ?? 0) + 1);
-  return new Map(files.map((f) => [f.file, f.quant !== "" && count.get(f.quant) === 1 ? f.quant : visiblePath(nameOf(f.file))]));
+/** What a file listed under a name another file in its list has says beside that name (the
+ *  backend's `studio::apart` finds it): its quantisation or precision, or its folder
+ *  ("Folder: fp8"; "Top folder" for a file in none); `null` for a name no other has. A folder's
+ *  name is from Hugging Face: shown with invisible characters as codes. */
+export function apartWords(apart: Apart | null | undefined): string | null {
+  if (!apart) return null;
+  if ("format" in apart) return visiblePath(apart.format);
+  return apart.folder === "" ? MODEL_DETAIL.topFolder : MODEL_DETAIL.folder(visiblePath(apart.folder));
 }
 
 /** A repository's licences, with its set-up plan's when it has one: each licence once (by its
@@ -364,7 +370,6 @@ function RepoReview(props: { repo: LocalRepo; local: LocalModels }) {
   const main = plan ? mainSlot(plan.slots) : null;
   const licences = repoLicences(repo, plan);
   const licenceOf = new Map(licences.map((l) => [l.id, l]));
-  const labels = choiceLabels(repo.files);
   const lorasOnly = repo.files.length === 0 && repo.verdict !== "unknown" && "lora" in repo.verdict;
 
   return (
@@ -381,7 +386,8 @@ function RepoReview(props: { repo: LocalRepo; local: LocalModels }) {
           <MainFileList
             choices={repo.files.map((f) => ({
               value: f.file,
-              label: labels.get(f.file) ?? f.file,
+              label: visiblePath(f.name),
+              apart: apartWords(f.apart),
               sizeBytes: sizeOf(repo, f),
               fit: f === chosen ? plan.fit : f.plan.fit,
               fitKnown: fitKnown(f === chosen ? plan : f.plan),
@@ -497,6 +503,8 @@ function ByHandSetup(props: { repo: LocalRepo; file: string; local: LocalModels;
   const installed = local.installed.some((m) => m.id === id);
   const plan = made?.plan ?? null;
   const name = visiblePath(nameOf(file));
+  // Which file, when another in the list has its name: "model.safetensors (Folder: fp8)".
+  const apart = apartWords(repo.fileViews.find((v) => v.path === file)?.apart);
 
   /** Asks for the plan with `next`; only the last answer is kept. */
   function replan(next: SetupChoice) {
@@ -551,7 +559,10 @@ function ByHandSetup(props: { repo: LocalRepo; file: string; local: LocalModels;
       <Why>{MODEL_DETAIL.missingWhy(missingRoles(plan))}</Why>
     ) : null;
   return (
-    <Section title={SETUP.yourself} note={<p className="text-sm text-fg-muted">{MODEL_DETAIL.byHandFor(name)}</p>}>
+    <Section
+      title={SETUP.yourself}
+      note={<p className="text-sm text-fg-muted">{MODEL_DETAIL.byHandFor(apart ? `${name} (${apart})` : name)}</p>}
+    >
       <div className="flex flex-wrap items-end gap-x-3 gap-y-1.5">
         <div className="min-w-56">
           <SelectField
@@ -708,8 +719,8 @@ function EntryReview(props: { entry: LocalEntry; local: LocalModels }) {
 }
 
 /** What the model is, who published it (and a link to its files), its summary, and a note
- *  about its name. */
-function Summary(props: { badge: ReactNode; by: string; summary: string | null; note: string | null; link?: ReactNode }) {
+ *  about its name. Voice's model page starts with it too (0.3.0 Task W5). */
+export function Summary(props: { badge: ReactNode; by: string; summary: string | null; note: string | null; link?: ReactNode }) {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -721,32 +732,65 @@ function Summary(props: { badge: ReactNode; by: string; summary: string | null; 
         )}
         {props.link && <span className="ml-auto">{props.link}</span>}
       </div>
-      {props.summary && <p className="text-sm leading-relaxed text-fg">{props.summary}</p>}
+      {/* A word longer than the panel is wide (an address in a model card) wraps too. */}
+      {props.summary && <p className="text-sm leading-relaxed break-words text-fg">{props.summary}</p>}
       {props.note && <p className="text-xs text-fg-muted">{props.note}</p>}
     </div>
   );
 }
 
-/** One main file to choose: its name on the choice, its own size, its fit here, and whether it
- *  is the best for this computer. */
-interface MainChoice {
+/** A choice's fit as its tile says it: Studio's fit (its word, in its colour), or a fit in
+ *  another section's own words with its dot's colour (Voice's pairs of files, 0.3.0 Task W5). */
+export type ChoiceFit = LocalFit | { dot: string; words: string };
+
+/** One main file to choose: its name on the choice (the backend's: its quantisation, or its
+ *  file's name), what tells it from another file the page shows under that name, its own size,
+ *  its fit here, and whether it is the best for this computer. */
+export interface MainChoice {
   value: string;
   label: string;
+  /** Said under its name while another file on the page has the same name (default: nothing). */
+  apart?: string | null;
   sizeBytes: number;
-  fit: LocalFit;
+  fit: ChoiceFit;
   /** `false` while the file's set-up lacks a part: its fit is not said (default: said). */
   fitKnown?: boolean;
   best: boolean;
 }
 
-const TILE =
+/** A choice's tile in the panel (a main file here, a pair of files in Voice's page). */
+export const TILE =
   "group relative flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-surface px-3 pt-3 pb-2.5 text-left " +
   "transition-colors data-[state=checked]:border-accent data-[state=checked]:bg-accent/5 " +
   "data-[state=checked]:shadow-[inset_0_0_0_1px_var(--accent)]";
 
+/** How the tiles are laid out: `narrow`, three to a row in the panel, while every choice is
+ *  named by a quantisation or precision; `wide`, two to a row, once a choice shows a file's
+ *  name, which a narrow tile has no room for; `alone`, a file with no other, across the row. */
+export type TileLayout = "narrow" | "wide" | "alone";
+
+export const TILES: Record<TileLayout, string> = {
+  narrow: "grid grid-cols-[repeat(auto-fill,minmax(min(100%,11.5rem),1fr))] gap-x-2 gap-y-3.5 pt-2.5",
+  wide: "grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-x-2 gap-y-3.5 pt-2.5",
+  alone: "grid grid-cols-1 gap-x-2 gap-y-3.5 pt-2.5",
+};
+
+/** The longest name a narrow tile has room for, in characters (`UD-Q4_K_XL` is longer). */
+const NARROW_NAME = 9;
+
+/** The room of a tile's two lines in characters, where the page is not laid out and nothing
+ *  can be measured (`useRoom`): its name's, beside its size, and that of the line under it. */
+const TILE_ROOM: Record<TileLayout, { name: number; under: number }> = {
+  narrow: { name: NARROW_NAME, under: 18 },
+  wide: { name: 22, under: 30 },
+  alone: { name: 58, under: 66 },
+};
+
 /** *Main file*: one choice per quantisation or precision (a radio group; one file alone is shown
  *  as chosen), each with its size and fit word, *Best for this computer* marked. Under them,
- *  the chosen file's path; above, its role and licence. */
+ *  the chosen file's path; above, its role and licence. A name or a folder too long for its
+ *  line is cut in its middle, the choices' together (`middleCut`), so that each can still be
+ *  told from the others. */
 export function MainFileList(props: {
   choices: MainChoice[];
   value: string;
@@ -756,11 +800,22 @@ export function MainFileList(props: {
   licence: string | null;
 }) {
   const id = useId();
+  const tiles = useRef<HTMLDivElement>(null);
   const about = [props.role === null ? null : SLOT_LABEL[props.role], props.licence].filter((t): t is string => !!t);
   // The chosen file's path, unless its choice already says it whole.
   const path = visiblePath(props.path);
   const said = props.choices.find((c) => c.value === props.value)?.label === path;
-  const tiles = "grid grid-cols-[repeat(auto-fill,minmax(min(100%,11.5rem),1fr))] gap-x-2 gap-y-3.5 pt-2.5";
+  const names = props.choices.map((c) => c.label);
+  const unders = props.choices.map((c) => c.apart ?? "");
+  const layout: TileLayout = names.length === 1 ? "alone" : names.some((n) => unitCount(n) > NARROW_NAME) ? "wide" : "narrow";
+  const lines = [layout, ...names, ...unders].join("\n");
+  const nameRoom = useRoom(tiles, "name", TILE_ROOM[layout].name, lines);
+  const underRoom = useRoom(tiles, "under", TILE_ROOM[layout].under, lines);
+  const shownNames = middleCut(names, nameRoom.room, nameRoom.width);
+  const shownUnders = middleCut(unders, underRoom.room, underRoom.width);
+  const body = (c: MainChoice, i: number, mark: ReactNode) => (
+    <ChoiceBody choice={c} name={shownNames[i] ?? c.label} under={shownUnders[i] ?? ""} mark={mark} />
+  );
   return (
     <Section
       title={MODEL_DETAIL.mainFile}
@@ -769,23 +824,25 @@ export function MainFileList(props: {
     >
       {props.choices.length > 1 ? (
         <RadioGroup.Root
+          ref={tiles}
           aria-labelledby={id}
           value={props.value}
           onValueChange={(v) => props.onChange?.(v)}
-          className={tiles}
+          data-tiles={layout}
+          className={TILES[layout]}
         >
-          {props.choices.map((c) => (
+          {props.choices.map((c, i) => (
             <RadioGroup.Item key={c.value} value={c.value} className={`${TILE} hover:border-border-strong ${FOCUS_RING}`}>
-              <ChoiceBody choice={c} mark={<RadioMark />} />
+              {body(c, i, <RadioMark />)}
             </RadioGroup.Item>
           ))}
         </RadioGroup.Root>
       ) : (
-        <div className={tiles}>
-          {props.choices.map((c) => (
+        <div ref={tiles} data-tiles={layout} className={TILES[layout]}>
+          {props.choices.map((c, i) => (
             // One file alone takes the row, so its whole name shows.
-            <div key={c.value} data-state="checked" className={`${TILE} col-span-full`}>
-              <ChoiceBody choice={c} mark={<CircleCheck size={16} aria-hidden className="shrink-0 text-accent" />} />
+            <div key={c.value} data-state="checked" className={TILE}>
+              {body(c, i, <CircleCheck size={16} aria-hidden className="shrink-0 text-accent" />)}
             </div>
           ))}
         </div>
@@ -803,7 +860,7 @@ export function MainFileList(props: {
 }
 
 /** A radio's circle, filled while it is the one chosen. */
-function RadioMark() {
+export function RadioMark() {
   return (
     <span
       aria-hidden
@@ -814,23 +871,60 @@ function RadioMark() {
   );
 }
 
-/** A main file choice's words: its name and size, its fit word (with its colour), and the best
- *  for this computer's mark. */
-function ChoiceBody(props: { choice: MainChoice; mark: ReactNode }) {
+/** One line of a tile, which may be cut in its middle (`middleCut`): `shown` is what is drawn,
+ *  `full` what a screen reader reads. With room for all of it the two are the same, and it is
+ *  drawn as it is. A cut line is never cut by the page at its end: that would hide what the cut
+ *  keeps. [0.3.0 P1] A line drawn whole that is wider than the tile (the middle cut's last
+ *  fallback, for names it could not tell apart in the room) ends in an ellipsis at the tile's
+ *  edge, never clipped with no mark; its tooltip and a screen reader give it whole. */
+function CutLine(props: { line: "name" | "under"; full: string; shown: string; title?: string; className: string }) {
+  const end = props.shown === props.full ? " text-ellipsis" : "";
+  return (
+    <span data-cut={props.line} className={`overflow-hidden whitespace-nowrap${end} ${props.className}`} title={props.title}>
+      {props.shown === props.full ? (
+        <bdi dir="ltr">{props.full}</bdi>
+      ) : (
+        <>
+          <span aria-hidden="true">
+            <bdi dir="ltr">{props.shown}</bdi>
+          </span>
+          <span className="sr-only">{props.full}</span>
+        </>
+      )}
+    </span>
+  );
+}
+
+/** A main file choice's words: its name and size, what tells it from another file of that name
+ *  (on a line of its own), its fit word (with its colour), and the best for this computer's
+ *  mark. `name` and `under` are its name and that line as drawn: cut in the middle where the
+ *  tile has no room for them, the whole of each still read by a screen reader. Voice's page
+ *  draws its pairs of files with it too (0.3.0 Task W5). */
+export function ChoiceBody(props: { choice: MainChoice; name: string; under: string; mark: ReactNode }) {
   const { choice: c } = props;
+  const fit =
+    "word" in c.fit ? { dot: fitDotClass(c.fit), words: LOCAL_FIT_WORDS[c.fit.word] ?? LOCAL_FIT_WORDS.notHere } : c.fit;
   return (
     <>
       <span className="flex min-w-0 items-center gap-2">
         {props.mark}
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold">
-          <bdi dir="ltr">{c.label}</bdi>
-        </span>
+        {/* A long file name is cut in its middle here: its whole path is its tooltip. */}
+        <CutLine line="name" full={c.label} shown={props.name} title={visiblePath(c.value)} className="min-w-0 flex-1 text-sm font-semibold" />
         <span className="shrink-0 text-sm text-fg-muted tabular-nums">{formatBytes(c.sizeBytes)}</span>
       </span>
+      {c.apart && (
+        <CutLine
+          line="under"
+          full={c.apart}
+          shown={props.under || c.apart}
+          title={props.under && props.under !== c.apart ? c.apart : undefined}
+          className="pl-6 text-sm text-fg-muted"
+        />
+      )}
       {c.fitKnown !== false && (
         <span className="flex items-start gap-1.5 pl-6 text-sm text-fg-muted">
-          <span className={`mt-1.5 inline-block size-2 shrink-0 rounded-full ${fitDotClass(c.fit)}`} aria-hidden />
-          {LOCAL_FIT_WORDS[c.fit.word] ?? LOCAL_FIT_WORDS.notHere}
+          <span className={`mt-1.5 inline-block size-2 shrink-0 rounded-full ${fit.dot}`} aria-hidden />
+          {fit.words}
         </span>
       )}
       {c.best && (
@@ -844,7 +938,7 @@ function ChoiceBody(props: { choice: MainChoice; mark: ReactNode }) {
 }
 
 /** Why Download is off, in words. */
-function Why(props: { children: ReactNode }) {
+export function Why(props: { children: ReactNode }) {
   return (
     <p className="flex items-start gap-2 text-sm font-medium text-warning">
       <AlertTriangle size={15} aria-hidden className="mt-0.5 shrink-0" />
@@ -856,8 +950,9 @@ function Why(props: { children: ReactNode }) {
 /** The panel's foot, kept in view at the bottom while the panel scrolls: the warnings, the
  *  total and Download (off, with `why`, while it would fail; "Installed" for a model already
  *  here, with *Use it* given `onUse`), or how far its download got, with Pause and Cancel, and
- *  once it is done, "Ready" with *Use it*. */
-function ActionBar(props: {
+ *  once it is done, "Ready" with *Use it*. Given `instead` (Voice's page of a model that cannot
+ *  run, 0.3.0 Task W5), that stands where Download would be, and no Download is drawn. */
+export function ActionBar(props: {
   total: number | null;
   /** How many required parts have no file: with any, the total is a floor and says so. */
   missing?: number;
@@ -873,6 +968,7 @@ function ActionBar(props: {
   error: ErrorInfo | null;
   onDismiss(): void;
   onDownload(): void;
+  instead?: ReactNode;
 }) {
   const whyId = useId();
   return (
@@ -910,6 +1006,8 @@ function ActionBar(props: {
                 </button>
               )}
             </>
+          ) : props.instead !== undefined ? (
+            <div className="min-w-0 flex-1">{props.instead}</div>
           ) : (
             <button
               type="button"
@@ -997,8 +1095,9 @@ export function OtherFiles(props: { repo: LocalRepo; run(action: () => void): vo
 }
 
 /** Every file of the repository, at the commit it was read at, on Hugging Face: 0.1.2's plain
- *  download stays within reach for any file the panel does not list (design 7.3). */
-function FilesLink(props: { repo: LocalRepo }) {
+ *  download stays within reach for any file the panel does not list (design 7.3). Voice's page
+ *  links its repository's files with it too (0.3.0 Task W5). */
+export function FilesLink(props: { repo: Pick<LocalRepo, "repo" | "commit"> }) {
   const [error, setError] = useState<ErrorInfo | null>(null);
   return (
     <span className="flex flex-col items-end gap-0.5 text-sm">
@@ -1019,13 +1118,23 @@ function FilesLink(props: { repo: LocalRepo }) {
 
 /** A file row's name and what it is: "Can't run in Studio: …", "Extra file · Decoder (VAE)",
  *  "LoRA for SDXL" (a LoRA whose model type is not known says so, and is never said not to fit,
- *  ruling R6-lora-none), with its size. */
+ *  ruling R6-lora-none), with its size. A name another row has too says its folder beside it
+ *  ("model.safetensors · Folder: fp8"). */
 function FileWords(props: { file: RepoFileView; nameId: string }) {
   const { file: f } = props;
+  const apart = apartWords(f.apart);
   return (
     <div className="min-w-0 flex-1">
-      <p id={props.nameId} className="truncate text-sm font-medium" title={visiblePath(f.path)}>
+      {/* Another file in the list has this name: what tells them apart is beside it, and the line
+          wraps rather than cut that off (a folder's name differs at its end). */}
+      <p id={props.nameId} className={`text-sm font-medium ${apart ? "break-words" : "truncate"}`} title={visiblePath(f.path)}>
         <bdi dir="ltr">{visiblePath(nameOf(f.path))}</bdi>
+        {apart && (
+          <span className="font-normal text-fg-muted">
+            {" · "}
+            <bdi dir="ltr">{apart}</bdi>
+          </span>
+        )}
       </p>
       <p className="text-xs text-fg-muted">
         {fileLabelWords(f.label, f.path)} · {formatBytes(f.sizeBytes)}

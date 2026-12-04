@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { Dialog } from "radix-ui";
 import { X } from "lucide-react";
 import * as ipc from "../lib/ipc";
-import { STUDIO_NAV, STUDIO_VIEWER_KEYS } from "../lib/words";
+import { STUDIO_NAV, STUDIO_VIEWER_KEYS, VOICE_NAV } from "../lib/words";
 
 const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 const MOD = isMac ? "⌘" : "Ctrl";
@@ -13,6 +13,7 @@ const ROWS: [string, string][] = [
   [`${MOD} L`, "Focus the message box"],
   [`${MOD} M`, "Models"],
   [`${MOD} G`, STUDIO_NAV.name],
+  [`${MOD} J`, VOICE_NAV.name],
   [`${MOD} B`, "Show or hide the chat list"],
   [`${MOD} ,`, "Settings"],
   [`${MOD} /`, "This list"],
@@ -35,7 +36,9 @@ export function ShortcutsDialog(props: { open: boolean; onOpenChange: (open: boo
     <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 w-[28rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 shadow-pop">
+        {/* The list is taller than a small window (it gained Voice's row in 0.3.0): it scrolls
+            inside the dialog, so its title, Close and last rows can always be reached. */}
+        <Dialog.Content className="fixed top-1/2 left-1/2 max-h-[92vh] w-[28rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-border bg-surface p-5 shadow-pop">
           <div className="mb-3 flex items-center justify-between">
             <Dialog.Title className="font-semibold">Keyboard shortcuts</Dialog.Title>
             <Dialog.Close aria-label="Close" className="text-fg-muted hover:text-fg">

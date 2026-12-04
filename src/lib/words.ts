@@ -19,14 +19,17 @@ import type {
   SearchFilter,
   Verdict as StudioVerdict,
 } from "../components/studio/types";
+import type { CantRunReason, ProcessorNote, VoicePair } from "../components/voice/types";
 import { APP_NAME } from "./app";
 import { formatBytes, formatCount, formatEta } from "./format";
 import type {
   BackendKind,
+  CantOpenWhy,
   ContextSource,
   DeviceOption,
   DownloadGroup,
   DownloadStatus,
+  FileCheck,
   FitDevice,
   FitResult,
   GpuUse,
@@ -292,6 +295,40 @@ export const PACK_OLDER = {
 } as const;
 
 /**
+ * "a" or "an" before `word`, by its first sound. A kind's name is whatever its maker called it
+ * ("inkling2", "lfm2", "sd3"), so the rule reads it the way a person would say it: a name that
+ * starts with a run of letters without a vowel is spelled out, and then the first letter's own
+ * name decides ("an L-F-M 2", "an S-D 3", "a G-P-T 2").
+ */
+export function article(word: string): "a" | "an" {
+  const w = word.trim().toLowerCase();
+  // A number is said as its word: "an 8", "an 11", "an 18"; "a 1" (one starts with a "w" sound).
+  if (/^[0-9]/.test(w)) return /^(8|11|18)/.test(w) ? "an" : "a";
+  const letters = /^[a-z]+/.exec(w)?.[0] ?? "";
+  const first = letters.charAt(0);
+  if (!first) return "a";
+  // No vowel among the letters it starts with ("lfm", "sd", "hy", a letter alone before a
+  // digit): it is spelled out. A "y" is a vowel only inside a longer word ("hybrid").
+  const hasVowel = /[aeiou]/.test(letters) || (letters.length > 2 && letters.slice(1).includes("y"));
+  // A start no word has ("mmproj", "xverse", "rwkvlike"): its first letter is said alone.
+  const wordStart = /^([^aeiou][aeiouy]|fl|fr|ll|rh|sc|sh|sk|sl|sm|sn|sp|sq|st|sv|sw)/.test(letters);
+  if ("aeiou".includes(first)) {
+    // "eu" and a "u" before one consonant and a vowel start with a "y" sound ("a eurobert",
+    // "a unet"); "one" starts with a "w" sound.
+    if (/^(eu|one|once)/.test(letters) || /^u[^aeiou][aeiou]/.test(letters)) return "a";
+    return "an";
+  }
+  if (hasVowel && wordStart) return "a";
+  // Said by its name: these letters' names start with a vowel sound ("ef", "aitch", "el", "em",
+  // "en", "ar", "ess", "ex").
+  return "fhlmnrsx".includes(first) ? "an" : "a";
+}
+
+/** A file the model runner cannot read, in the fewest words: where Download would be on its
+ *  row, and in the chat header after a load of such a file. */
+const CANT_BE_READ = "Can't be read";
+
+/**
  * A model whose kind this version of the app cannot open yet: the model runner it comes with
  * (the pinned llama-server) does not know the model's architecture, and only a newer version
  * brings a newer runner. The search card, the repository page, Installed and Compare say it in
@@ -309,7 +346,7 @@ export const CANT_OPEN = {
   title: "This version can't open this model yet",
   /** The box's second line: the kind goes between the halves. */
   body: {
-    before: "It is a “",
+    before: (kind: string) => `It is ${article(kind)} “`,
     after: `” model. The model runner in this version of ${APP_NAME} does not know that kind yet. Nothing is wrong with your computer.`,
   },
   /** A file that names no kind at all (an imported file, say): an update cannot help it. */
@@ -334,31 +371,63 @@ export const CANT_OPEN = {
     body: "It can't chat. Add it in Studio → Get models.",
     short: "Not for chat",
   },
-  /** A speech or sound model: the same, and Studio does not make those either. */
+  /** A speech or sound model Voice can't run: the same, and Studio does not make those either. */
   speech: {
     title: "This is a speech or sound model",
     body: "It can't chat, and nothing in this app uses it.",
     short: "Not for chat",
   },
+  /** 0.3.0: a speech model of a family Voice runs (`models::arch::speech_why`): Voice gets it,
+   *  and the box, the Installed row, the chat header and the model list offer `openVoice`. */
+  voice: {
+    title: "This is a voice model",
+    body: "Get it in Voice.",
+    short: "Not for chat",
+  },
+  /** The button beside a voice model's words: it opens Voice's Get models. */
+  openVoice: "Open Voice",
   /** A file in an early layout of a kind the engine knows (an early Inkling 2 upload): its maker
    *  uploaded it before the format was final. A newer upload of the same model may work. */
   layout: {
     title: "This file is in an early layout",
     body: "Its maker uploaded it before the format was final, so this version can't read it, and an update won't change that. Look for a newer upload of the same model.",
-    short: "Can't be read",
+    short: CANT_BE_READ,
   },
+  /** The chat header after a load of a file the runner could not read, whatever the cause (cut
+   *  short, damaged, a layout it does not know): the page's short words. The failure's own
+   *  sentence is too long for the header, and stays as the tooltip. */
+  unreadable: CANT_BE_READ,
   /** Compare's "Will it fit on this computer?" for a picture, video, speech or early-layout file. */
   compareWhy: {
     picture: "Not checked. It is not a chat model.",
     speech: "Not checked. It is not a chat model.",
+    voice: "Not checked. It is not a chat model.",
     layout: "Not checked. This file is in an early layout this version can't read.",
   },
   /** The chat's model picker, beside a model it will not pick: true of every cause (a kind the
-   *  runner has not learned, a speech or picture model, an early layout), and no promise. */
+   *  runner has not learned, a speech or picture model, an early layout), and no promise. The
+   *  row's reason is `cantOpenReason`, the sentence every other screen says for that file. */
   picker: {
     short: "can't be used",
-    title: "This version can't use this model. Its settings say why.",
   },
+  /** A file's row on a repository's page whose own first bytes could not be read (offline, a
+   *  busy server, a file that names no kind where they are): no Download is promised, and
+   *  the click reads the file before it starts anything. */
+  notChecked: {
+    short: "Not checked yet",
+    title: "The app could not read this file yet. Download reads it first, and starts only if this version can open it.",
+  },
+  /** The same row while the app reads the start of its file, after the page has shown: quiet,
+   *  and no promise; Download already works as on a row not checked yet. */
+  checkingFile: {
+    short: "Checking…",
+    title: "The app is reading the start of this file. Download reads it first too, and starts only if this version can open it.",
+  },
+  /** The chat header, after a load that no second try can pass: the way out, in place of Try
+   *  again or Load. It opens the model list. */
+  chooseAnother: "Choose another model",
+  /** The message box of that chat: where to go, in place of "Choose Load at the top". */
+  messageBox: "This version can't use this model. Choose another model at the top.",
   /** Where the memory sentence would be: no verdict is given for a model that cannot open. */
   memory: "Memory use is worked out once this version can open the model.",
   /** Compare's "Will it fit on this computer?". */
@@ -371,6 +440,40 @@ export const CANT_OPEN = {
     after: "” kind of model. A newer version may open it.",
   },
 } as const;
+
+/**
+ * Why this version cannot use a model, in one sentence: the title of the box on the model's own
+ * page (a repository's page, Settings for this model), so the chat header says what they say.
+ * `why`: a speech or picture model, or an early layout; none for a kind the runner has not
+ * learned yet.
+ */
+export function cantOpenReason(why: CantOpenWhy | null | undefined): string {
+  return why ? CANT_OPEN[why].title : CANT_OPEN.title;
+}
+
+/**
+ * What a file's row says where Download would be, when the file's own header says the chat
+ * cannot open it: the short words, and the sentence behind them (the title of the box its page
+ * would show), and that sentence as the row's own line under the file's name (`line`, R3-33: not
+ * a tooltip only a mouse reaches). Null for a file that opens, and for one that was not read.
+ */
+export function refusedFileWords(
+  check: FileCheck | null | undefined,
+): { short: string; title: string; line: string } | null {
+  if (!check || check === "opens") return null;
+  const { short, title } = check === "unknownKind" ? CANT_OPEN : CANT_OPEN[check];
+  return { short, title, line: `${title}.` };
+}
+
+/**
+ * Whether loading the model again can work after `failure`. A file the runner could not read,
+ * or whose kind it does not know, fails the same way every time: the header offers another
+ * model instead of Try again. Every other failure may pass the next time (memory freed, another
+ * setting, a start that crashed), and so does one whose cause is not known.
+ */
+export function retryCanWork(failure: LoadFailure | null | undefined): boolean {
+  return failure?.code !== "model_file_invalid" && failure?.code !== "unknown_architecture";
+}
 
 /**
  * What the updater is doing or found since the app started, in one line: Settings → General →
@@ -617,16 +720,27 @@ export function busyQuestion(busy: ModelBusy): string | null {
 /** A change of what is loaded that waits for the model to be free. */
 export type WaitingChange = "reload" | "switch" | "unload";
 
+/** What a change that waits is waiting for, by who uses the model. */
+function waitsFor(busy: ModelBusy | null): string {
+  return busy && busy.chatTurns === 0 && busy.otherApps > 0
+    ? "the other app's request"
+    : busy && busy.chatTurns === 0 && busy.otherApps === 0 && busy.modelChecks > 0
+      ? "the model check"
+      : "the reply";
+}
+
 /** The waiting line ("Restarts when the reply ends · Cancel", D3), by change and user. */
 export function waitingWords(change: WaitingChange, busy: ModelBusy | null): string {
   const verb = change === "unload" ? "Unloads" : change === "switch" ? "Changes the model" : "Restarts";
-  const what =
-    busy && busy.chatTurns === 0 && busy.otherApps > 0
-      ? "the other app's request"
-      : busy && busy.chatTurns === 0 && busy.otherApps === 0 && busy.modelChecks > 0
-        ? "the model check"
-        : "the reply";
-  return `${verb} when ${what} ends`;
+  return `${verb} when ${waitsFor(busy)} ends`;
+}
+
+/**
+ * [0.3.0 F2] Why the message box is off in the chat whose model a waiting switch loads. The
+ * header's waiting line above it says the same ("Changes the model when the reply ends").
+ */
+export function switchWaitingReason(busy: ModelBusy | null): string {
+  return `The model changes when ${waitsFor(busy)} ends.`;
 }
 
 // ---- 0.0.6 item 6: Fine control, the picture ("Where the model goes") and the usage line.
@@ -1798,12 +1912,62 @@ export const STUDIO_CHAT_LINK = {
   noModel: "There is no picture model yet: open Studio to get one.",
 } as const;
 
-/** The chat's message box (Task B11): its list of attached files, and the limit it keeps to
- *  (the backend's `MAX_IMAGES`). */
+/** The chat's message box (Task B11): its list of attached files, and the limits it keeps to
+ *  (the backend's `MAX_IMAGES`, for pictures and for other files). */
 export const COMPOSER_WORDS = {
   attachments: "Attachments",
   /** A drop, a paste or *Send to chat* that went past the limit. */
   tooManyPictures: (max: number) => `${max} pictures at most in one message. The rest were not added.`,
+  /** [0.3.0 F3] The same for files that are not pictures (PDFs, text files). */
+  tooManyFiles: (max: number) => `${max} files at most in one message. The rest were not added.`,
+  /** [0.3.0 F3] Under the attached pictures, and why Send is off: the chat's local model was
+   *  loaded without its picture file, and the app refuses a message with a picture then. */
+  cantReadPictures: "This model can't read pictures",
+} as const;
+
+/**
+ * [0.3.0 F3] The chat's notice, with Continue, when the app kept the person's message but
+ * could not start the reply to it (the error line under it says why): the message shows in
+ * the chat, and Continue asks for the reply to it again without sending anything more.
+ */
+export const NO_REPLY_WORDS = {
+  message: "Your message was saved, but the reply did not start.",
+  nextStep: "Choose Continue to ask for the reply again.",
+} as const;
+
+/** [WW2] The chat's own words that are not the message box's. */
+export const CHAT_WORDS = {
+  /** [R2-17] The message box after the chat's own model failed to load: the failure's own next
+   *  step (`nextStep`), else what the header offers for it. */
+  loadFailed: (nextStep: string) => `The model didn't load. ${nextStep}`,
+  /** The header offers Try again: a new load may work (out of memory, a port in use). */
+  loadAgain: "Choose Try again at the top.",
+  /** The header offers another model: a new load fails the same way (an unreadable file, a kind
+   *  of model this runner has not learned). */
+  loadAnother: "Choose another model at the top.",
+  /** [R2-18] Said politely, outside the reply being written (which holds back what it says),
+   *  while this chat's reply waits for the person's answer on its cards. [WW4] It names what
+   *  waits by its card's own title ("Run a command"), the newest card's when several wait. */
+  approvalsWaiting: (n: number, title: string) => {
+    const what = `“${title.trim().replace(/\.$/, "")}”`;
+    return n === 1
+      ? `The reply is waiting for your approval: ${what}. The question is at the end of the chat.`
+      : `The reply is waiting for ${n} approvals. The newest is ${what}. The questions are at the end of the chat.`;
+  },
+  /** [R2-23] Read before each message's text, for a screen reader: who wrote it. */
+  you: "You",
+  app: APP_NAME,
+  /** [R2-21] The names of the blocks that scroll, which the keyboard can reach and scroll. */
+  code: "Code",
+  /** [WW4] A code block's name with its fence's language, as its head line shows it ("Code,
+   *  rust"); "Code" alone for a fence that names none. */
+  codeIn: (language: string | null) => (language ? `Code, ${language}` : "Code"),
+  table: "Table",
+  /** An approval card's action as the app will run it. */
+  action: "The action in full",
+  /** [WW5 Q-1] The button at the start of the chat's top bar while the chat list is folded: its
+   *  name and tooltip, with the shortcut that does the same (written as the sidebar's are). */
+  showChats: "Show chats (Ctrl+B)",
 } as const;
 
 /** A result's name in Studio's gallery: "picture 2 of 4" among a run's results, "video" alone. */
@@ -2492,7 +2656,12 @@ export function setupProblem(code: string | null | undefined): SetupProblem | nu
 /** A model that may not run well here: a warning, never a refusal (Phase U's sheet, composer
  *  and cards). */
 export const LOCAL_WARNING = {
-  mayNotFit: (reason: string) => `May not fit this computer: ${reason}. It may fail or be very slow.`,
+  /** [Task M1] A reason may come as a whole sentence, with its own full stop: one full stop ends
+   *  it either way, and a question or exclamation mark (or an ellipsis) is kept as its end. */
+  mayNotFit: (reason: string) => {
+    const said = reason.trim().replace(/\.+$/u, "");
+    return `May not fit this computer: ${said}${/[?!…]$/u.test(said) ? "" : "."} It may fail or be very slow.`;
+  },
   videoOnProcessor: "Video on the processor is very slow",
   /** In the update box while a local job runs: installing stops it (design 9.2). */
   updateStopsIt: "Installing stops the picture being made",
@@ -2710,6 +2879,25 @@ export const MODEL_DETAIL = {
   duty: (obligation: string) => `The licence asks you to ${SETTING_WORDS.midSentence(obligation)}`,
   /** While a new plan is asked for, after a change of model type or a file chosen. */
   planning: "Updating the files…",
+  /** Beside a file's name when another file in the list has the same name: the folder that
+   *  tells them apart ("Folder: fp8"), or that it is in none. */
+  folder: (folder: string) => `Folder: ${folder}`,
+  topFolder: "Top folder",
+} as const;
+
+/** Beside a model's name when another model in its list has the same name (0.3.0, known item
+ *  D15): Get models' cards, the model sheet and the downloads lists. A model from a Hugging Face
+ *  search is named after its repository, so two files of one repository can share a name. What
+ *  tells them apart is their folder (as `MODEL_DETAIL` says it), else their file's name, else
+ *  their repository. */
+export const SAME_NAME = {
+  folder: MODEL_DETAIL.folder,
+  topFolder: MODEL_DETAIL.topFolder,
+  file: (name: string) => `File: ${name}`,
+  from: (repo: string) => `From ${repo}`,
+  /** The name with what tells it apart, as a screen reader reads it and a button or a question
+   *  names it: "Qwen-Image (BF16) (Top folder)". */
+  named: (name: string, apart: string | null | undefined) => (apart ? `${name} (${apart})` : name),
 } as const;
 
 /** Studio's downloads (Task U7, design 10.3): a model's or a LoRA's download on its card, in the
@@ -2797,6 +2985,10 @@ export function downloadProgressWords(g: DownloadGroup, amount: (bytes: number) 
   );
 }
 
+/** Models → Downloads: what a voice model's download is (0.3.0), as a picture model's says
+ *  `DOWNLOAD_KIND_WORDS`. */
+export const DOWNLOAD_VOICE_KIND = "Voice model";
+
 /** Models → Downloads: what a picture or video model's download is (Task B13). */
 export const DOWNLOAD_KIND_WORDS: Record<"image" | "image-edit" | "video", string> = {
   image: "Picture model",
@@ -2822,6 +3014,516 @@ export function abilitiesWords(media: { image: boolean; video: boolean } | undef
   return parts.join(" · ");
 }
 
+// ---- Voice (0.3.0) ------------------------------------------------------------------------
+
+/** Voice's place in the app: the sidebar button and the shortcut sheet. */
+export const VOICE_NAV = {
+  name: "Voice",
+  title: "Voice (Ctrl+J)",
+} as const;
+
+/** Every sentence the Voice section shows (design 6; each task of Voice adds its own here).
+ *  Task W1: the section's shell and its first run. A download's own words (how far it got,
+ *  Pause, Resume, Cancel, "Ready", *Use it*) are `STUDIO_DOWNLOADS`', as Voice shows a download
+ *  the way Studio does. Task W2: the composer, the voice picker, the model chip and its sheet,
+ *  a clip's card and its player. Task W5: Get models' search, the verdict's words, a model's
+ *  page and *Add a model file*. */
+export const VOICE = {
+  /** Why Voice runs on the processor although this computer has a graphics card (design 6.2):
+   *  one line under Voice's top bar, while the voice engine runs. */
+  processorNote: {
+    chatFillsCard: "Voice runs on the processor because the chat model fills the graphics memory, so it is slower.",
+    studioWorking: "Voice runs on the processor while Studio is working.",
+    cardFailed: "Voice could not start on the graphics card, so it runs on the processor.",
+  } satisfies Record<ProcessorNote, string>,
+  /** While no model is chosen (design 6.1): the title over the suggested models, and one line. */
+  firstRun: {
+    title: "Get a voice model",
+    intro: "A voice model speaks your text on this computer: free, and nothing is sent.",
+    /** Task WW1: with clips made and no model left, a strip over the clips in the composer's
+     *  place: one line, and the button that opens Get models. */
+    clipsStay: "Your clips stay here. To make new ones, get a voice model.",
+    choose: "Choose a model",
+  },
+  /** Get models: the top bar's button, and the view it opens. */
+  getModels: {
+    title: STUDIO_TOPBAR.getModels,
+    subtitle: "Voice models that run on this computer: free, and private.",
+    back: GET_MODELS.back,
+    /** The heading over the catalog's suggested models. */
+    suggested: "Suggested",
+  },
+  /** A suggested model's card: where its files come from, its one button, and the mark once it
+   *  is on this computer. What it is for, its voices and its languages are the catalog's words. */
+  card: {
+    /** "ggml-org/Kokoro-82M-GGUF on Hugging Face". */
+    from: (repo: string) => `${repo} on Hugging Face`,
+    download: LOCAL_MODELS.download,
+    installed: GET_MODELS.installed,
+    /** The model Voice speaks with now: nothing to download, nothing to *Use*. */
+    inUse: "In use",
+  },
+  /** The clips: the list's name, what it says before any clip is made, and the button that
+   *  reads the page of older ones. */
+  clips: {
+    title: "Clips",
+    none: "Nothing made yet.",
+    showOlder: "Show older",
+  },
+  /** The composer (Task W2, design 6.1 and 6.5): the text box, its toolbar with the voice picker
+   *  and the model chip, the character count, Create and why it is off, the hints about lines
+   *  that start with a voice's name, and the line under it that says where the text goes. */
+  composer: {
+    region: "Make a clip",
+    text: "Text to speak",
+    placeholder: "Type what the voice should say…",
+    toolbar: "Voice and model",
+    create: STUDIO_DOCK.create,
+    /** Beside Create: "1 character", "12,345 characters". */
+    count: (n: number) => (n === 1 ? "1 character" : `${n.toLocaleString("en-US")} characters`),
+    /** Why Create is off once the text (`n` characters) is longer than the backend makes one
+     *  clip of (`most`: `CLIP_MAX_CHARS`, the backend's voice_text_too_long). */
+    tooLong: (n: number, most: number) =>
+      `At most ${most.toLocaleString("en-US")} characters. This has ${n.toLocaleString("en-US")}.`,
+    /** Why Create is off: nothing typed; no model; a voice of the person's with a model that
+     *  does not clone (design 6.4's sentence); a model that clones and has no voice of its own,
+     *  with none of the person's chosen (it would speak in a voice that changes with every clip). */
+    noText: "Type some text first.",
+    noModel: "Pick a voice model first.",
+    notCloning: "This model can't use your voices. Pick a model that clones.",
+    pickVoice: "Pick a voice first.",
+    /** With two or more voices of the person's and a model that clones, named after two of them. */
+    namesHint: (first: string, second: string) =>
+      `Start a line with a voice's name, like "${first}:" or "${second}:", and that voice speaks the line.`,
+    /** With a model that does not clone, once the text has such a line. */
+    namesPlain: (name: string) =>
+      `Lines that start with a voice's name, like "${name}:", need a model that clones. This model reads them as plain text.`,
+    /** Under the composer, as Studio says it for a model on this computer. */
+    privacy: "On this computer: your text and voices stay here",
+  },
+  /** The voice picker (design 6.4, "Built-in voices"): its chip, the person's voices, the
+   *  model's own, and *Make a voice from your audio*. */
+  picker: {
+    /** The chip, named with the voice chosen: "Voice: Mira". */
+    chip: (voice: string) => `Voice: ${voice}`,
+    yours: "Your voices",
+    /** Under "Your voices", greyed, with a model that does not clone (design 6.4's sentence). */
+    cantUseYours: "This model can't use your voices. Pick a model that clones.",
+    /** While the model is loaded once so its voices are known: in the list (and where Create
+     *  says why it waits), and on the chip. */
+    getting: "Getting this model's voices…",
+    gettingShort: "Getting voices…",
+    /** On the chip while nothing is chosen that the model can speak with; and while there is
+     *  no voice to pick at all (the list then says what the model needs). */
+    pick: "Pick a voice",
+    none: "No voices yet",
+    /** The voice a model speaks with when none is named, and its one voice called "default". */
+    defaultVoice: "Default voice",
+    /** In place of the picker for a model that has one voice and does not clone: nothing to pick. */
+    oneVoice: "One voice",
+    /** A model that clones and has no voice of its own, while the person has made none: with
+     *  *Make a voice from your audio* in the list, and while that is not there yet. */
+    noVoices: "This model has no voices of its own. Make a voice from your audio to use it.",
+    noVoicesYet: "This model has no voices of its own. It needs a voice made from your audio.",
+    make: "Make a voice from your audio",
+    /** At the list's foot while the person has a voice (Task W3): opens their voices. */
+    manage: "Manage voices",
+    tryAgain: GET_MODELS.retry,
+  },
+  /** The model chip and the sheet it opens: the installed voice models, what each does (in the
+   *  verdict's words, design 6.3), its size and its Delete, and *Get more models*. */
+  models: {
+    /** The chip, named with the model chosen: "Model: Kokoro 82M"; and what it says with none. */
+    chip: (model: string) => `Model: ${model}`,
+    choose: STUDIO_PICKER.choose,
+    sheet: "Voice models",
+    here: MODEL_SHEET.local,
+    tag: STUDIO_PICKER.localTag,
+    clones: "Clones voices",
+    builtIn: "Built-in voices",
+    oneVoice: "One voice",
+    voices: (n: number) => `${n} voices`,
+    languages: (n: number) => `${n} languages`,
+    delete: (name: string) => `Delete ${name}`,
+    confirmDelete: (name: string) =>
+      `Delete ${name}? The files the app downloaded or copied for it are removed. Clips made with it stay.`,
+  },
+  /** A clip's card (design 6.5): its progress while it is spoken, what it says once stopped,
+   *  and its actions. Why a clip failed and its notes are the backend's words. */
+  clip: {
+    /** "Speaking 3 of 12…": the piece being spoken, of all the text's pieces. */
+    speaking: (n: number, of: number) => `Speaking ${n} of ${of}…`,
+    /** Before the first piece, while the voice engine starts. */
+    starting: "Getting the voice ready…",
+    /** Made while an older clip is still being made (one clip at a time, first in first out). */
+    waiting: "Waiting for the clip before it…",
+    /** Beside it, how long the clip has been spoken for: "0:42 so far". */
+    soFar: STUDIO_CARD.soFar,
+    progress: STUDIO_CARD.progress,
+    cancel: STUDIO_CARD.cancel,
+    /** A clip stopped with Cancel: what was made is kept as a shorter clip. */
+    stopped: (done: number, total: number) => `Stopped at ${done} of ${total}`,
+    saveAs: STUDIO_VIEWER.saveAs,
+    copyText: "Copy text",
+    copied: STUDIO_VIEWER.copied,
+    noCopy: "The text could not be copied.",
+    /** Puts the clip's text, voice and model back in the composer; never starts it. */
+    makeAgain: "Make again",
+    delete: "Delete",
+    /** The row keeps its file in the Voice folder, so a clip made before the folder was changed
+     *  keeps its file in the earlier one (Task RW1), until the start-up sweep of that folder
+     *  removes it, which runs only when the app starts (Tasks RW3 and RW4). */
+    confirmDelete:
+      "Delete this clip? Its sound file is removed from the Voice folder. A clip made in an earlier Voice folder keeps its sound file in that folder until the app starts with that Voice folder again. A copy you saved elsewhere stays.",
+    /** Said over the clips after a delete whose sound file was not removed (Task RW1); gone when
+     *  the Voice folder changes or Voice is left (Task RW3). */
+    soundNotFound:
+      "The clip was deleted. Its sound file was not in the Voice folder: it stays in the earlier Voice folder it was made in until the app starts with that Voice folder again.",
+    soundNotRemoved: "The clip was deleted, but its sound file could not be removed from the Voice folder.",
+    details: STUDIO_CARD.details,
+    /** On a failed clip the backend gave no reason for: it still says so, and what to do. */
+    failed: "This clip could not be made.",
+    failedNext: "Try making it again.",
+    /** The save dialog: the file type's name, and the file's name when the text gives none. */
+    fileType: "WAV audio",
+    fileName: "Voice clip",
+    /** After *Make again*, when the model or the voice could not be put back: for the voice,
+     *  what is chosen in its place, or that one must be picked (a model with none of its own). */
+    modelGone: "The model it was made with is no longer on this computer, so the model chosen was left as it is.",
+    voiceGone: "The voice it was made with was not found, so the model's default voice is chosen.",
+    voiceGonePick: "The voice it was made with was not found. Pick another voice.",
+    /** Joins the voice and the model on a card. */
+    joiner: " · ",
+  },
+  /** A clip's player. */
+  player: {
+    name: "Player",
+    play: "Play",
+    pause: "Pause",
+    /** While the clip's sound is read, after Play is first pressed. */
+    loading: "Getting the clip…",
+    /** The seek bar, and where it stands, read out: "0:03 of 0:42". */
+    position: "Position",
+    at: (now: string, total: string) => `${now} of ${total}`,
+    /** The time beside the seek bar: "0:03 / 0:42". */
+    shown: (now: string, total: string) => `${now} / ${total}`,
+    /** The speed menu's button, named with the speed: "Speed: 1.25×". */
+    speed: (speed: string) => `Speed: ${speed}`,
+    times: (speed: number) => `${speed}×`,
+    cantPlay: "This clip could not be played.",
+    tryAgain: GET_MODELS.retry,
+  },
+  /** *Make a voice* (Task W3, design 6.4 with the rulings measured on the real engine): its three
+   *  steps and the line that names them, what each step says and why Next or Save is off, and
+   *  what it says once the voice is made. The consent statement and its warning are the
+   *  backend's words (`voice_consent`), never typed here; so are why a file could not be read
+   *  and why the voice was refused. */
+  make: {
+    title: "Make a voice",
+    subtitle: "From your own recordings, on this computer: nothing is sent.",
+    steps: { add: "Add audio", choose: "Choose the clip", confirm: "Name and confirm" },
+    /** The step line, read out. */
+    stepsLabel: "Steps",
+    back: "Back",
+    next: "Next",
+    cancel: "Cancel",
+    save: "Save",
+    // 1. Add audio: the kinds of file the app reads (M4A and Opus are off in this version), the
+    // limits (a file's size, 500 MiB as the backend checks it, said in the decimal MB the app
+    // shows sizes in; and the length of all the files together), and what makes the best voice.
+    drop: "Drop audio files here",
+    choose: "Choose files",
+    /** The file dialog's name for the kinds it offers. */
+    fileType: "Audio",
+    kinds: "MP3, WAV, FLAC or OGG (Vorbis), up to 524 MB a file and 30 minutes in all.",
+    advice: "1 to 2 minutes of clear speech by one person, with no music, makes the best voice.",
+    files: "Files",
+    /** On a file while it is read, and why Next waits meanwhile. */
+    reading: "Reading…",
+    readingAll: "Reading the files…",
+    /** A dropped file of a kind the app does not read: listed with why, and never sent. */
+    notAudio: "This kind of file can't be read. Use MP3, WAV, FLAC or OGG (Vorbis).",
+    /** A dropped Opus file (phone and chat voice notes): Opus sound is not read. The backend
+     *  says the same of one it is given (`errors::FILE_OPUS`). */
+    notOpus: "Opus files can't be read. Use MP3, WAV, FLAC or OGG (Vorbis).",
+    remove: "Remove",
+    /** Under the files: how much speech they hold. "31 seconds of speech found." */
+    speechFound: (seconds: number) => {
+      const whole = Math.max(0, Math.floor(seconds));
+      if (whole < 60) return `${whole === 1 ? "1 second" : `${whole} seconds`} of speech found.`;
+      const minutes = Math.round(whole / 60);
+      return `About ${minutes === 1 ? "1 minute" : `${minutes} minutes`} of speech found.`;
+    },
+    /** Why Next is off; and between 5 and 10 seconds of speech, a quiet hint (Next is on). */
+    noFiles: "Add an audio file first.",
+    tooLittleSpeech: "The files need at least 5 seconds of speech in all.",
+    /** Short: the advice above already says how much is best. */
+    moreSpeech: "More speech makes a better voice.",
+    tryAgain: GET_MODELS.retry,
+    // 2. Choose the clip: the waveforms, their parts, and the total against the limit.
+    chooseIntro:
+      "The clearest speech is picked for you. Drag a part's ends or its middle to change it, or drag across a waveform to add a part.",
+    /** Read out with each part and each of its ends: the keyboard's way. */
+    keys: "Arrow keys move it by a tenth of a second. Delete removes it.",
+    part: (n: number) => `Part ${n}`,
+    partStart: (n: number) => `Start of part ${n}`,
+    partEnd: (n: number) => `End of part ${n}`,
+    removePart: (n: number) => `Remove part ${n}`,
+    /** Where a part is in its file, read out: "0:03.2 to 0:12.6". */
+    span: (from: string, to: string) => `${from} to ${to}`,
+    addPart: "Add a part",
+    /** Beside *Add a part* while it is off: the parts are at the backend's limit, or no free
+     *  stretch of a second is left in the file. */
+    partsFull: "At most 15 parts.",
+    noRoom: "No free second left for another part.",
+    /** What the reference keeps of the parts, against the limit: "9.4 of 15 seconds picked".
+     *  The backend measures it (Task RW3): the quiet at the reference's two ends is cut. */
+    picked: (seconds: string) => `${seconds} of 15 seconds picked`,
+    tooLong: "Pick at most 15 seconds of speech.",
+    tooShort: "Pick at least 5 seconds of speech. Quiet at the start and end is not counted.",
+    /** Beside Next while the parts as they are now are measured. */
+    measuring: "Measuring the parts…",
+    play: "Play the reference",
+    // 3. Name and confirm.
+    name: "Name",
+    /** Under the name, always: its rules. As the person types, the rule it breaks is said
+     *  beside Save. */
+    nameRules: 'Used in "Name:" lines. 1 to 40 characters, no colon.',
+    nameTaken: (name: string) => `You already have a voice called ${name}.`,
+    nameColon: "A name can't have a colon in it.",
+    /** Asked when the dialog is closed with parts picked or a name typed. */
+    confirmClose: "Close without making the voice? The parts you picked and the name are not kept.",
+    nameLong: (n: number) => `At most 40 characters. This has ${n}.`,
+    /** Why Save is off: no name; the statement not shown (it could not be read); no tick. */
+    needName: "Name the voice first.",
+    language: "Language",
+    notSet: "Not set",
+    consentLoading: "Getting the statement…",
+    needConsent: "The statement has to be shown first.",
+    needTick: "Tick the box to confirm.",
+    saving: "Making the voice…",
+    // After Save: the voice is made; a sample is spoken with a model that clones, or the two
+    // suggested ones are offered when none is installed.
+    made: (name: string) => `${name} is ready.`,
+    madeNote: "It is saved on this computer with your other voices.",
+    /** The sentence the sample speaks. */
+    sampleText: "Hello. This is my new voice, made from my own recording.",
+    speaking: (model: string) => `Speaking a sample with ${model}…`,
+    playSample: "Play the sample",
+    sampleFailed: "The voice was made, but the sample could not be spoken.",
+    needCloner: "To hear it, get a model that clones voices.",
+    useIt: "Use this voice",
+    done: "Done",
+    /** Beside "Nothing made yet." with a model that clones and no voice of the person's. */
+    offer: "This model can copy a voice from a recording of your own.",
+  },
+  /** The person's voices (Task W3): in Voice from the voice picker's *Manage voices*, and in
+   *  Settings later. Each with *Play* (its reference), *Rename* and *Delete*. */
+  voices: {
+    title: "Your voices",
+    none: "No voices yet.",
+    noneHint: "Make one from a recording of your own.",
+    play: "Play",
+    rename: "Rename",
+    /** The name's box while it is renamed, read out. */
+    newName: (name: string) => `New name for ${name}`,
+    save: "Save",
+    cancel: "Cancel",
+    delete: "Delete",
+    confirmDelete: (name: string) =>
+      `Delete ${name}? Its recording is removed from this computer. Clips made with it stay, marked "voice deleted".`,
+  },
+  /** Get models' search (Task W5, design 6.3), as Studio's: it asks only on Search or Enter. Why
+   *  it could not ask (Hugging Face limiting requests, or not reached) is the backend's words. */
+  search: {
+    label: "Search Hugging Face for voice models",
+    // Short enough not to be cut at 720 wide (0.3.0 VP2); the field's name says where it searches.
+    placeholder: "Search voice models",
+    search: GET_MODELS.search,
+    sends: GET_MODELS.searchSends,
+    results: GET_MODELS.results,
+    searching: GET_MODELS.searching,
+    /** A search that found nothing, shown and said (Task WW4: with the words searched for, so a
+     *  search asked again is said again). */
+    none: (query: string) => `No voice models found for “${query}”.`,
+    /** Said to a screen reader as a search's results come (Task WW3, R3-24), with the words
+     *  searched for (Task WW4). */
+    found: (n: number, query: string) => (n === 1 ? `1 voice model found for “${query}”.` : `${n} voice models found for “${query}”.`),
+    tryAgain: GET_MODELS.retry,
+  },
+  /** The verdict on a voice model, read from its two files' headers (design 6.3): "Works in
+   *  Voice" with what it does, joined by `joiner`; a family the engine lists but this app has not
+   *  run; one that cannot run, with its reason; and a result whose files are not read yet. */
+  verdict: {
+    works: "Works in Voice",
+    joiner: " · ",
+    clones: "Clones voices",
+    builtIn: "Built-in voices",
+    oneVoice: "One voice",
+    untried: "Should work in Voice · not tried yet",
+    untriedTip:
+      "The voice engine lists this kind of model, but this app has not run one yet. If it fails, the engine's own words are shown.",
+    cantRun: "Can't run in Voice",
+    notChecked: "Not checked yet",
+    notCheckedTip: "Its files have not been read yet. Open it to read them.",
+    reasons: {
+      noSpeechPart: "It has no speech part.",
+      newerEngine: "It needs a newer version of the app. Check for updates.",
+      songs: "It makes songs, not speech.",
+      liveOnly: "It works only in live conversation.",
+      noBackbone: "It has no model file to go with its speech part.",
+      notRead: "Its files could not be read.",
+    } satisfies Record<CantRunReason, string>,
+  },
+  /** A Hugging Face result's licence, as the repository names it. */
+  result: {
+    licence: (id: string) => `Licence: ${id}`,
+    noLicence: "No licence named",
+    /** A gated repository's card while whether a token is saved is not known yet (0.3.0 VP2). */
+    gated: "Gated",
+  },
+  /** A model's page (Task W5): its pairs of files (a model file and its speech part), each with
+   *  its size and fit here, and a warning for one that may not fit (a warning, never a refusal). */
+  detail: {
+    files: "Files",
+    filesNote: "A model file and its speech part, downloaded together.",
+    model: "Model file",
+    speech: "Speech part",
+    fit: {
+      comfortable: LOCAL_FIT_WORDS.fits,
+      tight: "Fits, but only just",
+      tooBig: LOCAL_FIT_WORDS.notHere,
+      unknown: "Fit not known",
+    } satisfies Record<VoicePair["fit"], string>,
+    tooBig: "This model may not fit this computer. It may fail or be very slow.",
+    noPairs: "This repository has no model file and speech part to download together.",
+    /** Under a gated repository's gate line, on the page of one that was not read (0.3.0 VP2). */
+    gatedBody: "Its files are shown once Hugging Face lets this app read them.",
+    /** Download's reason in the foot while a page read before is refused for want of a token:
+     *  the line over the page says the whole sentence (Task VB). */
+    needsToken: "Needs a Hugging Face token first.",
+    tryAgain: GET_MODELS.retry,
+  },
+  /** *Add a model file* (Task W5): a voice model's two files from disk, picked together or one
+   *  found beside the other, with the same verdict; outside the models folder, copied or used
+   *  where they are. */
+  add: {
+    title: IMPORT.title,
+    /** The file chooser's filter. */
+    fileType: "Voice model",
+    tooMany: "Choose one or two files: the model file and its speech part.",
+    reading: "Reading the files…",
+    found: "What was found",
+    notFound: "Not found",
+    mode: IMPORT.mode,
+    copy: "Copy into the models folder",
+    inPlace: IMPORT.inPlace,
+    add: IMPORT.add,
+    adding: "Adding…",
+    copying: IMPORT.copying,
+    done: IMPORT.done,
+    finish: IMPORT.finish,
+    cancel: IMPORT.cancel,
+    chooseOther: "Choose other files",
+    useIt: STUDIO_DOWNLOADS.useIt,
+  },
+  /** A sound's own button (the reference, a voice, the sample): Stop while it plays, and why it
+   *  could not be played. */
+  sound: {
+    stop: "Stop",
+    cantPlay: "The sound could not be played.",
+  },
+  /** On the banner when what Voice has saved could not be read: reads it again. */
+  tryAgain: GET_MODELS.retry,
+} as const;
+
+/** Read aloud in chat (Task W4, design 6.6): the speaker button after Copy on a reply, in its
+ *  three states; what a reply is read as; and why it could not be read. */
+export const READ_ALOUD = {
+  read: "Read aloud",
+  /** While the engine starts and the first sentence is made. */
+  starting: VOICE.clip.starting,
+  stop: "Stop reading",
+  /** Under the reply while it waits for a clip being made in Voice with another voice model to
+   *  have all its pieces (Task RW1). */
+  behindClip: "Waiting for the clip being made in Voice to finish.",
+  /** Shown in Voice, opened by the button while no voice model is installed. */
+  noModel: "Get a voice model to read replies aloud.",
+  openVoice: "Open Voice",
+  nothing: "This reply has no words to read aloud.",
+  cantPlay: VOICE.sound.cantPlay,
+  tryAgain: GET_MODELS.retry,
+  /** Read in place of a block that makes no sense spoken (design 6.6: "plain text"). */
+  codeBlock: "Code block.",
+  table: "Table.",
+  /** Read in place of a bare address with no site's name in it, such as "http://127.0.0.1:8080/x"
+   *  (Task WW1); one with a name is read as that name ("example.com"). */
+  link: "link",
+} as const;
+
+/** The first-run screen (ARCHITECTURE.md 6.3), which stands in for the whole app until it ends. */
+export const FIRST_RUN = {
+  /** Under a voice model file picked to chat with (Task WW1): Voice can't be reached from this
+   *  screen, so its button ends first run and opens Voice at Get models. Task WW4: named for
+   *  what it does, apart from the page's own "Skip for now" under it. */
+  openVoice: "Open Voice instead",
+  /** The banner's second line there (Task WW4), in place of the backend's "Get it in Voice.",
+   *  which the button says: the chat waits. */
+  chatLater: "You can set up the chat later in Settings.",
+} as const;
+
+/** Settings → Voice (0.3.0 Task W4, design 6.7): the page after Studio. Opening it reads what
+ *  is saved; each control sends its own change. Why a change was refused is the backend's words,
+ *  said beside the control. */
+export const VOICE_SETTINGS = {
+  /** The default voice model and voice: what reading aloud speaks with, and Voice starts on. */
+  defaults: "Model and voice",
+  defaultsHelp: "Reading aloud in a chat speaks with these, and Voice starts with them.",
+  model: "Default voice model",
+  pickModel: VOICE.models.choose,
+  noModel: "No voice model yet.",
+  getModels: VOICE.getModels.title,
+  voice: "Default voice",
+  pickVoice: VOICE.picker.pick,
+  oneVoice: VOICE.picker.oneVoice,
+  noVoicesYet: VOICE.picker.noVoicesYet,
+  notCloning: VOICE.composer.notCloning,
+  pickVoiceFirst: VOICE.composer.pickVoice,
+  reading: "Reading aloud",
+  readAloud: "Read replies aloud",
+  readAloudHelp: "Reads each new reply in the open chat aloud as it is written.",
+  speed: "Read-aloud speed",
+  speedHelp: "How fast replies play. The voice is made the same either way.",
+  times: VOICE.player.times,
+  engine: "Voice engine",
+  keepLoaded: "Keep the voice engine loaded",
+  keepLoadedHelp: "After Voice was last used. Loaded, it speaks sooner, and holds memory.",
+  /** "1 minute", "5 minutes", "1 hour"; 0 keeps it loaded until the app quits. */
+  minutes: (n: number) => (n === 0 ? "Until the app quits" : n === 60 ? "1 hour" : n === 1 ? "1 minute" : `${n} minutes`),
+  runOn: "Run voice on",
+  runOnChoice: { auto: "Automatic", processor: "Processor only" },
+  runOnHelp: {
+    auto: "On the graphics card when it fits beside the chat model, else on the processor.",
+    processor: "Slower, and leaves the graphics card to the chat model and Studio.",
+  },
+  folder: "Folder",
+  folderIntro: "Clips and voices are kept in",
+  /** The folder while none is chosen (`<home>/harnessUI/voice`). */
+  defaultFolder: `${APP_NAME}/voice in your home folder`,
+  changeFolder: STUDIO_SETTINGS.changeFolder,
+  useDefault: "Use the default folder",
+  /** Said once the folder is changed: what was made before keeps its files in the old folder
+   *  (Task FW2), and deleting one there leaves its file (Task RW1) until the start-up sweep of
+   *  that folder, which runs only when the app starts (Task RW4). */
+  folderChanged:
+    "New clips and voices go to the new folder. Those made before keep their files in the old one: they work again only when you change the folder back, and deleting one leaves its file there until the app starts with that Voice folder again.",
+  yours: VOICE.voices.title,
+  /** "No voices yet.", "1 voice", "2 voices". */
+  count: (n: number) => (n === 0 ? VOICE.voices.none : n === 1 ? "1 voice" : `${n} voices`),
+  manage: VOICE.picker.manage,
+  make: VOICE.picker.make,
+} as const;
+
 /** The shared controls in `src/components/ui`. */
 export const UI = {
   close: "Close",
@@ -2846,6 +3548,8 @@ export const CRASH = {
   panelAgain: "It went wrong again. The rest of the app still works.",
   /** Studio's own way out: leaves Get models and a model's page, back at the results. */
   backToStudio: "Back to Studio",
+  /** Voice's own way out: leaves Get models, back at the clips. */
+  backToVoice: "Back to Voice",
   /** What each panel with its own notice is called in it. */
   where: {
     studio: "Studio",
@@ -2854,5 +3558,6 @@ export const CRASH = {
     detail: "This model's page",
     sheet: "The model list",
     settings: "This page of Settings",
+    voice: VOICE_NAV.name,
   },
 } as const;

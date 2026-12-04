@@ -14,6 +14,7 @@ import type { DownloadGroup } from "../../lib/types";
 import { LOCAL } from "./fixtures/models";
 import qwen21RepoJson from "./fixtures/real/chatrlabs__Qwen-Image-2.1-Uncensored-Omni-Quantized/repo.json";
 import type {
+  Apart,
   FileLabel,
   Licence,
   LocalEntry,
@@ -141,8 +142,11 @@ const works: FileLabel = {
   works: { version: "z-image", recipe: "z-image-turbo", kind: "picture", part: null, parameters: 6_150_000_000, folder: false },
 };
 
-function choice(file: string, quant: string, size: number, fit: LocalFit, best: boolean): LocalFileChoice {
-  return { file, quant, label: works, plan: zPlan(file, size, fit), best };
+/** A main file's choice, named as the backend names it: by its quantisation, or with none by
+ *  its file's name. */
+function choice(file: string, quant: string, size: number, fit: LocalFit, best: boolean, apart: Apart | null = null): LocalFileChoice {
+  const name = quant !== "" ? quant : (file.split("/").pop() ?? file);
+  return { file, name, quant, label: works, plan: zPlan(file, size, fit), best, apart };
 }
 
 /** Its three files, largest set-up first: Q5_K_M is the largest that fits, Q8_0 may not fit. */
@@ -150,8 +154,14 @@ const Q8 = choice("z-image-turbo-Q8_0.gguf", "Q8_0", 6_700_000_000, tooBig, fals
 const Q5 = choice("z-image-turbo-Q5_K_M.gguf", "Q5_K_M", 4_300_000_000, fits, true);
 const Q4 = choice("z-image-turbo-Q4_K.gguf", "Q4_K", 3_600_000_000, fits, false);
 
-function view(path: string, sizeBytes: number, label: FileLabel, quant: string | null = null): RepoFileView {
-  return { path, sizeBytes, quant, label };
+function view(
+  path: string,
+  sizeBytes: number,
+  label: FileLabel,
+  quant: string | null = null,
+  apart: Apart | null = null,
+): RepoFileView {
+  return { path, sizeBytes, quant, label, apart };
 }
 
 function supported(patch: Partial<LocalRepo> = {}): LocalRepo {
@@ -362,7 +372,7 @@ describe("a result's detail panel", () => {
     const file = "flux1-Q4_K_S.gguf";
     const own = zPlan(file, 6_800_000_000, fits, { recipe: schnell, recipes: [schnell, dev] });
     vi.mocked(api.studioSetupPlan).mockResolvedValue({ ...own, recipe: dev, untested: true });
-    const panel = await openRepo(supported({ files: [{ ...Q4, file, quant: "Q4_K_S", plan: own, best: true }] }));
+    const panel = await openRepo(supported({ files: [{ ...Q4, file, name: "Q4_K_S", quant: "Q4_K_S", plan: own, best: true }] }));
     const type = within(panel).getByRole("combobox", { name: "Model type" });
     expect(type.textContent).toContain("FLUX.1 schnell");
     fireEvent.pointerDown(type, { button: 0, ctrlKey: false, pointerType: "mouse" });
@@ -693,6 +703,28 @@ describe("a result's detail panel", () => {
     expect(api.studioLocalDownload).toHaveBeenCalledWith(mystery, choice);
   });
 
+  it("Set it up yourself says which of two files with the same name it sets up", async () => {
+    const unknown: FileLabel = { cannotRun: { reason: "unknownWeights", version: null } };
+    const repo = supported({
+      repo: "someone/two-unplaced",
+      verdict: unknown,
+      files: [],
+      fileViews: [
+        view("v1/model.safetensors", 6_000_000_000, unknown, null, { folder: "v1" }),
+        view("v2/model.safetensors", 6_000_000_000, unknown, null, { folder: "v2" }),
+        view("other.safetensors", 6_000_000_000, unknown),
+      ],
+      byHandRecipes: [{ id: "sdxl-checkpoint", name: "SDXL", kind: "picture" }],
+    });
+    const panel = await openRepo(repo);
+    const files = within(panel).getByRole("region", { name: "Other files in this repository" });
+    const yourself = within(files).getAllByRole("button", { name: "Set it up yourself" });
+    await click(yourself[1]!);
+    within(panel).getByText("Set up model.safetensors (Folder: v2) as:");
+    await click(yourself[2]!);
+    within(panel).getByText("Set up other.safetensors as:");
+  });
+
   it("a pickle file of a repository that works is never a main file", async () => {
     const pickle: FileLabel = { cannotRun: { reason: "pickle", version: null } };
     const repo = supported({ fileViews: [...supported().fileViews, view("z-image-turbo.ckpt", 12_300_000_000, pickle)] });
@@ -722,7 +754,7 @@ describe("a result's detail panel", () => {
       toFetchBytes: 6_940_000_000,
     };
     const panel = await openRepo(
-      supported({ repo: sdxl, verdict: { works: { version: "sdxl", kind: "picture", recipe: null } }, files: [{ file, quant: "fp16", label, plan, best: true }], licence: openrail, licences: [openrail], fileViews: [] }),
+      supported({ repo: sdxl, verdict: { works: { version: "sdxl", kind: "picture", recipe: null } }, files: [{ file, name: "fp16", quant: "fp16", label, plan, best: true, apart: null }], licence: openrail, licences: [openrail], fileViews: [] }),
     );
     const licences = within(panel).getByRole("region", { name: "Licences" });
     const row = within(licences).getByText("Commercial use allowed, with use rules").closest<HTMLElement>("[data-licence]")!;
@@ -849,11 +881,220 @@ describe("a result's detail panel", () => {
 
   it("a searched file's name shows with invisible characters as codes, and goes to the download as it came", async () => {
     const file = "z-image‮turbo.gguf";
-    const panel = await openRepo(supported({ files: [{ ...Q5, file, quant: "" }] }));
+    const panel = await openRepo(supported({ files: [{ ...Q5, file, name: file, quant: "" }] }));
     expect(within(panel).getAllByText("z-image\\u{202E}turbo.gguf").length).toBeGreaterThan(0);
     await click(downloadButton(panel));
     expect(api.studioLocalDownload).toHaveBeenCalledWith(source(file), null);
     expect(new XMLSerializer().serializeToString(document.body)).not.toContain("‮");
+  });
+
+  // Known item D15: several choices could share one file name.
+  it("main files with the same name each say what tells them apart; a name of its own says nothing more", async () => {
+    const small = choice("512/model.safetensors", "", 2_100_000_000, fits, false, { folder: "512" });
+    const large = choice("1024/model.safetensors", "", 2_300_000_000, fits, false, { folder: "1024" });
+    const top = choice("model.safetensors", "", 2_500_000_000, fits, false, { folder: "" });
+    const panel = await openRepo(supported({ files: [Q8, top, large, small], fileViews: [] }));
+    const main = within(panel).getByRole("radiogroup", { name: "Main file" });
+    const [q8, atTop, at1024, at512] = within(main).getAllByRole("radio");
+    // The name stays as it is; the folder is beside it.
+    for (const r of [atTop!, at1024!, at512!]) within(r).getByText("model.safetensors");
+    within(at512!).getByText("Folder: 512");
+    within(at1024!).getByText("Folder: 1024");
+    within(atTop!).getByText("Top folder");
+    // No two choices read the same.
+    const said = within(main)
+      .getAllByRole("radio")
+      .map((r) => r.textContent);
+    expect(new Set(said).size).toBe(said.length);
+    // A choice whose name no other has says nothing more.
+    expect(within(q8!).queryByText(/Folder|folder/)).toBeNull();
+    // Choosing one of them still sends its own file.
+    await click(at512!);
+    await click(downloadButton(panel));
+    expect(api.studioLocalDownload).toHaveBeenCalledWith(source("512/model.safetensors"), null);
+  });
+
+  it("a choice is named as the backend names it, and says the precision that tells it from another of its name", async () => {
+    const f16 = { ...choice("F16/model.safetensors", "F16", 4_000_000_000, fits, false, { format: "F16" }), name: "model.safetensors" };
+    const bf16 = { ...choice("BF16/model.safetensors", "BF16", 4_000_000_000, fits, false, { format: "BF16" }), name: "model.safetensors" };
+    const panel = await openRepo(supported({ files: [f16, bf16], fileViews: [] }));
+    const [first, second] = within(panel).getAllByRole("radio");
+    within(first!).getByText("model.safetensors");
+    within(first!).getByText("F16");
+    within(second!).getByText("model.safetensors");
+    within(second!).getByText("BF16");
+    expect(within(panel).queryByText(/Folder/)).toBeNull();
+  });
+
+  it("other files with the same name say their folders beside it; a name of its own says nothing more", async () => {
+    const bnb: FileLabel = { cannotRun: { reason: "bnb8", version: null } };
+    const repo = supported({
+      fileViews: [
+        view("qwen-FP8-torchao/diffusion_pytorch_model.safetensors", 7_100_000_000, { cannotRun: { reason: "torchao", version: null } }, null, {
+          folder: "qwen-FP8-torchao",
+        }),
+        view("qwen-INT8-bnb/diffusion_pytorch_model.safetensors", 7_100_000_000, bnb, null, { folder: "qwen-INT8-bnb" }),
+        view("vae/ae.safetensors", 335_000_000, { extra: { role: "vae" } }),
+        view("loras/style.safetensors", 150_000_000, { lora: { base: "z-image" } }, null, { folder: "loras" }),
+        view("old/style.safetensors", 150_000_000, { lora: { base: "z-image" } }, null, { folder: "old" }),
+      ],
+    });
+    const panel = await openRepo(repo);
+    const files = within(panel).getByRole("region", { name: "Other files in this repository" });
+    const rows = within(files).getAllByRole("listitem");
+    const words = rows.map((r) => r.querySelector("p")!.textContent);
+    expect(words).toEqual([
+      "style.safetensors · Folder: loras",
+      "style.safetensors · Folder: old",
+      "diffusion_pytorch_model.safetensors · Folder: qwen-FP8-torchao",
+      "diffusion_pytorch_model.safetensors · Folder: qwen-INT8-bnb",
+      "ae.safetensors",
+    ]);
+    // Each button is still described by its own row's name, folder and all.
+    const anyway = within(rows[3]!).getByRole("button", { name: "Download file anyway" });
+    expect(document.getElementById(anyway.getAttribute("aria-describedby")!)!.textContent).toBe(
+      "diffusion_pytorch_model.safetensors · Folder: qwen-INT8-bnb",
+    );
+  });
+
+  it("a folder's name from Hugging Face shows with invisible characters as codes", async () => {
+    const hidden = choice("a‮b/model.safetensors", "", 2_100_000_000, fits, false, { folder: "a‮b" });
+    const other = choice("c/model.safetensors", "", 2_300_000_000, fits, false, { folder: "c" });
+    const panel = await openRepo(supported({ files: [hidden, other], fileViews: [] }));
+    within(panel).getByText("Folder: a\\u{202E}b");
+    expect(panel.textContent).not.toContain("‮");
+  });
+
+  // Known item D15, fix round 1: three tiles read `qwen-ima…`, `qwen-imag…` and `qwen-imag…`,
+  // their names cut at the end, where they are the same.
+
+  /** What a tile draws on its name's line or on the line under it (what tells it apart): the
+   *  cut text where the line is cut; `null` without that line. */
+  function drawn(tile: HTMLElement, line: "name" | "under"): string | null {
+    const el = tile.querySelector<HTMLElement>(`[data-cut="${line}"]`);
+    return el ? (el.querySelector("[aria-hidden='true']") ?? el).textContent : null;
+  }
+
+  const LONG = [
+    "qwen-image-2.1-step90000-BF16.gguf",
+    "qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors",
+    "qwen-image-2.1-step90000-FP8-comfy.safetensors",
+  ];
+
+  it("long names that differ at their ends are cut in the middle on their tiles, and read whole", async () => {
+    const files = LONG.map((file, i) => choice(file, "", 7_000_000_000 - i * 100_000_000, fits, false));
+    const panel = await openRepo(supported({ files: [...files, Q4], fileViews: [] }));
+    const main = within(panel).getByRole("radiogroup", { name: "Main file" });
+    const tiles = within(main).getAllByRole("radio");
+    const shown = tiles.map((t) => drawn(t, "name") ?? "");
+    // Each keeps its extension and shows the part that tells it from the other two.
+    expect(shown[0]).toMatch(/^qwen.*….*BF16\.gguf$/u);
+    expect(shown[1]).toMatch(/…INT8.*…\.safetensors$/u);
+    expect(shown[2]).toMatch(/…FP8-comfy\.safetensors$/u);
+    expect(new Set(shown).size).toBe(4);
+    // A name with room for it is as it was.
+    expect(shown[3]).toBe("Q4_K");
+    expect(tiles[3]!.querySelector(".sr-only")).toBeNull();
+    // Tiles that show a file's name are wide enough for one.
+    expect(main.getAttribute("data-tiles")).toBe("wide");
+    // A screen reader reads each name whole, and its tooltip is its whole path.
+    LONG.forEach((name, i) => {
+      expect(within(main).getByRole("radio", { name: new RegExp(`^${name.replaceAll(".", "\\.")}`) })).toBe(tiles[i]);
+      expect(tiles[i]!.querySelector("[data-cut='name']")!.getAttribute("title")).toBe(name);
+    });
+    // Choosing one still sends its own file.
+    await click(tiles[1]!);
+    await click(downloadButton(panel));
+    expect(api.studioLocalDownload).toHaveBeenCalledWith(source(LONG[1]!), null);
+  });
+
+  it("choices named by a quantisation keep their narrow tiles and their names", async () => {
+    const panel = await openRepo();
+    const main = within(panel).getByRole("radiogroup", { name: "Main file" });
+    expect(main.getAttribute("data-tiles")).toBe("narrow");
+    expect(within(main).getAllByRole("radio").map((t) => drawn(t, "name"))).toEqual(["Q8_0", "Q5_K_M", "Q4_K"]);
+    expect(main.querySelector(".sr-only")).toBeNull();
+  });
+
+  it("a tile's name is cut to the room its line has once the page is laid out", async () => {
+    // Each line is 102 pixels wide and a character 10: room for ten, two pixels kept free.
+    const wide = vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function (this: Element) {
+      return this.matches("[data-cut]") ? 102 : 0;
+    });
+    const pen = { font: "", measureText: (text: string) => ({ width: [...text].length * 10 }) };
+    const canvas = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(pen as unknown as ReturnType<HTMLCanvasElement["getContext"]>);
+    try {
+      const long = choice(LONG[0]!, "", 7_000_000_000, fits, false);
+      const inFolder = choice("a-folder-with-a-long-name/model.gguf", "", 6_000_000_000, fits, false, { folder: "a-folder-with-a-long-name" });
+      const panel = await openRepo(supported({ files: [long, inFolder, Q4], fileViews: [] }));
+      const [first, second, third] = within(panel).getAllByRole("radio");
+      expect(drawn(first!, "name")).toBe("qwen….gguf");
+      expect(drawn(second!, "name")).toBe("model.gguf");
+      expect(drawn(third!, "name")).toBe("Q4_K");
+      // The line under a name is one line too, cut in its middle, and read whole.
+      expect(drawn(second!, "under")).toBe("Fold…-name");
+      within(second!).getByText("Folder: a-folder-with-a-long-name");
+    } finally {
+      wide.mockRestore();
+      canvas.mockRestore();
+    }
+  });
+
+  // [0.3.0 P1 item 13] Names that differ in two places too far apart for the tile's room: the
+  // middle cut cannot show both, so it gives each name whole (its last fallback), and the tile
+  // clipped them at its edge with no mark that anything was left out.
+  it("a name the middle cut can only give whole ends in an ellipsis at the tile's edge", async () => {
+    const twins = ["v1", "v2"].flatMap((v) =>
+      ["fp16", "fp8"].map((q) => `flux-dev-community-finetune-${v}-trained-on-many-pictures-of-cats-${q}-pruned-emaonly.safetensors`),
+    );
+    const files = [...twins, LONG[0]!].map((file, i) => choice(file, "", 9_000_000_000 - i * 100_000_000, fits, false));
+    const panel = await openRepo(supported({ files, fileViews: [] }));
+    const main = within(panel).getByRole("radiogroup", { name: "Main file" });
+    const tiles = within(main).getAllByRole("radio");
+    const line = (tile: HTMLElement) => tile.querySelector<HTMLElement>("[data-cut='name']")!;
+    // The fallback is hit: the four are drawn whole, in the room of a wide tile (22 characters).
+    expect(tiles.slice(0, 4).map((t) => drawn(t, "name"))).toEqual(twins);
+    for (const tile of tiles.slice(0, 4)) {
+      expect(line(tile).classList.contains("text-ellipsis")).toBe(true);
+      expect(line(tile).classList.contains("overflow-hidden")).toBe(true);
+      expect(line(tile).getAttribute("title")).toBe(drawn(tile, "name"));
+    }
+    // A name the cut shortened keeps its own end: the page never cuts it again.
+    expect(drawn(tiles[4]!, "name")).toMatch(/…/u);
+    expect(line(tiles[4]!).classList.contains("text-ellipsis")).toBe(false);
+  });
+
+  it("the Qwen Image 2.1 page's tiles can each be told from the others", async () => {
+    const panel = await openRepo(QWEN21);
+    const main = within(panel).getByRole("radiogroup", { name: "Main file" });
+    const tiles = within(main).getAllByRole("radio");
+    // With nothing measured, in the room a tile two to a row has.
+    expect(tiles.map((t) => drawn(t, "name"))).toEqual([
+      "qwen-ima…000-BF16.gguf",
+      "diffusio…l.safetensors",
+      "Q8_0",
+      "q…INT8-Co….safetensors",
+      "…FP8-comfy.safetensors",
+      "Q6_K",
+      "Q5_K_M",
+      "Q4_K_M",
+      "Q4_0",
+    ]);
+    // The main file in a folder says its folder, as the files of its name under the choices do.
+    const inFolder = within(main).getByRole("radio", { name: /^diffusion_pytorch_model\.safetensors/ });
+    expect(drawn(inFolder, "under")).toMatch(/^Folder: qwen.*….*-BF16$/u);
+    within(inFolder).getByText("Folder: qwen-image-2.1-step90000-BF16");
+    for (const tile of tiles) if (tile !== inFolder) expect(drawn(tile, "under")).toBeNull();
+    const files = within(panel).getByRole("region", { name: "Other files in this repository" });
+    within(files).getByText("Folder: qwen-image-2.1-step90000-FP8-torchao");
+    // The repository's licence is named in words, never by its label.
+    within(panel).getByText("Diffusion model · The repository's own licence");
+    expect(within(panel).getByRole("link", { name: "The repository's own licence" }).getAttribute("title")).toBe(
+      "The repository's own licence",
+    );
+    expect(panel.textContent).not.toContain("qwen-research");
   });
 
   it("a download that could not start says why, and Download stays", async () => {

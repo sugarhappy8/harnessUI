@@ -30,7 +30,9 @@ export function SwitchField(props: {
         onCheckedChange={props.onChange}
         disabled={props.disabled}
         aria-describedby={props.description ? desc : undefined}
-        className={`relative mt-0.5 h-5 w-9 shrink-0 rounded-full bg-bg-muted transition-colors data-[state=checked]:bg-accent disabled:opacity-60 ${FOCUS_RING}`}
+        // Off, the track is --switch-off (0.3.0 VP2): it and its thumb reach 3:1 on a dialog in both
+        // themes, where --bg-muted all but vanished in dark.
+        className={`relative mt-0.5 h-5 w-9 shrink-0 rounded-full bg-switch-off transition-colors data-[state=checked]:bg-accent disabled:opacity-60 ${FOCUS_RING}`}
       >
         <Switch.Thumb className="block size-4 translate-x-0.5 rounded-full bg-surface shadow-soft transition-transform data-[state=checked]:translate-x-[18px]" />
       </Switch.Root>

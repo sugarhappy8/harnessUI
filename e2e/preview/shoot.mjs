@@ -56,6 +56,12 @@ async function open(page, query = "view=studio") {
   await settle(page, 1200);
 }
 
+/** Opens a chat from the chat list. A chat's row is its own button; its Rename and Delete
+ *  buttons are named after the chat too, so the row is found by its `data-chat-row`. */
+async function openChat(page, title) {
+  await page.locator("[data-chat-row]", { hasText: title }).click();
+}
+
 /** Studio's middle column scrolled to its top (the card stream opens at its bottom). */
 const mainToTop = (page) =>
   page.locator("[data-studio-view] main").evaluate((el) => {
@@ -609,7 +615,7 @@ const SCREENS = [
     name: "x1-chat-screen-for-comparison",
     run: async (page) => {
       await open(page, "");
-      await page.getByRole("button", { name: /Refactor the download queue/ }).click();
+      await openChat(page, "Refactor the download queue");
       await settle(page, 1000);
     },
   },
@@ -618,7 +624,7 @@ const SCREENS = [
     name: "x2-chat-model-menu-for-comparison",
     run: async (page) => {
       await open(page, "");
-      await page.getByRole("button", { name: /Refactor the download queue/ }).click();
+      await openChat(page, "Refactor the download queue");
       await settle(page, 800);
       await page.getByRole("button", { name: "Model for this chat" }).click();
       await settle(page, 600);
@@ -629,7 +635,7 @@ const SCREENS = [
     name: "x3-models-dialog-for-comparison",
     run: async (page) => {
       await open(page, "");
-      await page.getByRole("button", { name: /Refactor the download queue/ }).click();
+      await openChat(page, "Refactor the download queue");
       await settle(page, 600);
       await page.getByRole("button", { name: "Models" }).click();
       await settle(page, 900);

@@ -539,6 +539,109 @@ CREATE TABLE gen_loras (
     added_at INTEGER NOT NULL);
 "#;
 
+/// Version 5 (app 0.3.0): Voice. The voice models installed for the voice engine, the
+/// voices a person made from their own audio, and the clips of speech made in Voice.
+///
+/// It only adds tables and indexes, so a 0.2.x database upgrades by this one step and
+/// keeps every row it has; an older one takes version 4 first. Not shipped until 0.3.0 is
+/// released.
+///
+/// Times here are text, not Unix milliseconds: RFC 3339 in UTC with milliseconds
+/// (`2026-11-30T09:15:02.123Z`), the form the audit export writes. Every time has the same
+/// width, so their order as text is their order in time.
+const V5: &str = r#"
+-- Voice models installed for the voice engine: a backbone and the mmproj it speaks
+-- through. Never in `models`, which feeds the chat picker, or in `gen_models`.
+CREATE TABLE voice_models (
+    -- "catalog:<id>", "repo:<sha16>" or "local:<sha16>"
+    id               TEXT    NOT NULL PRIMARY KEY,
+    catalog_id       TEXT,
+    name             TEXT    NOT NULL,
+    -- the mmproj's projector type, for example 'kokoro'
+    family           TEXT    NOT NULL,
+    clones           INTEGER NOT NULL CHECK (clones IN (0, 1)),
+    -- 1: a family this app's tests have run
+    tried            INTEGER NOT NULL CHECK (tried IN (0, 1)),
+    -- the names of its built-in voices, a JSON array; NULL until it has been loaded once
+    voices_json      TEXT    CHECK (voices_json IS NULL OR json_valid(voices_json)),
+    default_voice    TEXT,
+    -- language codes, a JSON array; empty when unknown
+    languages_json   TEXT    NOT NULL DEFAULT '[]' CHECK (json_valid(languages_json)),
+    size_bytes       INTEGER NOT NULL CHECK (size_bytes >= 0),
+    source           TEXT    NOT NULL CHECK (source IN ('catalog', 'search', 'import')),
+    repo             TEXT,
+    revision         TEXT,
+    -- Each file's path is relative to the models folder. With local = 1 it is absolute: a
+    -- file the person brought, used where it is.
+    backbone_path    TEXT    NOT NULL,
+    backbone_size    INTEGER NOT NULL CHECK (backbone_size >= 0),
+    backbone_sha256  TEXT    NOT NULL,
+    backbone_local   INTEGER NOT NULL CHECK (backbone_local IN (0, 1)),
+    mmproj_path      TEXT    NOT NULL,
+    mmproj_size      INTEGER NOT NULL CHECK (mmproj_size >= 0),
+    mmproj_sha256    TEXT    NOT NULL,
+    mmproj_local     INTEGER NOT NULL CHECK (mmproj_local IN (0, 1)),
+    licence_json     TEXT    CHECK (licence_json IS NULL OR json_valid(licence_json)),
+    added_at         TEXT    NOT NULL
+);
+
+-- Voices a person made from their own audio. The reference recording is a file under the
+-- Voice folder's voices/<id>/; no path or file name of the audio it came from is kept.
+CREATE TABLE voices (
+    id                TEXT    NOT NULL PRIMARY KEY,
+    name              TEXT    NOT NULL,
+    -- The name lower-cased by the app, which knows every alphabet (SQLite's lower() changes
+    -- A to Z only). Unique: a "Name:" line means one voice, however it is typed.
+    name_key          TEXT    NOT NULL,
+    language          TEXT,
+    -- what the reference says, when the person wrote it down
+    transcript        TEXT,
+    kind              TEXT    NOT NULL CHECK (kind IN ('reference')),
+    reference_sha256  TEXT    NOT NULL,
+    seconds           REAL    NOT NULL CHECK (seconds >= 0),
+    -- the audio files it was made from: the SHA-256 and length of each
+    sources_json      TEXT    NOT NULL CHECK (json_valid(sources_json)),
+    -- the consent statement the person ticked: its version, its words and when
+    consent_version   INTEGER NOT NULL CHECK (consent_version >= 1),
+    consent_text      TEXT    NOT NULL,
+    consent_at        TEXT    NOT NULL,
+    created_at        TEXT    NOT NULL
+);
+CREATE UNIQUE INDEX voices_name ON voices(name_key);
+
+-- Clips of speech made in Voice: one WAV each, under the Voice folder. A clip outlives
+-- its model (model_id becomes NULL, model_name stays) and the voices it was spoken in
+-- (voice_label and voice_ids_json are a record, not links).
+CREATE TABLE voice_clips (
+    id              TEXT    NOT NULL PRIMARY KEY,
+    model_id        TEXT    REFERENCES voice_models(id) ON DELETE SET NULL,
+    model_name      TEXT    NOT NULL,
+    -- the voice as shown ('Mira', 'af_heart', 'Mira, Tom') and the ids of the person's own
+    -- voices it used, a JSON array
+    voice_label     TEXT    NOT NULL,
+    voice_ids_json  TEXT    NOT NULL DEFAULT '[]' CHECK (json_valid(voice_ids_json)),
+    seed            INTEGER NOT NULL,
+    -- samples a second; 0 until the first piece has been spoken
+    rate            INTEGER NOT NULL CHECK (rate >= 0),
+    seconds         REAL    NOT NULL CHECK (seconds >= 0),
+    state           TEXT    NOT NULL CHECK (state IN ('working', 'done', 'stopped', 'failed')),
+    pieces_done     INTEGER NOT NULL CHECK (pieces_done >= 0),
+    pieces_total    INTEGER NOT NULL CHECK (pieces_total >= 0),
+    error_json      TEXT    CHECK (error_json IS NULL OR json_valid(error_json)),
+    -- what the card notes ("No voice called 'Bob'"), a JSON array
+    notes_json      TEXT    NOT NULL DEFAULT '[]' CHECK (json_valid(notes_json)),
+    -- relative to the Voice folder; NULL while no file is kept
+    file            TEXT,
+    created_at      TEXT    NOT NULL,
+    -- What was spoken, of any length. Last, so that reading the columns before it never
+    -- walks a long text.
+    text            TEXT    NOT NULL
+);
+CREATE INDEX voice_clips_created ON voice_clips(created_at DESC, id DESC);
+CREATE INDEX voice_clips_model ON voice_clips(model_id);
+CREATE INDEX voice_clips_working ON voice_clips(state) WHERE state = 'working';
+"#;
+
 /// One schema step: the SQL that takes `user_version` from its index to index + 1.
 #[derive(Debug, Clone, Copy)]
 pub struct Migration {
@@ -555,6 +658,7 @@ pub const MIGRATIONS: Migrations = Migrations(&[
     Migration { sql: V2 },
     Migration { sql: V3 },
     Migration { sql: V4 },
+    Migration { sql: V5 },
 ]);
 
 /// Why bringing the schema up to date failed.
@@ -1196,13 +1300,13 @@ mod tests {
             .expect("rows")
     }
 
-    /// Brings `conn` up to the latest schema, version 4.
+    /// Brings `conn` up to the latest schema, version 5.
     fn migrate_to_latest(conn: &mut rusqlite::Connection) {
-        MIGRATIONS.to_latest(conn).expect("version 4");
+        MIGRATIONS.to_latest(conn).expect("version 5");
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .expect("user_version");
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
     }
 
     /// [studio 0.2.0] Version 4 rebuilds `gen_models` with a recipe per model: every row
@@ -1356,12 +1460,542 @@ mod tests {
     }
 
     #[test]
-    fn a_database_newer_than_v4_is_refused() {
+    fn a_database_newer_than_v5_is_refused() {
         let mut conn = rusqlite::Connection::open_in_memory().expect("open");
-        conn.pragma_update(None, "user_version", 5).expect("pragma");
+        conn.pragma_update(None, "user_version", 6).expect("pragma");
         assert!(matches!(
             MIGRATIONS.to_latest(&mut conn),
-            Err(MigrationError::TooNew { found: 5, known: 4 })
+            Err(MigrationError::TooNew { found: 6, known: 5 })
         ));
+    }
+
+    /// The four steps 0.2.x knew.
+    const TO_V4: Migrations = Migrations(&[
+        Migration { sql: V1 },
+        Migration { sql: V2 },
+        Migration { sql: V3 },
+        Migration { sql: V4 },
+    ]);
+
+    /// A row in each of chat's tables and in Studio's runs, their files and the accepted
+    /// licences, as any version from 3 on holds them (`at_v3_with_rows` adds the installed
+    /// picture and video models).
+    fn add_rows_of_every_earlier_table(conn: &rusqlite::Connection) {
+        conn.execute_batch(
+            "INSERT INTO chats (title, model_ref, created_at, updated_at) \
+             VALUES ('kept ü', 'local:a.gguf', 1, 2);
+             INSERT INTO messages (chat_id, role, content, search_text, created_at) \
+             VALUES (1, 'user', '[]', 'a lighthouse at dusk', 3);
+             INSERT INTO tool_calls (message_id, call_id, server, tool, arguments, status, \
+             started_at) VALUES (1, 'c1', 'builtin', 'read_file', '{}', 'ok', 4);
+             INSERT INTO summaries (chat_id, last_message_id, text, created_at) \
+             VALUES (1, 1, 'so far', 5);
+             INSERT INTO attachments (chat_id, sha256, mime, file_name, size_bytes, bytes_path, \
+             created_at) VALUES (1, 'ab', 'text/plain', 'a.txt', 3, '/d/a', 6);
+             INSERT INTO audit_log (ts, chat_id, server, tool, arguments, preview, risk, \
+             decision, decided_by) VALUES (7, 1, 's', 't', '{}', 'p', 'read', \
+             'allowed_by_mode', 'user');
+             INSERT INTO models (path, repo, file_name, size_bytes, gguf_summary, added_at, \
+             source) VALUES ('/m/o/r/a.gguf', 'o/r', 'a.gguf', 10, '{}', 8, 'download');
+             INSERT INTO downloads (group_id, repo, file, url, dest_path, size_bytes, sha256, \
+             status, created_at, updated_at) VALUES ('g', 'o/r', 'a.gguf', \
+             'https://huggingface.co/o/r/resolve/main/a.gguf', '/m/o/r/a.gguf', 10, 'ab', \
+             'completed', 9, 9);
+             INSERT INTO providers (name, kind, base_url, secret_ref, enabled, created_at) \
+             VALUES ('OpenRouter', 'openrouter', 'https://openrouter.ai/api/v1', \
+             'provider-api-key:1', 1, 5);
+             INSERT INTO mcp_servers (name, config, enabled, created_at) \
+             VALUES ('srv', '{}', 1, 10);
+             INSERT INTO mcp_tool_prefs (server_id, tool_name, enabled) VALUES (1, 'tool', 1);
+             INSERT INTO skills (name, dir, enabled, imported_at) VALUES ('skill', '/s', 1, 11);
+             INSERT INTO approved_folders (path, chat_id, created_at) VALUES ('/w', NULL, 12);
+             INSERT INTO settings (key, value, updated_at) \
+             VALUES ('studioPrefs', '{\"prefsVersion\":1}', 13);
+             INSERT INTO artifacts (chat_id, title, kind, created_at, updated_at) \
+             VALUES (1, 'Doc', 'markdown', 14, 14);
+             INSERT INTO artifact_versions (artifact_id, version, content, author, created_at) \
+             VALUES (1, 1, '# hi', 'model', 14);
+             INSERT INTO sources (chat_id, n, url, title, site, created_at) \
+             VALUES (1, 1, 'https://example.com/', 'Example', 'example.com', 15);
+             INSERT INTO tasks (chat_id, state, status, updated_at) \
+             VALUES (1, '{}', 'active', 16);
+             INSERT INTO pinned_instructions (chat_id, text, position, created_at) \
+             VALUES (NULL, 'Use metric units.', 0, 17);
+             INSERT INTO tool_outputs (chat_id, call_id, tool, content, bytes, lines, \
+             created_at) VALUES (1, 'c1', 'read_file', 'text', 4, 1, 18);
+             INSERT INTO creation_runs (id, kind, runs_on, provider_name, provider_host, model, \
+             model_label, prompt, params_json, refs_json, status, gen_model_id, engine_build, \
+             device, elapsed_ms, created_at, started_at, finished_at) VALUES ('r1', 'image', \
+             'local', 'This computer', '', 'flux2-klein-4b-q4', 'FLUX.2 klein', 'a lighthouse', \
+             '{\"steps\":4}', '[]', 'done', 'flux2-klein-4b-q4', 1106, 'Vulkan0', 228000, 1, 2, 3);
+             INSERT INTO creation_outputs (id, run_id, idx, path, thumb_path, mime, size_bytes, \
+             width, height, seed, created_at) VALUES ('o1', 'r1', 0, 'C:\\Users\\Zoë\\out.png', \
+             NULL, 'image/png', 1234, 1024, 1024, 42, 3);
+             INSERT INTO license_acceptances (sha256, license_id, catalog_id, accepted_at) \
+             VALUES ('cd', 'apache-2.0', 'flux2-klein-4b-q4', 1);",
+        )
+        .expect("rows of the earlier versions");
+    }
+
+    /// A database as 0.2.x left it: version 4, opened as the app opens it, with a row in
+    /// every table (two installed models and a LoRA among them).
+    fn at_v4_with_rows() -> rusqlite::Connection {
+        at_v4_with_rows_in(rusqlite::Connection::open_in_memory().expect("open"))
+    }
+
+    /// [`at_v4_with_rows`] in `conn`.
+    fn at_v4_with_rows_in(conn: rusqlite::Connection) -> rusqlite::Connection {
+        let mut conn = at_v3_with_rows_in(
+            conn,
+            &[
+                ("flux2-klein-4b-q4", "flux2-klein-4b", "catalog"),
+                ("hf:o/r:w.gguf", "wan2.2-ti2v-5b", "search"),
+            ],
+        );
+        add_rows_of_every_earlier_table(&conn);
+        TO_V4.to_latest(&mut conn).expect("version 4");
+        conn.execute(
+            "INSERT INTO gen_loras (id, name, file, rel_name, size_bytes, sha256, format, \
+             source, added_at) VALUES ('local:ab', 'pixel art ü', \
+             '/m/@loras/local/pixel art ü.safetensors', 'local/pixel art ü', 1000, 'ab', \
+             'kohya', 'import', 19)",
+            [],
+        )
+        .expect("a 0.2.x LoRA");
+        conn
+    }
+
+    /// Every table of `conn` (the search index's own tables and SQLite's id counters
+    /// included) with every row it holds, each row as text, sorted.
+    fn every_table(conn: &rusqlite::Connection) -> std::collections::BTreeMap<String, Vec<String>> {
+        column(
+            conn,
+            "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+        )
+        .into_iter()
+        .map(|table| {
+            let mut rows: Vec<String> = dump(conn, &format!("SELECT * FROM \"{table}\""))
+                .iter()
+                .map(|row| format!("{row:?}"))
+                .collect();
+            rows.sort();
+            (table, rows)
+        })
+        .collect()
+    }
+
+    /// Every table, index, trigger and view of `conn`, as SQLite describes them.
+    fn whole_schema(conn: &rusqlite::Connection) -> Vec<Vec<rusqlite::types::Value>> {
+        dump(
+            conn,
+            "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name",
+        )
+    }
+
+    const VOICE_TABLES: [&str; 3] = ["voice_clips", "voice_models", "voices"];
+
+    /// [voice 0.3.0] Version 5 adds Voice's three tables to a database 0.2.x left, in one
+    /// step, and keeps every row of every other table as it was.
+    #[test]
+    fn v5_adds_the_voice_tables_to_a_version_4_database() {
+        let mut conn = at_v4_with_rows();
+        let before = every_table(&conn);
+        for (table, rows) in &before {
+            assert!(
+                !rows.is_empty(),
+                "{table} has no row for the upgrade to keep"
+            );
+            assert!(
+                !VOICE_TABLES.contains(&table.as_str()),
+                "{table} at version 4"
+            );
+        }
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .expect("user_version");
+        assert_eq!(version, 4);
+        assert_eq!(MIGRATIONS.len(), 5, "one step from version 4");
+
+        migrate_to_latest(&mut conn);
+
+        let mut after = every_table(&conn);
+        for table in VOICE_TABLES {
+            assert_eq!(
+                after.remove(table),
+                Some(Vec::new()),
+                "{table} is new and empty"
+            );
+        }
+        assert_eq!(after, before, "every other table is as it was");
+        // Opened again, nothing more to do.
+        MIGRATIONS
+            .to_latest(&mut conn)
+            .expect("already at version 5");
+        assert_eq!(every_table(&conn).len(), before.len() + VOICE_TABLES.len());
+    }
+
+    /// [voice 0.3.0] A database 0.1.x left takes version 4 first (each installed model gets
+    /// its recipe, the LoRA table is added) and then version 5, and ends exactly where a
+    /// database upgraded one release at a time ends.
+    #[test]
+    fn a_version_3_database_upgrades_through_v4_then_v5() {
+        let rows = [
+            ("flux2-klein-4b-q4", "flux2-klein-4b", "catalog"),
+            ("hf:o/r:w.gguf", "wan2.2-ti2v-5b", "search"),
+        ];
+        let mut conn = at_v3_with_rows(&rows);
+        add_rows_of_every_earlier_table(&conn);
+        let mut before = every_table(&conn);
+        let models_before = dump(
+            &conn,
+            "SELECT id, catalog_id, name, kind, family, parts_json, size_bytes, source, added_at \
+             FROM gen_models ORDER BY id",
+        );
+        assert!(!table_exists(&conn, "gen_loras"));
+
+        migrate_to_latest(&mut conn);
+
+        // Version 4's work: the same models, each with its recipe, and the LoRA table.
+        assert_eq!(
+            dump(
+                &conn,
+                "SELECT id, catalog_id, name, kind, family, parts_json, size_bytes, source, \
+                 added_at FROM gen_models ORDER BY id"
+            ),
+            models_before
+        );
+        assert_eq!(
+            column(&conn, "SELECT recipe_id FROM gen_models ORDER BY id"),
+            ["flux2-klein-4b", "wan22-ti2v-5b"]
+        );
+        // Version 5's work: the Voice tables. Every other table is as it was.
+        let mut after = every_table(&conn);
+        for table in VOICE_TABLES.into_iter().chain(["gen_loras"]) {
+            assert_eq!(
+                after.remove(table),
+                Some(Vec::new()),
+                "{table} is new and empty"
+            );
+        }
+        assert!(before.remove("gen_models").is_some() && after.remove("gen_models").is_some());
+        assert_eq!(after, before, "every other table is as it was");
+
+        // The same database upgraded by 0.2.x first, then by this version.
+        let mut stepwise = at_v3_with_rows(&rows);
+        add_rows_of_every_earlier_table(&stepwise);
+        TO_V4.to_latest(&mut stepwise).expect("version 4");
+        migrate_to_latest(&mut stepwise);
+        assert_eq!(every_table(&conn), every_table(&stepwise));
+        assert_eq!(whole_schema(&conn), whole_schema(&stepwise));
+    }
+
+    /// [voice 0.3.0] A 0.2.x database file, opened as the app opens it, is upgraded once:
+    /// what it held reads back, Voice starts empty and takes its first model, voice and
+    /// clip, and they are there when the file is opened again.
+    #[tokio::test]
+    async fn an_02x_database_file_opens_with_what_it_held_and_voice_empty() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("app.sqlite3");
+        drop(at_v4_with_rows_in(
+            rusqlite::Connection::open(&path).expect("open"),
+        ));
+        let store = crate::Store::open(&path).await.expect("upgraded");
+        assert_eq!(store.list_gen_models().await.expect("models").len(), 2);
+        assert_eq!(store.list_gen_loras().await.expect("loras").len(), 1);
+        assert!(store.voice_models().await.expect("voice models").is_empty());
+        assert!(store.voice_model_files().await.expect("files").is_empty());
+        assert!(store.voices().await.expect("voices").is_empty());
+        assert!(store.voice_clips(None, 0).await.expect("clips").is_empty());
+        assert!(
+            store
+                .working_voice_clips()
+                .await
+                .expect("working")
+                .is_empty()
+        );
+
+        let now = "2026-11-30T09:15:02.123Z";
+        let file = |path: &str, size: u64| crate::VoiceFile {
+            path: path.into(),
+            size,
+            sha256: "ab".repeat(32),
+            local: false,
+        };
+        let model = crate::VoiceModelRow {
+            id: "catalog:kokoro-82m".into(),
+            catalog_id: Some("kokoro-82m".into()),
+            name: "Kokoro 82M".into(),
+            family: "kokoro".into(),
+            clones: false,
+            tried: true,
+            voices: None,
+            default_voice: None,
+            languages: vec!["en".into()],
+            size_bytes: 30,
+            source: crate::VoiceSource::Catalog,
+            repo: Some("o/r".into()),
+            revision: Some("0123456789abcdef0123456789abcdef01234567".into()),
+            backbone: file("o/r/kokoro.gguf", 10),
+            mmproj: file("o/r/mmproj-kokoro.gguf", 20),
+            licence_json: Some("{\"id\":\"apache-2.0\"}".into()),
+            added_at: now.into(),
+        };
+        let voice = crate::VoiceRow {
+            id: "v1".into(),
+            name: "Mira".into(),
+            language: Some("en".into()),
+            transcript: None,
+            kind: "reference".into(),
+            reference_sha256: "cd".repeat(32),
+            seconds: 18.5,
+            sources_json: "[]".into(),
+            consent_version: 1,
+            consent_text: "This is my voice.".into(),
+            consent_at: now.into(),
+            created_at: now.into(),
+        };
+        let clip = crate::VoiceClipRow {
+            id: "c1".into(),
+            text: "Hi.".into(),
+            model_id: Some(model.id.clone()),
+            model_name: model.name.clone(),
+            voice_label: "Mira".into(),
+            voice_ids_json: "[\"v1\"]".into(),
+            seed: 42,
+            rate: 24_000,
+            seconds: 0.0,
+            state: crate::ClipState::Working,
+            pieces_done: 0,
+            pieces_total: 1,
+            error_json: None,
+            notes_json: "[]".into(),
+            file: None,
+            created_at: now.into(),
+        };
+        store
+            .insert_voice_model(model.clone())
+            .await
+            .expect("model");
+        store.insert_voice(voice.clone()).await.expect("voice");
+        store.insert_voice_clip(clip.clone()).await.expect("clip");
+        drop(store);
+
+        // Opened again, nothing more to do.
+        let store = crate::Store::open(&path).await.expect("reopened");
+        assert_eq!(store.voice_models().await.expect("voice models"), [model]);
+        assert_eq!(store.voices().await.expect("voices"), [voice]);
+        assert_eq!(store.voice_clips(None, 0).await.expect("clips"), [clip]);
+        assert_eq!(store.list_gen_models().await.expect("models").len(), 2);
+    }
+
+    /// A voice model row as version 5 holds it, with `id` and the given `source`,
+    /// `voices_json` and `licence_json`.
+    fn raw_voice_model(
+        conn: &rusqlite::Connection,
+        id: &str,
+        source: &str,
+        voices_json: Option<&str>,
+        licence_json: Option<&str>,
+    ) -> rusqlite::Result<usize> {
+        conn.execute(
+            "INSERT INTO voice_models (id, catalog_id, name, family, clones, tried, voices_json, \
+             default_voice, languages_json, size_bytes, source, repo, revision, backbone_path, \
+             backbone_size, backbone_sha256, backbone_local, mmproj_path, mmproj_size, \
+             mmproj_sha256, mmproj_local, licence_json, added_at) VALUES (?1, NULL, 'Kokoro 82M', \
+             'kokoro', 0, 1, ?3, NULL, '[\"en\"]', 30, ?2, 'o/r', NULL, 'o/r/kokoro.gguf', 10, \
+             'ab', 0, 'o/r/mmproj-kokoro.gguf', 20, 'cd', 0, ?4, '2026-11-30T09:15:02.123Z')",
+            rusqlite::params![id, source, voices_json, licence_json],
+        )
+    }
+
+    /// A voice row as version 5 holds it.
+    fn raw_voice(
+        conn: &rusqlite::Connection,
+        id: &str,
+        name_key: &str,
+        kind: &str,
+        sources_json: &str,
+    ) -> rusqlite::Result<usize> {
+        conn.execute(
+            "INSERT INTO voices (id, name, name_key, language, transcript, kind, \
+             reference_sha256, seconds, sources_json, consent_version, consent_text, consent_at, \
+             created_at) VALUES (?1, 'Mira', ?2, 'en', NULL, ?3, 'ab', 12.5, ?4, 1, \
+             'This is my voice.', '2026-11-30T09:15:02.123Z', '2026-11-30T09:15:02.123Z')",
+            rusqlite::params![id, name_key, kind, sources_json],
+        )
+    }
+
+    /// A clip row as version 5 holds it: `id`, made with `model_id`, in `state`, with the
+    /// given text, error and notes.
+    fn raw_voice_clip(
+        conn: &rusqlite::Connection,
+        id: &str,
+        model_id: Option<&str>,
+        state: &str,
+        text: &str,
+        error_json: Option<&str>,
+        notes_json: &str,
+    ) -> rusqlite::Result<usize> {
+        conn.execute(
+            "INSERT INTO voice_clips (id, text, model_id, model_name, voice_label, \
+             voice_ids_json, seed, rate, seconds, state, pieces_done, pieces_total, error_json, \
+             notes_json, file, created_at) VALUES (?1, ?4, ?2, 'Kokoro 82M', 'af_heart', '[]', \
+             -7, 24000, 1.5, ?3, 0, 3, ?5, ?6, NULL, '2026-11-30T09:15:02.123Z')",
+            rusqlite::params![id, model_id, state, text, error_json, notes_json],
+        )
+    }
+
+    /// [voice 0.3.0] What the Voice tables refuse: a source, kind or state that is not one
+    /// of theirs, text that is not JSON in a JSON column, a yes-or-no that is neither, a
+    /// size, length or count below zero, an id used twice, a second voice with the same
+    /// lower-cased name, a voice without its consent, and a clip made with a model that is
+    /// not installed. A clip's text has no limit.
+    #[test]
+    fn version_5_checks_what_the_voice_tables_hold() {
+        let mut conn = rusqlite::Connection::open_in_memory().expect("open");
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .expect("pragma");
+        migrate_to_latest(&mut conn);
+
+        for source in ["catalog", "search", "import"] {
+            raw_voice_model(&conn, source, source, None, None).expect("a source");
+        }
+        assert!(raw_voice_model(&conn, "x", "download", None, None).is_err());
+        raw_voice_model(&conn, "v", "catalog", Some("[\"af_heart\"]"), Some("{}"))
+            .expect("voices and a licence");
+        assert!(raw_voice_model(&conn, "x", "catalog", Some("af_heart"), None).is_err());
+        assert!(raw_voice_model(&conn, "x", "catalog", None, Some("{")).is_err());
+        assert!(
+            conn.execute("UPDATE voice_models SET languages_json = 'en'", [])
+                .is_err(),
+            "the languages are JSON"
+        );
+        for yes_or_no in ["clones", "tried", "backbone_local", "mmproj_local"] {
+            let set = format!("UPDATE voice_models SET {yes_or_no} = 2");
+            assert!(conn.execute(&set, []).is_err(), "{yes_or_no} is yes or no");
+        }
+        for size in ["size_bytes", "backbone_size", "mmproj_size"] {
+            let set = format!("UPDATE voice_models SET {size} = -1");
+            assert!(conn.execute(&set, []).is_err(), "{size} is a size");
+        }
+        assert!(
+            raw_voice_model(&conn, "v", "catalog", None, None).is_err(),
+            "an id is one model"
+        );
+
+        raw_voice(&conn, "a", "mira", "reference", "[]").expect("a voice");
+        assert!(
+            raw_voice(&conn, "b", "mira", "reference", "[]").is_err(),
+            "the name is taken"
+        );
+        assert!(
+            raw_voice(&conn, "b", "tom", "designed", "[]").is_err(),
+            "not a kind"
+        );
+        assert!(raw_voice(&conn, "b", "tom", "reference", "not json").is_err());
+        raw_voice(
+            &conn,
+            "b",
+            "tom",
+            "reference",
+            "[{\"sha256\":\"ef\",\"seconds\":61.0}]",
+        )
+        .expect("another name");
+        assert!(
+            conn.execute("UPDATE voices SET consent_version = 0", [])
+                .is_err(),
+            "a voice is kept with the consent that was given"
+        );
+
+        for state in ["working", "done", "stopped", "failed"] {
+            raw_voice_clip(&conn, state, Some("v"), state, "Hi.", None, "[]").expect("a state");
+        }
+        assert!(raw_voice_clip(&conn, "x", Some("v"), "queued", "Hi.", None, "[]").is_err());
+        assert!(raw_voice_clip(&conn, "x", Some("v"), "done", "Hi.", Some("oops"), "[]").is_err());
+        assert!(raw_voice_clip(&conn, "x", Some("v"), "done", "Hi.", None, "note").is_err());
+        assert!(
+            conn.execute("UPDATE voice_clips SET voice_ids_json = 'a'", [])
+                .is_err(),
+            "the voice ids are JSON"
+        );
+        for amount in ["rate", "seconds", "pieces_done", "pieces_total"] {
+            let set = format!("UPDATE voice_clips SET {amount} = -1");
+            assert!(conn.execute(&set, []).is_err(), "{amount} is zero or more");
+        }
+        assert!(
+            conn.execute("UPDATE voices SET seconds = -1", []).is_err(),
+            "a voice's length is zero or more"
+        );
+        assert!(
+            raw_voice_clip(&conn, "done", None, "done", "Hi.", None, "[]").is_err(),
+            "an id is one clip"
+        );
+        assert!(
+            raw_voice(&conn, "a", "ada", "reference", "[]").is_err(),
+            "an id is one voice"
+        );
+        assert!(
+            raw_voice_clip(&conn, "x", Some("not installed"), "done", "Hi.", None, "[]").is_err(),
+            "a clip's model is an installed one or none"
+        );
+        raw_voice_clip(&conn, "no model", None, "done", "Hi.", None, "[]")
+            .expect("a clip whose model is gone");
+        let long = "Ünï ".repeat(20_000);
+        raw_voice_clip(
+            &conn,
+            "long",
+            Some("v"),
+            "done",
+            &long,
+            Some("{}"),
+            "[\"n\"]",
+        )
+        .expect("a long text");
+        let held: i64 = conn
+            .query_row(
+                "SELECT length(text) FROM voice_clips WHERE id = 'long'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("length");
+        assert_eq!(held, 80_000);
+    }
+
+    /// [voice 0.3.0] Deleting a voice model keeps the clips made with it: each keeps the
+    /// model's name and loses only the link. Deleting a voice touches no clip.
+    #[test]
+    fn version_5_keeps_the_clips_of_a_deleted_model() {
+        let mut conn = rusqlite::Connection::open_in_memory().expect("open");
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .expect("pragma");
+        migrate_to_latest(&mut conn);
+        raw_voice_model(&conn, "kept", "catalog", None, None).expect("a model");
+        raw_voice_model(&conn, "gone", "search", None, None).expect("another");
+        raw_voice(&conn, "voice", "mira", "reference", "[]").expect("a voice");
+        raw_voice_clip(&conn, "c1", Some("gone"), "done", "One.", None, "[]").expect("c1");
+        raw_voice_clip(&conn, "c2", Some("kept"), "done", "Two.", None, "[]").expect("c2");
+        conn.execute(
+            "UPDATE voice_clips SET voice_label = 'Mira', voice_ids_json = '[\"voice\"]'",
+            [],
+        )
+        .expect("made with the voice");
+
+        conn.execute("DELETE FROM voice_models WHERE id = 'gone'", [])
+            .expect("delete the model");
+        conn.execute("DELETE FROM voices WHERE id = 'voice'", [])
+            .expect("delete the voice");
+
+        assert_eq!(
+            dump(
+                &conn,
+                "SELECT id, model_id, model_name, voice_label, voice_ids_json FROM voice_clips \
+                 ORDER BY id"
+            ),
+            dump(
+                &conn,
+                "VALUES ('c1', NULL, 'Kokoro 82M', 'Mira', '[\"voice\"]'), \
+                 ('c2', 'kept', 'Kokoro 82M', 'Mira', '[\"voice\"]')"
+            )
+        );
     }
 }

@@ -1894,7 +1894,8 @@ export const LOCAL: LocalModels = {
       "takesLoras": true,
       "loraBase": "flux2-klein",
       "source": "catalog",
-      "inPlace": false
+      "inPlace": false,
+      "apart": null
     },
     {
       "id": "wan22-ti2v-5b-fast-q6",
@@ -2343,7 +2344,8 @@ export const LOCAL: LocalModels = {
       "takesLoras": true,
       "loraBase": "wan2.2-ti2v",
       "source": "catalog",
-      "inPlace": false
+      "inPlace": false,
+      "apart": null
     },
     {
       "id": "hf:stabilityai/stable-diffusion-xl-base-1.0:sd_xl_base_1.0.safetensors",
@@ -2790,7 +2792,8 @@ export const LOCAL: LocalModels = {
       "takesLoras": true,
       "loraBase": "sdxl",
       "source": "search",
-      "inPlace": false
+      "inPlace": false,
+      "apart": null
     },
     {
       "id": "hf:someone/flux-dev-copy:flux-dev-copy.safetensors",
@@ -3237,7 +3240,8 @@ export const LOCAL: LocalModels = {
       "takesLoras": true,
       "loraBase": null,
       "source": "search",
-      "inPlace": false
+      "inPlace": false,
+      "apart": null
     },
     {
       "id": "hf:someone/mystery-model:mystery.safetensors",
@@ -3280,7 +3284,8 @@ export const LOCAL: LocalModels = {
       "takesLoras": false,
       "loraBase": null,
       "source": "search",
-      "inPlace": false
+      "inPlace": false,
+      "apart": null
     }
   ],
   "recommended": [

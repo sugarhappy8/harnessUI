@@ -6,6 +6,7 @@ import type {
   CompareFacts,
   CompareItem,
   ErrorInfo,
+  FileCheck,
   FileFacts,
   FitResult,
   HubFacts,
@@ -19,6 +20,7 @@ import type {
 const ipcMock = vi.hoisted(() => ({
   isTauri: () => true,
   hubRepo: vi.fn<(repo: string, ctx: number | null) => Promise<RepoView>>(),
+  hubFileChecks: vi.fn<(repo: string, revision: string) => Promise<Record<string, FileCheck | null>>>(),
   compareFacts: vi.fn<(items: CompareItem[], ctx: number | null) => Promise<CompareFacts[]>>(),
   catalogList: vi.fn<(ctx: number | null) => Promise<CatalogListEntry[]>>(),
 }));
@@ -161,6 +163,8 @@ function variant(label: string, size: number, verdict: Verdict): VariantView {
     fit: fit(verdict),
     installed: false,
     hasChecksum: true,
+    // Its own first bytes were read, and the chat can open it.
+    check: "opens",
   };
 }
 
@@ -191,6 +195,8 @@ beforeEach(() => {
   factsFor = (item, ctx) => facts(item, ctx);
   ipcMock.compareFacts.mockImplementation(async (items, ctx) => items.map((i) => factsFor(i, ctx)));
   ipcMock.catalogList.mockImplementation(async () => [listEntry("one"), listEntry("two")]);
+  // The checks of a page's files, asked once its page is read: by default they find nothing more.
+  ipcMock.hubFileChecks.mockResolvedValue({});
   ipcMock.hubRepo.mockImplementation(async (repo, ctx) =>
     repoView(repo, ctx ?? 8192, [variant("Q2_K", 2e9, "green"), variant("Q4_K_M", 4e9, "green"), variant("Q8_0", 8e9, "red")]),
   );
@@ -461,6 +467,92 @@ describe("Compare: a repository's file", () => {
     expect(screen.queryByText(/Picked for you/)).toBeNull();
   });
 
+  // 0.3.0 F7: the Change menu lists the page's files, and says of each what its page row says.
+  it("gives no verdict in Change for a file that was not read, and the reason for one that cannot open", async () => {
+    ipcMock.hubRepo.mockImplementation(async (repo, ctx) =>
+      repoView(repo, ctx ?? 8192, [
+        variant("Q2_K", 2e9, "green"),
+        { ...variant("Q4_K_M", 4e9, "green"), check: null },
+        { ...variant("Q5_K_M", 5e9, "green"), check: "layout" },
+        { ...variant("Q6_K", 6e9, "green"), check: "unknownKind" },
+        { ...variant("Q8_0", 8e9, "green"), check: null, installed: true },
+      ]),
+    );
+    useCompare.setState({ entries: [{ repo: "someone/alpha-GGUF", file: "alpha-Q4_K_M.gguf" }] });
+    await show();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const files = screen.getByRole("group", { name: "Files in this repository" });
+    expect(within(files).getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "Q2_K: very small file, noticeably lower quality · 2.0 GB · Fits",
+      "Q4_K_M: smaller file, good quality · 4.0 GB",
+      "Q5_K_M: medium file, very good quality · 5.0 GB · Can't be read",
+      "Q6_K: large file, very close to the original quality · 6.0 GB · Can't open yet",
+      // On this computer: judged from the file itself.
+      "Q8_0: large file, almost the original quality · 8.0 GB · Fits",
+    ]);
+    // R3-33: the reason is the button's description, which a keyboard and a screen reader reach.
+    const description = (name: RegExp) => {
+      const id = within(files).getByRole("button", { name }).getAttribute("aria-describedby");
+      return id ? (document.getElementById(id)?.textContent ?? "") : null;
+    };
+    expect(description(/^Q5_K_M/)).toBe("This file is in an early layout.");
+    expect(description(/^Q6_K/)).toBe("This version can't open this model yet.");
+    expect(description(/^Q2_K/)).toBeNull();
+    expect(description(/^Q4_K_M/)).toBeNull();
+  });
+
+  // Fix round 1: the page no longer waits for its files' first bytes, so the Change menu asks for
+  // them as the page does (once), says Checking… until they answer, and then what they found.
+  it("fills in Change, and the pick's line, once the checks of the page's files answer", async () => {
+    let settle: (checks: Record<string, FileCheck | null>) => void = () => undefined;
+    ipcMock.hubFileChecks.mockReturnValue(new Promise((resolve) => (settle = resolve)));
+    ipcMock.hubRepo.mockImplementation(async (repo, ctx) =>
+      repoView(repo, ctx ?? 8192, [
+        variant("Q2_K", 2e9, "green"),
+        { ...variant("Q4_K_M", 4e9, "green"), check: null },
+        { ...variant("Q5_K_M", 5e9, "green"), check: null },
+      ]),
+    );
+    useCompare.setState({ entries: [{ repo: "someone/alpha-GGUF", file: null }] });
+    await show();
+    // Picked by the estimate, before its own bytes were read: not said yet.
+    expect(useCompare.getState().entries).toEqual([{ repo: "someone/alpha-GGUF", file: "alpha-Q5_K_M.gguf" }]);
+    expect(screen.queryByText(/Picked for you/)).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    });
+    const files = () => within(screen.getByRole("group", { name: "Files in this repository" })).getAllByRole("button");
+    expect(files().map((b) => b.textContent)).toEqual([
+      "Q2_K: very small file, noticeably lower quality · 2.0 GB · Fits",
+      "Q4_K_M: smaller file, good quality · 4.0 GB · Checking…",
+      "Q5_K_M: medium file, very good quality · 5.0 GB · Checking…",
+    ]);
+    await act(async () => settle({ "alpha-Q2_K.gguf": "opens", "alpha-Q4_K_M.gguf": "speech", "alpha-Q5_K_M.gguf": "opens" }));
+    expect(files().map((b) => b.textContent)).toEqual([
+      "Q2_K: very small file, noticeably lower quality · 2.0 GB · Fits",
+      "Q4_K_M: smaller file, good quality · 4.0 GB · Not for chat",
+      "Q5_K_M: medium file, very good quality · 5.0 GB · Fits",
+    ]);
+    expect(screen.getByText("Picked for you: the largest file that fits.")).toBeTruthy();
+    expect(ipcMock.hubFileChecks).toHaveBeenCalledTimes(1);
+    expect(ipcMock.hubFileChecks).toHaveBeenCalledWith("someone/alpha-GGUF", "a".repeat(40));
+  });
+
+  it("does not say a file fits that was picked before it could be read", async () => {
+    ipcMock.hubRepo.mockImplementation(async (repo, ctx) =>
+      repoView(repo, ctx ?? 8192, [{ ...variant("Q4_K_M", 4e9, "green"), check: null }]),
+    );
+    useCompare.setState({ entries: [{ repo: "someone/alpha-GGUF", file: null }] });
+    await show();
+    expect(useCompare.getState().entries).toEqual([{ repo: "someone/alpha-GGUF", file: "alpha-Q4_K_M.gguf" }]);
+    expect(screen.queryByText(/Picked for you/)).toBeNull();
+  });
+
   it("takes the smallest file when none fits", async () => {
     ipcMock.hubRepo.mockImplementation(async (repo, ctx) =>
       repoView(repo, ctx ?? 8192, [variant("Q8_0", 8e9, "red"), variant("Q4_K_M", 4e9, "yellow")]),
@@ -600,6 +692,57 @@ describe("Compare: problems", () => {
     expect(screen.getByText("This model needs a Hugging Face token. Add one in Settings → Hugging Face.")).toBeTruthy();
     // The catalog facts are still shown.
     expect(cell("Who made it?", 1).textContent).toContain("Example Org");
+  });
+
+  // 0.3.0 F7: the gated sentence names Settings → Hugging Face, so the page is one click away,
+  // as in Browse, on a repository's page and in a Downloads row.
+  it("gives a gated column Open Settings, which opens Settings on its Hugging Face page", async () => {
+    const problems = { a: "offline", c: "gated" } as const;
+    factsFor = (item, ctx) =>
+      facts(item, ctx, { hub: null, problem: problems[("catalogId" in item ? item.catalogId : "a") as "a" | "c"] });
+    useCompare.setState({ entries: [{ catalogId: "a" }, { catalogId: "c" }] });
+    await show();
+    const opened: unknown[] = [];
+    const onOpen = (e: Event) => opened.push((e as CustomEvent<unknown>).detail);
+    window.addEventListener("app:open-settings", onOpen);
+    try {
+      const gated = screen.getByText(PROBLEM_WORDS.gated).closest("[role=status]") as HTMLElement;
+      fireEvent.click(within(gated).getByRole("button", { name: "Open Settings" }));
+      expect(opened).toEqual(["huggingface"]);
+      // Try again stays beside it, and no other problem has the button.
+      expect(within(gated).getByRole("button", { name: "Try again" })).toBeTruthy();
+      expect(screen.getAllByRole("button", { name: "Open Settings" })).toHaveLength(1);
+    } finally {
+      window.removeEventListener("app:open-settings", onOpen);
+    }
+  });
+
+  it("gives the Change menu Open Settings when the repository's files need a token", async () => {
+    useCompare.setState({ entries: [{ repo: "someone/alpha-GGUF", file: "alpha-Q4_K_M.gguf" }] });
+    await show();
+    ipcMock.hubRepo.mockRejectedValueOnce({
+      code: "hf_needs_token",
+      message: "This model is gated.",
+      nextStep: "Add a Hugging Face token in Settings → Hugging Face.",
+      details: "",
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const files = screen.getByRole("group", { name: "Files in this repository" });
+    expect(within(files).getByText(PROBLEM_WORDS.gated)).toBeTruthy();
+    const opened: unknown[] = [];
+    const onOpen = (e: Event) => opened.push((e as CustomEvent<unknown>).detail);
+    window.addEventListener("app:open-settings", onOpen);
+    try {
+      fireEvent.click(within(files).getByRole("button", { name: "Open Settings" }));
+      expect(opened).toEqual(["huggingface"]);
+    } finally {
+      window.removeEventListener("app:open-settings", onOpen);
+    }
   });
 
   it("maps a failed request to the same words", async () => {
@@ -809,6 +952,24 @@ describe("Compare: columns as the backend fills them", () => {
     expect(screen.queryByRole("button", { name: /Download|Load|Use/ })).toBeNull();
   });
 
+  // Task RW3 (R3-34): a repository's column whose own file's first bytes were not read gives
+  // no verdict, as its row on the repository's page says "Not checked yet".
+  it("says Not checked yet for a column whose file could not be read, with no verdict", async () => {
+    factsFor = (item, ctx) =>
+      facts(item, ctx, {
+        fileFacts: fileFacts({ engineKnows: true, fileUnread: true }),
+        fit: fit("green", { neededBytes: 5 * GIB, availableBytes: 11.4 * GIB }),
+      });
+    useCompare.setState({ entries: [{ repo: "example/Sample-GGUF", file: "Sample-Q4_K_M.gguf" }] });
+    await show();
+    const answer = cell("Will it fit on this computer?");
+    expect(answer.textContent).toBe("Not checked yet");
+    expect(answer.textContent).not.toMatch(/Fits/);
+    expect(within(answer).getByText("Not checked yet").getAttribute("title")).toBe(
+      "The app could not read this file yet. Download reads it first, and starts only if this version can open it.",
+    );
+  });
+
   it("answers \"Will it fit on this computer?\" in plain words, the verdict once, never the 0.0.4 sentence", async () => {
     factsFor = (item, ctx) =>
       facts(item, ctx, {
@@ -978,18 +1139,24 @@ describe("Compare: a model this version can't open yet", () => {
     expect(cant.querySelector("[class*='bg-']")).toBeNull();
   });
 
-  /** The runner may even know the kind (Kokoro, a speech model): an update changes nothing. */
+  /** The runner may even know the kind (Kokoro, a speech model): an update changes nothing.
+   *  0.3.0: a voice model (Kokoro) says the same. */
   it("says it is not a chat model, with no promise of an update, for a picture or speech file", async () => {
     factsFor = (item, ctx) =>
       facts(item, ctx, {
         fit: fit("yellow", { sentence: "Fits with limits." }),
-        fileFacts: fileFacts({ architecture: "kokoro", engineKnows: false, cantOpenWhy: "speech" }),
+        fileFacts: fileFacts({ architecture: "whisper", engineKnows: false, cantOpenWhy: "speech" }),
       });
     useCompare.setState({ entries: [CANT] });
     await show();
     const text = cell("Will it fit on this computer?", 0).textContent;
     expect(text).toBe("Not checked. It is not a chat model.");
     expect(text).not.toMatch(/yet|version|update/i);
+    factsFor = (item, ctx) =>
+      facts(item, ctx, { fileFacts: fileFacts({ architecture: "kokoro", engineKnows: false, cantOpenWhy: "voice" }) });
+    cleanup();
+    await show();
+    expect(cell("Will it fit on this computer?", 0).textContent).toBe("Not checked. It is not a chat model.");
     factsFor = (item, ctx) =>
       facts(item, ctx, { fileFacts: fileFacts({ architecture: "flux", engineKnows: false, cantOpenWhy: "picture" }) });
     cleanup();

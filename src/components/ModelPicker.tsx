@@ -1,11 +1,14 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
 import { Boxes, ChevronDown, FolderOpen, HardDrive, Globe, Settings2 } from "lucide-react";
 import { refreshModelsAfterDownloads, useApp } from "../store/app";
+import { holdsModel } from "../store/modelChange";
 import type { ModelOption } from "../lib/types";
-import { CANT_OPEN } from "../lib/words";
+import { CANT_OPEN, cantOpenReason } from "../lib/words";
+import { openVoiceModels } from "../lib/openVoice";
 import { visiblePath } from "./FolderChip";
 import { openModelSettings } from "./ModelSettings";
+import { FOCUS_RING } from "./ui/styles";
 
 function labelFor(ref: string | null, options: { ref: string; label: string }[]): string {
   if (!ref) return "Choose a model";
@@ -22,10 +25,23 @@ function entryWords(o: ModelOption): string {
 }
 
 export function ModelPicker() {
-  const { detail, modelOptions, refreshModelOptions, pickModel, openModelFile } = useApp();
+  const { detail, modelOptions, refreshModelOptions, pickModel, openModelFile, runtime } = useApp();
   const current = detail?.chat.modelRef ?? null;
-  const openFile = openModelFile;
+  // [0.3.0 F7] A file the app refused is on the list afterwards, dimmed: the list is read again
+  // once the pick is over, so the header and this menu say so without the menu being reopened.
+  const openFile = () => openModelFile().then(() => refreshModelOptions().catch(() => undefined));
   const choose = pickModel;
+
+  // [0.3.0 F7] The header's "Choose another model" (after a load that cannot work) opens this menu.
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const onChoose = () => {
+      setOpen(true);
+      refreshModelOptions().catch(() => undefined);
+    };
+    window.addEventListener("app:choose-model", onChoose);
+    return () => window.removeEventListener("app:choose-model", onChoose);
+  }, [refreshModelOptions]);
 
   // The settings panel opens as the menu closes; the menu must not take the focus back.
   const openingSettings = useRef(false);
@@ -53,31 +69,63 @@ export function ModelPicker() {
     };
   }, []);
 
+  // [0.3.0 F7] A dimmed row's reason is its description for a screen reader: the ids hang on this.
+  const reasonId = useId();
   const local = modelOptions.filter((o) => o.source === "local");
   const remote = modelOptions.filter((o) => o.source === "provider");
   const shownName = visiblePath(labelFor(current, modelOptions));
+  // [0.3.0 C4] The chip's dot, as on Studio's model chip: green while this chat's model is
+  // loaded and ready on this computer, grey while it is not (also while it loads: the line
+  // beside the chip says so), and the accent for an endpoint's model, which nothing here loads.
+  // The grey is the muted colour at three quarters, which stands 3 to 1 against the chip in
+  // both themes; any paler and the dot is hard to find in the dark theme.
+  const localPath = current?.startsWith("local:") ? current.slice(6) : null;
+  const dot =
+    current === null
+      ? null
+      : localPath === null
+        ? "bg-accent"
+        : holdsModel(runtime, localPath) && runtime?.state === "ready"
+          ? "bg-success"
+          : "bg-fg-muted/75";
 
   return (
-    <DropdownMenu.Root onOpenChange={(o) => o && void refreshModelOptions()}>
+    <DropdownMenu.Root
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (o) void refreshModelOptions();
+      }}
+    >
       <DropdownMenu.Trigger asChild>
         <button
           type="button"
           className={
             // [0.0.6 header-layout] Gives way to the ready line beside it only down to 12
-            // characters of the name and the ellipsis (9.75rem with the padding, the gap and the
-            // arrow: about 7rem for the name); the header moves its buttons to a second row before
-            // that. The name ends in an ellipsis on its one line; it breaks anywhere, so the
-            // header can count the name at that width and no more.
-            "flex max-w-xs min-w-[9.75rem] items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm font-medium hover:bg-bg-muted " +
-            (current ? "border-transparent" : "border-border bg-surface shadow-soft")
+            // characters of the name and the ellipsis (9.75rem with the padding, the dot, the gaps
+            // and the arrow: about 7rem for the name); the header moves its buttons to a second
+            // row before that. The name ends in an ellipsis on its one line; it breaks anywhere, so
+            // the header can count the name at that width and no more.
+            // [0.3.0 C4] Studio's model chip: a soft pill as high as the header's buttons. The dot
+            // took its room from the padding and the arrow (2.75rem around the name, as before),
+            // so the name keeps its 7rem. A name cut short starts beside the dot (`text-left`: a
+            // button centres its words, which left a gap of up to half a letter before the name).
+            // [0.3.0 C4 fix 1] A hairline in the border colour for its edge: its ground alone stood
+            // about 1.06 to 1 on Studio's grey; the surface with the soft shadow would have added
+            // nothing in the dark theme.
+            "flex h-8 max-w-xs min-w-[9.75rem] items-center gap-1.5 rounded-full border border-border bg-bg-muted/70 pr-1 text-left text-sm font-medium " +
+            "hover:bg-bg-muted aria-expanded:bg-bg-muted data-[state=open]:bg-bg-muted " +
+            (dot ? "pl-2 " : "pl-3 ") +
+            FOCUS_RING
           }
           aria-label="Model for this chat"
           title={shownName}
         >
+          {dot && <span data-model-dot aria-hidden className={`size-2 shrink-0 rounded-full ${dot}`} />}
           <span data-model-name className="line-clamp-1 break-all">
             {shownName}
           </span>
-          <ChevronDown size={14} className="shrink-0 text-fg-muted" aria-hidden />
+          <ChevronDown size={12} className="shrink-0 text-fg-muted" aria-hidden />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
@@ -98,14 +146,16 @@ export function ModelPicker() {
           {local.length > 0 && (
             <DropdownMenu.Label className="px-2 py-1 text-xs text-fg-muted">On this computer</DropdownMenu.Label>
           )}
-          {local.map((o) => (
+          {local.map((o, i) => (
             <div key={o.ref} className="flex items-center gap-0.5">
               <DropdownMenu.Item
                 onSelect={() => void choose(o.ref)}
                 // A model this version cannot open is not picked: a pick would stop the model
-                // that works and fail. Its settings (the gear) say why.
+                // that works and fail. The reason is the sentence its page, the chat header and
+                // its Installed row say, as a tooltip and as the row's description.
                 disabled={o.cantOpen}
-                title={o.cantOpen ? CANT_OPEN.picker.title : visiblePath(o.ref.slice("local:".length))}
+                title={o.cantOpen ? cantOpenReason(o.cantOpenWhy) : visiblePath(o.ref.slice("local:".length))}
+                aria-describedby={o.cantOpen ? `${reasonId}-${i}` : undefined}
                 className="flex min-w-0 flex-1 cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[disabled]:opacity-60 data-[highlighted]:bg-bg-muted"
               >
                 <HardDrive size={14} aria-hidden /> <span className="truncate">{visiblePath(o.label)}</span>
@@ -122,6 +172,21 @@ export function ModelPicker() {
                   </>
                 )}
               </DropdownMenu.Item>
+              {o.cantOpen && (
+                <span id={`${reasonId}-${i}`} className="sr-only">
+                  {cantOpenReason(o.cantOpenWhy)}
+                </span>
+              )}
+              {/* 0.3.0 Voice: a voice model is not picked here; Voice gets it. */}
+              {o.cantOpen && o.cantOpenWhy === "voice" && (
+                <DropdownMenu.Item
+                  onSelect={openVoiceModels}
+                  aria-label={`${CANT_OPEN.openVoice}: ${entryWords(o)}`}
+                  className="shrink-0 cursor-default rounded-lg px-2 py-1.5 text-xs text-fg-muted underline outline-none data-[highlighted]:bg-bg-muted data-[highlighted]:text-fg"
+                >
+                  {CANT_OPEN.openVoice}
+                </DropdownMenu.Item>
+              )}
               <DropdownMenu.Item
                 onSelect={() => {
                   openingSettings.current = true;

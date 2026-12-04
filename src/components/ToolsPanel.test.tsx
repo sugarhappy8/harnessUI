@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ApprovedFolder, CodingAppsStatus, ToolDto, ToolSelection } from "../lib/types";
+import { HEADER_CONTROL } from "./ui/styles";
 
 // Radix positions the popover with ResizeObserver, which jsdom does not have.
 globalThis.ResizeObserver ??= class {
@@ -898,6 +899,18 @@ describe("ToolsPanel: the header button (header-layout r2)", () => {
     expect(button.textContent).toBe(" Tools (0)");
     expect(button.querySelector("[data-tools-label]")).toBeNull();
   });
+
+  // [0.3.0 C4 fix 1] One look for the whole header: the button is the header's quiet ghost button
+  // (the same height, radius, words, hover ground and focus ring as its neighbours), as wide as
+  // it was. Its words, title and panel are as they were.
+  it("is the header's quiet ghost button", async () => {
+    await act(async () => {
+      render(<ToolsPanel chatId={CHAT} nCtx={8192} />);
+    });
+    const button = screen.getByTitle("Tools for this chat");
+    for (const c of [...HEADER_CONTROL.split(" "), "px-2"]) expect(button.className.split(" "), c).toContain(c);
+    expect(button.className).not.toMatch(/(^| )(border|bg-surface|shadow-soft)( |$)/);
+  });
 });
 
 // [0.0.7 P6] Listening for tool changes starts asynchronously. A listener that started after
@@ -1102,5 +1115,101 @@ describe("ToolsPanel: after a chat switch (0.0.7 P6a review)", () => {
       fireEvent.click(subagents());
     });
     expect(ipcMock.setChatTools).toHaveBeenCalledWith(CHAT + 1, ["read_file", "run_subagent"]);
+  });
+});
+
+// [0.3.0 F2, bug hunt m8] For a model that can't use tools the panel said so, and still let
+// every tool be switched on and showed the context they would take.
+describe("ToolsPanel: a model that can't use tools (0.3.0)", () => {
+  const FOUND: CodingAppsStatus = {
+    checked: true,
+    apps: [
+      {
+        app: "claudeCode",
+        label: "Claude Code",
+        tool: "ask_claude_code",
+        path: "/home/u/.local/bin/claude",
+        version: "2.1.322",
+        usable: true,
+        problem: null,
+      },
+    ],
+    message: null,
+  };
+  const WHY = /This model's chat template has no tool-calling format, so it can't request tools\./;
+  const COST = "Context the tool descriptions take on every request";
+  const LARGE = "The switched-on tools take a large part of the context. Switch off the ones this chat does not need.";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // 380 tokens on every request: read_file, ask_claude_code and the companion.
+    ipcMock.listChatTools.mockImplementation(async () => [
+      tool("files", "read_file", { enabledInChat: true }),
+      tool("git", "git_commit"),
+      tool("coding_apps", "ask_claude_code", { enabledInChat: true }),
+      tool("toolfinder", "find_tools", { enabledInChat: true, companion: true, tokenEstimate: 100 }),
+    ]);
+    ipcMock.listApprovedFolders.mockImplementation(async () => []);
+    ipcMock.loadedSkills.mockImplementation(async () => []);
+    ipcMock.codingAppsStatus.mockImplementation(async () => FOUND);
+    ipcMock.getToolSelection.mockImplementation(async () => ({ auto: true, max: 14 }));
+  });
+  afterEach(() => {
+    cleanup();
+    ipcMock.listChatTools.mockImplementation(async () => []);
+    ipcMock.codingAppsStatus.mockImplementation(async () => NOT_CHECKED);
+  });
+
+  async function open(unsupported: boolean, nCtx = 8192) {
+    await act(async () => {
+      render(<ToolsPanel chatId={CHAT} nCtx={nCtx} unsupported={unsupported} />);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTitle("Tools for this chat"));
+    });
+  }
+  const switches = () => [...document.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
+  const box = (name: string) => screen.getByText(name).closest("label")!.querySelector("input")!;
+
+  it("lets nothing be switched, and keeps saying why", async () => {
+    await open(true);
+    expect(screen.getByText(WHY)).toBeTruthy();
+    // Choosing automatically, Files, read_file, Git, git_commit, Coding apps and Claude Code.
+    expect(switches()).toHaveLength(7);
+    for (const s of switches()) expect(s.disabled).toBe(true);
+    // What is on for the chat still shows: it counts again with a model that can use tools.
+    expect(box("read_file").checked).toBe(true);
+    expect(box("git_commit").checked).toBe(false);
+  });
+
+  it("shows no token cost: the tools take none of this model's context", async () => {
+    // A small context, where the tools that are on would take a large part.
+    await open(true, 1000);
+    expect(screen.getByText(WHY)).toBeTruthy();
+    expect(screen.queryByTitle(COST)).toBeNull();
+    expect(screen.queryByText(LARGE)).toBeNull();
+    const panel = screen.getByRole("dialog").textContent ?? "";
+    expect(panel).not.toMatch(/~\d|tokens|% of context/);
+    // Nor what a request would carry.
+    expect(panel).not.toMatch(/shown|on request|Always included/);
+    // The tools are still listed by name.
+    expect(panel).toContain("read_file");
+    expect(panel).toContain("git_commit");
+  });
+
+  it("leaves the panel of a model that can use tools as it was", async () => {
+    await open(false, 1000);
+    expect(screen.queryByText(WHY)).toBeNull();
+    for (const s of switches()) expect(s.disabled).toBe(false);
+    expect(screen.getByTitle(COST).textContent).toBe("~380 tokens (38% of context)");
+    expect(screen.getByText(LARGE)).toBeTruthy();
+    const panel = screen.getByRole("dialog").textContent ?? "";
+    expect(panel).toContain("~140");
+    expect(panel).toContain("shown");
+    expect(panel).toContain("Always included with the tools above: find_tools");
+    await act(async () => {
+      fireEvent.click(box("git_commit"));
+    });
+    expect(ipcMock.setChatTools).toHaveBeenCalledWith(CHAT, ["read_file", "ask_claude_code", "git_commit"]);
   });
 });

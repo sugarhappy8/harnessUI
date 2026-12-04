@@ -14,7 +14,7 @@ import type { StudioTab } from "../../store/studio";
 import { UiProviders } from "../ui/UiProviders";
 import { LOCAL, MODELS, RUN } from "./fixtures/models";
 import type { PickerFilter } from "./sheetModels";
-import type { InstalledLocal, LocalModels, MediaModel, Run, StudioEndpoint, StudioPrefs } from "./types";
+import type { InstalledLocal, LocalModels, MediaModel, ModelApart, Run, StudioEndpoint, StudioPrefs } from "./types";
 
 // Radix positions popovers with ResizeObserver, which jsdom does not have.
 globalThis.ResizeObserver ??= class {
@@ -529,6 +529,98 @@ describe("ModelSheet", () => {
     expect(kleinDot.getAttribute("aria-label")).toBe(`Fits · ${localHint(kleinInstalled, "image")}`);
     expect(row(/^flux-dev-copy/).textContent).toContain("untested set-up");
     expect(row(/^FLUX\.2 klein 4B/).textContent).not.toContain("untested set-up");
+  });
+
+  // Task M1 (Task F8's minor): a long name was cut at its end, in a row and on a Recent tile, so
+  // two files that differ only there (their quantisation) read the same.
+  it("cuts long names that differ at their end in their middle, in rows and on tiles, each whole in its tooltip", async () => {
+    const name = (quant: string) => `Qwen-Image-Edit-2509-Uncensored-Abliterated-Lightning-GGUF (${quant})`;
+    const installed = (quant: string): InstalledLocal => {
+      const id = `hf:someone/qwen-image-edit:${quant}.gguf`;
+      return { ...kleinInstalled, id, name: name(quant), source: "search", model: { ...kleinInstalled.model, id, displayName: name(quant) }, apart: null };
+    };
+    const [q4, q8, q3, q5] = ["Q4_K_M", "Q8_0", "Q3_K_M", "Q5_K_S"].map(installed);
+    await load({
+      local: { ...LOCAL, installed: [q4!, q8!, q3!, q5!, ...LOCAL.installed] },
+      runs: [runOf("a", q3!.model.id, 900, null), runOf("b", q5!.model.id, 800, null)],
+    });
+    await renderChip();
+    await openSheet();
+    const line = (el: HTMLElement) => el.querySelector<HTMLElement>("[data-sheet-name]")!;
+    /** What a name's line draws: its words but those only a screen reader hears. */
+    const drawn = (el: HTMLElement) => {
+      const copy = line(el).cloneNode(true) as HTMLElement;
+      copy.querySelectorAll(".sr-only").forEach((n) => n.remove());
+      return copy.textContent ?? "";
+    };
+    const here = within(sheet()).getByRole("region", { name: "On this computer" });
+    const recent = within(sheet()).getByRole("region", { name: "Recent" });
+    for (const [where, quants] of [
+      [here, ["Q4_K_M", "Q8_0"]],
+      [recent, ["Q3_K_M", "Q5_K_S"]],
+    ] as const) {
+      // Read whole: each is found by its whole name.
+      const pair = quants.map((q) => within(where).getByRole("button", { name: new RegExp(`^${name(q).replace(/[().]/g, "\\$&")}`) }));
+      const shown = pair.map(drawn);
+      expect(shown[0]).not.toBe(shown[1]);
+      quants.forEach((q, i) => {
+        // Its start, then its end with what tells it from the other.
+        expect(shown[i]).toMatch(new RegExp(`^Qwen.*….*${q}\\)$`, "u"));
+        expect(line(pair[i]!).getAttribute("title")).toBe(name(q));
+      });
+    }
+    // A name with room for it is drawn as it is, its tooltip the same.
+    const klein = row(/^FLUX\.2 klein 4B/);
+    expect(drawn(klein)).toBe("FLUX.2 klein 4B");
+    expect(line(klein).getAttribute("title")).toBe("FLUX.2 klein 4B");
+    expect(klein.querySelector(".sr-only")).toBeNull();
+  });
+
+  // Known item D15, fix round 1: two files of one repository, installed, get one model name.
+  it("two installed models of one name each say what tells them apart in their rows and tiles", async () => {
+    const repo = "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized";
+    const name = "Qwen-Image-2.1-Uncensored-Omni-Quantized (BF16)";
+    // What tells them apart, as the backend says it (Task M1: `InstalledLocal.apart`).
+    const twin = (path: string, apart: ModelApart): InstalledLocal => {
+      const id = `hf:${repo}:${path}`;
+      return { ...kleinInstalled, id, name, source: "search", model: { ...kleinInstalled.model, id, displayName: name }, apart };
+    };
+    const top = twin("qwen-image-2.1-step90000-BF16.gguf", { folder: "" });
+    const deep = twin("qwen-image-2.1-step90000-BF16/diffusion_pytorch_model.safetensors", { folder: "qwen-image-2.1-step90000-BF16" });
+    const both = (n: number) => twin(`qwen-image-2.1-step90000-BF16-part${n}/model.gguf`, { folder: `qwen-image-2.1-step90000-BF16-part${n}` });
+    await load({
+      local: { ...LOCAL, installed: [top, deep, both(1), both(2), ...LOCAL.installed] },
+      runs: [runOf("a", deep.model.id, 900, null)],
+    });
+    await renderChip();
+    await openSheet();
+    /** What a row or a tile draws beside the name; `null` without it. */
+    const drawn = (el: HTMLElement) => {
+      const apart = el.querySelector<HTMLElement>("[data-apart]");
+      return apart ? (apart.querySelector("[aria-hidden='true']") ?? apart).textContent : null;
+    };
+    const here = within(sheet()).getByRole("region", { name: "On this computer" });
+    // Read whole, with the name. (A browser reads the hidden words as a word of their own; the
+    // test's reader, with no layout, runs them on after the name.)
+    const a = within(here).getByRole("button", { name: /^Qwen-Image-2\.1-Uncensored-Omni-Quantized \(BF16\) ?\(Top folder\)/ });
+    expect(drawn(a)).toBe("Top folder");
+    expect(a.querySelector("[data-apart]")!.className).toContain("text-fg-muted");
+    // A folder too long for the row is cut in its middle, and each still differs from the other.
+    const parts = [1, 2].map((n) =>
+      within(here).getByRole("button", { name: new RegExp(`\\(Folder: qwen-image-2\\.1-step90000-BF16-part${n}\\)`) }),
+    );
+    const cut = parts.map((p) => drawn(p) ?? "");
+    expect(cut[0]).not.toBe(cut[1]);
+    for (const [i, c] of cut.entries()) {
+      expect(c).toMatch(new RegExp(`^Folder: .*….*part${i + 1}$`));
+      expect([...c].length).toBeLessThanOrEqual(26);
+    }
+    // The one run last is a Recent tile, which says it too.
+    const recent = within(sheet()).getByRole("region", { name: "Recent" });
+    const tile = within(recent).getByRole("button", { name: /^Qwen-Image-2\.1-Uncensored-Omni-Quantized \(BF16\) ?\(Folder: qwen-image-2\.1-step90000-BF16\)/ });
+    expect(drawn(tile)).toMatch(/^Folder: .*BF16$/);
+    // A name of its own says nothing more.
+    expect(row(/^FLUX\.2 klein 4B/).querySelector("[data-apart]")).toBeNull();
   });
 
   it("a model with LoRAs attached shows the count", async () => {

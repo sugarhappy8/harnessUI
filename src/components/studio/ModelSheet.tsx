@@ -37,9 +37,12 @@ import {
   type SheetCloudGroup,
   type SheetModel,
 } from "./sheetModels";
+import { ApartWords } from "./ApartWords";
+import { CutName, useCutNames } from "./CutName";
 import { fitDotClass } from "./ModelCard";
+import { apartWords, cutApart, installedApart } from "./sameName";
 import { SECONDARY_BUTTON } from "./styles";
-import type { InstalledLocal } from "./types";
+import type { InstalledLocal, LocalModels } from "./types";
 
 // The model sheet (0.2.0 Task U4, design 10.2), which replaces 0.1.x's model picker: the
 // composer's model chip opens it, anchored to the chip as a large popover, or as a full-height
@@ -201,7 +204,18 @@ function SheetBody(props: {
   const setSettingsOpen = useStudio((s) => s.setSettingsOpen);
   const openImport = useStudio((s) => s.openImport);
   const sections = sheetSections({ local, endpoints, recentRuns, drafts }, tab, query, filter);
+  const apart = sheetApart(local);
   const localId = useId();
+  // [Task M1] The rows' names and the tiles' names, each list cut in its middle where a name has
+  // no room (`CutName`), by row key.
+  const body = useRef<HTMLDivElement>(null);
+  const rows = [...sections.local, ...sections.cloud.flatMap((g) => g.rows)];
+  const rowNames = useCutNames(body, "sheet-row", rows.map((r) => r.model.displayName), NAME_ROOM.row);
+  const tileNames = useCutNames(body, "sheet-tile", sections.recent.map((r) => r.model.displayName), NAME_ROOM.tile);
+  const shown = new Map([
+    ...rows.map((r, i) => [r.key, rowNames[i] ?? r.model.displayName] as const),
+    ...sections.recent.map((r, i) => [r.key, tileNames[i] ?? r.model.displayName] as const),
+  ]);
 
   const pick = (row: SheetModel) => {
     if (row.installed?.needsSetup) {
@@ -302,7 +316,7 @@ function SheetBody(props: {
       className={clsx("@container flex min-h-0 flex-col", sheet ? "-m-4 h-[calc(100%+2rem)]" : "flex-auto")}
     >
       <div className="flex flex-col gap-2.5 border-b border-border px-3 pt-3 pb-2.5">
-        <label className="flex h-10 items-center gap-2 rounded-xl border border-border bg-bg px-3 focus-within:border-border-strong focus-within:ring-2 focus-within:ring-accent/40">
+        <label className="flex h-10 items-center gap-2 rounded-xl border border-border bg-bg px-3 focus-within:border-border-strong focus-within:ring-2 focus-within:ring-focus-ring">
           <Search size={16} aria-hidden className="shrink-0 text-fg-muted" />
           <input
             ref={searchRef}
@@ -325,8 +339,8 @@ function SheetBody(props: {
           ]}
         />
       </div>
-      <div className="min-h-0 flex-auto overflow-y-auto px-2 pb-2">
-        {sections.recent.length > 0 && <RecentTiles rows={sections.recent} onPick={pick} />}
+      <div ref={body} className="min-h-0 flex-auto overflow-y-auto px-2 pb-2">
+        {sections.recent.length > 0 && <RecentTiles rows={sections.recent} apart={apart} shown={shown} onPick={pick} />}
         {(sections.local.length > 0 || localLine !== null) && (
           <section aria-labelledby={localId}>
             <SectionHead id={localId} icon={<Monitor size={14} aria-hidden />} title={MODEL_SHEET.local} note={STUDIO_PICKER.localTag} />
@@ -334,14 +348,21 @@ function SheetBody(props: {
             {sections.local.length > 0 && (
               <ul className="flex flex-col">
                 {sections.local.map((row) => (
-                  <SheetRow key={row.key} tab={tab} row={row} onPick={pick} />
+                  <SheetRow
+                    key={row.key}
+                    tab={tab}
+                    row={row}
+                    shown={shown.get(row.key)}
+                    apart={row.installed && apart.get(row.installed.id)}
+                    onPick={pick}
+                  />
                 ))}
               </ul>
             )}
           </section>
         )}
         {sections.cloud.map((group) => (
-          <CloudSection key={group.endpoint.providerId} tab={tab} group={group} onPick={pick} onFixKey={fixEndpoint} />
+          <CloudSection key={group.endpoint.providerId} tab={tab} group={group} shown={shown} onPick={pick} onFixKey={fixEndpoint} />
         ))}
         {noEndpoint && !searching && (
           <section>
@@ -361,6 +382,37 @@ function SheetBody(props: {
   );
 }
 
+/** What tells an installed model from another of its name (`sameName`): whole, and as a row and
+ *  a Recent tile draw it, cut in its middle to their room. */
+interface SheetApart {
+  full: string;
+  row: string;
+  tile: string;
+}
+
+/** The room, in characters, a row and a Recent tile have for what tells a model apart. */
+const APART_ROOM = { row: 24, tile: 18 } as const;
+
+/** [Task M1] The room, in characters, a row's name and a Recent tile's two lines have where
+ *  nothing is laid out (`useCutNames`); once laid out, the room they really have. */
+const NAME_ROOM = { row: 44, tile: 30 } as const;
+
+/** What tells each installed model from another of its name, by its id: the same for every list
+ *  that shows installed models (`installedApart`). */
+function sheetApart(local: LocalModels | null): Map<string, SheetApart> {
+  const out = new Map<string, SheetApart>();
+  if (!local) return out;
+  const said = [...installedApart(local.installed)];
+  const aparts = said.map(([, a]) => a);
+  const row = cutApart(aparts, APART_ROOM.row);
+  const tile = cutApart(aparts, APART_ROOM.tile);
+  said.forEach(([id, a], i) => {
+    const full = apartWords(a);
+    out.set(id, { full, row: row[i] ?? full, tile: tile[i] ?? full });
+  });
+  return out;
+}
+
 /** A link-like button inside the sheet: a fix, *Open Endpoints*. */
 const LINK = `rounded-md px-1 text-sm font-medium text-accent hover:underline ${FOCUS_RING}`;
 
@@ -378,8 +430,15 @@ function SectionHead(props: { id?: string; icon: ReactNode; title: string; note:
 }
 
 /** Recent: up to four models as compact tiles across the top, each with where it runs (and the
- *  LoRAs the draft attaches to it). */
-export function RecentTiles(props: { rows: SheetModel[]; onPick(row: SheetModel): void }) {
+ *  LoRAs the draft attaches to it); an installed model whose name another has says what tells
+ *  them apart (`apart`, by its id) under its name. */
+export function RecentTiles(props: {
+  rows: SheetModel[];
+  apart?: Map<string, SheetApart>;
+  /** Each tile's name as drawn, by its key (`useCutNames`); whole without it. */
+  shown?: ReadonlyMap<string, string>;
+  onPick(row: SheetModel): void;
+}) {
   const id = useId();
   return (
     <section aria-labelledby={id}>
@@ -387,6 +446,7 @@ export function RecentTiles(props: { rows: SheetModel[]; onPick(row: SheetModel)
       <ul className="grid grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] gap-2 px-1 pt-0.5">
         {props.rows.map((row) => {
           const here = row.installed !== null;
+          const apart = row.installed && props.apart?.get(row.installed.id);
           return (
             <li key={row.key} className="flex min-w-0">
               <button
@@ -400,10 +460,16 @@ export function RecentTiles(props: { rows: SheetModel[]; onPick(row: SheetModel)
               >
                 <span className="flex w-full min-w-0 items-start gap-1.5">
                   <span aria-hidden className={`mt-1.5 size-2 shrink-0 rounded-full ${here ? "bg-success" : "bg-accent"}`} />
-                  <span data-sheet-name className="line-clamp-2 min-w-0 text-sm font-medium break-words">
-                    {row.model.displayName}
-                  </span>
+                  <CutName
+                    data-sheet-name
+                    mark="sheet-tile"
+                    lines={2}
+                    full={row.model.displayName}
+                    shown={props.shown?.get(row.key) ?? row.model.displayName}
+                    className="text-sm font-medium"
+                  />
                 </span>
+                {apart && <ApartWords apart={apart.full} shown={apart.tile} className="w-full truncate pl-3.5 text-xs" />}
                 <span className="w-full truncate pl-3.5 text-xs text-fg-muted">
                   {here ? STUDIO_COMPANY.local : (row.endpoint?.name ?? "")}
                   {row.loras > 0 && <span className="text-accent"> · {MODEL_SHEET.loraCount(row.loras)}</span>}
@@ -419,7 +485,13 @@ export function RecentTiles(props: { rows: SheetModel[]; onPick(row: SheetModel)
 
 /** A cloud endpoint's models under its name and where its prompt goes, or its fix: *Add a key*
  *  (Settings → Endpoints) or *Get the list*. */
-function CloudSection(props: { tab: StudioTab; group: SheetCloudGroup; onPick(row: SheetModel): void; onFixKey(): void }) {
+function CloudSection(props: {
+  tab: StudioTab;
+  group: SheetCloudGroup;
+  shown?: ReadonlyMap<string, string>;
+  onPick(row: SheetModel): void;
+  onFixKey(): void;
+}) {
   const { group } = props;
   const id = useId();
   return (
@@ -437,7 +509,7 @@ function CloudSection(props: { tab: StudioTab; group: SheetCloudGroup; onPick(ro
       {group.rows.length > 0 && (
         <ul className="flex flex-col">
           {group.rows.map((row) => (
-            <SheetRow key={row.key} tab={props.tab} row={row} onPick={props.onPick} />
+            <SheetRow key={row.key} tab={props.tab} row={row} shown={props.shown?.get(row.key)} onPick={props.onPick} />
           ))}
         </ul>
       )}
@@ -481,7 +553,8 @@ function GetListRow(props: { tab: StudioTab; group: SheetCloudGroup }) {
 }
 
 /**
- * One model on one line. On this computer: its name, its type ("SDXL · picture"), "untested
+ * One model on one line. On this computer: its name (and, while another installed model has that
+ * name, what tells them apart: `apart`), its type ("SDXL · picture"), "untested
  * set-up" where true, its size, the LoRAs the draft attaches, and a fit dot whose tooltip is the
  * warning or its fit and time; a model that needs setting up says so instead (picking it opens
  * Settings → Files). In the cloud: its name, at most two icons for what it can do, its price or
@@ -489,7 +562,14 @@ function GetListRow(props: { tab: StudioTab; group: SheetCloudGroup }) {
  * and cannot be picked. The fit dot and the info icon are beside the row's button, so each is
  * reached by Tab and shows its tooltip on focus.
  */
-export function SheetRow(props: { tab: StudioTab; row: SheetModel; onPick(row: SheetModel): void }) {
+export function SheetRow(props: {
+  tab: StudioTab;
+  row: SheetModel;
+  apart?: SheetApart | null;
+  /** Its name as drawn (`useCutNames`); whole without it. */
+  shown?: string;
+  onPick(row: SheetModel): void;
+}) {
   const { row } = props;
   const { model, installed } = row;
   const needsSetup = installed?.needsSetup ?? false;
@@ -554,12 +634,20 @@ export function SheetRow(props: { tab: StudioTab; row: SheetModel; onPick(row: S
         )}
       >
         <Check size={14} aria-hidden className={clsx("shrink-0 text-accent", !row.selected && "invisible")} />
-        <span
+        {/* [Task M1] A long name is cut in its middle, its whole name its tooltip. */}
+        <CutName
           data-sheet-name
-          className={clsx("max-w-[60%] min-w-0 shrink-0 truncate text-sm font-medium", unusable ? "text-fg-muted" : "text-fg")}
-        >
-          {model.displayName}
-        </span>
+          mark="sheet-row"
+          full={model.displayName}
+          shown={props.shown ?? model.displayName}
+          className={clsx(
+            "shrink-0 text-sm font-medium",
+            props.apart ? "max-w-[45%]" : "max-w-[60%]",
+            unusable ? "text-fg-muted" : "text-fg",
+          )}
+        />
+        {/* Another installed model has this name: what tells them apart, beside it. */}
+        {props.apart && <ApartWords apart={props.apart.full} shown={props.apart.row} className="shrink-0 text-sm whitespace-nowrap" />}
         {detail}
         <span className="ml-auto flex shrink-0 items-center gap-2 pl-2">
           {row.loras > 0 && (

@@ -763,7 +763,8 @@ pub(crate) async fn checked_picture(
     Ok((mime, ext, bytes))
 }
 
-fn store_dir(app: &AppHandle) -> AppResult<PathBuf> {
+/// The app's attachments folder, made if it is missing.
+pub(crate) fn store_dir(app: &AppHandle) -> AppResult<PathBuf> {
     let dir = app
         .path()
         .app_local_data_dir()
@@ -786,41 +787,249 @@ pub async fn save_images(
         )));
     }
     let dir = store_dir(app)?;
-    let worker = PictureWorker::app();
+    save_images_in(&state.store, &dir, &PictureWorker::app(), chat_id, images).await
+}
+
+/// [`save_images`] in the attachments folder `dir`, pictures converted by `worker`. Task M1:
+/// all or nothing: when one picture is refused, the ones saved before it are taken back.
+async fn save_images_in(
+    store: &store::Store,
+    dir: &std::path::Path,
+    worker: &PictureWorker,
+    chat_id: store::ChatId,
+    images: &[ImageInput],
+) -> AppResult<Vec<serde_json::Value>> {
     let mut parts = Vec::new();
     for img in images {
-        let (mime, ext, bytes) = checked_picture(&worker, img).await?;
-        let sha: String = Sha256::digest(&bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        let path = dir.join(format!("{sha}.{ext}"));
-        if !path.exists() {
-            let tmp = path.with_extension("tmp");
-            std::fs::write(&tmp, &bytes).map_err(|e| AppError::internal(e.to_string()))?;
-            std::fs::rename(&tmp, &path).map_err(|e| AppError::internal(e.to_string()))?;
+        match save_image(store, dir, worker, chat_id, img).await {
+            Ok(part) => parts.push(part),
+            Err(e) => {
+                take_back(store, &parts).await;
+                return Err(e);
+            }
         }
-        let name: String = img
-            .file_name
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(200)
-            .collect();
-        let id = state
-            .store
-            .insert_attachment(store::NewAttachment {
-                chat_id,
-                sha256: sha,
-                mime,
-                file_name: name,
-                size_bytes: bytes.len() as u64,
-                bytes_path: path.display().to_string(),
-                extracted_text: None,
-            })
-            .await?;
-        parts.push(serde_json::json!({ "type": "image", "attachment_id": id.0 }));
     }
     Ok(parts)
+}
+
+/// One picture of [`save_images_in`]; returns its content part.
+async fn save_image(
+    store: &store::Store,
+    dir: &std::path::Path,
+    worker: &PictureWorker,
+    chat_id: store::ChatId,
+    img: &ImageInput,
+) -> AppResult<serde_json::Value> {
+    let (mime, ext, bytes) = checked_picture(worker, img).await?;
+    let sha: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let path = dir.join(format!("{sha}.{ext}"));
+    let (written, bytes) = write_new_off_thread(path.clone(), bytes).await?;
+    let name: String = img
+        .file_name
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(200)
+        .collect();
+    let id = store
+        .insert_attachment(store::NewAttachment {
+            chat_id,
+            sha256: sha,
+            mime,
+            file_name: name,
+            size_bytes: bytes.len() as u64,
+            bytes_path: path.display().to_string(),
+            extracted_text: None,
+        })
+        .await;
+    let id = match id {
+        Ok(id) => id,
+        Err(e) => {
+            forget_written(store, &path, written).await;
+            return Err(e.into());
+        }
+    };
+    Ok(serde_json::json!({ "type": "image", "attachment_id": id.0 }))
+}
+
+/// [`write_new`] on a thread for blocking work, so a synced write of up to 32 MB never holds
+/// one of the async runtime's few threads (Task RW3). The bytes come back with the answer.
+async fn write_new_off_thread(
+    path: std::path::PathBuf,
+    bytes: Vec<u8>,
+) -> AppResult<(bool, Vec<u8>)> {
+    tokio::task::spawn_blocking(move || write_new(&path, &bytes).map(|written| (written, bytes)))
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))?
+}
+
+/// Writes `bytes` to `path` (under another name first, then given its own) unless a file is
+/// there already: another attachment's, of the same bytes. Returns whether it wrote it.
+/// 0.3.0 (Task RW2): the bytes are on the disk before the file gets its name, and a file under
+/// the name that does not hold as many bytes (a power cut left it empty or short) is written
+/// again.
+fn write_new(path: &std::path::Path, bytes: &[u8]) -> AppResult<bool> {
+    write_new_with(path, bytes, |from, to| std::fs::rename(from, to))
+}
+
+/// [`write_new`], given how the file under another name is given its own (a test makes
+/// that fail). 0.3.0 (Task VB): when the write or the rename fails, the file under the other
+/// name is removed; a file another send of the same bytes gave the name first is kept, and
+/// this call did not write it. Task FW2: the other name is this call's own
+/// ([`temporary_name`]), so two sends of the same bytes at once never write one file, and one
+/// never gives the other's half-written file its name or removes it.
+fn write_new_with(
+    path: &std::path::Path,
+    bytes: &[u8],
+    rename: fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
+) -> AppResult<bool> {
+    #[cfg(test)]
+    tests::wait_if_held(path)?;
+    if holds(path, bytes) {
+        return Ok(false);
+    }
+    let tmp = temporary_name(path);
+    let written = crate::voice::voices::write_synced(&tmp, bytes).and_then(|()| rename(&tmp, path));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        if holds(path, bytes) {
+            return Ok(false);
+        }
+        return Err(AppError::internal(e.to_string()));
+    }
+    Ok(true)
+}
+
+/// Whether a file under `path` holds as many bytes as `bytes`: the same bytes, as its name is
+/// their hash, unless a power cut left it empty or short (Task RW2).
+fn holds(path: &std::path::Path, bytes: &[u8]) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == bytes.len() as u64)
+}
+
+/// The name a file for `path` is written under first, its own for each call: `path`'s name
+/// with the process's id and a count after it, ending in `.tmp` (Task FW2).
+fn temporary_name(path: &std::path::Path) -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    path.with_file_name(format!("{name}.{}-{n}.tmp", std::process::id()))
+}
+
+/// How old a send's file under its other name must be before [`sweep_temporary`] removes it:
+/// a newer one may be a send of another copy of the app still running (Task RW2).
+const TEMPORARY_QUIET: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// At start-up: removes the files in the attachments folder `dir` that a send wrote under
+/// another name and never gave their own (the app closed, or the power went, in between),
+/// once they are [`TEMPORARY_QUIET`] old. Only a file named as this code names one
+/// ([`is_temporary_name`]) is touched. Returns how many went; only that count is logged
+/// (Task RW2, the FW2 leftover).
+pub(crate) fn sweep_temporary(dir: &std::path::Path, now: std::time::SystemTime) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let swept = entries
+        .flatten()
+        .filter(|entry| {
+            // Never a link or a folder: only a file of its own.
+            entry.file_type().is_ok_and(|kind| kind.is_file())
+                && entry.file_name().to_str().is_some_and(is_temporary_name)
+                && entry
+                    .metadata()
+                    .and_then(|meta| meta.modified())
+                    .is_ok_and(|written| {
+                        now.duration_since(written)
+                            .is_ok_and(|age| age >= TEMPORARY_QUIET)
+                    })
+        })
+        .filter(|entry| std::fs::remove_file(entry.path()).is_ok())
+        .count();
+    if swept > 0 {
+        tracing::info!(
+            files = swept,
+            "attachment files a send left unfinished were swept"
+        );
+    }
+    swept
+}
+
+/// Whether `name` is one [`temporary_name`] gives (`<sha>.<ext>.<pid>-<n>.tmp`), or the one
+/// a send gave before Task FW2 (`<sha>.tmp`): the hash in lowercase hex.
+fn is_temporary_name(name: &str) -> bool {
+    let is_sha = |text: &str| {
+        text.len() == 64
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let Some(stem) = name.strip_suffix(".tmp") else {
+        return false;
+    };
+    if is_sha(stem) {
+        return true;
+    }
+    let Some((own, count)) = stem.rsplit_once('.') else {
+        return false;
+    };
+    let Some((sha, ext)) = own.split_once('.') else {
+        return false;
+    };
+    is_sha(sha)
+        && !ext.is_empty()
+        && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+        && count
+            .split_once('-')
+            .is_some_and(|(pid, n)| is_number(pid) && is_number(n))
+}
+
+/// Task FW1: deletes the file at `path` when this call `written` it ([`write_new`]) and its
+/// row was not inserted, so no file is left that no attachment points at. A file another
+/// attachment uses stays. 0.3.0 (Task VB): so does a file this call wrote that a row points
+/// at: another send of the same bytes, at the same time, found it in place and recorded it.
+async fn forget_written(store: &store::Store, path: &std::path::Path, written: bool) {
+    if !written {
+        return;
+    }
+    match store
+        .attachment_file_in_use(&path.display().to_string())
+        .await
+    {
+        Ok(false) => {
+            let _ = std::fs::remove_file(path);
+        }
+        Ok(true) => {}
+        Err(e) => {
+            tracing::warn!(error = %e, "a send's file stays: whether it is in use is not known")
+        }
+    }
+}
+
+/// Task M1: takes back the attachments a refused send saved (the parts [`save_images`],
+/// [`save_documents`] and `mentions::attach` returned, which no message refers to): they are
+/// forgotten, and each file no other attachment still uses is deleted.
+pub async fn take_back(store: &store::Store, parts: &[serde_json::Value]) {
+    let ids: Vec<store::AttachmentId> = parts
+        .iter()
+        .filter_map(|part| part.get("attachment_id")?.as_i64())
+        .map(store::AttachmentId)
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    match store.forget_attachments(ids).await {
+        Ok(unused) => {
+            for path in unused {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        Err(e) => tracing::warn!(error = %e, "a refused send's attachments were kept"),
+    }
 }
 
 /// Largest text or PDF document accepted.
@@ -1099,27 +1308,71 @@ pub async fn save_documents(
         )));
     }
     let dir = store_dir(app)?;
+    let shares = Shares {
+        n_ctx,
+        shared_by,
+        counter,
+    };
+    save_documents_in(&state.store, &dir, chat_id, docs, shares).await
+}
+
+/// What a message's documents may hold of the context ([`save_documents`]).
+struct Shares<'a> {
+    n_ctx: usize,
+    shared_by: usize,
+    counter: Option<&'a agent::OpenAiClient>,
+}
+
+/// [`save_documents`] in the attachments folder `dir`. Task M1: all or nothing: when one file
+/// is refused, the ones saved before it are taken back.
+async fn save_documents_in(
+    store: &store::Store,
+    dir: &std::path::Path,
+    chat_id: store::ChatId,
+    docs: &[DocumentInput],
+    shares: Shares<'_>,
+) -> AppResult<Vec<serde_json::Value>> {
     let mut parts = Vec::new();
     for doc in docs {
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(doc.data.as_bytes())
-            .map_err(|_| AppError::bad_request("An attached file could not be read."))?;
-        if bytes.len() > MAX_DOCUMENT_BYTES {
-            return Err(AppError::bad_request(format!(
-                "{} is larger than 32 MB.",
-                doc.file_name
-            )));
+        match save_document(store, dir, chat_id, doc, &shares).await {
+            Ok(part) => parts.push(part),
+            Err(e) => {
+                take_back(store, &parts).await;
+                return Err(e);
+            }
         }
-        let sha: String = Sha256::digest(&bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        let is_pdf = bytes.starts_with(b"%PDF-");
-        let ext = if is_pdf { "pdf" } else { "txt" };
-        let path = dir.join(format!("{sha}.{ext}"));
-        if !path.exists() {
-            std::fs::write(&path, &bytes).map_err(|e| AppError::internal(e.to_string()))?;
-        }
+    }
+    Ok(parts)
+}
+
+/// One file of [`save_documents_in`]; returns its content part. Task M1: a file written for it
+/// is deleted again when it is refused (a PDF is read from the written file).
+async fn save_document(
+    store: &store::Store,
+    dir: &std::path::Path,
+    chat_id: store::ChatId,
+    doc: &DocumentInput,
+    shares: &Shares<'_>,
+) -> AppResult<serde_json::Value> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(doc.data.as_bytes())
+        .map_err(|_| AppError::bad_request("An attached file could not be read."))?;
+    if bytes.len() > MAX_DOCUMENT_BYTES {
+        return Err(AppError::bad_request(format!(
+            "{} is larger than 32 MB.",
+            doc.file_name
+        )));
+    }
+    let sha: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let is_pdf = bytes.starts_with(b"%PDF-");
+    let ext = if is_pdf { "pdf" } else { "txt" };
+    let path = dir.join(format!("{sha}.{ext}"));
+    let (written, bytes) = write_new_off_thread(path.clone(), bytes).await?;
+    // The file is in place (a PDF is read from it): its text, cut to its share, and its row.
+    let saved: AppResult<serde_json::Value> = async {
         let (mime, text) = if is_pdf {
             let exe = std::env::current_exe().map_err(|e| AppError::internal(e.to_string()))?;
             let text = tools::pdf::extract_text(&exe, &path, std::time::Duration::from_secs(30))
@@ -1157,16 +1410,18 @@ pub async fn save_documents(
         };
         // [0.0.5 memory] Its share of the context, with a note on what was left out;
         // [0.0.6] in the local model's own tokens.
-        let count = counter.map(|client| move |t: String| server_tokens(client, t));
-        let (text, cut) = document_for_model(&text, n_ctx, shared_by, is_pdf, count).await;
+        let count = shares
+            .counter
+            .map(|client| move |t: String| server_tokens(client, t));
+        let (text, cut) =
+            document_for_model(&text, shares.n_ctx, shares.shared_by, is_pdf, count).await;
         let name: String = doc
             .file_name
             .chars()
             .filter(|c| !c.is_control())
             .take(200)
             .collect();
-        let id = state
-            .store
+        let id = store
             .insert_attachment(store::NewAttachment {
                 chat_id,
                 sha256: sha,
@@ -1182,9 +1437,13 @@ pub async fn save_documents(
         if let Some(cut) = cut {
             part["cut"] = serde_json::json!(cut);
         }
-        parts.push(part);
+        Ok(part)
     }
-    Ok(parts)
+    .await;
+    if saved.is_err() {
+        forget_written(store, &path, written).await;
+    }
+    saved
 }
 
 /// Stores `text` (a resolved mention) as a text document of the chat and returns its
@@ -1204,11 +1463,7 @@ pub async fn save_text_in(
         .map(|b| format!("{b:02x}"))
         .collect();
     let path = dir.join(format!("{sha}.txt"));
-    if !path.exists() {
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, bytes).map_err(|e| AppError::internal(e.to_string()))?;
-        std::fs::rename(&tmp, &path).map_err(|e| AppError::internal(e.to_string()))?;
-    }
+    let (written, _) = write_new_off_thread(path.clone(), bytes.to_vec()).await?;
     let name: String = name.chars().filter(|c| !c.is_control()).take(200).collect();
     let id = store
         .insert_attachment(store::NewAttachment {
@@ -1220,20 +1475,14 @@ pub async fn save_text_in(
             bytes_path: path.display().to_string(),
             extracted_text: Some(text.to_string()),
         })
-        .await?;
-    Ok(id.0)
-}
-
-/// [`save_text_in`] in the app's attachments folder.
-pub async fn save_text(
-    app: &AppHandle,
-    state: &AppState,
-    chat_id: store::ChatId,
-    name: &str,
-    text: &str,
-) -> AppResult<i64> {
-    let dir = store_dir(app)?;
-    save_text_in(&state.store, &dir, chat_id, name, text).await
+        .await;
+    match id {
+        Ok(id) => Ok(id.0),
+        Err(e) => {
+            forget_written(store, &path, written).await;
+            Err(e.into())
+        }
+    }
 }
 
 /// The documents referenced by a message's content: (attachment id, file name). Mentions
@@ -2724,5 +2973,453 @@ pub(crate) mod tests {
             panic!("{got:?}")
         };
         assert!(why.contains("unknown picture worker mode"), "{why}");
+    }
+
+    /// Writes a test holds until it lets them go, by the file's path (Task RW3).
+    static HELD_WRITES: std::sync::Mutex<Vec<(PathBuf, std::sync::mpsc::Receiver<()>)>> =
+        std::sync::Mutex::new(Vec::new());
+
+    /// Holds the write of the file at `path` until the answer is sent (two seconds at most):
+    /// a write that holds the async runtime's only thread meanwhile never sees it.
+    fn hold_write(path: &Path) -> std::sync::mpsc::Sender<()> {
+        let (go, wait) = std::sync::mpsc::channel();
+        HELD_WRITES.lock().unwrap().push((path.to_path_buf(), wait));
+        go
+    }
+
+    /// Called as a write begins: waits when a test holds it ([`hold_write`]).
+    pub(super) fn wait_if_held(path: &Path) -> AppResult<()> {
+        let held = {
+            let mut writes = HELD_WRITES.lock().unwrap();
+            let at = writes.iter().position(|(held, _)| held == path);
+            at.map(|at| writes.remove(at).1)
+        };
+        match held {
+            Some(wait) => wait
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .map_err(|_| AppError::internal("the held write was never let go")),
+            None => Ok(()),
+        }
+    }
+
+    fn sha_of(bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    /// Task RW3 (C-6): a send's file is written and synced (up to 32 MB) on a thread for
+    /// blocking work, so the async runtime goes on meanwhile: on a runtime of one thread, a
+    /// task that must run before the write can end still runs, for a picture, a document and
+    /// a mention's text alike.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_sends_file_is_written_off_the_async_runtimes_thread() {
+        let (store, chat, dir) = sending("off-thread").await;
+        let let_go = |path: PathBuf| {
+            let go = hold_write(&path);
+            tokio::spawn(async move { go.send(()).unwrap() })
+        };
+
+        let picture_bytes = png(4, 4);
+        let released = let_go(dir.join(format!("{}.png", sha_of(&picture_bytes))));
+        let worker = PictureWorker::of(PathBuf::from("/no/such/program"));
+        let images = [picture("image/png", &picture_bytes)];
+        let saved = save_images_in(&store, &dir, &worker, chat, &images).await;
+        released.await.unwrap();
+        assert!(saved.is_ok(), "a picture: {saved:?}");
+
+        let text = b"Read me first.\n";
+        let released = let_go(dir.join(format!("{}.txt", sha_of(text))));
+        let saved =
+            save_documents_in(&store, &dir, chat, &[document("notes.txt", text)], shares()).await;
+        released.await.unwrap();
+        assert!(saved.is_ok(), "a document: {saved:?}");
+
+        let mention = "A mention's text.";
+        let released = let_go(dir.join(format!("{}.txt", sha_of(mention.as_bytes()))));
+        let saved = save_text_in(&store, &dir, chat, "note", mention).await;
+        released.await.unwrap();
+        assert!(saved.is_ok(), "a mention: {saved:?}");
+        assert_eq!(store.attachments_for_chat(chat).await.unwrap().len(), 3);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Task M1: an empty attachments folder of its own and a store with one chat.
+    async fn sending(name: &str) -> (store::Store, store::ChatId, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "m1-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = store::Store::open_in_memory().unwrap();
+        let chat = store
+            .create_chat(store::NewChat {
+                title: "t".into(),
+                model_ref: None,
+                system_prompt: None,
+            })
+            .await
+            .unwrap();
+        (store, chat, dir)
+    }
+
+    fn files_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn document(name: &str, bytes: &[u8]) -> DocumentInput {
+        DocumentInput {
+            file_name: name.to_owned(),
+            data: base64::engine::general_purpose::STANDARD.encode(bytes),
+        }
+    }
+
+    fn shares() -> Shares<'static> {
+        Shares {
+            n_ctx: 8192,
+            shared_by: 2,
+            counter: None,
+        }
+    }
+
+    /// Task M1: a send refused for its second picture keeps nothing of the first: no
+    /// attachment of the chat and no file in the attachments folder.
+    #[tokio::test]
+    async fn a_picture_that_cannot_be_read_takes_back_the_pictures_before_it() {
+        let (store, chat, dir) = sending("pictures").await;
+        let worker = PictureWorker::of(PathBuf::from("/no/such/program"));
+        let images = [
+            picture("image/png", &png(4, 4)),
+            picture("image/png", b"not a picture at all"),
+        ];
+        let got = save_images_in(&store, &dir, &worker, chat, &images).await;
+        assert!(got.is_err(), "the second picture is refused");
+        assert_eq!(store.attachments_for_chat(chat).await.unwrap(), []);
+        assert_eq!(files_in(&dir), Vec::<String>::new());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Task M1: a send refused for a file that is neither text nor a PDF keeps nothing of the
+    /// files before it, nor of the refused file itself.
+    #[tokio::test]
+    async fn a_file_that_is_neither_text_nor_a_pdf_leaves_nothing_saved() {
+        let (store, chat, dir) = sending("documents").await;
+        let docs = [
+            document("notes.txt", b"Read me first.\n"),
+            document("data.bin", &[0, 1, 2, 3, 0xff, 0xfe, 0, 0x41]),
+        ];
+        let got = save_documents_in(&store, &dir, chat, &docs, shares()).await;
+        let err = got.expect_err("the binary file is refused");
+        assert!(
+            err.message.contains("neither text nor a PDF"),
+            "{}",
+            err.message
+        );
+        assert_eq!(store.attachments_for_chat(chat).await.unwrap(), []);
+        assert_eq!(files_in(&dir), Vec::<String>::new());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Task M1: what a send saved before a later step refused it is taken back: its
+    /// attachments go, and so does each file no other attachment still uses (a picture sent
+    /// before in the chat stays).
+    #[tokio::test]
+    async fn a_refused_send_takes_back_what_it_saved_and_keeps_what_others_use() {
+        let (store, chat, dir) = sending("take-back").await;
+        let worker = PictureWorker::of(PathBuf::from("/no/such/program"));
+        let sent_before = save_images_in(
+            &store,
+            &dir,
+            &worker,
+            chat,
+            &[picture("image/png", &png(4, 4))],
+        )
+        .await
+        .unwrap();
+        let images = [
+            picture("image/png", &png(4, 4)),
+            picture("image/png", &png(6, 6)),
+        ];
+        let saved = save_images_in(&store, &dir, &worker, chat, &images)
+            .await
+            .unwrap();
+        let docs = [document("notes.txt", b"Read me first.\n")];
+        let saved_docs = save_documents_in(&store, &dir, chat, &docs, shares())
+            .await
+            .unwrap();
+        assert_eq!(files_in(&dir).len(), 3);
+
+        take_back(&store, &[saved, saved_docs].concat()).await;
+
+        let left = store.attachments_for_chat(chat).await.unwrap();
+        assert_eq!(left.len(), 1, "only the picture sent before is left");
+        assert_eq!(Some(left[0].id.0), sent_before[0]["attachment_id"].as_i64());
+        assert_eq!(
+            files_in(&dir),
+            [Path::new(&left[0].bytes_path)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Task FW1: a picture whose row cannot be inserted (here, for a chat that is gone) leaves
+    /// no file of its own behind.
+    #[tokio::test]
+    async fn a_picture_whose_row_is_not_inserted_leaves_no_file() {
+        let (store, _chat, dir) = sending("picture-row").await;
+        let worker = PictureWorker::of(PathBuf::from("/no/such/program"));
+        let gone = store::ChatId(999);
+        let got = save_images_in(
+            &store,
+            &dir,
+            &worker,
+            gone,
+            &[picture("image/png", &png(4, 4))],
+        )
+        .await;
+        assert!(got.is_err(), "no row for a chat that is gone");
+        assert_eq!(files_in(&dir), Vec::<String>::new());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Task FW1: a picture whose row cannot be inserted leaves a file another attachment
+    /// already uses (it did not write it).
+    #[tokio::test]
+    async fn a_picture_whose_row_is_not_inserted_keeps_a_file_it_did_not_write() {
+        let (store, chat, dir) = sending("picture-row-shared").await;
+        let worker = PictureWorker::of(PathBuf::from("/no/such/program"));
+        let image = [picture("image/png", &png(4, 4))];
+        save_images_in(&store, &dir, &worker, chat, &image)
+            .await
+            .unwrap();
+        let before = files_in(&dir);
+        assert_eq!(before.len(), 1);
+        let got = save_images_in(&store, &dir, &worker, store::ChatId(999), &image).await;
+        assert!(got.is_err());
+        assert_eq!(
+            files_in(&dir),
+            before,
+            "the file the chat's picture uses stays"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Task FW1: the same for a mention's text: no file is left when its row is not inserted.
+    #[tokio::test]
+    async fn a_text_whose_row_is_not_inserted_leaves_no_file() {
+        let (store, _chat, dir) = sending("text-row").await;
+        let got = save_text_in(&store, &dir, store::ChatId(999), "calc.py#add", "def add").await;
+        assert!(got.is_err(), "no row for a chat that is gone");
+        assert_eq!(files_in(&dir), Vec::<String>::new());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 0.3.0 (Task VB): two sends of the same bytes at once. This one wrote the file but
+    /// cannot record it; the other found the file in place and recorded it first. The file
+    /// stays, because a row points at it; a file this send wrote that no row points at goes.
+    #[tokio::test]
+    async fn a_file_this_send_wrote_stays_when_another_sends_row_points_at_it() {
+        let (store, chat, dir) = sending("written-shared").await;
+        let shared = dir.join(format!("{}.txt", "ab".repeat(32)));
+        assert!(
+            write_new(&shared, b"def add").unwrap(),
+            "this send wrote it"
+        );
+        store
+            .insert_attachment(store::NewAttachment {
+                chat_id: chat,
+                sha256: "ab".repeat(32),
+                mime: "text/plain".into(),
+                file_name: "calc.py#add".into(),
+                size_bytes: 7,
+                bytes_path: shared.display().to_string(),
+                extracted_text: Some("def add".into()),
+            })
+            .await
+            .unwrap();
+        let alone = dir.join(format!("{}.txt", "cd".repeat(32)));
+        assert!(write_new(&alone, b"def sub").unwrap());
+
+        forget_written(&store, &shared, true).await;
+        forget_written(&store, &alone, true).await;
+
+        assert_eq!(
+            files_in(&dir),
+            [format!("{}.txt", "ab".repeat(32))],
+            "the file the other send's row points at stays; the one no row points at goes"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 0.3.0 (Task VB): a file that cannot be given its own name leaves no file under the
+    /// other name behind, and the send is refused.
+    #[tokio::test]
+    async fn a_failed_rename_leaves_no_tmp_file() {
+        let (_store, _chat, dir) = sending("rename-fails").await;
+        let path = dir.join(format!("{}.png", "ef".repeat(32)));
+        let got = write_new_with(&path, b"picture", |_, _| {
+            Err(std::io::Error::other("the disk said no"))
+        });
+        assert_eq!(got.expect_err("not written").code, "internal");
+        assert_eq!(files_in(&dir), Vec::<String>::new(), "no .tmp is left");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 0.3.0 (Task VB): when the rename fails because another send of the same bytes gave the
+    /// file its name first, the file is there: this send did not write it, and no `.tmp` is
+    /// left.
+    #[tokio::test]
+    async fn a_rename_beaten_by_another_send_keeps_its_file_and_no_tmp() {
+        let (_store, _chat, dir) = sending("rename-beaten").await;
+        let path = dir.join(format!("{}.png", "ef".repeat(32)));
+        let got = write_new_with(&path, b"picture", |_, to| {
+            std::fs::write(to, b"picture")?;
+            Err(std::io::Error::other("the other send was first"))
+        });
+        assert!(
+            !got.expect("the file is there"),
+            "this send did not write it"
+        );
+        assert_eq!(files_in(&dir), [format!("{}.png", "ef".repeat(32))]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 0.3.0 (Task FW2): two sends of the same bytes at once each write their own file under
+    /// another name, so one never gives the other's half-written file its name: the second
+    /// send runs whole while the first is between its write and its rename, and the first
+    /// still finds its own file there. Both are written, one file is left, and no `.tmp`.
+    #[tokio::test]
+    async fn two_sends_of_the_same_bytes_at_once_each_write_their_own_file() {
+        fn the_other_send_runs_now(
+            from: &std::path::Path,
+            to: &std::path::Path,
+        ) -> std::io::Result<()> {
+            let other = write_new_with(to, b"picture", |from, to| std::fs::rename(from, to));
+            assert!(other.expect("the other send"), "the other send wrote it");
+            assert_eq!(
+                std::fs::read(from).ok().as_deref(),
+                Some(&b"picture"[..]),
+                "this send's file is still its own"
+            );
+            std::fs::rename(from, to)
+        }
+        let (_store, _chat, dir) = sending("two-at-once").await;
+        let path = dir.join(format!("{}.png", "ef".repeat(32)));
+        let first = write_new_with(&path, b"picture", the_other_send_runs_now);
+        assert!(first.expect("the first send"), "the first send wrote it");
+        assert_eq!(files_in(&dir), [format!("{}.png", "ef".repeat(32))]);
+        assert_eq!(std::fs::read(&path).unwrap(), b"picture");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 0.3.0 (Task RW2, R2-31): a send's file is on the disk before it is given its own name,
+    /// so a power cut after the rename never leaves an empty or short file under that name.
+    #[tokio::test]
+    async fn a_sends_file_is_on_the_disk_before_it_gets_its_name() {
+        let (_store, _chat, dir) = sending("synced").await;
+        let path = dir.join(format!("{}.png", "aa".repeat(32)));
+        let got = write_new_with(&path, b"picture", |from, to| {
+            if !crate::voice::voices::was_synced(from) {
+                return Err(std::io::Error::other(
+                    "given its name before its bytes were on the disk",
+                ));
+            }
+            std::fs::rename(from, to)
+        });
+        match got {
+            Ok(written) => assert!(written, "this send wrote it"),
+            Err(e) => panic!("not written: {}", e.details),
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), b"picture");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 0.3.0 (Task RW2, R2-31): a file under the name that does not hold as many bytes as the
+    /// send (left empty or short by a power cut) is written again, not trusted for every later
+    /// attachment of the same bytes; one of the right length is used as it is.
+    #[tokio::test]
+    async fn a_damaged_file_under_the_name_is_written_again() {
+        let (_store, _chat, dir) = sending("damaged").await;
+        for (left, label) in [(&b""[..], "empty"), (&b"pict"[..], "short")] {
+            let path = dir.join(format!("{}.png", "bb".repeat(32)));
+            std::fs::write(&path, left).unwrap();
+            assert!(
+                write_new(&path, b"picture").unwrap(),
+                "an {label} file is written again"
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), b"picture", "{label}");
+            assert!(
+                !write_new(&path, b"picture").unwrap(),
+                "a whole file is used as it is"
+            );
+            std::fs::remove_file(&path).unwrap();
+        }
+        assert_eq!(files_in(&dir), Vec::<String>::new(), "no .tmp is left");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 0.3.0 (Task RW2, FW2 leftover): at start, a send's file under its other name that the app
+    /// closed on (or a power cut left) goes once it is ten minutes old, in either name this code
+    /// gives it (`<sha>.<ext>.<pid>-<n>.tmp`, and `<sha>.tmp` from before Task FW2). A newer
+    /// one may be a send of another copy of the app still running, and stays; so does every
+    /// file this code does not name, and anything that is not a file.
+    #[tokio::test]
+    async fn a_sends_file_the_app_closed_on_is_swept_at_start() {
+        let (_store, _chat, dir) = sending("sweep").await;
+        let now = std::time::SystemTime::now();
+        let sha = "cd".repeat(32);
+        let aged = |name: &str, minutes: u64| {
+            let path = dir.join(name);
+            std::fs::write(&path, b"half").unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(now - std::time::Duration::from_secs(minutes * 60))
+                .unwrap();
+        };
+        aged(&format!("{sha}.png.4242-7.tmp"), 11);
+        aged(&format!("{sha}.tmp"), 11);
+        aged(&format!("{sha}.pdf.4242-8.tmp"), 1);
+        aged(&format!("{sha}.png"), 11);
+        aged("notes.tmp", 11);
+        aged(&format!("{}.png.4242-9.tmp", "CD".repeat(32)), 11);
+        aged(&format!("{sha}.png.42x-9.tmp"), 11);
+        std::fs::create_dir(dir.join(format!("{sha}.txt.1-2.tmp"))).unwrap();
+
+        assert_eq!(
+            sweep_temporary(&dir, now),
+            2,
+            "the two old files this code named"
+        );
+
+        let mut left = vec![
+            format!("{sha}.pdf.4242-8.tmp"),
+            format!("{sha}.png"),
+            format!("{sha}.png.42x-9.tmp"),
+            format!("{sha}.txt.1-2.tmp"),
+            format!("{}.png.4242-9.tmp", "CD".repeat(32)),
+            "notes.tmp".to_owned(),
+        ];
+        left.sort();
+        assert_eq!(files_in(&dir), left);
+        assert_eq!(
+            sweep_temporary(&dir.join("gone"), now),
+            0,
+            "no folder yet: nothing to do"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

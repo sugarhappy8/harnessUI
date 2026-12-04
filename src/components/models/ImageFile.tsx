@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Download } from "lucide-react";
 import * as ipc from "../../lib/ipc";
-import type { DownloadGroup, ImageFileOffer, InstalledModel } from "../../lib/types";
+import type { DownloadGroup, ErrorInfo, ImageFileOffer, InstalledModel } from "../../lib/types";
 import { formatBytes } from "../../lib/format";
 import { IMAGE_FILE_WORDS, imageFileProgress } from "../../lib/words";
 import { toErrorInfo, useApp } from "../../store/app";
 import { isLoadedNow, reloadModel } from "../../store/modelChange";
 import { visiblePath } from "../FolderChip";
+import { tokenAction } from "./gated";
 
 /** Whether the model loads with an image file it can read (the "vision" badge). */
 export function seesImages(m: InstalledModel): boolean {
@@ -42,7 +43,8 @@ export function ImageFileLine(props: { model: InstalledModel; onChanged: () => v
   const [finished, setFinished] = useState(false);
   const [triedAgain, setTriedAgain] = useState(false);
   const [starting, setStarting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // What went wrong, whole: a gated repository's next step and its button need more than the message.
+  const [error, setError] = useState<ErrorInfo | null>(null);
   const runtime = useApp((s) => s.runtime);
 
   async function look() {
@@ -51,7 +53,7 @@ export function ImageFileLine(props: { model: InstalledModel; onChanged: () => v
     try {
       setLooked(await ipc.imageFileOffer(m.path));
     } catch (err) {
-      setError(toErrorInfo(err).message);
+      setError(toErrorInfo(err));
     } finally {
       setLooking(false);
     }
@@ -94,7 +96,7 @@ export function ImageFileLine(props: { model: InstalledModel; onChanged: () => v
         onChanged();
       } else if (g.status === "error" || g.status === "cancelled") {
         setDownload(null);
-        setError(g.error?.message ?? "The download stopped. Try again.");
+        setError(g.error ?? { code: "download", message: "The download stopped. Try again.", nextStep: "", details: "" });
       } else {
         setDownload({ id: g.id, done: g.bytesDone, total: g.bytesTotal });
       }
@@ -119,7 +121,7 @@ export function ImageFileLine(props: { model: InstalledModel; onChanged: () => v
       const id = await ipc.downloadImageFile(m.path);
       setDownload({ id, done: 0, total: size });
     } catch (err) {
-      setError(toErrorInfo(err).message);
+      setError(toErrorInfo(err));
     } finally {
       setStarting(false);
     }
@@ -132,12 +134,12 @@ export function ImageFileLine(props: { model: InstalledModel; onChanged: () => v
       setTriedAgain(true);
       onChanged();
     } catch (err) {
-      setError(toErrorInfo(err).message);
+      setError(toErrorInfo(err));
     }
   }
 
   const loadedNow = isLoadedNow(runtime, m.path);
-  const reload = () => void reloadModel(useApp.getState().runtime, true).catch((err) => setError(toErrorInfo(err).message));
+  const reload = () => void reloadModel(useApp.getState().runtime, true).catch((err) => setError(toErrorInfo(err)));
   const reloadButton = loadedNow && (
     <button type="button" onClick={reload} className="underline hover:text-fg">
       Reload
@@ -213,11 +215,20 @@ export function ImageFileLine(props: { model: InstalledModel; onChanged: () => v
     );
   }
   if (error) {
+    // A gated repository: what to do about it, and the page the token goes on one click away.
+    const toSettings = tokenAction(error);
     lines.push(
       <span key="error" className="text-danger" role="alert">
-        {error}
+        {toSettings ? `${error.message} ${error.nextStep}` : error.message}
       </span>,
     );
+    if (toSettings) {
+      lines.push(
+        <button key="settings" type="button" onClick={toSettings.onClick} className={link}>
+          {toSettings.label}
+        </button>,
+      );
+    }
   }
   if (lines.length === 0) return null;
   return <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">{lines}</div>;

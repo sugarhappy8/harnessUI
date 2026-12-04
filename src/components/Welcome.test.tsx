@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { RuntimeStatus } from "../lib/types";
 
 vi.mock("../lib/ipc", () => ({ isTauri: () => false }));
@@ -122,6 +122,20 @@ describe("the welcome screen", () => {
     const box = screen.getByLabelText("Message") as HTMLTextAreaElement;
     expect(box.value).toBe("Run the tests in my project folder and fix whatever fails.");
     expect(onSend).not.toHaveBeenCalled();
+  });
+
+  // [0.3.0 F6] The foot said "Every action needs your approval" under a paragraph that said
+  // Allow all and Full access switch the asking off.
+  it("its foot says when the model asks, and nothing else on the screen says it again", () => {
+    useApp.setState({ runtime: null, modelOptions: [] });
+    render(<Welcome />);
+    const foot = screen.getByRole("list");
+    expect(within(foot).getByText("It asks before it changes anything, unless you choose Allow all or Full access.")).toBeTruthy();
+    expect(within(foot).getByText("Works offline, no account")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("Every action needs your approval");
+    // [fix round 1] Said once on the screen: the paragraph under the heading leaves it to the foot.
+    expect(screen.getAllByText(/asks before it changes anything/)).toHaveLength(1);
+    expect(screen.getByText("Start a new chat or pick one from the list. The model runs on this computer.")).toBeTruthy();
   });
 
   // The end-to-end tests click buttons by their label, first match in the page. An idea

@@ -20,7 +20,17 @@ use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
 mod compare;
-use compare::{Hub as _, LiveHub};
+// 0.3.0 (V9): Voice's search reads its files through the same session cache.
+pub(crate) use compare::{Hub, LiveHub, is_commit, remember_up_to};
+// 0.3.0 (F7): what the runner makes of one file, from the file's own first bytes.
+pub(crate) mod file_check;
+// 0.3.0 (F7): what a repository's page says of its model and its files before a click.
+mod page;
+pub(crate) use page::installed_verdict;
+use page::{known_checks, page_checks};
+// 0.3.0 (V9): and under the same remembered rate limit and wait.
+pub(crate) use page::{FILE_CHECK_WAIT, RATE_LIMIT, RateLimit};
+pub(crate) use page::{page_kind, template_flags};
 // 0.0.7 (P2): which image file a load uses, ones that could not be read, downloading one.
 pub mod image_file;
 
@@ -37,7 +47,7 @@ pub(crate) fn hf_error(e: HfError) -> AppError {
         HfError::NeedsToken => (
             "hf_needs_token",
             "This model is gated.",
-            "Add a Hugging Face token in Settings → Models.",
+            "Add a Hugging Face token in Settings → Hugging Face.",
         ),
         HfError::NeedsTerms => (
             "hf_needs_terms",
@@ -258,6 +268,12 @@ pub struct VariantView {
     pub fit: Option<models::FitResult>,
     pub installed: bool,
     pub has_checksum: bool,
+    /// 0.3.0 (F7): what this file's own first bytes say: what the click on Download would find.
+    /// Set when the page is made only where it is known without a request ([`known_checks`]);
+    /// `None` otherwise, and the webview asks `hub_file_checks` for the rest once the page
+    /// shows (the row says "Checking…", then the verdict or "Not checked yet"). The click
+    /// reads the file first in any case.
+    pub check: Option<file_check::FileCheck>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -292,10 +308,15 @@ pub async fn hub_repo(
     ctx: Option<u64>,
 ) -> AppResult<RepoView> {
     let client = hf_client(&app).await?;
-    let detail = client.repo(&repo_id, None).await.map_err(hf_error)?;
-    // 0.0.6: the comparison reuses this listing and header instead of asking again.
+    let detail = RATE_LIMIT
+        .noted(client.repo(&repo_id, None).await)
+        .map_err(hf_error)?;
+    // 0.0.6: the comparison reuses this listing and header instead of asking again. 0.3.0
+    // (F7): so do the checks of the page's files, which ask for it at its commit.
     let live = LiveHub::new(Some(client.clone()));
-    live.remember_listing(None, Arc::new(detail.clone()));
+    let listed = Arc::new(detail.clone());
+    live.remember_listing(None, listed.clone());
+    live.remember_listing(Some(&detail.commit), listed);
     let classified = models::classify(&detail.files);
     let fit_context = ctx
         .unwrap_or(u64::from(
@@ -305,15 +326,49 @@ pub async fn hub_repo(
 
     // Read the header of the smallest variant to get the model's real parameters (once
     // per commit in a session: headers at a commit never change).
-    let summary = match classified.variants.iter().min_by_key(|v| v.total_size) {
-        Some(v) => live
-            .head(&detail.id, &detail.commit, &v.first_file().path)
-            .await
-            .ok()
-            .map(|s| (*s).clone()),
-        None => None,
+    let smallest = classified
+        .variants
+        .iter()
+        .min_by_key(|v| v.total_size)
+        .map(|v| v.first_file().path.clone());
+    let head = async {
+        match &smallest {
+            Some(file) => RATE_LIMIT
+                .noted(live.head(&detail.id, &detail.commit, file).await)
+                .ok()
+                .map(|s| (*s).clone()),
+            None => None,
+        }
     };
-    let card = client.model_card(&detail.id, &detail.commit).await.ok();
+    let (summary, card) = tokio::join!(head, client.model_card(&detail.id, &detail.commit));
+    let card = RATE_LIMIT.noted(card).ok();
+    // 0.3.0 (F7): each row says what the click on it would find where that is known without a
+    // request: the smallest file's header was read at length, and other files may have been
+    // read earlier in this session. The page does not wait for the rest: the webview asks for
+    // them once it shows (`hub_file_checks`).
+    // A kind the pinned list lacks is judged as the load judges it (Task RW3).
+    let newer = newer_kinds_now(&state).await;
+    let files: Vec<&str> = classified
+        .variants
+        .iter()
+        .map(|v| v.first_file().path.as_str())
+        .collect();
+    let mut checks: std::collections::HashMap<&str, Option<file_check::FileCheck>> = files
+        .iter()
+        .copied()
+        .zip(known_checks(
+            &live,
+            &detail.id,
+            &detail.commit,
+            &files,
+            newer,
+        ))
+        .collect();
+    if let (Some(file), Some(summary)) = (&smallest, &summary) {
+        // The smallest file's header was read at length: judged from it, no second read.
+        let check = file_check::Kind::of_summary(summary).and_then(|kind| kind.check(newer));
+        checks.insert(file.as_str(), check);
+    }
     let (target, _) = detect(&state).await;
     let dir = models_dir(&app).await;
     let projector = classified.projectors.first().cloned();
@@ -374,19 +429,14 @@ pub async fn hub_repo(
             fit,
             installed,
             has_checksum: v.files.iter().all(|f| f.sha256.is_some()),
+            check: checks.get(v.first_file().path.as_str()).copied().flatten(),
         });
     }
-    // The page claims "this version can't open it" only on evidence that holds together: the
-    // smallest file's header and Hugging Face's listing (`arch::page_architecture`). A header
-    // with no kind is not read, and two that disagree claim nothing.
-    let judged = models::arch::page_architecture(
-        summary.as_ref().map(|s| s.architecture.as_str()),
-        detail.gguf.as_ref().and_then(|g| g.architecture.as_deref()),
-        detail.info.pipeline_tag.as_deref(),
-    )
-    // A file in an early layout of a kind the engine knows (an early Inkling 2 upload) still
-    // cannot load; no update brings it, and the name alone would have said it can.
-    .with_layout(summary.as_ref().is_some_and(|s| s.older_layout));
+    let judged = page_kind(summary.as_ref(), &detail, newer);
+    let (template_tools, template_thinking) = template_flags(
+        summary.as_ref(),
+        (detail.template_tools, detail.template_thinking),
+    );
     Ok(RepoView {
         architecture_supported: judged.supported,
         cant_open_why: judged.why,
@@ -396,12 +446,8 @@ pub async fn hub_repo(
             .and_then(|s| s.context_length)
             .or(detail.gguf.as_ref().and_then(|g| g.context_length)),
         parameters: detail.gguf.as_ref().and_then(|g| g.parameters),
-        template_tools: summary
-            .as_ref()
-            .map_or(detail.template_tools, |s| s.template_tools),
-        template_thinking: summary
-            .as_ref()
-            .map_or(detail.template_thinking, |s| s.template_thinking),
+        template_tools,
+        template_thinking,
         id: detail.id,
         commit: detail.commit,
         gated: detail.gated,
@@ -412,6 +458,38 @@ pub async fn hub_repo(
         card,
         fit_context,
     })
+}
+
+/// 0.3.0 (F7): what the click on Download would find for each file of a repository's page, by
+/// the path of each row's first file, read after the page shows so that it never waits for
+/// them: the webview asks once the page shows and fills its rows in with the answer.
+/// `revision` is the commit the page showed. A file not read (in time, past the page's share,
+/// or while Hugging Face limits this network) has no verdict: its row says "Not checked yet".
+#[tauri::command]
+pub async fn hub_file_checks(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    repo_id: String,
+    revision: String,
+) -> AppResult<std::collections::BTreeMap<String, Option<file_check::FileCheck>>> {
+    crate::commands::only_main_window(window.label())?;
+    if !compare::is_commit(&revision) {
+        return Err(AppError::bad_request(
+            "The files of a page are checked at the commit it showed.",
+        ));
+    }
+    let live = LiveHub::new(Some(hf_client(&app).await?));
+    let newer = newer_kinds_now(&app.state::<AppState>()).await;
+    page_checks(
+        &live,
+        &RATE_LIMIT,
+        &repo_id,
+        &revision,
+        newer,
+        FILE_CHECK_WAIT,
+    )
+    .await
+    .map_err(hf_error)
 }
 
 // ---- Token ------------------------------------------------------------------
@@ -538,14 +616,16 @@ async fn start_group(
             e.to_string(),
         )
     })?;
-    // 0.1.0: a file there that an installed picture or video model uses at another revision
-    // is never replaced: this file then goes to a place of its own.
+    // 0.1.0: a file there that an installed picture or video model (0.3.0: or voice model)
+    // uses at another revision is never replaced: this file then goes to a place of its own.
     let state = app.state::<AppState>();
-    let used = gen_files_used(
+    let mut used = gen_files_used(
         &state.store.list_gen_models().await?,
         &state.store.list_gen_loras().await?,
         None,
     );
+    // 0.3.0: nor one a voice model uses.
+    used.extend(crate::voice::models::voice_files_used(&state.store, &dir).await?);
     let mut files = Vec::new();
     for f in model_files.iter().chain(projector) {
         let dest = download_destination(&dir, repo, &f.path, commit, f.sha256.as_deref(), &used)
@@ -566,6 +646,7 @@ async fn start_group(
         generator: None,
         file_only: false,
         lora: None,
+        voice: None,
     };
     let manager = app.state::<Arc<DownloadManager>>().inner().clone();
     manager.start(app, meta, files).await
@@ -593,12 +674,14 @@ pub async fn download_start(
         .ok_or_else(|| AppError::not_found("model file"))?;
     // The click judges the file: its own header is the exact witness, where the page judged by
     // the smallest file's and the listing's. A header that cannot be read (offline, rate
-    // limited) says nothing, and the load will still check it.
+    // limited) says nothing, and the load will still check it. A kind the pinned list lacks
+    // is judged as the load judges it (Task RW3).
     let live = LiveHub::new(Some(client.clone()));
+    let newer = newer_kinds_now(&app.state::<AppState>()).await;
     if let Ok(head) = live
         .head(&detail.id, &detail.commit, &variant.first_file().path)
         .await
-        && let Some(refusal) = download_refusal(&head, dev_engine())
+        && let Some(refusal) = download_refusal(&head, newer)
     {
         return Err(refusal);
     }
@@ -997,6 +1080,10 @@ pub struct InstalledModelDto {
     pub projector_path: Option<String>,
     pub summary: Option<serde_json::Value>,
     pub architecture_supported: Option<bool>,
+    /// 0.3.0 (F7): set with `architecture_supported == Some(false)` when no newer version
+    /// would change it (a speech or picture model, a file in an early layout): the row says
+    /// what the model's page says, not that a newer version may open it.
+    pub cant_open_why: Option<models::arch::Why>,
     /// The path the model loaded or loading now was loaded with, when it is this row's
     /// file under any spelling (a link, a mapped drive), so Delete asks before unloading it
     /// (0.0.6 item 8). Sent only then.
@@ -1036,11 +1123,27 @@ pub async fn list_installed_models(
     let all = state.store.list_models().await?;
     let models_dir = models_dir(&app).await;
     let in_use = InUse::of(&all);
-    let gen_files = state.store.gen_model_files().await?;
+    let gen_files = app_model_files(&state.store, &models_dir).await?;
+    // 0.3.0 (F7): what each file's own first bytes say about its kind and layout, read once
+    // in a session and off this thread; the list never waits for a slow disk.
+    let kinds = file_check::local_kinds(
+        all.iter().map(|m| m.path.clone()).collect(),
+        file_check::LIST_WAIT,
+    )
+    .await;
+    // A kind the pinned list lacks: judged as the load judges it (Task RW2).
+    let newer = newer_kinds_now(&state).await;
     let mut out = Vec::new();
     for m in all {
-        let stored: StoredSummary =
+        let mut stored: StoredSummary =
             serde_json::from_value(m.gguf_summary.clone()).unwrap_or_default();
+        let file = kinds.get(&m.path);
+        let (architecture_supported, cant_open_why) =
+            installed_verdict(stored.architecture.as_deref(), file, newer);
+        // A row saved without its kind names the one its file gives, for the row's words.
+        if stored.architecture.is_none() {
+            stored.architecture = file.map(|kind| kind.name.clone());
+        }
         let preview = match m.source {
             ModelSource::Download => delete_preview(&m, &models_dir, |f| {
                 in_use.by_other_than(m.id, f) || used_elsewhere(&[], &gen_files, f)
@@ -1059,10 +1162,8 @@ pub async fn list_installed_models(
                 ModelSource::Import => "import".into(),
             },
             projector_path: image.path,
-            architecture_supported: stored
-                .architecture
-                .as_deref()
-                .map(models::arch::is_supported),
+            architecture_supported,
+            cant_open_why,
             summary: stored
                 .architecture
                 .is_some()
@@ -1087,44 +1188,68 @@ pub(crate) fn dev_engine() -> bool {
     std::env::var_os(runtime::llama::backend::DEV_OVERRIDE_ENV).is_some_and(|v| !v.is_empty())
 }
 
+/// Whether a kind the pinned build's list lacks may open, for the lists that have no load plan
+/// (the chat's model list, Models → Installed): [`file_check::newer_kinds_may_open`] for the
+/// backend a load with the saved defaults starts on (`load_settings::start_backend`), from the
+/// backend probes made so far (`probed`), so a list never waits for a probe (Task RW2).
+pub(crate) async fn newer_kinds_for_lists(
+    store: &store::Store,
+    probed: Option<&[(runtime::Backend, runtime::ProbeResult)]>,
+) -> bool {
+    let defaults = crate::load_settings::read_defaults(store).await.settings;
+    file_check::newer_kinds_may_open(
+        dev_engine(),
+        crate::load_settings::start_backend(&defaults, probed),
+    )
+}
+
+/// [`newer_kinds_for_lists`] with the app's saved defaults and the backend probes made so far:
+/// the value every judge of a kind the pinned list lacks uses, from the chat's model list and
+/// Installed to a repository's page, its Download click and Compare (Task RW3).
+async fn newer_kinds_now(state: &AppState) -> bool {
+    newer_kinds_for_lists(&state.store, state.runtime.probed_backends().as_deref()).await
+}
+
 /// Why a file must not be downloaded as a chat model, from its own header (the exact witness):
 /// nothing is downloaded for what the chat cannot open. `None`: it may be. The words are the
-/// page's (`CANT_OPEN` in `words.ts`), each with "Nothing was downloaded". With a development
-/// engine (`dev_engine`) a kind the list lacks is let through: that engine may know it.
-pub(crate) fn download_refusal(s: &ModelSummary, dev_engine: bool) -> Option<AppError> {
-    let kind = s.architecture.trim();
-    if kind.is_empty() || kind == "unknown" {
+/// page's (`CANT_OPEN` in `words.ts`), each with "Nothing was downloaded". Where a kind the
+/// list lacks may open (`newer_kinds`: [`newer_kinds_for_lists`], the engine a load starts on,
+/// ROCm or a development engine, may know it), it is let through.
+///
+/// The judge is `file_check`'s, the one an Installed row and the chat's model list ask too, so
+/// what they say of a file is what this click does. A header that names no kind is refused
+/// here: it was read at length, and nothing in it says what the file is.
+pub(crate) fn download_refusal(s: &ModelSummary, newer_kinds: bool) -> Option<AppError> {
+    use file_check::FileCheck;
+    let Some(kind) = file_check::Kind::of_summary(s) else {
         return Some(AppError::new(
             "cant_open",
             "This file does not say what kind of model it is, so this version can't open it.",
             "Pick another file. Nothing was downloaded.",
             String::new(),
         ));
-    }
-    if models::arch::is_speech(kind) {
-        return Some(crate::studio::errors::speech_model());
-    }
-    if models::arch::is_diffusion(kind) {
-        return Some(crate::studio::errors::picture_model());
-    }
-    if s.older_layout {
-        let mut e = early_layout_refusal();
-        e.next_step.push_str(" Nothing was downloaded.");
-        return Some(e);
-    }
-    if !dev_engine && !models::arch::is_supported(kind) {
-        return Some(AppError::new(
+    };
+    match kind.check(newer_kinds)? {
+        FileCheck::Opens => None,
+        FileCheck::Speech => Some(crate::studio::errors::speech_model()),
+        FileCheck::Voice => Some(crate::studio::errors::voice_model()),
+        FileCheck::Picture => Some(crate::studio::errors::picture_model()),
+        FileCheck::Layout => {
+            let mut e = early_layout_refusal();
+            e.next_step.push_str(" Nothing was downloaded.");
+            Some(e)
+        }
+        FileCheck::UnknownKind => Some(AppError::new(
             "cant_open",
             "This version can't open this model yet.",
             "Check for updates, or pick another model. Nothing was downloaded.",
-            kind.to_string(),
-        ));
+            kind.name,
+        )),
     }
-    None
 }
 
 /// A file in an early layout (an early Inkling 2 upload): an update does not change it.
-fn early_layout_refusal() -> AppError {
+pub(crate) fn early_layout_refusal() -> AppError {
     AppError::new(
         "cant_open",
         "This file is in an early layout this version can't read.",
@@ -1136,13 +1261,15 @@ fn early_layout_refusal() -> AppError {
 /// 0.1.0 Studio: why a file cannot join the chat list as a model: it is a picture or video
 /// model, by its architecture (when it names one) or its own tensor table (most such files
 /// name none), or a speech or sound model, by its architecture (the runner opens some of
-/// those, and the chat then fails on its first message).
+/// those, and the chat then fails on its first message); 0.3.0: one Voice runs says so.
 pub(crate) fn diffusion_import_refusal(
     arch: Option<&str>,
     shapes: &[models::TensorShape],
 ) -> Option<AppError> {
-    if arch.is_some_and(models::arch::is_speech) {
-        return Some(crate::studio::errors::speech_model());
+    match arch.and_then(models::arch::speech_why) {
+        Some(models::arch::Why::Voice) => return Some(crate::studio::errors::voice_model()),
+        Some(_) => return Some(crate::studio::errors::speech_model()),
+        None => {}
     }
     (arch.is_some_and(models::arch::is_diffusion)
         || models::gen_search::looks_like_diffusion(shapes))
@@ -1311,7 +1438,7 @@ async fn remove_installed(
             .into_iter()
             .filter(|m| m.id != rec.id)
             .collect();
-        let gen_files = store.gen_model_files().await?;
+        let gen_files = app_model_files(store, models_dir).await?;
         removal_plan_with(rec, models_dir, |f| used_elsewhere(&others, &gen_files, f))
     } else {
         Removal::default()
@@ -1518,9 +1645,10 @@ fn kept_note(removal: &Removal) -> Option<String> {
 
 /// What Delete with files may not remove from a chat model (0.1.0 Studio): a file another
 /// installed chat model uses ([`used_by_installed`], `others`), or any part file of an
-/// installed picture or video model (`gen_files`, as `Store::gen_model_files` gives them;
-/// FLUX.2 klein's text encoder is the same file as a common chat download). Paths are
-/// compared as [`crate::model_options::same_file`] does.
+/// installed picture or video model (`gen_files`, as [`app_model_files`] gives them; FLUX.2
+/// klein's text encoder is the same file as a common chat download), or (0.3.0) either file
+/// of a voice model, which [`app_model_files`] lists too. Paths are compared as
+/// [`crate::model_options::same_file`] does.
 pub(crate) fn used_elsewhere(
     others: &[store::ModelRecord],
     gen_files: &BTreeSet<String>,
@@ -1531,6 +1659,19 @@ pub(crate) fn used_elsewhere(
         || gen_files
             .iter()
             .any(|g| crate::model_options::same_file(g, &spelled))
+}
+
+/// The files of the installed models that are not chat models (0.3.0): every part file of a
+/// picture or video model (`Store::gen_model_files`) and both files of every voice model, each
+/// where it is (`voice::models::voice_model_paths`): what every delete in the models folder
+/// counts as in use beside the chat models' files ([`used_elsewhere`]'s `gen_files`).
+pub(crate) async fn app_model_files(
+    store: &store::Store,
+    models_dir: &Path,
+) -> AppResult<BTreeSet<String>> {
+    let mut files = store.gen_model_files().await?;
+    files.extend(crate::voice::models::voice_model_paths(store, models_dir).await?);
+    Ok(files)
 }
 
 /// 0.1.0: a file an installed model uses, with the SHA-256 recorded for it (`None` when none
@@ -1978,6 +2119,7 @@ async fn compare_known<'a>(
         usable_bytes: hardware.usable_bytes,
         results: compare::local_results(&profiles, &bench),
         plans: StatePlans(state),
+        newer_kinds: newer_kinds_now(state).await,
     })
 }
 
@@ -2040,6 +2182,159 @@ mod tests {
         models::gguf::testing::shapes(fixture)
     }
 
+    /// A gated model's next step names the Settings page the token goes on.
+    #[test]
+    fn a_gated_model_sends_the_user_to_the_hugging_face_page() {
+        let e = hf_error(HfError::NeedsToken);
+        assert_eq!(
+            (e.code.as_str(), e.message.as_str(), e.next_step.as_str()),
+            (
+                "hf_needs_token",
+                "This model is gated.",
+                "Add a Hugging Face token in Settings → Hugging Face."
+            )
+        );
+    }
+
+    /// The string values of the block `export const <name> = { … }` in the webview's words,
+    /// by key.
+    fn words_block(name: &str) -> Vec<(&'static str, &'static str)> {
+        const WORDS: &str = include_str!("../../src/lib/words.ts");
+        let start = format!("export const {name} = {{");
+        let block = WORDS
+            .split_once(&start)
+            .unwrap_or_else(|| panic!("words.ts has no {name}"))
+            .1;
+        let block = block.split_once("\n}").expect("the block's end").0;
+        block
+            .lines()
+            .filter_map(|line| {
+                let (key, value) = line.trim().split_once(": \"")?;
+                let is_key = key.chars().all(|c| c.is_alphanumeric() || c == '_');
+                is_key.then_some((key, value.split_once('"')?.0))
+            })
+            .collect()
+    }
+
+    /// The pages the Settings dialog has, read from the dialog itself: the label of each of
+    /// its tabs.
+    fn settings_pages() -> Vec<&'static str> {
+        const DIALOG: &str = include_str!("../../src/components/SettingsDialog.tsx");
+        let pages: Vec<&str> = DIALOG
+            .lines()
+            .filter_map(|line| {
+                let tab = line.trim().strip_prefix("<Tabs.Trigger value=\"")?;
+                let label = tab.split_once('>')?.1.strip_suffix("</Tabs.Trigger>")?;
+                // A section's own name in the words (`{STUDIO_NAV.name}`, `{VOICE_NAV.name}`).
+                let nav = label
+                    .strip_prefix('{')
+                    .and_then(|l| l.strip_suffix(".name}"))
+                    .filter(|block| block.ends_with("_NAV"));
+                Some(match nav {
+                    Some(block) => words_block(block)
+                        .into_iter()
+                        .find_map(|(key, value)| (key == "name").then_some(value))
+                        .unwrap_or_else(|| panic!("{block} has no name")),
+                    None => {
+                        assert!(!label.contains(['{', '<']), "a tab's label: {label}");
+                        label
+                    }
+                })
+            })
+            .collect();
+        // No tab was skipped for being written another way.
+        assert_eq!(pages.len(), DIALOG.matches("<Tabs.Trigger").count());
+        assert!(pages.contains(&"General") && pages.contains(&"Hugging Face"));
+        assert!(pages.contains(&"Studio") && pages.contains(&"Voice"));
+        pages
+    }
+
+    /// Every `.rs` file under `dir`.
+    fn rust_files(dir: &Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                rust_files(&path, found);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                found.push(path);
+            }
+        }
+    }
+
+    /// Wherever the app's text sends the user to a page of Settings, as
+    /// "Settings → Hugging Face" does, there is a page of that name: one of the Settings
+    /// dialog's, or a section of Studio's side panel, which is called Settings too. A message
+    /// never names a page that is not there. This reads the Rust sources, where every error's
+    /// text is written, so a comment that names a page is held to the same list.
+    #[test]
+    fn every_settings_page_the_text_names_exists() {
+        let mut pages = settings_pages();
+        // Studio's side panel: a model's files are chosen in its Files section.
+        let panel = words_block("STUDIO_PANEL");
+        assert!(panel.contains(&("title", "Settings")));
+        pages.extend(
+            panel
+                .into_iter()
+                .filter(|(key, _)| *key != "title")
+                .map(|(_, section)| section),
+        );
+        // Another program's settings are not this app's (macOS's System Settings).
+        const NOT_THIS_APP: [&str; 1] = ["System "];
+        // Written in two pieces so that this file's own lines are not read as mentions.
+        let arrows = ["\u{2192}", "->"].map(|arrow| format!("Settings {arrow}"));
+
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        rust_files(&manifest.join("src"), &mut files);
+        rust_files(&manifest.join("../crates"), &mut files);
+        let mut mentions = 0;
+        let mut wrong = Vec::new();
+        for file in &files {
+            let text = std::fs::read_to_string(file).unwrap();
+            for arrow in &arrows {
+                for (at, _) in text.match_indices(arrow.as_str()) {
+                    let before = &text[..at];
+                    // A name that only ends in "Settings" (a type's, a component's).
+                    let part_of_a_name =
+                        before.ends_with(|c: char| c.is_alphanumeric() || c == '_');
+                    if part_of_a_name || NOT_THIS_APP.iter().any(|p| before.ends_with(p)) {
+                        continue;
+                    }
+                    mentions += 1;
+                    // The page's name follows the arrow, on the next line of a comment or of
+                    // a string when the line was full.
+                    let rest = text[at + arrow.len()..]
+                        .trim_start_matches(|c: char| c.is_whitespace() || "/!*\\".contains(c));
+                    let named = pages.iter().any(|page| {
+                        rest.strip_prefix(page)
+                            .is_some_and(|after| !after.starts_with(char::is_alphanumeric))
+                    });
+                    if !named {
+                        let line = before.matches('\n').count() + 1;
+                        let words: String = rest.chars().take(30).collect();
+                        wrong.push(format!(
+                            "{}:{line}: {arrow} {}",
+                            file.strip_prefix(manifest).unwrap_or(file).display(),
+                            words.lines().next().unwrap_or_default()
+                        ));
+                    }
+                }
+            }
+        }
+        // The sources were found and read.
+        assert!(
+            mentions > 50,
+            "{mentions} mentions in {} files",
+            files.len()
+        );
+        assert!(
+            wrong.is_empty(),
+            "No page of Settings has these names (the pages there are: {}):\n{}",
+            pages.join(", "),
+            wrong.join("\n")
+        );
+    }
+
     /// 0.1.0 Studio: a picture or video model never joins the chat list, whether its file
     /// names an architecture or (leejet's files) has no metadata at all.
     #[test]
@@ -2057,13 +2352,26 @@ mod tests {
     /// (Kokoro, Moshi): the chat would load it and fail on the first message.
     #[test]
     fn importing_a_speech_model_says_it_can_not_chat() {
-        for arch in ["kokoro", "whisper", "moshi"] {
+        for arch in ["whisper", "moshi", "qwen3-tts"] {
             let e = diffusion_import_refusal(Some(arch), &[]).unwrap();
             assert_eq!(e.code, "speech_model", "{arch}");
             assert_eq!(e.message, "This is a speech or sound model.");
             assert_eq!(
                 e.next_step,
                 "It can't chat, and nothing in this app uses it."
+            );
+        }
+    }
+
+    /// 0.3.0 Voice: a speech model of a family Voice runs says where it goes instead.
+    #[test]
+    fn importing_a_voice_model_says_get_it_in_voice() {
+        for arch in ["kokoro", "tiny-voca", "qwen3tts", "pockettts"] {
+            let e = diffusion_import_refusal(Some(arch), &[]).unwrap();
+            assert_eq!(
+                (e.code.as_str(), e.message.as_str(), e.next_step.as_str()),
+                ("voice_model", "This is a voice model.", "Get it in Voice."),
+                "{arch}"
             );
         }
     }
@@ -2112,6 +2420,10 @@ mod tests {
         // Not for chat: the same words as the page's box and the import's refusal.
         assert_eq!(
             refusal(header_of("kokoro"), false).unwrap().code,
+            "voice_model"
+        );
+        assert_eq!(
+            refusal(header_of("whisper"), false).unwrap().code,
             "speech_model"
         );
         assert_eq!(
@@ -2242,11 +2554,12 @@ mod tests {
         assert!(err.message.contains("up to 4"), "{}", err.message);
     }
 
-    /// Both comparison commands check the calling window first.
+    /// Both comparison commands, and the checks of a repository page's files (0.3.0 F7), check
+    /// the calling window first.
     #[test]
-    fn comparison_commands_check_the_window_first() {
+    fn these_commands_check_the_window_first() {
         let source = include_str!("hub.rs");
-        for name in ["catalog_list", "compare_facts"] {
+        for name in ["catalog_list", "compare_facts", "hub_file_checks"] {
             let start = source
                 .find(&format!("pub async fn {name}("))
                 .unwrap_or_else(|| panic!("{name}"));
@@ -2850,6 +3163,52 @@ mod tests {
             .await
             .unwrap();
         assert!(!encoder.exists());
+    }
+
+    /// 0.3.0 Voice: a voice model's file can be a chat download's file too, in the same repo
+    /// folder. Delete with files of the chat model keeps it while the voice model is installed;
+    /// once it is not, the file goes with the chat model.
+    #[tokio::test]
+    async fn deleting_a_chat_model_keeps_a_file_a_voice_model_uses() {
+        let root = scratch();
+        let models = root.0.join("models");
+        let repo = models.join("ggml-org").join("Kokoro-82M-GGUF");
+        std::fs::create_dir_all(&repo).unwrap();
+        let shared = repo.join("Kokoro-82M-F32.gguf");
+        std::fs::write(&shared, vec![0u8; 700]).unwrap();
+        let chat = downloaded(1, &shared, None);
+        let store = store::Store::open_in_memory().unwrap();
+        let file = |path: &str| store::VoiceFile {
+            path: path.to_owned(),
+            size: 700,
+            sha256: "a".repeat(64),
+            local: false,
+        };
+        store
+            .insert_voice_model(crate::voice::models::tests::row(
+                "catalog:kokoro-82m-f32",
+                file("ggml-org/Kokoro-82M-GGUF/Kokoro-82M-F32.gguf"),
+                file("ggml-org/Kokoro-82M-GGUF/mmproj-Kokoro-82M-F16.gguf"),
+            ))
+            .await
+            .unwrap();
+        let none = || None::<std::future::Ready<()>>;
+        let rec = on_the_list(&store, &chat).await;
+        remove_installed(&store, &rec, true, &models, none())
+            .await
+            .unwrap();
+        assert!(shared.exists(), "the voice model still uses it");
+        assert!(store.get_model(rec.id).await.unwrap().is_none());
+
+        store
+            .delete_voice_model("catalog:kokoro-82m-f32")
+            .await
+            .unwrap();
+        let rec = on_the_list(&store, &chat).await;
+        remove_installed(&store, &rec, true, &models, none())
+            .await
+            .unwrap();
+        assert!(!shared.exists());
     }
 
     async fn on_the_list(store: &store::Store, rec: &store::ModelRecord) -> store::ModelRecord {

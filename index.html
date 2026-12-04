@@ -5,9 +5,118 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="x-dns-prefetch-control" content="off" />
     <title>App</title>
+    <!-- Sets the theme chosen in the app on <html> before the first paint, so the startup
+         animation below is in its colours, not only the system's. A file, not inline: the CSP
+         allows no inline script. Without it the splash shows in the system's colours. -->
+    <script src="/theme-boot.js"></script>
+    <!-- The startup animation. It is here, not in the stylesheet, so it shows from the first
+         paint, before any script has run. It needs no script to go away: once the app has
+         drawn into #root, the last two rules hide it and stop its halo. Colours fall back to the app's own values
+         until the stylesheet has loaded. The gradient is the one of .brand-gradient in
+         src/styles.css. If the app never draws (its script fails to load), the mark stays,
+         where there used to be an empty window. src/splash.test.ts pins what it promises. -->
+    <style>
+      #splash {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483647;
+        display: grid;
+        place-items: center;
+        background: var(--bg, #fbfbfd);
+        pointer-events: none;
+        transition: opacity 0.2s ease-out, visibility 0s linear 0.2s;
+      }
+      .splash-rise {
+        position: relative;
+        width: 56px;
+        height: 56px;
+        animation: splash-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      .splash-mark,
+      .splash-halo {
+        position: absolute;
+        background: linear-gradient(135deg, var(--accent, #4f56d9), var(--accent-2, #9a4fe0));
+      }
+      .splash-mark {
+        inset: 0;
+        display: grid;
+        place-items: center;
+        border-radius: 16px;
+        color: #fff;
+      }
+      .splash-halo {
+        inset: -10px;
+        border-radius: 26px;
+        filter: blur(18px);
+        opacity: 0.3;
+        animation: splash-breathe 1.6s ease-in-out 0.3s infinite alternate backwards;
+      }
+      /* Dark: the system's, unless Light was chosen in the app, and Dark when it was chosen
+         (data-theme, set by theme-boot.js), as src/styles.css does for the app. */
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) #splash {
+          background: var(--bg, #0e0f13);
+        }
+        :root:not([data-theme="light"]) .splash-mark,
+        :root:not([data-theme="light"]) .splash-halo {
+          background: linear-gradient(135deg, var(--accent, #8b93ff), var(--accent-2, #c084fc));
+        }
+      }
+      :root[data-theme="dark"] #splash {
+        background: var(--bg, #0e0f13);
+      }
+      :root[data-theme="dark"] .splash-mark,
+      :root[data-theme="dark"] .splash-halo {
+        background: linear-gradient(135deg, var(--accent, #8b93ff), var(--accent-2, #c084fc));
+      }
+      @keyframes splash-rise {
+        from {
+          opacity: 0;
+          transform: translateY(6px) scale(0.96);
+        }
+      }
+      @keyframes splash-breathe {
+        from {
+          opacity: 0.18;
+          transform: scale(0.92);
+        }
+        to {
+          opacity: 0.42;
+          transform: scale(1.06);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #splash,
+        #splash * {
+          animation: none;
+          transition: none;
+        }
+      }
+      #root:not(:empty) ~ #splash {
+        opacity: 0;
+        visibility: hidden;
+      }
+      /* Once the app has drawn nothing in the splash moves, so the page is never woken again to
+         draw a halo no one sees. The fade above is #splash's own transition: it still runs, and
+         the splash is hidden when it ends. */
+      #root:not(:empty) ~ #splash * {
+        animation: none;
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+    <div id="splash" aria-hidden="true">
+      <div class="splash-rise">
+        <div class="splash-halo"></div>
+        <div class="splash-mark">
+          <svg width="35" height="35" viewBox="0 0 24 24" fill="none">
+            <rect x="2.5" y="4" width="13" height="10.5" rx="3" fill="currentColor" />
+            <rect x="9.5" y="10" width="12" height="9.5" rx="3" fill="currentColor" opacity="0.62" />
+          </svg>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

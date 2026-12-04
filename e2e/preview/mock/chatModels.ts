@@ -6,6 +6,7 @@
 // that cannot open).
 import type {
   CompareFacts,
+  FileChecks,
   FitResult,
   InstalledModel,
   RepoSummary,
@@ -81,12 +82,16 @@ export function cantOpenView(): RepoView {
       fit: fitOf(verdictFor(f.size), f.size * 1.08),
       installed: false,
       hasChecksum: true,
+      // 0.3.0 F7: what each file's own first bytes say.
+      check: "unknownKind" as const,
     })),
     incomplete: [],
     card: "# Inkling 2 Mini 26B\n\nA made-up model card for the preview.",
     fitContext: 8192,
   };
 }
+
+const OPENS_COMMIT = "a".repeat(40);
 
 /** A repository this version opens, for the contrast (a small Qwen model, real sizes). */
 export function opensView(): RepoView {
@@ -99,7 +104,7 @@ export function opensView(): RepoView {
   ];
   return {
     id: OPENS_REPO,
-    commit: "a".repeat(40),
+    commit: OPENS_COMMIT,
     gated: "no",
     license: "apache-2.0",
     architecture: "qwen3",
@@ -109,7 +114,7 @@ export function opensView(): RepoView {
     templateTools: true,
     templateThinking: true,
     projector: null,
-    variants: sizes.map(([label, size]) => ({
+    variants: sizes.map(([label, size], i) => ({
       label,
       files: [{ path: `Qwen3-8B-${label}.gguf`, size, sha256: "0".repeat(64) }],
       totalSize: size,
@@ -117,6 +122,9 @@ export function opensView(): RepoView {
       fit: fitOf("green", size * 1.1),
       installed: false,
       hasChecksum: true,
+      // 0.3.0 F7: the page comes with what is known without a request, the smallest file's
+      // header (read at length for the memory estimate); the rest come from `hub_file_checks`.
+      check: i === 0 ? ("opens" as const) : null,
     })),
     incomplete: [],
     card: null,
@@ -154,6 +162,24 @@ export function pictureView(): RepoView {
       hasChecksum: true,
     })),
   };
+}
+
+/** How `hub_file_checks` answers in the preview (`?checks=`, 0.3.0 F7 fix round 1). */
+export type ChecksMode = "slow" | "mixed" | "limited" | null;
+
+/** `hub_file_checks` for a repository whose page opens: every file opens (left out), one in an
+ *  early layout and one not read in time (`mixed`), or no verdict at all, as under a Hugging Face
+ *  rate limit (`limited`). `slow` never answers, so the rows keep saying "Checking…". */
+export function fileChecksFor(repo: string, mode: ChecksMode): Promise<FileChecks> | FileChecks {
+  if (mode === "slow") return new Promise<FileChecks>(() => undefined);
+  const view = repoViewFor(repo);
+  const checks: FileChecks = {};
+  for (const v of view.variants) {
+    const path = v.files[0]?.path ?? "";
+    checks[path] =
+      mode === "limited" ? null : mode === "mixed" && v.label === "Q5_K_M" ? "layout" : mode === "mixed" && v.label === "Q8_0" ? null : "opens";
+  }
+  return checks;
 }
 
 export function repoViewFor(repo: string): RepoView {

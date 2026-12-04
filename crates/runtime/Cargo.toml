@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 description = "Spawn helper, process trees, reaper and the llama.cpp runtime manager (ARCHITECTURE.md 4 and 7)."
 
@@ -43,6 +44,8 @@ windows = { version = "0.62", features = [
 
 [dev-dependencies]
 tempfile.workspace = true
+# Reads the WAV file the real server answers (tests/llama_voice.rs).
+voice.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "test-util"] }
 
 # Doubles as the reaper process when started with the hidden flag (see the file header).

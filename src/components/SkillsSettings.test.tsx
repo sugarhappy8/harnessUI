@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { SkillList } from "../lib/types";
 
 const ipcMock = vi.hoisted(() => ({
   listSkills: vi.fn<() => Promise<SkillList>>(),
+  deleteSkill: vi.fn<(name: string) => Promise<void>>(async () => undefined),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
 
@@ -65,5 +66,61 @@ describe("Settings → Skills", () => {
     // The browser keeps the line breaks rather than folding them into spaces.
     const message = screen.getByText(/the frontmatter is not valid YAML/);
     expect(message.className).toContain("whitespace-pre-line");
+  });
+});
+
+// In the app the box is tauri-plugin-dialog's: window.confirm returns a Promise of the answer,
+// not the answer. Delete waits for it.
+describe("Settings → Skills: deleting a skill", () => {
+  beforeEach(() => {
+    ipcMock.deleteSkill.mockClear();
+    ipcMock.listSkills.mockResolvedValue({
+      skills: [
+        {
+          name: "tidy-notes",
+          description: "Tidies notes.",
+          dir: "/home/u/skills/tidy-notes",
+          enabled: true,
+          shared: false,
+          license: null,
+          compatibility: null,
+          allowedTools: [],
+          warnings: [],
+        },
+      ],
+      problems: [],
+      sharedEnabled: false,
+      sharedPath: "/home/u/.agents/skills",
+      folder: "/home/u/skills",
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("keeps the skill when the app's confirm box is answered Cancel", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockResolvedValue(false);
+    await act(async () => {
+      render(<SkillsSettings />);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Delete tidy-notes" }));
+    });
+    expect(confirm).toHaveBeenCalledWith("Delete the skill tidy-notes and its folder?");
+    expect(ipcMock.deleteSkill).not.toHaveBeenCalled();
+  });
+
+  it("deletes the skill once when the app's confirm box is answered OK", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockResolvedValue(true);
+    await act(async () => {
+      render(<SkillsSettings />);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Delete tidy-notes" }));
+    });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(ipcMock.deleteSkill).toHaveBeenCalledTimes(1);
+    expect(ipcMock.deleteSkill).toHaveBeenCalledWith("tidy-notes");
   });
 });

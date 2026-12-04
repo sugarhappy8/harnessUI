@@ -6,19 +6,27 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { MentionRef, MessageDto } from "../lib/types";
 import { LOCAL, MODELS } from "./studio/fixtures/models";
 import type { MediaModel, RefItem } from "./studio/types";
+import type { VoiceEngineStatus } from "./voice/types";
 
 const ipcMock = vi.hoisted(() => ({
-  isTauri: () => false,
+  isTauri: vi.fn(() => false),
   getAttachment: vi.fn(async (id: number) => `data:image/png;base64,${id}`),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
-vi.mock("./context/PinMessageButton", () => ({ PinMessageButton: () => null }));
+// The pin button talks to the backend; here it is a button in its place.
+vi.mock("./context/PinMessageButton", () => ({
+  PinMessageButton: () => <button type="button" aria-label="Pin for this chat" />,
+}));
 vi.mock("./studio/api");
+vi.mock("./voice/api");
 
 const { MessageItem } = await import("./MessageItem");
 const studioApi = await import("./studio/api");
+const voiceApi = await import("./voice/api");
 const { useStudio } = await import("../store/studio");
+const { useReadAloud } = await import("../store/readAloud");
+const { useVoice } = await import("../store/voice");
 
 const mention: MentionRef = {
   attachmentId: 7,
@@ -170,6 +178,56 @@ describe("the edit box while a reply is being written", () => {
   });
 });
 
+// [0.3.0 F3] The edit box closed the moment Send was pressed. When the app refused the new
+// message (a different model loaded, a model that reads no pictures), the edit was gone.
+describe("an edit the app refuses (0.3.0 F3)", () => {
+  afterEach(cleanup);
+
+  const box = () => screen.queryByRole("textbox", { name: "Edit message" }) as HTMLTextAreaElement | null;
+
+  it("keeps the edit box open with the edited text and what is attached", async () => {
+    const onEditResend = await edit(user(), vi.fn().mockResolvedValue(false));
+    fireEvent.change(box()!, { target: { value: "What is wrong in this picture?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Remove notes.txt" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    });
+    expect(onEditResend).toHaveBeenCalledWith(expect.objectContaining({ id: 12 }), "What is wrong in this picture?", [
+      5, 7,
+    ]);
+    expect(box()?.value).toBe("What is wrong in this picture?");
+    const form = box()!.closest("form") as HTMLElement;
+    expect(form.querySelector("img")).toBeTruthy();
+    expect(form.textContent).not.toContain("notes.txt");
+    expect(form.textContent).toContain("calc.py:add");
+    // It can be sent again as it is.
+    onEditResend.mockResolvedValue(true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    });
+    expect(onEditResend).toHaveBeenCalledTimes(2);
+    expect(onEditResend.mock.calls[1]).toEqual(onEditResend.mock.calls[0]);
+    expect(box()).toBeNull();
+  });
+
+  it("closes the box only once the app has taken the message", async () => {
+    let answer: (taken: boolean) => void = () => undefined;
+    await edit(
+      user(),
+      vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve))),
+    );
+    fireEvent.change(box()!, { target: { value: "Look again" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    });
+    expect(box()?.value).toBe("Look again");
+    await act(async () => {
+      answer(true);
+    });
+    expect(box()).toBeNull();
+  });
+});
+
 // [0.1.0 B11] *Open in Studio* on a picture attached in a chat: the picture is kept as an added
 // picture (`studio_add_ref`, the same checks as a picture dropped on Studio's tray) and goes
 // into the Pictures tab's tray as a reference, and Studio is shown there.
@@ -217,7 +275,7 @@ describe("Open in Studio", () => {
           isLastAssistant={false}
           busy={false}
           onRegenerate={() => undefined}
-          onEditResend={() => undefined}
+          onEditResend={async () => true}
           onSwitchBranch={() => undefined}
         />,
       );
@@ -382,5 +440,538 @@ describe("Open in Studio", () => {
     expect(useStudio.getState().view).toBe("studio");
     expect(studioApi.studioRefreshModels).not.toHaveBeenCalled();
     expect(studioApi.studioModelPrice).not.toHaveBeenCalled();
+  });
+});
+
+// [0.3.0 C2] A message's small buttons are out of the way until they are wanted. They must
+// never be out of reach: see-through at rest, never `display: none`, and shown while the pointer
+// is over the message or focus is anywhere inside it.
+describe("a message's actions (0.3.0 C2)", () => {
+  afterEach(cleanup);
+
+  function reply(over: Partial<MessageDto> = {}): MessageDto {
+    return user({
+      id: 13,
+      parentId: 12,
+      role: "assistant",
+      text: "It is the missing comma.",
+      modelRef: "local:/models/Qwen3-8B-Q4_K_M.gguf",
+      tokensPerSecond: 40.6,
+      siblingIds: [13],
+      imageIds: [],
+      documents: [],
+      mentions: [],
+      ...over,
+    });
+  }
+
+  async function shown(m: MessageDto, isLastAssistant = false) {
+    await act(async () => {
+      render(
+        <MessageItem
+          message={m}
+          isLastAssistant={isLastAssistant}
+          busy={false}
+          onRegenerate={() => undefined}
+          onEditResend={async () => true}
+          onSwitchBranch={() => undefined}
+        />,
+      );
+    });
+  }
+
+  /** The box that holds `buttons`: see-through at rest, shown on hover, while focus is in the
+   *  message `inside` is part of, and always where nothing can hover. */
+  function expectShownWhenWanted(buttons: HTMLElement[], inside: HTMLElement) {
+    const box = buttons[0]!.parentElement as HTMLElement;
+    for (const b of buttons) {
+      expect(b.tagName).toBe("BUTTON");
+      // In the tab order, and never `display: none`: a button that is not drawn takes no focus.
+      expect(b.getAttribute("tabindex")).not.toBe("-1");
+      expect(b.classList.contains("hidden"), "display: none").toBe(false);
+      expect(b.closest("[hidden], [inert], [aria-hidden='true']")).toBeNull();
+      expect(b.parentElement).toBe(box);
+    }
+    expect(box.classList.contains("hidden"), "display: none").toBe(false);
+    expect(box.classList.contains("opacity-0")).toBe(true);
+    expect(box.className).toContain("group-hover:opacity-100");
+    expect(box.className).toContain("group-focus-within:opacity-100");
+    // Where nothing can hover (a touch screen) they are always shown.
+    expect(box.className).toContain("[@media(hover:none)]:opacity-100");
+    // The message is the group: the pointer over its text, or focus on any of its buttons.
+    const message = box.closest(".group") as HTMLElement;
+    expect(message).toBeTruthy();
+    expect(message.contains(inside)).toBe(true);
+    for (const b of buttons) {
+      b.focus();
+      expect(document.activeElement).toBe(b);
+      expect(message.contains(document.activeElement)).toBe(true);
+    }
+  }
+
+  it("an older reply's Copy shows while the pointer is over the reply or focus is in it", async () => {
+    await shown(reply());
+    const copy = screen.getByRole("button", { name: "Copy message" });
+    expectShownWhenWanted([copy], screen.getByText("It is the missing comma."));
+    // Only the newest reply can be asked for again.
+    expect(screen.queryByRole("button", { name: "Regenerate" })).toBeNull();
+  });
+
+  it("the newest reply's Copy and Regenerate stay in sight", async () => {
+    // It is the reply a person copies or asks for again; after a reply that failed, Regenerate
+    // is the way to try again, and must not have to be found by hovering.
+    await shown(reply(), true);
+    const copy = screen.getByRole("button", { name: "Copy message" });
+    const again = screen.getByRole("button", { name: "Regenerate" });
+    const box = copy.parentElement as HTMLElement;
+    expect(again.parentElement).toBe(box);
+    expect(box.classList.contains("opacity-0")).toBe(false);
+    expect(box.classList.contains("hidden")).toBe(false);
+    expect(copy.closest(".opacity-0, .hidden, [hidden], [inert], [aria-hidden='true']")).toBeNull();
+    // Their names, the title and their order stay: [0.3.0 W4] Read aloud comes after Copy.
+    expect(again.getAttribute("title")).toBe("Regenerate");
+    const read = screen.getByRole("button", { name: "Read aloud" });
+    expect(read.parentElement).toBe(box);
+    const order = screen.getAllByRole("button");
+    expect([order.indexOf(read), order.indexOf(again)]).toEqual([order.indexOf(copy) + 1, order.indexOf(copy) + 2]);
+  });
+
+  it("a reply that failed with nothing written still offers Regenerate, in sight", async () => {
+    const failed = { code: "network", message: "The model did not answer.", nextStep: "Try again.", details: "" };
+    await shown(reply({ text: "", status: "error", error: failed, tokensPerSecond: null }), true);
+    const again = screen.getByRole("button", { name: "Regenerate" });
+    expect(again.closest(".opacity-0, .hidden, [hidden], [inert], [aria-hidden='true']")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy message" })).toBeNull();
+  });
+
+  it("my message's Edit and Pin show while the pointer is over the message or focus is in it", async () => {
+    await shown(user({ imageIds: [], documents: [], mentions: [] }));
+    const edit = screen.getByRole("button", { name: "Edit and resend" });
+    const pin = screen.getByRole("button", { name: "Pin for this chat" });
+    expectShownWhenWanted([edit, pin], screen.getByText("What's wrong here?"));
+    expect(edit.getAttribute("title")).toBe("Edit and resend");
+    const order = screen.getAllByRole("button");
+    expect(order.indexOf(pin)).toBe(order.indexOf(edit) + 1);
+  });
+
+  it("keeps in sight what is not an action: the versions, Stopped and the speed", async () => {
+    await shown(reply({ status: "stopped", siblingIds: [9, 13] }));
+    const hidden = (screen.getByRole("button", { name: "Copy message" }).parentElement as HTMLElement);
+    expect(hidden.classList.contains("opacity-0")).toBe(true);
+    for (const said of [screen.getByText("Stopped"), screen.getByText("40.6 tokens/s"), screen.getByText(/2\s*\/\s*2/)]) {
+      expect(hidden.contains(said)).toBe(false);
+      expect(said.closest(".opacity-0")).toBeNull();
+    }
+    // The version buttons are beside their count, in sight too, and still named.
+    for (const name of ["Previous version", "Next version"]) {
+      const b = screen.getByRole("button", { name });
+      expect(hidden.contains(b)).toBe(false);
+      expect(b.closest(".opacity-0")).toBeNull();
+    }
+    expect(screen.getByText("40.6 tokens/s").getAttribute("title")).toBe("Generation speed");
+  });
+
+  it("my message's versions stay in sight beside its hidden actions", async () => {
+    await shown(user({ siblingIds: [10, 12], imageIds: [], documents: [], mentions: [] }));
+    const hidden = screen.getByRole("button", { name: "Edit and resend" }).parentElement as HTMLElement;
+    expect(hidden.classList.contains("opacity-0")).toBe(true);
+    for (const name of ["Previous version", "Next version"]) {
+      expect(hidden.contains(screen.getByRole("button", { name }))).toBe(false);
+    }
+    expect(screen.getByText(/2\s*\/\s*2/).closest(".opacity-0")).toBeNull();
+  });
+
+  it("lets my message in a right-to-left language read from the right, in the bubble and in its edit box", async () => {
+    // The bubble and the edit box take their direction from the text's own first letters
+    // (`dir="auto"`): Arabic reads right to left, and a word in English inside it stays in place.
+    const arabic = "بالعربية؟ وماذا تعني path هنا؟";
+    await shown(user({ text: arabic, imageIds: [], documents: [], mentions: [] }));
+    expect(screen.getByText(arabic).getAttribute("dir")).toBe("auto");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Edit and resend" }));
+    });
+    expect(screen.getByRole("textbox", { name: "Edit message" }).getAttribute("dir")).toBe("auto");
+  });
+});
+
+// [0.3.0 P1 items 3 and 4] The version arrows when they are off, and the keyboard's way through
+// my message's buttons.
+describe("my message's buttons (0.3.0 P1)", () => {
+  afterEach(cleanup);
+
+  async function mine(busy: boolean, siblingIds = [10, 12]) {
+    await act(async () => {
+      render(
+        <MessageItem
+          message={user({ siblingIds, imageIds: [], documents: [], mentions: [] })}
+          isLastAssistant={false}
+          busy={busy}
+          onRegenerate={() => undefined}
+          onEditResend={async () => true}
+          onSwitchBranch={() => undefined}
+        />,
+      );
+    });
+  }
+
+  it("draws an arrow that is off clearly fainter than one that works", async () => {
+    // The last of two versions: Next is off, Previous works.
+    await mine(false);
+    const previous = screen.getByRole("button", { name: "Previous version" }) as HTMLButtonElement;
+    const next = screen.getByRole("button", { name: "Next version" }) as HTMLButtonElement;
+    expect(previous.disabled).toBe(false);
+    expect(next.disabled).toBe(true);
+    // Was `disabled:opacity-60` (ICON_BUTTON's), too close to a working arrow; now 30 %.
+    for (const arrow of [previous, next]) {
+      expect(arrow.classList.contains("disabled:opacity-30")).toBe(true);
+      expect(arrow.classList.contains("disabled:opacity-60")).toBe(false);
+    }
+  });
+
+  it("turns both arrows off while a reply is written, with the same faint look", async () => {
+    await mine(true, [10, 12, 14]);
+    for (const name of ["Previous version", "Next version"]) {
+      const arrow = screen.getByRole("button", { name }) as HTMLButtonElement;
+      expect(arrow.disabled).toBe(true);
+      expect(arrow.classList.contains("disabled:opacity-30")).toBe(true);
+    }
+  });
+
+  it("is reached by Tab in the order it is drawn: Edit, Pin, then the versions", async () => {
+    await mine(false, [12, 14]);
+    const names = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
+    expect(names).toEqual(["Edit and resend", "Pin for this chat", "Previous version", "Next version"]);
+    // The row that holds them is not drawn reversed, so the screen's order is the document's.
+    const row = screen.getByRole("button", { name: "Previous version" }).closest(".group > div:last-child") as HTMLElement;
+    expect(row.contains(screen.getByRole("button", { name: "Edit and resend" }))).toBe(true);
+    expect(row.classList.contains("flex-row-reverse")).toBe(false);
+    expect(row.classList.contains("flex")).toBe(true);
+  });
+});
+
+// [0.3.0 W4] A finished reply's speaker button, after Copy (design 6.6): Read aloud, then
+// "Getting the voice ready…" with a spinner, then Stop reading; a failure is said under the reply
+// in the engine's words with Try again; with no voice model, it opens Voice.
+describe("Read aloud (0.3.0 W4)", () => {
+  let asked: { text: string; answer(): void; refuse(e: unknown): void }[] = [];
+  // jsdom does no layout and has no scrollIntoView: what is brought into sight is recorded.
+  let brought: Element[] = [];
+
+  beforeEach(() => {
+    asked = [];
+    brought = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      brought.push(this);
+    };
+    vi.mocked(voiceApi.voiceSpeak).mockImplementation(
+      (_id, text) =>
+        new Promise<ArrayBuffer>((resolve, reject) => {
+          asked.push({ text, answer: () => resolve(new ArrayBuffer(8)), refuse: reject });
+        }),
+    );
+    vi.mocked(voiceApi.voiceSpeakCancel).mockResolvedValue(undefined);
+    URL.createObjectURL = vi.fn(() => "blob:read-1");
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    act(() => useReadAloud.getState().stop());
+    useReadAloud.setState({ failed: {} });
+    cleanup();
+    vi.restoreAllMocks();
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  });
+
+  function reply(over: Partial<MessageDto> = {}): MessageDto {
+    return user({
+      id: 13,
+      parentId: 12,
+      role: "assistant",
+      text: "It is the **missing comma**. Add it after `b`.",
+      siblingIds: [13],
+      imageIds: [],
+      documents: [],
+      mentions: [],
+      ...over,
+    });
+  }
+
+  async function shown(m: MessageDto, isLastAssistant = false) {
+    await act(async () => {
+      render(
+        <MessageItem
+          message={m}
+          isLastAssistant={isLastAssistant}
+          busy={false}
+          onRegenerate={() => undefined}
+          onEditResend={async () => true}
+          onSwitchBranch={() => undefined}
+        />,
+      );
+    });
+  }
+
+  async function press(name: string) {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name }));
+    });
+    await act(async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    });
+  }
+
+  it("sits after Copy with Copy's look, focus and touch rules", async () => {
+    await shown(reply());
+    const copy = screen.getByRole("button", { name: "Copy message" });
+    const read = screen.getByRole("button", { name: "Read aloud" });
+    expect(read.parentElement).toBe(copy.parentElement);
+    expect(read.className).toBe(copy.className);
+    expect(read.getAttribute("title")).toBe("Read aloud");
+    const order = screen.getAllByRole("button");
+    expect(order.indexOf(read)).toBe(order.indexOf(copy) + 1);
+    const box = read.parentElement as HTMLElement;
+    expect(box.classList.contains("opacity-0")).toBe(true);
+    expect(box.className).toContain("group-focus-within:opacity-100");
+    expect(box.className).toContain("[@media(hover:none)]:opacity-100");
+  });
+
+  it("is not on a reply being written, nor on one with no words", async () => {
+    await shown(reply({ status: "streaming" }));
+    expect(screen.queryByRole("button", { name: "Read aloud" })).toBeNull();
+    cleanup();
+    await shown(reply({ text: "", status: "error", error: { code: "x", message: "No answer.", nextStep: "", details: "" } }), true);
+    expect(screen.queryByRole("button", { name: "Read aloud" })).toBeNull();
+  });
+
+  it("reads the reply's plain words: getting ready with a spinner, then Stop reading, which stops it", async () => {
+    await shown(reply());
+    await press("Read aloud");
+    expect(asked.map((a) => a.text)).toEqual(["It is the missing comma."]);
+    const ready = screen.getByRole("button", { name: "Getting the voice ready…" });
+    expect(ready.querySelector(".animate-spin")).toBeTruthy();
+    // While it is read, its buttons stay in sight, though it is not the newest reply.
+    expect((ready.parentElement as HTMLElement).classList.contains("opacity-0")).toBe(false);
+    await act(async () => asked[0]!.answer());
+    await act(async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    });
+    const stop = screen.getByRole("button", { name: "Stop reading" });
+    expect(stop.getAttribute("title")).toBe("Stop reading");
+    await press("Stop reading");
+    expect(voiceApi.voiceSpeakCancel).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Read aloud" })).toBeTruthy();
+  });
+
+  it("says a failure under the reply in the engine's words, in sight, and Try again reads it again", async () => {
+    await shown(reply());
+    await press("Read aloud");
+    await act(async () =>
+      asked[0]!.refuse({
+        code: "voice_engine_failed",
+        message: "The voice engine stopped while it was speaking.",
+        nextStep: "Try again. If it keeps happening, try a smaller model.",
+        details: "",
+      }),
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("The voice engine stopped while it was speaking.");
+    expect(alert.textContent).toContain("Try again. If it keeps happening, try a smaller model.");
+    // Under the reply's buttons, not in place of the reply, and scrolled into sight (under the
+    // newest reply it would else be hidden below the chat's edge).
+    const read = screen.getByRole("button", { name: "Read aloud" });
+    expect(read.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(brought.some((el) => el.contains(alert))).toBe(true);
+    await press("Try again");
+    expect(asked).toHaveLength(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    screen.getByRole("button", { name: "Getting the voice ready…" });
+  });
+
+  it("a reply with no words to read says so in a plain note, with no Try again (0.3.0 VP2)", async () => {
+    await shown(reply({ text: "<br>\n\n---" }));
+    await press("Read aloud");
+    expect(asked).toEqual([]);
+    const note = screen.getByText("This reply has no words to read aloud.");
+    // A note, not a failure: nothing went wrong, and reading it again would find nothing again.
+    expect(note.closest("[role=alert]")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("says why Voice runs on the processor under the reply from the moment it gets ready (design 6.2)", async () => {
+    // In the app, where the engine's status can be read.
+    ipcMock.isTauri.mockReturnValue(true);
+    vi.mocked(voiceApi.voiceEngineStatus).mockResolvedValue({
+      state: "ready",
+      modelId: "catalog:kokoro-82m",
+      onProcessor: true,
+      note: "studioWorking",
+      error: null,
+      behindClip: false,
+    });
+    try {
+      await shown(reply());
+      await press("Read aloud");
+      screen.getByRole("button", { name: "Getting the voice ready…" });
+      expect(screen.getByRole("status").textContent).toBe("Voice runs on the processor while Studio is working.");
+      await press("Getting the voice ready…");
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      ipcMock.isTauri.mockReturnValue(false);
+      useVoice.setState({ engine: null });
+    }
+  });
+
+  it("says under the reply that it waits for the clip being made in Voice, and no longer once it is read (Task RW1)", async () => {
+    ipcMock.isTauri.mockReturnValue(true);
+    const behind: VoiceEngineStatus = {
+      state: "ready",
+      modelId: "catalog:qwen3-tts",
+      onProcessor: true,
+      note: "studioWorking",
+      error: null,
+      behindClip: true,
+    };
+    vi.mocked(voiceApi.voiceEngineStatus).mockResolvedValue(behind);
+    try {
+      await shown(reply());
+      await press("Read aloud");
+      screen.getByRole("button", { name: "Getting the voice ready…" });
+      // Said before the processor note: the voice is not being made yet.
+      const status = screen.getByRole("status");
+      expect(status.textContent).toBe("Waiting for the clip being made in Voice to finish.");
+      expect(status.hasAttribute("data-behind-clip")).toBe(true);
+      await act(async () => useVoice.setState({ engine: { ...behind, behindClip: false } }));
+      expect(screen.getByRole("status").textContent).toBe("Voice runs on the processor while Studio is working.");
+      await press("Getting the voice ready…");
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      ipcMock.isTauri.mockReturnValue(false);
+      useVoice.setState({ engine: null });
+    }
+  });
+
+  it("says nothing of a clip under a reply already playing, while its next part waits behind one (Task RW3)", async () => {
+    ipcMock.isTauri.mockReturnValue(true);
+    const engine: VoiceEngineStatus = {
+      state: "ready",
+      modelId: "catalog:qwen3-tts",
+      onProcessor: false,
+      note: null,
+      error: null,
+      behindClip: false,
+    };
+    vi.mocked(voiceApi.voiceEngineStatus).mockResolvedValue(engine);
+    try {
+      await shown(reply());
+      await press("Read aloud");
+      await act(async () => asked[0]!.answer());
+      await act(async () => {
+        for (let i = 0; i < 20; i++) await Promise.resolve();
+      });
+      screen.getByRole("button", { name: "Stop reading" });
+      // The reply's next part waits behind a clip: the part being played is not waiting.
+      await act(async () => useVoice.setState({ engine: { ...engine, behindClip: true } }));
+      expect(screen.queryByText("Waiting for the clip being made in Voice to finish.")).toBeNull();
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      ipcMock.isTauri.mockReturnValue(false);
+      useVoice.setState({ engine: null });
+    }
+  });
+
+  it("with no voice model, opens Voice", async () => {
+    const opened = vi.fn();
+    window.addEventListener("app:open-voice", opened);
+    await shown(reply());
+    await press("Read aloud");
+    await act(async () => asked[0]!.refuse({ code: "voice_no_model", message: "No voice model.", nextStep: "", details: "" }));
+    await act(async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    });
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+    screen.getByRole("button", { name: "Read aloud" });
+    window.removeEventListener("app:open-voice", opened);
+  });
+});
+
+// WW2 R2-19: Edit and resend hid its own button and focused nothing, so the keyboard's place
+// fell to the page. The edit box takes the focus; Cancel gives it back to Edit, and a message
+// the app took sends it to the message box (Edit is off while the new reply is written).
+describe("the focus around Edit and resend (WW2 R2-19)", () => {
+  afterEach(cleanup);
+  const editBox = () => screen.getByRole("textbox", { name: "Edit message" }) as HTMLTextAreaElement;
+
+  it("goes to the edit box, at the end of its text, when it opens", async () => {
+    await edit(user());
+    expect(document.activeElement).toBe(editBox());
+    expect(editBox().selectionStart).toBe("What's wrong here?".length);
+  });
+
+  it("goes back to Edit after Cancel, and after a send with nothing left to send", async () => {
+    await edit(user());
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit and resend" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit and resend" }));
+    for (const name of ["Remove image 1", "Remove notes.txt", "Remove mention calc.py:add"]) {
+      fireEvent.click(screen.getByRole("button", { name }));
+    }
+    fireEvent.change(editBox(), { target: { value: "  " } });
+    fireEvent.submit(editBox().closest("form")!);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit and resend" }));
+  });
+
+  // [WW4 P-4] The message box takes the focus from the resend path itself (ChatView's
+  // `editResend`, tested with the real store in ChatView.send.test.tsx), as this row may have
+  // left the list by then: the row only closes its box, and gives the focus nowhere else.
+  it("closes the box once the app took the edited message, leaving the focus to the resend path, and stays in a box it refused", async () => {
+    const asked = vi.fn();
+    window.addEventListener("app:focus-input", asked);
+    try {
+      const onEditResend = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      await edit(user(), onEditResend);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      });
+      expect(screen.getByRole("textbox", { name: "Edit message" })).toBeTruthy();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      });
+      expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull();
+      // Not back on Edit (off while the new reply is written), and not asked twice.
+      expect(document.activeElement).not.toBe(screen.getByRole("button", { name: "Edit and resend" }));
+      expect(asked).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("app:focus-input", asked);
+    }
+  });
+});
+
+// WW2 R2-23: the person's messages had nothing that said who wrote them, for a screen reader.
+describe("who wrote my message (WW2 R2-23)", () => {
+  afterEach(cleanup);
+
+  it("says You before the message, out of sight and outside its text's own direction", async () => {
+    await act(async () => {
+      render(
+        <MessageItem
+          message={user({ text: "مرحبا", imageIds: [], documents: [], mentions: [] })}
+          isLastAssistant={false}
+          busy={false}
+          onRegenerate={() => undefined}
+          onEditResend={vi.fn()}
+          onSwitchBranch={() => undefined}
+        />,
+      );
+    });
+    const said = screen.getByText("You");
+    expect(said.className.split(" ")).toContain("sr-only");
+    const bubble = screen.getByText("مرحبا");
+    // Read first, and not inside the bubble whose direction its first letters set.
+    expect(said.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bubble.contains(said)).toBe(false);
+    expect(bubble.textContent).toBe("مرحبا");
   });
 });

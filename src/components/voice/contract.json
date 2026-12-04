@@ -1,0 +1,554 @@
+{
+  "about": [
+    "The Voice contract (0.3.0 Task X1): the one fixture both halves of Voice are checked against.",
+    "The webview's src/components/voice/api.wire.test.ts checks types.ts, api.ts, commands.list, the words and the limits against it;",
+    "the Rust test src-tauri/src/voice/contract_tests.rs serialises every Voice DTO and checks its keys and values, every command's arguments and answer, the events, the error codes and the limits.",
+    "types: written from types.ts (a field's type is its TypeScript text). commands: each command's arguments in the webview's camelCase and its answer ('bytes' is a WAV file, 'void' nothing).",
+    "events: each event's payload (null: none). errorCodes: every voice_ code the backend can answer, with the webview's own words for the same rule; an empty list means the webview shows the backend's message and next step as they come.",
+    "webviewTests: the codes the webview's code tells apart. limits: the numbers both halves hold to.",
+    "VoiceRepoDetail.chosen is the pair picked for this computer and can be one whose fit is tooBig on a small computer (null only when no pair can be offered): the model page shows the fit warning for a chosen pair that is tooBig, as for any pair picked."
+  ],
+  "types": {
+    "CantRunReason": {
+      "enum": [
+        "noSpeechPart",
+        "newerEngine",
+        "songs",
+        "liveOnly",
+        "noBackbone",
+        "notRead"
+      ]
+    },
+    "VoiceVerdict": {
+      "tag": "kind",
+      "variants": {
+        "works": {
+          "family": "string",
+          "familyName": "string",
+          "clones": "boolean",
+          "tried": "boolean"
+        },
+        "cantRun": {
+          "reason": "CantRunReason",
+          "projector": "string | null"
+        }
+      }
+    },
+    "VoiceModel": {
+      "fields": {
+        "id": "string",
+        "name": "string",
+        "family": "string",
+        "familyName": "string",
+        "clones": "boolean",
+        "tried": "boolean",
+        "voices": "string[] | null",
+        "defaultVoice": "string | null",
+        "languages": "string[]",
+        "sizeBytes": "number",
+        "source": "\"catalog\" | \"search\" | \"import\""
+      }
+    },
+    "SuggestedVoiceModel": {
+      "fields": {
+        "catalogId": "string",
+        "name": "string",
+        "familyName": "string",
+        "repo": "string",
+        "clones": "boolean",
+        "voicesNote": "string",
+        "languagesNote": "string",
+        "why": "string",
+        "sizeBytes": "number",
+        "licence": "Licence",
+        "installedId": "string | null",
+        "downloadGroup": "string | null"
+      }
+    },
+    "VoiceModels": {
+      "fields": {
+        "installed": "VoiceModel[]",
+        "suggested": "SuggestedVoiceModel[]"
+      }
+    },
+    "Voice": {
+      "fields": {
+        "id": "string",
+        "name": "string",
+        "language": "string | null",
+        "transcript": "string | null",
+        "seconds": "number",
+        "createdAt": "string"
+      }
+    },
+    "VoiceChoice": {
+      "tag": "kind",
+      "variants": {
+        "own": {
+          "voiceId": "string"
+        },
+        "builtIn": {
+          "name": "string"
+        },
+        "default": {}
+      }
+    },
+    "VoiceClip": {
+      "fields": {
+        "id": "string",
+        "seq": "number",
+        "text": "string",
+        "firstLine": "string",
+        "modelId": "string | null",
+        "modelName": "string",
+        "voiceLabel": "string",
+        "state": "\"working\" | \"done\" | \"stopped\" | \"failed\"",
+        "piecesDone": "number",
+        "piecesTotal": "number",
+        "seconds": "number",
+        "error": "ErrorInfo | null",
+        "notes": "string[]",
+        "createdAt": "string"
+      }
+    },
+    "VoiceClipsPage": {
+      "fields": {
+        "clips": "VoiceClip[]",
+        "next": "string | null"
+      }
+    },
+    "VoiceClipDeleted": {
+      "fields": {
+        "sound": "\"removed\" | \"noSound\" | \"notFound\" | \"notRemoved\""
+      }
+    },
+    "VoicePrefs": {
+      "fields": {
+        "prefsVersion": "number",
+        "defaultModelId": "string | null",
+        "defaultVoice": "VoiceChoice",
+        "readAloud": "boolean",
+        "readSpeed": "number",
+        "keepLoadedMinutes": "number",
+        "runOn": "\"auto\" | \"processor\"",
+        "folder": "string | null"
+      }
+    },
+    "VoicePrefsPatch": {
+      "partialOf": "VoicePrefs",
+      "omit": [
+        "prefsVersion"
+      ]
+    },
+    "ProcessorNote": {
+      "enum": [
+        "chatFillsCard",
+        "studioWorking",
+        "cardFailed"
+      ]
+    },
+    "VoiceEngineStatus": {
+      "fields": {
+        "state": "\"stopped\" | \"starting\" | \"ready\" | \"failed\"",
+        "modelId": "string | null",
+        "onProcessor": "boolean",
+        "note": "ProcessorNote | null",
+        "error": "ErrorInfo | null",
+        "behindClip": "boolean"
+      }
+    },
+    "ReferenceFile": {
+      "fields": {
+        "index": "number",
+        "name": "string",
+        "seconds": "number",
+        "peaks": "number[]",
+        "error": "string | null"
+      }
+    },
+    "ReferencePart": {
+      "fields": {
+        "file": "number",
+        "start": "number",
+        "end": "number"
+      }
+    },
+    "ReferenceAnalysis": {
+      "fields": {
+        "files": "ReferenceFile[]",
+        "picked": "ReferencePart[]",
+        "speechSeconds": "number",
+        "problem": "string | null"
+      }
+    },
+    "NewVoice": {
+      "fields": {
+        "name": "string",
+        "language": "string | null",
+        "transcript": "string | null",
+        "paths": "string[]",
+        "parts": "ReferencePart[]",
+        "consentVersion": "number"
+      }
+    },
+    "Consent": {
+      "fields": {
+        "version": "number",
+        "text": "string",
+        "warning": "string"
+      }
+    },
+    "VoiceSearchResult": {
+      "fields": {
+        "repo": "string",
+        "downloads": "number",
+        "likes": "number",
+        "updated": "string | null",
+        "licence": "string | null",
+        "gated": "boolean",
+        "verdict": "VoiceVerdict | null"
+      }
+    },
+    "VoicePair": {
+      "fields": {
+        "backbone": "string",
+        "mmproj": "string",
+        "sizeBytes": "number",
+        "label": "string",
+        "fit": "\"comfortable\" | \"tight\" | \"tooBig\" | \"unknown\"",
+        "installedId": "string | null"
+      }
+    },
+    "VoiceRepoDetail": {
+      "fields": {
+        "repo": "string",
+        "revision": "string",
+        "verdict": "VoiceVerdict",
+        "pairs": "VoicePair[]",
+        "chosen": "number | null",
+        "licence": "Licence | null",
+        "gated": "boolean"
+      }
+    },
+    "VoiceFilesInspection": {
+      "fields": {
+        "backbone": "string | null",
+        "mmproj": "string | null",
+        "verdict": "VoiceVerdict",
+        "name": "string",
+        "sizeBytes": "number",
+        "insideModels": "boolean"
+      }
+    },
+    "VoiceDownloadGroup": {
+      "extends": "DownloadGroup",
+      "fields": {
+        "voiceModelId?": "string | null",
+        "voiceBackbone?": "string | null",
+        "voiceMmproj?": "string | null"
+      }
+    }
+  },
+  "external": {
+    "ErrorInfo": {
+      "from": "src/lib/types.ts",
+      "fields": {
+        "code": "string",
+        "message": "string",
+        "nextStep": "string",
+        "details": "string"
+      }
+    },
+    "Licence": {
+      "from": "src/components/studio/types.ts",
+      "fields": {
+        "id": "string",
+        "name": "string",
+        "url": "string",
+        "sha256": "string",
+        "badge": "\"green\" | \"amber\" | \"red\"",
+        "commercial": "\"yes\" | \"underRevenue\" | \"registration\" | \"withUseRules\" | \"unclear\" | \"no\"",
+        "revenueLimitUsd": "number | null",
+        "plainWords": "string",
+        "obligations": "string[]",
+        "excludedRegions?": "string[]"
+      }
+    },
+    "DownloadGroup": {
+      "from": "src/lib/types.ts",
+      "fields": null
+    }
+  },
+  "commands": {
+    "voice_models": {
+      "args": {},
+      "returns": "VoiceModels"
+    },
+    "voice_download_suggested": {
+      "args": {
+        "catalogId": "string"
+      },
+      "returns": "string"
+    },
+    "voice_model_prepare": {
+      "args": {
+        "id": "string"
+      },
+      "returns": "VoiceModel"
+    },
+    "voice_model_delete": {
+      "args": {
+        "id": "string"
+      },
+      "returns": "void"
+    },
+    "voice_engine_status": {
+      "args": {},
+      "returns": "VoiceEngineStatus"
+    },
+    "voice_engine_stop": {
+      "args": {},
+      "returns": "void"
+    },
+    "voice_prefs": {
+      "args": {},
+      "returns": "VoicePrefs"
+    },
+    "voice_set_prefs": {
+      "args": {
+        "patch": "VoicePrefsPatch"
+      },
+      "returns": "VoicePrefs"
+    },
+    "voice_consent": {
+      "args": {},
+      "returns": "Consent"
+    },
+    "voice_voices": {
+      "args": {},
+      "returns": "Voice[]"
+    },
+    "voice_reference_analyze": {
+      "args": {
+        "paths": "string[]"
+      },
+      "returns": "ReferenceAnalysis"
+    },
+    "voice_reference_preview": {
+      "args": {
+        "paths": "string[]",
+        "parts": "ReferencePart[]"
+      },
+      "returns": "bytes"
+    },
+    "voice_reference_measure": {
+      "args": {
+        "paths": "string[]",
+        "parts": "ReferencePart[]"
+      },
+      "returns": "number"
+    },
+    "voice_reference_forget": {
+      "args": {},
+      "returns": "void"
+    },
+    "voice_create_voice": {
+      "args": {
+        "voice": "NewVoice"
+      },
+      "returns": "Voice"
+    },
+    "voice_rename_voice": {
+      "args": {
+        "id": "string",
+        "name": "string"
+      },
+      "returns": "Voice"
+    },
+    "voice_delete_voice": {
+      "args": {
+        "id": "string"
+      },
+      "returns": "void"
+    },
+    "voice_voice_reference": {
+      "args": {
+        "id": "string"
+      },
+      "returns": "bytes"
+    },
+    "voice_clip_start": {
+      "args": {
+        "text": "string",
+        "modelId": "string",
+        "voice": "VoiceChoice"
+      },
+      "returns": "VoiceClip"
+    },
+    "voice_clip_cancel": {
+      "args": {
+        "id": "string"
+      },
+      "returns": "void"
+    },
+    "voice_clips": {
+      "args": {
+        "before": "string | null"
+      },
+      "returns": "VoiceClipsPage"
+    },
+    "voice_clip_delete": {
+      "args": {
+        "id": "string"
+      },
+      "returns": "VoiceClipDeleted"
+    },
+    "voice_clip_bytes": {
+      "args": {
+        "id": "string"
+      },
+      "returns": "bytes"
+    },
+    "voice_clip_save_as": {
+      "args": {
+        "id": "string",
+        "path": "string"
+      },
+      "returns": "void"
+    },
+    "voice_speak": {
+      "args": {
+        "requestId": "string",
+        "text": "string",
+        "modelId": "string | null",
+        "voice": "VoiceChoice | null"
+      },
+      "returns": "bytes"
+    },
+    "voice_speak_cancel": {
+      "args": {
+        "requestId": "string | null"
+      },
+      "returns": "void"
+    },
+    "voice_search": {
+      "args": {
+        "text": "string"
+      },
+      "returns": "VoiceSearchResult[]"
+    },
+    "voice_repo": {
+      "args": {
+        "repo": "string"
+      },
+      "returns": "VoiceRepoDetail"
+    },
+    "voice_download_repo": {
+      "args": {
+        "repo": "string",
+        "revision": "string",
+        "backbone": "string",
+        "mmproj": "string"
+      },
+      "returns": "string"
+    },
+    "voice_inspect_files": {
+      "args": {
+        "paths": "string[]"
+      },
+      "returns": "VoiceFilesInspection"
+    },
+    "voice_add_files": {
+      "args": {
+        "backbone": "string",
+        "mmproj": "string",
+        "mode": "\"copy\" | \"inPlace\""
+      },
+      "returns": "VoiceModel"
+    }
+  },
+  "events": {
+    "voice-engine": "VoiceEngineStatus",
+    "voice-clip": "VoiceClip",
+    "voice-models-changed": null
+  },
+  "errorCodes": {
+    "voice_no_model": [
+      "VOICE.composer.noModel",
+      "READ_ALOUD.noModel"
+    ],
+    "voice_not_cloning": [
+      "VOICE.composer.notCloning"
+    ],
+    "voice_needs_voice": [
+      "VOICE.composer.pickVoice"
+    ],
+    "voice_engine_failed": [],
+    "voice_no_runtime": [],
+    "voice_settings_newer": [],
+    "voice_folder_missing": [],
+    "voice_cancelled": [],
+    "voice_text_empty": [
+      "VOICE.composer.noText",
+      "READ_ALOUD.nothing"
+    ],
+    "voice_text_too_long": [
+      "VOICE.composer.tooLong"
+    ],
+    "voice_name_taken": [
+      "VOICE.make.nameTaken"
+    ],
+    "voice_name_invalid": [
+      "VOICE.make.needName",
+      "VOICE.make.nameColon",
+      "VOICE.make.nameLong"
+    ],
+    "voice_consent_missing": [
+      "VOICE.make.needTick"
+    ],
+    "voice_audio_too_short": [
+      "VOICE.make.tooShort",
+      "VOICE.make.tooLittleSpeech"
+    ],
+    "voice_audio_too_long": [
+      "VOICE.make.tooLong",
+      "VOICE.make.partsFull"
+    ],
+    "voice_audio_unreadable": [],
+    "voice_clip_missing": [],
+    "voice_clip_too_big": [],
+    "voice_clip_not_saved": [],
+    "voice_interrupted": [],
+    "voice_cant_run": [
+      "VOICE.verdict.cantRun"
+    ],
+    "voice_pair_not_found": [],
+    "voice_no_checksum": [],
+    "voice_not_a_model_file": [],
+    "voice_import_failed": [],
+    "voice_import_changed": [],
+    "voice_model": [
+      "CANT_OPEN.voice.title",
+      "CANT_OPEN.voice.body"
+    ]
+  },
+  "webviewTests": [
+    "voice_no_model",
+    "voice_cancelled",
+    "voice_engine_failed",
+    "voice_not_cloning",
+    "voice_needs_voice",
+    "voice_audio_unreadable",
+    "voice_cant_run",
+    "voice_model"
+  ],
+  "limits": {
+    "clipChars": 20000,
+    "speakChars": 2000,
+    "nameChars": 40,
+    "referenceLeastSeconds": 5,
+    "referenceMostSeconds": 15,
+    "referenceParts": 15,
+    "searchChars": 200
+  }
+}

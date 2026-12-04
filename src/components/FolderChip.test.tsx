@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ApprovalModeName } from "../lib/ipc";
 import type { ApprovedFolder, ChatDetail, CodingAppsStatus, ToolDto, ToolSelection } from "../lib/types";
+import { HEADER_CONTROL, HEADER_CONTROL_BOX } from "./ui/styles";
 
 // Radix positions menus and popovers with ResizeObserver, which jsdom does not have.
 globalThis.ResizeObserver ??= class {
@@ -299,6 +300,8 @@ describe("FolderChip", () => {
     await show();
     expect(chip().textContent).toBe("harnessUI + 1 more");
     expect(chip().className).not.toContain("text-danger");
+    // [0.3.0 C4 fix 1] The header's quiet ghost button, as Tools and the approval mode beside it.
+    for (const c of [...HEADER_CONTROL.split(" "), "px-2"]) expect(chip().className.split(" "), c).toContain(c);
     const menu = await openMenu();
     expect(menu.textContent).not.toContain("Full access");
   });
@@ -310,6 +313,11 @@ describe("FolderChip", () => {
     await show();
     expect(chip().textContent).toBe("Whole computer");
     for (const c of MODE_LOOK.fullAccess.button.split(" ")) expect(chip().className).toContain(c);
+    // [0.3.0 C4 fix 1] Full access's danger look sits on the header's shared box (its height,
+    // radius, words and ring), level with its neighbours, and nothing of the quiet look is left
+    // to fight its colour (Tailwind would let the muted words beat the danger's).
+    for (const c of [...HEADER_CONTROL_BOX.split(" "), "px-2"]) expect(chip().className.split(" "), c).toContain(c);
+    for (const c of ["text-fg-muted", "hover:text-fg", "hover:bg-bg-muted"]) expect(chip().className.split(" "), c).not.toContain(c);
     const menu = await openMenu();
     const line = menu.querySelector("[data-full-access-line]") as HTMLElement;
     expect(line.textContent).toBe(fullAccessLine(HARNESS));
@@ -628,7 +636,7 @@ describe("the message box names the working folder", () => {
   it("puts it in the placeholder, and keeps the old one with no folder", async () => {
     useApp.setState({ activeChatId: CHAT, detail: detail() });
     useChatFolders.setState({ byChat: { [CHAT]: [global(1, HARNESS)] } });
-    render(<Composer busy={false} disabledReason={null} chatId={CHAT} onSend={() => undefined} onStop={() => undefined} />);
+    render(<Composer busy={false} disabledReason={null} chatId={CHAT} onSend={async () => true} onStop={() => undefined} />);
     const box = screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
     expect(box.placeholder).toBe("Ask anything. Files: harnessUI");
     await act(async () => {
@@ -637,7 +645,7 @@ describe("the message box names the working folder", () => {
     expect(box.placeholder).toBe("Ask anything, or type @ to mention a file");
     cleanup();
     // A reason the box is off still wins.
-    render(<Composer busy={false} disabledReason="Choose a model above to start chatting" chatId={CHAT} onSend={() => undefined} onStop={() => undefined} />);
+    render(<Composer busy={false} disabledReason="Choose a model above to start chatting" chatId={CHAT} onSend={async () => true} onStop={() => undefined} />);
     expect((screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement).placeholder).toBe(
       "Choose a model above to start chatting",
     );

@@ -47,11 +47,12 @@ function openGetModels(tab: StudioTab) {
   s.setSearchFilter(FILTER_OF[tab]);
 }
 
-/** Get models opened on `entry`'s detail panel, where it downloads. */
-function openEntry(entry: LocalEntry) {
+/** Get models opened on `entry`'s detail panel, where it downloads. A panel that could not be
+ *  opened is reported to `onError` (Studio's error notice), never dropped. */
+function openEntry(entry: LocalEntry, onError: (e: unknown) => void) {
   const s = useStudio.getState();
   s.showLocalModels(true);
-  void s.openDetail({ entryId: entry.id });
+  s.openDetail({ entryId: entry.id }).catch(onError);
 }
 
 /** A card above the stream: its icon in a soft tile, its line (`title`), what more it says
@@ -103,7 +104,7 @@ export function Notices(props: { tab: StudioTab; onError: (e: unknown) => void }
         .map((e) => (
           <GetTheList key={e.providerId} endpoint={e} onError={props.onError} />
         ))}
-      {state !== null && <EmptyStateCard tab={tab} state={state} />}
+      {state !== null && <EmptyStateCard tab={tab} state={state} onError={props.onError} />}
       {suggest && <Suggestion entry={entry} onError={props.onError} />}
     </>
   );
@@ -150,7 +151,7 @@ function unusableWords(tab: StudioTab, endpoints: StudioEndpoint[]): string | nu
 /** What the tab offers when it has no model to use, local first: on first use the model that
  *  fits, else *Get models*; the cloud, or why a saved endpoint gives no model, as the quiet
  *  second line. */
-function EmptyStateCard(props: { tab: StudioTab; state: Exclude<EmptyState, null> }) {
+function EmptyStateCard(props: { tab: StudioTab; state: Exclude<EmptyState, null>; onError: (e: unknown) => void }) {
   const { tab, state } = props;
   const local = useStudio((s) => s.local);
   const endpoints = useStudio((s) => s.endpoints);
@@ -167,7 +168,7 @@ function EmptyStateCard(props: { tab: StudioTab; state: Exclude<EmptyState, null
         icon={Sparkles}
         title={fitsThisComputer(entry.name, entry.sizeBytes)}
         actions={
-          <button type="button" className={PRIMARY} onClick={() => openEntry(entry)}>
+          <button type="button" className={PRIMARY} onClick={() => openEntry(entry, props.onError)}>
             {STUDIO_RESULTS.getModel(entry.name)}
           </button>
         }
@@ -238,7 +239,7 @@ function Suggestion(props: { entry: LocalEntry; onError: (e: unknown) => void })
       title={STUDIO_SUGGESTION.text(entry.name)}
       actions={
         <>
-          <button type="button" className={PRIMARY} onClick={() => openEntry(entry)}>
+          <button type="button" className={PRIMARY} onClick={() => openEntry(entry, props.onError)}>
             {STUDIO_RESULTS.getModel(entry.name)}
           </button>
           <button
