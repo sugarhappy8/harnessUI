@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, Plus, RefreshCw, X } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type {
@@ -1015,6 +1015,7 @@ function FileChange(props: {
 }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
+  const reasonIds = useId();
   // [0.3.0 F7, fix round 1] The page comes without waiting for its files' first bytes: the rows
   // fill in when the checks of its files answer, as on the page itself.
   const { view, checking } = useFileChecks(props.repoView?.ctx === props.ctx ? props.repoView.view : null);
@@ -1060,34 +1061,43 @@ function FileChange(props: {
             </p>
           )}
           {!error && !view && <p className="text-fg-muted">Loading files…</p>}
-          {view?.variants.map((v) => {
+          {view?.variants.map((v, i) => {
             const path = v.files[0]?.path;
             if (!path) return null;
             const current = path === props.file;
             // What the file's own header says, where it says the chat cannot open it.
             const refused = cantOpen ? null : refusedFileWords(v.check);
+            // [R3-33] The reason is the button's description, as on the file's row on its page.
+            const reasonId = refused ? `${reasonIds}-${i}` : undefined;
             return (
-              <button
-                key={path}
-                type="button"
-                aria-current={current ? "true" : undefined}
-                onClick={() => {
-                  props.onPick(path);
-                  setOpen(false);
-                }}
-                className={`block w-full rounded px-1.5 py-1 text-left hover:bg-bg-muted ${current ? "font-medium" : ""}`}
-              >
-                {current && <Check size={11} className="mr-1 inline" aria-hidden />}
-                {/* A label without a quantisation is the uploader's file name. */}
-                <Outside text={fileWords(v.label) ?? v.label} cap={80} /> · {formatBytes(v.totalSize)}
-                {refused
-                  ? ` · ${refused.short}`
-                  : v.fit && !cantOpen && verdictHolds(v)
-                    ? ` · ${FIT_WORDS[v.fit.verdict]}`
-                    : checking && !v.installed && !v.check
-                      ? ` · ${CANT_OPEN.checkingFile.short}`
-                      : ""}
-              </button>
+              <Fragment key={path}>
+                <button
+                  type="button"
+                  aria-current={current ? "true" : undefined}
+                  aria-describedby={reasonId}
+                  onClick={() => {
+                    props.onPick(path);
+                    setOpen(false);
+                  }}
+                  className={`block w-full rounded px-1.5 py-1 text-left hover:bg-bg-muted ${current ? "font-medium" : ""}`}
+                >
+                  {current && <Check size={11} className="mr-1 inline" aria-hidden />}
+                  {/* A label without a quantisation is the uploader's file name. */}
+                  <Outside text={fileWords(v.label) ?? v.label} cap={80} /> · {formatBytes(v.totalSize)}
+                  {refused
+                    ? ` · ${refused.short}`
+                    : v.fit && !cantOpen && verdictHolds(v)
+                      ? ` · ${FIT_WORDS[v.fit.verdict]}`
+                      : checking && !v.installed && !v.check
+                        ? ` · ${CANT_OPEN.checkingFile.short}`
+                        : ""}
+                </button>
+                {refused && (
+                  <span id={reasonId} className="sr-only">
+                    {refused.line}
+                  </span>
+                )}
+              </Fragment>
             );
           })}
         </div>

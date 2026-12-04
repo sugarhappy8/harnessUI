@@ -454,11 +454,15 @@ export function cantOpenReason(why: CantOpenWhy | null | undefined): string {
 /**
  * What a file's row says where Download would be, when the file's own header says the chat
  * cannot open it: the short words, and the sentence behind them (the title of the box its page
- * would show). Null for a file that opens, and for one that was not read.
+ * would show), and that sentence as the row's own line under the file's name (`line`, R3-33: not
+ * a tooltip only a mouse reaches). Null for a file that opens, and for one that was not read.
  */
-export function refusedFileWords(check: FileCheck | null | undefined): { short: string; title: string } | null {
+export function refusedFileWords(
+  check: FileCheck | null | undefined,
+): { short: string; title: string; line: string } | null {
   if (!check || check === "opens") return null;
-  return check === "unknownKind" ? { short: CANT_OPEN.short, title: CANT_OPEN.title } : CANT_OPEN[check];
+  const { short, title } = check === "unknownKind" ? CANT_OPEN : CANT_OPEN[check];
+  return { short, title, line: `${title}.` };
 }
 
 /**

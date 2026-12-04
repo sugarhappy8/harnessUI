@@ -495,6 +495,15 @@ describe("Compare: a repository's file", () => {
       // On this computer: judged from the file itself.
       "Q8_0: large file, almost the original quality · 8.0 GB · Fits",
     ]);
+    // R3-33: the reason is the button's description, which a keyboard and a screen reader reach.
+    const description = (name: RegExp) => {
+      const id = within(files).getByRole("button", { name }).getAttribute("aria-describedby");
+      return id ? (document.getElementById(id)?.textContent ?? "") : null;
+    };
+    expect(description(/^Q5_K_M/)).toBe("This file is in an early layout.");
+    expect(description(/^Q6_K/)).toBe("This version can't open this model yet.");
+    expect(description(/^Q2_K/)).toBeNull();
+    expect(description(/^Q4_K_M/)).toBeNull();
   });
 
   // Fix round 1: the page no longer waits for its files' first bytes, so the Change menu asks for

@@ -56,11 +56,8 @@ function DownloadSlot(props: { variant: VariantView; checking: boolean; starting
   const refused = refusedFileWords(check);
   if (refused) {
     // As tall as the Download it stands for, so the row keeps its height when a check answers.
-    return (
-      <span title={refused.title} className="border border-transparent py-1 text-xs text-fg-muted">
-        {refused.short}
-      </span>
-    );
+    // Its reason is the row's line under the file's name (R3-33).
+    return <span className="border border-transparent py-1 text-xs text-fg-muted">{refused.short}</span>;
   }
   const read = check === "opens";
   // One line whatever it says, so the row keeps its height when the check answers.
@@ -88,6 +85,17 @@ function DownloadSlot(props: { variant: VariantView; checking: boolean; starting
       </button>
     </>
   );
+}
+
+/**
+ * [R3-33] Why the check of a file refused it, as its row's line under the file's name, where a
+ * verdict would be: a keyboard and a screen reader reach it, where a tooltip reached only a
+ * mouse. One line, like the line kept for a verdict while the check runs, so the row keeps its
+ * height when the check answers.
+ */
+function RefusedLine(props: { check: VariantView["check"] }) {
+  const refused = refusedFileWords(props.check);
+  return refused && <p className="mt-0.5 text-xs text-fg-muted">{refused.line}</p>;
 }
 
 /**
@@ -249,10 +257,12 @@ export function RepoDetail(props: {
                     ) : (
                       // [0.3.0 F7, fix round 1] The verdict's line, kept blank while the check of
                       // its file runs: the row keeps its height if a verdict comes. [Task M1] Only
-                      // then: "Not checked yet" and "Can't be read" get no verdict, so no line.
+                      // then: "Not checked yet" gets no verdict, so no line; "Can't be read" and
+                      // the other refusals get their reason on it (R3-33, `RefusedLine`).
                       checking &&
                       (v.check ?? null) === null && <p aria-hidden className="mt-0.5 h-4" />
                     ))}
+                  {!v.installed && !cantOpen && <RefusedLine check={v.check} />}
                   {!v.hasChecksum && (
                     <p className="text-xs text-fg-muted">No checksum is published for this file.</p>
                   )}
