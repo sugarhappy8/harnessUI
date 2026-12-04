@@ -191,6 +191,10 @@ const TOO_LONG: ErrorInfo = {
   details: "",
 };
 
+/** `?toolname=long`: the first tool of *Vulkan or ROCm on a 7600?* has a long name of one word,
+ *  as a tool of an MCP server has, so its card's header must cut the name, not its status (WW2). */
+const NOTES_TOOL = new URLSearchParams(location.search).get("toolname") === "long" ? "github__list_pull_requests_for_repository" : "read_file";
+
 const BUILDERS: Record<number, (endsAt: number) => MessageDto[]> = {
   6: (t) =>
     thread(t, [
@@ -209,7 +213,7 @@ const BUILDERS: Record<number, (endsAt: number) => MessageDto[]> = {
         id: 502,
         role: "assistant",
         text: "I'll read your notes first.",
-        toolCalls: [{ id: "call_notes", name: "read_file", arguments: { path: "docs/gpu-notes.md" }, recovered: false }],
+        toolCalls: [{ id: "call_notes", name: NOTES_TOOL, arguments: { path: "docs/gpu-notes.md" }, recovered: false }],
       },
       {
         id: 503,
@@ -217,7 +221,7 @@ const BUILDERS: Record<number, (endsAt: number) => MessageDto[]> = {
         text: "",
         toolResult: {
           callId: "call_notes",
-          name: "read_file",
+          name: NOTES_TOOL,
           status: "ok",
           text: "# GPU notes\n\nVulkan: 41.2 tokens/s (Qwen3 8B, Q4_K_M, all 37 layers)\nROCm 6.2: 38.0 tokens/s, broke after the driver update of 12 Nov\n",
           imageCount: 0,

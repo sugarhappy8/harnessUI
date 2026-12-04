@@ -49,6 +49,11 @@ lists show them cut in their middle.
 waiting line with its Cancel (under the ready line, or under "Not loaded · Load" in a chat on
 another model); `?wait=studio` makes a load wait for a local Studio job, so the header says
 Studio is using the graphics card.
+`?load=arch` makes the loaded model's load fail as a file of a kind this version's runner has not
+learned fails (the header offers another model, no Try again); `?load=memory` makes it fail for
+want of memory (Try again can work). Both carry the backend's own words.
+`?toolname=long` gives the first tool of *Vulkan or ROCm on a 7600?* a long name of one word, as an
+MCP server's tool has (`github__list_pull_requests_for_repository`).
 `?dropped=1` says rea is installed and the chat's Reverse engineering group is off: a program
 file dropped on the window (`window.__preview.emit("tauri://drag-drop", { paths, position })`)
 goes into the message box with a note to turn the group on, and a second one gets a note with
