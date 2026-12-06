@@ -2,6 +2,13 @@
 
 All notable changes, by milestone. Dates are UTC.
 
+## 0.3.1 (2026-12-06)
+
+Chat, Studio and Voice are now tabs. In 0.3.0 Studio and Voice were small icon buttons in the sidebar, which did not say what they were, and the home page did not explain them. This release shows the three sections as labelled tabs, and the home page has a tabbed section that explains each one.
+
+### Changed
+- **Chat, Studio and Voice are labelled tabs in the sidebar.** The shown section is the selected tab. Studio's tab keeps its count of working runs in its corner. Arrow keys, Home and End move between the tabs, and a tab that gets the focus shows its section. Models and Settings stay as icons in the top row. The shortcuts Ctrl+G and Ctrl+J and their tooltips are unchanged.
+
 ## 0.3.0 (2026-12-04)
 
 Voice, and a chat that looks like Studio. The owner asked: "Implement the voice and fix any bugs", and: "I like the way you made the studio look and would like if u could design and make the main chat look better, also a startup animation for the app." So 0.3.0 adds **Voice**, which turns text into speech on this computer, also in a voice made from your own recordings. It gives the chat Studio's look and shows the app's mark while it starts. Problems found in 0.2.2 are fixed too, the worst being "Are you sure?" boxes that did not wait for the answer. A six-round review before release found 84 more problems, six of them serious; all are fixed.

@@ -99,7 +99,7 @@ are under Voice's states below (`&speak=`, `&readaloud=1`, `&voiceengine=process
 
 ## Voice's states (0.3.0)
 
-Voice opens from the sidebar's Voice button or with Ctrl+J; there is no `?view=voice`. Its
+Voice opens from the Voice tab in the sidebar or with Ctrl+J; there is no `?view=voice`. Its
 records are the fixtures of `src/components/voice/testing/fixtures.ts`, in the shapes of the
 Voice contract (`src/components/voice/types.ts`), and the Voice block of `mock/ipc.ts` answers
 its commands. `__preview.voice` (on `window`) holds the mock's records.
