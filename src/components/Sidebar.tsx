@@ -17,6 +17,8 @@ import { FOCUS_RING } from "./ui/styles";
  *  takes the accent on its ground and icon, as a pressed toggle of Studio's top bar does, so it
  *  never looks like a button the pointer is merely over. One string for all of them: a new
  *  section's button takes it as it is and sets `aria-current`. */
+export const SECTION_BUTTON = `relative ${ICON_BUTTON} aria-[current=page]:bg-accent/10 aria-[current=page]:text-accent`;
+
 /** Arrow keys, Home and End move between the section tabs, and a tab that gets the focus is shown
  *  (the tabs follow the keyboard, as tabs do). Only the selected tab is in the Tab order. */
 function moveAmongSections(e: KeyboardEvent<HTMLElement>) {
@@ -31,8 +33,6 @@ function moveAmongSections(e: KeyboardEvent<HTMLElement>) {
   target?.focus();
   target?.click();
 }
-
-export const SECTION_BUTTON = `relative ${ICON_BUTTON} aria-[current=page]:bg-accent/10 aria-[current=page]:text-accent`;
 
 /** The section tabs (Chat, Studio, Voice): a labelled segmented row. The shown section is the
  *  selected tab (`aria-selected`), lifted like a pressed segment; the others wait under the
