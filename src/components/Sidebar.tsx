@@ -1,11 +1,11 @@
-import { Fragment, useEffect, useRef, useState } from "react";
-import { AudioLines, Boxes, Hand, Plus, Search, Settings, Sparkles, Trash2, Pencil } from "lucide-react";
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Boxes, Hand, Plus, Search, Settings, Trash2, Pencil } from "lucide-react";
 import { AlertDialog } from "radix-ui";
 import { toErrorInfo, turnChatId, useApp } from "../store/app";
 import { runningCount, useStudio } from "../store/studio";
 import { APP_NAME } from "../lib/app";
 import { dayGroup } from "../lib/format";
-import { STUDIO_NAV, VOICE_NAV, backendWords, studioButtonLabel } from "../lib/words";
+import { SECTION_TABS, STUDIO_NAV, VOICE_NAV, backendWords, studioButtonLabel } from "../lib/words";
 import { BrandMark } from "./Brand";
 import { visiblePath } from "./FolderChip";
 import { UPDATE_BOX_SPACE } from "./UpdateBox";
@@ -17,7 +17,30 @@ import { FOCUS_RING } from "./ui/styles";
  *  takes the accent on its ground and icon, as a pressed toggle of Studio's top bar does, so it
  *  never looks like a button the pointer is merely over. One string for all of them: a new
  *  section's button takes it as it is and sets `aria-current`. */
+/** Arrow keys, Home and End move between the section tabs, and a tab that gets the focus is shown
+ *  (the tabs follow the keyboard, as tabs do). Only the selected tab is in the Tab order. */
+function moveAmongSections(e: KeyboardEvent<HTMLElement>) {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+  const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const at = tabs.indexOf(document.activeElement as HTMLButtonElement);
+  if (at < 0) return;
+  const to =
+    e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : (at + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+  e.preventDefault();
+  const target = tabs[to];
+  target?.focus();
+  target?.click();
+}
+
 export const SECTION_BUTTON = `relative ${ICON_BUTTON} aria-[current=page]:bg-accent/10 aria-[current=page]:text-accent`;
+
+/** The section tabs (Chat, Studio, Voice): a labelled segmented row. The shown section is the
+ *  selected tab (`aria-selected`), lifted like a pressed segment; the others wait under the
+ *  pointer or the keyboard. */
+const SECTION_TAB =
+  "relative min-w-0 flex-1 whitespace-nowrap rounded-md px-2 py-1 text-center text-sm font-medium text-fg-muted " +
+  "hover:text-fg aria-selected:bg-surface aria-selected:text-fg aria-selected:shadow-soft " +
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring";
 
 /** [0.3.0 C4] The open chat's row: a card on the list. In a dark theme the surface is almost
  *  the list's own ground, and a chat under the pointer would be brighter than the open one, so
@@ -126,6 +149,7 @@ export function Sidebar(props: {
   // Studio; its button says how many runs are working.
   const showChat = useStudio((s) => s.showChat);
   const showStudio = useStudio((s) => s.showStudio);
+  const chatShown = useStudio((s) => s.view === "chat");
   const studioShown = useStudio((s) => s.view === "studio");
   // 0.3.0 Voice: the third section; a chat (or a new one) leaves it too.
   const showVoice = useStudio((s) => s.showVoice);
@@ -193,34 +217,6 @@ export function Sidebar(props: {
           <button
             type="button"
             className={SECTION_BUTTON}
-            aria-label={studioButtonLabel(working)}
-            aria-current={studioShown ? "page" : undefined}
-            title={STUDIO_NAV.title}
-            onClick={() => showStudio()}
-          >
-            <Sparkles size={16} aria-hidden />
-            {working > 0 && (
-              <span
-                aria-hidden
-                className="absolute -top-0.5 -right-0.5 min-w-3.5 rounded-full bg-accent px-1 text-center text-[10px] leading-3.5 font-medium text-accent-fg"
-              >
-                {working}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            className={SECTION_BUTTON}
-            aria-label={VOICE_NAV.name}
-            aria-current={voiceShown ? "page" : undefined}
-            title={VOICE_NAV.title}
-            onClick={() => showVoice()}
-          >
-            <AudioLines size={16} aria-hidden />
-          </button>
-          <button
-            type="button"
-            className={SECTION_BUTTON}
             aria-label="Settings"
             title="Settings (Ctrl+,)"
             onClick={props.onOpenSettings}
@@ -228,6 +224,55 @@ export function Sidebar(props: {
             <Settings size={16} aria-hidden />
           </button>
         </div>
+      </div>
+      <div
+        role="tablist"
+        aria-label={SECTION_TABS.label}
+        onKeyDown={moveAmongSections}
+        className="mx-3 mb-2 flex gap-0.5 rounded-lg bg-bg-muted p-0.5"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={chatShown}
+          tabIndex={chatShown ? 0 : -1}
+          className={SECTION_TAB}
+          title={SECTION_TABS.chatTitle}
+          onClick={() => showChat()}
+        >
+          {SECTION_TABS.chat}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={studioShown}
+          tabIndex={studioShown ? 0 : -1}
+          className={SECTION_TAB}
+          aria-label={studioButtonLabel(working)}
+          title={STUDIO_NAV.title}
+          onClick={() => showStudio()}
+        >
+          {STUDIO_NAV.name}
+          {working > 0 && (
+            <span
+              aria-hidden
+              className="absolute -top-1 -right-0.5 min-w-3.5 rounded-full bg-accent px-1 text-center text-[10px] leading-3.5 font-medium text-accent-fg"
+            >
+              {working}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={voiceShown}
+          tabIndex={voiceShown ? 0 : -1}
+          className={SECTION_TAB}
+          title={VOICE_NAV.title}
+          onClick={() => showVoice()}
+        >
+          {VOICE_NAV.name}
+        </button>
       </div>
       <div className="space-y-2 px-3">
         <button

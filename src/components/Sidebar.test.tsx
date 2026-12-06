@@ -197,38 +197,40 @@ describe("the Studio button", () => {
     render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
   }
 
-  it("the Studio button sits after Models, before Voice and Settings, and counts working runs", () => {
+  it("lists Chat, Studio and Voice as tabs, and counts working runs on Studio", () => {
     useStudio.setState({ view: "chat", live: { r1: run({ status: "waiting", watching: true }) } });
     show();
-    const buttons = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label")).filter(Boolean);
-    expect(buttons.slice(0, 4)).toEqual(["Models", "Studio (1 working)", "Voice", "Settings"]);
-    const studio = screen.getByRole("button", { name: "Studio (1 working)" });
+    expect(screen.getAllByRole("tab").map((t) => t.getAttribute("aria-label") ?? t.textContent)).toEqual([
+      "Chat",
+      "Studio (1 working)",
+      "Voice",
+    ]);
+    const studio = screen.getByRole("tab", { name: "Studio (1 working)" });
     expect(studio.title).toBe("Studio (Ctrl+G)");
-    expect(studio.textContent).toBe("1");
+    expect(within(studio).getByText("1")).toBeTruthy();
   });
-
   it("says only its name when nothing works, and opens Studio", () => {
     useStudio.setState({ view: "chat", live: { r1: run({ status: "done" }) } });
     show();
-    const studio = screen.getByRole("button", { name: "Studio" });
-    expect(studio.textContent).toBe("");
+    const studio = screen.getByRole("tab", { name: "Studio" });
+    expect(studio.textContent).toBe("Studio");
     fireEvent.click(studio);
     expect(useStudio.getState().view).toBe("studio");
   });
 
-  it("while Studio is shown, only the Studio button is current, not the open chat", () => {
+  it("while Studio is shown, only the Studio tab is selected, not the open chat", () => {
     useStudio.setState({ view: "studio", live: {} });
     show({ activeChatId: 1 });
     const chat = screen.getByRole("button", { name: "Install the toolchain" });
     const row = chat.parentElement as HTMLElement;
     expect(chat.getAttribute("aria-current")).toBeNull();
     expect(row.className).not.toContain("before:bg-accent");
-    expect(screen.getByRole("button", { name: "Studio" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("tab", { name: "Studio" }).getAttribute("aria-selected")).toBe("true");
     // Back in the chat, the open chat is current again, with its accent.
     act(() => useStudio.getState().showChat());
     expect(chat.getAttribute("aria-current")).toBe("page");
     expect(row.className).toContain("before:bg-accent");
-    expect(screen.getByRole("button", { name: "Studio" }).getAttribute("aria-current")).toBeNull();
+    expect(screen.getByRole("tab", { name: "Studio" }).getAttribute("aria-selected")).toBe("false");
   });
 
   // [0.2.0 U9] Design 10.4: in Studio the gradient is Create's alone; New chat is not Studio's
@@ -551,35 +553,54 @@ describe("the Voice button", () => {
     render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
   }
 
-  it("sits between Studio and Settings, says its shortcut, and opens Voice", () => {
+  it("has Voice as a tab after Studio, says its shortcut, and opens Voice", () => {
     useStudio.setState({ view: "chat", live: {} });
     show();
-    const buttons = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label")).filter(Boolean);
-    expect(buttons.slice(0, 4)).toEqual(["Models", "Studio", "Voice", "Settings"]);
-    const voice = screen.getByRole("button", { name: "Voice" });
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Chat", "Studio", "Voice"]);
+    const voice = screen.getByRole("tab", { name: "Voice" });
     expect(voice.title).toBe("Voice (Ctrl+J)");
-    expect(voice.getAttribute("aria-current")).toBeNull();
+    expect(voice.getAttribute("aria-selected")).toBe("false");
     fireEvent.click(voice);
     expect(useStudio.getState().view).toBe("voice");
-    expect(voice.getAttribute("aria-current")).toBe("page");
+    expect(voice.getAttribute("aria-selected")).toBe("true");
   });
 
-  it("while Voice is shown, only the Voice button is current: not Studio's, not the open chat", () => {
+  it("moves between the tabs with the arrow keys and Home and End, and shows each section it reaches", () => {
+    useStudio.setState({ view: "chat", live: {} });
+    show();
+    const chatTab = screen.getByRole("tab", { name: "Chat" });
+    expect(chatTab.tabIndex).toBe(0);
+    expect(screen.getByRole("tab", { name: "Studio" }).tabIndex).toBe(-1);
+    chatTab.focus();
+    fireEvent.keyDown(chatTab, { key: "ArrowRight" });
+    expect(useStudio.getState().view).toBe("studio");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Studio" }));
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "End" });
+    expect(useStudio.getState().view).toBe("voice");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Voice" }));
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "ArrowRight" });
+    expect(useStudio.getState().view).toBe("chat");
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "ArrowLeft" });
+    expect(useStudio.getState().view).toBe("voice");
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Home" });
+    expect(useStudio.getState().view).toBe("chat");
+  });
+  it("while Voice is shown, only the Voice tab is selected: not Studio's, not the open chat", () => {
     useStudio.setState({ view: "voice", live: {} });
     show({ activeChatId: 1 });
     const chat = screen.getByRole("button", { name: "Install the toolchain" });
     const row = chat.parentElement as HTMLElement;
-    expect(screen.getByRole("button", { name: "Voice" }).getAttribute("aria-current")).toBe("page");
-    expect(screen.getByRole("button", { name: "Studio" }).getAttribute("aria-current")).toBeNull();
+    expect(screen.getByRole("tab", { name: "Voice" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "Studio" }).getAttribute("aria-selected")).toBe("false");
     expect(chat.getAttribute("aria-current")).toBeNull();
     expect(row.className).not.toContain("before:bg-accent");
     // In Studio, the Voice button is not current.
     act(() => useStudio.getState().showStudio());
-    expect(screen.getByRole("button", { name: "Voice" }).getAttribute("aria-current")).toBeNull();
+    expect(screen.getByRole("tab", { name: "Voice" }).getAttribute("aria-selected")).toBe("false");
     // Back in the chat, the open chat is current again.
     act(() => useStudio.getState().showChat());
     expect(chat.getAttribute("aria-current")).toBe("page");
-    expect(screen.getByRole("button", { name: "Voice" }).getAttribute("aria-current")).toBeNull();
+    expect(screen.getByRole("tab", { name: "Voice" }).getAttribute("aria-selected")).toBe("false");
   });
 
   // As in Studio (design 10.4): the gradient is the section's own main button's, so New chat is
@@ -646,10 +667,10 @@ describe("the sidebar's look, as Studio's (0.3.0)", () => {
     for (const c of [...ICON_BUTTON.split(" "), "relative", "aria-[current=page]:bg-accent/10", "aria-[current=page]:text-accent"]) {
       expect(SECTION_BUTTON.split(" "), c).toContain(c);
     }
-    for (const name of ["Models", "Studio", "Voice", "Settings"]) {
+    for (const name of ["Models", "Settings"]) {
       expect(screen.getByRole("button", { name }).className, name).toBe(SECTION_BUTTON);
     }
-    expect(screen.getByRole("button", { name: "Studio" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("tab", { name: "Studio" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("button", { name: "Settings" }).hasAttribute("aria-current")).toBe(false);
   });
 

@@ -1192,6 +1192,14 @@ export const STUDIO_NAV = {
   title: "Studio (Ctrl+G)",
 } as const;
 
+/** The sidebar's section tabs: Chat, Studio and Voice, switched like tabs. Studio's and Voice's
+ *  names and shortcuts are STUDIO_NAV and VOICE_NAV. */
+export const SECTION_TABS = {
+  label: "Sections",
+  chat: "Chat",
+  chatTitle: "Chat (open the chat you were in)",
+} as const;
+
 /** The sidebar button's name, with how many runs are working ("Studio (2 working)"). */
 export function studioButtonLabel(working: number): string {
   return working > 0 ? `${STUDIO_NAV.name} (${working} working)` : STUDIO_NAV.name;
