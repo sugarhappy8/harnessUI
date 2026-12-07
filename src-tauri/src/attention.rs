@@ -194,65 +194,73 @@ pub fn badge_icon() -> (Vec<u8>, u32, u32) {
     (rgba, N, N)
 }
 
-/// Managed state: the tracker and what was last applied to the window (progress events come
-/// many times a second; the window is only touched when something changed).
+/// What was last applied to the window (progress events come many times a second; the window
+/// is only touched when something changed).
+#[derive(Default)]
+struct Inner {
+    tracker: Tracker,
+    applied: (Option<Bar>, Option<usize>),
+}
+
+impl Inner {
+    /// Records `effects` as applied and says whether the bar and the badge differ from before.
+    fn record(&mut self, effects: &Effects) -> (bool, bool) {
+        let changed = (
+            self.applied.0 != Some(effects.bar),
+            self.applied.1 != Some(effects.badge),
+        );
+        self.applied = (Some(effects.bar), Some(effects.badge));
+        changed
+    }
+}
+
+/// Managed state. One lock covers the tracker and what was applied, and it is held while the
+/// window is touched, so two updates can never reach the taskbar out of order.
 #[derive(Default)]
 pub struct Attention {
-    tracker: Mutex<Tracker>,
-    applied: Mutex<(Option<Bar>, Option<usize>)>,
+    inner: Mutex<Inner>,
+}
+
+/// Computes the effects of one change and applies them, all under the one lock.
+fn update(app: &AppHandle, change: impl FnOnce(&mut Tracker) -> Effects) {
+    let Some(state) = app.try_state::<Attention>() else {
+        return;
+    };
+    let mut inner = match state.inner.lock() {
+        Ok(g) => g,
+        Err(_) => return,
+    };
+    let effects = change(&mut inner.tracker);
+    let changed = inner.record(&effects);
+    apply(app, effects, changed);
 }
 
 /// A download group changed (called from `DownloadManager::emit`).
 pub fn download_changed(app: &AppHandle, dto: &DownloadGroupDto) {
-    let Some(state) = app.try_state::<Attention>() else {
-        return;
-    };
-    let effects = match state.tracker.lock() {
-        Ok(mut t) => t.download(&dto.id, &dto.status, dto.bytes_done, dto.bytes_total),
-        Err(_) => return,
-    };
-    apply(app, &state, effects);
+    update(app, |t| {
+        t.download(&dto.id, &dto.status, dto.bytes_done, dto.bytes_total)
+    });
 }
 
 /// A Studio run changed (called from `AppSink::progress`).
 pub fn run_changed(app: &AppHandle, run: &RunDto) {
-    let Some(state) = app.try_state::<Attention>() else {
-        return;
-    };
-    let effects = match state.tracker.lock() {
-        Ok(mut t) => t.studio_run(&run.id, run.kind, &run.status, run.progress),
-        Err(_) => return,
-    };
-    apply(app, &state, effects);
+    update(app, |t| {
+        t.studio_run(&run.id, run.kind, &run.status, run.progress)
+    });
 }
 
-/// An approval card was raised or closed (called from turns.rs).
+/// An approval card was raised or closed (called from turns.rs). The cards are counted under
+/// the lock; the cards' own lock is never held while this is called.
 pub fn approvals_changed(app: &AppHandle) {
-    let Some(state) = app.try_state::<Attention>() else {
-        return;
-    };
     let Some(pending) = app.try_state::<crate::turns::PendingApprovals>() else {
         return;
     };
-    let waiting = pending.cards().len();
-    let effects = match state.tracker.lock() {
-        Ok(mut t) => t.approvals(waiting),
-        Err(_) => return,
-    };
-    apply(app, &state, effects);
+    update(app, |t| t.approvals(pending.cards().len()));
 }
 
-fn apply(app: &AppHandle, state: &Attention, effects: Effects) {
+fn apply(app: &AppHandle, effects: Effects, (bar_changed, badge_changed): (bool, bool)) {
     let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) else {
         return;
-    };
-    let (bar_changed, badge_changed) = match state.applied.lock() {
-        Ok(mut last) => {
-            let changed = (last.0 != Some(effects.bar), last.1 != Some(effects.badge));
-            *last = (Some(effects.bar), Some(effects.badge));
-            changed
-        }
-        Err(_) => (true, true),
     };
     if bar_changed {
         use tauri::window::{ProgressBarState, ProgressBarStatus};
@@ -510,6 +518,29 @@ mod tests {
         assert_eq!(alpha(8, 8), 255);
         assert_eq!(alpha(0, 0), 0);
         assert_eq!(alpha(15, 15), 0);
+    }
+
+    #[test]
+    fn only_what_changed_is_applied() {
+        let mut i = Inner::default();
+        let e = i.tracker.download("g", "downloading", 10, 100);
+        assert_eq!(i.record(&e), (true, true));
+        let e = i.tracker.download("g", "downloading", 10, 100);
+        assert_eq!(i.record(&e), (false, false));
+        let e = i.tracker.approvals(1);
+        assert_eq!(i.record(&e), (false, true));
+        let e = i.tracker.download("g", "paused", 10, 100);
+        assert_eq!(i.record(&e), (true, false));
+    }
+
+    #[test]
+    fn the_window_is_touched_only_under_the_one_lock() {
+        let src = include_str!("attention.rs");
+        let from = src.find("fn update(").unwrap();
+        let body = &src[from..src.find("pub fn download_changed").unwrap()];
+        assert!(body.contains("let mut inner = match state.inner.lock()"));
+        assert!(body.find("inner.record").unwrap() < body.find("apply(app").unwrap());
+        assert!(!src.contains(&format!("applied: {}<", "Mutex")));
     }
 
     #[test]
