@@ -140,7 +140,7 @@ Also: a per-chat *Thinking on/off* switch in the header for local thinking model
 **Known issues:**
 - MCP servers that need OAuth sign-in are not supported yet.
 - Regenerate and edit-and-resend do not list what the replaced reply changed (files written, commands run) and do not ask before running again.
-- When a remote endpoint rejects a request that carries tools, the reply fails; the app does not yet retry with built-in tools only or switch tools off for that model.
+- When a remote endpoint rejects a request that carries tools, the app retries once with built-in tools only (0.4.0); it does not remember the rejection or switch tools off for that model.
 
 **TODOs:** count image tokens against the per-result cap; verify Ollama's thinking-off
 field on a real Ollama; replace the bounded echo look-back in the text-call parser with a
@@ -175,8 +175,7 @@ process that Stop kills; private repositories use a token per host from Settings
 the app uses the built-in library like on Windows).
 
 **Known issues:** the built-in library cannot use Git's credential helpers (tokens per
-host instead) and has no SSH remotes. A running terminal card has no Kill button; Stop ends
-the whole turn.
+host instead) and has no SSH remotes.
 
 **Dependencies:** `git2` 0.21 with vendored libgit2 (the fallback when Git is missing;
 https through WinHTTP / SecureTransport, no ssh); on macOS `vendored-openssl`, because
