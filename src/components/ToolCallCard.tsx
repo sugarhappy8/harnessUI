@@ -241,7 +241,7 @@ export function ToolCallCard(props: { call: ToolCallView }) {
   const Icon = TOOL_ICONS[look.kind];
   // A failed card says why in one line without being opened. Denied and cancelled are the
   // person's own doing; opened, the card shows the whole result.
-  const why = (c.status === "error" || c.status === "refused") && !open ? TOOL_CARD.failureReason(c.text) : null;
+  const why = !stoppedByUser(c) && (c.status === "error" || c.status === "refused") && !open ? TOOL_CARD.failureReason(c.text) : null;
   // [0.3.0 C3] Whether anything shows under the header: the header's own corners follow.
   const below = (helperNow !== "" && !open) || why !== null || extra !== null || savedId !== null || open;
   return (

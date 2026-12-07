@@ -14,7 +14,7 @@ All notable changes, by milestone. Dates are UTC.
 - **The approval buttons say what they do.** "Allow for this chat" is now "Allow this tool in this chat", and "Allow all in this chat" is "Allow everything in this chat", each with a line under it saying what it covers and for how long. When the app asks has not changed.
 
 ### Fixed
-- **A model server that turns down tools no longer ends the reply.** When a server that is not on this computer rejects a request because of its tools, harnessUI tries that request once more with its built-in tools only and says so in the chat. Nothing you already approved is run again.
+- **A model server that turns down tools no longer ends the reply.** When a model server you connected (not the built-in one) rejects a request because of its tools, harnessUI tries that request once more with its built-in tools only and says so in the chat. Nothing you already approved is run again.
 
 ### Known limits
 - A server that rejects tools is tried again on every reply; harnessUI does not remember it.

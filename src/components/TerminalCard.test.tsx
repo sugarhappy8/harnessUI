@@ -81,6 +81,8 @@ describe("the button that ends one command", () => {
     render(<ToolCallCard call={call({ status: "error", text: "Stopped by the user\nSome output" })} />);
     expect(screen.getByText("Stopped by you")).toBeTruthy();
     expect(screen.queryByText("Failed")).toBeNull();
+    // No red reason line under a closed card that was stopped, only the header says so.
+    expect(screen.queryByText(/Stopped by the user/)).toBeNull();
   });
 
   it("still reads Failed for a command that failed, and Cancelled for a Stop", () => {

@@ -109,7 +109,7 @@ pub const NO_ANSWER_MESSAGE: &str = "The model returned no answer";
 /// per turn; the turn goes on with the other stages.
 pub const SUMMARY_FAILED_NOTE: &str = "Could not summarise earlier messages. The reply goes on, \
                                        but this chat may run out of room soon.";
-/// 0.4.0 A6: the note ([`TurnEvent::AppNote`]) when a model server (not on this computer)
+/// 0.4.0 A6: the note ([`TurnEvent::AppNote`]) when a model server you connected (not the built-in one)
 /// turned a request down because of its tools and the request is made again once with the
 /// built-in tools only. Nothing is run again: the rejected request ran no tool.
 pub const TOOLS_REJECTED_NOTE: &str = "The model server turned down the tools from your connected servers. Trying once more with the built-in tools only.";
