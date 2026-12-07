@@ -108,8 +108,9 @@ and in *Settings → Permissions*, and no tool or model output can reach it.
   Claude Code, Codex or a similar coding assistant asks too, from the terminal or with the
   Coding apps tools. It is a guard built on the command parser, not a sandbox.
 - **Full access** (0.0.5) asks for nothing. The model can run any command, read, change,
-  move and delete any file or folder on the computer (deleted files do not go to the
-  trash), use the browser and the accounts you are logged in to, and hand tasks to Claude
+  move and delete any file or folder on the computer (a deleted file or folder goes to the
+  Trash, and the app keeps a copy of each file the model changes or deletes, so a reply's
+  file changes can be undone, but a command's effects cannot), use the browser and the accounts you are logged in to, and hand tasks to Claude
   Code or Codex, which then work online with your account. Only the hard limits
   remain: a tool that is off stays off, and the app's own folders (its database, logs and
   install folder) and the folders where the system keeps saved keys stay out of reach of

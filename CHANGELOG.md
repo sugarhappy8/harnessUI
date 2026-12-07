@@ -2,6 +2,15 @@
 
 All notable changes, by milestone. Dates are UTC.
 
+## 0.4.0 (unreleased)
+
+### Added
+- **Undo what the model changed.** Before a reply changes a file, the app keeps a copy on this computer. A reply that changed files shows *Undo file changes*, which lists the files first and puts each back as it was. A file you changed yourself afterwards is left alone. Copies are kept 30 days (2 GiB at most) and are removed with the chat. Commands the model runs still can't be undone.
+- **Regenerate and Edit and resend ask first** when the reply they replace changed files, and list them.
+
+### Changed
+- **Deleted files go to the Trash.** `delete_file` and `delete_folder` no longer remove for good; if the Trash cannot be used, nothing is deleted.
+
 ## 0.3.1 (2026-12-06)
 
 Chat, Studio and Voice are now tabs. In 0.3.0 Studio and Voice were small icon buttons in the sidebar, which did not say what they were, and the home page did not explain them. This release shows the three sections as labelled tabs, and the home page has a tabbed section that explains each one.

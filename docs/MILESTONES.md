@@ -139,7 +139,6 @@ Also: a per-chat *Thinking on/off* switch in the header for local thinking model
 
 **Known issues:**
 - MCP servers that need OAuth sign-in are not supported yet.
-- Regenerate and edit-and-resend do not list what the replaced reply changed (files written, commands run) and do not ask before running again.
 - When a remote endpoint rejects a request that carries tools, the reply fails; the app does not yet retry with built-in tools only or switch tools off for that model.
 
 **TODOs:** count image tokens against the per-result cap; verify Ollama's thinking-off
