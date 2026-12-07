@@ -2,8 +2,10 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import type { ErrorInfo } from "../../lib/types";
 import { VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
+import { useDictate } from "../../store/dictate";
 import { CLIP_MAX_CHARS, useVoice, voiceProblem, voicesUnsure, voiceToUse } from "../../store/voice";
 import { ErrorBanner } from "../ErrorBanner";
+import { DictateLine, MicButton, useDictateKeys } from "../MicButton";
 import { ModelChip } from "./ModelChip";
 import { chosenModel, VoicePicker } from "./VoicePicker";
 
@@ -136,6 +138,9 @@ export function Composer(props: { onMakeVoice?: () => void; onManageVoices?: () 
   const model = useVoice(chosenModel);
   const gettingVoices = useVoice((s) => s.gettingVoices);
   const box = useRef<HTMLTextAreaElement>(null);
+  // [0.4.0 B2] Speaking instead of typing: the words heard go in at the caret.
+  useDictateKeys("voice", box, setText);
+  const dictateShown = useDictate((s) => s.where === "voice" || s.notice?.where === "voice");
   const aboutId = useId();
   const whyId = useId();
   // A start on its way (Create waits; the ref for two presses before it is drawn again), and
@@ -242,6 +247,11 @@ export function Composer(props: { onMakeVoice?: () => void; onManageVoices?: () 
           )}
           {hint !== null && <p className="text-xs text-fg-muted">{hint}</p>}
           {refusal && <ErrorBanner error={refusal} onDismiss={() => setRefusal(null)} />}
+          {dictateShown && (
+            <p aria-live="polite" className="text-xs">
+              <DictateLine where="voice" />
+            </p>
+          )}
         </div>
         <div
           role="toolbar"
@@ -251,6 +261,7 @@ export function Composer(props: { onMakeVoice?: () => void; onManageVoices?: () 
         >
           <VoicePicker onMakeVoice={props.onMakeVoice} onManageVoices={props.onManageVoices} />
           <ModelChip />
+          <MicButton where="voice" box={box} setText={setText} />
           <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1.5 pl-1">
             {/* The count, or why Create is off while nothing is typed: one place, so the card
                 keeps its height as typing starts. */}

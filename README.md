@@ -61,6 +61,13 @@ Voice turns text into speech with a voice model on this computer, free and priva
 - **Read aloud in a chat.** Each finished reply has *Read aloud* after Copy, which reads it with the model, voice and speed chosen in *Settings → Voice* (a code block is read as "Code block.", a table as "Table."). *Read replies aloud* there reads each new reply as it is written. Nothing read aloud is kept. With no voice model yet, the button opens Voice.
 - **Speed and memory.** Voice runs its model in a second copy of llama.cpp's `llama-server`: on the graphics card when it fits beside the chat model, otherwise on the processor, which is slower, and Voice says so. It never unloads the chat model and never waits for Studio. *Settings → Voice* sets how long the voice engine stays loaded after it was last used (5 minutes by default) and can keep Voice on the processor.
 
+## Speaking instead of typing
+
+Press the microphone button in the chat's message box or in Voice's box, or hold Ctrl+Shift+Space (⌘ Shift Space on a Mac) while the box has the keyboard, and speak: when you click again or let go, what you said is turned into text on this computer and put in the box at the cursor, for you to check before you send. An audio file attached in the chat (MP3, WAV, FLAC or Ogg, up to 32 MB) has *Turn into text*. Recordings are not kept: the sound stays in memory until its words come back, and nothing is written to a file.
+
+- **The speech model** is Qwen3-ASR 0.6B (about 1 GB, 30 languages, free for any use, including commercial): a one-time download in Voice → *Get models*. After that it works with no internet.
+- **Speed and memory.** It runs in its own copy of llama.cpp's `llama-server`, on the graphics card only when it fits beside the chat model, otherwise on the processor. It stops 5 minutes after it was last used.
+
 ## Download
 
 Go to **[harnessui.site](https://harnessui.site)** and click **Download**. It offers the installer for your computer first, from the latest release. Or pick the link for your computer; both always give the newest version:

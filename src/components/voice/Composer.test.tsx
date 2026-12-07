@@ -93,6 +93,35 @@ describe("the composer", () => {
     screen.getByText("On this computer: your text and voices stay here");
   });
 
+  // [0.4.0 B2] Speaking instead of typing: the microphone sits after the model chip, and the
+  // words heard go into the store's text.
+  it("has the microphone after the model chip, and the words heard become the text", async () => {
+    const { setDictateApi, setRecorderFactory, useDictate } = await import("../../store/dictate");
+    setDictateApi({
+      status: () => Promise.resolve({ offer: null, installed: { catalogId: "x", name: "x" }, downloadGroup: null }),
+      transcribe: () => Promise.resolve({ text: "Good evening." }),
+      cancel: () => Promise.resolve(),
+    });
+    setRecorderFactory(() =>
+      Promise.resolve({ stop: () => Promise.resolve(new Int16Array(16_000).fill(9)), cancel: () => undefined, seconds: () => 0 }),
+    );
+    try {
+      await showVoice({ models: models([KOKORO]) });
+      const bar = within(within(composer()).getByRole("toolbar", { name: "Voice and model" }));
+      const buttons = bar.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent);
+      expect(buttons.indexOf("Speak instead of typing")).toBe(buttons.indexOf("Model: Kokoro 82M") + 1);
+      await act(async () => fireEvent.click(bar.getByRole("button", { name: "Speak instead of typing" })));
+      await act(async () => fireEvent.click(bar.getByRole("button", { name: "Stop and turn into text" })));
+      await act(async () => wait(20));
+      expect(useVoice.getState().text).toBe("Good evening.");
+      expect(bar.getByRole("button", { name: "Create" }).hasAttribute("disabled")).toBe(false);
+    } finally {
+      setDictateApi(null);
+      setRecorderFactory(null);
+      useDictate.setState({ status: null, phase: "idle", where: null, notice: null });
+    }
+  });
+
   it("keeps what is typed, and takes the cursor when Voice is opened by its key", async () => {
     await showVoice({ models: models([KOKORO]) });
     await type("Good morning.");

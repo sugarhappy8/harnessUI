@@ -1503,7 +1503,7 @@ pub(crate) fn launch_config(
 }
 
 /// The last of the engine's own lines, the model's files named by file name only.
-fn last_lines(tail: &[String], files: &[PathBuf; 2]) -> String {
+pub(crate) fn last_lines(tail: &[String], files: &[PathBuf; 2]) -> String {
     let from = tail.len().saturating_sub(LAST_LINES);
     without_paths(
         &tail[from..].join("\n"),
@@ -1711,7 +1711,7 @@ impl Drop for AppServer {
 /// The app's graphics card: the device a chat load would use, its free memory as a Studio job
 /// reads it (the probe, corrected for the chat model loaded now), and the lease a Studio job
 /// holds.
-struct AppCard(AppHandle);
+pub(crate) struct AppCard(pub(crate) AppHandle);
 
 #[async_trait]
 impl Card for AppCard {
@@ -1754,13 +1754,13 @@ impl Card for AppCard {
 }
 
 /// The clock the app's engine counts its idle time on (Task FW1: a monotonic one).
-fn app_clock() -> MonotonicClock {
+pub(crate) fn app_clock() -> MonotonicClock {
     MonotonicClock(std::time::Instant::now())
 }
 
 /// A monotonic clock, in milliseconds since it was made: it never goes back, and a change of
 /// the system's time does not move it.
-struct MonotonicClock(std::time::Instant);
+pub(crate) struct MonotonicClock(std::time::Instant);
 
 impl Clock for MonotonicClock {
     fn now_ms(&self) -> i64 {

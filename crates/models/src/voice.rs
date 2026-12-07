@@ -157,7 +157,7 @@ pub enum VoiceVerdict {
 
 /// A yes-or-no key of a header: a GGUF boolean or an integer (converters have written both).
 /// A missing key, or one of another type, is no.
-fn flag(header: &GgufHeader, key: &str) -> bool {
+pub(crate) fn flag(header: &GgufHeader, key: &str) -> bool {
     header
         .get(key)
         .and_then(crate::gguf::Value::as_bool)
@@ -434,7 +434,7 @@ fn read_entry(id: &str, raw: &Value) -> Result<(Option<u32>, VoiceEntry), String
 
 /// A file of an entry is a `.gguf` file (whatever the case) at a path inside its repository,
 /// with its size and SHA-256.
-fn check_part(part: &VoicePart) -> Result<(), String> {
+pub(crate) fn check_part(part: &VoicePart) -> Result<(), String> {
     if validate_repo_path(&part.path).is_err() {
         return Err(NOT_PINNED.into());
     }
@@ -449,7 +449,7 @@ fn check_part(part: &VoicePart) -> Result<(), String> {
 
 /// Studio's rule for a licence (`gen_catalog::check_licences`): one whose id has a bundled
 /// text pins that text's SHA-256, and any other keeps its own, which must be one.
-fn check_licence(licence: &GenLicence) -> Result<(), String> {
+pub(crate) fn check_licence(licence: &GenLicence) -> Result<(), String> {
     match bundled_licence_text(&licence.id) {
         Some(text) if sha256_hex(text.as_bytes()) != licence.sha256 => Err(TEXT_MISMATCH.into()),
         Some(_) => Ok(()),

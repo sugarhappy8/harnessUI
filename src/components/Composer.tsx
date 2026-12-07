@@ -12,9 +12,11 @@ import { ArrowUp, AtSign, FileText, Loader2, Paperclip, Square, X } from "lucide
 import type { DocumentInput, ImageInput, MentionHit, MentionInput } from "../lib/types";
 import { COMPOSE_IMAGES_EVENT, type ComposeImagesDetail } from "../lib/composeImages";
 import { resolveMentions, searchMentions } from "../lib/ipc";
-import { COMPOSER_WORDS } from "../lib/words";
+import { COMPOSER_WORDS, DICTATE } from "../lib/words";
+import { useDictate } from "../store/dictate";
 import { type Draft, editDraft, editDraftById, holdDraft, releaseDraft, useDraft } from "../store/drafts";
 import { ApprovalHint } from "./AllowAllButton";
+import { AUDIO_EXTENSIONS, AudioChip, isAudioFile, withAudios } from "./AudioChip";
 import { ATTACHMENT_CHIP, CHIP_REMOVE, PICTURE_REMOVE } from "./chatStyles";
 import { messagePlaceholder, useWorkingFolderName } from "./FolderChip";
 import { dropNoteText, useDroppedPrograms } from "./useDroppedPrograms";
@@ -27,6 +29,7 @@ import {
   optionId,
   removeToken,
 } from "./MentionPicker";
+import { DictateLine, MicButton, placeSpoken, useDictateKeys } from "./MicButton";
 import { COMPOSER_CHIP } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
 
@@ -196,7 +199,7 @@ export function Composer(props: {
   // for (`editDraftById`), since another chat may be open by then, or the first screen's draft
   // may have gone to the chat made for it.
   const draft = useDraft(chatId);
-  const { text, images, documents, chips } = draft;
+  const { text, images, documents, chips, audios } = draft;
   const picturesOff = images.length > 0 && props.disabledReason === null ? (props.picturesReason ?? null) : null;
   const setDraft = useCallback((change: (draft: Draft) => Draft) => editDraft(chatId, change), [chatId]);
   const setText = useCallback<Dispatch<SetStateAction<string>>>(
@@ -204,6 +207,12 @@ export function Composer(props: {
     [setDraft],
   );
   const ref = useRef<HTMLTextAreaElement>(null);
+  // [0.4.0 B2] Words heard (the microphone, an attached audio file) go in at the caret.
+  const setSpoken = useCallback(
+    (value: string) => setDraft((d) => ({ ...d, text: value, chips: chipsInText(d.chips, value) })),
+    [setDraft],
+  );
+  useDictateKeys("chat", ref, setSpoken);
   // [0.0.6 item 5] A program file dropped on the window puts its path in the box (rea installed).
   const dropped = useDroppedPrograms(chatId, ref, setText);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -317,7 +326,10 @@ export function Composer(props: {
       editDraftById(id, (d) => (d.problem === null ? d : { ...d, problem: null }));
       const all = [...(await files)];
       const imgs = all.filter((f) => f.type.startsWith("image/"));
-      const docs = all.filter((f) => !f.type.startsWith("image/"));
+      // [0.4.0 B2] Audio files are not documents: they wait for *Turn into text*.
+      const sounds = all.filter((f) => !f.type.startsWith("image/") && isAudioFile(f));
+      const docs = all.filter((f) => !f.type.startsWith("image/") && !isAudioFile(f));
+      if (sounds.length > 0) editDraftById(id, (d) => withAudios(d, sounds));
       // [0.3.0 F3] Each file by itself: one that cannot be read says why, and the others are
       // attached all the same.
       const [pictures, others] = await Promise.all([
@@ -414,6 +426,8 @@ export function Composer(props: {
       // (the chat shows why) stays as it was written, with everything attached.
       if (!(await props.onSend(t, images, documents, mentions))) return;
       editDraftById(id, (d) => withoutSent(d, sent));
+      // [0.4.0 B2] The line about words heard goes with the message they were sent in.
+      if (useDictate.getState().notice?.where === "chat") useDictate.getState().dismissNotice();
     } finally {
       setSending(false);
     }
@@ -466,7 +480,7 @@ export function Composer(props: {
         {/* [0.3.0 C3] One card in two rows, as Studio's composer: what is attached and the text,
             then the buttons. It reads (and tabs) in the order it is seen. */}
         <div className="composer flex flex-col gap-2 rounded-2xl p-2.5">
-          {(images.length > 0 || documents.length > 0) && (
+          {(images.length > 0 || documents.length > 0 || audios.length > 0) && (
             <div
               role="group"
               aria-label={COMPOSER_WORDS.attachments}
@@ -507,6 +521,19 @@ export function Composer(props: {
                   </button>
                 </span>
               ))}
+              {audios.map((a) => (
+                <AudioChip
+                  key={a.id}
+                  audio={a}
+                  onText={(words) => {
+                    setDraft((d) => ({ ...d, audios: d.audios.filter((x) => x.id !== a.id) }));
+                    placeSpoken(ref.current, words, setSpoken);
+                    useDictate.getState().say("chat", DICTATE.checkIt);
+                  }}
+                  onProblem={(message) => setDraft((d) => ({ ...d, problem: message }))}
+                  onRemove={() => setDraft((d) => ({ ...d, audios: d.audios.filter((x) => x.id !== a.id) }))}
+                />
+              ))}
             </div>
           )}
           {/* [WW2 R2-22] What the box says about what was attached, or could not be: said
@@ -516,6 +543,7 @@ export function Composer(props: {
             {draft.cut && <span className="text-warning">{COMPOSER_WORDS.tooManyPictures(MAX_IMAGES)}</span>}
             {draft.filesCut && <span className="text-warning">{COMPOSER_WORDS.tooManyFiles(MAX_DOCUMENTS)}</span>}
             {draft.problem && <span className="text-danger">{draft.problem}</span>}
+            <DictateLine where="chat" />
             {picturesOff !== null && (
               <span id={reasonId} className="text-warning">
                 {picturesOff}
@@ -572,6 +600,8 @@ export function Composer(props: {
             onChange={(e) => {
               const value = e.target.value;
               setUnsent(false);
+              // [0.4.0 B2] The line about words heard goes once the text is changed.
+              if (useDictate.getState().notice?.where === "chat") useDictate.getState().dismissNotice();
               // A chip whose `@name` was deleted from the text is dropped.
               setDraft((d) => ({ ...d, text: value, chips: chipsInText(d.chips, value) }));
               track(value, e.target.selectionStart);
@@ -651,7 +681,7 @@ export function Composer(props: {
             <button
               type="button"
               aria-label="Attach files"
-              title="Attach images, PDFs or text files"
+              title={DICTATE.file.attachTitle}
               onClick={() => fileInput.current?.click()}
               className={`${COMPOSER_CHIP} w-8 justify-center px-0 text-fg-muted hover:text-fg`}
             >
@@ -660,7 +690,7 @@ export function Composer(props: {
             <input
               ref={fileInput}
               type="file"
-              accept={[...IMAGE_TYPES, ...DOCUMENT_EXTENSIONS].join(",")}
+              accept={[...IMAGE_TYPES, ...DOCUMENT_EXTENSIONS, ...AUDIO_EXTENSIONS].join(",")}
               multiple
               hidden
               onChange={(e) => {
@@ -668,6 +698,7 @@ export function Composer(props: {
                 e.target.value = "";
               }}
             />
+            <MicButton where="chat" box={ref} setText={setSpoken} />
             {props.busy ? (
               <button
                 type="button"

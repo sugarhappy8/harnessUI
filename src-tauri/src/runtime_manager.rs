@@ -663,6 +663,8 @@ impl RuntimeManager {
     async fn wait_for_studio(&self) -> StudioPass {
         let Some(gate) = self.studio_gate.lock().ok().and_then(|g| g.clone()) else {
             crate::voice::stop_if_on_card(&self.app).await;
+            // 0.4.0: so does the dictation engine.
+            crate::dictate::stop_if_on_card(&self.app).await;
             return StudioPass(None);
         };
         let pass = pass_studio_gate(Arc::clone(&gate), |waiting| {
@@ -679,6 +681,8 @@ impl RuntimeManager {
         // reading would mean giving way before the gate or planning again here; see
         // `docs/dev/0.3.0/voice-design.md` 6.2. The reprobe below already comes after.
         crate::voice::stop_if_on_card(&self.app).await;
+        // 0.4.0: the dictation engine gives way the same way.
+        crate::dictate::stop_if_on_card(&self.app).await;
         if gate.take_reprobe() {
             self.backends(true).await;
         }

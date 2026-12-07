@@ -20,6 +20,15 @@ describe("ShortcutsDialog", () => {
     expect(rows[studio + 1]).toBe("Ctrl JVoice");
   });
 
+  // 0.4.0 B2: speaking instead of typing.
+  it("lists the keys to hold to speak instead of typing", async () => {
+    await act(async () => {
+      render(<ShortcutsDialog open onOpenChange={() => undefined} />);
+    });
+    const rows = screen.getAllByRole("row").map((row) => row.textContent);
+    expect(rows).toContain("Ctrl Shift SpaceHold to speak instead of typing");
+  });
+
   it("lists the keys of Studio's viewer", async () => {
     await act(async () => {
       render(<ShortcutsDialog open onOpenChange={() => undefined} />);

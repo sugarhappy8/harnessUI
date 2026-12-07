@@ -349,7 +349,7 @@ fn json_body(request: &TtsRequest) -> Value {
 }
 
 /// A boundary nothing else is likely to contain: 32 random characters after a fixed word.
-fn random_boundary() -> String {
+pub(super) fn random_boundary() -> String {
     const ALPHABET: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     let mut rng = rand::rng();
     let random: String = (0..32)
@@ -404,7 +404,7 @@ fn form_body(
 }
 
 /// Whether `needle` occurs in `haystack`.
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+pub(super) fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty()
         && haystack
             .windows(needle.len())
@@ -413,7 +413,7 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 
 /// What the server said in an error reply: its JSON `error.message`, or else the reply's
 /// own text, or else the status's name. At most [`MAX_MESSAGE_CHARS`] characters.
-fn error_message(status: u16, body: &[u8]) -> String {
+pub(super) fn error_message(status: u16, body: &[u8]) -> String {
     let said = serde_json::from_slice::<Value>(body)
         .ok()
         .and_then(|reply| {
@@ -435,7 +435,7 @@ fn error_message(status: u16, body: &[u8]) -> String {
 }
 
 /// `text`, cut after [`MAX_MESSAGE_CHARS`] characters with `…` when it is longer.
-fn bounded(text: &str) -> String {
+pub(super) fn bounded(text: &str) -> String {
     match text.char_indices().nth(MAX_MESSAGE_CHARS) {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.to_owned(),

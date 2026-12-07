@@ -16,6 +16,7 @@ mod commands;
 mod computer_cmd;
 mod context_cmd;
 mod diagnostics;
+mod dictate;
 mod downloads;
 mod dto;
 mod error;
@@ -33,6 +34,7 @@ mod load_tracker;
 mod logging;
 mod mcp_cmd;
 mod mentions;
+mod mic_permission;
 mod model_options;
 mod models_cmd;
 mod navigation;
@@ -424,6 +426,11 @@ pub fn run() {
             voice::search::voice_download_repo,
             voice::import::voice_inspect_files,
             voice::import::voice_add_files,
+            dictate::commands::dictate_status,
+            dictate::commands::dictate_download,
+            dictate::commands::dictate_remove,
+            dictate::commands::dictate_transcribe,
+            dictate::commands::dictate_cancel,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -556,6 +563,11 @@ pub fn run() {
                 voice_folder,
             )));
             app.manage(voice_engine);
+            // 0.4.0: speaking instead of typing: the dictation engine, started on first use.
+            app.manage(Arc::new(dictate::engine::DictateEngine::new(
+                dictate::engine::app_deps(handle.clone()),
+            )));
+            app.manage(dictate::transcribe::Cancels::default());
             let skills = Arc::new(tools::SkillsServer::new());
             let pass_through: Vec<String> =
                 tauri::async_runtime::block_on(store.get_setting(toolset::TERMINAL_PASS_THROUGH))
@@ -751,6 +763,8 @@ pub fn run() {
             // turn starts no llama-server while the app ends (nothing would stop it on macOS
             // and Linux). Taken before anything here waits, and never let go.
             voice::hold_starts_for_good(handle);
+            // 0.4.0: and so does the dictation engine.
+            dictate::hold_starts_for_good(handle);
             // Stop llama-server cleanly; the Job Object / reaper is the backstop.
             if let Some(state) = handle.try_state::<state::AppState>() {
                 let runtime = state.runtime.clone();
@@ -782,6 +796,8 @@ pub fn run() {
                     host.shutdown().await;
                     // 0.3.0: the voice engine's own llama-server stops too.
                     voice::stop(handle).await;
+                    // 0.4.0: and the dictation engine's.
+                    dictate::stop(handle).await;
                     runtime.shutdown().await;
                 });
             }
@@ -815,12 +831,17 @@ fn create_windows(app: &mut tauri::App) -> tauri::Result<()> {
     for config in &window_configs {
         // A frame inside the main window may load an artifact preview (artifacts.rs).
         let previews = config.label == MAIN_WINDOW;
+        let main = previews;
         let mut builder = WebviewWindowBuilder::from_config(app.handle(), config)?
             .on_navigation(move |url| {
                 navigation::is_allowed(url, dev)
                     || (previews && artifacts::is_frame_navigation(url))
             })
-            .on_new_window(|_url, _features| NewWindowResponse::Deny);
+            .on_new_window(|_url, _features| NewWindowResponse::Deny)
+            // 0.4.0: the microphone, for the main window's own page alone.
+            .on_permission_request(move |webview, kind| {
+                mic_permission::answer(main, kind, webview.url().ok().as_ref(), dev)
+            });
         if config.label == MAIN_WINDOW {
             // Created hidden and shown below with the theme's background: a window is
             // white until its page has painted, which is a flash on a dark system.

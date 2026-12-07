@@ -73,6 +73,16 @@ pub struct Catalog {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub voices: BTreeMap<String, serde_json::Value>,
+
+    // ---- 0.4.0 speaking instead of typing: read by `dictate::dictate_catalog`, raw for the
+    // same reasons. Builds before 0.4.0 ignore the key, so adding it did not raise `sequence`.
+    /// Speech-to-text models by id.
+    #[serde(
+        default,
+        deserialize_with = "dictation_or_empty",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub dictation: BTreeMap<String, serde_json::Value>,
 }
 
 fn generators_or_empty<'de, D: serde::Deserializer<'de>>(
@@ -97,6 +107,12 @@ fn voices_or_empty<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<BTreeMap<String, serde_json::Value>, D::Error> {
     object_or_empty(d, "voices")
+}
+
+fn dictation_or_empty<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, serde_json::Value>, D::Error> {
+    object_or_empty(d, "dictation")
 }
 
 /// Reads the catalog's `key` as a map of raw values. Anything but an object (a malformed
@@ -850,6 +866,7 @@ mod tests {
             "generatorFamilies",
             "companions",
             "voices",
+            "dictation",
         ] {
             assert!(others.get(key).is_none(), "{key}");
         }
@@ -860,6 +877,9 @@ mod tests {
         // And its suggested voice models (0.3.0).
         assert!(raw["voices"].is_object());
         assert_eq!(bundled["voices"], raw["voices"]);
+        // And its speech-to-text models (0.4.0).
+        assert!(raw["dictation"].is_object());
+        assert_eq!(bundled["dictation"], raw["dictation"]);
         assert_eq!(
             Catalog::parse(&bundled.to_string()).unwrap(),
             Catalog::bundled()
@@ -969,6 +989,34 @@ mod tests {
         let c = Catalog::bundled();
         assert_eq!(c.sequence, 5);
         assert_eq!(c.voices.len(), 4);
+    }
+
+    /// 0.4.0: the bundled catalog has one speech-to-text model beside the four voice models,
+    /// and adding it did not raise `sequence` either.
+    #[test]
+    fn the_bundled_catalog_has_dictation() {
+        let c = Catalog::bundled();
+        assert_eq!(c.dictation.len(), 1);
+        assert_eq!(c.voices.len(), 4);
+        let found = crate::dictate::dictate_catalog(&c);
+        assert!(found.hidden.is_empty(), "{:?}", found.hidden);
+        assert_eq!(found.entries.len(), 1);
+    }
+
+    /// `dictation` of the wrong shape is read as empty, and the log names the key.
+    #[test]
+    fn dictation_of_the_wrong_shape_never_fails_the_catalog() {
+        let mut v: serde_json::Value = serde_json::from_str(TEST_CATALOG).unwrap();
+        v["dictation"] = serde_json::json!("qwen");
+        let (c, log) = warnings(|| Catalog::parse(&v.to_string()).unwrap());
+        assert!(!c.models.is_empty());
+        assert!(c.dictation.is_empty());
+        assert!(log.contains(r#"key="dictation" found="a string""#), "{log}");
+        // Kept raw and written back as it came.
+        let bundled = Catalog::bundled();
+        let written = serde_json::to_value(&bundled).unwrap();
+        assert_eq!(Catalog::parse(&written.to_string()).unwrap(), bundled);
+        assert!(Catalog::parse(TEST_CATALOG).unwrap().dictation.is_empty());
     }
 
     /// What `f` returns, and every warning logged on this thread while it runs, one

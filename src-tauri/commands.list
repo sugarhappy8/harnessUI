@@ -277,3 +277,8 @@ voice_repo
 voice_download_repo
 voice_inspect_files
 voice_add_files
+dictate_status
+dictate_download
+dictate_remove
+dictate_transcribe
+dictate_cancel

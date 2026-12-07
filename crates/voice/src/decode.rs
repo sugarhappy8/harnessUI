@@ -158,13 +158,43 @@ impl std::error::Error for DecodeError {}
 struct Limits {
     max_bytes: u64,
     max_seconds: f64,
+    /// Less sound than this is too short ([`MIN_SECONDS`] for a voice's recording).
+    min_seconds: f64,
 }
 
 /// The limits [`decode_file`] keeps.
 const LIMITS: Limits = Limits {
     max_bytes: MAX_FILE_BYTES,
     max_seconds: MAX_SECONDS,
+    min_seconds: MIN_SECONDS,
 };
+
+/// The shortest sound [`decode_bytes`] gives back, in seconds: a tenth of a second, so a file
+/// that holds sound at all is read, however short.
+pub const MIN_BYTES_SECONDS: f64 = 0.1;
+
+/// The sound of an audio file's bytes held in memory (0.4.0, speaking instead of typing: an
+/// audio file attached in the chat), in one channel at [`REFERENCE_RATE`]. The same reader and
+/// the same rules as [`decode_file`], with no file opened: `bytes` may be at most `max_bytes`
+/// long and hold [`MIN_BYTES_SECONDS`] to `max_seconds` of sound.
+///
+/// Like [`decode_file`] it can take seconds, so it must not run on a thread that other work
+/// waits for.
+pub fn decode_bytes(
+    bytes: Vec<u8>,
+    max_bytes: u64,
+    max_seconds: f64,
+) -> Result<Decoded, DecodeError> {
+    if bytes.len() as u64 > max_bytes {
+        return Err(DecodeError::TooBig);
+    }
+    let limits = Limits {
+        max_bytes,
+        max_seconds,
+        min_seconds: MIN_BYTES_SECONDS,
+    };
+    decode_source(Box::new(std::io::Cursor::new(bytes)), None, &limits)
+}
 
 /// The sound of the file at `path`, in one channel at [`REFERENCE_RATE`].
 ///
@@ -278,7 +308,7 @@ fn sound_from(
     if seconds > limits.max_seconds {
         return Err(DecodeError::TooLong);
     }
-    if seconds < MIN_SECONDS {
+    if seconds < limits.min_seconds {
         return Err(if whole {
             DecodeError::TooShort
         } else {
@@ -1215,6 +1245,7 @@ mod tests {
         let limits = Limits {
             max_bytes: tone_wav(RATE, 1, 2.0).len() as u64,
             max_seconds: MAX_SECONDS,
+            min_seconds: MIN_SECONDS,
         };
         let (_folder, path) = on_disk("mine.wav", &tone_wav(RATE, 1, 2.0));
         assert_eq!(
@@ -1334,6 +1365,7 @@ mod tests {
         let limits = Limits {
             max_bytes: MAX_FILE_BYTES,
             max_seconds: 2.0,
+            min_seconds: MIN_SECONDS,
         };
         let read_to = Arc::new(AtomicU64::new(0));
         let source = Watched {
@@ -1364,6 +1396,7 @@ mod tests {
         let limits = Limits {
             max_bytes: MAX_FILE_BYTES,
             max_seconds: 3.0,
+            min_seconds: MIN_SECONDS,
         };
         let read_to = Arc::new(AtomicU64::new(0));
         let source = Watched {
@@ -1856,6 +1889,48 @@ mod tests {
         assert_eq!(
             open_problem(&Error::from(ErrorKind::NotFound)),
             DecodeError::Unreadable
+        );
+    }
+
+    #[test]
+    fn bytes_in_memory_are_read_like_a_file_with_no_one_second_minimum() {
+        // A short word: half a second is read, where a voice's recording needs a second.
+        let short = decode_bytes(tone_wav(RATE, 1, 0.5), MAX_FILE_BYTES, 600.0).unwrap();
+        assert_eq!(short.samples.len(), at_rate(0.5));
+        // Two channels at another rate come back as one at the reference rate.
+        let stereo = decode_bytes(tone_wav(44_100, 2, 2.0), MAX_FILE_BYTES, 600.0).unwrap();
+        assert_eq!(stereo.seconds, 2.0);
+        // Next to nothing is too short; bytes that are not sound are unreadable.
+        assert_eq!(
+            decode_bytes(tone_wav(RATE, 1, 0.05), MAX_FILE_BYTES, 600.0),
+            Err(DecodeError::TooShort)
+        );
+        assert_eq!(
+            decode_bytes(b"not sound at all".repeat(100), MAX_FILE_BYTES, 600.0),
+            Err(DecodeError::Unreadable)
+        );
+        assert_eq!(
+            decode_bytes(Vec::new(), MAX_FILE_BYTES, 600.0),
+            Err(DecodeError::Unreadable)
+        );
+    }
+
+    #[test]
+    fn bytes_in_memory_keep_their_limits() {
+        let wav = tone_wav(RATE, 1, 3.0);
+        assert_eq!(
+            decode_bytes(wav.clone(), wav.len() as u64 - 1, 600.0),
+            Err(DecodeError::TooBig)
+        );
+        assert_eq!(
+            decode_bytes(wav.clone(), wav.len() as u64, 2.0),
+            Err(DecodeError::TooLong)
+        );
+        assert_eq!(
+            decode_bytes(wav.clone(), wav.len() as u64, 3.0)
+                .unwrap()
+                .seconds,
+            3.0
         );
     }
 }
