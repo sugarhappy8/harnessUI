@@ -2010,3 +2010,28 @@ describe("the terminal card's button words", () => {
     for (const text of Object.values(COMMAND_WORDS)) plain(text);
   });
 });
+
+describe("the search fallback words", () => {
+  it("SEARCH_FALLBACK is pinned and plain", async () => {
+    const { SEARCH_FALLBACK, SEARCH_SERVICE_NAME } = await import("./words");
+    expect(SEARCH_FALLBACK.lead).toBe("Try another search service:");
+    expect(SEARCH_FALLBACK.button("Tavily")).toBe("Use Tavily");
+    expect(SEARCH_FALLBACK.done("Brave Search")).toBe("Searches now go to Brave Search. Ask again to search with it.");
+    for (const name of Object.values(SEARCH_SERVICE_NAME)) {
+      plain(SEARCH_FALLBACK.button(name));
+      plain(SEARCH_FALLBACK.done(name));
+    }
+    for (const text of [SEARCH_FALLBACK.lead, SEARCH_FALLBACK.none, SEARCH_FALLBACK.openSettings, SEARCH_FALLBACK.failed])
+      plain(text);
+  });
+
+  it("SEARCH_SERVICE_NAME matches the labels the app sends", async () => {
+    const { SEARCH_SERVICE_NAME } = await import("./words");
+    expect(SEARCH_SERVICE_NAME).toEqual({
+      duckduckgo: "DuckDuckGo",
+      brave: "Brave Search",
+      tavily: "Tavily",
+      searxng: "SearXNG",
+    });
+  });
+});

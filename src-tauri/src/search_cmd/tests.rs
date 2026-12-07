@@ -1373,3 +1373,37 @@ fn the_tools_have_the_agreed_names_and_arguments() {
     }
     assert!(defs[0].description.contains("Cite a source as [n]"));
 }
+
+/// 0.4.0 A6: the search card offers other services when the first line of a failed search is
+/// one of these. The card reads those words (src/components/sources/SearchFallback.tsx), so a
+/// change to `ProviderError::explain` fails here instead of quietly removing the buttons.
+#[test]
+fn the_refusal_words_are_the_ones_the_card_reads() {
+    let card = include_str!("../../../src/components/sources/SearchFallback.tsx");
+    assert!(card.contains("refused the search"));
+    assert!(card.contains("is limiting searches right now"));
+    assert!(card.contains("The search could not be run\\."));
+    for kind in [
+        provider::ProviderKind::DuckDuckGo,
+        provider::ProviderKind::Brave,
+        provider::ProviderKind::Tavily,
+        provider::ProviderKind::Searxng,
+    ] {
+        let label = kind.label();
+        assert!(card.contains(label), "{label}");
+        for (error, words) in [
+            (provider::ProviderError::Refused, "refused the search"),
+            (
+                provider::ProviderError::RateLimited,
+                "is limiting searches right now",
+            ),
+        ] {
+            let line = search::SearchError::Provider { kind, error }.explain();
+            let first = format!("The search could not be run. {line}");
+            assert!(
+                first.starts_with(&format!("The search could not be run. {label} {words}")),
+                "{first}"
+            );
+        }
+    }
+}

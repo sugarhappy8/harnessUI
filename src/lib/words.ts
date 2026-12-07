@@ -3786,3 +3786,22 @@ export const COMMAND_WORDS = {
   killTip: "Ends only this command. The reply goes on and is told you stopped it.",
   stoppedByYou: "Stopped by you",
 } as const;
+
+/** What the search services are called: as the app names them in a failed search's first line
+ *  (`ProviderKind::label` in crates/search). */
+export const SEARCH_SERVICE_NAME = {
+  duckduckgo: "DuckDuckGo",
+  brave: "Brave Search",
+  tavily: "Tavily",
+  searxng: "SearXNG",
+} as const;
+
+/** Under a search card whose service turned the search away (0.4.0 A6). */
+export const SEARCH_FALLBACK = {
+  lead: "Try another search service:",
+  button: (name: string) => `Use ${name}`,
+  done: (name: string) => `Searches now go to ${name}. Ask again to search with it.`,
+  none: "No other search service is set up. Add a key or a SearXNG address in Settings.",
+  openSettings: "Open search settings",
+  failed: "The search service could not be changed. Try again, or change it in Settings.",
+} as const;
