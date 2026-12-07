@@ -28,7 +28,11 @@ vi.mock("./FolderChip", async (original) => ({
 vi.mock("./AllowAllButton", () => ({ ApprovalModeMenu: () => null }));
 vi.mock("./SystemPromptDialog", () => ({ SystemPromptDialog: () => null }));
 vi.mock("./Composer", () => ({
-  Composer: (p: { disabledReason: string | null }) => <p data-testid="composer">{p.disabledReason ?? "ready"}</p>,
+  Composer: (p: { disabledReason: string | null; holdReason?: string | null }) => (
+    <p data-testid="composer" data-hold={String(p.holdReason != null)}>
+      {p.disabledReason ?? p.holdReason ?? "ready"}
+    </p>
+  ),
 }));
 
 Element.prototype.scrollTo = () => undefined;
@@ -227,7 +231,7 @@ describe("the message box in a chat whose model is not the one loaded", () => {
   it.each(["ready", "starting", "failed"] as const)(
     "names the chat's model and points at Load while another model is %s",
     (state) => {
-      expect(show(holding(state, A), `local:${B}`)).toBe("b.gguf is not loaded. Choose Load at the top.");
+      expect(show(holding(state, A), `local:${B}`)).toBe("b.gguf is not loaded. Use a button above.");
     },
   );
 
@@ -238,10 +242,10 @@ describe("the message box in a chat whose model is not the one loaded", () => {
   });
 
   it("names the model by its file name, with hidden characters as codes", () => {
-    expect(show(holding("ready", A), "local:C:\\models\\b.gguf")).toBe("b.gguf is not loaded. Choose Load at the top.");
+    expect(show(holding("ready", A), "local:C:\\models\\b.gguf")).toBe("b.gguf is not loaded. Use a button above.");
     cleanup();
     expect(show(holding("ready", A), "local:/models/b\u202Egnp.gguf")).toBe(
-      "b\\u{202E}gnp.gguf is not loaded. Choose Load at the top.",
+      "b\\u{202E}gnp.gguf is not loaded. Use a button above.",
     );
   });
 
@@ -315,7 +319,7 @@ describe("the header of a chat whose model is not the one loaded", () => {
 });
 
 // [0.3.0 F2, fix round 1] A pick gives the chat its model and then asks for the load. Until
-// the app started it the box said "<name> is not loaded. Choose Load at the top." over a load
+// the app started it the box said "<name> is not loaded. Use a button above." over a load
 // that was already on its way.
 describe("the message box while a switch to the chat's model runs", () => {
   beforeEach(() => {
@@ -354,7 +358,7 @@ describe("the message box while a switch to the chat's model runs", () => {
 
   it("still names the chat's model as not loaded when the switch loads another chat's model", async () => {
     useWaiting.setState({ change: null, kind: "switch", path: "/models/c.gguf" });
-    expect(await shown(holding("ready", A))).toBe("b.gguf is not loaded. Choose Load at the top.");
+    expect(await shown(holding("ready", A))).toBe("b.gguf is not loaded. Use a button above.");
   });
 
   it("says the model changes when the reply ends while the switch waits for it", async () => {
@@ -385,13 +389,13 @@ describe("the message box while a switch to the chat's model runs", () => {
     // A reload of the loaded model waits.
     useWaiting.setState({ change: "reload", kind: "reload", path: null });
     expect(await shown({ ...holding("ready", A), reloadWaiting: true })).toBe(
-      "b.gguf is not loaded. Choose Load at the top.",
+      "b.gguf is not loaded. Use a button above.",
     );
     cleanup();
     // A switch to another chat's model waits.
     useWaiting.setState({ change: "switch", kind: "switch", path: "/models/c.gguf" });
     expect(await shown({ ...holding("ready", A), reloadWaiting: true })).toBe(
-      "b.gguf is not loaded. Choose Load at the top.",
+      "b.gguf is not loaded. Use a button above.",
     );
   });
 });

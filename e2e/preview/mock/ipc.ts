@@ -1093,6 +1093,9 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return writeReply(Number(a.chatId), String(a.text ?? ""), a.onEvent);
     case "regenerate":
       return writeReply(Number(a.chatId), null, a.onEvent);
+    // [0.4.0 A3] The preview has one list of chats: carrying a chat over opens that same chat.
+    case "continue_in_new_chat":
+      return { chat: chatFor(Number(a.chatId)).chat };
     case "stop_generation":
       stopReply();
       return null;

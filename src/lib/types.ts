@@ -64,6 +64,9 @@ export interface MessageDto {
   toolResult: ToolResultDto | null;
   /** For a user message: the files and definitions it mentioned. */
   mentions?: MentionRef[];
+  /** [0.4.0 A3] The first line of a chat made by "Summarise and continue in a new chat": the
+   *  title of the chat it carries on from. Shown as a note of the app, not as a message. */
+  carriedFrom?: string | null;
 }
 
 export interface ToolCallDto {

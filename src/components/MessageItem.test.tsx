@@ -530,6 +530,9 @@ describe("a message's actions (0.3.0 C2)", () => {
     expect(copy.closest(".opacity-0, .hidden, [hidden], [inert], [aria-hidden='true']")).toBeNull();
     // Their names, the title and their order stay: [0.3.0 W4] Read aloud comes after Copy.
     expect(again.getAttribute("title")).toBe("Regenerate");
+    // [0.4.0 A3] And the word is visible beside the icon.
+    expect(again.textContent).toContain("Regenerate");
+    expect(screen.getByText("Regenerate", { selector: "span" })).toBeTruthy();
     const read = screen.getByRole("button", { name: "Read aloud" });
     expect(read.parentElement).toBe(box);
     const order = screen.getAllByRole("button");

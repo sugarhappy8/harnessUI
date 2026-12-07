@@ -164,6 +164,9 @@ describe("the Model settings button under a too-long error", () => {
   it("is not offered for a model on an endpoint, whose size the app does not choose", () => {
     show(detail("remote:1:m", null, [message(1, "user", "hi"), message(2, "assistant", "", tooLong)]));
     expect(screen.queryByRole("button", { name: "Model settings" })).toBeNull();
+    // [0.4.0 A3] But what else a too-long chat can do is offered there too.
+    expect(screen.getByRole("button", { name: "Start a new chat" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Summarise and continue in a new chat" })).toBeTruthy();
   });
 
   it("names the model it opens", () => {
@@ -174,6 +177,19 @@ describe("the Model settings button under a too-long error", () => {
     fireEvent.click(screen.getByRole("button", { name: "Model settings" }));
     expect(opened).toHaveBeenCalledWith("C:\\models\\a b.gguf");
     window.removeEventListener("app:open-model-settings", listener);
+  });
+});
+
+describe("a chat that carries on from another (0.4.0 A3)", () => {
+  afterEach(cleanup);
+
+  it("shows its first line as a note of the app, not as a message the person wrote", () => {
+    const note = { ...message(1, "user", "This chat carries on from “Report”."), carriedFrom: "Report" };
+    show(detail("remote:1:m", null, [note, message(2, "assistant", "Hello")]));
+    expect(document.querySelector("[data-carried-note]")?.textContent).toBe(CHAT_WORDS.carriedNote("Report"));
+    // No message of its own: nothing to edit or pin.
+    expect(document.querySelector('[data-message="1"]')).toBeNull();
+    expect(document.querySelector('[data-message="2"]')).toBeTruthy();
   });
 });
 

@@ -2006,6 +2006,11 @@ export const CHAT_WORDS = {
     editPins: "Edit pinned instructions",
     chooseTools: "Choose tools",
   },
+  /** [0.4.0 A3] The first line of a chat made by "Summarise and continue in a new chat" (the
+   *  title is the old chat's, hidden characters shown). The app stores the same sentence for the
+   *  chat's search (`carry_over.rs`, tested word for word). */
+  carriedNote: (title: string) =>
+    `This chat carries on from “${title}”. The earlier messages were summarised.`,
 } as const;
 
 /** [0.4.0 A2] The kinds of tool a card has an icon for. The first 14 are exactly the `group`

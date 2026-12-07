@@ -86,6 +86,9 @@ export const renameChat = (chatId: number, title: string) =>
 export const deleteChat = (chatId: number) => invoke<void>("delete_chat", { chatId });
 export const setChatModel = (chatId: number, modelRef: string | null) =>
   invoke<void>("set_chat_model", { chatId, modelRef });
+/** [0.4.0 A3] Summarises the chat with its own model and starts a new chat from the summary. */
+export const continueInNewChat = (chatId: number) =>
+  invoke<{ chat: Chat }>("continue_in_new_chat", { chatId }).then((r) => r.chat);
 export const setSystemPrompt = (chatId: number, systemPrompt: string | null) =>
   invoke<void>("set_system_prompt", { chatId, systemPrompt });
 /** Picks one of the chat's approved folders as its working folder; null goes back to the first one. */

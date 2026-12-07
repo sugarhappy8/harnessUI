@@ -1978,6 +1978,13 @@ describe("[0.4.0 A3] no dead ends in chat", () => {
     for (const text of Object.values(CHAT_WORDS.tooLong)) expect(text).not.toMatch(/context|LLM|!/i);
   });
 
+  it("the carried-on note names the old chat and is plain", async () => {
+    const { CHAT_WORDS } = await import("./words");
+    const note = CHAT_WORDS.carriedNote("Report");
+    expect(note).toBe("This chat carries on from “Report”. The earlier messages were summarised.");
+    expect(note).not.toMatch(/context|LLM|!/i);
+  });
+
   it("the queued-send strings are plain", async () => {
     const { COMPOSER_WORDS } = await import("./words");
     for (const text of [

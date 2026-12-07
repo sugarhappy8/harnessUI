@@ -38,6 +38,10 @@ const ACTIONS = `${ACTIONS_SHOWN} opacity-0 transition-opacity group-hover:opaci
  *  works (ICON_BUTTON's own `disabled:opacity-60` is too close to it beside a working arrow). */
 const ACTION = `${ICON_BUTTON.replace("disabled:opacity-60", "disabled:opacity-30")} disabled:pointer-events-none`;
 
+/** [0.4.0 A3] The same button with its word beside the icon (Regenerate): as tall, as wide as
+ *  its content. */
+const ACTION_LABELLED = `${ACTION.replace("size-7", "h-7")} gap-1 px-2 text-xs`;
+
 /** A `data:` URI's picture as the backend takes one, named `fileName`; `null` for a URI that
  *  is not base64. */
 function pictureOf(uri: string, fileName: string): ImageInput | null {
@@ -480,9 +484,10 @@ export const MessageItem = memo(function MessageItem(props: Props) {
                 aria-label="Regenerate"
                 title="Regenerate"
                 onClick={() => props.onRegenerate(m.id)}
-                className={ACTION}
+                className={ACTION_LABELLED}
               >
                 <RotateCcw size={14} aria-hidden />
+                <span>{CHAT_WORDS.regenerate}</span>
               </button>
             )}
           </div>
