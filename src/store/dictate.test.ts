@@ -157,6 +157,72 @@ describe("the dictation store", () => {
     expect(onText).not.toHaveBeenCalled();
   });
 
+  it("lets the microphone go, sending nothing, when it is stopped before it has opened", async () => {
+    let open: (rec: Recorder) => void = () => undefined;
+    factory.mockReturnValueOnce(new Promise<Recorder>((r) => (open = r)));
+    const onText = vi.fn();
+    const starting = useDictate.getState().start("chat", onText);
+    await vi.waitFor(() => expect(factory).toHaveBeenCalledTimes(1));
+    // The keys are let go (or the window loses the keyboard) while the microphone is opening.
+    await useDictate.getState().finish();
+    const rec = fakeRecorder();
+    open(rec);
+    await starting;
+    expect(rec.cancelled).toBe(true);
+    expect(rec.stopped).toBe(false);
+    expect(api.transcribe).not.toHaveBeenCalled();
+    expect(onText).not.toHaveBeenCalled();
+    expect(useDictate.getState()).toMatchObject({ phase: "idle", where: null, notice: null });
+    // The next press records as before.
+    await useDictate.getState().start("chat", onText);
+    await useDictate.getState().finish();
+    expect(onText).toHaveBeenCalledWith("hello there");
+  });
+
+  it("opens no microphone when stopped or cancelled while it still asks whether a model is here", async () => {
+    let answer: (s: DictateStatus) => void = () => undefined;
+    api.status.mockReturnValueOnce(new Promise<DictateStatus>((r) => (answer = r)));
+    const starting = useDictate.getState().start("chat", vi.fn());
+    await useDictate.getState().finish();
+    answer(READY);
+    await starting;
+    expect(factory).not.toHaveBeenCalled();
+    expect(useDictate.getState()).toMatchObject({ phase: "idle", where: null, notice: null });
+
+    useDictate.setState({ status: null });
+    api.status.mockReturnValueOnce(new Promise<DictateStatus>((r) => (answer = r)));
+    const again = useDictate.getState().start("chat", vi.fn());
+    useDictate.getState().cancel();
+    answer(READY);
+    await again;
+    expect(factory).not.toHaveBeenCalled();
+    expect(useDictate.getState().phase).toBe("idle");
+  });
+
+  it("keeps a new recording when the microphone of a cancelled one opens late", async () => {
+    let openFirst: (rec: Recorder) => void = () => undefined;
+    let openSecond: (rec: Recorder) => void = () => undefined;
+    factory.mockReturnValueOnce(new Promise<Recorder>((r) => (openFirst = r)));
+    factory.mockReturnValueOnce(new Promise<Recorder>((r) => (openSecond = r)));
+    const first = useDictate.getState().start("chat", vi.fn());
+    await vi.waitFor(() => expect(factory).toHaveBeenCalledTimes(1));
+    useDictate.getState().cancel();
+    const onText = vi.fn();
+    const second = useDictate.getState().start("voice", onText);
+    await vi.waitFor(() => expect(factory).toHaveBeenCalledTimes(2));
+    const late = fakeRecorder();
+    openFirst(late);
+    await first;
+    expect(late.cancelled).toBe(true);
+    expect(useDictate.getState()).toMatchObject({ phase: "recording", where: "voice" });
+    const rec = fakeRecorder();
+    openSecond(rec);
+    await second;
+    await useDictate.getState().finish();
+    expect(rec.stopped).toBe(true);
+    expect(onText).toHaveBeenCalledWith("hello there");
+  });
+
   it("turns what it has into text at five minutes", async () => {
     const onText = vi.fn();
     await useDictate.getState().start("voice", onText);

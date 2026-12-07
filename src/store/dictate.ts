@@ -10,6 +10,9 @@
 //   `cancel()` drops the recording, or stops the one being turned into text. The recording
 //   stops by itself at five minutes and is turned into text then.
 // - A second press while one is being turned into text does nothing.
+// - `finish()` before the microphone has opened (the hold-to-talk keys let go while it asks for
+//   permission) ends the press there: the microphone is let go as soon as it opens, and nothing
+//   is sent, so it never keeps listening with no key held.
 // - Why it did not work is one plain line under that box (`notice`): the microphone's own
 //   errors in `DICTATE`'s words, the backend's in its own; a cancel says nothing.
 // - `transcribeFile(file)`: an audio file attached in the chat box, turned into text the same
@@ -87,6 +90,12 @@ let ticking: ReturnType<typeof setInterval> | null = null;
 /** The id of the request being turned into text, for `cancel`. */
 let request: string | null = null;
 let lastId = 0;
+/** Which press the microphone opening now is for: a later press (after a cancel) makes the
+ *  earlier one's late microphone close at once instead of taking over. */
+let press = 0;
+/** `finish()` came while the microphone was still opening (the keys let go, or the window lost
+ *  the keyboard to the permission prompt): the press ends as soon as it opens, sending nothing. */
+let stopAsked = false;
 
 function newRequestId(): string {
   lastId += 1;
@@ -193,29 +202,44 @@ export const useDictate = create<DictateState>()((set, get) => {
     async start(where, onText) {
       if (get().phase !== "idle") return;
       // Taken now: a second press before the microphone opens does nothing.
+      const mine = ++press;
+      stopAsked = false;
       set({ phase: "recording", where, seconds: 0, notice: null });
+      /** Whether this press is still the one under way. */
+      const current = () => press === mine && get().phase === "recording";
+      /** Ends this press before it records, if it was stopped while getting ready. */
+      const stoppedEarly = () => {
+        if (!stopAsked) return false;
+        stopAsked = false;
+        set({ phase: "idle", where: null, seconds: 0 });
+        return true;
+      };
       if (!get().status?.installed) await get().refresh();
+      // Cancelled, or stopped, before the microphone was asked for: it is never opened.
+      if (!current() || stoppedEarly()) return;
       const status = get().status;
       if (!status?.installed) {
         set({ phase: "idle", where: null, notice: needModelNotice(status, where) });
         return;
       }
+      let rec: Recorder;
       try {
-        recorder = await makeRecorder(() => {
+        rec = await makeRecorder(() => {
           set({ notice: { where, kind: "info", text: DICTATE.limit } });
           void get().finish();
         });
       } catch (err) {
-        recorder = null;
+        if (!current()) return;
+        stopAsked = false;
         set({ phase: "idle", where: null, notice: { where, kind: "error", text: noticeText(err) ?? DICTATE.micFailed } });
         return;
       }
-      // Cancelled while the microphone was opening.
-      if (get().phase !== "recording") {
-        recorder.cancel();
-        recorder = null;
+      // Cancelled, or stopped, while the microphone was opening: let it go at once.
+      if (!current() || stoppedEarly()) {
+        rec.cancel();
         return;
       }
+      recorder = rec;
       deliver = onText;
       stopTicking();
       ticking = setInterval(() => set({ seconds: recorder?.seconds() ?? 0 }), 250);
@@ -223,7 +247,12 @@ export const useDictate = create<DictateState>()((set, get) => {
 
     async finish() {
       const { phase, where } = get();
-      if (phase !== "recording" || where === null || recorder === null) return;
+      if (phase !== "recording" || where === null) return;
+      if (recorder === null) {
+        // Still opening: `start` ends the press as soon as the microphone is open.
+        stopAsked = true;
+        return;
+      }
       stopTicking();
       const rec = recorder;
       const onText = deliver;

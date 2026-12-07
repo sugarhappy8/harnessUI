@@ -157,6 +157,24 @@ describe("MicButton", () => {
     await waitFor(() => expect(api.transcribe).toHaveBeenCalledTimes(1));
   });
 
+  it("lets the microphone go when the keys are let go before it has opened", async () => {
+    let open: (rec: Recorder) => void = () => undefined;
+    const rec = { stop: vi.fn(() => Promise.resolve(new Int16Array(16_000).fill(500))), cancel: vi.fn(), seconds: () => 0 };
+    setRecorderFactory(() => new Promise<Recorder>((r) => (open = r)));
+    render(<Box />);
+    const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    await waitFor(() => expect(useDictate.getState().status).not.toBeNull());
+    await act(async () => fireEvent.keyDown(box, { key: " ", code: "Space", ctrlKey: true, shiftKey: true }));
+    await act(async () => fireEvent.keyUp(window, { key: " ", code: "Space" }));
+    await act(async () => open(rec as Recorder));
+    await waitFor(() => expect(useDictate.getState().phase).toBe("idle"));
+    expect(rec.cancel).toHaveBeenCalled();
+    expect(rec.stop).not.toHaveBeenCalled();
+    expect(api.transcribe).not.toHaveBeenCalled();
+    expect(screen.queryByText(DICTATE.listening("0:00"))).toBeNull();
+    expect(box.value).toBe("Hello");
+  });
+
   it("throws the recording away on Esc, and puts nothing in the box", async () => {
     render(<Box />);
     const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
