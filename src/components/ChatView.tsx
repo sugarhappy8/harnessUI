@@ -552,10 +552,9 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
           themselves, and the meter, the speed and Thinking go to the right of the usage line.
           Under 22.25rem (the name's 9.75rem, the widest state's 12rem and the gap) the state
           goes under the name and the speed is left out (it is under the reply when it ends);
-          under @2xs the meter and Thinking go under the usage line. Thinking always says "On" or
-          "Off" in words, and System prompt in words from @5xl (a window from about 1,300 pixels
-          with the sidebar open), as does "Thinking on" while there is no meter yet (from @7xl
-          beside it, so the ready line keeps "Remembers about N words" at 1,440 pixels).
+          under @2xs the meter and Thinking go under the usage line. Thinking always reads "Thinking
+          on", "Thinking off" or "Thinking low" at every width, and System prompt is in words
+          from @5xl (a window from about 1,300 pixels with the sidebar open).
           [0.3.0 C4 fix 1] A failed load's words, or a note under the ready line, can take two or
           three lines. While the model's state has lines under its first line (RuntimeIndicator
           marks it `data-lines-below`) the name, the meter's group (as high as the name, `min-h-8`)

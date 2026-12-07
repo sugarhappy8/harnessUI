@@ -76,9 +76,10 @@ export function ModelPicker() {
   };
   const remote = modelOptions.filter((o) => o.source === "provider");
   // [0.4.0] With no chat open the button names the model loaded now (or loading), as the line
-  // beside it does; "Choose a model" only when nothing is loaded.
+  // beside it does; "Choose a model" only when nothing is loaded. An open chat with no model
+  // keeps "Choose a model": sending there fails until one is chosen.
   const loaded =
-    current === null && (runtime?.state === "ready" || runtime?.state === "starting") && runtime.modelPath
+    detail === null && current === null && (runtime?.state === "ready" || runtime?.state === "starting") && runtime.modelPath
       ? localModelName(runtime.modelPath, runtime.modelName ?? null, modelOptions)
       : null;
   const named = loaded ?? labelFor(current, modelOptions);

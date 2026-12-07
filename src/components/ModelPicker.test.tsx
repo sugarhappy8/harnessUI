@@ -141,7 +141,7 @@ describe("ModelPicker: a gear on each local model", () => {
 // size, so the chip does not change width as the model loads.
 describe("ModelPicker: the trigger looks like Studio's model chip (0.3.0)", () => {
   const A = "/models/a.gguf";
-  function show(modelRef: string | null, runtime: Partial<RuntimeStatus> | null, friendlyName?: string) {
+  function show(modelRef: string | null, runtime: Partial<RuntimeStatus> | null, friendlyName?: string, chatOpen = modelRef !== null) {
     useApp.setState({
       runtime: runtime as RuntimeStatus | null,
       pickModel: async () => undefined,
@@ -151,13 +151,13 @@ describe("ModelPicker: the trigger looks like Studio's model chip (0.3.0)", () =
         { ref: "provider:1:x", label: "x", source: "provider", contextLength: null },
       ],
       detail:
-        modelRef === null
+        !chatOpen
           ? null
           : {
               chat: {
                 id: 1,
                 title: "t",
-                modelRef,
+                modelRef: modelRef as string,
                 systemPrompt: null,
                 leafMessageId: null,
                 createdAt: 0,
@@ -237,6 +237,12 @@ describe("ModelPicker: the trigger looks like Studio's model chip (0.3.0)", () =
     const starting = show(null, { state: "starting", modelPath: A });
     expect(starting.button.textContent).toBe("a.gguf");
     expect(starting.dot?.className).toContain("bg-fg-muted/75");
+  });
+
+  it("keeps 'Choose a model' for an open chat with no model while one is loaded", () => {
+    const open = show(null, { state: "ready", modelPath: A }, undefined, true);
+    expect(open.button.textContent).toBe("Choose a model");
+    expect(open.dot).toBeNull();
   });
 
   it("shows a catalog model's name with its file name as the tooltip", () => {
