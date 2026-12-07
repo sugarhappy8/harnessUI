@@ -35,4 +35,15 @@ describe("the titles MCP servers gave their tools (0.4.0 A2)", () => {
     await Promise.all([a, b]);
     expect(ipcMock.listToolTitles).toHaveBeenCalledTimes(1);
   });
+
+  it("asks again after a call that threw at once", async () => {
+    ipcMock.listToolTitles.mockImplementationOnce(() => {
+      throw new Error("sync");
+    });
+    await useToolTitles.getState().refresh();
+    ipcMock.listToolTitles.mockResolvedValue([{ exposed: "a__b", title: "Later" }]);
+    await useToolTitles.getState().refresh();
+    expect(ipcMock.listToolTitles).toHaveBeenCalledTimes(2);
+    expect(useToolTitles.getState().titles).toEqual({ a__b: "Later" });
+  });
 });

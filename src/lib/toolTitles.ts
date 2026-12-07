@@ -18,7 +18,7 @@ export const useToolTitles = create<ToolTitles>()((set) => ({
   titles: {},
   refresh: () => {
     if (inFlight) return inFlight;
-    inFlight = (async () => {
+    const run = async () => {
       try {
         const list = await ipc.listToolTitles();
         const titles: Record<string, string> = {};
@@ -26,10 +26,13 @@ export const useToolTitles = create<ToolTitles>()((set) => ({
         set({ titles });
       } catch {
         // The card falls back to the raw name.
-      } finally {
-        inFlight = null;
       }
-    })();
+    };
+    // Cleared from a handler attached after the assignment, so a call that fails at once cannot
+    // leave a settled promise stuck in `inFlight`.
+    inFlight = run().finally(() => {
+      inFlight = null;
+    });
     return inFlight;
   },
 }));

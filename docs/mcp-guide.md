@@ -81,7 +81,7 @@ it.
   tool starts off again and loses any grants, so a server cannot quietly change what you
   approved.
 - Each call shows an approval card with the server, the tool and the full arguments.
-  *Allow for this chat* covers that tool with exactly those arguments. If you tick
+  *Allow this tool in this chat* covers that tool with exactly those arguments. If you tick
   *allow any arguments* for a tool, a grant covers every call to it.
 - Tools the server marks as destructive always ask. You can mark any tool *always ask*
   yourself. A server saying a tool is read-only never skips a prompt.
