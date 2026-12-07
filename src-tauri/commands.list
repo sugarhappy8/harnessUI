@@ -94,6 +94,7 @@ set_mcp_tool_pref
 clear_chat_grants
 mcp_server_log
 list_server_tools
+list_tool_titles
 get_tool_selection
 set_tool_selection
 tool_catalog_problems

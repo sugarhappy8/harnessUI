@@ -121,6 +121,7 @@
     "allow-clear-chat-grants",
     "allow-mcp-server-log",
     "allow-list-server-tools",
+    "allow-list-tool-titles",
     "allow-get-tool-selection",
     "allow-set-tool-selection",
     "allow-tool-catalog-problems",

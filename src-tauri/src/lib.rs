@@ -211,6 +211,7 @@ pub fn run() {
             mcp_cmd::restart_mcp_server,
             mcp_cmd::list_chat_tools,
             mcp_cmd::list_server_tools,
+            mcp_cmd::list_tool_titles,
             mcp_cmd::set_chat_thinking,
             mcp_cmd::set_chat_tools,
             mcp_cmd::set_mcp_tool_pref,

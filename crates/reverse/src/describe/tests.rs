@@ -166,7 +166,7 @@ fn a_file_inside_asks_first_and_runs_in_the_other_modes() {
             a.preview,
             "rea will read /home/me/work/hello-linux-x64 and work out its code with Kuna.\n\
              It does not run the file or change it. What rea finds goes to the model as data from the file.\n\
-             Allow for this chat: rea may open or check other files in /home/me/work in this chat."
+             Allow this tool in this chat: rea may open or check other files in /home/me/work in this chat."
         );
         let p = Payload::of(a, "open_binary").expect("payload");
         assert_eq!(
@@ -187,7 +187,7 @@ fn a_file_inside_asks_first_and_runs_in_the_other_modes() {
     }
 }
 
-/// "Allow for this chat" covers rea in that folder only; a read grant does not cover rea
+/// "Allow this tool in this chat" covers rea in that folder only; a read grant does not cover rea
 /// and rea's grant does not cover the file tools. A call recovered from text is treated as
 /// a read; untrusted content in the turn changes nothing (rea sends nothing out).
 #[test]
@@ -448,7 +448,7 @@ fn folders_are_walked() {
         a.preview,
         "rea will look through the folder /home/me/work/app and find out what this app is built with.\n\
          It does not run anything in it or change it.\n\
-         Allow for this chat: rea may open or check other files in /home/me/work in this chat."
+         Allow this tool in this chat: rea may open or check other files in /home/me/work in this chat."
     );
     let p = Payload::of(a, "inspect_desktop_application").unwrap();
     assert!(p.target.as_ref().unwrap().folder && p.target.unwrap().identity.is_none());

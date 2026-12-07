@@ -159,6 +159,7 @@ mod tests {
             exposed: name.into(),
             server: server.into(),
             original: name.rsplit("__").next().unwrap_or(name).into(),
+            title: None,
             def: ToolDef {
                 name: name.into(),
                 description: description.into(),
