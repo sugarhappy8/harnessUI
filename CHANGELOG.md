@@ -2,6 +2,11 @@
 
 All notable changes, by milestone. Dates are UTC.
 
+## 0.4.0 (unreleased)
+
+### Added
+- **Speak instead of typing.** A microphone button in the chat box and in Voice, and hold Ctrl+Shift+Space (⌘ Shift Space on a Mac) to talk. What you say is turned into text on this computer by Qwen3-ASR 0.6B and put in the box to fix before you send. It is a one-time download in Voice → Get models; after that it works with no internet. Recordings are never kept. Audio files attached in the chat have *Turn into text*. The keyboard shortcut sheet lists the new keys.
+
 ## 0.3.1 (2026-12-06)
 
 Chat, Studio and Voice are now tabs. In 0.3.0 Studio and Voice were small icon buttons in the sidebar, which did not say what they were, and the home page did not explain them. This release shows the three sections as labelled tabs, and the home page has a tabbed section that explains each one.

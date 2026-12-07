@@ -1263,5 +1263,120 @@ class VoiceDocs(unittest.TestCase):
             self.assertTrue(f"`__preview.{name}" in readme, f"e2e/preview/README.md: name __preview.{name}")
 
 
+
+class DictationDocs(unittest.TestCase):
+    """What the docs say about speaking instead of typing (0.4.0, roadmap B2) is what its code
+    does: the limits are read from the code, the engine listens where the launch code says, no
+    recording reaches a file, ARCHITECTURE.md 7.12 names only files that exist and every module
+    of `src-tauri/src/dictate/`, and the preview harness's README names the mock's flags."""
+
+    PARTS = {
+        "README.md": "## Speaking instead of typing",
+        "SECURITY.md": "## Speaking instead of typing (0.4.0)",
+        "ARCHITECTURE.md": "### 7.12 Speaking instead of typing (0.4.0)",
+    }
+    TRANSCRIBE = "src-tauri/src/dictate/transcribe.rs"
+
+    def part(self, rel: str) -> str:
+        return doc_section(rel, self.PARTS[rel])
+
+    def rust_u64(self, name: str) -> str:
+        found = re.search(rf"pub const {name}: u64 = ([^;]+);", read(self.TRANSCRIBE))
+        self.assertIsNotNone(found, f"{self.TRANSCRIBE}: no `pub const {name}: u64`")
+        return found.group(1).strip()
+
+    def test_every_doc_says_recordings_are_not_kept(self):
+        for rel in self.PARTS:
+            self.assertIn("Recordings are not kept", self.part(rel), rel)
+
+    def test_the_limits_the_docs_give_are_the_codes(self):
+        self.assertEqual(self.rust_u64("MAX_RECORD_SECONDS"), "300")
+        self.assertEqual(self.rust_u64("MAX_AUDIO_SECONDS"), "600")
+        self.assertEqual(self.rust_u64("MAX_FILE_BYTES"), "32 * 1024 * 1024")
+        self.assertIn("export const MAX_RECORD_SECONDS = 300;", read("src/lib/dictate/recorder.ts"))
+        self.assertIn("export const MAX_AUDIO_BYTES = 32 * 1024 * 1024;", read("src/components/AudioChip.tsx"))
+        for rel in self.PARTS:
+            self.assertIn("32 MB", self.part(rel), rel)
+        for rel in ("SECURITY.md", "ARCHITECTURE.md"):
+            self.assertIn("5 minutes", self.part(rel), rel)
+            self.assertIn("10 minutes", self.part(rel), rel)
+        for words in ("`MAX_RECORD_SECONDS`", "`MAX_AUDIO_SECONDS`", "`MAX_FILE_BYTES`", "`KEEP_LOADED`"):
+            self.assertIn(words, self.part("ARCHITECTURE.md"))
+        self.assertIn("pub const KEEP_LOADED: Duration = Duration::from_secs(5 * 60);", read("src-tauri/src/dictate/engine.rs"))
+
+    def test_the_dictation_engine_listens_where_the_launch_code_says(self):
+        launch = read("crates/runtime/src/llama/launch.rs")
+        found = re.search(r'pub fn build_args\(.*?"--host",\s*"([^"]+)"', launch, re.S)
+        self.assertIsNotNone(found, "launch.rs: build_args no longer passes --host")
+        host = found.group(1)
+        engine = read("src-tauri/src/dictate/engine.rs")
+        for call in ("runtime::free_loopback_port()", "runtime::random_api_key()", "runtime::start(spec"):
+            self.assertIn(call, engine, "the dictation engine no longer starts through the chat's start code")
+        for rel in ("SECURITY.md", "ARCHITECTURE.md"):
+            text = self.part(rel)
+            for words in (host, "random port", "key", "only the app's rust code"):
+                self.assertIn(words, text.lower(), rel)
+            others = set(re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", text)) - {host}
+            self.assertEqual(others, set(), f"{rel}: the dictation engine listens on {host} only")
+            self.assertNotIn("localhost", text, rel)
+
+    def test_no_recording_reaches_a_file(self):
+        folder = ROOT / "src-tauri" / "src" / "dictate"
+        product = [f for f in sorted(folder.glob("*.rs")) if not f.name.endswith("_tests.rs")]
+        self.assertGreater(len(product), 5)
+        for f in product:
+            code = f.read_text(encoding="utf-8")
+            code = code.split("\n#[cfg(test)]\n", 1)[0]
+            for banned in ("std::fs::write", "tokio::fs::write", "fs::write(", "File::create", "OpenOptions", "tempfile"):
+                self.assertNotIn(banned, code, f"{f.name} must not write {banned}")
+
+    def test_7_12_names_only_files_that_exist_and_every_dictate_module(self):
+        text = self.part("ARCHITECTURE.md")
+        named = named_paths(text)
+        self.assertGreater(len(named), 10)
+        for token in named:
+            self.assertTrue((ROOT / token.rstrip("/")).exists(), f"7.12 names {token}, which does not exist")
+        folder = ROOT / "src-tauri" / "src" / "dictate"
+        for f in sorted(folder.glob("*.rs")):
+            if f.name.endswith("_tests.rs"):
+                continue
+            self.assertIn(f"`src-tauri/src/dictate/{f.name}`", text, f"7.12: name src-tauri/src/dictate/{f.name}")
+
+    def test_the_five_commands_are_listed_and_granted_to_the_main_window(self):
+        listed = [line.strip() for line in read("src-tauri/commands.list").splitlines() if line.strip().startswith("dictate_")]
+        self.assertEqual(listed, ["dictate_status", "dictate_download", "dictate_remove", "dictate_transcribe", "dictate_cancel"])
+        main = read("src-tauri/capabilities/main.json")
+        text = self.part("ARCHITECTURE.md")
+        for command in listed:
+            self.assertIn(f'"allow-{command.replace("_", "-")}"', main)
+            self.assertIn(f"`{command}`", text)
+
+    def test_13_6_says_when_dictation_reaches_hugging_face(self):
+        lines = section("### 13.6 Network use")
+        row = paragraph(lines, "| Speaking instead of typing (0.4.0) |")
+        for words in ("Download", "`huggingface.co`", "SHA-256", "on a click", "loopback only"):
+            self.assertIn(words, row)
+        bullet = paragraph(lines, "- **Speaking instead of typing (0.4.0).**")
+        self.assertIn("send nothing", bullet)
+
+    def test_the_catalog_entry_the_docs_name_is_the_catalogs(self):
+        entries = json.loads(read("catalog/models.json"))["dictation"]
+        self.assertEqual(len(entries), 1)
+        entry = next(iter(entries.values()))
+        for rel in self.PARTS:
+            self.assertIn(entry["name"], self.part(rel), rel)
+        self.assertIn(f"`{entry['repo']}`", self.part("ARCHITECTURE.md"))
+        self.assertIn(f"`{entry['family']}`", self.part("ARCHITECTURE.md"))
+
+    def test_the_preview_readme_names_every_dictation_flag(self):
+        mock = read("e2e/preview/mock/ipc.ts")
+        readme = read("e2e/preview/README.md")
+        self.assertIn('dictateQuery.get("dictate")', mock)
+        values = set(re.findall(r'dictateFlag (?:===|!==) "([a-z]+)"', mock))
+        self.assertGreaterEqual(len(values), 3)
+        for value in sorted(values):
+            self.assertIn(f"`?dictate={value}`", readme, f"e2e/preview/README.md: name ?dictate={value}")
+        self.assertIn("`__preview.finishDictateDownload()`", readme)
+
 if __name__ == "__main__":
     unittest.main()

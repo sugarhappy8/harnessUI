@@ -791,3 +791,32 @@ aloud.
   that finds Voice using that folder again) and a clip another install sharing the folder
   wrote. So point only one install at a Voice folder: two installs that share one can remove
   each other's voices and clips.
+
+## Speaking instead of typing (0.4.0)
+
+The microphone button in the chat's message box and in Voice's box, and Ctrl+Shift+Space
+(⌘ Shift Space on a Mac) held in either box, turn your speech into text on this computer. The
+words go into the box for you to check; nothing is sent by itself. Recordings are not kept.
+
+- **The microphone** is asked for only when you press the button or hold the keys, and let go
+  as soon as the recording ends (at most 5 minutes). The app allows it only for its own main
+  window's page and refuses it to anything else; your system's own switch still applies
+  (Windows: Settings > Privacy & security > Microphone; macOS asks once, with the app's
+  reason). A chat model cannot start the microphone: there is no tool for it.
+- **Nothing is written to disk.** The sound is held in memory from the press until the words
+  come back, then dropped. No transcript is kept. The words stay on this computer until you
+  send them as part of a message, like anything you type.
+- **The speech engine.** The speech model runs on a third llama-server of the same pinned
+  build, started the way the chat model's is: it listens only on 127.0.0.1, on a random port,
+  with a key made for each launch, and only the app's Rust code talks to it. It is given only
+  the model's two files and the sound to turn into text. It stops 5 minutes after its last
+  use, when the app quits and before an update installs.
+- **Getting the model.** Qwen3-ASR 0.6B is a one-time download in Voice → Get models, pinned
+  to its repository, revision, size and SHA-256 (ARCHITECTURE.md 13.6). Recording and turning
+  speech into text send nothing.
+- **Attached audio files are untrusted input.** *Turn into text* reads MP3, WAV, FLAC or Ogg
+  Vorbis files in memory with Symphonia, a library written in Rust, one file at a time in the
+  whole app. A file over 32 MB is refused before it is read, and sound over 10 minutes is
+  refused. The file is never sent with the message.
+- **Logs.** No log line, error, event or debug output holds the sound, the words heard or the
+  name of an attached file; logs hold sizes and seconds only.
