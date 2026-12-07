@@ -1,8 +1,8 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { AtSign, ChevronLeft, ChevronRight, Copy, FileText, Pencil, RotateCcw, Check, Sparkles, X } from "lucide-react";
+import { AtSign, ChevronLeft, ChevronRight, Copy, FileText, Gauge, Pencil, RotateCcw, Check, Sparkles, X } from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ImageInput, MessageDto } from "../lib/types";
-import { CHAT_WORDS, STUDIO_CHAT_LINK } from "../lib/words";
+import { CHAT_WORDS, STUDIO_CHAT_LINK, TOOL_CARD } from "../lib/words";
 import { toErrorInfo } from "../store/app";
 import { readState, useReadAloud } from "../store/readAloud";
 import { useStudio } from "../store/studio";
@@ -452,8 +452,15 @@ export const MessageItem = memo(function MessageItem(props: Props) {
         <BranchSwitcher message={m} onSwitch={props.onSwitchBranch} busy={props.busy} />
         {m.status === "stopped" && <span>Stopped</span>}
         {m.tokensPerSecond !== null && m.status !== "streaming" && (
-          <span title="Generation speed" className="tabular-nums">
-            {m.tokensPerSecond.toFixed(1)} tokens/s
+          // [0.4.0 A2] The speed is a tooltip on a small gauge, not a number under every reply.
+          <span
+            role="img"
+            tabIndex={0}
+            aria-label={TOOL_CARD.speedTip(m.tokensPerSecond)}
+            title={TOOL_CARD.speedTip(m.tokensPerSecond)}
+            className={`grid place-items-center rounded text-fg-muted ${FOCUS_RING}`}
+          >
+            <Gauge size={14} aria-hidden />
           </span>
         )}
         {(m.text || canRegenerate) && (

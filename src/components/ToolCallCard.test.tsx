@@ -12,6 +12,7 @@ vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn(async 
 
 const { ToolCallCard, looksShortened } = await import("./ToolCallCard");
 const { useApp } = await import("../store/app");
+const { useToolTitles } = await import("../lib/toolTitles");
 type View = import("./ToolCallCard").ToolCallView;
 
 function call(over: Partial<View> = {}): View {
@@ -233,5 +234,77 @@ describe("ToolCallCard: what scrolls in an opened card (WW2 R2-21)", () => {
     render(<ToolCallCard call={call({ name: "run_command", status: "running", arguments: {}, text: "building" })} />);
     fireEvent.click(screen.getByRole("button", { expanded: false }));
     expect(screen.getByRole("region", { name: "Output so far" }).textContent).toBe("building");
+  });
+});
+
+describe("ToolCallCard: plain names, icons and the reason a call failed (0.4.0 A2)", () => {
+  afterEach(() => {
+    cleanup();
+    useToolTitles.setState({ titles: {} });
+  });
+
+  const header = () => screen.getAllByRole("button")[0] as HTMLElement;
+
+  it("names a built-in tool in plain words, with the raw name as a detail", () => {
+    render(<ToolCallCard call={call({ name: "read_file", arguments: { path: "a.txt" }, status: "ok", text: "hi" })} />);
+    const name = screen.getByText("Read a file");
+    expect(name.getAttribute("title")).toContain("read_file");
+    expect(screen.queryByText("read_file")).toBeNull();
+    fireEvent.click(header());
+    expect(screen.getByText("read_file")).toBeTruthy();
+    expect(screen.getByText(/Tool name:/)).toBeTruthy();
+  });
+
+  it("gives each kind of tool its own icon", () => {
+    const { unmount } = render(<ToolCallCard call={call({ name: "run_command", status: "ok" })} />);
+    expect(document.querySelector("svg.lucide-terminal")).not.toBeNull();
+    unmount();
+    render(<ToolCallCard call={call({ name: "read_file", status: "ok" })} />);
+    expect(document.querySelector("svg.lucide-folder")).not.toBeNull();
+    expect(document.querySelector("svg.lucide-terminal")).toBeNull();
+  });
+
+  it("shows an MCP tool's own title, and its raw name when it has none", () => {
+    const view = call({ name: "gh__create_issue", arguments: { title: "x" }, status: "ok" });
+    const { unmount } = render(<ToolCallCard call={view} />);
+    expect(screen.getByText("gh__create_issue")).toBeTruthy();
+    unmount();
+    act(() => useToolTitles.setState({ titles: { gh__create_issue: "Create an issue" } }));
+    render(<ToolCallCard call={view} />);
+    expect(screen.getByText("Create an issue").getAttribute("title")).toBe("Create an issue (gh__create_issue)");
+    expect(document.querySelector("svg.lucide-puzzle")).not.toBeNull();
+  });
+
+  it("does not trip over a tool named like an object's own property", () => {
+    render(<ToolCallCard call={call({ name: "constructor", status: "ok" })} />);
+    expect(screen.getByText("constructor")).toBeTruthy();
+  });
+
+  it("names a call_tool call after the tool it runs", () => {
+    render(
+      <ToolCallCard
+        call={call({ name: "call_tool", arguments: { name: "read_file", arguments: { path: "a" } }, status: "ok" })}
+      />,
+    );
+    expect(screen.getByText("Read a file")).toBeTruthy();
+    expect(screen.queryByText("Use a tool")).toBeNull();
+  });
+
+  it("says why a call failed in one line while closed, and not once opened", () => {
+    const text = "Exit code 2 (0.4 s)\nmake: *** [all] Error 2";
+    render(<ToolCallCard call={call({ name: "run_command", status: "error", text })} />);
+    const reason = "Stopped with exit code 2: make: *** [all] Error 2";
+    expect(screen.getByText(reason)).toBeTruthy();
+    fireEvent.click(header());
+    expect(screen.queryByText(reason)).toBeNull();
+    expect(screen.getByText(/Tool name:/)).toBeTruthy();
+  });
+
+  it("gives no reason line for a call that was denied, cancelled or went well", () => {
+    for (const status of ["denied", "cancelled", "ok"]) {
+      const { unmount } = render(<ToolCallCard call={call({ name: "read_file", status, text: "Something wrong" })} />);
+      expect(screen.queryByText("Something wrong")).toBeNull();
+      unmount();
+    }
   });
 });

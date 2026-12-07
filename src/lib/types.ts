@@ -697,6 +697,12 @@ export interface HotkeyStatus {
 
 // ---- Tools and MCP servers (M3) ----------------------------------------------
 
+/** [0.4.0 A2] A server's own title for one of its tools, under the tool's exposed name. */
+export interface ToolTitleDto {
+  exposed: string;
+  title: string;
+}
+
 export interface ToolDto {
   exposed: string;
   server: string;

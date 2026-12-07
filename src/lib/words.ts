@@ -1978,6 +1978,180 @@ export const CHAT_WORDS = {
   showChats: "Show chats (Ctrl+B)",
 } as const;
 
+/** [0.4.0 A2] The kinds of tool a card has an icon for. The first 14 are exactly the `group`
+ *  values of src-tauri/src/tool_catalog.rs; a tool from an MCP server is "mcp". */
+export type ToolKind =
+  | "files"
+  | "terminal"
+  | "git"
+  | "skills"
+  | "subagents"
+  | "coding_apps"
+  | "toolfinder"
+  | "browser"
+  | "computer"
+  | "outputs"
+  | "artifacts"
+  | "search"
+  | "task"
+  | "reverse"
+  | "mcp"
+  | "other";
+
+/** [0.4.0 A2] A built-in tool's name on its card, in one imperative form ("Run a command", as
+ *  the approval cards' titles are), with its kind. src/lib/toolNames.test.ts keeps this in step
+ *  with the app's tool catalog: a tool added there needs a name here. */
+export const TOOL_NAMES: Readonly<Record<string, { kind: ToolKind; name: string }>> = {
+  list_dir: { kind: "files", name: "List a folder" },
+  read_file: { kind: "files", name: "Read a file" },
+  search_files: { kind: "files", name: "Search in files" },
+  write_file: { kind: "files", name: "Write a file" },
+  edit_file: { kind: "files", name: "Edit a file" },
+  delete_file: { kind: "files", name: "Delete a file" },
+  make_folder: { kind: "files", name: "Make a folder" },
+  move_path: { kind: "files", name: "Move or rename" },
+  delete_folder: { kind: "files", name: "Delete a folder" },
+  run_command: { kind: "terminal", name: "Run a command" },
+  git_status: { kind: "git", name: "Check git status" },
+  git_diff: { kind: "git", name: "Compare git changes" },
+  git_log: { kind: "git", name: "Read git history" },
+  git_commit: { kind: "git", name: "Make a git commit" },
+  git_clone: { kind: "git", name: "Clone a git repository" },
+  git_pull: { kind: "git", name: "Pull git changes" },
+  git_push: { kind: "git", name: "Push git changes" },
+  load_skill: { kind: "skills", name: "Load a skill" },
+  read_skill_file: { kind: "skills", name: "Read a skill's file" },
+  run_subagent: { kind: "subagents", name: "Hand a task to a helper" },
+  ask_claude_code: { kind: "coding_apps", name: "Ask Claude Code" },
+  ask_codex: { kind: "coding_apps", name: "Ask Codex" },
+  find_tools: { kind: "toolfinder", name: "Look for a tool" },
+  call_tool: { kind: "toolfinder", name: "Use a tool" },
+  browser_navigate: { kind: "browser", name: "Open a web page" },
+  browser_snapshot: { kind: "browser", name: "Look at the page" },
+  browser_find: { kind: "browser", name: "Find on the page" },
+  browser_read_text: { kind: "browser", name: "Read the page's text" },
+  browser_click: { kind: "browser", name: "Click on the page" },
+  browser_type: { kind: "browser", name: "Type on the page" },
+  browser_fill_form: { kind: "browser", name: "Fill in a form" },
+  browser_press_key: { kind: "browser", name: "Press a key on the page" },
+  browser_screenshot: { kind: "browser", name: "Take a picture of the page" },
+  browser_back: { kind: "browser", name: "Go back a page" },
+  browser_capture_site: { kind: "browser", name: "Save a copy of a site" },
+  computer_screenshot: { kind: "computer", name: "Take a screenshot" },
+  computer_click: { kind: "computer", name: "Click on the screen" },
+  computer_move: { kind: "computer", name: "Move the pointer" },
+  computer_drag: { kind: "computer", name: "Drag on the screen" },
+  computer_scroll: { kind: "computer", name: "Scroll the screen" },
+  computer_type: { kind: "computer", name: "Type on the keyboard" },
+  computer_key: { kind: "computer", name: "Press a key" },
+  read_output: { kind: "outputs", name: "Read saved output" },
+  create_artifact: { kind: "artifacts", name: "Create an artifact" },
+  update_artifact: { kind: "artifacts", name: "Update an artifact" },
+  read_artifact: { kind: "artifacts", name: "Read an artifact" },
+  list_artifacts: { kind: "artifacts", name: "List the artifacts" },
+  web_search: { kind: "search", name: "Search the web" },
+  read_source: { kind: "search", name: "Read a search result" },
+  update_task: { kind: "task", name: "Update the task" },
+  open_binary: { kind: "reverse", name: "Open a program file" },
+  close_binary: { kind: "reverse", name: "Close the program file" },
+  binary_session: { kind: "reverse", name: "Check the open program file" },
+  binary_overview: { kind: "reverse", name: "Get an overview of the program file" },
+  list_procedures: { kind: "reverse", name: "List the functions" },
+  search_procedures: { kind: "reverse", name: "Search the functions" },
+  procedure_pseudo_code: { kind: "reverse", name: "Read a function as code" },
+  procedure_assembly: { kind: "reverse", name: "Read a function's machine code" },
+  procedure_info: { kind: "reverse", name: "Look up a function" },
+  procedure_callers: { kind: "reverse", name: "Find what calls a function" },
+  procedure_callees: { kind: "reverse", name: "Find what a function calls" },
+  procedure_references: { kind: "reverse", name: "Find uses of a function" },
+  list_strings: { kind: "reverse", name: "List the text strings" },
+  search_strings: { kind: "reverse", name: "Search the text strings" },
+  list_names: { kind: "reverse", name: "List the names" },
+  list_segments: { kind: "reverse", name: "List the sections" },
+  xrefs: { kind: "reverse", name: "Find cross-references" },
+  find_xrefs_to_name: { kind: "reverse", name: "Find uses of a name" },
+  get_call_graph: { kind: "reverse", name: "Map the calls" },
+  analyze_function: { kind: "reverse", name: "Analyse a function" },
+  batch_decompile: { kind: "reverse", name: "Read several functions as code" },
+  trace_call_path: { kind: "reverse", name: "Trace a call path" },
+  trace_feature: { kind: "reverse", name: "Trace a feature" },
+  inspect_analysis_view: { kind: "reverse", name: "Look at an analysis view" },
+  inspect_pe_imports: { kind: "reverse", name: "Inspect a program's imports" },
+  inspect_pe_resources: { kind: "reverse", name: "Inspect a program's resources" },
+  inspect_pe_certificates: { kind: "reverse", name: "Inspect a program's certificates" },
+  inspect_native_exports: { kind: "reverse", name: "Inspect a program's exports" },
+  inspect_binary_hardening: { kind: "reverse", name: "Check a program's protections" },
+  inspect_go_binary: { kind: "reverse", name: "Inspect a Go program" },
+  inspect_rust_binary: { kind: "reverse", name: "Inspect a Rust program" },
+  inspect_managed_artifact: { kind: "reverse", name: "Inspect a .NET or Java file" },
+  inspect_managed_members: { kind: "reverse", name: "List what is in a .NET or Java file" },
+  inspect_python_pyc: { kind: "reverse", name: "Inspect compiled Python" },
+  inspect_desktop_application: { kind: "reverse", name: "Inspect a desktop app" },
+  inspect_electron_fuses: { kind: "reverse", name: "Check an Electron app's switches" },
+  analyze_javascript_application: { kind: "reverse", name: "Analyse a JavaScript app" },
+};
+
+/**
+ * [0.4.0 A2] How a tool call's card names itself. A built-in tool has its plain name and kind;
+ * a tool from an MCP server has the server's own title when it gave one; anything else keeps the
+ * raw name, as the card always showed it. The names are the model's text: own entries only.
+ */
+export function toolLook(name: string, title?: string): { kind: ToolKind; name: string } {
+  if (Object.hasOwn(TOOL_NAMES, name)) {
+    const known = TOOL_NAMES[name];
+    if (known) return known;
+  }
+  if (title !== undefined && title !== "") return { kind: "mcp", name: title };
+  return { kind: name.includes("__") ? "mcp" : "other", name };
+}
+
+/** The most characters of a failure's reason the closed card shows. */
+const FAILURE_REASON_CHARS = 160;
+
+/** [0.4.0 A2] The words on a tool card that are not its name. */
+export const TOOL_CARD = {
+  /** Above the raw name, in the opened card. */
+  rawName: "Tool name",
+  /**
+   * Why a call failed, in one line for the closed card: the first line of its result that says
+   * something (an empty line and the app's "[Shortened: ...]" line do not). A command that
+   * stopped with an exit code says so, with the last line it printed. `null` when there is
+   * nothing to say.
+   */
+  failureReason(text: string): string | null {
+    const lines = text
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l !== "" && !l.startsWith("[Shortened:"));
+    const first = lines[0];
+    if (first === undefined) return null;
+    const exit = /^Exit code (\d+)/u.exec(first);
+    let reason = first;
+    if (exit) {
+      const last = lines.length > 1 ? lines[lines.length - 1] : undefined;
+      reason = `Stopped with exit code ${exit[1]}${last ? `: ${last}` : ""}`;
+    }
+    reason = reason.replace(/\s+/gu, " ");
+    return reason.length > FAILURE_REASON_CHARS ? `${reason.slice(0, FAILURE_REASON_CHARS - 1).trimEnd()}…` : reason;
+  },
+  /** The reply's speed, as the tooltip of the small gauge under it. */
+  speedTip: (tokensPerSecond: number) =>
+    `Speed: ${wordsPerSecond(tokensPerSecond)} (${tokensPerSecond.toFixed(1)} tokens/s)`,
+} as const;
+
+/** [0.4.0 A2] The approval card's two answers that last for the chat, each with a line under it
+ *  saying what it covers and for how long. The lines are not inside the buttons. */
+export const APPROVAL_CHOICES = {
+  tool: {
+    label: "Allow this tool in this chat",
+    help: "It won't ask again for the same kind of action here. This lasts until you close the app.",
+  },
+  everything: {
+    label: "Allow everything in this chat",
+    help: "Turns on Allow all for this chat. It still asks before deleting files, sending things in your name and other risky actions.",
+  },
+} as const;
+
 /** A result's name in Studio's gallery: "picture 2 of 4" among a run's results, "video" alone. */
 function resultName(kind: MediaKind, n: number, of: number): string {
   const noun = kind === "video" ? "video" : "picture";

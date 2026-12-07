@@ -4,7 +4,7 @@ import type { ApprovalRequest, KeepAsking } from "../lib/types";
 import { useApprovalMode, useChatMode } from "../lib/approvalMode";
 import { toErrorInfo, useApp } from "../store/app";
 import { useInputDelay } from "../lib/useInputDelay";
-import { CHAT_WORDS } from "../lib/words";
+import { APPROVAL_CHOICES, CHAT_WORDS } from "../lib/words";
 import { BOX, GHOST_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
 
@@ -152,7 +152,7 @@ export function ApprovalCard(props: {
           />
         </label>
       )}
-      <div className="mt-3 flex flex-wrap items-center gap-2">
+      <div className="mt-3 flex flex-wrap items-start gap-2">
         <button
           type="button"
           onClick={() => decide("allowOnce")}
@@ -161,25 +161,39 @@ export function ApprovalCard(props: {
         >
           Allow once
         </button>
+        {/* [0.4.0 A2] Each answer that lasts for the chat says what it covers under its button (not
+            inside it: the button's name stays its label). */}
         {!always && (
-          <button
-            type="button"
-            onClick={() => decide("allowForChat")}
-            aria-disabled={!armed}
-            className={ANSWER}
-          >
-            Allow for this chat
-          </button>
+          <div className="flex max-w-60 flex-col items-start gap-1">
+            <button
+              type="button"
+              onClick={() => decide("allowForChat")}
+              aria-disabled={!armed}
+              aria-describedby={`approval-${request.id}-tool-help`}
+              className={ANSWER}
+            >
+              {APPROVAL_CHOICES.tool.label}
+            </button>
+            <p id={`approval-${request.id}-tool-help`} className="text-meta">
+              {APPROVAL_CHOICES.tool.help}
+            </p>
+          </div>
         )}
         {!always && !allowAll && (
-          <button
-            type="button"
-            onClick={() => armedRef.current && allowAllInChat()}
-            aria-disabled={!armed}
-            className={ANSWER}
-          >
-            Allow all in this chat
-          </button>
+          <div className="flex max-w-60 flex-col items-start gap-1">
+            <button
+              type="button"
+              onClick={() => armedRef.current && allowAllInChat()}
+              aria-disabled={!armed}
+              aria-describedby={`approval-${request.id}-everything-help`}
+              className={ANSWER}
+            >
+              {APPROVAL_CHOICES.everything.label}
+            </button>
+            <p id={`approval-${request.id}-everything-help`} className="text-meta">
+              {APPROVAL_CHOICES.everything.help}
+            </p>
+          </div>
         )}
         <button
           ref={denyRef}

@@ -17,6 +17,7 @@ import type {
   ChatDetail,
   TurnStreamEvent,
   ToolDto,
+  ToolTitleDto,
   McpServerDto,
   McpImportPreview,
   ApprovalRequest,
@@ -403,6 +404,7 @@ export function onMcpChanged(handler: () => void): Promise<UnlistenFn> {
   return listen("mcp-changed", () => handler());
 }
 export const listServerTools = (server: string) => invoke<ToolDto[]>("list_server_tools", { server });
+export const listToolTitles = () => invoke<ToolTitleDto[]>("list_tool_titles");
 
 // Skills
 export const listSkills = () => invoke<SkillList>("list_skills");

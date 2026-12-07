@@ -1163,6 +1163,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "list_backends":
       return [];
     case "list_chat_tools":
+    case "list_tool_titles":
       return [];
     case "list_approved_folders":
       return [];

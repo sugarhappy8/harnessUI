@@ -558,7 +558,11 @@ describe("a message's actions (0.3.0 C2)", () => {
     await shown(reply({ status: "stopped", siblingIds: [9, 13] }));
     const hidden = (screen.getByRole("button", { name: "Copy message" }).parentElement as HTMLElement);
     expect(hidden.classList.contains("opacity-0")).toBe(true);
-    for (const said of [screen.getByText("Stopped"), screen.getByText("40.6 tokens/s"), screen.getByText(/2\s*\/\s*2/)]) {
+    // [0.4.0 A2] The speed is a tooltip on a small gauge, not a number under the reply.
+    const tip = "Speed: about 30 words a second (40.6 tokens/s)";
+    const speed = screen.getByLabelText(tip);
+    expect(screen.queryByText("40.6 tokens/s")).toBeNull();
+    for (const said of [screen.getByText("Stopped"), speed, screen.getByText(/2\s*\/\s*2/)]) {
       expect(hidden.contains(said)).toBe(false);
       expect(said.closest(".opacity-0")).toBeNull();
     }
@@ -568,7 +572,7 @@ describe("a message's actions (0.3.0 C2)", () => {
       expect(hidden.contains(b)).toBe(false);
       expect(b.closest(".opacity-0")).toBeNull();
     }
-    expect(screen.getByText("40.6 tokens/s").getAttribute("title")).toBe("Generation speed");
+    expect(speed.getAttribute("title")).toBe(tip);
   });
 
   it("my message's versions stay in sight beside its hidden actions", async () => {

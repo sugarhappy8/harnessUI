@@ -726,7 +726,7 @@ describe("who wrote a reply (0.3.0 C2)", () => {
     expect(lines()).toHaveLength(1);
     const row = lines()[0]!.closest(".message-row") as HTMLElement;
     expect(row.firstElementChild).toBe(lines()[0]);
-    expect(row.textContent).toContain("read_file");
+    expect(row.textContent).toContain("Read a file");
     expect(row.querySelector("[data-message]")).toBeNull();
   });
 

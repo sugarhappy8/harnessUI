@@ -2,6 +2,7 @@ import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { create } from "zustand";
 import * as ipc from "../lib/ipc";
 import { listenInEffect } from "../lib/listen";
+import { refreshToolTitles, useToolTitles } from "../lib/toolTitles";
 import { NO_REPLY_WORDS } from "../lib/words";
 import { adoptNewChatDraft, dropDraft } from "./drafts";
 import { askBeforeChange, backendWhenIdle, isLoadedNow, runChange, useWaiting } from "./modelChange";
@@ -359,6 +360,8 @@ export const useApp = create<AppState>((set, get) => {
         updateGen(chatId, (g) => ({ ...g, text: "", reasoning: "" }));
         return;
       case "toolStarted":
+        // [0.4.0 A2] A tool from an MCP server may have a title the card has not heard of yet.
+        if (e.name.includes("__") && !Object.hasOwn(useToolTitles.getState().titles, e.name)) refreshToolTitles();
         updateGen(chatId, (g) => ({
           ...g,
           tools: [
@@ -555,6 +558,8 @@ export const useApp = create<AppState>((set, get) => {
       }
       const detail = await ipc.getChat(chatId);
       set({ activeChatId: chatId, detail });
+      // [0.4.0 A2] The cards of this chat's tool calls name MCP tools by their servers' titles.
+      refreshToolTitles();
     },
 
     newChat: async () => {
