@@ -76,7 +76,7 @@ pub struct Installed {
     /// All of the model's files (every shard of a split model).
     pub size: u64,
     pub sha256: Option<String>,
-    pub stored: StoredSummary,
+    pub(super) stored: StoredSummary,
 }
 
 impl Installed {
