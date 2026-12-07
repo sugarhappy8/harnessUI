@@ -53,6 +53,10 @@ tauri-plugin-dialog = "2.8"
 tauri-plugin-opener = "2.7"
 tauri-plugin-single-instance = "2.5"
 tauri-plugin-clipboard-manager = "2.5"
+# System notices when a long job ends (src-tauri/src/attention.rs). Rust only; no webview permission.
+tauri-plugin-notification = "2"
+# Remembers the main window's size and position. Rust only; no webview permission.
+tauri-plugin-window-state = "2"
 
 # Text (Task RW3): a clip's first line is cut between graphemes, and voice names are kept and
 # compared in one Unicode form (NFC). Both are already in the lock and the notices, through

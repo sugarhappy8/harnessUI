@@ -3569,3 +3569,11 @@ export const CRASH = {
     voice: VOICE_NAV.name,
   },
 } as const;
+
+// 0.4.0 (A5): Settings -> General -> Notifications. The system notices themselves are made in
+// Rust (src-tauri/src/attention.rs) and never reach the page.
+export const NOTIFY_WORDS = {
+  heading: "Notifications",
+  label: "Tell me when something finishes",
+  help: "While harnessUI is behind other windows, a small notice says when a picture, a video or a download is ready, and when something is waiting for your approval. The notice never shows your chats, prompts or file names. Nothing is sent anywhere.",
+} as const;

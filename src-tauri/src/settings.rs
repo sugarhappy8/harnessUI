@@ -116,10 +116,28 @@ pub async fn remember_local_model(state: &AppState, path: &str) {
     crate::model_options::remember(&state.store, path).await;
 }
 
+/// [0.4.0] "Tell me when something finishes": system notices when the window is not in front
+/// (attention.rs). A boolean; on unless saved as `false`.
+pub const NOTIFICATIONS: &str = "notifications";
+
+/// Whether system notices are on: always, unless the stored value is JSON `false`.
+pub fn notifications_on(stored: Option<&serde_json::Value>) -> bool {
+    stored != Some(&serde_json::Value::Bool(false))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn notifications_default_to_on() {
+        assert!(notifications_on(None));
+        assert!(notifications_on(Some(&json!(true))));
+        assert!(notifications_on(Some(&json!("no"))));
+        assert!(notifications_on(Some(&json!(null))));
+        assert!(!notifications_on(Some(&json!(false))));
+    }
 
     #[test]
     fn the_step_limit_is_the_setting_or_the_default() {

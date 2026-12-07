@@ -1966,6 +1966,7 @@ fn check_room(disk: &Disk<'_>, mine: &[ToFetch], going: &[ToFetch]) -> AppResult
 
 impl DownloadManager {
     fn emit(&self, app: &AppHandle, dto: DownloadGroupDto) {
+        crate::attention::download_changed(app, &dto);
         let _ = app.emit_to(crate::MAIN_WINDOW, "download-progress", dto);
     }
 

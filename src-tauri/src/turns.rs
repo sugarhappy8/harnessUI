@@ -419,6 +419,7 @@ impl Drop for CardGuard {
         if let Ok(mut m) = self.app.state::<PendingApprovals>().0.lock() {
             m.remove(&self.id);
         }
+        crate::attention::approvals_changed(&self.app);
         let _ = self
             .app
             .emit_to(crate::MAIN_WINDOW, "approval-closed", self.id.clone());
@@ -481,6 +482,7 @@ pub async fn ask_during_call(
     if let Ok(mut m) = app.state::<PendingApprovals>().0.lock() {
         m.insert(id.clone(), PendingCard::new(tx, dto.clone()));
     }
+    crate::attention::approvals_changed(app);
     // [0.0.7] A main window that stepped aside for computer use comes back for the card.
     crate::computer_cmd::approval_needed(app, chat_id);
     let _ = app.emit_to(crate::MAIN_WINDOW, "approval-request", dto);
@@ -553,6 +555,7 @@ impl Approver for AppApprover {
         if let Ok(mut m) = self.app.state::<PendingApprovals>().0.lock() {
             m.insert(id.clone(), PendingCard::new(tx, dto.clone()));
         }
+        crate::attention::approvals_changed(&self.app);
         // [0.0.7] A main window that stepped aside for computer use comes back for the card.
         crate::computer_cmd::approval_needed(&self.app, self.chat_id);
         let _ = self

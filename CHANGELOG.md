@@ -4,6 +4,12 @@ All notable changes, by milestone. Dates are UTC.
 
 ## 0.4.0 (unreleased)
 
+### Added
+- **A notice when a picture, a video or a download is ready, or an approval waits.** It appears only while harnessUI is behind other windows, says only "Your picture is ready", "Your video is ready", "Download finished" or "Waiting for your approval" (never a chat, prompt or file name), and *Settings → General → Tell me when something finishes* turns it off.
+- **Progress on the taskbar (Dock on a Mac)** while downloads and Studio runs work, and a mark while an approval waits.
+- **The window opens where you left it**, at the same size and place.
+- Nothing for these leaves the computer: the notices, the progress and the remembered window use only the operating system.
+
 ### Changed
 - **Wording for the website's Voice privacy policy and terms is written.** `docs/dev/0.4.0/a1-website-wording.md` says what Voice keeps, where, the AI label in each WAV file and the consent you tick before a voice is made; the website is a separate repository, so it changes in its own pull request, which is merged on release day.
 

@@ -19,6 +19,7 @@ import {
   IMAGE_FILE_WORDS,
   LOAD_FAILURE_WORDS,
   loadStageWords,
+  NOTIFY_WORDS,
   readyLine,
   readyLineParts,
   stepDownAction,
@@ -1947,5 +1948,14 @@ describe("Read aloud's and Settings → Voice's words (0.3.0 W4)", () => {
       typeof w === "string" ? [w] : typeof w === "function" ? [w(2)] : Object.values(w),
     );
     for (const text of all) plain(text);
+  });
+});
+
+describe("Notifications words (0.4.0 A5)", () => {
+  it("NOTIFY_WORDS says what is never shown", () => {
+    expect(NOTIFY_WORDS.label).toBe("Tell me when something finishes");
+    for (const part of ["chats", "prompts", "file names", "Nothing is sent"]) {
+      expect(NOTIFY_WORDS.help).toContain(part);
+    }
   });
 });

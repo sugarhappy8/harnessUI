@@ -1279,5 +1279,49 @@ class VoiceDocs(unittest.TestCase):
             self.assertTrue(f"`__preview.{name}" in readme, f"e2e/preview/README.md: name __preview.{name}")
 
 
+class Notifications0_4_0Docs(unittest.TestCase):
+    """What the docs say about system notices and the remembered window (0.4.0) is what the
+    code does: every notice the docs quote is a constant in attention.rs, 13.6 says they send
+    nothing, both plugins are named in section 18 and in Cargo.toml, and the setting's key and
+    name are the code's."""
+
+    BULLET = "- **Notifications and window state (0.4.0).**"
+
+    def notices(self) -> dict[str, str]:
+        found = dict(re.findall(r'pub const (NOTICE_\w+): &str = "([^"]+)";', read("src-tauri/src/attention.rs")))
+        self.assertEqual(len(found), 6, found)
+        return found
+
+    def test_every_notice_the_docs_quote_is_the_codes(self):
+        bullet = paragraph(section("### 13.6 Network use"), self.BULLET)
+        readme = " ".join(read("README.md").split())
+        for name, text in self.notices().items():
+            self.assertIn(f'"{text}"', bullet, f"ARCHITECTURE.md 13.6 quotes {name}")
+            self.assertIn(f'"{text}"', readme, f"README.md quotes {name}")
+
+    def test_13_6_says_notifications_and_window_state_send_nothing(self):
+        bullet = paragraph(section("### 13.6 Network use"), self.BULLET)
+        self.assertIn("send nothing", bullet)
+        self.assertIn("never shows", bullet)
+
+    def test_18_lists_both_plugins_and_cargo_has_them(self):
+        table = "\n".join(section("## 18. Dependencies"))
+        cargo = read("src-tauri/Cargo.toml")
+        for name in ("tauri-plugin-notification", "tauri-plugin-window-state"):
+            self.assertIn(f"`{name}`", table)
+            self.assertIn(name, cargo)
+
+    def test_the_setting_key_is_the_codes(self):
+        self.assertIn('pub const NOTIFICATIONS: &str = "notifications";', read("src-tauri/src/settings.rs"))
+        self.assertIn("settings::NOTIFICATIONS,", read("src-tauri/src/models_cmd.rs"))
+        allow = paragraph(section("## 12. Storage"), "**0.0.6 changes no schema**")
+        self.assertIn("`notifications`", allow)
+
+    def test_security_and_readme_name_the_setting(self):
+        for rel in ("SECURITY.md", "README.md"):
+            self.assertIn("Tell me when something finishes", " ".join(read(rel).split()), rel)
+        self.assertIn("Tell me when something finishes", read("src/lib/words.ts"))
+
+
 if __name__ == "__main__":
     unittest.main()

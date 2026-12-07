@@ -380,6 +380,7 @@ impl StudioSink for AppSink {
         if let Err(e) = self.0.emit_to(crate::MAIN_WINDOW, PROGRESS_EVENT, run) {
             tracing::debug!("a Studio progress event was not sent: {e}");
         }
+        crate::attention::run_changed(&self.0, run);
     }
 }
 

@@ -1154,6 +1154,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return cantOpen ? [] : null;
     case "disk_usage":
       return { modelsDir: "/home/me/models", totalBytes: 12_327_783_488 };
+    case "set_setting":
+      return null;
     case "get_setting":
       return null;
     case "list_providers":

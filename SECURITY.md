@@ -488,6 +488,9 @@ GitHub, on Linux, Windows and macOS.
 
 ## Secrets and privacy
 
+- Notices that a picture, video or download finished, or that an approval waits, are generic:
+  they never show chat text, prompts, or tool, model or file names, so nothing private reaches a
+  lock screen. *Settings → General → Tell me when something finishes* turns them off.
 - API keys, the Hugging Face token, MCP secrets and the sharing key are kept in the
   operating system's keychain, never in plain files. The database stores only references.
 - No telemetry, no crash upload, no account. (On Windows, a crash of a program the app
@@ -618,7 +621,8 @@ output rendered as text and React elements, never as HTML. Images in model outpu
 only from `data:` or `blob:` URLs, so a model cannot leak data through an image link.
 Since 0.1.0 the policy also has `media-src blob:`, so Studio can play a video from a
 `blob:` address the webview makes from the bytes the app read from the gallery; no remote
-video can play.
+video can play. The notification and window-state plugins are used from Rust only; the
+webview has no permission for them.
 
 ## Audit log
 

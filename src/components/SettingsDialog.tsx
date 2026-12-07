@@ -27,6 +27,7 @@ import { LocalModels } from "./settings/LocalModels";
 import { OtherApps } from "./settings/OtherApps";
 import { Reverse } from "./settings/Reverse";
 import { Endpoints } from "./settings/Endpoints";
+import { Notifications } from "./settings/Notifications";
 import { SameCallLimit } from "./settings/SameCallLimit";
 import { StudioSettings } from "./settings/StudioSettings";
 import { VoiceSettings } from "./settings/VoiceSettings";
@@ -104,6 +105,7 @@ function General() {
       </section>
       {ipc.isTauri() && <StepsPerTurn />}
       {ipc.isTauri() && <SameCallLimit />}
+      {ipc.isTauri() && <Notifications />}
       {ipc.isTauri() && <DefaultSystemPrompt />}
       {ipc.isTauri() && <Updates />}
       {ipc.isTauri() && <ModelCatalog />}

@@ -6,6 +6,7 @@
 mod approvals;
 mod artifacts;
 mod attachments;
+mod attention;
 mod browser_cmd;
 mod chat;
 mod children;
@@ -72,6 +73,9 @@ pub use children::REAPER_FLAG;
 /// Window labels. The capability files bind permissions to these labels.
 pub const MAIN_WINDOW: &str = "main";
 pub const OVERLAY_WINDOW: &str = "overlay";
+/// The windows whose size and place are not remembered: the transparent, click-through ones
+/// of computer use (0.4.0).
+const UNTRACKED_WINDOWS: &[&str] = &[OVERLAY_WINDOW, overlay::INDICATOR_WINDOW];
 
 /// WebView2 switches. The first is wry's default (setting any arguments replaces it):
 /// no Office UI, no PDF UI, no SmartScreen lookups. The others ask the runtime not to
@@ -108,6 +112,21 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        // 0.4.0: system notices and the main window's remembered place. Both are used from
+        // Rust only; no capability gives the webview a command of either (attention.rs).
+        .plugin(tauri_plugin_notification::init())
+        // Size, position and maximized only: `create_windows` shows the window itself, and a
+        // stored "hidden" must never keep the app invisible.
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_denylist(UNTRACKED_WINDOWS)
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::SIZE
+                        | tauri_plugin_window_state::StateFlags::POSITION
+                        | tauri_plugin_window_state::StateFlags::MAXIMIZED,
+                )
+                .build(),
+        )
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         // Artifact previews load from this scheme, into a sandboxed frame (artifacts.rs).
         .register_asynchronous_uri_scheme_protocol(artifacts::SCHEME, artifacts::serve)
@@ -568,6 +587,7 @@ pub fn run() {
                 usage: Default::default(),
             });
             app.manage(turns::PendingApprovals::default());
+            app.manage(attention::Attention::default());
             // 0.3.0 Task RW3: a voice model's files recorded relative to the models folder are
             // recorded whole (the database only), so a change of the folder strands no model.
             {
@@ -810,5 +830,34 @@ mod tests {
         // Light is declared once (:root); dark twice (system setting, and chosen).
         assert_eq!(css.matches(&light).count(), 1, "{light}");
         assert_eq!(css.matches(&dark).count(), 2, "{dark}");
+    }
+
+    #[test]
+    fn the_window_state_plugin_skips_every_window_but_the_main_one() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let labels: Vec<&str> = conf["app"]["windows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["label"].as_str().unwrap())
+            .collect();
+        assert!(labels.contains(&crate::MAIN_WINDOW));
+        for label in labels.into_iter().filter(|l| *l != crate::MAIN_WINDOW) {
+            assert!(crate::UNTRACKED_WINDOWS.contains(&label), "{label}");
+        }
+        assert!(!crate::UNTRACKED_WINDOWS.contains(&crate::MAIN_WINDOW));
+    }
+
+    #[test]
+    fn neither_plugin_is_open_to_the_webview() {
+        for caps in [
+            include_str!("../capabilities/main.json"),
+            include_str!("../capabilities/overlay.json"),
+            include_str!("../capabilities/indicator.json"),
+        ] {
+            assert!(!caps.contains("notification:"));
+            assert!(!caps.contains("window-state:"));
+        }
     }
 }
