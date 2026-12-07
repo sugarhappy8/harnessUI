@@ -2,6 +2,11 @@
 
 All notable changes, by milestone. Dates are UTC.
 
+## 0.4.0 (unreleased)
+
+### Changed
+- **First run says what each model is good for.** Each suggested model now leads with what it is good for and the size of its download ("Good for coding · 12.0 GB download"); the file type, licence and memory it needs are on a smaller line under it, and the model you pick shows the publisher's own words about it. The "not yet tested on real hardware" note shows once, or only on the rows it is true for, the choice buttons use the app's colour, and a closing card names Chat, Studio and Voice and the Models button. No model is marked tested yet, so none is chosen for you.
+
 ## 0.3.1 (2026-12-06)
 
 Chat, Studio and Voice are now tabs. In 0.3.0 Studio and Voice were small icon buttons in the sidebar, which did not say what they were, and the home page did not explain them. This release shows the three sections as labelled tabs, and the home page has a tabbed section that explains each one.

@@ -31,7 +31,8 @@ endpoint, no runs), `&fits=0` with it (nothing in the catalog fits this computer
 `&pictures=1` with it (the picture models stay installed; no video model is installed or fits),
 `?cantopen=1` opens Models (`window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }))`, or `installed`, `compare`) on the owner's Inkling 2 repository with its real file list and a made-up kind this version does not know (`mock/chatModels.ts`): a search card with the hint, the repository's page, an Installed row and a Compare column for a model that cannot open yet, beside one that opens, `&checks=slow|mixed|limited` with it (how the checks of a repository page's files answer once the page shows: never, so the rows say "Checking…"; with one file in an early layout and one not read in time; or with no verdict, as under a Hugging Face rate limit; left out, at once, every file opens), `?notice=0` (the local-model notice never accepted, so the first download shows it),
 `?firstrun=voice` (the chat's first run, whose *I have a GGUF file* picks a voice model's file,
-which the backend refuses).
+which the backend refuses), `?firstrun=models` (the first run with three untested suggestions: a long
+"good for" list with a publisher's quote, one already downloaded, one that does not fit).
 `?names=1` puts a repository whose files share their names first among the picture results
 (`someone/Z-Image-Turbo-two-versions`: two main files and two decoders, each pair with one
 name, in folders of their own), to show in its detail panel what tells them apart; it also

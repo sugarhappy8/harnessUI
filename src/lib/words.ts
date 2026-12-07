@@ -20,6 +20,7 @@ import type {
   Verdict as StudioVerdict,
 } from "../components/studio/types";
 import type { CantRunReason, ProcessorNote, VoicePair } from "../components/voice/types";
+import { goodAtWords, joinWords, licenseWords } from "./abilities";
 import { APP_NAME } from "./app";
 import { formatBytes, formatCount, formatEta } from "./format";
 import type {
@@ -3478,7 +3479,47 @@ export const FIRST_RUN = {
   /** The banner's second line there (Task WW4), in place of the backend's "Get it in Voice.",
    *  which the button says: the chat waits. */
   chatLater: "You can set up the chat later in Settings.",
+  /** A row's lead and details lines are `firstRunLead` and `firstRunDetails`, below. */
+  /** Shown on a row only while another row is tested, so the contrast is true. */
+  untestedRow: "not yet tested on real hardware",
+  /** Said once under the list when no suggestion that fits has been tested. */
+  untestedAll:
+    "No suggestion has passed the tool-calling test on real hardware yet, so none is preselected automatically. Choose one above to download it.",
+  /** The caption under the selected row's quote. */
+  publisherQuote: "From the model's publisher",
+  /** The closing card: what the app offers after this screen. */
+  afterTitle: "After this",
+  afterChat: `${SECTION_TABS.chat} is where you talk to a model and let it use tools.`,
+  afterStudio: `${STUDIO_NAV.name} makes pictures and video.`,
+  afterVoice: `${VOICE_NAV.name} reads your text aloud and makes voices.`,
+  afterModels:
+    "Studio and Voice have their own Get models pages. Chat models are in the Models button in the sidebar, any time.",
 } as const;
+
+/** A first-run row's lead: what the model is good for, then its download size
+ *  ("Good for coding, using tools and long documents · 12.0 GB download"). At most three phrases. */
+export function firstRunLead(goodAt: readonly string[], totalBytes: number): string {
+  const words = goodAtWords(goodAt).slice(0, 3);
+  const first = words.length ? `Good for ${joinWords(words)}` : "A chat model";
+  return `${first} · ${formatBytes(totalBytes)} download`;
+}
+
+/** A first-run row's details line: file type, licence in words, and whether it fits. */
+export function firstRunDetails(s: {
+  quant: string;
+  license: string;
+  fits: boolean;
+  memoryNeeded: number;
+  installed: boolean;
+}): string {
+  const parts = [
+    s.quant,
+    licenseWords(s.license),
+    s.fits ? "fits this computer" : `needs about ${formatBytes(s.memoryNeeded)} of memory`,
+  ];
+  if (s.installed) parts.push("already downloaded");
+  return parts.join(" · ");
+}
 
 /** Settings → Voice (0.3.0 Task W4, design 6.7): the page after Studio. Opening it reads what
  *  is saved; each control sends its own change. Why a change was refused is the backend's words,

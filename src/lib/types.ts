@@ -583,6 +583,10 @@ export interface CatalogSuggestion {
   quant: string;
   capabilities: string[];
   license: string;
+  /** The publisher's own words from the model card; null when the catalog has none. */
+  summary: string | null;
+  /** Catalog `goodAt` keys (see abilities.ts for their words). */
+  goodAt: string[];
   totalBytes: number;
   memoryNeeded: number;
   recommendedCtx: number;

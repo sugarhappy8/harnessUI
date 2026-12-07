@@ -2,13 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { CatalogSuggestion, FirstRunInfo, ModelBusy, RuntimeStatus } from "../lib/types";
 
-const suggestion = (id: string, tested: boolean): CatalogSuggestion => ({
+const suggestion = (id: string, tested: boolean, over: Partial<CatalogSuggestion> = {}): CatalogSuggestion => ({
   id,
   name: id,
   repo: `org/${id}`,
   quant: "Q4_K_M",
   capabilities: ["tools"],
   license: "apache-2.0",
+  summary: null,
+  goodAt: ["coding"],
   totalBytes: 2e9,
   memoryNeeded: 3e9,
   recommendedCtx: 8192,
@@ -16,6 +18,7 @@ const suggestion = (id: string, tested: boolean): CatalogSuggestion => ({
   fits: true,
   tested,
   installed: false,
+  ...over,
 });
 
 let info: FirstRunInfo;
@@ -84,6 +87,91 @@ describe("FirstRun preselection", () => {
     const radios = screen.getAllByRole("radio") as HTMLInputElement[];
     expect(radios.map((r) => r.checked)).toEqual([false, true]);
     expect(screen.getByRole("button", { name: "Download tested-one" })).toBeTruthy();
+  });
+});
+
+describe("FirstRun rows", () => {
+  afterEach(cleanup);
+  const NOTICE = /not yet tested on real hardware/;
+  const CARD = /none is\s+preselected automatically/;
+
+  it("a row leads with what the model is good for and its download size", async () => {
+    info = base(null, [suggestion("a", false, { goodAt: ["coding", "long-documents"], totalBytes: 12e9 })]);
+    await show();
+    expect(screen.getByText("Good for coding and long documents · 12.0 GB download")).toBeTruthy();
+    expect(screen.getByText(/Q4_K_M/).textContent).not.toMatch(/Good for/);
+  });
+
+  it("an entry with no goodAt says it is a chat model", async () => {
+    info = base(null, [suggestion("a", false, { goodAt: [] })]);
+    await show();
+    expect(screen.getByText("A chat model · 2.0 GB download")).toBeTruthy();
+  });
+
+  it("the details line holds quantisation, licence in words and fit", async () => {
+    info = base(null, [
+      suggestion("a", false),
+      suggestion("b", false, { fits: false, installed: true }),
+    ]);
+    await show();
+    expect(screen.queryByText(/needs about/)).toBeNull();
+    expect(screen.getByText("Q4_K_M · Apache 2.0 · fits this computer")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Show all suggestions" }));
+    });
+    expect(screen.getByText("Q4_K_M · Apache 2.0 · needs about 3.0 GB of memory · already downloaded")).toBeTruthy();
+  });
+
+  it("when nothing is tested the notice shows once, not on every row", async () => {
+    info = base(null, [suggestion("a", false), suggestion("b", false)]);
+    await show();
+    expect(screen.queryAllByText(NOTICE)).toHaveLength(0);
+    expect(screen.getAllByText(CARD)).toHaveLength(1);
+  });
+
+  it("a tested entry makes the other rows say they are untested", async () => {
+    info = base("tested-one", [suggestion("tested-one", true), suggestion("other", false)]);
+    await show();
+    expect(screen.getAllByText(NOTICE)).toHaveLength(1);
+    expect(screen.queryByText(CARD)).toBeNull();
+  });
+
+  it("no notice when nothing fits", async () => {
+    info = base(null, [suggestion("a", false, { fits: false }), suggestion("b", false, { fits: false })]);
+    await show();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Show all suggestions" }));
+    });
+    expect(screen.queryByText(CARD)).toBeNull();
+    expect(screen.queryAllByText(NOTICE)).toHaveLength(0);
+  });
+
+  it("the selected row's publisher quote shows, an unselected one does not", async () => {
+    info = base(null, [suggestion("a", false), suggestion("b", false, { summary: "A quote.​" })]);
+    await show();
+    expect(screen.queryByText(/A quote\./)).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole("radio")[1]!);
+    });
+    const quote = screen.getByText(/A quote\./);
+    expect(quote.textContent).toContain("[U+200B]");
+    expect(quote.textContent).not.toContain("​");
+    expect(screen.getByText("From the model's publisher")).toBeTruthy();
+  });
+
+  it("the radio is in the brand colour", async () => {
+    info = base(null, [suggestion("a", false)]);
+    await show();
+    for (const r of screen.getAllByRole("radio")) expect(r.className).toContain("accent-[var(--accent)]");
+  });
+
+  it("the closing card names Chat, Studio and Voice and the Models button", async () => {
+    info = base(null, [suggestion("a", false)]);
+    await show();
+    screen.getByText("Chat is where you talk to a model and let it use tools.");
+    screen.getByText("Studio makes pictures and video.");
+    screen.getByText("Voice reads your text aloud and makes voices.");
+    screen.getByText(/Chat models are in the Models button in the sidebar/);
   });
 });
 
