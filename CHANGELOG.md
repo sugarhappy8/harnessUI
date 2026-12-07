@@ -2,7 +2,9 @@
 
 All notable changes, by milestone. Dates are UTC.
 
-## 0.4.0 (unreleased)
+## 0.4.0 (2026-12-07)
+
+Undo, speaking instead of typing, and easier chat models. After 0.3.1 the owner asked for a list of what to improve; this release builds the first part of it. You can now undo the files a reply changed (deletes go to the Trash), speak into the chat box instead of typing, and pick a chat model from a "Recommended for this computer" list with the best file marked. Tool cards and approvals use plain words, a chat no longer ends at a dead end, one command can be stopped without ending the reply, and the app tells you when something long finishes.
 
 ### Added
 - **A notice when a picture, a video or a download is ready, or an approval waits.** It appears only while harnessUI is behind other windows, says only "Your picture is ready", "Your video is ready", "Download finished" or "Waiting for your approval" (never a chat, prompt or file name), and *Settings → General → Tell me when something finishes* turns it off.
@@ -32,6 +34,9 @@ All notable changes, by milestone. Dates are UTC.
 
 ### Known limits
 - A server that rejects tools is tried again on every reply; harnessUI does not remember it.
+- **Speaking instead of typing has not been tried with a real microphone.** The speech model (Qwen3-ASR 0.6B) was not run on the pinned engine in CI: its contract test is skipped there until the CI step in `docs/dev/0.4.0/owner-notes.md` is added. On Windows and macOS the first press, the permission prompt and *Turn into text* are still to be checked by hand.
+- **The Mac app is still ad-hoc signed**, so its first open needs right-click → *Open*, and macOS may ask again for computer-use permissions after the update.
+- **No model in the catalog is marked as tested on real hardware yet**, so first run shows the recommendations without preselecting one.
 
 ## 0.3.1 (2026-12-06)
 

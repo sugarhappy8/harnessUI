@@ -77,7 +77,7 @@ type Inside = BoundFunctions<typeof queries>;
 /** The sheet, opened from the chip. */
 async function openSheet(): Promise<Inside> {
   await click(chip());
-  return within(screen.getByRole("dialog", { name: "Voice models" }));
+  return within(await screen.findByRole("dialog", { name: "Voice models" }));
 }
 
 /** The row of the model called `name`. */
