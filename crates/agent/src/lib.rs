@@ -77,7 +77,9 @@ pub use turn::{
     RequestTemplate, ToolHost, TurnDeps, TurnEvent, TurnInput, TurnOutcome, TurnSink, TurnStatus,
     UsageTotals, run_turn,
 };
-pub use turn::{NextCompaction, SystemBlock, SystemBlockKind, TurnPreview, preview_turn};
+pub use turn::{
+    NextCompaction, SystemBlock, SystemBlockKind, TurnPreview, preview_turn, summarise_chat,
+};
 pub use types::{
     ChatMessage, ChatRequest, ContentPart, FunctionCall, FunctionSpec, ImageUrl, MessageContent,
     Role, ToolCall, ToolChoice, ToolSpec,

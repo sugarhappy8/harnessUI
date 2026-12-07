@@ -9,8 +9,10 @@ set_system_prompt
 switch_branch
 send_message
 regenerate
+continue_in_new_chat
 stop_generation
 running_turn
+kill_command
 runtime_status
 list_backends
 load_local_model
@@ -94,6 +96,7 @@ set_mcp_tool_pref
 clear_chat_grants
 mcp_server_log
 list_server_tools
+list_tool_titles
 get_tool_selection
 set_tool_selection
 tool_catalog_problems

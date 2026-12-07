@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ApprovalRequest, KeepAsking } from "../lib/types";
 import type { ApprovalModeName } from "../lib/ipc";
+import { APPROVAL_CHOICES } from "../lib/words";
 
 // The chat's approval mode is switched through these commands only.
 const ipcMock = vi.hoisted(() => ({
@@ -72,14 +73,14 @@ describe("ApprovalCard safety", () => {
     });
     const allow = screen.getByText("Allow once");
     expect(document.activeElement).not.toBe(allow);
-    expect(document.activeElement).not.toBe(screen.getByText("Allow for this chat"));
+    expect(document.activeElement).not.toBe(screen.getByText(APPROVAL_CHOICES.tool.label));
     fireEvent.keyDown(allow, { key: "Enter" });
     expect(onDecide).not.toHaveBeenCalled();
   });
 
   it("always-ask cards offer only Allow once and Deny", () => {
     render(<ApprovalCard request={{ ...base, card: "onceOnly", reason: "alwaysAsk" }} onDecide={() => {}} />);
-    expect(screen.queryByText("Allow for this chat")).toBeNull();
+    expect(screen.queryByText(APPROVAL_CHOICES.tool.label)).toBeNull();
     expect(screen.getByText(/always asks/)).toBeTruthy();
   });
 
@@ -110,6 +111,55 @@ describe("ApprovalCard safety", () => {
   });
 });
 
+describe("ApprovalCard: the two answers that last for the chat explain themselves (0.4.0 A2)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    useApprovalMode.setState({ modes: {} });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it("describes each button by a line outside the button", () => {
+    render(<ApprovalCard request={base} onDecide={() => {}} />);
+    for (const [label, help] of [
+      [APPROVAL_CHOICES.tool.label, APPROVAL_CHOICES.tool.help],
+      [APPROVAL_CHOICES.everything.label, APPROVAL_CHOICES.everything.help],
+    ]) {
+      const button = screen.getByRole("button", { name: label });
+      const id = button.getAttribute("aria-describedby");
+      expect(id).toBeTruthy();
+      const line = document.getElementById(id ?? "");
+      expect(line?.textContent).toBe(help);
+      expect(button.contains(line)).toBe(false);
+      expect(button.textContent).toBe(label);
+    }
+  });
+
+  it("answers nothing when the help text is clicked", () => {
+    const onDecide = vi.fn();
+    render(<ApprovalCard request={base} onDecide={onDecide} />);
+    act(() => {
+      vi.advanceTimersByTime(CARD_INPUT_DELAY_MS + 10);
+    });
+    fireEvent.click(screen.getByText(APPROVAL_CHOICES.tool.help));
+    fireEvent.click(screen.getByText(APPROVAL_CHOICES.everything.help));
+    expect(onDecide).not.toHaveBeenCalled();
+    expect(ipcMock.setChatApprovalMode).not.toHaveBeenCalled();
+  });
+
+  it("ignores both buttons during the input delay", () => {
+    const onDecide = vi.fn();
+    render(<ApprovalCard request={base} onDecide={onDecide} />);
+    fireEvent.click(screen.getByRole("button", { name: APPROVAL_CHOICES.tool.label }));
+    fireEvent.click(screen.getByRole("button", { name: APPROVAL_CHOICES.everything.label }));
+    expect(onDecide).not.toHaveBeenCalled();
+    expect(ipcMock.setChatApprovalMode).not.toHaveBeenCalled();
+  });
+});
+
 describe("ApprovalCard: Allow all in this chat", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -131,18 +181,18 @@ describe("ApprovalCard: Allow all in this chat", () => {
   it("is a third choice on cards that can be granted, and only there", () => {
     const { unmount } = render(<ApprovalCard request={base} onDecide={() => {}} />);
     expect(screen.getByText("Allow once")).toBeTruthy();
-    expect(screen.getByText("Allow for this chat")).toBeTruthy();
-    expect(screen.getByText("Allow all in this chat")).toBeTruthy();
+    expect(screen.getByText(APPROVAL_CHOICES.tool.label)).toBeTruthy();
+    expect(screen.getByText(APPROVAL_CHOICES.everything.label)).toBeTruthy();
     expect(screen.getByText("Deny")).toBeTruthy();
     unmount();
     render(<ApprovalCard request={{ ...base, card: "onceOnly", reason: "alwaysAsk" }} onDecide={() => {}} />);
-    expect(screen.queryByText("Allow all in this chat")).toBeNull();
+    expect(screen.queryByText(APPROVAL_CHOICES.everything.label)).toBeNull();
   });
 
   it("ignores the click until the card has been on screen for a moment", () => {
     const onDecide = vi.fn();
     render(<ApprovalCard request={base} onDecide={onDecide} />);
-    fireEvent.click(screen.getByText("Allow all in this chat"));
+    fireEvent.click(screen.getByText(APPROVAL_CHOICES.everything.label));
     expect(ipcMock.setChatApprovalMode).not.toHaveBeenCalled();
     expect(onDecide).not.toHaveBeenCalled();
   });
@@ -152,7 +202,7 @@ describe("ApprovalCard: Allow all in this chat", () => {
     render(<ApprovalCard request={base} onDecide={onDecide} />);
     arm(CARD_INPUT_DELAY_MS);
     await act(async () => {
-      fireEvent.click(screen.getByText("Allow all in this chat"));
+      fireEvent.click(screen.getByText(APPROVAL_CHOICES.everything.label));
     });
     expect(screen.queryByRole("alertdialog", { name: /Allow all in this chat\?/ })).toBeNull();
     expect(screen.queryByText("Allow all in this chat?")).toBeNull();
@@ -176,7 +226,7 @@ describe("ApprovalCard: Allow all in this chat", () => {
     render(<ApprovalCard request={base} onDecide={onDecide} />);
     arm(CARD_INPUT_DELAY_MS);
     await act(async () => {
-      fireEvent.click(screen.getByText("Allow all in this chat"));
+      fireEvent.click(screen.getByText(APPROVAL_CHOICES.everything.label));
     });
     expect(onDecide).not.toHaveBeenCalled();
     expect(useApprovalMode.getState().modes[1]).toBeUndefined();
@@ -192,8 +242,8 @@ describe("ApprovalCard: Allow all in this chat", () => {
     unmount();
     useApprovalMode.setState({ modes: { 1: "allowAll" } });
     render(<ApprovalCard request={request} onDecide={() => {}} />);
-    expect(screen.queryByText("Allow all in this chat")).toBeNull();
-    expect(screen.getByText("Allow for this chat")).toBeTruthy();
+    expect(screen.queryByText(APPROVAL_CHOICES.everything.label)).toBeNull();
+    expect(screen.getByText(APPROVAL_CHOICES.tool.label)).toBeTruthy();
     expect(screen.getByText(ALLOW_ALL_AFTER_UNTRUSTED)).toBeTruthy();
     expect(ALLOW_ALL_AFTER_UNTRUSTED).toContain("Allow all is on in this chat");
   });
@@ -203,10 +253,10 @@ describe("ApprovalCard: Allow all in this chat", () => {
     // in Allow all, and no Full access button.
     useApprovalMode.setState({ modes: { 1: "fullAccess" } });
     render(<ApprovalCard request={{ ...base, reason: "untrustedContentThenOutbound" }} onDecide={() => {}} />);
-    expect(screen.queryByText("Allow all in this chat")).toBeNull();
+    expect(screen.queryByText(APPROVAL_CHOICES.everything.label)).toBeNull();
     expect(screen.queryByText(/Full access/)).toBeNull();
     expect(screen.getByText("Allow once")).toBeTruthy();
-    expect(screen.getByText("Allow for this chat")).toBeTruthy();
+    expect(screen.getByText(APPROVAL_CHOICES.tool.label)).toBeTruthy();
     expect(screen.getByText("Deny")).toBeTruthy();
     expect(screen.getByText(ALLOW_ALL_AFTER_UNTRUSTED)).toBeTruthy();
   });
@@ -232,8 +282,8 @@ describe("ApprovalCard: Allow all in this chat", () => {
       expect(container.textContent).toContain("Allow all is on in this chat, but this still asks:");
       expect(container.textContent).toContain(KEEP_ASKING_TEXT[keepAsking]);
       // Allow once and Deny only.
-      expect(screen.queryByText("Allow for this chat")).toBeNull();
-      expect(screen.queryByText("Allow all in this chat")).toBeNull();
+      expect(screen.queryByText(APPROVAL_CHOICES.tool.label)).toBeNull();
+      expect(screen.queryByText(APPROVAL_CHOICES.everything.label)).toBeNull();
       unmount();
     }
     expect(KEEP_ASKING_TEXT.delete).toContain("deletes files");
@@ -377,7 +427,7 @@ describe("the focus after an answer (WW2 R2-19)", () => {
     const asked = vi.fn();
     window.addEventListener("app:focus-input", asked);
     try {
-      for (const answer of ["Allow once", "Allow for this chat", "Deny"]) {
+      for (const answer of ["Allow once", APPROVAL_CHOICES.tool.label, "Deny"]) {
         const onDecide = vi.fn();
         render(<ApprovalCard request={base} onDecide={onDecide} />);
         fireEvent.click(screen.getByText(answer));
@@ -395,7 +445,7 @@ describe("the focus after an answer (WW2 R2-19)", () => {
       render(<ApprovalCard request={base} onDecide={onDecide} />);
       arm();
       await act(async () => {
-        fireEvent.click(screen.getByText("Allow all in this chat"));
+        fireEvent.click(screen.getByText(APPROVAL_CHOICES.everything.label));
       });
       expect(onDecide).toHaveBeenCalledWith("allowOnce", null);
       expect(asked).toHaveBeenCalledTimes(1);

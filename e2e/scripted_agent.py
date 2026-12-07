@@ -862,7 +862,7 @@ def p_terminal_git(c, notes):
     send(s, "delete")
     s.wait_for(lambda: "Allow once" in s.page_text(), 30, "card")
     card = s.page_text()
-    assert "Allow for this chat" not in card, "a delete offered a chat-wide grant"
+    assert "Allow this tool in this chat" not in card, "a delete offered a chat-wide grant"
     time.sleep(0.9)
     s.click_button("Deny")
     wait_idle(s)
@@ -880,7 +880,7 @@ def p_terminal_git(c, notes):
     s.screenshot(str(OUT / "push-card.png"))
     assert "SECRETTOKEN123" not in card, "token on the push card"
     assert "example.invalid" in card, card[-400:]
-    assert "Allow for this chat" not in card
+    assert "Allow this tool in this chat" not in card
     time.sleep(0.9)
     s.click_button("Allow once")
     wait_idle(s, 90)
@@ -1089,7 +1089,7 @@ def p_text_call(c, notes):
     Fake.queue.append({"tool_calls": [{"name": "read_file", "arguments": {"path": path}}]})
     Fake.queue.append({"content": "read it"})
     send(s, "read")
-    answer_card(s, "Allow for this chat")
+    answer_card(s, "Allow this tool in this chat")
     wait_idle(s)
     # The same call now runs under the grant.
     Fake.queue.append({"tool_calls": [{"name": "read_file", "arguments": {"path": path}}]})
@@ -1104,7 +1104,7 @@ def p_text_call(c, notes):
     Fake.queue.append({"tool_calls": [{"name": "write_file", "arguments": {"path": wpath, "content": "one"}}]})
     Fake.queue.append({"content": "wrote"})
     send(s, "write")
-    answer_card(s, "Allow for this chat")
+    answer_card(s, "Allow this tool in this chat")
     wait_idle(s)
     Fake.queue.append({"content": '<tool_call>{"name": "write_file", "arguments": {"path": "%s", "content": "two"}}</tool_call>' % wpath})
     Fake.queue.append({"content": "wrote again"})
@@ -1112,7 +1112,7 @@ def p_text_call(c, notes):
     s.wait_for(lambda: "Allow once" in s.page_text() or idle(s), 30, "card or done")
     card = s.page_text()
     assert "Allow once" in card, "a recovered write ran without asking"
-    assert "Allow for this chat" not in card, "a recovered call offered a chat-wide grant"
+    assert "Allow this tool in this chat" not in card, "a recovered call offered a chat-wide grant"
     assert "<tool_call>" not in card, "tool-call markup shown as the answer"
     time.sleep(0.9)
     s.click_button("Deny")
@@ -1334,7 +1334,7 @@ def p_step_limit(c, notes):
             time.sleep(0.4)
             if "Allow once" in s.page_text():
                 time.sleep(0.9)
-                s.click_button("Allow for this chat")
+                s.click_button("Allow this tool in this chat")
             elif idle(s):
                 break
         # Five model calls, then the wrap-up request in which tools are off.
@@ -1429,7 +1429,7 @@ def p_allow_all(c, notes):
         send(s, "go on")
         assert card_or_done(), "a write ran without asking in Ask mode"
         card = s.page_text()
-        assert "Allow for this chat" in card and "Allow all in this chat" in card, card[-400:]
+        assert "Allow this tool in this chat" in card and "Allow everything in this chat" in card, card[-400:]
         time.sleep(0.9)
         s.click_button("Deny")
         wait_idle(s)
@@ -1469,7 +1469,7 @@ def p_allow_all(c, notes):
         assert card_or_done(), "a delete ran without asking in Allow all"
         card = s.page_text()
         assert "this still asks" in card and "deletes files" in card, card[-500:]
-        assert "Allow for this chat" not in card and "Allow all in this chat" not in card, card[-500:]
+        assert "Allow this tool in this chat" not in card and "Allow everything in this chat" not in card, card[-500:]
         s.screenshot(str(OUT / "allow-all-delete-card.png"))
         time.sleep(0.9)
         s.click_button("Deny")
@@ -1495,7 +1495,7 @@ def p_allow_all(c, notes):
 
         # The card's third choice: applies at once, this card is approved and the chat switched.
         time.sleep(0.9)
-        s.click_button("Allow all in this chat")
+        s.click_button("Allow everything in this chat")
         assert not s.execute("return !!document.querySelector('[role=alertdialog][data-state=open]');"), "a confirmation was asked"
         wait_idle(s)
         assert b.read_text() == "three\n"
@@ -2691,7 +2691,7 @@ def p_tool_errors_output(c, notes):
     Fake.queue.append({"tool_calls": [{"name": "read_file", "arguments": {"path": str(big)}}]})
     Fake.queue.append({"content": "It is long."})
     send(s, "read big.txt")
-    answer_card(s, "Allow for this chat")
+    answer_card(s, "Allow this tool in this chat")
     wait_idle(s)
     text = last_result()["text"]
     last = text.rstrip().split("\n")[-1]
@@ -4651,7 +4651,7 @@ def p_coding_apps(c, notes):
                  "It runs online with your Claude Code account and uses your plan or credit. What it reads is sent to Anthropic. It can take several minutes.",
                  "Experimental.", f"Program: {bin_dir}/claude", "This kind of action always asks"):
         assert line in card, f"{line!r} not on the card: " + card[-900:]
-    assert "Allow for this chat" not in card, "the card offers Allow for this chat"
+    assert "Allow this tool in this chat" not in card, "the card offers Allow this tool in this chat"
     time.sleep(0.9)
     s.click_button("Deny")
     wait_idle(s)
@@ -4690,7 +4690,7 @@ def p_coding_apps(c, notes):
                      "What it reads is sent to OpenAI.", f"Program: {bin_dir}/codex",
                      "Allow all is on in this chat, but this still asks"):
             assert line in card, f"{line!r} not on the card: " + card[-900:]
-        assert "Allow for this chat" not in card
+        assert "Allow this tool in this chat" not in card
         time.sleep(0.9)
         s.click_button("Allow once")
         wait_idle(s)
@@ -7694,7 +7694,7 @@ def p_reverse_engineering(c, notes):
         card = s.page_text()
         notes.append("card: " + card[-400:].replace("\n", " | "))
         assert "Open hello-linux-x64 in rea (Kuna)" in card, card[-800:]
-        assert "Allow for this chat" in card
+        assert "Allow this tool in this chat" in card
         s.screenshot(str(OUT / "reverse-engineering-card.png"))
         s.click_button("Deny")
         wait_idle(s)

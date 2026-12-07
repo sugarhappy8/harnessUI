@@ -3,7 +3,12 @@ import { getToolOutput, isTauri, minimizeMainWindow, toolOutputForCall, type Sav
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { useApp } from "../store/app";
 import { TOOL_CARD_EXTRAS } from "./toolcards";
+import { calledTool } from "./CalledTool";
+import { TOOL_ICONS } from "./toolIcons";
+import { useToolTitles } from "../lib/toolTitles";
+import { COMMAND_WORDS, TOOL_CARD, toolLook } from "../lib/words";
 import { CARD_BUTTON } from "./studio/styles";
+import { stoppedByUser } from "./TerminalCard";
 import { FOCUS_RING } from "./ui/styles";
 import {
   Ban,
@@ -13,7 +18,6 @@ import {
   FileText,
   Hand,
   Loader2,
-  Wrench,
   XCircle,
 } from "lucide-react";
 
@@ -64,6 +68,7 @@ function StatusIcon(props: { status: string }) {
     case "denied":
     case "cancelled":
     case "refused":
+    case "stopped":
       return <Ban size={14} className="shrink-0 text-fg-muted" aria-label={props.status} />;
     default:
       return <XCircle size={14} className="shrink-0 text-danger" aria-label="Failed" />;
@@ -78,6 +83,7 @@ const STATUS_TEXT: Record<string, string> = {
   denied: "Denied",
   cancelled: "Cancelled",
   refused: "Not allowed",
+  stopped: COMMAND_WORDS.stoppedByYou,
 };
 
 /**
@@ -225,8 +231,19 @@ export function ToolCallCard(props: { call: ToolCallView }) {
   const savedId = useSavedOutput(c.callId, c.text, c.status !== "running" && c.status !== "waiting");
   const helperNow =
     c.name === SUBAGENT_TOOL && (c.status === "running" || c.status === "waiting") ? lastLine(c.progress ?? "") : "";
+  // [0.4.0 A2] The card's plain name and icon. A `call_tool` call stands for the tool it names.
+  // The raw name stays as a detail: the tooltip, and a line in the opened card.
+  const rawName = calledTool(c)?.name ?? c.name;
+  const title = useToolTitles((s) => (Object.hasOwn(s.titles, rawName) ? s.titles[rawName] : undefined));
+  const look = toolLook(rawName, title);
+  // [0.4.0 A6] A command the person ended reads "Stopped by you", not "Failed".
+  const status = stoppedByUser(c) ? "stopped" : c.status;
+  const Icon = TOOL_ICONS[look.kind];
+  // A failed card says why in one line without being opened. Denied and cancelled are the
+  // person's own doing; opened, the card shows the whole result.
+  const why = !stoppedByUser(c) && (c.status === "error" || c.status === "refused") && !open ? TOOL_CARD.failureReason(c.text) : null;
   // [0.3.0 C3] Whether anything shows under the header: the header's own corners follow.
-  const below = (helperNow !== "" && !open) || extra !== null || savedId !== null || open;
+  const below = (helperNow !== "" && !open) || why !== null || extra !== null || savedId !== null || open;
   return (
     // [0.3.0 C3] A Studio card. The header is the whole width, so all of it opens the card and
     // its hover fills the card's top; the card's padding is on the header and on each part.
@@ -243,20 +260,30 @@ export function ToolCallCard(props: { call: ToolCallView }) {
           <ChevronRight size={14} className="shrink-0 text-fg-muted" aria-hidden />
         )}
         <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent">
-          <Wrench size={14} aria-hidden />
+          <Icon size={14} aria-hidden />
         </span>
         {/* WW2 R2-25: a name of one long word is cut short, so the status always shows. */}
-        <span className="min-w-0 truncate font-medium" title={c.name}>
-          {c.name}
+        <span
+          className="min-w-0 truncate font-medium"
+          title={look.name === rawName ? rawName : `${look.name} (${rawName})`}
+        >
+          {look.name}
         </span>
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg-muted">{argSummary(c.arguments)}</span>
-        <StatusIcon status={c.status} />
-        <span className="shrink-0 text-meta whitespace-nowrap">{STATUS_TEXT[c.status] ?? c.status}</span>
+        <StatusIcon status={status} />
+        <span className="shrink-0 text-meta whitespace-nowrap">{STATUS_TEXT[status] ?? status}</span>
       </button>
       {helperNow && !open && (
         // Under the tool's name: past the chevron and the icon.
         <p className="-mt-1 truncate pr-4 pb-3 pl-[4.875rem] font-mono text-xs text-fg-muted" aria-live="off">
           {helperNow}
+        </p>
+      )}
+      {why !== null && (
+        <p
+          className={`-mt-1 truncate pr-4 pb-3 pl-[4.875rem] text-xs ${c.status === "error" ? "text-danger" : "text-fg-muted"}`}
+        >
+          {why}
         </p>
       )}
       {extra && <div className="border-t border-border px-4 py-3">{extra}</div>}
@@ -269,6 +296,11 @@ export function ToolCallCard(props: { call: ToolCallView }) {
         <div className="enter-fade space-y-3 border-t border-border px-4 py-3">
           {c.recovered && (
             <p className="text-xs text-warning">This call was recovered from the model&apos;s text.</p>
+          )}
+          {look.name !== rawName && (
+            <p className="text-meta">
+              {TOOL_CARD.rawName}: <span className="font-mono">{rawName}</span>
+            </p>
           )}
           <div>
             <div id={`${ids}-arguments`} className={LABEL}>

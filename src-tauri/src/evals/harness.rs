@@ -394,6 +394,13 @@ impl ToolHost for RunTools {
             })
             .collect()
     }
+    fn is_builtin(&self, name: &str) -> bool {
+        let builtin = crate::tool_catalog::builtin_servers(&self.host);
+        self.host
+            .tools()
+            .iter()
+            .any(|t| t.exposed == name && builtin.contains(&t.server))
+    }
     fn validate(&self, name: &str, args: &Value) -> Result<(), Vec<String>> {
         self.host.validate(name, args)
     }

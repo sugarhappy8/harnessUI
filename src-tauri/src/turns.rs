@@ -725,6 +725,9 @@ struct AppTools {
     hidden: Vec<mcp_host::RegisteredTool>,
     /// Shared with the policy gate and the sink: the id of the call in progress.
     shared: Arc<TurnShared>,
+    /// 0.4.0 A6: true in the chat's own tool host, whose calls the Kill button can end one by
+    /// one. A helper's call ids come from its own model and can collide, so it is false there.
+    killable: bool,
     /// [0.0.5 full access] What the tools reach while the chat is in Full access
     /// (`approvals::whole_computer`), worked out the first time it is needed in the turn:
     /// looking at every drive is not free, and a chat that is not in Full access never does.
@@ -821,6 +824,7 @@ impl AppTools {
             shared: Arc::default(),
             whole_computer: self.whole_computer.clone(),
             home: self.home.clone(),
+            killable: false,
         };
         let ready_host = self.host.clone();
         let policy = AppPolicy::for_chat(
@@ -898,6 +902,18 @@ impl AppTools {
     }
 }
 
+/// 0.4.0 A6: whether the tool the model calls `name` belongs to a built-in server.
+fn is_builtin_tool(
+    enabled: &[mcp_host::RegisteredTool],
+    builtin_servers: &std::collections::BTreeSet<String>,
+    name: &str,
+) -> bool {
+    enabled
+        .iter()
+        .find(|t| t.exposed == name)
+        .is_some_and(|t| builtin_servers.contains(&t.server))
+}
+
 #[async_trait]
 impl ToolHost for AppTools {
     fn tools(&self) -> Vec<ToolInfo> {
@@ -914,6 +930,15 @@ impl ToolHost for AppTools {
     }
     fn llama_schema(&self, name: &str) -> Option<Value> {
         self.host.llama_schema(name)
+    }
+    fn is_builtin(&self, name: &str) -> bool {
+        // 0.4.0 A6: `find_tools`, `call_tool` and `run_subagent` are tools of built-in servers
+        // too, so a request made again with the built-in tools only keeps them.
+        is_builtin_tool(
+            &self.enabled,
+            &crate::tool_catalog::builtin_servers(&self.host),
+            name,
+        )
     }
     async fn describe(&self, name: &str, args: &Map<String, Value>) -> Described {
         let chat = self.chat_now();
@@ -972,6 +997,15 @@ impl ToolHost for AppTools {
         };
         let chat = self.chat_now();
         let chat_id = chat.chat_id;
+        let call_id = self.shared.current_call();
+        // 0.4.0 A6: the call runs under a token of its own, a child of the turn's, so the
+        // Kill button ends this command alone while Stop (the parent) still ends everything.
+        let kill = cancel.child_token();
+        let _registered = self.killable.then(|| {
+            self.app
+                .state::<crate::kill::CallKills>()
+                .register(chat_id, &call_id, kill.clone())
+        });
         let mut out = self
             .host
             .call(
@@ -980,13 +1014,15 @@ impl ToolHost for AppTools {
                 action,
                 CallContext {
                     chat,
-                    cancel,
+                    cancel: kill.clone(),
                     progress: self.progress.clone(),
                 },
             )
             .await;
+        if kill.is_cancelled() && !cancel.is_cancelled() {
+            crate::kill::note_killed(&mut out);
+        }
         // ---- After a call. One line per feature, each a call into that feature's module. ----
-        let call_id = self.shared.current_call();
         // [0.0.4 outputs] keeps the full text of a shortened result and says how to read it.
         crate::outputs::after_call(&self.app, chat_id, &call_id, name, &mut out).await;
         // [0.0.4 task] notes changed files and completed checks in the chat's task.
@@ -1946,6 +1982,7 @@ pub async fn run(
         shared: shared.clone(),
         whole_computer: Arc::default(),
         home: app.path().home_dir().ok(),
+        killable: true,
     };
     let ready_host = host.clone();
     let policy = AppPolicy::for_chat(
@@ -2169,6 +2206,54 @@ async fn latest_summary(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn registered(exposed: &str, server: &str) -> mcp_host::RegisteredTool {
+        mcp_host::RegisteredTool {
+            exposed: exposed.into(),
+            server: server.into(),
+            original: exposed.into(),
+            title: None,
+            def: mcp_host::ToolDef {
+                name: exposed.into(),
+                description: String::new(),
+                input_schema: json!({"type": "object"}),
+                destructive: None,
+                read_only: None,
+            },
+            fingerprint: String::new(),
+            schema_error: None,
+        }
+    }
+
+    /// 0.4.0 A6: the app's own tools, the finder's and the helper's among them, count as built
+    /// in; a connected server's do not, and a name nothing offers is not built in.
+    #[test]
+    fn the_apps_own_tools_count_as_built_in() {
+        let enabled = [
+            registered("read_file", "files"),
+            registered(
+                crate::tool_select::finder::FIND_TOOLS,
+                crate::tool_select::finder::SERVER_NAME,
+            ),
+            registered(
+                crate::tool_select::finder::CALL_TOOL,
+                crate::tool_select::finder::SERVER_NAME,
+            ),
+            registered(crate::subagent::TOOL_NAME, crate::subagent::SERVER_NAME),
+            registered("docs__search", "docs"),
+        ];
+        let builtin: std::collections::BTreeSet<String> =
+            ["files", crate::tool_select::finder::SERVER_NAME]
+                .into_iter()
+                .map(str::to_owned)
+                .chain([crate::subagent::SERVER_NAME.to_owned()])
+                .collect();
+        for name in ["read_file", "find_tools", "call_tool", "run_subagent"] {
+            assert!(is_builtin_tool(&enabled, &builtin, name), "{name}");
+        }
+        assert!(!is_builtin_tool(&enabled, &builtin, "docs__search"));
+        assert!(!is_builtin_tool(&enabled, &builtin, "nothing"));
+    }
 
     /// The agent loop ends a turn that has no answer with a "(stopped)" placeholder. It is
     /// not an answer: a failed turn stores one error message that keeps the text streamed

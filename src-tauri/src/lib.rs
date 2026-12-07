@@ -8,6 +8,7 @@ mod artifacts;
 mod attachments;
 mod attention;
 mod browser_cmd;
+mod carry_over;
 mod chat;
 mod children;
 mod commands;
@@ -24,6 +25,8 @@ mod gpu;
 mod gpu_lease;
 mod hotkey;
 mod hub;
+// 0.4.0 A6: end one running command without stopping the turn.
+mod kill;
 mod load_settings;
 mod load_tracker;
 mod logging;
@@ -147,6 +150,8 @@ pub fn run() {
             chat::regenerate,
             chat::stop_generation,
             chat::running_turn,
+            kill::kill_command,
+            carry_over::continue_in_new_chat,
             attachments::get_attachment,
             mentions::search_mentions,
             mentions::resolve_mentions,
@@ -230,6 +235,7 @@ pub fn run() {
             mcp_cmd::restart_mcp_server,
             mcp_cmd::list_chat_tools,
             mcp_cmd::list_server_tools,
+            mcp_cmd::list_tool_titles,
             mcp_cmd::set_chat_thinking,
             mcp_cmd::set_chat_tools,
             mcp_cmd::set_mcp_tool_pref,
@@ -588,6 +594,7 @@ pub fn run() {
             });
             app.manage(turns::PendingApprovals::default());
             app.manage(attention::Attention::default());
+            app.manage(kill::CallKills::default());
             // 0.3.0 Task RW3: a voice model's files recorded relative to the models folder are
             // recorded whole (the database only), so a change of the folder strands no model.
             {

@@ -288,7 +288,7 @@ pub fn card(
     if !addresses.is_empty() {
         preview.push_str(&format!("Address: {addresses}\n"));
     }
-    preview.push_str("Allow for this chat lets the agent save copies of this site into this folder again without asking.");
+    preview.push_str("Allow this tool in this chat lets the agent save copies of this site into this folder again without asking.");
     (summary, preview)
 }
 
@@ -459,7 +459,7 @@ mod tests {
             "logos, brand names or sign-in pages",
             "Site: https://example.com",
             "Address: 93.184.215.14",
-            "Allow for this chat",
+            "Allow this tool in this chat",
         ] {
             assert!(preview.contains(part), "{part} missing:\n{preview}");
         }

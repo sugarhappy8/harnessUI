@@ -17,6 +17,7 @@ import type {
   ChatDetail,
   TurnStreamEvent,
   ToolDto,
+  ToolTitleDto,
   McpServerDto,
   McpImportPreview,
   ApprovalRequest,
@@ -85,6 +86,9 @@ export const renameChat = (chatId: number, title: string) =>
 export const deleteChat = (chatId: number) => invoke<void>("delete_chat", { chatId });
 export const setChatModel = (chatId: number, modelRef: string | null) =>
   invoke<void>("set_chat_model", { chatId, modelRef });
+/** [0.4.0 A3] Summarises the chat with its own model and starts a new chat from the summary. */
+export const continueInNewChat = (chatId: number) =>
+  invoke<{ chat: Chat }>("continue_in_new_chat", { chatId }).then((r) => r.chat);
 export const setSystemPrompt = (chatId: number, systemPrompt: string | null) =>
   invoke<void>("set_system_prompt", { chatId, systemPrompt });
 /** Picks one of the chat's approved folders as its working folder; null goes back to the first one. */
@@ -133,6 +137,8 @@ export function regenerate(
 export const stopGeneration = (chatId?: number | null) => invoke<void>("stop_generation", { chatId: chatId ?? null });
 /** [0.0.7 P6] The chat whose reply the app is writing now (null: none). */
 export const runningTurn = () => invoke<number | null>("running_turn");
+/** [0.4.0 A6] Ends one running command, not the reply. False: nothing ran under that id. */
+export const killCommand = (chatId: number, callId: string) => invoke<boolean>("kill_command", { chatId, callId });
 /** [0.0.7 P6] Sent when a reply starts and when it ends: the chat whose reply is being
  *  written now (null: none). */
 export function onTurnRunning(handler: (chatId: number | null) => void): Promise<UnlistenFn> {
@@ -403,6 +409,7 @@ export function onMcpChanged(handler: () => void): Promise<UnlistenFn> {
   return listen("mcp-changed", () => handler());
 }
 export const listServerTools = (server: string) => invoke<ToolDto[]>("list_server_tools", { server });
+export const listToolTitles = () => invoke<ToolTitleDto[]>("list_tool_titles");
 
 // Skills
 export const listSkills = () => invoke<SkillList>("list_skills");

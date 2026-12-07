@@ -1959,3 +1959,89 @@ describe("Notifications words (0.4.0 A5)", () => {
     }
   });
 });
+
+describe("[0.4.0 A3] no dead ends in chat", () => {
+  it("the model gate names the model and never says context, LLM or shouts", async () => {
+    const { CHAT_WORDS } = await import("./words");
+    const g = CHAT_WORDS.modelGate;
+    const all = [
+      g.notLoaded("b.gguf"),
+      g.load("b.gguf"),
+      g.loadHint("b.gguf"),
+      g.continueWith("a.gguf"),
+      g.continueHint("a.gguf"),
+      CHAT_WORDS.notLoadedBox("b.gguf"),
+    ];
+    for (const text of all) {
+      expect(text).toMatch(/[ab]\.gguf/);
+      expect(text).not.toMatch(/context|LLM|!/i);
+    }
+    expect(g.load("b.gguf")).toBe("Load b.gguf");
+    expect(g.continueWith("a.gguf")).toBe("Continue with a.gguf");
+  });
+
+  it("the too-long actions are the words the roadmap names", async () => {
+    const { CHAT_WORDS } = await import("./words");
+    expect(CHAT_WORDS.tooLong.summarise).toBe("Summarise and continue in a new chat");
+    expect(CHAT_WORDS.tooLong.newChat).toBe("Start a new chat");
+    expect(CHAT_WORDS.regenerate).toBe("Regenerate");
+    for (const text of Object.values(CHAT_WORDS.tooLong)) expect(text).not.toMatch(/context|LLM|!/i);
+  });
+
+  it("the carried-on note names the old chat and is plain", async () => {
+    const { CHAT_WORDS } = await import("./words");
+    const note = CHAT_WORDS.carriedNote("Report");
+    expect(note).toBe("This chat carries on from “Report”. The earlier messages were summarised.");
+    expect(note).not.toMatch(/context|LLM|!/i);
+  });
+
+  it("the queued-send strings are plain", async () => {
+    const { COMPOSER_WORDS } = await import("./words");
+    for (const text of [
+      COMPOSER_WORDS.queued,
+      COMPOSER_WORDS.queuedCancel,
+      COMPOSER_WORDS.queueDropped,
+      COMPOSER_WORDS.queuedSendTitle,
+    ])
+      expect(text).not.toMatch(/context|LLM|!/i);
+    expect(COMPOSER_WORDS.queuedCancel).toBe("Don't send");
+  });
+});
+
+describe("the terminal card's button words", () => {
+  it("are pinned and plain", async () => {
+    const { COMMAND_WORDS } = await import("./words");
+    expect(COMMAND_WORDS).toEqual({
+      kill: "Stop this command",
+      stopping: "Stopping…",
+      killTip: "Ends only this command. The reply goes on and is told you stopped it.",
+      stoppedByYou: "Stopped by you",
+    });
+    for (const text of Object.values(COMMAND_WORDS)) plain(text);
+  });
+});
+
+describe("the search fallback words", () => {
+  it("SEARCH_FALLBACK is pinned and plain", async () => {
+    const { SEARCH_FALLBACK, SEARCH_SERVICE_NAME } = await import("./words");
+    expect(SEARCH_FALLBACK.lead).toBe("Try another search service:");
+    expect(SEARCH_FALLBACK.button("Tavily")).toBe("Use Tavily");
+    expect(SEARCH_FALLBACK.done("Brave Search")).toBe("Searches now go to Brave Search. Ask again to search with it.");
+    for (const name of Object.values(SEARCH_SERVICE_NAME)) {
+      plain(SEARCH_FALLBACK.button(name));
+      plain(SEARCH_FALLBACK.done(name));
+    }
+    for (const text of [SEARCH_FALLBACK.lead, SEARCH_FALLBACK.none, SEARCH_FALLBACK.openSettings, SEARCH_FALLBACK.failed])
+      plain(text);
+  });
+
+  it("SEARCH_SERVICE_NAME matches the labels the app sends", async () => {
+    const { SEARCH_SERVICE_NAME } = await import("./words");
+    expect(SEARCH_SERVICE_NAME).toEqual({
+      duckduckgo: "DuckDuckGo",
+      brave: "Brave Search",
+      tavily: "Tavily",
+      searxng: "SearXNG",
+    });
+  });
+});

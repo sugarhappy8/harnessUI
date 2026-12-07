@@ -835,7 +835,7 @@ pub fn card(
         "It does not run the file or change it. What rea finds goes to the model as data from the file."
     };
     format!(
-        "{first}\n{second}\nAllow for this chat: rea may open or check other files in {} in this chat.",
+        "{first}\n{second}\nAllow this tool in this chat: rea may open or check other files in {} in this chat.",
         shown(root)
     )
 }

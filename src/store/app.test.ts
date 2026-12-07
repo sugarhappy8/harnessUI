@@ -60,6 +60,13 @@ describe("streamed turn events", () => {
     expect(g.reasoning).toBe("");
   });
 
+  it("starts an MCP tool's card even though the title list cannot be asked for (0.4.0 A2)", async () => {
+    // The ipc mock above has no listToolTitles: asking for titles must never break a turn.
+    emit({ type: "toolStarted", callId: "c9", name: "gh__create_issue", arguments: {}, recovered: false });
+    await flush();
+    expect(useApp.getState().generation!.tools.at(-1)?.name).toBe("gh__create_issue");
+  });
+
   it("tracks a tool call from start to finish, with progress", () => {
     emit({ type: "toolStarted", callId: "c1", name: "run_command", arguments: { command: "ls" }, recovered: false });
     emit({ type: "toolProgress", callId: "", text: "a.txt\n" });

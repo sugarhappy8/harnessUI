@@ -2,7 +2,7 @@
 """M3 end-to-end: an agent turn with the files tool against the real llama-server.
 
 Covers: files tools on by default in a new chat; an approval card for read_file
-(Allow once), "Allow for this chat" and a later call running under that grant, Deny
+(Allow once), "Allow this tool in this chat" and a later call running under that grant, Deny
 with the denial reaching the model, Stop while a card is open, tool-call cards in
 the chat, and one audit row per call.
 
@@ -139,7 +139,7 @@ def main() -> int:
         step("read_file: approval card, Allow once")
         assert ask_until_card("Use the read_file tool to read notes.txt, then tell me the secret word. /no_think"), "no tool call"
         s.screenshot(str(OUT / "m3-card.png"))
-        assert "read_file" in s.page_text()
+        assert "Read a file" in s.page_text()
         time.sleep(0.9)  # the card ignores input for 700 ms
         s.click_button("Allow once")
         s.wait_for(idle, 240, "turn finished")
@@ -158,10 +158,10 @@ def main() -> int:
         assert [a["decision"] for a in audit] == ["allow_once"], audit
         assert audit[0]["tool"] == "read_file" and audit[0]["result_status"] == "ok", audit[0]
 
-        step("Allow for this chat, then the same read runs without a card")
+        step("Allow this tool in this chat, then the same read runs without a card")
         assert ask_until_card("Use the read_file tool to read more.txt, then tell me the second word. /no_think"), "no tool call"
         time.sleep(0.9)
-        s.click_button("Allow for this chat")
+        s.click_button("Allow this tool in this chat")
         s.wait_for(idle, 240, "turn finished")
         n_cards = 0
         before = len(s.invoke("list_audit", {"filter": {"chatId": chat_id}}))

@@ -1093,9 +1093,15 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return writeReply(Number(a.chatId), String(a.text ?? ""), a.onEvent);
     case "regenerate":
       return writeReply(Number(a.chatId), null, a.onEvent);
+    // [0.4.0 A3] The preview has one list of chats: carrying a chat over opens that same chat.
+    case "continue_in_new_chat":
+      return { chat: chatFor(Number(a.chatId)).chat };
     case "stop_generation":
       stopReply();
       return null;
+    // [0.4.0 A6] Ending one command: the preview runs none, so there is never one to end.
+    case "kill_command":
+      return true;
     // The message box's `@` and the check of a message's mentions (mock/chats.ts).
     case "search_mentions":
       return searchMentions(String(a.query ?? ""));
@@ -1165,6 +1171,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "list_backends":
       return [];
     case "list_chat_tools":
+    case "list_tool_titles":
       return [];
     case "list_approved_folders":
       return [];

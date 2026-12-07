@@ -9,9 +9,20 @@ All notable changes, by milestone. Dates are UTC.
 - **Progress on the taskbar (Dock on a Mac)** while downloads and Studio runs work, and a mark while an approval waits.
 - **The window opens where you left it**, at the same size and place.
 - Nothing for these leaves the computer: the notices, the progress and the remembered window use only the operating system.
+- **Stop one command.** A running terminal card has a *Stop this command* button. It ends that command and the programs it started, and nothing else: the reply goes on, and the model is told you stopped it. The card reads "Stopped by you". *Stop* still ends the whole reply.
+- **Another search service in one click.** When the search service refuses a search or limits you, the search card offers the other services you have set up. Nothing changes until you click, and the search is not run again for you.
 
 ### Changed
 - **Wording for the website's Voice privacy policy and terms is written.** `docs/dev/0.4.0/a1-website-wording.md` says what Voice keeps, where, the AI label in each WAV file and the consent you tick before a voice is made; the website is a separate repository, so it changes in its own pull request, which is merged on release day.
+- **No dead ends in chat.** A chat whose model is not loaded now shows *Load <model>* and, with another model loaded, *Continue with <model>*, which keeps the chat on that model from then on. While a model loads you can press Send: the message goes out when it is ready, and *Don't send* takes it back. When a chat is too long even after the app has summarised it, *Summarise and continue in a new chat* starts a new chat with the summary, your pinned instructions and the task (the folders you approved are not copied). Regenerate now says so, and the too-long and memory errors offer more than Model settings, also for models on an endpoint.
+- **Tool cards use plain words.** A card says "Read a file" or "Run a command" with an icon for its kind, instead of `read_file` in code font; the real name is in the tooltip and in the opened card. A tool from an MCP server shows the server's own title for it when it gives one. A failed card says why in one line without being opened. The reply speed (such as "40.6 tokens/s") is now a tooltip on a small gauge under the reply.
+- **The approval buttons say what they do.** "Allow for this chat" is now "Allow this tool in this chat", and "Allow all in this chat" is "Allow everything in this chat", each with a line under it saying what it covers and for how long. When the app asks has not changed.
+
+### Fixed
+- **A model server that turns down tools no longer ends the reply.** When a model server you connected (not the built-in one) rejects a request because of its tools, harnessUI tries that request once more with its built-in tools only and says so in the chat. Nothing you already approved is run again.
+
+### Known limits
+- A server that rejects tools is tried again on every reply; harnessUI does not remember it.
 
 ## 0.3.1 (2026-12-06)
 

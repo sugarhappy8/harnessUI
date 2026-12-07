@@ -2,6 +2,7 @@ import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { create } from "zustand";
 import * as ipc from "../lib/ipc";
 import { listenInEffect } from "../lib/listen";
+import { refreshToolTitles, useToolTitles } from "../lib/toolTitles";
 import { NO_REPLY_WORDS } from "../lib/words";
 import { adoptNewChatDraft, dropDraft } from "./drafts";
 import { askBeforeChange, backendWhenIdle, isLoadedNow, runChange, useWaiting } from "./modelChange";
@@ -89,6 +90,8 @@ interface AppState {
   /** [0.0.7 P6] The chat whose reply the app is writing, as the app reports it: also a reply
    *  this window did not start (one that went on while the window reloaded). Null: none. */
   runningTurn: number | null;
+  /** [0.4.0 A3] The chat being summarised into a new one (`continueInNewChat`). Null: none. */
+  carrying: number | null;
   error: ErrorInfo | null;
   /** The panel beside the chat (artifacts, task, sources, context). */
   workbench: { open: boolean; tab: WorkbenchTab };
@@ -125,6 +128,10 @@ interface AppState {
    *  asks for that reply and sends nothing. */
   continueTurn: (chatId: number) => Promise<void>;
   dismissStoppedTurn: (chatId: number) => void;
+  /** [0.4.0 A3] Writes a summary of the chat and opens a new chat that carries it, the pinned
+   *  instructions and the task. Stop stops it quietly (`cancelled`); any other failure goes to
+   *  `error`. Ignored while a reply is written or another chat is being carried over. */
+  continueInNewChat: (chatId: number) => Promise<void>;
   /** Stops the reply being written. [0.0.7 P6] With a chat, only that chat's reply. [0.3.0 F3]
    *  Never rejects: a Stop the app could not do shows its error (`error`). */
   stop: (chatId?: number | null) => Promise<void>;
@@ -359,6 +366,8 @@ export const useApp = create<AppState>((set, get) => {
         updateGen(chatId, (g) => ({ ...g, text: "", reasoning: "" }));
         return;
       case "toolStarted":
+        // [0.4.0 A2] A tool from an MCP server may have a title the card has not heard of yet.
+        if (e.name.includes("__") && !Object.hasOwn(useToolTitles.getState().titles, e.name)) refreshToolTitles();
         updateGen(chatId, (g) => ({
           ...g,
           tools: [
@@ -528,6 +537,7 @@ export const useApp = create<AppState>((set, get) => {
     turnNotes: null,
     stoppedTurns: {},
     runningTurn: null,
+    carrying: null,
     error: null,
     workbench: { open: false, tab: "artifacts" },
     openWorkbench: (tab) => set({ workbench: { open: true, tab: tab ?? get().workbench.tab } }),
@@ -555,6 +565,8 @@ export const useApp = create<AppState>((set, get) => {
       }
       const detail = await ipc.getChat(chatId);
       set({ activeChatId: chatId, detail });
+      // [0.4.0 A2] The cards of this chat's tool calls name MCP tools by their servers' titles.
+      refreshToolTitles();
     },
 
     newChat: async () => {
@@ -714,6 +726,23 @@ export const useApp = create<AppState>((set, get) => {
         return;
       }
       await get().send(CONTINUE_MESSAGE);
+    },
+
+    continueInNewChat: async (chatId) => {
+      if (get().carrying !== null || turnChatId(get()) !== null) return;
+      set({ carrying: chatId, error: null });
+      try {
+        const chat = await ipc.continueInNewChat(chatId);
+        await get().refreshChats();
+        await get().openChat(chat.id);
+        window.dispatchEvent(new Event("app:focus-input"));
+      } catch (err) {
+        const e = toErrorInfo(err);
+        // The Stop button: said by the chat going quiet, not by an error.
+        if (e.code !== "cancelled") set({ error: e });
+      } finally {
+        set({ carrying: null });
+      }
     },
 
     dismissStoppedTurn: (chatId) => set({ stoppedTurns: withoutChat(get().stoppedTurns, chatId) }),

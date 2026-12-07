@@ -64,6 +64,9 @@ export interface MessageDto {
   toolResult: ToolResultDto | null;
   /** For a user message: the files and definitions it mentioned. */
   mentions?: MentionRef[];
+  /** [0.4.0 A3] The first line of a chat made by "Summarise and continue in a new chat": the
+   *  title of the chat it carries on from. Shown as a note of the app, not as a message. */
+  carriedFrom?: string | null;
 }
 
 export interface ToolCallDto {
@@ -696,6 +699,12 @@ export interface HotkeyStatus {
 }
 
 // ---- Tools and MCP servers (M3) ----------------------------------------------
+
+/** [0.4.0 A2] A server's own title for one of its tools, under the tool's exposed name. */
+export interface ToolTitleDto {
+  exposed: string;
+  title: string;
+}
 
 export interface ToolDto {
   exposed: string;

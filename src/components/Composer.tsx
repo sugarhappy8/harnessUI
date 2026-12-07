@@ -170,6 +170,11 @@ function messageOf(err: unknown): string {
 export function Composer(props: {
   busy: boolean;
   disabledReason: string | null;
+  /** [0.4.0 A3] Why a message cannot go yet but will: the model is loading. Send is on and the
+   *  message waits in the box, sent once this is null (cancelled by Don't send, by opening
+   *  another chat, or, when `disabledReason` takes its place, kept in the box with a note).
+   *  `disabledReason` still blocks. */
+  holdReason?: string | null;
   /** [0.3.0 F3] Why a message with a picture cannot be sent (the chat's model reads none);
    *  null when it can. Shown under the attached pictures, and only Send is off: the text can
    *  still be changed and the pictures removed. `disabledReason` comes first: one reason shows
@@ -210,6 +215,22 @@ export function Composer(props: {
   // [0.3.0 F3] A message is on its way: its mentions are being checked, or the app has not
   // said yet whether it takes it. Nothing more is sent meanwhile.
   const [sending, setSending] = useState(false);
+  // [0.4.0 A3] Send was pressed while the model loads: the message waits (it stays in the box,
+  // which is read only meanwhile) and goes when the hold ends. `unsent`: the model did not
+  // become ready, so it did not go.
+  // `fired`: the hold has ended and the message is being sent (see the effect below).
+  const [queued, setQueued] = useState<{ chatId: number | null; fired: boolean } | null>(null);
+  const [unsent, setUnsent] = useState(false);
+  // Another chat opened while the message waited: the queue is cancelled, and the message stays
+  // in its own chat's box. The hold ended in a refusal (the model failed to load): nothing is
+  // sent, and the box says so. Otherwise the message goes (`fired`).
+  if (queued && queued.chatId !== chatId) setQueued(null);
+  else if (queued && !queued.fired && !props.holdReason) {
+    if (props.disabledReason) {
+      setQueued(null);
+      setUnsent(true);
+    } else setQueued({ ...queued, fired: true });
+  }
   // [0.3.0 F3] The picker belongs to the chat it was opened in: another chat starts without it.
   const [shownChat, setShownChat] = useState(chatId);
   if (shownChat !== chatId) {
@@ -353,9 +374,16 @@ export function Composer(props: {
   }, [setDraft, setText]);
 
   async function submit() {
+    // Whatever stopped this message from going, the box is not left waiting for it.
+    setQueued(null);
     const t = text.trim();
     if ((!t && images.length === 0 && documents.length === 0) || props.busy || props.disabledReason || sending) return;
     if (picturesOff !== null) return;
+    if (props.holdReason) {
+      setUnsent(false);
+      setQueued({ chatId, fired: false });
+      return;
+    }
     // Only chips whose `@name` is still in the text are sent.
     const mentions = chipsInText(chips, t).map((c) => c.input);
     const sent: Sent = { text, images, documents };
@@ -390,6 +418,16 @@ export function Composer(props: {
       setSending(false);
     }
   }
+
+  // [0.4.0 A3] Sends the message that waited, exactly once, when the hold has ended.
+  const handled = useRef<object | null>(null);
+  useEffect(() => {
+    if (!queued?.fired || handled.current === queued) return;
+    handled.current = queued;
+    void submit();
+    // `submit` is this render's: it reads the text now in the box.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queued]);
 
   // [0.3.0 C3] Send's state: off while there is nothing to send or a reason holds it back, and
   // waiting (its spinner, `aria-busy`) while a message is on its way.
@@ -483,6 +521,16 @@ export function Composer(props: {
                 {picturesOff}
               </span>
             )}
+            {queued !== null && (
+              <span role="status" data-queued className="text-fg-muted">
+                {COMPOSER_WORDS.queued}
+              </span>
+            )}
+            {unsent && queued === null && (
+              <span data-queue-unsent className="text-warning">
+                {COMPOSER_WORDS.queueDropped}
+              </span>
+            )}
           </div>
           {chips.length > 0 && (
             <ul aria-label="Mentions" className="flex flex-wrap gap-1.5 px-1">
@@ -519,8 +567,11 @@ export function Composer(props: {
             aria-expanded={pickerOpen && hits.length > 0}
             aria-controls={pickerOpen && hits.length > 0 ? listId : undefined}
             aria-activedescendant={pickerOpen && hits.length > 0 ? optionId(listId, active) : undefined}
+            readOnly={queued !== null}
+            aria-readonly={queued !== null || undefined}
             onChange={(e) => {
               const value = e.target.value;
+              setUnsent(false);
               // A chip whose `@name` was deleted from the text is dropped.
               setDraft((d) => ({ ...d, text: value, chips: chipsInText(d.chips, value) }));
               track(value, e.target.selectionStart);
@@ -569,7 +620,7 @@ export function Composer(props: {
             // prompt does), where the browser can size a field by its content; elsewhere it has
             // a row for each line written.
             rows={Math.min(8, Math.max(1, text.split("\n").length))}
-            placeholder={props.disabledReason ?? messagePlaceholder(workingFolderName)}
+            placeholder={props.disabledReason ?? props.holdReason ?? messagePlaceholder(workingFolderName)}
             className="field-sizing-content max-h-48 w-full resize-none bg-transparent px-1.5 py-1 text-[15px] leading-relaxed outline-none placeholder:text-fg-muted"
           />
           {dropped.notes.length > 0 && (
@@ -632,6 +683,20 @@ export function Composer(props: {
               >
                 <Square size={13} fill="currentColor" aria-hidden />
               </button>
+            ) : queued !== null ? (
+              <>
+                <Loader2 size={16} className="ml-auto animate-spin text-fg-muted" aria-hidden />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQueued(null);
+                    ref.current?.focus();
+                  }}
+                  className={`${COMPOSER_CHIP} px-3`}
+                >
+                  {COMPOSER_WORDS.queuedCancel}
+                </button>
+              </>
             ) : (
               <button
                 type="button"
@@ -646,7 +711,7 @@ export function Composer(props: {
                 className="btn-primary ml-auto grid size-9 shrink-0 place-items-center rounded-full"
                 aria-label="Send"
                 aria-describedby={picturesOff !== null ? reasonId : undefined}
-                title="Send (Enter)"
+                title={props.holdReason ? COMPOSER_WORDS.queuedSendTitle : "Send (Enter)"}
               >
                 {sending ? (
                   <Loader2 size={16} className="animate-spin" aria-hidden />

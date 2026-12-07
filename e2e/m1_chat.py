@@ -192,7 +192,8 @@ def main() -> int:
         box = s.find("textarea")
         s.type(box, "Reply with exactly: the sky is blue /no_think")
         s.type(box, "")
-        s.wait_text("tokens/s", 120)
+        gauge = "return !!document.querySelector('[aria-label*=\"tokens/s\"]')"
+        s.wait_for(lambda: s.execute(gauge), 120, "the reply speed gauge")
         s.screenshot(str(OUT / "m1-reply.png"))
         chats = s.invoke("list_chats", {"query": None})
         assert len(chats) == 1, chats

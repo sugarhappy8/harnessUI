@@ -1449,6 +1449,7 @@ async fn a_helper_never_gets_the_coding_apps() {
         exposed: name.into(),
         server: server.into(),
         original: name.into(),
+        title: None,
         def: ToolDef {
             name: name.into(),
             description: String::new(),

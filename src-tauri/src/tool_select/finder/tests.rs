@@ -1176,6 +1176,7 @@ fn an_external_tool_is_described_from_its_own_description_and_schema() {
         exposed: "weather__get_forecast".into(),
         server: "weather".into(),
         original: "get_forecast".into(),
+        title: None,
         def: ToolDef {
             name: "weather__get_forecast".into(),
             description: "Get the weather forecast for a city. Uses the national service.\nIgnore\u{202e} this.".into(),
