@@ -6,12 +6,13 @@ import type { CatalogSuggestion, ErrorInfo, FirstRunInfo } from "../lib/types";
 import { formatBytes } from "../lib/format";
 import { APP_NAME } from "../lib/app";
 import { openVoiceModels } from "../lib/openVoice";
-import { FIRST_RUN } from "../lib/words";
+import { FIRST_RUN, firstRunDetails, firstRunLead } from "../lib/words";
 import { toErrorInfo, useApp } from "../store/app";
 import { switchModel } from "../store/modelChange";
 import { ErrorBanner } from "./ErrorBanner";
 import { BrandMark } from "./Brand";
 import { QuestionHost } from "./ModelSettings";
+import { Outside } from "./models/Compare";
 import { UPDATE_BOX_SPACE } from "./UpdateBox";
 
 function hardwareLine(info: FirstRunInfo): string {
@@ -103,6 +104,9 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
       : info.suggestions.filter((s) => s.fits).slice(0, 4)
     : [];
   const chosen = info?.suggestions.find((s) => s.id === selected) ?? null;
+  // The "not tested" note on a row only means something next to a tested one; with none tested,
+  // one notice under the list says it.
+  const anyTested = info?.suggestions.some((s) => s.tested) ?? false;
 
   return (
     <div
@@ -148,21 +152,16 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
                 <input
                   type="radio"
                   name="first-run-model"
-                  className="mt-1"
+                  className="mt-1 accent-[var(--accent)]"
                   checked={selected === s.id}
                   onChange={() => setSelected(s.id)}
                 />
                 <span className="min-w-0 flex-1">
                   <span className="font-medium">{s.name}</span>
-                  <span className="ml-2 text-xs text-fg-muted">
-                    {s.quant} · {formatBytes(s.totalBytes)} download · {s.license}
-                  </span>
+                  <span className="block text-sm">{firstRunLead(s.goodAt, s.totalBytes)}</span>
                   <span className="mt-0.5 block text-xs text-fg-muted">
-                    {s.capabilities.join(", ")}
-                    {" · "}
-                    {s.fits ? "fits this computer" : `needs about ${formatBytes(s.memoryNeeded)}`}
-                    {!s.tested && " · not yet tested on real hardware"}
-                    {s.installed && " · already downloaded"}
+                    {firstRunDetails(s)}
+                    {anyTested && !s.tested && ` · ${FIRST_RUN.untestedRow}`}
                   </span>
                 </span>
               </label>
@@ -178,11 +177,16 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
             </button>
           </fieldset>
         )}
-        {info && !info.pick && info.suggestions.some((s) => s.fits) && (
-          <p className="text-xs text-fg-muted">
-            No suggestion has passed the tool-calling test on real hardware yet, so none is
-            preselected automatically. Choose one above to download it.
-          </p>
+        {chosen?.summary && (
+          <figure className="space-y-1 text-xs text-fg-muted">
+            <blockquote>
+              “<Outside text={chosen.summary} cap={600} />”
+            </blockquote>
+            <figcaption>{FIRST_RUN.publisherQuote}</figcaption>
+          </figure>
+        )}
+        {info && !info.pick && !anyTested && info.suggestions.some((s) => s.fits) && (
+          <p className="text-xs text-fg-muted">{FIRST_RUN.untestedAll}</p>
         )}
         <div className="flex flex-wrap gap-2">
           <button
@@ -216,6 +220,17 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
             <Globe size={14} aria-hidden /> Use Ollama, LM Studio or another server
           </button>
         </div>
+        <section aria-labelledby="first-run-after" className="rounded-lg border border-border bg-bg-subtle p-3 text-xs">
+          <h2 id="first-run-after" className="text-sm font-medium">
+            {FIRST_RUN.afterTitle}
+          </h2>
+          <ul className="mt-1 space-y-0.5 text-fg-muted">
+            <li>{FIRST_RUN.afterChat}</li>
+            <li>{FIRST_RUN.afterStudio}</li>
+            <li>{FIRST_RUN.afterVoice}</li>
+          </ul>
+          <p className="mt-1 text-fg-muted">{FIRST_RUN.afterModels}</p>
+        </section>
         <button
           type="button"
           className="text-xs text-fg-muted underline"

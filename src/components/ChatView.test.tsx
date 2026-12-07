@@ -164,6 +164,9 @@ describe("the Model settings button under a too-long error", () => {
   it("is not offered for a model on an endpoint, whose size the app does not choose", () => {
     show(detail("remote:1:m", null, [message(1, "user", "hi"), message(2, "assistant", "", tooLong)]));
     expect(screen.queryByRole("button", { name: "Model settings" })).toBeNull();
+    // [0.4.0 A3] But what else a too-long chat can do is offered there too.
+    expect(screen.getByRole("button", { name: "Start a new chat" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Summarise and continue in a new chat" })).toBeTruthy();
   });
 
   it("names the model it opens", () => {
@@ -174,6 +177,19 @@ describe("the Model settings button under a too-long error", () => {
     fireEvent.click(screen.getByRole("button", { name: "Model settings" }));
     expect(opened).toHaveBeenCalledWith("C:\\models\\a b.gguf");
     window.removeEventListener("app:open-model-settings", listener);
+  });
+});
+
+describe("a chat that carries on from another (0.4.0 A3)", () => {
+  afterEach(cleanup);
+
+  it("shows its first line as a note of the app, not as a message the person wrote", () => {
+    const note = { ...message(1, "user", "This chat carries on from “Report”."), carriedFrom: "Report" };
+    show(detail("remote:1:m", null, [note, message(2, "assistant", "Hello")]));
+    expect(document.querySelector("[data-carried-note]")?.textContent).toBe(CHAT_WORDS.carriedNote("Report"));
+    // No message of its own: nothing to edit or pin.
+    expect(document.querySelector('[data-message="1"]')).toBeNull();
+    expect(document.querySelector('[data-message="2"]')).toBeTruthy();
   });
 });
 
@@ -310,7 +326,7 @@ describe("the header (header-layout)", () => {
     expect(classes("[data-header-controls]")).toContain("self-start");
   });
 
-  it("says whether Thinking is on in words at every width, never by its colour alone (header-layout r2)", () => {
+  it("says whether Thinking is on in the same words at every width, never by its colour alone (header-layout r2)", () => {
     const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
     for (const on of [true, false]) {
       for (const messages of [[], [message(1, "user", "hi"), answered]]) {
@@ -319,18 +335,11 @@ describe("the header (header-layout)", () => {
         show({ ...d, chat: { ...d.chat, thinking: on } });
         const button = screen.getByRole("button", { name: on ? "Thinking on" : "Thinking off" });
         expect(button.getAttribute("aria-pressed")).toBe(String(on));
-        // "On" or "Off" beside the icon in every header (no class hides it below a width), and
-        // "Thinking on" or "Thinking off" in a wide one; one of the two shows at any width.
-        // Beside the meter (a chat with messages) the long form waits for a wider header.
+        // [0.4.0] The same words at every width, in one piece: no short form, no class hides it.
+        expect(button.textContent).toBe(on ? "Thinking on" : "Thinking off");
+        expect(button.querySelector("[data-thinking]")).toBeNull();
         const meter = document.querySelector("[title^='How much it can remember']");
         expect(!!meter).toBe(messages.length > 0);
-        const wide = meter ? "@7xl" : "@5xl";
-        const short = button.querySelector("[data-thinking='short']") as HTMLElement;
-        const full = button.querySelector("[data-thinking='full']") as HTMLElement;
-        expect(short.textContent).toBe(on ? "On" : "Off");
-        expect(short.className).toBe(`${wide}:hidden`);
-        expect(full.textContent).toBe(on ? "Thinking on" : "Thinking off");
-        expect(full.className).toBe(`hidden ${wide}:inline`);
         cleanup();
       }
     }
@@ -639,6 +648,13 @@ describe("who wrote a reply (0.3.0 C2)", () => {
   /** What a line shows: the model's name, if any. */
   const shown = (line: HTMLElement) => line.querySelector("bdi")?.textContent ?? "";
 
+  it("shows a catalog model's name, with its file name as the tooltip (0.4.0)", () => {
+    useApp.setState({ modelOptions: [{ ...LISTED[0]!, friendlyName: "Qwen3 8B" }, LISTED[1]!] });
+    show(detail(QWEN, null, [message(1, "user", "hi"), reply(2, "hello", QWEN)]));
+    expect(shown(lines()[0]!)).toBe("Qwen3 8B");
+    expect(lines()[0]!.querySelector("bdi")!.title).toBe("Qwen3-8B-Q4_K_M.gguf");
+  });
+
   it("names the model that wrote the reply, as the chat's list names it", () => {
     useApp.setState({ modelOptions: LISTED });
     show(detail(QWEN, null, [message(1, "user", "hi"), reply(2, "hello", QWEN), message(3, "user", "again"), reply(4, "yes", OPUS)]));
@@ -726,7 +742,7 @@ describe("who wrote a reply (0.3.0 C2)", () => {
     expect(lines()).toHaveLength(1);
     const row = lines()[0]!.closest(".message-row") as HTMLElement;
     expect(row.firstElementChild).toBe(lines()[0]);
-    expect(row.textContent).toContain("read_file");
+    expect(row.textContent).toContain("Read a file");
     expect(row.querySelector("[data-message]")).toBeNull();
   });
 

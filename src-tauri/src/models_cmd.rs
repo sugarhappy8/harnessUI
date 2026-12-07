@@ -535,6 +535,7 @@ pub async fn set_local_model_settings(
 /// spelling. Makes no network request.
 #[tauri::command]
 pub async fn list_model_options(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     chat_model: Option<String>,
 ) -> AppResult<Vec<crate::model_options::ModelOptionEntry>> {
@@ -550,7 +551,12 @@ pub async fn list_model_options(
     let newer =
         crate::hub::newer_kinds_for_lists(&state.store, state.runtime.probed_backends().as_deref())
             .await;
-    let local = local_model_options(&state.store, loaded.as_deref(), chat, newer).await?;
+    let mut local = local_model_options(&state.store, loaded.as_deref(), chat, newer).await?;
+    // 0.4.0: a file that is exactly a catalog model carries the catalog's name. The in-memory
+    // catalog only; nothing is fetched.
+    let rows = state.store.list_models().await?;
+    let catalog = crate::hub::current_catalog(&app).await;
+    crate::model_options::apply_catalog_names(&mut local, &rows, &catalog);
     let mut endpoints = Vec::new();
     for p in state.store.list_providers().await? {
         let cached: Vec<ModelOptionDto> = state
@@ -654,6 +660,8 @@ const ALLOWED: &[&str] = &[
     crate::mcp_cmd::RENAMED_SERVERS,
     // [0.0.7] How many identical calls in a row end a turn (2 to 100).
     settings::SAME_CALL_LIMIT,
+    // [0.4.0] System notices when something finishes (true or false).
+    settings::NOTIFICATIONS,
 ];
 
 #[tauri::command]
@@ -670,6 +678,11 @@ pub async fn set_setting(
     if key == crate::mcp_cmd::RENAMED_SERVERS && value.as_array().is_none_or(|a| !a.is_empty()) {
         return Err(AppError::bad_request(
             "That setting cannot be changed this way.",
+        ));
+    }
+    if key == settings::NOTIFICATIONS && !value.is_boolean() {
+        return Err(AppError::bad_request(
+            "Notifications can only be turned on or off.",
         ));
     }
     if key == settings::STEPS_PER_TURN && settings::parse_steps_per_turn(&value).is_none() {
@@ -972,6 +985,21 @@ fn diagnostic_load(backend: &str, device: Option<String>) -> load::ResolvedLoad 
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+
+    #[test]
+    fn set_setting_allows_notifications_as_a_boolean_only() {
+        assert!(super::ALLOWED.contains(&crate::settings::NOTIFICATIONS));
+        // The check sits in `set_setting` itself, before the write.
+        let src = include_str!("models_cmd.rs");
+        let body = &src[src.find("pub async fn set_setting").unwrap()..];
+        let check = body
+            .find("key == settings::NOTIFICATIONS && !value.is_boolean()")
+            .expect("set_setting checks the notifications value");
+        assert!(check < body.find("state.store.set_setting").unwrap());
+        assert!(!serde_json::json!("yes").is_boolean());
+        assert!(!serde_json::json!(1).is_boolean());
+        assert!(serde_json::json!(false).is_boolean());
+    }
 
     fn model_of(kind: Option<&str>) -> PathBuf {
         let path = std::env::temp_dir().join(format!("kind-{}.gguf", uuid::Uuid::new_v4()));
@@ -1409,6 +1437,7 @@ mod tests {
                 crate::settings::STEPS_PER_TURN,
                 crate::mcp_cmd::RENAMED_SERVERS,
                 crate::settings::SAME_CALL_LIMIT,
+                crate::settings::NOTIFICATIONS,
             ],
             "the list changed: model settings must stay off it"
         );

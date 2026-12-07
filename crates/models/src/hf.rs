@@ -158,6 +158,10 @@ pub struct RepoSummary {
     /// page reads the files. Only the chat search asks for it, so a picture or video search,
     /// and a picture or video kind, carry none.
     pub unknown_architecture: Option<String>,
+    /// Parameter count from the listing's `gguf.total`; only the chat search asks for the
+    /// block, so any other search carries none. Lets a row estimate a size without reading
+    /// a file.
+    pub parameters: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -911,6 +915,7 @@ impl HfClient {
                         last_modified: repo.info.last_modified,
                         not_for_all_audiences: repo.not_for_all_audiences,
                         unknown_architecture: None,
+                        parameters: None,
                     }]);
                 }
                 Err(HfError::NotFound) => {}
@@ -963,6 +968,7 @@ impl HfClient {
                             last_modified: repo.info.last_modified,
                             not_for_all_audiences: repo.not_for_all_audiences,
                             unknown_architecture: None,
+                            parameters: None,
                         },
                         commit: Some(repo.commit),
                         files,
@@ -1355,6 +1361,11 @@ fn parse_search_item(m: &serde_json::Value) -> Option<RepoSummary> {
             .map(str::to_string),
         not_for_all_audiences: not_for_all_audiences(m.get("tags")),
         unknown_architecture: unknown_kind(m),
+        parameters: m
+            .get("gguf")
+            .and_then(|g| g.get("total"))
+            .and_then(|t| t.as_u64())
+            .filter(|&t| t > 0),
         id,
     })
 }
@@ -2380,6 +2391,32 @@ mod tests {
             .unknown_architecture
     }
 
+    fn parameters_of(gguf: Option<serde_json::Value>) -> Option<u64> {
+        parse_search_items(&[listed("o/m", gguf)])
+            .remove(0)
+            .parameters
+    }
+
+    #[test]
+    fn a_listing_names_the_parameter_count() {
+        assert_eq!(parameters_of(Some(kind("qwen3"))), Some(26_070_385_152));
+    }
+
+    #[test]
+    fn an_item_with_no_gguf_block_has_no_parameter_count() {
+        assert_eq!(parameters_of(None), None);
+    }
+
+    #[test]
+    fn a_zero_total_is_no_count() {
+        assert_eq!(
+            parameters_of(Some(
+                serde_json::json!({"total": 0, "architecture": "qwen3"})
+            )),
+            None
+        );
+    }
+
     /// The owner's photo: the search card said nothing, so the person opened the page to find
     /// out the model could not open. The listing already says the kind, for 0.8 MB a page.
     #[test]
@@ -2524,6 +2561,7 @@ mod tests {
             pipeline_tag: pipeline_tag.map(str::to_string),
             not_for_all_audiences: false,
             unknown_architecture: None,
+            parameters: None,
         }
     }
 

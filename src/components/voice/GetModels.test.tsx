@@ -108,6 +108,15 @@ describe("Get models' search", () => {
     expect(view.getAllByRole("article")).toHaveLength(RESULTS.length);
   });
 
+  it("puts \"Top pick\" on the first suggested model only, under the same heading (0.4.0)", async () => {
+    const view = await openGetModels();
+    const cards = document.querySelectorAll("[data-suggested-card]");
+    expect(cards.length).toBeGreaterThan(1);
+    expect(within(cards[0] as HTMLElement).queryByText("Top pick")).not.toBeNull();
+    expect(view.getAllByText("Top pick")).toHaveLength(1);
+    expect(view.getByRole("heading", { name: "Suggested" })).toBeTruthy();
+  });
+
   it("gives each result its verdict in the design's words, with why a model can't run", async () => {
     await openGetModels();
     vi.mocked(api.voiceSearch).mockResolvedValue(RESULTS);

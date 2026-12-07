@@ -85,6 +85,18 @@ pub enum ProviderError {
 }
 
 impl ProviderError {
+    /// 0.4.0 A6: a remote endpoint turned the request down because of its tools: HTTP 400,
+    /// 404, 422 or 501 with a message that names tools or functions ("does not support
+    /// tools", "No endpoints found that support tool use", ...). Never a context overflow,
+    /// a parse error or a rejected key: those are their own variants.
+    pub fn rejects_tools(&self) -> bool {
+        matches!(self, Self::Http { status: 400 | 404 | 422 | 501, message }
+        if {
+            let m = message.to_lowercase();
+            m.contains("tool") || m.contains("function")
+        })
+    }
+
     /// A plain-language message for the UI (ARCHITECTURE.md 15). Technical detail stays in
     /// the `Display` form for Copy details and the log.
     pub fn user_message(&self) -> String {
@@ -366,6 +378,44 @@ fn number_after(text: &str, marker: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rejects_tools_reads_the_usual_messages() {
+        let http = |status: u16, message: &str| ProviderError::Http {
+            status,
+            message: message.to_owned(),
+        };
+        assert!(
+            http(
+                400,
+                "registry.ollama.ai/library/gemma does not support tools"
+            )
+            .rejects_tools()
+        );
+        assert!(
+            http(
+                400,
+                "\"auto\" tool choice requires --enable-auto-tool-choice"
+            )
+            .rejects_tools()
+        );
+        assert!(http(400, "tools.3.custom.input_schema: JSON schema is invalid").rejects_tools());
+        assert!(http(404, "No endpoints found that support tool use").rejects_tools());
+        assert!(http(422, "Unknown field: functions").rejects_tools());
+        assert!(!http(400, "invalid temperature").rejects_tools());
+        assert!(!http(401, "tools are not allowed").rejects_tools());
+        assert!(!http(429, "too many tool calls").rejects_tools());
+        assert!(!http(503, "tools unavailable").rejects_tools());
+        assert!(!http(500, "tool failed").rejects_tools());
+        assert!(
+            !ProviderError::ContextOverflow {
+                n_prompt_tokens: None,
+                n_ctx: None
+            }
+            .rejects_tools()
+        );
+        assert!(!ProviderError::Unauthorized.rejects_tools());
+    }
+
     use super::*;
 
     #[test]

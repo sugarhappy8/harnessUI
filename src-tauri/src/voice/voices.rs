@@ -538,7 +538,9 @@ async fn hear_with(
 /// Runs `work` off the async runtime's threads in the decode turn ([`DECODE_TURN`]), which the
 /// work itself holds until it ends: a call dropped while it runs (the dialog closed) does not
 /// let a second decode start beside it. `None` when the work ended without an answer.
-async fn in_decode_turn<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub(crate) async fn in_decode_turn<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
     let turn = DECODE_TURN.lock().await;
     tokio::task::spawn_blocking(move || {
         let _turn = turn;

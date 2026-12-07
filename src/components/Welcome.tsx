@@ -14,6 +14,7 @@ import {
 import { useApp } from "../store/app";
 import { APP_NAME } from "../lib/app";
 import { backendWords, loadStageWords, readyLine } from "../lib/words";
+import { runtimeModelText } from "../lib/modelName";
 import { BrandMark } from "./Brand";
 import { visiblePath } from "./FolderChip";
 import { GHOST_BUTTON, NOTICE_CARD, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
@@ -102,7 +103,7 @@ function ModelCard(props: { onOpenModels: () => void }) {
         <Tile icon={HardDrive} />
         <div className="min-w-0 flex-1">
           <p className="truncate text-title">
-            <bdi dir="ltr">{visiblePath(runtime.modelName ?? "Local model")}</bdi>
+            <bdi dir="ltr">{visiblePath(runtimeModelText(runtime, options))}</bdi>
           </p>
           <p className="flex items-center gap-1.5 text-sm text-fg-muted">
             <span className={"size-2 shrink-0 rounded-full " + (ready ? "bg-success" : "pulse bg-warning")} aria-hidden />

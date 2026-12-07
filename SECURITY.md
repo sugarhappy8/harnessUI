@@ -70,9 +70,9 @@ order is:
    card labelled "recovered from text".
 5. Untrusted content in this turn and an outbound action → a card that says why.
 6. A grant for this chat covers it → allowed and logged as "allowed by grant".
-7. Otherwise → a card with *Allow once*, *Allow for this chat* and *Deny*.
+7. Otherwise → a card with *Allow once*, *Allow this tool in this chat* and *Deny*.
 
-*Allow for this chat* grants live in memory only: they end when the app quits or when you
+*Allow this tool in this chat* grants live in memory only: they end when the app quits or when you
 choose *Tools → Forget everything I allowed in this chat*, and are never written to disk.
 A card that offers only *Allow once* can never create a grant, whatever answer reaches it.
 Stop (the button, Esc or the global hotkey) closes an open card and cancels the call.
@@ -108,8 +108,9 @@ and in *Settings → Permissions*, and no tool or model output can reach it.
   Claude Code, Codex or a similar coding assistant asks too, from the terminal or with the
   Coding apps tools. It is a guard built on the command parser, not a sandbox.
 - **Full access** (0.0.5) asks for nothing. The model can run any command, read, change,
-  move and delete any file or folder on the computer (deleted files do not go to the
-  trash), use the browser and the accounts you are logged in to, and hand tasks to Claude
+  move and delete any file or folder on the computer (a deleted file or folder goes to the
+  Trash, and the app keeps a copy of each file the model changes or deletes, so a reply's
+  file changes can be undone, but a command's effects cannot), use the browser and the accounts you are logged in to, and hand tasks to Claude
   Code or Codex, which then work online with your account. Only the hard limits
   remain: a tool that is off stays off, and the app's own folders (its database, logs and
   install folder) and the folders where the system keeps saved keys stay out of reach of
@@ -168,7 +169,7 @@ can check what a model then does with the copy.
   Lottie animations and small videos the page loaded, its scripts as `.txt` files,
   `animations.json`, screenshots and `report.md`. At most 300 MB and 2,000 files, and no file
   over 25 MB; what was left out is listed with the reason. Saving is a write: in Ask first a
-  card says what, where and how much, and *Allow for this chat* covers that site into that
+  card says what, where and how much, and *Allow this tool in this chat* covers that site into that
   folder only. A folder outside the approved ones, the app's own folders and skill folders
   are refused in every mode; a `.git`, ssh or autostart folder always asks. The folder is
   checked again just before writing, every file is created new, and file names come from
@@ -355,7 +356,7 @@ new chat, and helpers (subagents) never get it.
   their full paths. A program inside an approved folder is refused (a project could have
   put it there), and before each run the file must still be the same file.
 - **Ask first and Allow all:** every hand-off shows a card with *Allow once* and *Deny*,
-  even after *Allow for this chat* and whether or not the model read outside content. The
+  even after *Allow this tool in this chat* and whether or not the model read outside content. The
   card names the program, the folder, what the app may read or change, that the task runs
   online with your account and uses your plan or credit, and that what the program reads is
   sent to Anthropic (Claude Code) or OpenAI (Codex). When the program is set up to use the
@@ -422,8 +423,8 @@ pointed at, in any mode.
 
 **What it reaches in each mode:**
 
-- **Ask first:** opening or checking a file asks (*Allow once*, *Allow for this chat*,
-  *Deny*). *Allow for this chat* covers rea opening other files in that approved folder in
+- **Ask first:** opening or checking a file asks (*Allow once*, *Allow this tool in this chat*,
+  *Deny*). *Allow this tool in this chat* covers rea opening other files in that approved folder in
   this chat, nothing else; a grant to read files does not cover rea, and the other way
   round. Further questions about the file already open need no card.
 - **Allow all:** files in the chat's approved folders open without a card.
@@ -488,6 +489,9 @@ GitHub, on Linux, Windows and macOS.
 
 ## Secrets and privacy
 
+- Notices that a picture, video or download finished, or that an approval waits, are generic:
+  they never show chat text, prompts, or tool, model or file names, so nothing private reaches a
+  lock screen. *Settings → General → Tell me when something finishes* turns them off.
 - API keys, the Hugging Face token, MCP secrets and the sharing key are kept in the
   operating system's keychain, never in plain files. The database stores only references.
 - No telemetry, no crash upload, no account. (On Windows, a crash of a program the app
@@ -618,7 +622,8 @@ output rendered as text and React elements, never as HTML. Images in model outpu
 only from `data:` or `blob:` URLs, so a model cannot leak data through an image link.
 Since 0.1.0 the policy also has `media-src blob:`, so Studio can play a video from a
 `blob:` address the webview makes from the bytes the app read from the gallery; no remote
-video can play.
+video can play. The notification and window-state plugins are used from Rust only; the
+webview has no permission for them.
 
 ## Audit log
 
@@ -791,3 +796,32 @@ aloud.
   that finds Voice using that folder again) and a clip another install sharing the folder
   wrote. So point only one install at a Voice folder: two installs that share one can remove
   each other's voices and clips.
+
+## Speaking instead of typing (0.4.0)
+
+The microphone button in the chat's message box and in Voice's box, and Ctrl+Shift+Space
+(⌘ Shift Space on a Mac) held in either box, turn your speech into text on this computer. The
+words go into the box for you to check; nothing is sent by itself. Recordings are not kept.
+
+- **The microphone** is asked for only when you press the button or hold the keys, and let go
+  as soon as the recording ends (at most 5 minutes). The app allows it only for its own main
+  window's page and refuses it to anything else; your system's own switch still applies
+  (Windows: Settings > Privacy & security > Microphone; macOS asks once, with the app's
+  reason). A chat model cannot start the microphone: there is no tool for it.
+- **Nothing is written to disk.** The sound is held in memory from the press until the words
+  come back, then dropped. No transcript is kept. The words stay on this computer until you
+  send them as part of a message, like anything you type.
+- **The speech engine.** The speech model runs on a third llama-server of the same pinned
+  build, started the way the chat model's is: it listens only on 127.0.0.1, on a random port,
+  with a key made for each launch, and only the app's Rust code talks to it. It is given only
+  the model's two files and the sound to turn into text. It stops 5 minutes after its last
+  use, when the app quits and before an update installs.
+- **Getting the model.** Qwen3-ASR 0.6B is a one-time download in Voice → Get models, pinned
+  to its repository, revision, size and SHA-256 (ARCHITECTURE.md 13.6). Recording and turning
+  speech into text send nothing.
+- **Attached audio files are untrusted input.** *Turn into text* reads MP3, WAV, FLAC or Ogg
+  Vorbis files in memory with Symphonia, a library written in Rust, one file at a time in the
+  whole app. A file over 32 MB is refused before it is read, and sound over 10 minutes is
+  refused. The file is never sent with the message.
+- **Logs.** No log line, error, event or debug output holds the sound, the words heard or the
+  name of an attached file; logs hold sizes and seconds only.

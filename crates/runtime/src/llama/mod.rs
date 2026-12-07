@@ -5,6 +5,7 @@
 //! and HTTP fields lives in this module, so a bump of the pin in `llama.lock.json` has one
 //! place to re-check (ARCHITECTURE.md 7.1, "No interface guarantee").
 
+pub mod asr;
 pub mod backend;
 pub mod devices;
 pub mod failure;

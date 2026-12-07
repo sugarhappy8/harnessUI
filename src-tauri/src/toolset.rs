@@ -32,6 +32,7 @@ pub async fn build_host(
     skills: Arc<tools::SkillsServer>,
     pass_through: Vec<String>,
     identity: crate::git_cmd::GitIdentity,
+    checkpoints: Arc<tools::Checkpoints>,
 ) -> Host {
     let resolver_secrets = secrets.clone();
     let captured = captured_env().await;
@@ -48,7 +49,9 @@ pub async fn build_host(
         ..HostOptions::default()
     };
     let host = Host::new(opts);
-    host.add_builtin(Arc::new(tools::FilesServer::default()));
+    // Deletes go to the Trash, and a copy of a file is kept before a reply changes it
+    // (`for_app`; `default()` deletes for good and is for tests).
+    host.add_builtin(Arc::new(tools::FilesServer::for_app(checkpoints)));
     host.add_builtin(Arc::new(tools::TerminalServer::new(terminal_config(
         captured.as_ref(),
         pass_through,
@@ -497,6 +500,16 @@ async fn remember_lifecycle(app: &AppHandle, host: &Host, server: &str) {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+
+    /// 0.4.0 B1: the app's files server moves deletes to the Trash and keeps copies;
+    /// `FilesServer::default()` deletes for good and is for tests.
+    #[test]
+    fn the_app_registers_the_files_server_that_uses_the_trash() {
+        let source = include_str!("toolset.rs");
+        let body = source.split("#[cfg(test)]").next().unwrap();
+        assert!(body.contains("FilesServer::for_app("));
+        assert!(!body.contains("FilesServer::default()"));
+    }
 
     /// macOS without the developer tools: Apple's /usr/bin/git is never used.
     #[test]

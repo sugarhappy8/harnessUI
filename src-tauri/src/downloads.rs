@@ -1488,6 +1488,16 @@ async fn forget_group(
     Ok(written)
 }
 
+/// 0.4.0: forgets a group whose files are gone (the speech model was removed): its rows and
+/// saved metadata go, and no file is touched.
+pub(crate) async fn forget_finished_group(store: &store::Store, group: &str) -> AppResult<()> {
+    store.delete_download_group(group.to_string()).await?;
+    let _ = store.delete_setting(&meta_key(group)).await;
+    let _ = store.delete_setting(&written_key(group)).await;
+    let _ = store.delete_setting(&cancelling_key(group)).await;
+    Ok(())
+}
+
 /// What the group `meta` says when its files are all there but its last step failed: adding
 /// the model to Installed (0.1.0: a picture or video model to Studio), or recording the image
 /// file on its model. Resume tries that step again without downloading anything.
@@ -1966,6 +1976,7 @@ fn check_room(disk: &Disk<'_>, mine: &[ToFetch], going: &[ToFetch]) -> AppResult
 
 impl DownloadManager {
     fn emit(&self, app: &AppHandle, dto: DownloadGroupDto) {
+        crate::attention::download_changed(app, &dto);
         let _ = app.emit_to(crate::MAIN_WINDOW, "download-progress", dto);
     }
 

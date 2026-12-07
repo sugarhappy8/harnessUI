@@ -595,8 +595,10 @@ pub fn system_message(parts: &SystemParts, sanitizer: &Sanitizer) -> String {
         let full_access = if preamble.full_access {
             "Full access is on: the user lets you read, create, change, move and delete files and \
              folders anywhere on this computer, and run commands, without asking first. Only the \
-             app's own folders are out of reach. Deleted files and folders do not go to the \
-             trash, so check a path before you delete it.\n"
+             app's own folders are out of reach. Deleted files and folders go to the Trash, and the \
+             app keeps a copy of each file you change or delete so the person can undo this \
+             reply's file changes; commands you run cannot be undone. Still check a path \
+             before you delete it.\n"
         } else {
             ""
         };

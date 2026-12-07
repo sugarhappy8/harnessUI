@@ -3,6 +3,8 @@ import type { ToolCallView } from "./ToolCallCard";
 import { calledToolExtra } from "./CalledTool";
 import { artifactCardExtra } from "./artifacts/ArtifactCardExtra";
 import { readSourceExtra, searchHitsExtra } from "./sources/SearchHits";
+import { terminalCardExtra } from "./TerminalCard";
+import { searchFallbackExtra } from "./sources/SearchFallback";
 
 /**
  * What a feature adds to the card of its own tools, by tool name: a button that opens the
@@ -19,6 +21,14 @@ export const TOOL_CARD_EXTRAS: Record<string, (call: ToolCallView) => ReactNode>
   create_artifact: artifactCardExtra,
   update_artifact: artifactCardExtra,
   // The sources a search found (number, title, site); a click shows one in the panel.
-  web_search: searchHitsExtra,
+  // [0.4.0 A6] and, when the service turned the search away, the other services to try.
+  web_search: (call) => (
+    <>
+      {searchHitsExtra(call)}
+      {searchFallbackExtra(call)}
+    </>
+  ),
   read_source: readSourceExtra,
+  // [0.4.0 A6] A running command can be ended on its own, without ending the reply.
+  run_command: terminalCardExtra,
 };

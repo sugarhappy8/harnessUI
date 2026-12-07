@@ -355,7 +355,7 @@ describe("a tool call stored without a result (the app closed while it ran)", ()
   const call: ToolCallDto = { id: "c1", name: "run_command", arguments: { command: "make" }, recovered: false };
 
   function card(): string {
-    return (screen.getByText("run_command").closest("button") as HTMLElement).textContent ?? "";
+    return (screen.getByText("Run a command").closest("button") as HTMLElement).textContent ?? "";
   }
 
   it("shows as cancelled while a reply runs in another chat", () => {

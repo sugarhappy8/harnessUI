@@ -214,6 +214,15 @@ const BUILDERS: Record<number, (endsAt: number) => MessageDto[]> = {
         role: "assistant",
         text: "I'll read your notes first.",
         toolCalls: [{ id: "call_notes", name: NOTES_TOOL, arguments: { path: "docs/gpu-notes.md" }, recovered: false }],
+        // 0.4.0 B1: what this reply changed, for the "Undo file changes" row.
+        changes: {
+          files: [
+            { path: "/home/me/docs/gpu-notes.md", name: "gpu-notes.md", change: "edited", copy: true, trashed: false, undone: false },
+            { path: "/home/me/docs/old-log.txt", name: "old-log.txt", change: "deleted", copy: true, trashed: true, undone: false },
+          ],
+          others: [],
+          undone: false,
+        },
       },
       {
         id: 503,

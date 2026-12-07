@@ -24,10 +24,22 @@
 // No object URL is made for a picture or a file, so there is nothing to revoke when a draft
 // goes.
 //
+// [0.4.0 B2] An audio file attached to the box is kept as the browser's `File` (`audios`), never
+// read until *Turn into text* asks for it, and never sent with the message: its words go into the
+// text, and the file leaves the draft.
+//
 // A store of its own, so that typing draws the message box again and nothing else.
 import { create } from "zustand";
 import type { MentionChip } from "../components/MentionPicker";
 import type { DocumentInput, ImageInput } from "../lib/types";
+
+/** [0.4.0 B2] An audio file attached to the box, waiting for *Turn into text*. */
+export interface AudioAttachment {
+  /** Which attachment this is in its draft. */
+  id: number;
+  fileName: string;
+  file: File;
+}
 
 export interface Draft {
   /** Which draft this is: the same through every change, and when it moves to its chat. */
@@ -43,6 +55,8 @@ export interface Draft {
   chips: MentionChip[];
   /** Why a file or a mention was not taken. */
   problem: string | null;
+  /** [0.4.0 B2] Audio files attached, to be turned into text; never sent. */
+  audios: AudioAttachment[];
 }
 
 /** The draft of a chat nobody wrote in: nothing. Never stored, never changed. */
@@ -55,6 +69,7 @@ export const NO_DRAFT: Draft = Object.freeze({
   filesCut: false,
   chips: [],
   problem: null,
+  audios: [],
 });
 
 /** The key of the first screen's draft: the new chat that has no id yet. */
@@ -87,6 +102,7 @@ function isEmpty(draft: Draft): boolean {
     draft.images.length === 0 &&
     draft.documents.length === 0 &&
     draft.chips.length === 0 &&
+    draft.audios.length === 0 &&
     draft.problem === null &&
     !draft.cut &&
     !draft.filesCut

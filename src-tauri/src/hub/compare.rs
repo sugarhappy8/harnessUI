@@ -76,7 +76,7 @@ pub struct Installed {
     /// All of the model's files (every shard of a split model).
     pub size: u64,
     pub sha256: Option<String>,
-    pub stored: StoredSummary,
+    pub(super) stored: StoredSummary,
 }
 
 impl Installed {
@@ -236,6 +236,18 @@ fn installed_is_entry(rec: &Installed, id: &str, e: &Entry) -> bool {
     installed_is(rec, &e.repo, &first.path, &entry_shas(e))
         || (rec.stored.catalog_id.as_deref() == Some(id)
             && !sha_differs(rec.sha256.as_deref(), first.sha256.as_deref()))
+}
+
+/// 0.4.0: the catalog's name for an installed model that is exactly a catalog entry (the
+/// Compare rule, [`installed_is_entry`]: the same SHA-256, or the same repository and file, or
+/// the catalog id saved at download with no contradicting hash), so a re-upload of a file
+/// with the same name never gets a catalog name. `None` for any other file.
+pub fn catalog_name_of<'a>(catalog: &'a Catalog, rec: &Installed) -> Option<&'a str> {
+    catalog
+        .models
+        .iter()
+        .find(|(id, e)| installed_is_entry(rec, id, e))
+        .map(|(_, e)| e.name.as_str())
 }
 
 /// The installed model that is exactly this repository file (Compare's rule, [`installed_is`]),
@@ -1404,11 +1416,22 @@ pub async fn catalog_list<P: Plans>(
     known: &Known<P>,
     ctx: u32,
 ) -> Vec<CatalogListEntry> {
-    let mut order: Vec<String> = models::catalog::first_run(&known.catalog, known.usable_bytes)
+    let run = models::catalog::first_run(&known.catalog, known.usable_bytes);
+    let fits: std::collections::HashSet<String> = run
         .suggestions
-        .into_iter()
-        .map(|s| s.id)
+        .iter()
+        .filter(|s| s.fits)
+        .map(|s| s.id.clone())
         .collect();
+    // The suggestions list the fitting entries first, so the first that fits is the top
+    // pick unless a tested one was picked.
+    let top_pick = run.pick.clone().or_else(|| {
+        run.suggestions
+            .iter()
+            .find(|s| s.fits)
+            .map(|s| s.id.clone())
+    });
+    let mut order: Vec<String> = run.suggestions.into_iter().map(|s| s.id).collect();
     for id in known.catalog.models.keys() {
         if !order.contains(id) {
             order.push(id.clone());
@@ -1441,6 +1464,9 @@ pub async fn catalog_list<P: Plans>(
             fit,
             installed_path: installed.map(|r| r.path.clone()),
             results: known.results_for(&first.path, first.size),
+            fits: fits.contains(id),
+            top_pick: top_pick.as_deref() == Some(id.as_str()),
+            licence_id: e.license.spdx.clone(),
         });
     }
     out

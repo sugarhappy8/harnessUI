@@ -1020,6 +1020,22 @@ class VoiceDocs(unittest.TestCase):
             for quote in re.findall(r'"Made with an AI[^"]*"', flat(read(rel))):
                 self.assertEqual(quote, f'"{label}"', f"{rel}: a quote of the label differs from AI_COMMENT")
 
+    def test_the_website_wording_matches_the_app(self):
+        """0.4.0 A1: the paste-ready website text quotes the consent statement, its warning and
+        the AI label as the code has them."""
+        wording = flat(read("docs/dev/0.4.0/a1-website-wording.md"))
+        for const, rel in (("CONSENT_TEXT", "reference.rs"), ("CONSENT_WARNING", "reference.rs"), ("AI_COMMENT", "wav.rs"), ("SOFTWARE", "wav.rs")):
+            self.assertIn(rust_str(f"crates/voice/src/{rel}", const), wording, f"website wording: quote {const} whole")
+        # The reference length and the default folder, as the code has them.
+        source = read("crates/voice/src/reference.rs")
+        low = re.search(r"pub const MIN_REFERENCE_SECONDS: f64 = (\d+)\.0;", source)
+        high = re.search(r"pub const MAX_REFERENCE_SECONDS: f64 = (\d+)\.0;", source)
+        self.assertTrue(low and high, "reference.rs: MIN/MAX_REFERENCE_SECONDS")
+        self.assertIn(f"a short reference of {low.group(1)} to {high.group(1)} seconds", wording)
+        self.assertIn("(`<home>/harnessUI/voice`)", read("src-tauri/src/voice/clips.rs"))
+        self.assertIn("`harnessUI/voice` in your home folder by default", wording)
+        self.assertNotIn("0.3.x", wording)
+
     def test_security_and_the_readme_agree_that_nothing_read_aloud_is_kept(self):
         sentences = re.split(r"(?<=[.!?])\s+", flat(self.part("SECURITY.md")))
         aloud = [s for s in sentences if "every sound read aloud" in s]
@@ -1262,6 +1278,210 @@ class VoiceDocs(unittest.TestCase):
         for name in sorted(voice):
             self.assertTrue(f"`__preview.{name}" in readme, f"e2e/preview/README.md: name __preview.{name}")
 
+
+class Notifications0_4_0Docs(unittest.TestCase):
+    """What the docs say about system notices and the remembered window (0.4.0) is what the
+    code does: every notice the docs quote is a constant in attention.rs, 13.6 says they send
+    nothing, both plugins are named in section 18 and in Cargo.toml, and the setting's key and
+    name are the code's."""
+
+    BULLET = "- **Notifications and window state (0.4.0).**"
+
+    def notices(self) -> dict[str, str]:
+        found = dict(re.findall(r'pub const (NOTICE_\w+): &str = "([^"]+)";', read("src-tauri/src/attention.rs")))
+        self.assertEqual(len(found), 6, found)
+        return found
+
+    def test_every_notice_the_docs_quote_is_the_codes(self):
+        bullet = paragraph(section("### 13.6 Network use"), self.BULLET)
+        readme = " ".join(read("README.md").split())
+        for name, text in self.notices().items():
+            self.assertIn(f'"{text}"', bullet, f"ARCHITECTURE.md 13.6 quotes {name}")
+            self.assertIn(f'"{text}"', readme, f"README.md quotes {name}")
+
+    def test_13_6_says_notifications_and_window_state_send_nothing(self):
+        bullet = paragraph(section("### 13.6 Network use"), self.BULLET)
+        self.assertIn("send nothing", bullet)
+        self.assertIn("never shows", bullet)
+
+    def test_18_lists_both_plugins_and_cargo_has_them(self):
+        table = "\n".join(section("## 18. Dependencies"))
+        cargo = read("src-tauri/Cargo.toml")
+        for name in ("tauri-plugin-notification", "tauri-plugin-window-state"):
+            self.assertIn(f"`{name}`", table)
+            self.assertIn(name, cargo)
+
+    def test_the_setting_key_is_the_codes(self):
+        self.assertIn('pub const NOTIFICATIONS: &str = "notifications";', read("src-tauri/src/settings.rs"))
+        self.assertIn("settings::NOTIFICATIONS,", read("src-tauri/src/models_cmd.rs"))
+        allow = paragraph(section("## 12. Storage"), "**0.0.6 changes no schema**")
+        self.assertIn("`notifications`", allow)
+
+    def test_security_and_readme_name_the_setting(self):
+        for rel in ("SECURITY.md", "README.md"):
+            self.assertIn("Tell me when something finishes", " ".join(read(rel).split()), rel)
+        self.assertIn("Tell me when something finishes", read("src/lib/words.ts"))
+
+
+class UndoDocs(unittest.TestCase):
+    """What the docs say about undoing a reply's file changes and about the Trash (0.4.0 B1) is
+    what the code does: the limits are read from checkpoint.rs, the files named exist, and no doc
+    still says deleted files skip the trash."""
+
+    CHECKPOINT = "crates/tools/src/checkpoint.rs"
+
+    def rust_number(self, name: str) -> str:
+        found = re.search(rf"pub const {name}: \w+ =\s*([^;]+);", read(self.CHECKPOINT))
+        if found is None:
+            raise AssertionError(f"{self.CHECKPOINT}: no `pub const {name}`")
+        return found.group(1).strip()
+
+    def test_the_limits_the_docs_state_are_the_code_s(self):
+        self.assertEqual(self.rust_number("MAX_FILE_BYTES"), "100 * 1024 * 1024")
+        self.assertEqual(self.rust_number("KEEP_MS"), "30 * 24 * 60 * 60 * 1000")
+        self.assertEqual(self.rust_number("MAX_TOTAL_BYTES"), "2 * 1024 * 1024 * 1024")
+        bullet = paragraph(section("### 9.3 Built-in servers"), "- *Deletes go to the Trash")
+        for stated in ("100 MiB", "30 days", "2 GiB"):
+            self.assertIn(stated, bullet)
+
+    def test_the_architecture_names_files_that_exist(self):
+        bullet = paragraph(section("### 9.3 Built-in servers"), "- *Deletes go to the Trash")
+        for path in backticked(bullet):
+            if path.startswith("crates/"):
+                self.assertTrue((ROOT / path).is_file(), path)
+        self.assertIn(self.CHECKPOINT, bullet)
+        self.assertIn("crates/tools/src/files.rs", bullet)
+
+    def test_no_doc_says_deleted_files_skip_the_trash(self):
+        for rel in ("ARCHITECTURE.md", "SECURITY.md", "README.md", "crates/agent/src/prompt.rs"):
+            self.assertNotIn("do not go to the trash", flat(read(rel)), rel)
+
+    def test_the_replacing_text_does_not_promise_an_app_note(self):
+        text = flat(read("ARCHITECTURE.md"))
+        self.assertNotIn("the new turn starts with an app note listing them", text)
+        self.assertIn("the app lists them and asks before running again", text)
+
+    def test_security_says_the_copies_stay_here_and_go_with_the_chat(self):
+        text = flat(read("SECURITY.md"))
+        self.assertIn("the app keeps a copy of each file the model changes or deletes", text)
+
+    def test_the_trash_crate_is_in_the_dependency_table(self):
+        self.assertRegex(read("ARCHITECTURE.md"), r"\| `trash` \| 5\.4 \|")
+
+
+class DictationDocs(unittest.TestCase):
+    """What the docs say about speaking instead of typing (0.4.0, roadmap B2) is what its code
+    does: the limits are read from the code, the engine listens where the launch code says, no
+    recording reaches a file, ARCHITECTURE.md 7.12 names only files that exist and every module
+    of `src-tauri/src/dictate/`, and the preview harness's README names the mock's flags."""
+
+    PARTS = {
+        "README.md": "## Speaking instead of typing",
+        "SECURITY.md": "## Speaking instead of typing (0.4.0)",
+        "ARCHITECTURE.md": "### 7.12 Speaking instead of typing (0.4.0)",
+    }
+    TRANSCRIBE = "src-tauri/src/dictate/transcribe.rs"
+
+    def part(self, rel: str) -> str:
+        return doc_section(rel, self.PARTS[rel])
+
+    def rust_u64(self, name: str) -> str:
+        found = re.search(rf"pub const {name}: u64 = ([^;]+);", read(self.TRANSCRIBE))
+        self.assertIsNotNone(found, f"{self.TRANSCRIBE}: no `pub const {name}: u64`")
+        return found.group(1).strip()
+
+    def test_every_doc_says_recordings_are_not_kept(self):
+        for rel in self.PARTS:
+            self.assertIn("Recordings are not kept", self.part(rel), rel)
+
+    def test_the_limits_the_docs_give_are_the_codes(self):
+        self.assertEqual(self.rust_u64("MAX_RECORD_SECONDS"), "300")
+        self.assertEqual(self.rust_u64("MAX_AUDIO_SECONDS"), "600")
+        self.assertEqual(self.rust_u64("MAX_FILE_BYTES"), "32 * 1024 * 1024")
+        self.assertIn("export const MAX_RECORD_SECONDS = 300;", read("src/lib/dictate/recorder.ts"))
+        self.assertIn("export const MAX_AUDIO_BYTES = 32 * 1024 * 1024;", read("src/components/AudioChip.tsx"))
+        for rel in self.PARTS:
+            self.assertIn("32 MB", self.part(rel), rel)
+        for rel in ("SECURITY.md", "ARCHITECTURE.md"):
+            self.assertIn("5 minutes", self.part(rel), rel)
+            self.assertIn("10 minutes", self.part(rel), rel)
+        for words in ("`MAX_RECORD_SECONDS`", "`MAX_AUDIO_SECONDS`", "`MAX_FILE_BYTES`", "`KEEP_LOADED`"):
+            self.assertIn(words, self.part("ARCHITECTURE.md"))
+        self.assertIn("pub const KEEP_LOADED: Duration = Duration::from_secs(5 * 60);", read("src-tauri/src/dictate/engine.rs"))
+
+    def test_the_dictation_engine_listens_where_the_launch_code_says(self):
+        launch = read("crates/runtime/src/llama/launch.rs")
+        found = re.search(r'pub fn build_args\(.*?"--host",\s*"([^"]+)"', launch, re.S)
+        self.assertIsNotNone(found, "launch.rs: build_args no longer passes --host")
+        host = found.group(1)
+        engine = read("src-tauri/src/dictate/engine.rs")
+        for call in ("runtime::free_loopback_port()", "runtime::random_api_key()", "runtime::start(spec"):
+            self.assertIn(call, engine, "the dictation engine no longer starts through the chat's start code")
+        for rel in ("SECURITY.md", "ARCHITECTURE.md"):
+            text = self.part(rel)
+            for words in (host, "random port", "key", "only the app's rust code"):
+                self.assertIn(words, text.lower(), rel)
+            others = set(re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", text)) - {host}
+            self.assertEqual(others, set(), f"{rel}: the dictation engine listens on {host} only")
+            self.assertNotIn("localhost", text, rel)
+
+    def test_no_recording_reaches_a_file(self):
+        folder = ROOT / "src-tauri" / "src" / "dictate"
+        product = [f for f in sorted(folder.glob("*.rs")) if not f.name.endswith("_tests.rs")]
+        self.assertGreater(len(product), 5)
+        for f in product:
+            code = f.read_text(encoding="utf-8")
+            code = code.split("\n#[cfg(test)]\n", 1)[0]
+            for banned in ("std::fs::write", "tokio::fs::write", "fs::write(", "File::create", "OpenOptions", "tempfile"):
+                self.assertNotIn(banned, code, f"{f.name} must not write {banned}")
+
+    def test_7_12_names_only_files_that_exist_and_every_dictate_module(self):
+        text = self.part("ARCHITECTURE.md")
+        named = named_paths(text)
+        self.assertGreater(len(named), 10)
+        for token in named:
+            self.assertTrue((ROOT / token.rstrip("/")).exists(), f"7.12 names {token}, which does not exist")
+        folder = ROOT / "src-tauri" / "src" / "dictate"
+        for f in sorted(folder.glob("*.rs")):
+            if f.name.endswith("_tests.rs"):
+                continue
+            self.assertIn(f"`src-tauri/src/dictate/{f.name}`", text, f"7.12: name src-tauri/src/dictate/{f.name}")
+
+    def test_the_five_commands_are_listed_and_granted_to_the_main_window(self):
+        listed = [line.strip() for line in read("src-tauri/commands.list").splitlines() if line.strip().startswith("dictate_")]
+        self.assertEqual(listed, ["dictate_status", "dictate_download", "dictate_remove", "dictate_transcribe", "dictate_cancel"])
+        main = read("src-tauri/capabilities/main.json")
+        text = self.part("ARCHITECTURE.md")
+        for command in listed:
+            self.assertIn(f'"allow-{command.replace("_", "-")}"', main)
+            self.assertIn(f"`{command}`", text)
+
+    def test_13_6_says_when_dictation_reaches_hugging_face(self):
+        lines = section("### 13.6 Network use")
+        row = paragraph(lines, "| Speaking instead of typing (0.4.0) |")
+        for words in ("Download", "`huggingface.co`", "SHA-256", "on a click", "loopback only"):
+            self.assertIn(words, row)
+        bullet = paragraph(lines, "- **Speaking instead of typing (0.4.0).**")
+        self.assertIn("send nothing", bullet)
+
+    def test_the_catalog_entry_the_docs_name_is_the_catalogs(self):
+        entries = json.loads(read("catalog/models.json"))["dictation"]
+        self.assertEqual(len(entries), 1)
+        entry = next(iter(entries.values()))
+        for rel in self.PARTS:
+            self.assertIn(entry["name"], self.part(rel), rel)
+        self.assertIn(f"`{entry['repo']}`", self.part("ARCHITECTURE.md"))
+        self.assertIn(f"`{entry['family']}`", self.part("ARCHITECTURE.md"))
+
+    def test_the_preview_readme_names_every_dictation_flag(self):
+        mock = read("e2e/preview/mock/ipc.ts")
+        readme = read("e2e/preview/README.md")
+        self.assertIn('dictateQuery.get("dictate")', mock)
+        values = set(re.findall(r'dictateFlag (?:===|!==) "([a-z]+)"', mock))
+        self.assertGreaterEqual(len(values), 3)
+        for value in sorted(values):
+            self.assertIn(f"`?dictate={value}`", readme, f"e2e/preview/README.md: name ?dictate={value}")
+        self.assertIn("`__preview.finishDictateDownload()`", readme)
 
 if __name__ == "__main__":
     unittest.main()

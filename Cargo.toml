@@ -18,7 +18,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -53,6 +53,10 @@ tauri-plugin-dialog = "2.8"
 tauri-plugin-opener = "2.7"
 tauri-plugin-single-instance = "2.5"
 tauri-plugin-clipboard-manager = "2.5"
+# System notices when a long job ends (src-tauri/src/attention.rs). Rust only; no webview permission.
+tauri-plugin-notification = "2"
+# Remembers the main window's size and position. Rust only; no webview permission.
+tauri-plugin-window-state = "2"
 
 # Text (Task RW3): a clip's first line is cut between graphemes, and voice names are kept and
 # compared in one Unicode form (NFC). Both are already in the lock and the notices, through
@@ -97,6 +101,10 @@ jsonschema = { version = "0.61", default-features = false }
 sha2 = "0.11"
 similar = "3.2"
 dunce = "1.0"
+# Moves deleted files and folders to the system Trash (Windows Recycle Bin, macOS Trash)
+# instead of removing them for good (9.3). On macOS the code selects NSFileManager (never
+# the Finder/osascript default), so no helper process starts.
+trash = "5.4"
 regex = "1"
 uuid = { version = "1", features = ["v4"] }
 rand = "0.9"

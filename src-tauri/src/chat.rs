@@ -14,7 +14,7 @@ use crate::error::{AppError, AppResult};
 use crate::state::{AppState, Generation};
 use crate::turns::TurnStreamEvent;
 
-const NEW_CHAT_TITLE: &str = "New chat";
+pub(crate) const NEW_CHAT_TITLE: &str = "New chat";
 
 /// Extracts the plain text of a stored message.
 pub fn text_of(content: &serde_json::Value) -> String {
@@ -30,7 +30,7 @@ pub fn text_of(content: &serde_json::Value) -> String {
     }
 }
 
-fn text_content(text: &str) -> serde_json::Value {
+pub(crate) fn text_content(text: &str) -> serde_json::Value {
     json!([{ "type": "text", "text": text }])
 }
 
@@ -138,11 +138,11 @@ const TURN_RUNNING: &str = "turn-running";
 /// [0.0.7 P6a review] before anything slow, so a Stop pressed meanwhile finds the turn; it is
 /// given back when dropped, also on an early error. The main window is told which chat holds
 /// it ([`TURN_RUNNING`]), and can ask after a reload ([`running_turn`]).
-struct TurnSlot<'a> {
+pub(crate) struct TurnSlot<'a> {
     generation: &'a Generation,
     id: u64,
     chat_id: store::ChatId,
-    cancel: CancellationToken,
+    pub(crate) cancel: CancellationToken,
     /// Where to say so; `None` in tests. Borrowed, never a clone: the tests drop slots, and
     /// dropping an owned handle would link Tauri's menu code, and with it muda's About box
     /// (`TaskDialogIndirect`, only in Common Controls 6), into the library's test program,
@@ -152,7 +152,7 @@ struct TurnSlot<'a> {
 }
 
 impl<'a> TurnSlot<'a> {
-    fn take(
+    pub(crate) fn take(
         generation: &'a Generation,
         chat_id: store::ChatId,
         app: Option<&'a tauri::AppHandle>,
@@ -259,7 +259,7 @@ where
     stored
 }
 
-fn chat_dto(c: &store::Chat) -> ChatDto {
+pub(crate) fn chat_dto(c: &store::Chat) -> ChatDto {
     ChatDto {
         id: c.id,
         title: c.title.clone(),
@@ -320,7 +320,17 @@ async fn message_dto(state: &AppState, m: &store::Message) -> AppResult<MessageD
         tool_calls: tool_calls_of(&m.content),
         tool_result: tool_result_of(&m.content),
         mentions: crate::mentions::mention_refs(&m.content),
+        carried_from: carried_from_of(&m.content),
+        changes: None,
     })
+}
+
+/// [0.4.0 A3] The chat a message says its chat carries on from (see `carry_over`).
+pub(crate) fn carried_from_of(content: &serde_json::Value) -> Option<String> {
+    content
+        .as_array()?
+        .iter()
+        .find_map(|p| p.get("carried_from")?.as_str().map(str::to_owned))
 }
 
 fn tool_calls_of(content: &serde_json::Value) -> Vec<crate::dto::ToolCallDto> {
@@ -430,6 +440,18 @@ pub async fn get_chat(
     for m in &path {
         messages.push(message_dto(&state, m).await?);
     }
+    // [0.4.0 B1] What each reply on the shown branch did to files, on its first message.
+    {
+        let cp = state.checkpoints.clone();
+        let replies = tokio::task::spawn_blocking(move || cp.replies(chat_id.0))
+            .await
+            .unwrap_or_default();
+        for r in replies {
+            if let Some(m) = messages.iter_mut().find(|m| m.id.0 == r.first_message_id) {
+                m.changes = Some(r.into());
+            }
+        }
+    }
     let mut dto = chat_dto(&chat);
     // [0.0.4 profile] Thinking as the next turn has it: the user's choice, else the
     // model's tested settings, else on.
@@ -479,7 +501,7 @@ async fn earlier_summary(
 /// "[App note]" markers bracketed, control and tag characters and the default-ignorable
 /// code points assigned to nothing (those reserved ones included) escaped, and other
 /// hidden characters escaped only in and right next to a marker or a split block tag.
-fn visible_summary(text: &str) -> String {
+pub(crate) fn visible_summary(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in policy::sanitize::visible(&text.replace("\r\n", "\n")).chars() {
         if matches!(c, '\u{00AD}' | '\u{034F}') {
@@ -526,6 +548,9 @@ pub async fn delete_chat(
         }
     }
     state.store.delete_chat(chat_id).await?;
+    // [0.4.0 B1] The copies kept for undoing its file changes go with it.
+    let cp = state.checkpoints.clone();
+    let _ = tokio::task::spawn_blocking(move || cp.delete_chat(chat_id.0)).await;
     Ok(())
 }
 
@@ -1582,6 +1607,20 @@ mod tests {
         let body = body.split_once('{').unwrap().1;
         let first = body.lines().map(str::trim).find(|l| !l.is_empty()).unwrap();
         assert_eq!(first, "crate::commands::only_main_window(window.label())?;");
+    }
+
+    /// [0.4.0 B1] A message carries `changes` only when its reply changed files, and the
+    /// webview calls the undo command by this name.
+    #[test]
+    fn the_message_dto_carries_changes_only_when_there_are_some() {
+        let src = include_str!("dto.rs").replace("\r\n", "\n");
+        assert!(src.contains(
+            "#[serde(skip_serializing_if = \"Option::is_none\")]\n    pub changes: Option<ReplyChangesDto>,"
+        ));
+        assert!(
+            include_str!("../../src/lib/ipc.ts")
+                .contains("invoke<UndoReport>(\"undo_reply_changes\", { chatId, firstMessageId })")
+        );
     }
 
     /// [0.0.7 P6] `copyAttachments` as the webview sends it (src/lib/ipc.ts `CopyAttachments`).

@@ -1273,6 +1273,40 @@ mod tests {
         assert!(out.joined_text().contains("Timed out after 1 s"));
     }
 
+    /// 0.4.0 A6: the Kill button cancels a child of the call's token. That alone ends the
+    /// command; the parent (the turn) lives on.
+    #[tokio::test]
+    async fn a_child_token_cancelled_alone_ends_the_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let s = server(&[]);
+        let c = chat(&root);
+        let a = describe(&s, &c, json!({"command": "sleep 30"})).await;
+        let parent = CancellationToken::new();
+        let child = parent.child_token();
+        let c2 = child.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            c2.cancel();
+        });
+        let t0 = Instant::now();
+        let out = s
+            .call(
+                "run_command",
+                &Map::new(),
+                &a,
+                CallContext {
+                    chat: c,
+                    cancel: child,
+                    progress: None,
+                },
+            )
+            .await;
+        assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
+        assert!(out.joined_text().starts_with("Stopped by the user"));
+        assert!(!parent.is_cancelled());
+    }
+
     #[tokio::test]
     async fn working_folder_and_read_paths_are_sandboxed() {
         let dir = tempfile::tempdir().unwrap();
@@ -1897,6 +1931,10 @@ mod windows_tests {
     use tokio_util::sync::CancellationToken;
 
     async fn run(command: &str) -> String {
+        run_with(command, CancellationToken::new()).await
+    }
+
+    async fn run_with(command: &str, cancel: CancellationToken) -> String {
         let dir = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(dir.path()).unwrap();
         let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
@@ -1952,12 +1990,30 @@ mod windows_tests {
                 &action,
                 CallContext {
                     chat: c,
-                    cancel: CancellationToken::new(),
+                    cancel,
                     progress: None,
                 },
             )
             .await;
         out.joined_text()
+    }
+
+    /// 0.4.0 A6: the Kill button cancels a child of the call's token. That alone ends the
+    /// command; the parent (the turn) lives on.
+    #[tokio::test]
+    async fn a_child_token_cancelled_alone_ends_the_command() {
+        let parent = CancellationToken::new();
+        let child = parent.child_token();
+        let c2 = child.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            c2.cancel();
+        });
+        let t0 = std::time::Instant::now();
+        let text = run_with("Start-Sleep -Seconds 30", child).await;
+        assert!(t0.elapsed() < std::time::Duration::from_secs(10), "{text}");
+        assert!(text.starts_with("Stopped by the user"), "{text}");
+        assert!(!parent.is_cancelled());
     }
 
     #[tokio::test]

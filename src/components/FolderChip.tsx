@@ -152,7 +152,7 @@ export function useWorkingFolderName(chatId: number | null): string | null {
 }
 
 /** Opens the Tools panel of the header the chip is in, as a click on its own button would. */
-function openToolsPanel(from: HTMLElement | null) {
+export function openToolsPanel(from: HTMLElement | null) {
   const scope: ParentNode = from?.closest("header") ?? document;
   scope.querySelector<HTMLButtonElement>('button[title="Tools for this chat"]')?.click();
 }

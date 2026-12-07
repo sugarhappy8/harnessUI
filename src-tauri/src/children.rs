@@ -20,6 +20,9 @@ pub struct Children {
     /// its own: recording or forgetting it never touches the chat model's pid, and the
     /// reverse.
     voice: Mutex<Option<u32>>,
+    /// 0.4.0 speaking instead of typing: the dictation engine's llama-server pid, in a slot
+    /// of its own beside the chat model's and the voice engine's.
+    dictate: Mutex<Option<u32>>,
 }
 
 impl Children {
@@ -60,6 +63,7 @@ impl Children {
             registry,
             tracked: Mutex::new(None),
             voice: Mutex::new(None),
+            dictate: Mutex::new(None),
         }
     }
 
@@ -142,6 +146,22 @@ pub fn untrack_voice(app: &AppHandle, pid: u32) {
     }
 }
 
+/// 0.4.0: records the dictation engine's running llama-server, in its own slot, so a
+/// crashed app's successor can stop it too.
+pub fn track_dictate(app: &AppHandle, pid: u32, exe: &Path) {
+    if let Some(children) = app.try_state::<Children>() {
+        children.track_in(&children.dictate, pid, exe);
+    }
+}
+
+/// 0.4.0: forgets the dictation engine's llama-server `pid` once it has stopped. A newer one
+/// recorded since stays.
+pub fn untrack_dictate(app: &AppHandle, pid: u32) {
+    if let Some(children) = app.try_state::<Children>() {
+        children.untrack_in(&children.dictate, pid);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,6 +172,7 @@ mod tests {
             registry: Some(ChildRegistry::open(scratch.path().join("children.json"))),
             tracked: Mutex::new(None),
             voice: Mutex::new(None),
+            dictate: Mutex::new(None),
         }
     }
 
@@ -205,6 +226,21 @@ mod tests {
             reopened.records().iter().map(|r| r.pid).collect::<Vec<_>>(),
             [VOICE + 20]
         );
+
+        // 0.4.0: the dictation engine's server is a third, beside both.
+        const DICTATE: u32 = 4_000_100;
+        c.track_in(&c.tracked, CHAT, exe);
+        c.track_in(&c.dictate, DICTATE, exe);
+        assert_eq!(recorded(&c), [CHAT, VOICE + 20, DICTATE]);
+        c.track_in(&c.dictate, DICTATE + 10, exe);
+        assert_eq!(recorded(&c), [CHAT, VOICE + 20, DICTATE + 10]);
+        c.untrack_in(&c.dictate, DICTATE);
+        assert_eq!(recorded(&c), [CHAT, VOICE + 20, DICTATE + 10]);
+        c.untrack_in(&c.voice, VOICE + 20);
+        c.untrack_in(&c.tracked, CHAT);
+        assert_eq!(recorded(&c), [DICTATE + 10]);
+        c.untrack_in(&c.dictate, DICTATE + 10);
+        assert_eq!(recorded(&c), Vec::<u32>::new());
     }
 
     /// The chat model's own functions keep to the chat model's slot.
@@ -217,10 +253,13 @@ mod tests {
             let body = &body[..body.find("\n}\n").expect("the end of the function")];
             assert!(body.contains("children.tracked"), "{start}");
             assert!(!body.contains("voice"), "{start}");
+            assert!(!body.contains("dictate"), "{start}");
         }
         for (start, slot) in [
             ("pub fn track_voice(", "&children.voice"),
             ("pub fn untrack_voice(", "&children.voice"),
+            ("pub fn track_dictate(", "&children.dictate"),
+            ("pub fn untrack_dictate(", "&children.dictate"),
         ] {
             let body = &source[source.find(start).expect(start)..];
             let body = &body[..body.find("\n}\n").expect("the end of the function")];

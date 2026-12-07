@@ -1787,6 +1787,34 @@ pub async fn list_server_tools(
         .collect())
 }
 
+/// A server's own title for one of its tools, for the tool cards. Display only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolTitleDto {
+    pub exposed: String,
+    pub title: String,
+}
+
+/// The tools that came with a title, under their exposed names.
+fn titled(tools: &[mcp_host::RegisteredTool]) -> Vec<ToolTitleDto> {
+    tools
+        .iter()
+        .filter_map(|t| {
+            t.title.as_ref().map(|title| ToolTitleDto {
+                exposed: t.exposed.clone(),
+                title: title.clone(),
+            })
+        })
+        .collect()
+}
+
+/// Titles the servers gave their tools (read-only; the cards use them instead of the
+/// raw `server__tool` name).
+#[tauri::command]
+pub async fn list_tool_titles(state: State<'_, AppState>) -> AppResult<Vec<ToolTitleDto>> {
+    Ok(titled(&state.host.tools()))
+}
+
 #[tauri::command]
 pub async fn set_chat_tools(
     state: State<'_, AppState>,
@@ -1899,6 +1927,36 @@ mod tests {
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn only_titled_tools_are_listed_under_their_exposed_names() {
+        let tool = |exposed: &str, title: Option<&str>| mcp_host::RegisteredTool {
+            exposed: exposed.into(),
+            server: "gh".into(),
+            original: "x".into(),
+            title: title.map(Into::into),
+            def: mcp_host::ToolDef {
+                name: exposed.into(),
+                description: String::new(),
+                input_schema: json!({"type": "object"}),
+                destructive: None,
+                read_only: None,
+            },
+            fingerprint: String::new(),
+            schema_error: None,
+        };
+        let got = titled(&[
+            tool("gh__create_issue", Some("Create an issue")),
+            tool("gh__plain", None),
+        ]);
+        assert_eq!(
+            got,
+            vec![ToolTitleDto {
+                exposed: "gh__create_issue".into(),
+                title: "Create an issue".into()
+            }]
+        );
     }
 
     /// D10 as changed on 2026-11-11: files and skills always; the browser when one is

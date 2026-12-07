@@ -12,9 +12,11 @@ import { ArrowUp, AtSign, FileText, Loader2, Paperclip, Square, X } from "lucide
 import type { DocumentInput, ImageInput, MentionHit, MentionInput } from "../lib/types";
 import { COMPOSE_IMAGES_EVENT, type ComposeImagesDetail } from "../lib/composeImages";
 import { resolveMentions, searchMentions } from "../lib/ipc";
-import { COMPOSER_WORDS } from "../lib/words";
+import { COMPOSER_WORDS, DICTATE } from "../lib/words";
+import { useDictate } from "../store/dictate";
 import { type Draft, editDraft, editDraftById, holdDraft, releaseDraft, useDraft } from "../store/drafts";
 import { ApprovalHint } from "./AllowAllButton";
+import { AUDIO_EXTENSIONS, AudioChip, isAudioFile, withAudios } from "./AudioChip";
 import { ATTACHMENT_CHIP, CHIP_REMOVE, PICTURE_REMOVE } from "./chatStyles";
 import { messagePlaceholder, useWorkingFolderName } from "./FolderChip";
 import { dropNoteText, useDroppedPrograms } from "./useDroppedPrograms";
@@ -27,6 +29,7 @@ import {
   optionId,
   removeToken,
 } from "./MentionPicker";
+import { DictateLine, MicButton, placeSpoken, useDictateKeys } from "./MicButton";
 import { COMPOSER_CHIP } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
 
@@ -170,6 +173,11 @@ function messageOf(err: unknown): string {
 export function Composer(props: {
   busy: boolean;
   disabledReason: string | null;
+  /** [0.4.0 A3] Why a message cannot go yet but will: the model is loading. Send is on and the
+   *  message waits in the box, sent once this is null (cancelled by Don't send, by opening
+   *  another chat, or, when `disabledReason` takes its place, kept in the box with a note).
+   *  `disabledReason` still blocks. */
+  holdReason?: string | null;
   /** [0.3.0 F3] Why a message with a picture cannot be sent (the chat's model reads none);
    *  null when it can. Shown under the attached pictures, and only Send is off: the text can
    *  still be changed and the pictures removed. `disabledReason` comes first: one reason shows
@@ -191,7 +199,7 @@ export function Composer(props: {
   // for (`editDraftById`), since another chat may be open by then, or the first screen's draft
   // may have gone to the chat made for it.
   const draft = useDraft(chatId);
-  const { text, images, documents, chips } = draft;
+  const { text, images, documents, chips, audios } = draft;
   const picturesOff = images.length > 0 && props.disabledReason === null ? (props.picturesReason ?? null) : null;
   const setDraft = useCallback((change: (draft: Draft) => Draft) => editDraft(chatId, change), [chatId]);
   const setText = useCallback<Dispatch<SetStateAction<string>>>(
@@ -199,6 +207,25 @@ export function Composer(props: {
     [setDraft],
   );
   const ref = useRef<HTMLTextAreaElement>(null);
+  // [0.4.0 A3] Send was pressed while the model loads: the message waits (it stays in the box,
+  // which is read only meanwhile) and goes when the hold ends. `unsent`: the model did not
+  // become ready, so it did not go.
+  // `fired`: the hold has ended and the message is being sent (see the effect below).
+  const [queued, setQueued] = useState<{ chatId: number | null; fired: boolean } | null>(null);
+  const [unsent, setUnsent] = useState(false);
+  // [0.4.0 B2] Words heard (the microphone, an attached audio file) go in at the caret. They are
+  // for the person to check, so a message still waiting for the model to load does not go with
+  // them unseen: the wait is called off (Send again sends it), and the "did not send" line goes.
+  const setSpoken = useCallback(
+    (value: string) => {
+      setDraft((d) => ({ ...d, text: value, chips: chipsInText(d.chips, value) }));
+      setQueued((q) => (q && !q.fired ? null : q));
+      setUnsent(false);
+    },
+    [setDraft],
+  );
+  // No new recording while a message waits to be sent (its box is read only).
+  useDictateKeys("chat", ref, setSpoken, queued !== null);
   // [0.0.6 item 5] A program file dropped on the window puts its path in the box (rea installed).
   const dropped = useDroppedPrograms(chatId, ref, setText);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -210,6 +237,16 @@ export function Composer(props: {
   // [0.3.0 F3] A message is on its way: its mentions are being checked, or the app has not
   // said yet whether it takes it. Nothing more is sent meanwhile.
   const [sending, setSending] = useState(false);
+  // Another chat opened while the message waited: the queue is cancelled, and the message stays
+  // in its own chat's box. The hold ended in a refusal (the model failed to load): nothing is
+  // sent, and the box says so. Otherwise the message goes (`fired`).
+  if (queued && queued.chatId !== chatId) setQueued(null);
+  else if (queued && !queued.fired && !props.holdReason) {
+    if (props.disabledReason) {
+      setQueued(null);
+      setUnsent(true);
+    } else setQueued({ ...queued, fired: true });
+  }
   // [0.3.0 F3] The picker belongs to the chat it was opened in: another chat starts without it.
   const [shownChat, setShownChat] = useState(chatId);
   if (shownChat !== chatId) {
@@ -296,7 +333,10 @@ export function Composer(props: {
       editDraftById(id, (d) => (d.problem === null ? d : { ...d, problem: null }));
       const all = [...(await files)];
       const imgs = all.filter((f) => f.type.startsWith("image/"));
-      const docs = all.filter((f) => !f.type.startsWith("image/"));
+      // [0.4.0 B2] Audio files are not documents: they wait for *Turn into text*.
+      const sounds = all.filter((f) => !f.type.startsWith("image/") && isAudioFile(f));
+      const docs = all.filter((f) => !f.type.startsWith("image/") && !isAudioFile(f));
+      if (sounds.length > 0) editDraftById(id, (d) => withAudios(d, sounds));
       // [0.3.0 F3] Each file by itself: one that cannot be read says why, and the others are
       // attached all the same.
       const [pictures, others] = await Promise.all([
@@ -353,9 +393,16 @@ export function Composer(props: {
   }, [setDraft, setText]);
 
   async function submit() {
+    // Whatever stopped this message from going, the box is not left waiting for it.
+    setQueued(null);
     const t = text.trim();
     if ((!t && images.length === 0 && documents.length === 0) || props.busy || props.disabledReason || sending) return;
     if (picturesOff !== null) return;
+    if (props.holdReason) {
+      setUnsent(false);
+      setQueued({ chatId, fired: false });
+      return;
+    }
     // Only chips whose `@name` is still in the text are sent.
     const mentions = chipsInText(chips, t).map((c) => c.input);
     const sent: Sent = { text, images, documents };
@@ -386,10 +433,22 @@ export function Composer(props: {
       // (the chat shows why) stays as it was written, with everything attached.
       if (!(await props.onSend(t, images, documents, mentions))) return;
       editDraftById(id, (d) => withoutSent(d, sent));
+      // [0.4.0 B2] The line about words heard goes with the message they were sent in.
+      if (useDictate.getState().notice?.where === "chat") useDictate.getState().dismissNotice();
     } finally {
       setSending(false);
     }
   }
+
+  // [0.4.0 A3] Sends the message that waited, exactly once, when the hold has ended.
+  const handled = useRef<object | null>(null);
+  useEffect(() => {
+    if (!queued?.fired || handled.current === queued) return;
+    handled.current = queued;
+    void submit();
+    // `submit` is this render's: it reads the text now in the box.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queued]);
 
   // [0.3.0 C3] Send's state: off while there is nothing to send or a reason holds it back, and
   // waiting (its spinner, `aria-busy`) while a message is on its way.
@@ -428,7 +487,7 @@ export function Composer(props: {
         {/* [0.3.0 C3] One card in two rows, as Studio's composer: what is attached and the text,
             then the buttons. It reads (and tabs) in the order it is seen. */}
         <div className="composer flex flex-col gap-2 rounded-2xl p-2.5">
-          {(images.length > 0 || documents.length > 0) && (
+          {(images.length > 0 || documents.length > 0 || audios.length > 0) && (
             <div
               role="group"
               aria-label={COMPOSER_WORDS.attachments}
@@ -469,6 +528,19 @@ export function Composer(props: {
                   </button>
                 </span>
               ))}
+              {audios.map((a) => (
+                <AudioChip
+                  key={a.id}
+                  audio={a}
+                  onText={(words) => {
+                    setDraft((d) => ({ ...d, audios: d.audios.filter((x) => x.id !== a.id) }));
+                    placeSpoken(ref.current, words, setSpoken);
+                    useDictate.getState().say("chat", DICTATE.checkIt);
+                  }}
+                  onProblem={(message) => setDraft((d) => ({ ...d, problem: message }))}
+                  onRemove={() => setDraft((d) => ({ ...d, audios: d.audios.filter((x) => x.id !== a.id) }))}
+                />
+              ))}
             </div>
           )}
           {/* [WW2 R2-22] What the box says about what was attached, or could not be: said
@@ -478,9 +550,20 @@ export function Composer(props: {
             {draft.cut && <span className="text-warning">{COMPOSER_WORDS.tooManyPictures(MAX_IMAGES)}</span>}
             {draft.filesCut && <span className="text-warning">{COMPOSER_WORDS.tooManyFiles(MAX_DOCUMENTS)}</span>}
             {draft.problem && <span className="text-danger">{draft.problem}</span>}
+            <DictateLine where="chat" />
             {picturesOff !== null && (
               <span id={reasonId} className="text-warning">
                 {picturesOff}
+              </span>
+            )}
+            {queued !== null && (
+              <span role="status" data-queued className="text-fg-muted">
+                {COMPOSER_WORDS.queued}
+              </span>
+            )}
+            {unsent && queued === null && (
+              <span data-queue-unsent className="text-warning">
+                {COMPOSER_WORDS.queueDropped}
               </span>
             )}
           </div>
@@ -519,8 +602,13 @@ export function Composer(props: {
             aria-expanded={pickerOpen && hits.length > 0}
             aria-controls={pickerOpen && hits.length > 0 ? listId : undefined}
             aria-activedescendant={pickerOpen && hits.length > 0 ? optionId(listId, active) : undefined}
+            readOnly={queued !== null}
+            aria-readonly={queued !== null || undefined}
             onChange={(e) => {
               const value = e.target.value;
+              setUnsent(false);
+              // [0.4.0 B2] The line about words heard goes once the text is changed.
+              if (useDictate.getState().notice?.where === "chat") useDictate.getState().dismissNotice();
               // A chip whose `@name` was deleted from the text is dropped.
               setDraft((d) => ({ ...d, text: value, chips: chipsInText(d.chips, value) }));
               track(value, e.target.selectionStart);
@@ -569,7 +657,7 @@ export function Composer(props: {
             // prompt does), where the browser can size a field by its content; elsewhere it has
             // a row for each line written.
             rows={Math.min(8, Math.max(1, text.split("\n").length))}
-            placeholder={props.disabledReason ?? messagePlaceholder(workingFolderName)}
+            placeholder={props.disabledReason ?? props.holdReason ?? messagePlaceholder(workingFolderName)}
             className="field-sizing-content max-h-48 w-full resize-none bg-transparent px-1.5 py-1 text-[15px] leading-relaxed outline-none placeholder:text-fg-muted"
           />
           {dropped.notes.length > 0 && (
@@ -600,7 +688,7 @@ export function Composer(props: {
             <button
               type="button"
               aria-label="Attach files"
-              title="Attach images, PDFs or text files"
+              title={DICTATE.file.attachTitle}
               onClick={() => fileInput.current?.click()}
               className={`${COMPOSER_CHIP} w-8 justify-center px-0 text-fg-muted hover:text-fg`}
             >
@@ -609,7 +697,7 @@ export function Composer(props: {
             <input
               ref={fileInput}
               type="file"
-              accept={[...IMAGE_TYPES, ...DOCUMENT_EXTENSIONS].join(",")}
+              accept={[...IMAGE_TYPES, ...DOCUMENT_EXTENSIONS, ...AUDIO_EXTENSIONS].join(",")}
               multiple
               hidden
               onChange={(e) => {
@@ -617,6 +705,7 @@ export function Composer(props: {
                 e.target.value = "";
               }}
             />
+            <MicButton where="chat" box={ref} setText={setSpoken} disabled={queued !== null} />
             {props.busy ? (
               <button
                 type="button"
@@ -632,6 +721,20 @@ export function Composer(props: {
               >
                 <Square size={13} fill="currentColor" aria-hidden />
               </button>
+            ) : queued !== null ? (
+              <>
+                <Loader2 size={16} className="ml-auto animate-spin text-fg-muted" aria-hidden />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQueued(null);
+                    ref.current?.focus();
+                  }}
+                  className={`${COMPOSER_CHIP} px-3`}
+                >
+                  {COMPOSER_WORDS.queuedCancel}
+                </button>
+              </>
             ) : (
               <button
                 type="button"
@@ -646,7 +749,7 @@ export function Composer(props: {
                 className="btn-primary ml-auto grid size-9 shrink-0 place-items-center rounded-full"
                 aria-label="Send"
                 aria-describedby={picturesOff !== null ? reasonId : undefined}
-                title="Send (Enter)"
+                title={props.holdReason ? COMPOSER_WORDS.queuedSendTitle : "Send (Enter)"}
               >
                 {sending ? (
                   <Loader2 size={16} className="animate-spin" aria-hidden />

@@ -83,6 +83,84 @@ pub struct MessageDto {
     /// For a user message: the files and definitions it mentioned (shown as chips).
     #[serde(default)]
     pub mentions: Vec<crate::mentions::MentionRef>,
+    /// [0.4.0 A3] The first line of a chat made by "Summarise and continue in a new chat": the
+    /// title of the chat it carries on from. The chat shows it as a note of the app, not as a
+    /// message the person wrote.
+    pub carried_from: Option<String>,
+    /// [0.4.0 B1] For the first message of a reply that changed files: what it changed, for
+    /// the "Undo file changes" row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changes: Option<ReplyChangesDto>,
+}
+
+/// [0.4.0 B1] What a reply did to files (`tools::checkpoint`). Paths are shown with
+/// invisible characters made visible, like the paths on approval cards.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplyChangesDto {
+    pub files: Vec<ChangedFileDto>,
+    pub others: Vec<OtherChangeDto>,
+    pub undone: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedFileDto {
+    pub path: String,
+    pub name: String,
+    /// `created`, `edited` or `deleted`.
+    pub change: &'static str,
+    /// A copy exists, so the file can be put back.
+    pub copy: bool,
+    pub trashed: bool,
+    pub undone: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OtherChangeDto {
+    /// `folderDeleted` or `moved`.
+    pub kind: &'static str,
+    pub path: String,
+    pub to: Option<String>,
+}
+
+impl From<tools::checkpoint::ReplyChanges> for ReplyChangesDto {
+    fn from(r: tools::checkpoint::ReplyChanges) -> Self {
+        use tools::checkpoint::{Change, OtherKind};
+        let see = |s: &str| policy::sanitize::visible(s);
+        Self {
+            files: r
+                .files
+                .into_iter()
+                .map(|f| ChangedFileDto {
+                    path: see(&f.path),
+                    name: see(&f.name),
+                    change: match f.change {
+                        Change::Created => "created",
+                        Change::Edited => "edited",
+                        Change::Deleted => "deleted",
+                    },
+                    copy: f.copy,
+                    trashed: f.trashed,
+                    undone: f.undone,
+                })
+                .collect(),
+            others: r
+                .others
+                .into_iter()
+                .map(|o| OtherChangeDto {
+                    kind: match o.kind {
+                        OtherKind::FolderDeleted => "folderDeleted",
+                        OtherKind::Moved => "moved",
+                    },
+                    path: see(&o.path),
+                    to: o.to.as_deref().map(see),
+                })
+                .collect(),
+            undone: r.undone,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -664,6 +742,14 @@ pub struct CatalogListEntry {
     pub installed_path: Option<String>,
     /// The user's own results with this file.
     pub results: Vec<YourResult>,
+    /// 0.4.0: whether the catalog's own estimate says it fits this computer (the first-run
+    /// rule). Not a measurement; the file's own fit is `fit`.
+    pub fits: bool,
+    /// 0.4.0: exactly one entry, the first that fits (the tested pick when there is one),
+    /// is the top pick; none when nothing fits.
+    pub top_pick: bool,
+    /// 0.4.0: the SPDX id of the entry's licence; the screen puts it in plain words.
+    pub licence_id: String,
 }
 
 /// 0.0.6 item 6 (WP10d): what the loaded model takes on its graphics device. JSON

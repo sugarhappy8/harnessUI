@@ -7,7 +7,7 @@ pub mod gguf;
 pub mod summary;
 
 pub use files::{RepoFile, RepoModels, Variant, classify, quant_label, quant_span};
-pub use fit::{FitInput, FitResult, Target, Verdict, check};
+pub use fit::{FitInput, FitResult, SearchEstimate, Target, Verdict, check, search_estimate};
 pub use gguf::{GgufError, GgufHeader, read_file};
 pub use summary::ModelSummary;
 pub mod arch;
@@ -30,6 +30,8 @@ pub mod placement;
 pub mod sd;
 // 0.3.0 Voice: whether a pair of files is a voice model, and the catalog's suggested ones.
 pub mod voice;
+// 0.4.0 speaking instead of typing: the catalog's speech-to-text models.
+pub mod dictate;
 pub use gguf::{TensorEntry, TensorShape, read_tensor_shapes, read_tensor_table};
 pub use layers::{LayerSize, LayerSizes};
 // 0.0.7 P1: the conversation memory as llama.cpp allocates it, layer by layer.

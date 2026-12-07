@@ -452,6 +452,15 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
     expect(screen.getByRole("menu").textContent).toContain("Used by another app");
   });
 
+  it("names a loaded catalog model by the catalog in the model menu (0.4.0)", async () => {
+    const { useApp } = await import("../store/app");
+    useApp.setState({ modelOptions: [{ ref: "local:/models/a.gguf", label: "a.gguf", source: "local", contextLength: null, friendlyName: "Fancy 4B" }] });
+    await show(status(), chat("local:/models/a.gguf"));
+    await openMenu();
+    expect(screen.getByRole("menu").textContent).toContain("Fancy 4B · runs on Graphics card (Vulkan)");
+    useApp.setState({ modelOptions: [] });
+  });
+
   it("shows the model file name and path with hidden and right-to-left characters as codes", async () => {
     const path = "/models/X-\u202Efuug.Q4_K_M.gguf\u200B";
     await show(status({ modelName: "X-\u202Efuug.Q4_K_M.gguf\u200B", modelPath: path }), chat(`local:${path}`));

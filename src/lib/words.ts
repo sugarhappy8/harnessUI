@@ -20,6 +20,7 @@ import type {
   Verdict as StudioVerdict,
 } from "../components/studio/types";
 import type { CantRunReason, ProcessorNote, VoicePair } from "../components/voice/types";
+import { goodAtWords, joinWords, licenseWords } from "./abilities";
 import { APP_NAME } from "./app";
 import { formatBytes, formatCount, formatEta } from "./format";
 import type {
@@ -48,6 +49,7 @@ import type {
   UsageNow,
   Verdict,
 } from "./types";
+import type { UndoReport } from "./types";
 
 /** Backends in plain words (D4). */
 export const BACKEND_WORDS: Record<BackendKind, string> = {
@@ -1931,6 +1933,12 @@ export const COMPOSER_WORDS = {
   /** [0.3.0 F3] Under the attached pictures, and why Send is off: the chat's local model was
    *  loaded without its picture file, and the app refuses a message with a picture then. */
   cantReadPictures: "This model can't read pictures",
+  /** [0.4.0 A3] Send pressed while the model loads: the line above the box, and its button. */
+  queued: "Your message will send when the model is ready.",
+  queuedCancel: "Don't send",
+  /** The model did not become ready: the message stayed in the box. */
+  queueDropped: "The model didn't load, so your message was not sent. It is still in the box.",
+  queuedSendTitle: "Send when the model is ready",
 } as const;
 
 /**
@@ -1976,6 +1984,209 @@ export const CHAT_WORDS = {
   /** [WW5 Q-1] The button at the start of the chat's top bar while the chat list is folded: its
    *  name and tooltip, with the shortcut that does the same (written as the sidebar's are). */
   showChats: "Show chats (Ctrl+B)",
+  /** [0.4.0 A3] Above the message box when the chat's model is not the one loaded. */
+  modelGate: {
+    group: "Model for this chat",
+    notLoaded: (name: string) => `${name} is not loaded.`,
+    load: (name: string) => `Load ${name}`,
+    loadHint: (name: string) =>
+      `Loads ${name} for this chat. The model that is loaded now is unloaded to make room.`,
+    continueWith: (name: string) => `Continue with ${name}`,
+    continueHint: (name: string) => `Switches this chat to ${name} from now on. Nothing is loaded.`,
+  },
+  /** [0.4.0 A3] The box's placeholder for the same state (the buttons above are the way out). */
+  notLoadedBox: (name: string) => `${name} is not loaded. Use a button above.`,
+  /** [0.4.0 A3] The visible word on the Regenerate button. */
+  regenerate: "Regenerate",
+  /** [0.4.0 A3] What the memory errors offer besides Model settings. */
+  tooLong: {
+    summarise: "Summarise and continue in a new chat",
+    summarising: "Summarising…",
+    summariseHint:
+      "Writes a summary of this chat and starts a new chat with it, your pinned instructions and the task.",
+    newChat: "Start a new chat",
+    editPins: "Edit pinned instructions",
+    chooseTools: "Choose tools",
+  },
+  /** [0.4.0 A3] The first line of a chat made by "Summarise and continue in a new chat" (the
+   *  title is the old chat's, hidden characters shown). The app stores the same sentence for the
+   *  chat's search (`carry_over.rs`, tested word for word). */
+  carriedNote: (title: string) =>
+    `This chat carries on from “${title}”. The earlier messages were summarised.`,
+} as const;
+
+/** [0.4.0 A2] The kinds of tool a card has an icon for. The first 14 are exactly the `group`
+ *  values of src-tauri/src/tool_catalog.rs; a tool from an MCP server is "mcp". */
+export type ToolKind =
+  | "files"
+  | "terminal"
+  | "git"
+  | "skills"
+  | "subagents"
+  | "coding_apps"
+  | "toolfinder"
+  | "browser"
+  | "computer"
+  | "outputs"
+  | "artifacts"
+  | "search"
+  | "task"
+  | "reverse"
+  | "mcp"
+  | "other";
+
+/** [0.4.0 A2] A built-in tool's name on its card, in one imperative form ("Run a command", as
+ *  the approval cards' titles are), with its kind. src/lib/toolNames.test.ts keeps this in step
+ *  with the app's tool catalog: a tool added there needs a name here. */
+export const TOOL_NAMES: Readonly<Record<string, { kind: ToolKind; name: string }>> = {
+  list_dir: { kind: "files", name: "List a folder" },
+  read_file: { kind: "files", name: "Read a file" },
+  search_files: { kind: "files", name: "Search in files" },
+  write_file: { kind: "files", name: "Write a file" },
+  edit_file: { kind: "files", name: "Edit a file" },
+  delete_file: { kind: "files", name: "Delete a file" },
+  make_folder: { kind: "files", name: "Make a folder" },
+  move_path: { kind: "files", name: "Move or rename" },
+  delete_folder: { kind: "files", name: "Delete a folder" },
+  run_command: { kind: "terminal", name: "Run a command" },
+  git_status: { kind: "git", name: "Check git status" },
+  git_diff: { kind: "git", name: "Compare git changes" },
+  git_log: { kind: "git", name: "Read git history" },
+  git_commit: { kind: "git", name: "Make a git commit" },
+  git_clone: { kind: "git", name: "Clone a git repository" },
+  git_pull: { kind: "git", name: "Pull git changes" },
+  git_push: { kind: "git", name: "Push git changes" },
+  load_skill: { kind: "skills", name: "Load a skill" },
+  read_skill_file: { kind: "skills", name: "Read a skill's file" },
+  run_subagent: { kind: "subagents", name: "Hand a task to a helper" },
+  ask_claude_code: { kind: "coding_apps", name: "Ask Claude Code" },
+  ask_codex: { kind: "coding_apps", name: "Ask Codex" },
+  find_tools: { kind: "toolfinder", name: "Look for a tool" },
+  call_tool: { kind: "toolfinder", name: "Use a tool" },
+  browser_navigate: { kind: "browser", name: "Open a web page" },
+  browser_snapshot: { kind: "browser", name: "Look at the page" },
+  browser_find: { kind: "browser", name: "Find on the page" },
+  browser_read_text: { kind: "browser", name: "Read the page's text" },
+  browser_click: { kind: "browser", name: "Click on the page" },
+  browser_type: { kind: "browser", name: "Type on the page" },
+  browser_fill_form: { kind: "browser", name: "Fill in a form" },
+  browser_press_key: { kind: "browser", name: "Press a key on the page" },
+  browser_screenshot: { kind: "browser", name: "Take a picture of the page" },
+  browser_back: { kind: "browser", name: "Go back a page" },
+  browser_capture_site: { kind: "browser", name: "Save a copy of a site" },
+  computer_screenshot: { kind: "computer", name: "Take a screenshot" },
+  computer_click: { kind: "computer", name: "Click on the screen" },
+  computer_move: { kind: "computer", name: "Move the pointer" },
+  computer_drag: { kind: "computer", name: "Drag on the screen" },
+  computer_scroll: { kind: "computer", name: "Scroll the screen" },
+  computer_type: { kind: "computer", name: "Type on the keyboard" },
+  computer_key: { kind: "computer", name: "Press a key" },
+  read_output: { kind: "outputs", name: "Read saved output" },
+  create_artifact: { kind: "artifacts", name: "Create an artifact" },
+  update_artifact: { kind: "artifacts", name: "Update an artifact" },
+  read_artifact: { kind: "artifacts", name: "Read an artifact" },
+  list_artifacts: { kind: "artifacts", name: "List the artifacts" },
+  web_search: { kind: "search", name: "Search the web" },
+  read_source: { kind: "search", name: "Read a search result" },
+  update_task: { kind: "task", name: "Update the task" },
+  open_binary: { kind: "reverse", name: "Open a program file" },
+  close_binary: { kind: "reverse", name: "Close the program file" },
+  binary_session: { kind: "reverse", name: "Check the open program file" },
+  binary_overview: { kind: "reverse", name: "Get an overview of the program file" },
+  list_procedures: { kind: "reverse", name: "List the functions" },
+  search_procedures: { kind: "reverse", name: "Search the functions" },
+  procedure_pseudo_code: { kind: "reverse", name: "Read a function as code" },
+  procedure_assembly: { kind: "reverse", name: "Read a function's machine code" },
+  procedure_info: { kind: "reverse", name: "Look up a function" },
+  procedure_callers: { kind: "reverse", name: "Find what calls a function" },
+  procedure_callees: { kind: "reverse", name: "Find what a function calls" },
+  procedure_references: { kind: "reverse", name: "Find uses of a function" },
+  list_strings: { kind: "reverse", name: "List the text strings" },
+  search_strings: { kind: "reverse", name: "Search the text strings" },
+  list_names: { kind: "reverse", name: "List the names" },
+  list_segments: { kind: "reverse", name: "List the sections" },
+  xrefs: { kind: "reverse", name: "Find cross-references" },
+  find_xrefs_to_name: { kind: "reverse", name: "Find uses of a name" },
+  get_call_graph: { kind: "reverse", name: "Map the calls" },
+  analyze_function: { kind: "reverse", name: "Analyse a function" },
+  batch_decompile: { kind: "reverse", name: "Read several functions as code" },
+  trace_call_path: { kind: "reverse", name: "Trace a call path" },
+  trace_feature: { kind: "reverse", name: "Trace a feature" },
+  inspect_analysis_view: { kind: "reverse", name: "Look at an analysis view" },
+  inspect_pe_imports: { kind: "reverse", name: "Inspect a program's imports" },
+  inspect_pe_resources: { kind: "reverse", name: "Inspect a program's resources" },
+  inspect_pe_certificates: { kind: "reverse", name: "Inspect a program's certificates" },
+  inspect_native_exports: { kind: "reverse", name: "Inspect a program's exports" },
+  inspect_binary_hardening: { kind: "reverse", name: "Check a program's protections" },
+  inspect_go_binary: { kind: "reverse", name: "Inspect a Go program" },
+  inspect_rust_binary: { kind: "reverse", name: "Inspect a Rust program" },
+  inspect_managed_artifact: { kind: "reverse", name: "Inspect a .NET or Java file" },
+  inspect_managed_members: { kind: "reverse", name: "List what is in a .NET or Java file" },
+  inspect_python_pyc: { kind: "reverse", name: "Inspect compiled Python" },
+  inspect_desktop_application: { kind: "reverse", name: "Inspect a desktop app" },
+  inspect_electron_fuses: { kind: "reverse", name: "Check an Electron app's switches" },
+  analyze_javascript_application: { kind: "reverse", name: "Analyse a JavaScript app" },
+};
+
+/**
+ * [0.4.0 A2] How a tool call's card names itself. A built-in tool has its plain name and kind;
+ * a tool from an MCP server has the server's own title when it gave one; anything else keeps the
+ * raw name, as the card always showed it. The names are the model's text: own entries only.
+ */
+export function toolLook(name: string, title?: string): { kind: ToolKind; name: string } {
+  if (Object.hasOwn(TOOL_NAMES, name)) {
+    const known = TOOL_NAMES[name];
+    if (known) return known;
+  }
+  if (title !== undefined && title !== "") return { kind: "mcp", name: title };
+  return { kind: name.includes("__") ? "mcp" : "other", name };
+}
+
+/** The most characters of a failure's reason the closed card shows. */
+const FAILURE_REASON_CHARS = 160;
+
+/** [0.4.0 A2] The words on a tool card that are not its name. */
+export const TOOL_CARD = {
+  /** Above the raw name, in the opened card. */
+  rawName: "Tool name",
+  /**
+   * Why a call failed, in one line for the closed card: the first line of its result that says
+   * something (an empty line and the app's "[Shortened: ...]" line do not). A command that
+   * stopped with an exit code says so, with the last line it printed. `null` when there is
+   * nothing to say.
+   */
+  failureReason(text: string): string | null {
+    const lines = text
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l !== "" && !l.startsWith("[Shortened:"));
+    const first = lines[0];
+    if (first === undefined) return null;
+    const exit = /^Exit code (\d+)/u.exec(first);
+    let reason = first;
+    if (exit) {
+      const last = lines.length > 1 ? lines[lines.length - 1] : undefined;
+      reason = `Stopped with exit code ${exit[1]}${last ? `: ${last}` : ""}`;
+    }
+    reason = reason.replace(/\s+/gu, " ");
+    return reason.length > FAILURE_REASON_CHARS ? `${reason.slice(0, FAILURE_REASON_CHARS - 1).trimEnd()}…` : reason;
+  },
+  /** The reply's speed, as the tooltip of the small gauge under it. */
+  speedTip: (tokensPerSecond: number) =>
+    `Speed: ${wordsPerSecond(tokensPerSecond)} (${tokensPerSecond.toFixed(1)} tokens/s)`,
+} as const;
+
+/** [0.4.0 A2] The approval card's two answers that last for the chat, each with a line under it
+ *  saying what it covers and for how long. The lines are not inside the buttons. */
+export const APPROVAL_CHOICES = {
+  tool: {
+    label: "Allow this tool in this chat",
+    help: "It won't ask again for the same kind of action here. This lasts until you close the app.",
+  },
+  everything: {
+    label: "Allow everything in this chat",
+    help: "Turns on Allow all for this chat. It still asks before deleting files, sending things in your name and other risky actions.",
+  },
 } as const;
 
 /** A result's name in Studio's gallery: "picture 2 of 4" among a run's results, "video" alone. */
@@ -3030,6 +3241,58 @@ export const VOICE_NAV = {
   title: "Voice (Ctrl+J)",
 } as const;
 
+/** Models → Browse (0.4.0): what it leads with, and what a search row says about a model it has
+ *  not read. The size and fit of a row are estimates from the model's size at the common
+ *  4-bit file; the repository's page has the exact ones. */
+export const BROWSE = {
+  recommended: GET_MODELS.recommended,
+  recommendedNote: "From the list that comes with this app. Free to download, and they run on this computer.",
+  popular: GET_MODELS.popular,
+  results: GET_MODELS.results,
+  noneFit: "None of the recommended models fits this computer. Search below for a smaller one.",
+  /** Recommended models shown before "Show N more". */
+  recommendedShown: 4,
+  showMore: (n: number) => `Show ${n} more`,
+  showFewer: GET_MODELS.showFewer,
+  details: "Details",
+  /** What a catalog model can do, as short labels on its card. */
+  capabilities: { tools: "Uses tools", vision: "Reads images", thinking: "Thinks first" } as Record<string, string>,
+  topPick: GET_MODELS.topPick,
+  installed: GET_MODELS.installed,
+  download: LOCAL_MODELS.download,
+  fitsEstimate: "Should fit this computer",
+  estimateWords: { green: "Should fit", yellow: "Tight fit", red: "Too big" } satisfies Record<Verdict, string>,
+  estimateAbout: (size: string) => `about ${size}`,
+  estimateNote:
+    "Sizes and fit are estimated from the model's size at the common 4-bit file. Open a model to see each file's real size.",
+  downloads: GET_MODELS.downloads,
+} as const;
+
+/** A catalog model's licence in plain words, by its SPDX id. An id this table does not know
+ *  says to check the licence: a raw id is never shown as if it were plain words. */
+export const LICENCE_PLAIN: Record<string, string> = {
+  "apache-2.0": LICENCE_BADGE.yes,
+  mit: LICENCE_BADGE.yes,
+  "bsd-2-clause": LICENCE_BADGE.yes,
+  "bsd-3-clause": LICENCE_BADGE.yes,
+  unknown: LICENCE_BADGE.unclear,
+};
+
+/** A licence id in plain words (`LICENCE_PLAIN`), the "check the licence" line when unknown. */
+export function licencePlain(id: string): string {
+  const key = id.toLowerCase();
+  return (Object.prototype.hasOwnProperty.call(LICENCE_PLAIN, key) ? LICENCE_PLAIN[key] : undefined) ?? LICENCE_BADGE.unclear;
+}
+
+/** A repository's page (0.4.0): the file marked as the best for this computer. */
+export const REPO_PAGE = {
+  best: "Best for this computer",
+  bestHint: "The largest file that fits comfortably in this computer's memory.",
+} as const;
+
+/** The chat header's model button with nothing loaded and no chat open. */
+export const MODEL_PICKER = { choose: "Choose a model" } as const;
+
 /** Every sentence the Voice section shows (design 6; each task of Voice adds its own here).
  *  Task W1: the section's shell and its first run. A download's own words (how far it got,
  *  Pause, Resume, Cancel, "Ready", *Use it*) are `STUDIO_DOWNLOADS`', as Voice shows a download
@@ -3070,6 +3333,8 @@ export const VOICE = {
     installed: GET_MODELS.installed,
     /** The model Voice speaks with now: nothing to download, nothing to *Use*. */
     inUse: "In use",
+    /** The mark on the first suggested model (0.4.0), as Studio's cards have it. */
+    topPick: GET_MODELS.topPick,
   },
   /** The clips: the list's name, what it says before any clip is made, and the button that
    *  reads the page of older ones. */
@@ -3478,7 +3743,47 @@ export const FIRST_RUN = {
   /** The banner's second line there (Task WW4), in place of the backend's "Get it in Voice.",
    *  which the button says: the chat waits. */
   chatLater: "You can set up the chat later in Settings.",
+  /** A row's lead and details lines are `firstRunLead` and `firstRunDetails`, below. */
+  /** Shown on a row only while another row is tested, so the contrast is true. */
+  untestedRow: "not yet tested on real hardware",
+  /** Said once under the list when no suggestion that fits has been tested. */
+  untestedAll:
+    "No suggestion has passed the tool-calling test on real hardware yet, so none is preselected automatically. Choose one above to download it.",
+  /** The caption under the selected row's quote. */
+  publisherQuote: "From the model's publisher",
+  /** The closing card: what the app offers after this screen. */
+  afterTitle: "After this",
+  afterChat: `${SECTION_TABS.chat} is where you talk to a model and let it use tools.`,
+  afterStudio: `${STUDIO_NAV.name} makes pictures and video.`,
+  afterVoice: `${VOICE_NAV.name} reads your text aloud and makes voices.`,
+  afterModels:
+    "Studio and Voice have their own Get models pages. Chat models are in the Models button in the sidebar, any time.",
 } as const;
+
+/** A first-run row's lead: what the model is good for, then its download size
+ *  ("Good for coding, using tools and long documents · 12.0 GB download"). At most three phrases. */
+export function firstRunLead(goodAt: readonly string[], totalBytes: number): string {
+  const words = goodAtWords(goodAt).slice(0, 3);
+  const first = words.length ? `Good for ${joinWords(words)}` : "A chat model";
+  return `${first} · ${formatBytes(totalBytes)} download`;
+}
+
+/** A first-run row's details line: file type, licence in words, and whether it fits. */
+export function firstRunDetails(s: {
+  quant: string;
+  license: string;
+  fits: boolean;
+  memoryNeeded: number;
+  installed: boolean;
+}): string {
+  const parts = [
+    s.quant,
+    licenseWords(s.license),
+    s.fits ? "fits this computer" : `needs about ${formatBytes(s.memoryNeeded)} of memory`,
+  ];
+  if (s.installed) parts.push("already downloaded");
+  return parts.join(" · ");
+}
 
 /** Settings → Voice (0.3.0 Task W4, design 6.7): the page after Studio. Opening it reads what
  *  is saved; each control sends its own change. Why a change was refused is the backend's words,
@@ -3532,6 +3837,64 @@ export const VOICE_SETTINGS = {
   make: VOICE.picker.make,
 } as const;
 
+/** Speaking instead of typing (0.4.0, roadmap B2): the microphone button in the chat box and in
+ *  Voice, the hold-to-talk keys, *Turn into text* on an audio file attached in the chat, and the
+ *  speech model's card in Voice → Get models. The backend's own errors keep their words
+ *  (src-tauri/src/dictate/errors.rs); these are the webview's. */
+export const DICTATE = {
+  button: {
+    speak: "Speak instead of typing",
+    stop: "Stop and turn into text",
+    working: "Turning your speech into text",
+  },
+  /** The button's tooltip: the keys to hold. */
+  shortcut: (mac: boolean) => `Hold ${mac ? "⌘ Shift Space" : "Ctrl Shift Space"} to speak`,
+  /** The keyboard shortcut sheet's row. */
+  shortcutRow: "Hold to speak instead of typing",
+  /** Under the box while it records: "Listening... 0:07". */
+  listening: (time: string) => `Listening... ${time}`,
+  listeningHint: "Click again, or let go of the keys, to finish. Esc throws it away.",
+  turning: "Turning your speech into text...",
+  /** After the words land in the box. */
+  checkIt: "Typed from your voice. Check it before you send.",
+  limit: "Stopped at 5 minutes. Turning what you said into text.",
+  needModel: (size: string) =>
+    `To type with your voice, get the free speech model (${size}) in Voice. It is a one-time download. After that it works with no internet, and your voice stays on this computer.`,
+  /** The button beside `needModel`: opens Voice → Get models. */
+  getModel: "Get the speech model",
+  /** `needModel` while no speech model is offered (the catalog has none this build can use). */
+  noOffer: "Speaking instead of typing needs a speech model, and none is offered right now. Update the app and try again.",
+  downloading: "The speech model is downloading. Try again once it is done.",
+  denied: (mac: boolean) =>
+    mac
+      ? "harnessUI can't use the microphone. Allow it in System Settings > Privacy & Security > Microphone, then try again."
+      : "harnessUI can't use the microphone. Allow it in Settings > Privacy & security > Microphone, then try again.",
+  noMicrophone: "No microphone found. Plug one in and try again.",
+  micBusy: "Another app is using the microphone. Close it there and try again.",
+  micFailed: "The microphone didn't start. Try again.",
+  dismiss: "Dismiss",
+  /** An audio file attached in the chat box. */
+  file: {
+    /** The Attach button's tooltip, now that it takes audio too. */
+    attachTitle: "Attach images, PDFs, text files or audio",
+    turnIntoText: "Turn into text",
+    working: "Turning into text...",
+    remove: (name: string) => `Remove ${name}`,
+    tooBig: (name: string) => `${name} is larger than 32 MB.`,
+    tooMany: (max: number) => `${max} audio files at most. The rest were not added.`,
+  },
+  /** The speech model's card in Voice → Get models. */
+  card: {
+    title: "Speak instead of typing",
+    intro: "Lets you speak instead of typing, in the chat and in Voice. Free, and it works with no internet once it is downloaded.",
+    from: VOICE.card.from,
+    download: VOICE.card.download,
+    installed: VOICE.card.installed,
+    remove: "Remove",
+    removeQuestion: "Remove the speech model? Speaking instead of typing stops working until you download it again.",
+  },
+} as const;
+
 /** The shared controls in `src/components/ui`. */
 export const UI = {
   close: "Close",
@@ -3568,4 +3931,99 @@ export const CRASH = {
     settings: "This page of Settings",
     voice: VOICE_NAV.name,
   },
+} as const;
+
+// 0.4.0 (A5): Settings -> General -> Notifications. The system notices themselves are made in
+// Rust (src-tauri/src/attention.rs) and never reach the page.
+export const NOTIFY_WORDS = {
+  heading: "Notifications",
+  label: "Tell me when something finishes",
+  help: "While harnessUI is behind other windows, a small notice says when a picture, a video or a download is ready, and when something is waiting for your approval. The notice never shows your chats, prompts or file names. Nothing is sent anywhere.",
+} as const;
+
+/** The terminal card's button that ends one command (0.4.0 A6). */
+export const COMMAND_WORDS = {
+  kill: "Stop this command",
+  stopping: "Stopping…",
+  killTip: "Ends only this command. The reply goes on and is told you stopped it.",
+  stoppedByYou: "Stopped by you",
+} as const;
+
+/** What the search services are called: as the app names them in a failed search's first line
+ *  (`ProviderKind::label` in crates/search). */
+export const SEARCH_SERVICE_NAME = {
+  duckduckgo: "DuckDuckGo",
+  brave: "Brave Search",
+  tavily: "Tavily",
+  searxng: "SearXNG",
+} as const;
+
+/** Under a search card whose service turned the search away (0.4.0 A6). */
+export const SEARCH_FALLBACK = {
+  lead: "Try another search service:",
+  button: (name: string) => `Use ${name}`,
+  done: (name: string) => `Searches now go to ${name}. Ask again to search with it.`,
+  none: "No other search service is set up. Add a key or a SearXNG address in Settings.",
+  openSettings: "Open search settings",
+  failed: "The search service could not be changed. Try again, or change it in Settings.",
+} as const;
+
+/** [0.4.0 B1] Undoing what a reply changed in files ("Undo file changes" under the reply). */
+export const UNDO = {
+  summary: (n: number) => (n === 1 ? "This reply changed 1 file" : `This reply changed ${n} files`),
+  button: "Undo file changes",
+  title: "Undo this reply's file changes?",
+  intro: "These files go back to how they were before this reply:",
+  created: "Made by this reply. It goes to the Trash.",
+  edited: "Changed by this reply. The earlier version comes back.",
+  deleted: "Deleted by this reply. It comes back.",
+  noCopy: "No copy was kept, so this one can't be undone.",
+  commands: "Commands this reply ran can't be undone here.",
+  confirm: "Undo changes",
+  keep: "Keep changes",
+  undone: "File changes undone",
+  /** One line after an undo: "Put back 2 files. Moved 1 to the Trash. Left 1 alone: it changed after this reply." */
+  report: (r: UndoReport): string => {
+    const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+    const parts: string[] = [];
+    if (r.restored.length > 0) parts.push(`Put back ${files(r.restored.length)}.`);
+    if (r.removed.length > 0) parts.push(`Moved ${r.removed.length} to the Trash.`);
+    const left = r.skipped.filter((s) => s.why !== "alreadyUndone");
+    if (left.length > 0) {
+      const why = [...new Set(left.map((s) => UNDO.skipped[s.why]))].join("; ");
+      parts.push(`Left ${left.length} alone: ${why}.`);
+    }
+    return parts.join(" ");
+  },
+  skipped: {
+    changedSince: "it changed after this reply",
+    noCopy: "no copy was kept",
+    copyMissing: "its saved copy is gone",
+    alreadyUndone: "already undone",
+    failed: "it could not be written",
+  },
+  othersOnly: (n: number) => (n === 1 ? "This reply moved or deleted 1 item" : `This reply moved or deleted ${n} items`),
+  folderDeleted: "Folder moved to the Trash. Restore it from the Trash.",
+  moved: "Moved. Move it back yourself.",
+} as const;
+
+/** [0.4.0 B1] The question before Regenerate or Edit and resend runs again over a reply that
+ *  changed files. */
+export const AGAIN = {
+  titleRegenerate: "Run this reply again?",
+  titleEdit: "Send the edited message?",
+  bodyRegenerate:
+    "The reply you are replacing changed files on this computer. Running again does not undo that.",
+  bodyEdit:
+    "The replies after this message changed files on this computer. Sending the edit does not undo that.",
+  filesIntro: (n: number) => (n === 1 ? "1 file it changed:" : `${n} files it changed:`),
+  othersIntro: "Folders it deleted or things it moved:",
+  commands: (n: number) =>
+    n === 1
+      ? "It also ran 1 command, which can't be undone here."
+      : `It also ran ${n} commands, which can't be undone here.`,
+  tip: "To put the files back first, cancel and use Undo file changes under the reply.",
+  runRegenerate: "Run again",
+  runEdit: "Send edit",
+  cancel: "Cancel",
 } as const;

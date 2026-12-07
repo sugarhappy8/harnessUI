@@ -1,0 +1,1043 @@
+//! Copies of files as they were before a reply changed them, so a reply's file changes can
+//! be undone (ARCHITECTURE.md 9.3, 12 and 13.3).
+//!
+//! - While a reply runs, the app registers it with [`Checkpoints::begin_turn`]. The files
+//!   server calls [`Checkpoints::snapshot`] right before `write_file`, `edit_file` and
+//!   `delete_file` change a file; the first change of a file in a reply saves the file as it
+//!   was, later changes to the same file keep that first copy.
+//! - Everything lives under `<root>/<chat id>/<turn key>/`: one `turn.json` and one `<n>.bin`
+//!   per saved file. The folder is inside the app's data folder, which the file tools can
+//!   never read or write.
+//! - Undo puts a file back only while it is still exactly as the reply left it. A file that
+//!   was changed afterwards is left alone.
+//! - Copies are removed by age and by total size ([`Checkpoints::prune`]) and with their chat
+//!   ([`Checkpoints::delete_chat`]).
+//!
+//! No Tauri here: the app passes the folder in.
+
+use crate::files::{Disposal, sha256_hex, write_atomic};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+/// A file bigger than this is changed without a copy being kept ("no copy kept").
+pub const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
+/// Copies older than this are removed (30 days, in milliseconds).
+pub const KEEP_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+/// All copies together never stay above this (2 GiB); the oldest go first.
+pub const MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+const MANIFEST: &str = "turn.json";
+const VERSION: u32 = 1;
+
+/// Why a file has no copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NotSavedWhy {
+    TooLarge,
+    CannotCopy,
+}
+
+/// The state of a file before the reply's first change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum Before {
+    Absent,
+    #[serde(rename_all = "camelCase")]
+    Saved {
+        blob: String,
+        sha256: String,
+        bytes: u64,
+    },
+    NotSaved {
+        why: NotSavedWhy,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Entry {
+    path: String,
+    before: Before,
+    /// Hash of the last content this reply wrote; `None` when the file is gone after it.
+    after: Option<String>,
+    trashed: bool,
+    undone: bool,
+}
+
+impl Entry {
+    /// Created and then deleted in one reply: nothing to show, nothing to undo.
+    fn is_noop(&self) -> bool {
+        self.before == Before::Absent && self.after.is_none()
+    }
+    fn change(&self) -> Change {
+        match (&self.before, &self.after) {
+            (Before::Absent, _) => Change::Created,
+            (_, Some(_)) => Change::Edited,
+            (_, None) => Change::Deleted,
+        }
+    }
+}
+
+/// What the reply did to a file that cannot be undone here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OtherKind {
+    FolderDeleted,
+    Moved,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Other {
+    kind: OtherKind,
+    path: String,
+    to: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TurnRecord {
+    version: u32,
+    key: String,
+    chat_id: i64,
+    reply_to: i64,
+    started_at: i64,
+    first_message_id: Option<i64>,
+    undone_at: Option<i64>,
+    entries: Vec<Entry>,
+    #[serde(default)]
+    others: Vec<Other>,
+}
+
+impl TurnRecord {
+    fn shown(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.iter().filter(|e| !e.is_noop())
+    }
+    fn is_empty(&self) -> bool {
+        self.shown().next().is_none() && self.others.is_empty()
+    }
+}
+
+/// What a reply did to one file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Created,
+    Edited,
+    Deleted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedFile {
+    pub path: String,
+    /// The file's own name, without the folders.
+    pub name: String,
+    pub change: Change,
+    /// A copy exists, so the file can be put back (always true for a created file).
+    pub copy: bool,
+    pub trashed: bool,
+    pub undone: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtherChange {
+    pub kind: OtherKind,
+    pub path: String,
+    pub to: Option<String>,
+}
+
+/// The changes of one reply, as listed under it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplyChanges {
+    /// The id of the reply's first assistant message.
+    pub first_message_id: i64,
+    pub files: Vec<ChangedFile>,
+    pub others: Vec<OtherChange>,
+    pub undone: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkipWhy {
+    ChangedSince,
+    NoCopy,
+    CopyMissing,
+    AlreadyUndone,
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Skipped {
+    pub path: String,
+    pub why: SkipWhy,
+}
+
+/// What an undo did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UndoReport {
+    /// Files put back as they were.
+    pub restored: Vec<String>,
+    /// Files the reply made, moved to the Trash.
+    pub removed: Vec<String>,
+    pub skipped: Vec<Skipped>,
+}
+
+/// What the file looked like just before a change.
+pub enum Prior<'a> {
+    Absent,
+    Bytes(&'a [u8]),
+    /// Not read: it is over the limit.
+    TooLarge,
+    /// Could not be read.
+    Unreadable,
+}
+
+/// A change that is about to happen. Pass it to [`Checkpoints::commit`] when it did, or to
+/// [`Checkpoints::discard`] when it did not.
+#[must_use]
+pub struct Pending {
+    chat: i64,
+    turn: String,
+    path: String,
+    /// `None`: the file already has an entry in this reply and its first copy stays.
+    fresh: Option<Before>,
+}
+
+#[derive(Debug)]
+struct ActiveTurn {
+    dir: PathBuf,
+    record: TurnRecord,
+    next_blob: u32,
+}
+
+#[derive(Debug, Default)]
+struct Inner {
+    active: HashMap<i64, ActiveTurn>,
+}
+
+/// The copies on disk and the replies that are running now.
+#[derive(Debug)]
+pub struct Checkpoints {
+    root: PathBuf,
+    max_file: u64,
+    inner: Mutex<Inner>,
+}
+
+/// Ends a reply's registration when dropped.
+#[must_use]
+pub struct TurnGuard {
+    cp: Arc<Checkpoints>,
+    chat: i64,
+    key: String,
+}
+
+impl Drop for TurnGuard {
+    fn drop(&mut self) {
+        self.cp.end_turn(self.chat, &self.key);
+    }
+}
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn file_name_of(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string())
+}
+
+fn save_record(dir: &Path, record: &TurnRecord) -> std::io::Result<()> {
+    let json = serde_json::to_vec_pretty(record).map_err(std::io::Error::other)?;
+    write_atomic(&dir.join(MANIFEST), &json)
+}
+
+fn load_record(dir: &Path) -> Option<TurnRecord> {
+    let bytes = std::fs::read(dir.join(MANIFEST)).ok()?;
+    let record: TurnRecord = serde_json::from_slice(&bytes).ok()?;
+    (record.version == VERSION).then_some(record)
+}
+
+fn dir_size(dir: &Path) -> u64 {
+    std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter_map(|e| e.metadata().ok())
+                .map(|m| if m.is_file() { m.len() } else { 0 })
+                .sum()
+        })
+        .unwrap_or(0)
+}
+
+impl Checkpoints {
+    pub fn new(root: PathBuf) -> Arc<Self> {
+        Self::with_limits(root, MAX_FILE_BYTES)
+    }
+
+    /// A smaller per-file limit (tests).
+    pub fn with_limits(root: PathBuf, max_file: u64) -> Arc<Self> {
+        Arc::new(Self {
+            root,
+            max_file,
+            inner: Mutex::default(),
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn chat_dir(&self, chat: i64) -> PathBuf {
+        self.root.join(chat.to_string())
+    }
+
+    /// Registers the reply that starts now in `chat`. Changes to files are recorded until
+    /// the guard is dropped.
+    pub fn begin_turn(self: &Arc<Self>, chat: i64, reply_to: i64) -> TurnGuard {
+        let started_at = now_ms();
+        let key = format!("{started_at}-{reply_to}");
+        let record = TurnRecord {
+            version: VERSION,
+            key: key.clone(),
+            chat_id: chat,
+            reply_to,
+            started_at,
+            first_message_id: None,
+            undone_at: None,
+            entries: Vec::new(),
+            others: Vec::new(),
+        };
+        let active = ActiveTurn {
+            dir: self.chat_dir(chat).join(&key),
+            record,
+            next_blob: 0,
+        };
+        self.lock().active.insert(chat, active);
+        TurnGuard {
+            cp: self.clone(),
+            chat,
+            key,
+        }
+    }
+
+    fn end_turn(&self, chat: i64, key: &str) {
+        let mut inner = self.lock();
+        if inner.active.get(&chat).is_some_and(|t| t.record.key == key) {
+            inner.active.remove(&chat);
+        }
+    }
+
+    /// Notes the id of the reply's first assistant message. The first call wins.
+    pub fn set_first_message(&self, chat: i64, first_message_id: i64) {
+        let mut inner = self.lock();
+        let Some(turn) = inner.active.get_mut(&chat) else {
+            return;
+        };
+        if turn.record.first_message_id.is_some() {
+            return;
+        }
+        turn.record.first_message_id = Some(first_message_id);
+        if !turn.record.entries.is_empty() || !turn.record.others.is_empty() {
+            let _ = save_record(&turn.dir, &turn.record);
+        }
+    }
+
+    /// Keeps a copy of `path` as it is now, before a change. `None` when no reply is
+    /// running in `chat` (nothing is recorded then). Never fails the change: a file that
+    /// cannot be copied is recorded as "no copy kept".
+    pub fn snapshot(&self, chat: i64, path: &Path, prior: Prior<'_>) -> Option<Pending> {
+        let mut inner = self.lock();
+        let turn = inner.active.get_mut(&chat)?;
+        let key = path.display().to_string();
+        let pending = |fresh| Pending {
+            chat,
+            turn: turn.record.key.clone(),
+            path: key.clone(),
+            fresh,
+        };
+        if turn.record.entries.iter().any(|e| e.path == key) {
+            return Some(pending(None));
+        }
+        let before = match prior {
+            Prior::Absent => Before::Absent,
+            Prior::TooLarge => Before::NotSaved {
+                why: NotSavedWhy::TooLarge,
+            },
+            Prior::Unreadable => Before::NotSaved {
+                why: NotSavedWhy::CannotCopy,
+            },
+            Prior::Bytes(b) if b.len() as u64 > self.max_file => Before::NotSaved {
+                why: NotSavedWhy::TooLarge,
+            },
+            Prior::Bytes(b) => {
+                let blob = format!("{}.bin", turn.next_blob);
+                let written = std::fs::create_dir_all(&turn.dir)
+                    .and_then(|()| std::fs::write(turn.dir.join(&blob), b));
+                match written {
+                    Ok(()) => {
+                        turn.next_blob += 1;
+                        Before::Saved {
+                            blob,
+                            sha256: sha256_hex(b),
+                            bytes: b.len() as u64,
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!("could not keep a copy of a file before a change: {e}");
+                        let _ = std::fs::remove_file(turn.dir.join(&blob));
+                        Before::NotSaved {
+                            why: NotSavedWhy::CannotCopy,
+                        }
+                    }
+                }
+            }
+        };
+        Some(pending(Some(before)))
+    }
+
+    /// The change happened: `after` is the hash of what was written, `None` for a delete.
+    pub fn commit(&self, p: Pending, after: Option<String>, trashed: bool) {
+        let mut inner = self.lock();
+        let Some(turn) = inner
+            .active
+            .get_mut(&p.chat)
+            .filter(|t| t.record.key == p.turn)
+        else {
+            return;
+        };
+        match p.fresh {
+            None => {
+                if let Some(e) = turn.record.entries.iter_mut().find(|e| e.path == p.path) {
+                    e.after = after;
+                    e.trashed = trashed;
+                }
+            }
+            Some(before) => turn.record.entries.push(Entry {
+                path: p.path,
+                before,
+                after,
+                trashed,
+                undone: false,
+            }),
+        }
+        if let Err(e) = save_record(&turn.dir, &turn.record) {
+            tracing::warn!("could not save the list of changes: {e}");
+        }
+    }
+
+    /// The change did not happen: the copy made for it is removed.
+    pub fn discard(&self, p: Pending) {
+        let inner = self.lock();
+        if let (Some(Before::Saved { blob, .. }), Some(turn)) =
+            (&p.fresh, inner.active.get(&p.chat))
+        {
+            let _ = std::fs::remove_file(turn.dir.join(blob));
+        }
+    }
+
+    /// Lists something the reply did that is not undone here (a moved path, a folder sent
+    /// to the Trash).
+    pub fn note_other(&self, chat: i64, kind: OtherKind, path: &Path, to: Option<&Path>) {
+        let mut inner = self.lock();
+        let Some(turn) = inner.active.get_mut(&chat) else {
+            return;
+        };
+        turn.record.others.push(Other {
+            kind,
+            path: path.display().to_string(),
+            to: to.map(|t| t.display().to_string()),
+        });
+        let _ = std::fs::create_dir_all(&turn.dir);
+        if let Err(e) = save_record(&turn.dir, &turn.record) {
+            tracing::warn!("could not save the list of changes: {e}");
+        }
+    }
+
+    fn turns_of(&self, chat: i64) -> Vec<(PathBuf, TurnRecord)> {
+        let Ok(rd) = std::fs::read_dir(self.chat_dir(chat)) else {
+            return Vec::new();
+        };
+        let mut out: Vec<_> = rd
+            .flatten()
+            .filter_map(|e| {
+                let dir = e.path();
+                load_record(&dir).map(|r| (dir, r))
+            })
+            .collect();
+        out.sort_by_key(|(_, r)| r.started_at);
+        out
+    }
+
+    /// The replies of `chat` that changed something, for the chat view.
+    pub fn replies(&self, chat: i64) -> Vec<ReplyChanges> {
+        let _inner = self.lock();
+        self.turns_of(chat)
+            .into_iter()
+            .filter_map(|(_, r)| {
+                let first_message_id = r.first_message_id?;
+                if r.is_empty() {
+                    return None;
+                }
+                let files: Vec<ChangedFile> = r
+                    .shown()
+                    .map(|e| ChangedFile {
+                        path: e.path.clone(),
+                        name: file_name_of(&e.path),
+                        change: e.change(),
+                        copy: !matches!(e.before, Before::NotSaved { .. }),
+                        trashed: e.trashed,
+                        undone: e.undone,
+                    })
+                    .collect();
+                let undone = r.undone_at.is_some() || files.iter().all(|f| f.undone);
+                Some(ReplyChanges {
+                    first_message_id,
+                    files,
+                    others: r
+                        .others
+                        .iter()
+                        .map(|o| OtherChange {
+                            kind: o.kind,
+                            path: o.path.clone(),
+                            to: o.to.clone(),
+                        })
+                        .collect(),
+                    undone,
+                })
+            })
+            .collect()
+    }
+
+    /// Puts back what the reply starting with message `first_message_id` changed. A file
+    /// is touched only while it is exactly as the reply left it.
+    pub fn undo(&self, chat: i64, first_message_id: i64, disposal: &Disposal) -> UndoReport {
+        let inner = self.lock();
+        let mut report = UndoReport::default();
+        let running = inner.active.get(&chat).map(|t| t.record.key.clone());
+        let Some((dir, mut record)) = self
+            .turns_of(chat)
+            .into_iter()
+            .find(|(_, r)| r.first_message_id == Some(first_message_id))
+        else {
+            return report;
+        };
+        if running.as_deref() == Some(record.key.as_str()) {
+            return report;
+        }
+        for e in record.entries.iter_mut().rev() {
+            if e.is_noop() {
+                continue;
+            }
+            let skip = |why| Skipped {
+                path: e.path.clone(),
+                why,
+            };
+            if e.undone {
+                report.skipped.push(skip(SkipWhy::AlreadyUndone));
+                continue;
+            }
+            let path = PathBuf::from(&e.path);
+            if !still_as_left(&path, e.after.as_deref()) {
+                report.skipped.push(skip(SkipWhy::ChangedSince));
+                continue;
+            }
+            match &e.before {
+                Before::NotSaved { .. } => report.skipped.push(skip(SkipWhy::NoCopy)),
+                Before::Absent => match disposal.dispose(&path) {
+                    Ok(()) => {
+                        e.undone = true;
+                        report.removed.push(e.path.clone());
+                    }
+                    Err(err) => report.skipped.push(skip(SkipWhy::Failed(err.to_string()))),
+                },
+                Before::Saved { blob, sha256, .. } => match std::fs::read(dir.join(blob)) {
+                    Ok(bytes) if &sha256_hex(&bytes) == sha256 => {
+                        match write_atomic(&path, &bytes) {
+                            Ok(()) => {
+                                e.undone = true;
+                                report.restored.push(e.path.clone());
+                            }
+                            Err(err) => {
+                                report.skipped.push(skip(SkipWhy::Failed(err.to_string())));
+                            }
+                        }
+                    }
+                    _ => report.skipped.push(skip(SkipWhy::CopyMissing)),
+                },
+            }
+        }
+        if record.shown().all(|e| e.undone) {
+            record.undone_at = Some(now_ms());
+        }
+        if let Err(e) = save_record(&dir, &record) {
+            tracing::warn!("could not save the list of changes after an undo: {e}");
+        }
+        report
+    }
+
+    /// Removes every copy of `chat` (the chat was deleted).
+    pub fn delete_chat(&self, chat: i64) {
+        let mut inner = self.lock();
+        inner.active.remove(&chat);
+        let _ = std::fs::remove_dir_all(self.chat_dir(chat));
+    }
+
+    /// Removes copies older than `keep_ms`, then the oldest until all together are at most
+    /// `max_total` bytes. With `live_chats`, also removes the copies of chats that are gone.
+    /// The reply running now is never removed.
+    pub fn prune(&self, now: i64, keep_ms: i64, max_total: u64, live_chats: Option<&HashSet<i64>>) {
+        let inner = self.lock();
+        let running: HashSet<PathBuf> = inner.active.values().map(|t| t.dir.clone()).collect();
+        let Ok(chats) = std::fs::read_dir(&self.root) else {
+            return;
+        };
+        let mut turns: Vec<(i64, u64, PathBuf)> = Vec::new();
+        for chat in chats.flatten() {
+            let dir = chat.path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let id = chat.file_name().to_string_lossy().parse::<i64>().ok();
+            let gone = match (id, live_chats) {
+                (Some(id), Some(live)) => !live.contains(&id),
+                (None, _) => true,
+                _ => false,
+            };
+            if gone && !running.iter().any(|r| r.starts_with(&dir)) {
+                let _ = std::fs::remove_dir_all(&dir);
+                continue;
+            }
+            let Ok(rd) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for t in rd.flatten() {
+                let tdir = t.path();
+                if !tdir.is_dir() || running.contains(&tdir) {
+                    continue;
+                }
+                let started = load_record(&tdir)
+                    .map(|r| r.started_at)
+                    .or_else(|| {
+                        t.file_name()
+                            .to_string_lossy()
+                            .split('-')
+                            .next()
+                            .and_then(|p| p.parse().ok())
+                    })
+                    .unwrap_or(0);
+                turns.push((started, dir_size(&tdir), tdir));
+            }
+            // An empty chat folder is not worth keeping.
+            let _ = std::fs::remove_dir(&dir);
+        }
+        let mut kept: Vec<(i64, u64, PathBuf)> = Vec::new();
+        for t in turns {
+            if now.saturating_sub(t.0) > keep_ms {
+                let _ = std::fs::remove_dir_all(&t.2);
+            } else {
+                kept.push(t);
+            }
+        }
+        kept.sort_by_key(|t| t.0);
+        let running_size: u64 = running.iter().map(|d| dir_size(d)).sum();
+        let mut total: u64 = kept.iter().map(|t| t.1).sum::<u64>() + running_size;
+        for t in kept {
+            if total <= max_total {
+                break;
+            }
+            let _ = std::fs::remove_dir_all(&t.2);
+            total = total.saturating_sub(t.1);
+        }
+        if let Ok(rd) = std::fs::read_dir(&self.root) {
+            for chat in rd.flatten() {
+                let _ = std::fs::remove_dir(chat.path());
+            }
+        }
+    }
+}
+
+/// Whether `path` is still what a reply left: the content it last wrote (a regular file,
+/// not a link), or nothing when it deleted the file.
+fn still_as_left(path: &Path, after: Option<&str>) -> bool {
+    match (std::fs::symlink_metadata(path), after) {
+        (Err(e), None) => e.kind() == std::io::ErrorKind::NotFound,
+        (Ok(m), Some(h)) => {
+            m.file_type().is_file()
+                && std::fs::read(path).is_ok_and(|bytes| sha256_hex(&bytes) == h)
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Env {
+        _t: tempfile::TempDir,
+        cp: Arc<Checkpoints>,
+        work: PathBuf,
+        trash: Disposal,
+    }
+
+    fn env() -> Env {
+        let t = tempfile::tempdir().unwrap();
+        let work = t.path().join("work");
+        let trash = t.path().join("trash");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&trash).unwrap();
+        let cp = Checkpoints::new(t.path().join("cp"));
+        Env {
+            _t: t,
+            cp,
+            work,
+            trash: Disposal::Folder(trash),
+        }
+    }
+
+    /// Edits a file the way the files server does: copy, write, commit.
+    fn change(e: &Env, chat: i64, path: &Path, new: Option<&str>) {
+        let old = std::fs::read(path).ok();
+        let prior = match &old {
+            Some(b) => Prior::Bytes(b),
+            None => Prior::Absent,
+        };
+        let p = e.cp.snapshot(chat, path, prior).expect("a turn is running");
+        match new {
+            Some(text) => {
+                std::fs::write(path, text).unwrap();
+                e.cp.commit(p, Some(sha256_hex(text.as_bytes())), false);
+            }
+            None => {
+                std::fs::remove_file(path).unwrap();
+                e.cp.commit(p, None, true);
+            }
+        }
+    }
+
+    fn turn_dirs(e: &Env, chat: i64) -> Vec<PathBuf> {
+        e.cp.turns_of(chat).into_iter().map(|(d, _)| d).collect()
+    }
+
+    #[test]
+    fn a_first_change_is_saved_once_and_later_changes_keep_the_first_copy() {
+        let e = env();
+        let f = e.work.join("a.txt");
+        std::fs::write(&f, "one").unwrap();
+        let _g = e.cp.begin_turn(1, 10);
+        e.cp.set_first_message(1, 11);
+        change(&e, 1, &f, Some("two"));
+        change(&e, 1, &f, Some("three"));
+        let (dir, r) = e.cp.turns_of(1).remove(0);
+        assert_eq!(r.entries.len(), 1);
+        let Before::Saved { blob, .. } = &r.entries[0].before else {
+            panic!("saved")
+        };
+        assert_eq!(std::fs::read_to_string(dir.join(blob)).unwrap(), "one");
+        assert_eq!(r.entries[0].after, Some(sha256_hex(b"three")));
+        let rep = e.cp.replies(1);
+        assert_eq!(rep[0].files[0].change, Change::Edited);
+        assert_eq!(rep[0].first_message_id, 11);
+    }
+
+    #[test]
+    fn created_then_deleted_in_one_reply_leaves_nothing_to_undo() {
+        let e = env();
+        let f = e.work.join("new.txt");
+        let _g = e.cp.begin_turn(1, 10);
+        e.cp.set_first_message(1, 11);
+        change(&e, 1, &f, Some("x"));
+        change(&e, 1, &f, None);
+        assert!(e.cp.replies(1).is_empty());
+    }
+
+    #[test]
+    fn no_active_turn_records_nothing() {
+        let e = env();
+        let f = e.work.join("a.txt");
+        assert!(e.cp.snapshot(1, &f, Prior::Absent).is_none());
+        assert!(!e._t.path().join("cp").exists());
+    }
+
+    #[test]
+    fn discard_leaves_no_entry_and_no_blob() {
+        let e = env();
+        let _g = e.cp.begin_turn(1, 10);
+        let f = e.work.join("a.txt");
+        let p = e.cp.snapshot(1, &f, Prior::Bytes(b"abc")).unwrap();
+        e.cp.discard(p);
+        e.cp.set_first_message(1, 11);
+        assert!(e.cp.replies(1).is_empty());
+        let dir = e.cp.lock().active.get(&1).unwrap().dir.clone();
+        assert!(!dir.join("0.bin").exists());
+    }
+
+    #[test]
+    fn a_file_over_the_limit_is_listed_without_a_copy() {
+        let t = tempfile::tempdir().unwrap();
+        let cp = Checkpoints::with_limits(t.path().join("cp"), 4);
+        let _g = cp.begin_turn(1, 10);
+        cp.set_first_message(1, 11);
+        let f = t.path().join("big.txt");
+        let p = cp.snapshot(1, &f, Prior::Bytes(b"too big")).unwrap();
+        cp.commit(p, Some("h".into()), false);
+        let p = cp
+            .snapshot(1, &t.path().join("huge"), Prior::TooLarge)
+            .unwrap();
+        cp.commit(p, None, true);
+        let rep = cp.replies(1);
+        assert_eq!(rep[0].files.len(), 2);
+        assert!(rep[0].files.iter().all(|f| !f.copy));
+        let r = cp.undo(1, 11, &Disposal::Permanent);
+        assert!(r.skipped.iter().all(|s| s.why == SkipWhy::NoCopy));
+    }
+
+    #[test]
+    fn undo_restores_edited_and_deleted_files_and_trashes_created_ones() {
+        let e = env();
+        let (a, b, c) = (
+            e.work.join("a.txt"),
+            e.work.join("b.txt"),
+            e.work.join("c.txt"),
+        );
+        std::fs::write(&a, "A").unwrap();
+        std::fs::write(&b, "B").unwrap();
+        {
+            let _g = e.cp.begin_turn(1, 10);
+            e.cp.set_first_message(1, 11);
+            change(&e, 1, &a, Some("A2"));
+            change(&e, 1, &b, None);
+            change(&e, 1, &c, Some("C"));
+        }
+        let r = e.cp.undo(1, 11, &e.trash);
+        assert_eq!(r.restored.len(), 2);
+        assert_eq!(r.removed.len(), 1);
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "A");
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "B");
+        assert!(!c.exists());
+        let Disposal::Folder(t) = &e.trash else {
+            unreachable!()
+        };
+        assert_eq!(std::fs::read_dir(t).unwrap().count(), 1);
+        assert!(e.cp.replies(1)[0].undone);
+    }
+
+    #[test]
+    fn undo_leaves_a_file_that_changed_after_the_reply() {
+        let e = env();
+        let a = e.work.join("a.txt");
+        std::fs::write(&a, "A").unwrap();
+        {
+            let _g = e.cp.begin_turn(1, 10);
+            e.cp.set_first_message(1, 11);
+            change(&e, 1, &a, Some("A2"));
+        }
+        std::fs::write(&a, "mine").unwrap();
+        let r = e.cp.undo(1, 11, &e.trash);
+        assert_eq!(r.skipped[0].why, SkipWhy::ChangedSince);
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "mine");
+    }
+
+    #[test]
+    fn undo_leaves_a_link_alone() {
+        let e = env();
+        let a = e.work.join("a.txt");
+        let target = e.work.join("target.txt");
+        std::fs::write(&a, "A").unwrap();
+        {
+            let _g = e.cp.begin_turn(1, 10);
+            e.cp.set_first_message(1, 11);
+            change(&e, 1, &a, Some("A2"));
+        }
+        std::fs::write(&target, "A2").unwrap();
+        std::fs::remove_file(&a).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &a).unwrap();
+        #[cfg(windows)]
+        if std::os::windows::fs::symlink_file(&target, &a).is_err() {
+            return; // no right to make links here
+        }
+        let r = e.cp.undo(1, 11, &e.trash);
+        assert_eq!(r.skipped[0].why, SkipWhy::ChangedSince);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "A2");
+    }
+
+    #[test]
+    fn undo_twice_reports_already_undone() {
+        let e = env();
+        let a = e.work.join("a.txt");
+        std::fs::write(&a, "A").unwrap();
+        {
+            let _g = e.cp.begin_turn(1, 10);
+            e.cp.set_first_message(1, 11);
+            change(&e, 1, &a, Some("A2"));
+        }
+        e.cp.undo(1, 11, &e.trash);
+        let r = e.cp.undo(1, 11, &e.trash);
+        assert_eq!(r.skipped[0].why, SkipWhy::AlreadyUndone);
+        assert!(r.restored.is_empty());
+    }
+
+    #[test]
+    fn a_missing_or_altered_copy_is_not_written_back() {
+        let e = env();
+        let a = e.work.join("a.txt");
+        std::fs::write(&a, "A").unwrap();
+        {
+            let _g = e.cp.begin_turn(1, 10);
+            e.cp.set_first_message(1, 11);
+            change(&e, 1, &a, Some("A2"));
+        }
+        let dir = turn_dirs(&e, 1).remove(0);
+        std::fs::write(dir.join("0.bin"), "tampered").unwrap();
+        let r = e.cp.undo(1, 11, &e.trash);
+        assert_eq!(r.skipped[0].why, SkipWhy::CopyMissing);
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "A2");
+        std::fs::remove_file(dir.join("0.bin")).unwrap();
+        let r = e.cp.undo(1, 11, &e.trash);
+        assert_eq!(r.skipped[0].why, SkipWhy::CopyMissing);
+    }
+
+    #[test]
+    fn replies_lists_only_turns_with_a_first_message_and_entries() {
+        let e = env();
+        let f = e.work.join("a.txt");
+        {
+            let _g = e.cp.begin_turn(1, 10); // changes, but no first message
+            change(&e, 1, &f, Some("x"));
+        }
+        assert!(e.cp.replies(1).is_empty());
+        {
+            let _g = e.cp.begin_turn(1, 20); // first message, no changes
+            e.cp.set_first_message(1, 21);
+        }
+        assert!(e.cp.replies(1).is_empty());
+        {
+            let _g = e.cp.begin_turn(1, 30);
+            e.cp.set_first_message(1, 31);
+            change(&e, 1, &f, Some("y"));
+        }
+        let r = e.cp.replies(1);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].first_message_id, 31);
+    }
+
+    #[test]
+    fn set_first_message_is_idempotent() {
+        let e = env();
+        let _g = e.cp.begin_turn(1, 10);
+        e.cp.set_first_message(1, 11);
+        e.cp.set_first_message(1, 99);
+        assert_eq!(
+            e.cp.lock().active.get(&1).unwrap().record.first_message_id,
+            Some(11)
+        );
+    }
+
+    #[test]
+    fn a_reply_that_is_still_running_cannot_be_undone() {
+        let e = env();
+        let a = e.work.join("a.txt");
+        std::fs::write(&a, "A").unwrap();
+        let _g = e.cp.begin_turn(1, 10);
+        e.cp.set_first_message(1, 11);
+        change(&e, 1, &a, Some("A2"));
+        let r = e.cp.undo(1, 11, &e.trash);
+        assert_eq!(r, UndoReport::default());
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "A2");
+    }
+
+    #[test]
+    fn prune_removes_old_then_oldest_until_under_the_size_cap_and_keeps_the_running_turn() {
+        let e = env();
+        let f = e.work.join("a.txt");
+        std::fs::write(&f, vec![b'x'; 100]).unwrap();
+        for (chat, reply) in [(1, 10), (2, 20), (3, 30)] {
+            let _g = e.cp.begin_turn(chat, reply);
+            e.cp.set_first_message(chat, reply + 1);
+            std::fs::write(&f, vec![b'x'; 100]).unwrap();
+            change(&e, chat, &f, Some("new"));
+            // Make the turns of different ages.
+            let (dir, mut r) = e.cp.turns_of(chat).remove(0);
+            r.started_at = now_ms() - (4 - chat) * 1000;
+            save_record(&dir, &r).unwrap();
+        }
+        let running = e.cp.begin_turn(4, 40);
+        change(&e, 4, &f, Some("again"));
+        let sizes = |c| e.cp.turns_of(c).len();
+        // Nothing is too old, and everything fits.
+        e.cp.prune(now_ms(), KEEP_MS, u64::MAX, None);
+        assert_eq!([sizes(1), sizes(2), sizes(3), sizes(4)], [1, 1, 1, 1]);
+        // Chat 1 is the oldest and goes first when the size cap bites.
+        let one = dir_size(&turn_dirs(&e, 1)[0]);
+        e.cp.prune(now_ms(), KEEP_MS, one * 3, None);
+        assert_eq!(sizes(1), 0);
+        assert_eq!([sizes(2), sizes(3)], [1, 1]);
+        // Age: everything is older than the limit except the running turn.
+        e.cp.prune(now_ms() + 10 * 1000, 5 * 1000, u64::MAX, None);
+        assert_eq!([sizes(2), sizes(3)], [0, 0]);
+        assert_eq!(sizes(4), 1);
+        drop(running);
+    }
+
+    #[test]
+    fn prune_removes_folders_of_chats_that_are_gone() {
+        let e = env();
+        let f = e.work.join("a.txt");
+        for chat in [1, 2] {
+            let _g = e.cp.begin_turn(chat, 10);
+            e.cp.set_first_message(chat, 11);
+            change(&e, chat, &f, Some("x"));
+            std::fs::remove_file(&f).unwrap();
+        }
+        let live: HashSet<i64> = [2].into();
+        e.cp.prune(now_ms(), KEEP_MS, u64::MAX, Some(&live));
+        assert!(e.cp.turns_of(1).is_empty());
+        assert_eq!(e.cp.turns_of(2).len(), 1);
+    }
+
+    #[test]
+    fn delete_chat_removes_its_folder() {
+        let e = env();
+        let f = e.work.join("a.txt");
+        {
+            let _g = e.cp.begin_turn(1, 10);
+            e.cp.set_first_message(1, 11);
+            change(&e, 1, &f, Some("x"));
+        }
+        e.cp.delete_chat(1);
+        assert!(e.cp.turns_of(1).is_empty());
+        assert!(!e._t.path().join("cp").join("1").exists());
+    }
+
+    #[test]
+    fn the_list_round_trips_and_a_corrupt_or_unknown_one_is_skipped() {
+        let e = env();
+        let f = e.work.join("a.txt");
+        std::fs::write(&f, "A").unwrap();
+        {
+            let _g = e.cp.begin_turn(1, 10);
+            e.cp.set_first_message(1, 11);
+            change(&e, 1, &f, Some("B"));
+            e.cp.note_other(1, OtherKind::Moved, &f, Some(&e.work));
+        }
+        let (dir, r) = e.cp.turns_of(1).remove(0);
+        let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        assert!(text.contains("\"firstMessageId\""));
+        let back: TurnRecord = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.entries, r.entries);
+        assert_eq!(back.others.len(), 1);
+        std::fs::write(dir.join(MANIFEST), "{ not json").unwrap();
+        assert!(e.cp.replies(1).is_empty());
+        std::fs::write(
+            dir.join(MANIFEST),
+            text.replace("\"version\": 1", "\"version\": 99"),
+        )
+        .unwrap();
+        assert!(e.cp.replies(1).is_empty());
+    }
+}

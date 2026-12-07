@@ -481,7 +481,7 @@ describe("a picture attached for a model that can't read pictures", () => {
     show(chat(1, `local:${B}`), ready(A, { vision: false }));
     attach();
     expect(screen.queryByText(REASON)).toBeNull();
-    expect(box().placeholder).toBe("b.gguf is not loaded. Choose Load at the top.");
+    expect(box().placeholder).toBe("b.gguf is not loaded. Use a button above.");
     expect(sendButton().disabled).toBe(true);
     cleanup();
     // The chat's own model is still loading: what it reads is not known yet.
@@ -489,7 +489,9 @@ describe("a picture attached for a model that can't read pictures", () => {
     attach();
     expect(screen.queryByText(REASON)).toBeNull();
     expect(box().placeholder).toBe("The model is still loading…");
-    expect(sendButton().disabled).toBe(true);
+    // [0.4.0 A3] Send is on while the model loads: the message waits, and is checked again
+    // against what the model reads when it is ready.
+    expect(sendButton().disabled).toBe(false);
   });
 });
 

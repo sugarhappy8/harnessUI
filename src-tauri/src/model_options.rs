@@ -125,6 +125,10 @@ pub struct ModelOptionEntry {
     /// Left out for a kind the runner has not learned yet.
     #[serde(rename = "cantOpenWhy", skip_serializing_if = "Option::is_none")]
     pub cant_open_why: Option<models::arch::Why>,
+    /// 0.4.0: the catalog's name for a file that is exactly a catalog model (sent only then),
+    /// for the header, the sidebar and a reply's byline. `label` stays the file name.
+    #[serde(rename = "friendlyName", skip_serializing_if = "Option::is_none")]
+    pub friendly_name: Option<String>,
 }
 
 impl ModelOptionEntry {
@@ -136,7 +140,40 @@ impl ModelOptionEntry {
             recent: false,
             cant_open: false,
             cant_open_why: None,
+            friendly_name: None,
         }
+    }
+}
+
+/// Gives each local entry whose file is exactly a catalog model the catalog's name
+/// (`friendly_name`). `rows` are the installed rows; the entry's file is matched to its row
+/// under any spelling of the path ([`row_for`]), then judged by
+/// [`crate::hub::catalog_name_of`].
+pub fn apply_catalog_names(
+    entries: &mut [ModelOptionEntry],
+    rows: &[store::ModelRecord],
+    catalog: &models::catalog::Catalog,
+) {
+    apply_catalog_names_with(entries, rows, catalog, PathRule::this_system(), locate);
+}
+
+fn apply_catalog_names_with(
+    entries: &mut [ModelOptionEntry],
+    rows: &[store::ModelRecord],
+    catalog: &models::catalog::Catalog,
+    rule: PathRule,
+    locate: impl Fn(&str) -> Option<String>,
+) {
+    let paths: Vec<String> = rows.iter().map(|m| m.path.clone()).collect();
+    for entry in entries {
+        let Some(path) = entry.option.reference.strip_prefix("local:") else {
+            continue;
+        };
+        let Some(i) = row_for(path, &paths, rule, &locate) else {
+            continue;
+        };
+        let rec = crate::hub::Installed::from_record(&rows[i]);
+        entry.friendly_name = crate::hub::catalog_name_of(catalog, &rec).map(visible);
     }
 }
 
@@ -317,6 +354,7 @@ pub fn local_entries(
             recent,
             cant_open: false,
             cant_open_why: None,
+            friendly_name: None,
         })
         .collect()
 }
@@ -539,6 +577,102 @@ pub async fn forget(store: &store::Store, path: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ---- 0.4.0: the catalog's name ----------------------------------------------------
+
+    const NAMES_CATALOG: &str =
+        include_str!("../../crates/models/tests/fixtures/catalog/compare-fields.json");
+
+    fn row(path: &str, repo: Option<&str>, sha: Option<&str>) -> store::ModelRecord {
+        store::ModelRecord {
+            id: store::ModelId(1),
+            path: path.into(),
+            repo: repo.map(str::to_owned),
+            file_name: path.rsplit('/').next().unwrap().into(),
+            size_bytes: 1,
+            sha256: sha.map(str::to_owned),
+            gguf_summary: serde_json::json!({}),
+            added_at: 0,
+            source: store::ModelSource::Download,
+        }
+    }
+
+    fn named(rows: &[store::ModelRecord], listed: &str, rule: PathRule) -> Option<String> {
+        let catalog = models::catalog::Catalog::parse(NAMES_CATALOG).unwrap();
+        let mut entries = vec![ModelOptionEntry::plain(ModelOptionDto {
+            label: "x.gguf".into(),
+            reference: format!("local:{listed}"),
+            source: "local".into(),
+            context_length: None,
+        })];
+        apply_catalog_names_with(&mut entries, rows, &catalog, rule, |p| Some(p.to_owned()));
+        entries.remove(0).friendly_name
+    }
+
+    const SAMPLE_SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    #[test]
+    fn a_catalog_download_gets_the_catalogs_name() {
+        let rows = [row(
+            "/m/example-quants/Sample-7B-GGUF/Sample-7B-Q4_K_M.gguf",
+            Some("example-quants/Sample-7B-GGUF"),
+            Some(SAMPLE_SHA),
+        )];
+        assert_eq!(
+            named(&rows, &rows[0].path, PathRule::Unix).as_deref(),
+            Some("Sample 7B")
+        );
+    }
+
+    #[test]
+    fn a_file_with_the_same_name_from_another_repo_gets_none() {
+        let rows = [row(
+            "/m/someone/else/Sample-7B-Q4_K_M.gguf",
+            Some("someone/else"),
+            Some("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"),
+        )];
+        assert_eq!(named(&rows, &rows[0].path, PathRule::Unix), None);
+    }
+
+    #[test]
+    fn an_imported_file_gets_none() {
+        let rows = [row("/m/Sample-7B-Q4_K_M.gguf", None, None)];
+        assert_eq!(named(&rows, &rows[0].path, PathRule::Unix), None);
+    }
+
+    #[test]
+    fn two_spellings_of_one_path_both_resolve() {
+        let rows = [row(
+            "c:/models/Sample-7B-Q4_K_M.gguf",
+            None,
+            Some(SAMPLE_SHA),
+        )];
+        for spelling in [
+            "c:/models/Sample-7B-Q4_K_M.gguf",
+            "C:/MODELS/sample-7b-q4_k_m.gguf",
+        ] {
+            assert_eq!(
+                named(&rows, spelling, PathRule::Windows).as_deref(),
+                Some("Sample 7B"),
+                "{spelling}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_wire_key_is_friendly_name() {
+        let mut e = ModelOptionEntry::plain(ModelOptionDto {
+            label: "a.gguf".into(),
+            reference: "local:/a.gguf".into(),
+            source: "local".into(),
+            context_length: None,
+        });
+        let v = serde_json::to_value(&e).unwrap();
+        assert!(v.get("friendlyName").is_none());
+        e.friendly_name = Some("Sample 7B".into());
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!(v["friendlyName"], "Sample 7B");
+    }
 
     fn strings(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| (*s).to_owned()).collect()

@@ -1,5 +1,5 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, Brain, ChevronRight, FileText, PanelLeft, PanelRight, Settings2 } from "lucide-react";
+import { ArrowDown, Brain, ChevronRight, FileText, PanelLeft, PanelRight } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { aboutWords, CANT_OPEN, CHAT_WORDS, COMPOSER_WORDS, retryCanWork, switchWaitingReason } from "../lib/words";
 import { NO_REPLY, useApp, toErrorInfo, turnChatId } from "../store/app";
@@ -11,7 +11,8 @@ import { ModelPicker } from "./ModelPicker";
 import { CloudMark } from "./CloudMark";
 import { RuntimeIndicator } from "./RuntimeIndicator";
 import { UsageLine } from "./UsageLine";
-import { openModelSettings } from "./ModelSettings";
+import { MEMORY_ERRORS, MemoryErrorActions, ModelSettingsAction } from "./MemoryErrorActions";
+import { ModelGate, modelLabel } from "./ModelGate";
 import { SystemPromptDialog } from "./SystemPromptDialog";
 import { ErrorBanner } from "./ErrorBanner";
 import { ToolCallCard, type ToolCallView } from "./ToolCallCard";
@@ -23,13 +24,16 @@ import { Markdown } from "./Markdown";
 import { LiveReadAloud } from "./ReadAloudButton";
 import { EmptyChat, Welcome } from "./Welcome";
 import { BrandMark } from "./Brand";
-import { CARD_BUTTON, PANEL_BUTTON } from "./studio/styles";
+import { CARD_BUTTON } from "./studio/styles";
 import { FOCUS_RING, HEADER_CONTROL } from "./ui/styles";
 import { Tip } from "./ui/Tip";
 import { formatCount } from "../lib/format";
 import { INPUT_DELAY_MS } from "../lib/useInputDelay";
 import { usePageVisible, usePoll } from "../lib/usePoll";
+import { modelRefName } from "../lib/modelName";
 import type { MessageDto, ModelBusy, ModelOption, ToolResultDto } from "../lib/types";
+import { changesToReplace, type Replaced } from "../lib/replyChanges";
+import { AgainDialog, ReplyChangesRow } from "./ReplyChanges";
 
 // The chat's page since 0.3.0 Task C2: the section's grey page (`studio-page` on the root, as
 // Studio's and Voice's), with the faint glow of the accent behind the messages. The messages,
@@ -44,7 +48,7 @@ import type { MessageDto, ModelBusy, ModelOption, ToolResultDto } from "../lib/t
 export function replyModelName(modelRef: string | null, options: ModelOption[]): string | null {
   if (!modelRef) return null;
   const listed = options.find((o) => o.ref === modelRef);
-  if (listed) return listed.label;
+  if (listed) return modelRefName(modelRef, options)?.text ?? listed.label;
   if (modelRef.startsWith("local:")) return modelRef.slice(6).split(/[\\/]/).pop() || null;
   // "remote:<endpoint>:<the model's id there>".
   return /^remote:\d+:(.+)$/.exec(modelRef)?.[1] ?? null;
@@ -58,13 +62,15 @@ export function replyModelName(modelRef: string | null, options: ModelOption[]):
 const ReplyAuthor = memo(function ReplyAuthor(props: { modelRef: string | null }) {
   const options = useApp((s) => s.modelOptions);
   const name = replyModelName(props.modelRef, options);
+  // The file name, as the tooltip, when a catalog name is shown instead.
+  const fileTitle = modelRefName(props.modelRef, options)?.title ?? null;
   return (
     <div data-reply-author className="enter flex min-w-0 items-center gap-2">
       <BrandMark size={18} />
       {/* [WW2 R2-23] Who wrote it, for a screen reader: the mark above is not read. */}
       <span className="sr-only">{name !== null ? `${CHAT_WORDS.app}, ` : CHAT_WORDS.app}</span>
       {name !== null && (
-        <bdi dir="ltr" className="truncate text-meta" title={visiblePath(name)}>
+        <bdi dir="ltr" className="truncate text-meta" title={visiblePath(fileTitle ?? name)}>
           {visiblePath(name)}
         </bdi>
       )}
@@ -80,6 +86,25 @@ function continuesReply(shown: MessageDto[], i: number): boolean {
 
 /** [0.3.0 C2] How such a step follows the one above it: closely, the turns' own gap taken back. */
 const CONTINUES = " -mt-4.5";
+
+/** [0.4.0 B1] The row under the last step of a reply that changed files: the reply is the run of
+ *  assistant messages `steps` ends with, and its first message holds what it changed. */
+function ReplyChangesUnder(props: { chatId: number; steps: MessageDto[]; busy: boolean }) {
+  let first = props.steps.length - 1;
+  while (first > 0 && props.steps[first - 1]?.role === "assistant") first -= 1;
+  const reply = props.steps.slice(first);
+  const head = reply[0];
+  if (!head?.changes || (head.changes.files.length === 0 && head.changes.others.length === 0)) return null;
+  return (
+    <ReplyChangesRow
+      chatId={props.chatId}
+      firstMessageId={head.id}
+      changes={head.changes}
+      ranCommands={reply.some((m) => m.toolCalls.some((c) => c.name === "run_command"))}
+      busy={props.busy}
+    />
+  );
+}
 
 /** The reply being written. Text arrives many times a second; when rendering it cannot
  *  keep up (a long answer with code), React shows the latest it has finished instead of
@@ -204,26 +229,8 @@ export function SummaryDivider(props: { text: string }) {
   );
 }
 
-/** [0.0.5 memory] Errors about the chat no longer fitting the model's memory, which Model
- *  settings can help with. [0.0.6] Pinned instructions get a share of the memory, so a
- *  larger memory helps them fit too. */
-const MEMORY_ERRORS = new Set(["context_full", "context_overflow", "tools_do_not_fit", "pinned_do_not_fit"]);
-
-/** [0.0.5 memory] The button under a "too long" error of a chat on a local model. */
-export function ModelSettingsAction(props: { path: string }) {
-  return (
-    <div className="flex justify-start">
-      <button
-        type="button"
-        onClick={() => openModelSettings(props.path)}
-        className={PANEL_BUTTON}
-      >
-        <Settings2 size={14} aria-hidden />
-        Model settings
-      </button>
-    </div>
-  );
-}
+/** [0.0.5 memory] The Model settings button moved to MemoryErrorActions (0.4.0 A3). */
+export { ModelSettingsAction };
 
 /** Messages rendered at first in a long chat. */
 const RECENT_MESSAGES = 80;
@@ -418,7 +425,8 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
   const modelRef = detail?.chat.modelRef ?? null;
   const localPath = modelRef?.startsWith("local:") ? modelRef.slice(6) : null;
   // [0.3.0 F7] The model list dims this chat's model: this version cannot open the file.
-  const cantOpen = useApp((s) => s.modelOptions.some((o) => o.ref === modelRef && o.cantOpen === true));
+  const modelOptions = useApp((s) => s.modelOptions);
+  const cantOpen = modelOptions.some((o) => o.ref === modelRef && o.cantOpen === true);
   // [0.3.0 F2] One local model is loaded at a time, and each chat remembers its own. What the
   // runtime reports (ready, how much it remembers, tools, thinking) is this chat's only while
   // the loaded model is this chat's: the app refuses a message sent to any other.
@@ -438,25 +446,24 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
     !mine &&
     (runtime.state === "ready" || runtime.state === "starting" || runtime.state === "failed");
   let disabledReason: string | null = null;
+  // [0.4.0 A3] A model that is loading holds Send back instead of refusing it: the message
+  // waits in the box and goes out when the model is ready (Composer).
+  let holdReason: string | null = null;
+  const STILL_LOADING = "The model is still loading…";
   // With no chat open, sending starts one with the loaded model.
-  if (!detail)
-    disabledReason =
-      runtime?.state === "ready"
-        ? null
-        : runtime?.state === "starting"
-          ? "The model is still loading…"
-          : "Choose a model to start chatting";
-  else if (!modelRef) disabledReason = "Choose a model above to start chatting";
+  if (!detail) {
+    if (runtime?.state === "starting") holdReason = STILL_LOADING;
+    else if (runtime?.state !== "ready") disabledReason = "Choose a model to start chatting";
+  } else if (!modelRef) disabledReason = "Choose a model above to start chatting";
   else if (switchWaits) disabledReason = switchWaitingReason(busyCounts);
-  else if (switching) disabledReason = "The model is still loading…";
+  else if (switching) holdReason = STILL_LOADING;
   // [0.3.0 F7] A file this version cannot open: the header offers another model, not Load.
   else if (cantOpen && !(mine && runtime?.state === "ready")) disabledReason = CANT_OPEN.messageBox;
   else if (otherModel) {
-    // The model by its file name, as the list above names it.
-    const name = visiblePath(localPath.split(/[\\/]/).pop() ?? localPath);
-    disabledReason = `${name} is not loaded. Choose Load at the top.`;
-  } else if (modelRef.startsWith("local:") && runtime?.state === "starting")
-    disabledReason = "The model is still loading…";
+    // The model as the header names it: its catalog name, else its file name.
+    const name = modelLabel(localPath, modelOptions);
+    disabledReason = CHAT_WORDS.notLoadedBox(name);
+  } else if (modelRef.startsWith("local:") && runtime?.state === "starting") holdReason = STILL_LOADING;
   else if (modelRef.startsWith("local:") && runtime?.state === "stopped" && runtime.unloadedPath)
     disabledReason = "The model was unloaded to free memory. Choose Load at the top to load it again.";
   // [WW2, R2-17] The chat's own model failed to load: the step that can fix it, the failure's
@@ -468,8 +475,10 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
   else if (modelRef.startsWith("local:") && runtime?.state !== "ready")
     disabledReason = "The model is not loaded. Pick it again from the list above.";
   // [0.0.7 P6] The app writes one reply at a time; the line above the box names the chat.
-  if (disabledReason === null && elsewhere !== null)
+  if (disabledReason === null && elsewhere !== null) {
     disabledReason = "You can send when the reply in the other chat is done";
+    holdReason = null;
+  }
   // [0.3.0 F3] A local model loaded without its picture file reads no pictures, and the app
   // refuses a message that has one. Known only once the model is ready, and about this chat
   // only when the loaded model is its own (with no chat open, sending starts one on the loaded
@@ -503,8 +512,31 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
   // [WW4 P-4] An edit the app took sends the keyboard to the message box from here: the edited
   // row may have left the list by then (the chat shows the edit's branch), with its edit box
   // and the focus in it.
+  // [0.4.0 B1] Running again over a reply that changed files asks first and lists them; nothing
+  // starts, and no state changes, before the answer.
+  const [again, setAgain] = useState<
+    (Replaced & { kind: "regenerate" | "edit"; answer: (proceed: boolean) => void }) | null
+  >(null);
+  const askAgain = useCallback(
+    (kind: "regenerate" | "edit", fromIndex: number): Promise<boolean> => {
+      const replaced = changesToReplace(messages, fromIndex, kind);
+      if (replaced.files.length === 0 && replaced.others.length === 0 && replaced.commands === 0) return Promise.resolve(true);
+      return new Promise<boolean>((resolve) => {
+        setAgain({
+          ...replaced,
+          kind,
+          answer: (proceed) => {
+            setAgain(null);
+            resolve(proceed);
+          },
+        });
+      });
+    },
+    [messages],
+  );
   const editResend = useCallback(
     async (m: MessageDto, text: string, attachmentIds: number[]) => {
+      if (!(await askAgain("edit", messages.findIndex((x) => x.id === m.id)))) return false;
       const taken = await send(
         text,
         m.parentId,
@@ -516,16 +548,22 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
       if (taken) window.dispatchEvent(new Event("app:focus-input"));
       return taken;
     },
-    [send],
+    [send, askAgain, messages],
   );
   // [WW2 R2-19] Regenerate goes away while the new reply is written: the message box takes the
   // keyboard's place, not the page.
   const onRegenerate = useCallback(
     (id: number) => {
-      window.dispatchEvent(new Event("app:focus-input"));
-      void regenerate(id);
+      void askAgain(
+        "regenerate",
+        messages.findIndex((x) => x.id === id),
+      ).then((proceed) => {
+        if (!proceed) return;
+        window.dispatchEvent(new Event("app:focus-input"));
+        void regenerate(id);
+      });
     },
-    [regenerate],
+    [regenerate, askAgain, messages],
   );
   const onSwitchBranch = useCallback((id: number) => void switchBranch(id), [switchBranch]);
 
@@ -549,10 +587,9 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
           themselves, and the meter, the speed and Thinking go to the right of the usage line.
           Under 22.25rem (the name's 9.75rem, the widest state's 12rem and the gap) the state
           goes under the name and the speed is left out (it is under the reply when it ends);
-          under @2xs the meter and Thinking go under the usage line. Thinking always says "On" or
-          "Off" in words, and System prompt in words from @5xl (a window from about 1,300 pixels
-          with the sidebar open), as does "Thinking on" while there is no meter yet (from @7xl
-          beside it, so the ready line keeps "Remembers about N words" at 1,440 pixels).
+          under @2xs the meter and Thinking go under the usage line. Thinking always reads "Thinking
+          on", "Thinking off" or "Thinking low" at every width, and System prompt is in words
+          from @5xl (a window from about 1,300 pixels with the sidebar open).
           [0.3.0 C4 fix 1] A failed load's words, or a note under the ready line, can take two or
           three lines. While the model's state has lines under its first line (RuntimeIndicator
           marks it `data-lines-below`) the name, the meter's group (as high as the name, `min-h-8`)
@@ -634,14 +671,9 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
                     className={`${THINKING_BUTTON} @max-2xl:h-6`}
                   >
                     <Brain size={15} aria-hidden />
-                    {/* "On" or "Off" at every width; "Thinking on" from @5xl while the chat has no
-                        meter yet, from @7xl beside the meter (which takes that room first). */}
-                    <span data-thinking="short" className={used === null ? "@5xl:hidden" : "@7xl:hidden"}>
-                      {detail.chat.thinking ? "On" : offWord === "low" ? "Low" : "Off"}
-                    </span>
-                    <span data-thinking="full" className={used === null ? "hidden @5xl:inline" : "hidden @7xl:inline"}>
-                      Thinking {detail.chat.thinking ? "on" : offWord}
-                    </span>
+                    {/* [0.4.0] The same words at every width: "Thinking on", "Thinking off" or
+                        "Thinking low"; the header wraps before it cuts anything. */}
+                    <span>Thinking {detail.chat.thinking ? "on" : offWord}</span>
                   </button>
                 )}
               </div>
@@ -717,12 +749,19 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
             // is only a tool call); the steps after it follow closely.
             <div key={m.id} className={"message-row space-y-2" + (continuesReply(shown, i) ? CONTINUES : "")}>
               {m.role === "assistant" && !continuesReply(shown, i) && <ReplyAuthor modelRef={m.modelRef} />}
-              {(m.text ||
-                m.reasoning ||
-                m.role === "user" ||
-                m.error ||
-                m.toolCalls.length === 0 ||
-                m.siblingIds.length > 1) && (
+              {m.carriedFrom != null && (
+                // [0.4.0 A3] Where a continued chat comes from: a note of the app, not the person's words.
+                <p data-carried-note className="text-center text-meta">
+                  {CHAT_WORDS.carriedNote(m.carriedFrom)}
+                </p>
+              )}
+              {m.carriedFrom == null &&
+                (m.text ||
+                  m.reasoning ||
+                  m.role === "user" ||
+                  m.error ||
+                  m.toolCalls.length === 0 ||
+                  m.siblingIds.length > 1) && (
                 <MessageItem
                   message={m}
                   isLastAssistant={m.id === lastAssistantId}
@@ -748,8 +787,16 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
                 const view = waiting && stored.status === "running" ? { ...stored, status: "waiting" } : stored;
                 return <ToolCallCard key={c.id} call={view} />;
               })}
-              {localPath !== null && m.error && MEMORY_ERRORS.has(m.error.code) && (
-                <ModelSettingsAction path={localPath} />
+              {detail && !busyHere && m.role === "assistant" && shown[i + 1]?.role !== "assistant" && (
+                <ReplyChangesUnder chatId={detail.chat.id} steps={messages.slice(0, hidden + i + 1)} busy={busy} />
+              )}
+              {detail && m.error && MEMORY_ERRORS.has(m.error.code) && (
+                <MemoryErrorActions
+                  code={m.error.code}
+                  chatId={detail.chat.id}
+                  localPath={localPath}
+                  newest={m.id === lastAssistantId}
+                />
               )}
               {summary && dividerAfter === m.id && <SummaryDivider text={summary.text} />}
             </div>
@@ -908,9 +955,11 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
           </p>
         </div>
       )}
+      {detail && <ModelGate modelRef={modelRef} cantOpen={cantOpen} switching={switching} />}
       <Composer
         busy={busyHere}
         disabledReason={disabledReason}
+        holdReason={holdReason}
         picturesReason={readsNoPictures ? COMPOSER_WORDS.cantReadPictures : null}
         chatId={detail?.chat.id ?? null}
         onSend={(t, images, documents, mentions) => send(t, undefined, images, documents, mentions)}
@@ -922,6 +971,7 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
         onOpenChange={setPromptOpen}
         onSave={(t) => void setSystemPrompt(t)}
       />
+      {again && <AgainDialog kind={again.kind} files={again.files} others={again.others} commands={again.commands} onAnswer={again.answer} />}
     </main>
   );
 }

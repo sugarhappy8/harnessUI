@@ -1,0 +1,40 @@
+import {
+  BookOpen,
+  Bot,
+  Compass,
+  Cpu,
+  FileText,
+  Folder,
+  GitBranch,
+  Globe,
+  LayoutPanelTop,
+  ListChecks,
+  MousePointer2,
+  Puzzle,
+  Search,
+  Terminal,
+  Users,
+  Wrench,
+  type LucideIcon,
+} from "lucide-react";
+import type { ToolKind } from "../lib/words";
+
+/** [0.4.0 A2] One icon for each kind of tool, on its card. */
+export const TOOL_ICONS: Record<ToolKind, LucideIcon> = {
+  files: Folder,
+  terminal: Terminal,
+  git: GitBranch,
+  skills: BookOpen,
+  subagents: Users,
+  coding_apps: Bot,
+  toolfinder: Compass,
+  browser: Globe,
+  computer: MousePointer2,
+  outputs: FileText,
+  artifacts: LayoutPanelTop,
+  search: Search,
+  task: ListChecks,
+  reverse: Cpu,
+  mcp: Puzzle,
+  other: Wrench,
+};

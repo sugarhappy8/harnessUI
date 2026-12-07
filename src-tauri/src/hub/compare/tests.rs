@@ -1864,7 +1864,28 @@ async fn catalog_list_fetches_nothing() {
     assert_eq!(small.size_bytes, 5_000_000_000);
     assert_eq!(small.repo, "example-quants/Sample-7B-GGUF");
     assert_eq!(small.installed_path, None);
+    // 0.4.0: the catalog's own estimate against 16 GB, one top pick, the licence id.
+    assert!(small.fits);
+    assert_eq!(small.licence_id, "apache-2.0");
+    let picks: Vec<&str> = list
+        .iter()
+        .filter(|e| e.top_pick)
+        .map(|e| e.catalog.id.as_str())
+        .collect();
+    let first_fit = list.iter().find(|e| e.fits).unwrap();
+    assert_eq!(picks, [first_fit.catalog.id.as_str()]);
     std::fs::remove_dir_all(dir).ok();
+}
+
+/// With a computer too small for any entry nothing is fitting and nothing is the top pick.
+#[tokio::test]
+async fn top_pick_is_none_when_nothing_fits() {
+    let mut k = known(vec![], vec![]);
+    k.usable_bytes = GB;
+    let hub = FakeHub::default();
+    let list = catalog_list(&hub, &k, CTX).await;
+    assert!(!list.is_empty());
+    assert!(list.iter().all(|e| !e.fits && !e.top_pick));
 }
 
 // ---- Your results ---------------------------------------------------------------------

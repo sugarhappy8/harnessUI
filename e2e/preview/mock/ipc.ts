@@ -28,7 +28,7 @@ import {
 import { pictureBytes } from "./pictures";
 import { answerApproval, chatFor, resolveMentions, searchMentions, stopReply, writeReply } from "./chats";
 import type { MentionInput } from "../../../src/lib/types";
-import { type ChecksMode, compareFacts, fileChecksFor, INSTALLED_CANT_OPEN, repoViewFor, searchPage } from "./chatModels";
+import { type ChecksMode, compareFacts, fileChecksFor, INSTALLED_CANT_OPEN, recommendedList, repoViewFor, searchPage } from "./chatModels";
 import type {
   SuggestedVoiceModel,
   Voice,
@@ -617,6 +617,54 @@ function outputById(id: string) {
   return null;
 }
 
+// ---- speaking instead of typing (0.4.0, roadmap B2) ---------------------------------------
+
+/** `?dictate=none`: the speech model is not on this computer yet (a press says where to get it,
+ *  and Voice → Get models offers it). `?dictate=quiet`: every recording is heard as silence, in
+ *  the backend's words. `?dictate=nooffer`: the catalog offers no speech model. No flag: it is
+ *  installed, and every recording or audio file turns into the same sentence after a moment. */
+const dictateQuery = new URLSearchParams(location.search);
+const dictateFlag = dictateQuery.get("dictate");
+const DICTATE_OFFER = {
+  catalogId: "qwen3-asr-0.6b-q8",
+  name: "Qwen3-ASR 0.6B",
+  why: "Turns your speech into text, in many languages",
+  languagesNote: "30 languages, English and Chinese among them",
+  sizeBytes: 804749536 + 214392544,
+  repo: "ggml-org/Qwen3-ASR-0.6B-GGUF",
+  licence: APACHE,
+};
+const dictate = {
+  installed: dictateFlag !== "none" && dictateFlag !== "nooffer",
+  group: null as string | null,
+};
+/** The backend's words (src-tauri/src/dictate/errors.rs). */
+const DICTATE_ERRORS = {
+  noModel: {
+    code: "dictate_no_model",
+    message: "To type with your voice, get the free speech model first.",
+    nextStep: "Open Voice → Get models and download the speech model. It is a one-time download.",
+    details: "",
+  },
+  nothingHeard: {
+    code: "dictate_nothing_heard",
+    message: "I couldn't hear any words.",
+    nextStep: "Try again, a little closer to the microphone.",
+    details: "",
+  },
+};
+
+/** The speech model's download finished (`window.__preview.finishDictateDownload()`). */
+function finishDictateDownload() {
+  const groupId = dictate.group;
+  if (!groupId) return;
+  dictate.group = null;
+  dictate.installed = true;
+  state.downloads = state.downloads.map((g) => (g.id === groupId ? { ...g, status: "done", bytesDone: g.bytesTotal, bytesPerSecond: null } : g));
+  const done = state.downloads.find((g) => g.id === groupId);
+  if (done) void emit("download-progress", done);
+}
+
 async function handle(cmd: string, args: Args): Promise<unknown> {
   // IPC payloads are untyped here; each case reads the arguments api.ts sends.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1063,6 +1111,38 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return added;
     }
 
+    // ---- speaking instead of typing (0.4.0) ------------------------------------------------
+    case "dictate_status":
+      return {
+        offer: dictateFlag === "nooffer" ? null : DICTATE_OFFER,
+        installed: dictate.installed ? { catalogId: DICTATE_OFFER.catalogId, name: DICTATE_OFFER.name } : null,
+        downloadGroup: dictate.group,
+      };
+    case "dictate_download": {
+      const group = voiceDownload({
+        id: "dictate-group",
+        repo: DICTATE_OFFER.repo,
+        label: DICTATE_OFFER.name,
+        bytesDone: Math.round(DICTATE_OFFER.sizeBytes * 0.3),
+        bytesTotal: DICTATE_OFFER.sizeBytes,
+        voiceModelId: null,
+      });
+      dictate.group = group.id;
+      state.downloads = [group, ...state.downloads.filter((g) => g.id !== group.id)];
+      void emit("download-progress", group);
+      return group.id;
+    }
+    case "dictate_remove":
+      dictate.installed = false;
+      return null;
+    case "dictate_transcribe":
+      if (!dictate.installed) throw DICTATE_ERRORS.noModel;
+      await new Promise((r) => setTimeout(r, 600));
+      if (dictateFlag === "quiet") throw DICTATE_ERRORS.nothingHeard;
+      return { text: "Can you make the summary shorter and add a list of the main points?" };
+    case "dictate_cancel":
+      return null;
+
     // ---- the app shell and chat ------------------------------------------------------------
     case "app_info":
       return { name: "harnessUI", version: "0.1.2", identifier: "app.harnessui", os: "linux", arch: "x86_64", commit: "967f38f" };
@@ -1071,6 +1151,16 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       // file* picks is a voice model, which `import_model` refuses as the backend does.
       if (firstRunFlag === "voice") {
         return { done: false, hardware: { target: "gpu", gpuName: "Radeon RX 7600", gpuFreeBytes: 7e9, ramTotalBytes: 34359738368, ramAvailableBytes: 2e10, usableBytes: 7e9, backend: "vulkan", intelMac: false }, pick: null, suggestions: [], catalogSequence: 1, refreshDisabledReason: null };
+      }
+      // `?firstrun=models` (A4): the first run with three suggestions, none tested: one with a long
+      // goodAt and a publisher's quote, one already downloaded, one that does not fit.
+      if (firstRunFlag === "models") {
+        const row = (id: string, name: string, over: Record<string, unknown>) => ({ id, name, repo: `org/${id}`, quant: "Q4_K_M", capabilities: ["tools"], license: "apache-2.0", summary: null, goodAt: ["chat"], totalBytes: 5e9, memoryNeeded: 7e9, recommendedCtx: 8192, tierGb: 8, fits: true, tested: false, installed: false, ...over });
+        return { done: false, hardware: { target: "gpu", gpuName: "Radeon RX 7600", gpuFreeBytes: 7e9, ramTotalBytes: 34359738368, ramAvailableBytes: 2e10, usableBytes: 7e9, backend: "vulkan", intelMac: false }, pick: null, suggestions: [
+          row("big", "Example Coder 12B", { goodAt: ["coding", "tools", "long-documents", "math", "speed"], totalBytes: 7.2e9, summary: "A model made for writing and fixing code, with a long memory for big projects." }),
+          row("have", "Example Chat 4B", { goodAt: ["chat", "writing"], totalBytes: 2.5e9, installed: true }),
+          row("huge", "Example Large 32B", { goodAt: ["reasoning", "coding"], totalBytes: 19e9, memoryNeeded: 24e9, fits: false }),
+        ], catalogSequence: 1, refreshDisabledReason: null };
       }
       return { done: true, hardware: { target: "gpu", gpuName: "Radeon RX 7600", gpuFreeBytes: 7e9, ramTotalBytes: 34359738368, ramAvailableBytes: 2e10, usableBytes: 7e9, backend: "vulkan", intelMac: false }, pick: null, suggestions: [], catalogSequence: 1, refreshDisabledReason: null };
     case "import_model":
@@ -1093,9 +1183,18 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return writeReply(Number(a.chatId), String(a.text ?? ""), a.onEvent);
     case "regenerate":
       return writeReply(Number(a.chatId), null, a.onEvent);
+    // [0.4.0 A3] The preview has one list of chats: carrying a chat over opens that same chat.
+    case "continue_in_new_chat":
+      return { chat: chatFor(Number(a.chatId)).chat };
+    // 0.4.0 B1: "Undo file changes".
+    case "undo_reply_changes":
+      return { restored: ["/home/me/docs/gpu-notes.md", "/home/me/docs/old-log.txt"], removed: [], skipped: [] };
     case "stop_generation":
       stopReply();
       return null;
+    // [0.4.0 A6] Ending one command: the preview runs none, so there is never one to end.
+    case "kill_command":
+      return true;
     // The message box's `@` and the check of a message's mentions (mock/chats.ts).
     case "search_mentions":
       return searchMentions(String(a.query ?? ""));
@@ -1115,7 +1214,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "runtime_status":
       return RUNTIME;
     case "list_model_options":
-      return MODEL_OPTIONS;
+      // [0.4.0] `?cantopen=1`: the first model is a catalog model and has its catalog's name.
+      return cantOpen ? MODEL_OPTIONS.map((o, i) => (i === 0 ? { ...o, friendlyName: "Qwen3 8B" } : o)) : MODEL_OPTIONS;
     case "pending_approvals":
       return [];
     case "running_turn":
@@ -1151,9 +1251,11 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "compare_facts":
       return cantOpen ? (a.items as Record<string, string>[]).map(compareFacts) : null;
     case "catalog_list":
-      return cantOpen ? [] : null;
+      return cantOpen ? recommendedList() : null;
     case "disk_usage":
       return { modelsDir: "/home/me/models", totalBytes: 12_327_783_488 };
+    case "set_setting":
+      return null;
     case "get_setting":
       return null;
     case "list_providers":
@@ -1163,6 +1265,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "list_backends":
       return [];
     case "list_chat_tools":
+    case "list_tool_titles":
       return [];
     case "list_approved_folders":
       return [];
@@ -1281,6 +1384,8 @@ export function installMocks() {
     },
     /** Files dropped on the window, as the webview reports them (Task W3: *Make a voice*). */
     dropFiles: (paths: string[]) => emit("tauri://drag-drop", { paths, position: { x: 0, y: 0 } }),
+    /** Speaking instead of typing (0.4.0): the speech model's download finished at once. */
+    finishDictateDownload,
     /** Sends an app event, as the backend would (`studio-progress`, `download-progress`…). */
     emit: (event: string, payload: unknown) => emit(event, payload),
   };

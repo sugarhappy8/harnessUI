@@ -246,6 +246,9 @@ impl ToolHost for NoNesting {
             .filter(|tool| not_for_helpers(&tool.name).is_none())
             .collect()
     }
+    fn is_builtin(&self, name: &str) -> bool {
+        self.0.is_builtin(name)
+    }
     fn refusal(&self, name: &str) -> Option<String> {
         // [0.0.7] The tool list names them (it is the turn's), so a call gets the plain answer.
         not_for_helpers(name)

@@ -6,6 +6,7 @@ import { runningCount, useStudio } from "../store/studio";
 import { APP_NAME } from "../lib/app";
 import { dayGroup } from "../lib/format";
 import { SECTION_TABS, STUDIO_NAV, VOICE_NAV, backendWords, studioButtonLabel } from "../lib/words";
+import { localModelName, runtimeModelText } from "../lib/modelName";
 import { BrandMark } from "./Brand";
 import { visiblePath } from "./FolderChip";
 import { UPDATE_BOX_SPACE } from "./UpdateBox";
@@ -70,6 +71,7 @@ function rowButton(list: HTMLElement | null, chatId: number): HTMLElement | null
 /** What is loaded right now, at the bottom of the list. Opens the model manager. */
 function RuntimeChip(props: { onOpenModels: () => void }) {
   const runtime = useApp((s) => s.runtime);
+  const options = useApp((s) => s.modelOptions);
   const state = runtime?.state;
   const loaded = state === "ready" || state === "starting";
   // Plain words (D4): "Graphics card (Vulkan)", never "vulkan · Vulkan0".
@@ -78,12 +80,20 @@ function RuntimeChip(props: { onOpenModels: () => void }) {
   // header's model menu (a GGUF named "X-\u{202E}fuug.gguf" must not read reversed).
   const unloaded =
     state === "stopped" && runtime?.unloadedPath ? visiblePath(runtime.unloadedPath.split(/[\\/]/).pop() ?? "") : null;
+  // [0.4.0] A catalog model shows its catalog name; the tooltip then starts with the file name.
+  const named = loaded ? localModelName(runtime?.modelPath ?? null, runtime?.modelName ?? null, options) : null;
+  const chipTitle =
+    runtime?.modelPath && named && named.text !== named.title
+      ? `${visiblePath(named.title)} · ${visiblePath(runtime.modelPath)}`
+      : runtime?.modelPath
+        ? visiblePath(runtime.modelPath)
+        : undefined;
   return (
     <button
       type="button"
       onClick={props.onOpenModels}
       title={
-        loaded ? (runtime?.modelPath ? visiblePath(runtime.modelPath) : undefined) : "Open the model manager"
+        loaded ? (runtime?.modelPath ? chipTitle : undefined) : "Open the model manager"
       }
       className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-bg-muted"
     >
@@ -103,7 +113,7 @@ function RuntimeChip(props: { onOpenModels: () => void }) {
       <span className="min-w-0 flex-1">
         <span className="block truncate text-xs font-medium">
           {loaded ? (
-            <bdi dir="ltr">{visiblePath(runtime?.modelName ?? "Local model")}</bdi>
+            <bdi dir="ltr">{visiblePath(runtimeModelText(runtime ?? null, options))}</bdi>
           ) : state === "failed" ? (
             "The model did not load"
           ) : unloaded ? (

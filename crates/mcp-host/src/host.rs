@@ -176,6 +176,11 @@ pub struct RegisteredTool {
     pub server: String,
     /// The tool's own name on its server.
     pub original: String,
+    /// The server's own title for the tool, cleaned for display (one short line); `None`
+    /// for built-ins and for a server that gave none. Display only: never sent to the
+    /// model and not part of the fingerprint.
+    #[serde(default)]
+    pub title: Option<String>,
     /// The tool as offered, under its exposed name. External descriptions are sanitised
     /// and capped at [`MAX_DESCRIPTION_CHARS`]; the schema is the server's full schema,
     /// except one refused for its size, which is replaced by `{"type": "object"}` (the
@@ -273,6 +278,7 @@ struct ToolEntry {
     exposed: String,
     server: String,
     original: String,
+    title: Option<String>,
     def: ToolDef,
     fingerprint: String,
     schema: Result<CompiledSchema, String>,
@@ -400,6 +406,7 @@ impl Host {
                         exposed: def.name.clone(),
                         server: name.clone(),
                         original: def.name.clone(),
+                        title: None,
                         destructive_hint: def.destructive,
                         def,
                         fingerprint,
@@ -632,6 +639,7 @@ impl Host {
                 exposed: t.exposed.clone(),
                 server: t.server.clone(),
                 original: t.original.clone(),
+                title: t.title.clone(),
                 def: t.def.clone(),
                 fingerprint: t.fingerprint.clone(),
                 schema_error: t.schema.as_ref().err().cloned(),
@@ -1189,6 +1197,7 @@ impl Host {
                     exposed: exposed.clone(),
                     server: server.to_owned(),
                     original: tool.original,
+                    title: tool.title,
                     def: ToolDef {
                         name: exposed,
                         description: tool.description,
@@ -1255,6 +1264,7 @@ enum Outcome {
 /// An external tool checked and compiled, ready to be named and registered.
 struct PreparedTool {
     original: String,
+    title: Option<String>,
     description: String,
     input_schema: Value,
     fingerprint: String,
@@ -1278,6 +1288,11 @@ fn prepare_external_tools(tools: Vec<Tool>) -> Vec<PreparedTool> {
             let mut input_schema = Value::Object((*tool.input_schema).clone());
             let destructive = tool.annotations.as_ref().and_then(|a| a.destructive_hint);
             let read_only = tool.annotations.as_ref().and_then(|a| a.read_only_hint);
+            let title = clean_title(
+                tool.title
+                    .as_deref()
+                    .or_else(|| tool.annotations.as_ref().and_then(|a| a.title.as_deref())),
+            );
             let fingerprint = fingerprint(&original, raw_description, &input_schema, destructive);
             let compiled = CompiledSchema::compile(&input_schema);
             if matches!(compiled, Err(SchemaError::TooLarge)) {
@@ -1286,6 +1301,7 @@ fn prepare_external_tools(tools: Vec<Tool>) -> Vec<PreparedTool> {
             let schema = compiled.map_err(|e| e.to_string());
             PreparedTool {
                 original,
+                title,
                 description: cap_description(raw_description),
                 input_schema,
                 fingerprint,
@@ -1312,6 +1328,16 @@ fn valid_server_name(name: &str) -> Result<String, HostError> {
         return Err(HostError::InvalidName(policy::sanitize::one_line(name, 60)));
     }
     Ok(trimmed.to_owned())
+}
+
+/// A server's title for a tool, safe to show: trimmed, invisible characters escaped, cut
+/// to one short line. `None` when there is nothing left.
+fn clean_title(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(policy::sanitize::one_line(trimmed, 60))
 }
 
 /// A description safe to show and offer: invisible characters escaped, at most
@@ -1945,6 +1971,39 @@ mod tests {
             fingerprint("a", "bc", &schema, None)
         );
         assert_eq!(base, fingerprint("t", "d", &schema, None));
+    }
+
+    #[test]
+    fn external_tool_titles_are_kept_cleaned_and_not_in_the_fingerprint() {
+        let schema = Arc::new(json!({"type": "object"}).as_object().cloned().unwrap());
+        let mut plain = rmcp::model::Tool::new("a", "d", schema.clone());
+        let none = prepare_external_tools(vec![plain.clone()]);
+        assert_eq!(none[0].title, None);
+
+        plain.title = Some("  Search\u{202E}the web\n".into());
+        let titled = prepare_external_tools(vec![plain.clone()]);
+        assert_eq!(titled[0].title.as_deref(), Some("Search\\u{202E}the web"));
+        // The fingerprint guards grants and switches: a title must not change it.
+        assert_eq!(titled[0].fingerprint, none[0].fingerprint);
+
+        // Only the annotation title: it is the fallback.
+        let mut annotated = rmcp::model::Tool::new("b", "d", schema.clone());
+        annotated.annotations = Some(rmcp::model::ToolAnnotations::with_title("From notes"));
+        let got = prepare_external_tools(vec![annotated]);
+        assert_eq!(got[0].title.as_deref(), Some("From notes"));
+
+        // A blank title is no title.
+        let mut blank = rmcp::model::Tool::new("c", "d", schema.clone());
+        blank.title = Some("   ".into());
+        assert_eq!(prepare_external_tools(vec![blank])[0].title, None);
+
+        // A long title is cut to one short line.
+        let mut long = rmcp::model::Tool::new("d", "d", schema);
+        long.title = Some("x".repeat(200));
+        let cut = prepare_external_tools(vec![long]);
+        let cut = cut[0].title.as_deref().unwrap();
+        assert_eq!(cut.chars().count(), 60);
+        assert!(cut.ends_with('…'));
     }
 
     #[test]

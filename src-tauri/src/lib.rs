@@ -6,13 +6,17 @@
 mod approvals;
 mod artifacts;
 mod attachments;
+mod attention;
 mod browser_cmd;
+mod carry_over;
 mod chat;
+mod checkpoints;
 mod children;
 mod commands;
 mod computer_cmd;
 mod context_cmd;
 mod diagnostics;
+mod dictate;
 mod downloads;
 mod dto;
 mod error;
@@ -23,11 +27,14 @@ mod gpu;
 mod gpu_lease;
 mod hotkey;
 mod hub;
+// 0.4.0 A6: end one running command without stopping the turn.
+mod kill;
 mod load_settings;
 mod load_tracker;
 mod logging;
 mod mcp_cmd;
 mod mentions;
+mod mic_permission;
 mod model_options;
 mod models_cmd;
 mod navigation;
@@ -72,6 +79,9 @@ pub use children::REAPER_FLAG;
 /// Window labels. The capability files bind permissions to these labels.
 pub const MAIN_WINDOW: &str = "main";
 pub const OVERLAY_WINDOW: &str = "overlay";
+/// The windows whose size and place are not remembered: the transparent, click-through ones
+/// of computer use (0.4.0).
+const UNTRACKED_WINDOWS: &[&str] = &[OVERLAY_WINDOW, overlay::INDICATOR_WINDOW];
 
 /// WebView2 switches. The first is wry's default (setting any arguments replaces it):
 /// no Office UI, no PDF UI, no SmartScreen lookups. The others ask the runtime not to
@@ -108,6 +118,21 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        // 0.4.0: system notices and the main window's remembered place. Both are used from
+        // Rust only; no capability gives the webview a command of either (attention.rs).
+        .plugin(tauri_plugin_notification::init())
+        // Size, position and maximized only: `create_windows` shows the window itself, and a
+        // stored "hidden" must never keep the app invisible.
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_denylist(UNTRACKED_WINDOWS)
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::SIZE
+                        | tauri_plugin_window_state::StateFlags::POSITION
+                        | tauri_plugin_window_state::StateFlags::MAXIMIZED,
+                )
+                .build(),
+        )
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         // Artifact previews load from this scheme, into a sandboxed frame (artifacts.rs).
         .register_asynchronous_uri_scheme_protocol(artifacts::SCHEME, artifacts::serve)
@@ -126,8 +151,11 @@ pub fn run() {
             chat::switch_branch,
             chat::send_message,
             chat::regenerate,
+            checkpoints::undo_reply_changes,
             chat::stop_generation,
             chat::running_turn,
+            kill::kill_command,
+            carry_over::continue_in_new_chat,
             attachments::get_attachment,
             mentions::search_mentions,
             mentions::resolve_mentions,
@@ -211,6 +239,7 @@ pub fn run() {
             mcp_cmd::restart_mcp_server,
             mcp_cmd::list_chat_tools,
             mcp_cmd::list_server_tools,
+            mcp_cmd::list_tool_titles,
             mcp_cmd::set_chat_thinking,
             mcp_cmd::set_chat_tools,
             mcp_cmd::set_mcp_tool_pref,
@@ -397,6 +426,11 @@ pub fn run() {
             voice::search::voice_download_repo,
             voice::import::voice_inspect_files,
             voice::import::voice_add_files,
+            dictate::commands::dictate_status,
+            dictate::commands::dictate_download,
+            dictate::commands::dictate_remove,
+            dictate::commands::dictate_transcribe,
+            dictate::commands::dictate_cancel,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -529,6 +563,11 @@ pub fn run() {
                 voice_folder,
             )));
             app.manage(voice_engine);
+            // 0.4.0: speaking instead of typing: the dictation engine, started on first use.
+            app.manage(Arc::new(dictate::engine::DictateEngine::new(
+                dictate::engine::app_deps(handle.clone()),
+            )));
+            app.manage(dictate::transcribe::Cancels::default());
             let skills = Arc::new(tools::SkillsServer::new());
             let pass_through: Vec<String> =
                 tauri::async_runtime::block_on(store.get_setting(toolset::TERMINAL_PASS_THROUGH))
@@ -540,12 +579,38 @@ pub fn run() {
                     .ok()
                     .flatten()
                     .unwrap_or_default();
+            // 0.4.0 B1: the copies kept before a reply changes a file. Old ones are removed
+            // off the start (by age and size, and those of chats that are gone).
+            let checkpoints = tools::Checkpoints::new(data_dir.join("checkpoints"));
+            {
+                let (store, cp) = (store.clone(), checkpoints.clone());
+                tauri::async_runtime::spawn(async move {
+                    let live: Option<std::collections::HashSet<i64>> = store
+                        .list_chats(store::ListChats {
+                            include_archived: true,
+                            ..Default::default()
+                        })
+                        .await
+                        .ok()
+                        .map(|rows| rows.into_iter().map(|c| c.id.0).collect());
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        cp.prune(
+                            tools::checkpoint::now_ms(),
+                            tools::checkpoint::KEEP_MS,
+                            tools::checkpoint::MAX_TOTAL_BYTES,
+                            live.as_ref(),
+                        )
+                    })
+                    .await;
+                });
+            }
             let host = tauri::async_runtime::block_on(toolset::build_host(
                 &handle,
                 secrets.clone(),
                 skills.clone(),
                 pass_through,
                 identity,
+                checkpoints.clone(),
             ));
             let browser = tauri::async_runtime::block_on(browser_cmd::build(&handle, &store));
             host.add_builtin(browser.clone());
@@ -566,8 +631,11 @@ pub fn run() {
                 model_busy,
                 offload: Default::default(),
                 usage: Default::default(),
+                checkpoints,
             });
             app.manage(turns::PendingApprovals::default());
+            app.manage(attention::Attention::default());
+            app.manage(kill::CallKills::default());
             // 0.3.0 Task RW3: a voice model's files recorded relative to the models folder are
             // recorded whole (the database only), so a change of the folder strands no model.
             {
@@ -695,6 +763,8 @@ pub fn run() {
             // turn starts no llama-server while the app ends (nothing would stop it on macOS
             // and Linux). Taken before anything here waits, and never let go.
             voice::hold_starts_for_good(handle);
+            // 0.4.0: and so does the dictation engine.
+            dictate::hold_starts_for_good(handle);
             // Stop llama-server cleanly; the Job Object / reaper is the backstop.
             if let Some(state) = handle.try_state::<state::AppState>() {
                 let runtime = state.runtime.clone();
@@ -726,6 +796,8 @@ pub fn run() {
                     host.shutdown().await;
                     // 0.3.0: the voice engine's own llama-server stops too.
                     voice::stop(handle).await;
+                    // 0.4.0: and the dictation engine's.
+                    dictate::stop(handle).await;
                     runtime.shutdown().await;
                 });
             }
@@ -759,12 +831,17 @@ fn create_windows(app: &mut tauri::App) -> tauri::Result<()> {
     for config in &window_configs {
         // A frame inside the main window may load an artifact preview (artifacts.rs).
         let previews = config.label == MAIN_WINDOW;
+        let main = previews;
         let mut builder = WebviewWindowBuilder::from_config(app.handle(), config)?
             .on_navigation(move |url| {
                 navigation::is_allowed(url, dev)
                     || (previews && artifacts::is_frame_navigation(url))
             })
-            .on_new_window(|_url, _features| NewWindowResponse::Deny);
+            .on_new_window(|_url, _features| NewWindowResponse::Deny)
+            // 0.4.0: the microphone, for the main window's own page alone.
+            .on_permission_request(move |webview, kind| {
+                mic_permission::answer(main, kind, webview.url().ok().as_ref(), dev)
+            });
         if config.label == MAIN_WINDOW {
             // Created hidden and shown below with the theme's background: a window is
             // white until its page has painted, which is a flash on a dark system.
@@ -810,5 +887,34 @@ mod tests {
         // Light is declared once (:root); dark twice (system setting, and chosen).
         assert_eq!(css.matches(&light).count(), 1, "{light}");
         assert_eq!(css.matches(&dark).count(), 2, "{dark}");
+    }
+
+    #[test]
+    fn the_window_state_plugin_skips_every_window_but_the_main_one() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let labels: Vec<&str> = conf["app"]["windows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["label"].as_str().unwrap())
+            .collect();
+        assert!(labels.contains(&crate::MAIN_WINDOW));
+        for label in labels.into_iter().filter(|l| *l != crate::MAIN_WINDOW) {
+            assert!(crate::UNTRACKED_WINDOWS.contains(&label), "{label}");
+        }
+        assert!(!crate::UNTRACKED_WINDOWS.contains(&crate::MAIN_WINDOW));
+    }
+
+    #[test]
+    fn neither_plugin_is_open_to_the_webview() {
+        for caps in [
+            include_str!("../capabilities/main.json"),
+            include_str!("../capabilities/overlay.json"),
+            include_str!("../capabilities/indicator.json"),
+        ] {
+            assert!(!caps.contains("notification:"));
+            assert!(!caps.contains("window-state:"));
+        }
     }
 }

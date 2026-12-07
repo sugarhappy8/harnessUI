@@ -1,8 +1,8 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { AtSign, ChevronLeft, ChevronRight, Copy, FileText, Pencil, RotateCcw, Check, Sparkles, X } from "lucide-react";
+import { AtSign, ChevronLeft, ChevronRight, Copy, FileText, Gauge, Pencil, RotateCcw, Check, Sparkles, X } from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ImageInput, MessageDto } from "../lib/types";
-import { CHAT_WORDS, STUDIO_CHAT_LINK } from "../lib/words";
+import { CHAT_WORDS, STUDIO_CHAT_LINK, TOOL_CARD } from "../lib/words";
 import { toErrorInfo } from "../store/app";
 import { readState, useReadAloud } from "../store/readAloud";
 import { useStudio } from "../store/studio";
@@ -37,6 +37,10 @@ const ACTIONS = `${ACTIONS_SHOWN} opacity-0 transition-opacity group-hover:opaci
  *  does not answer the pointer and [0.3.0 P1] is drawn at 30 %, clearly fainter than one that
  *  works (ICON_BUTTON's own `disabled:opacity-60` is too close to it beside a working arrow). */
 const ACTION = `${ICON_BUTTON.replace("disabled:opacity-60", "disabled:opacity-30")} disabled:pointer-events-none`;
+
+/** [0.4.0 A3] The same button with its word beside the icon (Regenerate): as tall, as wide as
+ *  its content. */
+const ACTION_LABELLED = `${ACTION.replace("size-7", "h-7")} gap-1 px-2 text-xs`;
 
 /** A `data:` URI's picture as the backend takes one, named `fileName`; `null` for a URI that
  *  is not base64. */
@@ -452,8 +456,15 @@ export const MessageItem = memo(function MessageItem(props: Props) {
         <BranchSwitcher message={m} onSwitch={props.onSwitchBranch} busy={props.busy} />
         {m.status === "stopped" && <span>Stopped</span>}
         {m.tokensPerSecond !== null && m.status !== "streaming" && (
-          <span title="Generation speed" className="tabular-nums">
-            {m.tokensPerSecond.toFixed(1)} tokens/s
+          // [0.4.0 A2] The speed is a tooltip on a small gauge, not a number under every reply.
+          <span
+            role="img"
+            tabIndex={0}
+            aria-label={TOOL_CARD.speedTip(m.tokensPerSecond)}
+            title={TOOL_CARD.speedTip(m.tokensPerSecond)}
+            className={`grid place-items-center rounded text-fg-muted ${FOCUS_RING}`}
+          >
+            <Gauge size={14} aria-hidden />
           </span>
         )}
         {(m.text || canRegenerate) && (
@@ -473,9 +484,10 @@ export const MessageItem = memo(function MessageItem(props: Props) {
                 aria-label="Regenerate"
                 title="Regenerate"
                 onClick={() => props.onRegenerate(m.id)}
-                className={ACTION}
+                className={ACTION_LABELLED}
               >
                 <RotateCcw size={14} aria-hidden />
+                <span>{CHAT_WORDS.regenerate}</span>
               </button>
             )}
           </div>

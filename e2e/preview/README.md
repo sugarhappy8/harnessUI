@@ -29,9 +29,10 @@ never committed: they go to `.cache/preview/` (ignored).
 Query flags: `?view=studio` (open Studio), `?empty=1` (first use: nothing installed, no
 endpoint, no runs), `&fits=0` with it (nothing in the catalog fits this computer either),
 `&pictures=1` with it (the picture models stay installed; no video model is installed or fits),
-`?cantopen=1` opens Models (`window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }))`, or `installed`, `compare`) on the owner's Inkling 2 repository with its real file list and a made-up kind this version does not know (`mock/chatModels.ts`): a search card with the hint, the repository's page, an Installed row and a Compare column for a model that cannot open yet, beside one that opens, `&checks=slow|mixed|limited` with it (how the checks of a repository page's files answer once the page shows: never, so the rows say "Checking…"; with one file in an early layout and one not read in time; or with no verdict, as under a Hugging Face rate limit; left out, at once, every file opens), `?notice=0` (the local-model notice never accepted, so the first download shows it),
+`?cantopen=1` also shows Browse's Recommended for this computer, estimated sizes and fit on search rows, and a catalog name for the first chat model. It opens Models (`window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }))`, or `installed`, `compare`) on the owner's Inkling 2 repository with its real file list and a made-up kind this version does not know (`mock/chatModels.ts`): a search card with the hint, the repository's page, an Installed row and a Compare column for a model that cannot open yet, beside one that opens, `&checks=slow|mixed|limited` with it (how the checks of a repository page's files answer once the page shows: never, so the rows say "Checking…"; with one file in an early layout and one not read in time; or with no verdict, as under a Hugging Face rate limit; left out, at once, every file opens), `?notice=0` (the local-model notice never accepted, so the first download shows it),
 `?firstrun=voice` (the chat's first run, whose *I have a GGUF file* picks a voice model's file,
-which the backend refuses).
+which the backend refuses), `?firstrun=models` (the first run with three untested suggestions: a long
+"good for" list with a publisher's quote, one already downloaded, one that does not fit).
 `?names=1` puts a repository whose files share their names first among the picture results
 (`someone/Z-Image-Turbo-two-versions`: two main files and two decoders, each pair with one
 name, in folders of their own), to show in its detail panel what tells them apart; it also
@@ -176,6 +177,20 @@ Reading aloud and the engine:
   (with `hold=1` it stays being written).
 - `&voiceengine=processor`: the voice engine runs on the processor while Studio is working, so
   its note shows.
+
+## Speaking instead of typing (0.4.0)
+
+The microphone button sits in the chat box and in Voice's box; the mock answers the dictation
+commands (`dictate_*` in `mock/ipc.ts`). The recorder itself is the browser's: the page asks for
+the real microphone when the button is pressed.
+
+- No flag: the speech model is installed, and every recording or attached audio file turns into
+  the same sentence after a moment.
+- `?dictate=none`: the speech model is not on this computer yet; a press says where to get it,
+  and Voice → Get models offers it. Its download moves by itself, and
+  `__preview.finishDictateDownload()` finishes it.
+- `?dictate=quiet`: every recording is heard as silence, in the backend's words.
+- `?dictate=nooffer`: the catalog offers no speech model, so Get models shows no card for it.
 
 ## Run it
 

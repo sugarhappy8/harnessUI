@@ -79,6 +79,13 @@ describe("the welcome screen", () => {
     expect(pickModel).toHaveBeenCalledWith("local:/models/a.gguf");
   });
 
+  it("names a loaded catalog model by the catalog (0.4.0)", () => {
+    useApp.setState({ runtime: ready, modelOptions: [{ ref: "local:/models/a.gguf", label: "a.gguf", source: "local" as const, contextLength: null, friendlyName: "Fancy 4B" }] });
+    render(<Welcome />);
+    expect(screen.getByText("Fancy 4B")).toBeTruthy();
+    expect(screen.queryByText("a.gguf")).toBeNull();
+  });
+
   // A GGUF named with a right-to-left override reads reversed unless the name is escaped
   // (the header's model menu and the model list do the same).
   it("shows model names with hidden and right-to-left characters as codes", () => {

@@ -111,6 +111,36 @@ async fn listing(store: &store::Store, chat_id: i64) -> AppResult<PinsDto> {
     })
 }
 
+/// [0.4.0 A3] Gives the chat `to` the pins that were written for the chat `from` only, in
+/// their order (a pin for every chat applies to it by itself). The text is the user's own, as
+/// stored: nothing but the user's pins is copied, and only for a chat the user continued.
+pub(crate) async fn copy_chat_pins(
+    store: &store::Store,
+    from: store::ChatId,
+    to: store::ChatId,
+) -> AppResult<()> {
+    for pin in store.pins_for_chat(from).await.map_err(shown)? {
+        if pin.chat_id.is_some() {
+            store.add_pin(to, false, pin.text).await.map_err(shown)?;
+        }
+    }
+    Ok(())
+}
+
+/// A pin written for the tests of other modules, which may not name the store's writers.
+#[cfg(test)]
+pub(crate) async fn pin_for_test(
+    store: &store::Store,
+    chat: store::ChatId,
+    every_chat: bool,
+    text: &str,
+) {
+    store
+        .add_pin(chat, every_chat, text.to_owned())
+        .await
+        .unwrap();
+}
+
 /// Tells the main window that pins changed: for one chat, or (`None`) for every chat.
 fn tell_window(app: &AppHandle, chat_id: Option<i64>) {
     let _ = app.emit_to(crate::MAIN_WINDOW, CHANGED, chat_id);

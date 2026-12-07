@@ -36,8 +36,11 @@
     "allow-switch-branch",
     "allow-send-message",
     "allow-regenerate",
+    "allow-continue-in-new-chat",
+    "allow-undo-reply-changes",
     "allow-stop-generation",
     "allow-running-turn",
+    "allow-kill-command",
     "allow-runtime-status",
     "allow-list-backends",
     "allow-load-local-model",
@@ -121,6 +124,7 @@
     "allow-clear-chat-grants",
     "allow-mcp-server-log",
     "allow-list-server-tools",
+    "allow-list-tool-titles",
     "allow-get-tool-selection",
     "allow-set-tool-selection",
     "allow-tool-catalog-problems",
@@ -299,6 +303,11 @@
     "allow-voice-repo",
     "allow-voice-download-repo",
     "allow-voice-inspect-files",
-    "allow-voice-add-files"
+    "allow-voice-add-files",
+    "allow-dictate-status",
+    "allow-dictate-download",
+    "allow-dictate-remove",
+    "allow-dictate-transcribe",
+    "allow-dictate-cancel"
   ]
 }

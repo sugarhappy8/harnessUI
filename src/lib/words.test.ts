@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { BackendKind, ContextSource, FitResult, LoadFailure, LoadStage, ModelBusy, Verdict } from "./types";
 import {
+  AGAIN,
+  UNDO,
   aboutWords,
   adjustmentWords,
   automaticResult,
@@ -19,6 +21,7 @@ import {
   IMAGE_FILE_WORDS,
   LOAD_FAILURE_WORDS,
   loadStageWords,
+  NOTIFY_WORDS,
   readyLine,
   readyLineParts,
   stepDownAction,
@@ -1433,6 +1436,42 @@ describe("the error boundaries' words (0.2.1)", () => {
 
 // 0.3.0 Voice (Task W1): the section's shell and first run. The design gives the title of the
 // first run, the three processor notes and the buttons' names; they are pinned word for word.
+describe("speaking instead of typing (0.4.0 B2)", () => {
+  it("names the right settings page for the microphone on each system", async () => {
+    const { DICTATE } = await import("./words");
+    expect(DICTATE.denied(true)).toContain("System Settings > Privacy & Security > Microphone");
+    expect(DICTATE.denied(false)).toContain("Settings > Privacy & security > Microphone");
+    expect(DICTATE.shortcut(true)).toBe("Hold ⌘ Shift Space to speak");
+    expect(DICTATE.shortcut(false)).toBe("Hold Ctrl Shift Space to speak");
+    expect(DICTATE.listening("0:07")).toBe("Listening... 0:07");
+  });
+
+  it("says the download is once, and that it then works with no internet", async () => {
+    const { DICTATE } = await import("./words");
+    const need = DICTATE.needModel("1.0 GB");
+    expect(need).toContain("(1.0 GB)");
+    expect(need).toContain("one-time download");
+    expect(need).toContain("no internet");
+    expect(DICTATE.file.tooBig("memo.mp3")).toBe("memo.mp3 is larger than 32 MB.");
+  });
+
+  it("are plain, with no code words and no em dash", async () => {
+    const { DICTATE } = await import("./words");
+    const all: string[] = [];
+    const walk = (v: unknown) => {
+      if (typeof v === "string") all.push(v);
+      else if (typeof v === "function") all.push(String((v as (...a: unknown[]) => unknown)("x", "y")));
+      else if (v && typeof v === "object") Object.values(v).forEach(walk);
+    };
+    walk(DICTATE);
+    for (const text of all) {
+      plain(text);
+      expect(text).not.toMatch(/dictat|worklet|llama|ASR|mmproj|—/);
+      expect(text).not.toContain("—");
+    }
+  });
+});
+
 describe("Voice's words (0.3.0)", () => {
   it("names Voice in the sidebar and the shortcut sheet, and in its crash notice", async () => {
     const { VOICE_NAV, CRASH } = await import("./words");
@@ -1472,6 +1511,7 @@ describe("Voice's words (0.3.0)", () => {
     expect(VOICE.card.download).toBe("Download");
     expect(VOICE.card.installed).toBe("Installed");
     expect(VOICE.card.inUse).toBe("In use");
+    expect(VOICE.card.topPick).toBe("Top pick");
     expect(VOICE.clips).toEqual({ title: "Clips", none: "Nothing made yet.", showOlder: "Show older" });
     expect(VOICE.composer.text).toBe("Text to speak");
     expect(VOICE.composer.placeholder).toBe("Type what the voice should say…");
@@ -1857,6 +1897,48 @@ describe("the first-run screen's words", () => {
     expect(FIRST_RUN.chatLater).toBe("You can set up the chat later in Settings.");
     for (const words of [FIRST_RUN.openVoice, FIRST_RUN.chatLater]) plain(words);
   });
+
+  it("lead each row with what it is good for (three phrases at most) and its download size", async () => {
+    const { firstRunLead } = await import("./words");
+    expect(firstRunLead(["coding", "tools", "long-documents", "math", "speed"], 12e9)).toBe(
+      "Good for coding, using tools and long documents · 12.0 GB download",
+    );
+    expect(firstRunLead(["coding", "nonsense_key"], 2e9)).toBe("Good for coding · 2.0 GB download");
+    expect(firstRunLead([], 2e9)).toBe("A chat model · 2.0 GB download");
+    plain(firstRunLead(["coding", "tools"], 5e9));
+    plain(firstRunLead([], 5e9));
+  });
+
+  it("put file type, licence and memory on a details line", async () => {
+    const { firstRunDetails } = await import("./words");
+    const s = { quant: "Q4_K_M", license: "apache-2.0", fits: true, memoryNeeded: 20e9, installed: false };
+    expect(firstRunDetails(s)).toBe("Q4_K_M · Apache 2.0 · fits this computer");
+    expect(firstRunDetails({ ...s, fits: false })).toBe("Q4_K_M · Apache 2.0 · needs about 20.0 GB of memory");
+    expect(firstRunDetails({ ...s, installed: true })).toBe("Q4_K_M · Apache 2.0 · fits this computer · already downloaded");
+  });
+
+  it("pin the notices and the closing card", async () => {
+    const { FIRST_RUN } = await import("./words");
+    expect(FIRST_RUN.untestedRow).toBe("not yet tested on real hardware");
+    expect(FIRST_RUN.untestedAll).toMatch(/none is preselected automatically/);
+    expect(FIRST_RUN.publisherQuote).toBe("From the model's publisher");
+    expect(FIRST_RUN.afterTitle).toBe("After this");
+    expect(FIRST_RUN.afterChat).toBe("Chat is where you talk to a model and let it use tools.");
+    expect(FIRST_RUN.afterStudio).toBe("Studio makes pictures and video.");
+    expect(FIRST_RUN.afterVoice).toBe("Voice reads your text aloud and makes voices.");
+    expect(FIRST_RUN.afterModels).toContain("Models button");
+    for (const words of [
+      FIRST_RUN.untestedRow,
+      FIRST_RUN.untestedAll,
+      FIRST_RUN.publisherQuote,
+      FIRST_RUN.afterTitle,
+      FIRST_RUN.afterChat,
+      FIRST_RUN.afterStudio,
+      FIRST_RUN.afterVoice,
+      FIRST_RUN.afterModels,
+    ])
+      plain(words);
+  });
 });
 
 // [WW2] The chat's own words that are not the message box's, pinned word for word.
@@ -1947,5 +2029,134 @@ describe("Read aloud's and Settings → Voice's words (0.3.0 W4)", () => {
       typeof w === "string" ? [w] : typeof w === "function" ? [w(2)] : Object.values(w),
     );
     for (const text of all) plain(text);
+  });
+});
+
+describe("Notifications words (0.4.0 A5)", () => {
+  it("NOTIFY_WORDS says what is never shown", () => {
+    expect(NOTIFY_WORDS.label).toBe("Tell me when something finishes");
+    for (const part of ["chats", "prompts", "file names", "Nothing is sent"]) {
+      expect(NOTIFY_WORDS.help).toContain(part);
+    }
+  });
+});
+
+describe("[0.4.0 A3] no dead ends in chat", () => {
+  it("the model gate names the model and never says context, LLM or shouts", async () => {
+    const { CHAT_WORDS } = await import("./words");
+    const g = CHAT_WORDS.modelGate;
+    const all = [
+      g.notLoaded("b.gguf"),
+      g.load("b.gguf"),
+      g.loadHint("b.gguf"),
+      g.continueWith("a.gguf"),
+      g.continueHint("a.gguf"),
+      CHAT_WORDS.notLoadedBox("b.gguf"),
+    ];
+    for (const text of all) {
+      expect(text).toMatch(/[ab]\.gguf/);
+      expect(text).not.toMatch(/context|LLM|!/i);
+    }
+    expect(g.load("b.gguf")).toBe("Load b.gguf");
+    expect(g.continueWith("a.gguf")).toBe("Continue with a.gguf");
+  });
+
+  it("the too-long actions are the words the roadmap names", async () => {
+    const { CHAT_WORDS } = await import("./words");
+    expect(CHAT_WORDS.tooLong.summarise).toBe("Summarise and continue in a new chat");
+    expect(CHAT_WORDS.tooLong.newChat).toBe("Start a new chat");
+    expect(CHAT_WORDS.regenerate).toBe("Regenerate");
+    for (const text of Object.values(CHAT_WORDS.tooLong)) expect(text).not.toMatch(/context|LLM|!/i);
+  });
+
+  it("the carried-on note names the old chat and is plain", async () => {
+    const { CHAT_WORDS } = await import("./words");
+    const note = CHAT_WORDS.carriedNote("Report");
+    expect(note).toBe("This chat carries on from “Report”. The earlier messages were summarised.");
+    expect(note).not.toMatch(/context|LLM|!/i);
+  });
+
+  it("the queued-send strings are plain", async () => {
+    const { COMPOSER_WORDS } = await import("./words");
+    for (const text of [
+      COMPOSER_WORDS.queued,
+      COMPOSER_WORDS.queuedCancel,
+      COMPOSER_WORDS.queueDropped,
+      COMPOSER_WORDS.queuedSendTitle,
+    ])
+      expect(text).not.toMatch(/context|LLM|!/i);
+    expect(COMPOSER_WORDS.queuedCancel).toBe("Don't send");
+  });
+});
+
+describe("the terminal card's button words", () => {
+  it("are pinned and plain", async () => {
+    const { COMMAND_WORDS } = await import("./words");
+    expect(COMMAND_WORDS).toEqual({
+      kill: "Stop this command",
+      stopping: "Stopping…",
+      killTip: "Ends only this command. The reply goes on and is told you stopped it.",
+      stoppedByYou: "Stopped by you",
+    });
+    for (const text of Object.values(COMMAND_WORDS)) plain(text);
+  });
+});
+
+describe("the search fallback words", () => {
+  it("SEARCH_FALLBACK is pinned and plain", async () => {
+    const { SEARCH_FALLBACK, SEARCH_SERVICE_NAME } = await import("./words");
+    expect(SEARCH_FALLBACK.lead).toBe("Try another search service:");
+    expect(SEARCH_FALLBACK.button("Tavily")).toBe("Use Tavily");
+    expect(SEARCH_FALLBACK.done("Brave Search")).toBe("Searches now go to Brave Search. Ask again to search with it.");
+    for (const name of Object.values(SEARCH_SERVICE_NAME)) {
+      plain(SEARCH_FALLBACK.button(name));
+      plain(SEARCH_FALLBACK.done(name));
+    }
+    for (const text of [SEARCH_FALLBACK.lead, SEARCH_FALLBACK.none, SEARCH_FALLBACK.openSettings, SEARCH_FALLBACK.failed])
+      plain(text);
+  });
+
+  it("SEARCH_SERVICE_NAME matches the labels the app sends", async () => {
+    const { SEARCH_SERVICE_NAME } = await import("./words");
+    expect(SEARCH_SERVICE_NAME).toEqual({
+      duckduckgo: "DuckDuckGo",
+      brave: "Brave Search",
+      tavily: "Tavily",
+      searxng: "SearXNG",
+    });
+  });
+});
+
+describe("[0.4.0 B1] undoing a reply's file changes", () => {
+  it("counts the files", () => {
+    expect(UNDO.summary(1)).toBe("This reply changed 1 file");
+    expect(UNDO.summary(2)).toBe("This reply changed 2 files");
+    expect(AGAIN.filesIntro(1)).toBe("1 file it changed:");
+    expect(AGAIN.filesIntro(3)).toBe("3 files it changed:");
+    expect(AGAIN.commands(1)).toBe("It also ran 1 command, which can't be undone here.");
+    expect(AGAIN.commands(2)).toBe("It also ran 2 commands, which can't be undone here.");
+  });
+
+  it("tells what an undo did, in one line", () => {
+    expect(
+      UNDO.report({
+        restored: ["a", "b"],
+        removed: ["c"],
+        skipped: [{ path: "d", why: "changedSince", detail: null }],
+      }),
+    ).toBe("Put back 2 files. Moved 1 to the Trash. Left 1 alone: it changed after this reply.");
+    expect(UNDO.report({ restored: [], removed: [], skipped: [] })).toBe("");
+    expect(UNDO.report({ restored: ["a"], removed: [], skipped: [] })).toBe("Put back 1 file.");
+  });
+
+  it("uses plain words, never the machinery's", () => {
+    const texts = [
+      ...Object.values(UNDO).flatMap((w) =>
+        typeof w === "string" ? [w] : typeof w === "function" ? [] : Object.values(w),
+      ),
+      ...Object.values(AGAIN).flatMap((w) => (typeof w === "string" ? [w] : [w(2)])),
+      UNDO.summary(2),
+    ];
+    for (const t of texts) expect(t).not.toMatch(/checkpoint|manifest|blob|snapshot|\bsha\b|hash/i);
   });
 });

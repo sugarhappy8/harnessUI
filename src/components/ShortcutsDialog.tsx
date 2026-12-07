@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { Dialog } from "radix-ui";
 import { X } from "lucide-react";
 import * as ipc from "../lib/ipc";
-import { STUDIO_NAV, STUDIO_VIEWER_KEYS, VOICE_NAV } from "../lib/words";
+import { DICTATE, STUDIO_NAV, STUDIO_VIEWER_KEYS, VOICE_NAV } from "../lib/words";
 
 const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 const MOD = isMac ? "⌘" : "Ctrl";
@@ -18,6 +18,8 @@ const ROWS: [string, string][] = [
   [`${MOD} ,`, "Settings"],
   [`${MOD} /`, "This list"],
   ["Enter", "Send (Shift+Enter: new line)"],
+  // [0.4.0 B2] Held while the message box (or Voice's box) has the keyboard.
+  [`${MOD} Shift Space`, DICTATE.shortcutRow],
   ["Esc", "Stop the reply and any running tool"],
 ];
 
