@@ -1,10 +1,12 @@
-import type { ChangedFile, MessageDto } from "./types";
+import type { ChangedFile, MessageDto, OtherChange } from "./types";
 
 /** [0.4.0 B1] What a reply that is about to be replaced did to this computer: the files it
  *  changed (and that "Undo file changes" has not put back), and how many commands it ran
  *  (which cannot be undone). */
 export interface Replaced {
   files: ChangedFile[];
+  /** Folders it deleted and things it moved: "Undo file changes" does not undo these. */
+  others: OtherChange[];
   commands: number;
 }
 
@@ -23,17 +25,17 @@ function liveFiles(m: MessageDto): ChangedFile[] {
 /** What running again would leave behind. `regenerate`: the reply that ends at the assistant
  *  message `fromIndex` (a reply is a run of assistant messages, one for each step). `edit`: every
  *  reply after the user message `fromIndex` on the shown branch. Nothing to ask about gives
- *  `{ files: [], commands: 0 }`. */
+ *  `{ files: [], others: [], commands: 0 }`. */
 export function changesToReplace(
   messages: MessageDto[],
   fromIndex: number,
   mode: "regenerate" | "edit",
 ): Replaced {
   const from = messages[fromIndex];
-  if (!from) return { files: [], commands: 0 };
+  if (!from) return { files: [], others: [], commands: 0 };
   let steps: MessageDto[];
   if (mode === "regenerate") {
-    if (from.role !== "assistant") return { files: [], commands: 0 };
+    if (from.role !== "assistant") return { files: [], others: [], commands: 0 };
     let first = fromIndex;
     while (first > 0 && messages[first - 1]?.role === "assistant") first -= 1;
     steps = messages.slice(first, fromIndex + 1);
@@ -42,5 +44,7 @@ export function changesToReplace(
   }
   const byPath = new Map<string, ChangedFile>();
   for (const m of steps) for (const f of liveFiles(m)) if (!byPath.has(f.path)) byPath.set(f.path, f);
-  return { files: [...byPath.values()], commands: commandsIn(steps) };
+  const others = new Map<string, OtherChange>();
+  for (const m of steps) for (const o of m.changes?.others ?? []) others.set(`${o.kind}:${o.path}`, o);
+  return { files: [...byPath.values()], others: [...others.values()], commands: commandsIn(steps) };
 }

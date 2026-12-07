@@ -109,6 +109,19 @@ pub enum Disposal {
     Fails,
 }
 
+/// Moves `path` to the system Trash. On macOS this uses `NSFileManager`, which starts no
+/// process; the crate's default asks the Finder through `osascript`, which is not allowed.
+fn move_to_trash(path: &Path) -> std::io::Result<()> {
+    #[allow(unused_mut)]
+    let mut ctx = trash::TrashContext::default();
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        ctx.set_delete_method(DeleteMethod::NsFileManager);
+    }
+    ctx.delete(path).map_err(std::io::Error::other)
+}
+
 impl Disposal {
     /// Whether what this does can be found again by the person.
     pub fn keeps(&self) -> bool {
@@ -118,7 +131,7 @@ impl Disposal {
     /// Gets rid of the file or folder at `path` as this disposal says.
     pub fn dispose(&self, path: &Path) -> std::io::Result<()> {
         match self {
-            Disposal::Trash => trash::delete(path).map_err(std::io::Error::other),
+            Disposal::Trash => move_to_trash(path),
             Disposal::Permanent => {
                 if std::fs::symlink_metadata(path)?.is_dir() {
                     std::fs::remove_dir_all(path)
@@ -2150,6 +2163,17 @@ two
         std::fs::write(&f, "x").unwrap();
         Disposal::Trash.dispose(&f).unwrap();
         assert!(!f.exists());
+    }
+
+    /// The Trash must never go through the Finder or `osascript` (no helper process).
+    #[test]
+    fn the_trash_does_not_use_the_finder() {
+        let src = include_str!("files.rs");
+        let body = src.split("#[cfg(test)]\nmod tests").next().unwrap();
+        assert!(body.contains(concat!("DeleteMethod::", "NsFileManager")));
+        assert!(!body.contains(concat!("osa", "script\"")));
+        assert!(!body.contains(concat!("DeleteMethod::", "Finder")));
+        assert!(!body.contains(concat!("trash::", "delete(")));
     }
 
     #[tokio::test]

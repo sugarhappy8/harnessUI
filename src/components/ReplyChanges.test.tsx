@@ -52,6 +52,19 @@ describe("the row under a reply that changed files", () => {
     expect(screen.getByRole("button", { name: UNDO.button })).toBeTruthy();
   });
 
+  it("shows folder deletes and moves with no Undo button when no file changed", () => {
+    row({
+      changes: {
+        files: [],
+        others: [{ kind: "folderDeleted", path: "/w/old", to: null }],
+        undone: false,
+      },
+    });
+    expect(screen.getByText(UNDO.othersOnly(1))).toBeTruthy();
+    expect(screen.getByText("/w/old")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: UNDO.button })).toBeNull();
+  });
+
   it("is disabled while a reply is being written", () => {
     row({ busy: true });
     expect((screen.getByRole("button", { name: UNDO.button }) as HTMLButtonElement).disabled).toBe(true);

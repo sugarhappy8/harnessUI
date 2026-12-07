@@ -118,7 +118,14 @@ export function ReplyChangesRow(props: {
 
   return (
     <div data-reply-changes className="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-fg-muted">
-      {done ? (
+      {changes.files.length === 0 ? (
+        <>
+          <span>{UNDO.othersOnly(changes.others.length)}</span>
+          <div className="basis-full">
+            <ChangesList files={[]} others={changes.others} />
+          </div>
+        </>
+      ) : done ? (
         <span>{UNDO.undone}</span>
       ) : (
         <>
@@ -155,6 +162,7 @@ export function ReplyChangesRow(props: {
 export function AgainDialog(props: {
   kind: "regenerate" | "edit";
   files: ChangedFile[];
+  others: OtherChange[];
   commands: number;
   onAnswer(proceed: boolean): void;
 }) {
@@ -182,6 +190,12 @@ export function AgainDialog(props: {
         <>
           <p>{AGAIN.filesIntro(props.files.length)}</p>
           <ChangesList files={props.files} />
+        </>
+      )}
+      {props.others.length > 0 && (
+        <>
+          <p>{AGAIN.othersIntro}</p>
+          <ChangesList files={[]} others={props.others} />
         </>
       )}
       {props.commands > 0 && <p className="text-fg-muted">{AGAIN.commands(props.commands)}</p>}

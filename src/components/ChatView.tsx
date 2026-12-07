@@ -90,7 +90,7 @@ function ReplyChangesUnder(props: { chatId: number; steps: MessageDto[]; busy: b
   while (first > 0 && props.steps[first - 1]?.role === "assistant") first -= 1;
   const reply = props.steps.slice(first);
   const head = reply[0];
-  if (!head?.changes || head.changes.files.length === 0) return null;
+  if (!head?.changes || (head.changes.files.length === 0 && head.changes.others.length === 0)) return null;
   return (
     <ReplyChangesRow
       chatId={props.chatId}
@@ -532,7 +532,7 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
   const askAgain = useCallback(
     (kind: "regenerate" | "edit", fromIndex: number): Promise<boolean> => {
       const replaced = changesToReplace(messages, fromIndex, kind);
-      if (replaced.files.length === 0 && replaced.commands === 0) return Promise.resolve(true);
+      if (replaced.files.length === 0 && replaced.others.length === 0 && replaced.commands === 0) return Promise.resolve(true);
       return new Promise<boolean>((resolve) => {
         setAgain({
           ...replaced,
@@ -975,7 +975,7 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
         onOpenChange={setPromptOpen}
         onSave={(t) => void setSystemPrompt(t)}
       />
-      {again && <AgainDialog kind={again.kind} files={again.files} commands={again.commands} onAnswer={again.answer} />}
+      {again && <AgainDialog kind={again.kind} files={again.files} others={again.others} commands={again.commands} onAnswer={again.answer} />}
     </main>
   );
 }

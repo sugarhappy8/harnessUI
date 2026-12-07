@@ -3605,6 +3605,7 @@ export const UNDO = {
     alreadyUndone: "already undone",
     failed: "it could not be written",
   },
+  othersOnly: (n: number) => (n === 1 ? "This reply moved or deleted 1 item" : `This reply moved or deleted ${n} items`),
   folderDeleted: "Folder moved to the Trash. Restore it from the Trash.",
   moved: "Moved. Move it back yourself.",
 } as const;
@@ -3619,6 +3620,7 @@ export const AGAIN = {
   bodyEdit:
     "The replies after this message changed files on this computer. Sending the edit does not undo that.",
   filesIntro: (n: number) => (n === 1 ? "1 file it changed:" : `${n} files it changed:`),
+  othersIntro: "Folders it deleted or things it moved:",
   commands: (n: number) =>
     n === 1
       ? "It also ran 1 command, which can't be undone here."

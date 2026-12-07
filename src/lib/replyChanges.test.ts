@@ -50,7 +50,7 @@ describe("changesToReplace", () => {
   });
 
   it("ignores a reply without changes, an undone reply and undone files", () => {
-    expect(changesToReplace([msg("user"), msg("assistant")], 1, "regenerate")).toEqual({ files: [], commands: 0 });
+    expect(changesToReplace([msg("user"), msg("assistant")], 1, "regenerate")).toEqual({ files: [], others: [], commands: 0 });
     const undone = msg("assistant", { changes: changed([file("/w/a")], true) });
     expect(changesToReplace([msg("user"), undone], 1, "regenerate").files).toEqual([]);
     const some = msg("assistant", { changes: changed([file("/w/a", { undone: true }), file("/w/b")]) });
@@ -69,10 +69,28 @@ describe("changesToReplace", () => {
     expect(changesToReplace(list, 2, "edit").files.map((f) => f.path)).toEqual(["/w/b", "/w/c"]);
   });
 
+  it("carries folder deletes and moves, even when no file changed", () => {
+    const u = msg("user");
+    const a = msg("assistant", {
+      changes: {
+        files: [],
+        others: [
+          { kind: "folderDeleted", path: "/w/old", to: null },
+          { kind: "moved", path: "/w/x", to: "/w/y" },
+        ],
+        undone: false,
+      },
+    });
+    const r = changesToReplace([u, a], 1, "regenerate");
+    expect(r.files).toEqual([]);
+    expect(r.others.map((o) => o.path)).toEqual(["/w/old", "/w/x"]);
+    expect(changesToReplace([u, a], 0, "edit").others).toHaveLength(2);
+  });
+
   it("gives nothing for an unanswered message or a bad index", () => {
     const u = msg("user");
-    expect(changesToReplace([u], 0, "edit")).toEqual({ files: [], commands: 0 });
-    expect(changesToReplace([u], 0, "regenerate")).toEqual({ files: [], commands: 0 });
-    expect(changesToReplace([u], 5, "edit")).toEqual({ files: [], commands: 0 });
+    expect(changesToReplace([u], 0, "edit")).toEqual({ files: [], others: [], commands: 0 });
+    expect(changesToReplace([u], 0, "regenerate")).toEqual({ files: [], others: [], commands: 0 });
+    expect(changesToReplace([u], 5, "edit")).toEqual({ files: [], others: [], commands: 0 });
   });
 });
