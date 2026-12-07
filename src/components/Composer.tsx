@@ -398,6 +398,8 @@ export function Composer(props: {
       // (the chat shows why) stays as it was written, with everything attached.
       if (!(await props.onSend(t, images, documents, mentions))) return;
       editDraftById(id, (d) => withoutSent(d, sent));
+      // [0.4.0 B2] The line about words heard goes with the message they were sent in.
+      if (useDictate.getState().notice?.where === "chat") useDictate.getState().dismissNotice();
     } finally {
       setSending(false);
     }
