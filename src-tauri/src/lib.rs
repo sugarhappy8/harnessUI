@@ -29,6 +29,7 @@ mod load_tracker;
 mod logging;
 mod mcp_cmd;
 mod mentions;
+mod mic_permission;
 mod model_options;
 mod models_cmd;
 mod navigation;
@@ -774,12 +775,17 @@ fn create_windows(app: &mut tauri::App) -> tauri::Result<()> {
     for config in &window_configs {
         // A frame inside the main window may load an artifact preview (artifacts.rs).
         let previews = config.label == MAIN_WINDOW;
+        let main = previews;
         let mut builder = WebviewWindowBuilder::from_config(app.handle(), config)?
             .on_navigation(move |url| {
                 navigation::is_allowed(url, dev)
                     || (previews && artifacts::is_frame_navigation(url))
             })
-            .on_new_window(|_url, _features| NewWindowResponse::Deny);
+            .on_new_window(|_url, _features| NewWindowResponse::Deny)
+            // 0.4.0: the microphone, for the main window's own page alone.
+            .on_permission_request(move |webview, kind| {
+                mic_permission::answer(main, kind, webview.url().ok().as_ref(), dev)
+            });
         if config.label == MAIN_WINDOW {
             // Created hidden and shown below with the theme's background: a window is
             // white until its page has painted, which is a flash on a dark system.
