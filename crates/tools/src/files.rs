@@ -47,6 +47,7 @@ use policy::{Action, CheckedPath, Risk, Scope, WriteKind, always_ask_reason};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::checkpoint::{Checkpoints, Prior};
 use crate::errors::{self, EditContext, Known, Missing, Pick};
 use crate::shorten::{self, Shown};
 use crate::skill_guard::{self, Reach};
@@ -93,13 +94,65 @@ struct Seen {
     clock: u64,
 }
 
+/// Where a deleted file or folder goes.
+#[derive(Debug, Clone)]
+pub enum Disposal {
+    /// The system Trash (Windows Recycle Bin, macOS Trash). If it cannot be used, nothing
+    /// is deleted.
+    Trash,
+    /// Removed for good. Tests only.
+    Permanent,
+    /// Moved into this folder (tests that must not touch the person's Trash).
+    Folder(PathBuf),
+    /// The Trash cannot be reached (tests).
+    #[cfg(test)]
+    Fails,
+}
+
+impl Disposal {
+    /// Whether what this does can be found again by the person.
+    pub fn keeps(&self) -> bool {
+        !matches!(self, Disposal::Permanent)
+    }
+
+    /// Gets rid of the file or folder at `path` as this disposal says.
+    pub fn dispose(&self, path: &Path) -> std::io::Result<()> {
+        match self {
+            Disposal::Trash => trash::delete(path).map_err(std::io::Error::other),
+            Disposal::Permanent => {
+                if std::fs::symlink_metadata(path)?.is_dir() {
+                    std::fs::remove_dir_all(path)
+                } else {
+                    std::fs::remove_file(path)
+                }
+            }
+            Disposal::Folder(folder) => {
+                static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                std::fs::create_dir_all(folder)?;
+                std::fs::rename(path, folder.join(format!("{n}-{name}")))
+            }
+            #[cfg(test)]
+            Disposal::Fails => Err(std::io::Error::other("there is no Trash here")),
+        }
+    }
+}
+
 /// The `files` server.
 #[derive(Debug, Clone)]
 pub struct FilesServer {
     flavor: Flavor,
     seen: Arc<Mutex<Seen>>,
+    disposal: Disposal,
+    checkpoints: Option<Arc<Checkpoints>>,
 }
 
+/// `Default` deletes for good and keeps no copies: it is for tests. The app uses
+/// [`FilesServer::for_app`].
 impl Default for FilesServer {
     fn default() -> Self {
         Self::with_flavor(Flavor::native())
@@ -116,7 +169,7 @@ fn b(args: &Map<String, Value>, key: &str) -> bool {
     args.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|x| format!("{x:02x}"))
@@ -235,6 +288,68 @@ impl FilesServer {
         Self {
             flavor,
             seen: Arc::default(),
+            disposal: Disposal::Permanent,
+            checkpoints: None,
+        }
+    }
+
+    /// The server the app runs: deletes go to the Trash, and a copy of a file is kept
+    /// before a reply changes it.
+    pub fn for_app(checkpoints: Arc<Checkpoints>) -> Self {
+        Self {
+            disposal: Disposal::Trash,
+            ..Self::default()
+        }
+        .with_checkpoints(checkpoints)
+    }
+
+    /// Another place for deleted things (tests).
+    pub fn with_disposal(mut self, disposal: Disposal) -> Self {
+        self.disposal = disposal;
+        self
+    }
+
+    /// Keeps copies before changes (tests; the app uses [`FilesServer::for_app`]).
+    pub fn with_checkpoints(mut self, checkpoints: Arc<Checkpoints>) -> Self {
+        self.checkpoints = Some(checkpoints);
+        self
+    }
+
+    /// Where a deleted file or folder goes.
+    pub(crate) fn disposal(&self) -> &Disposal {
+        &self.disposal
+    }
+
+    /// The copies kept before changes, when there are any.
+    pub(crate) fn checkpoints(&self) -> Option<&Arc<Checkpoints>> {
+        self.checkpoints.as_ref()
+    }
+
+    /// Keeps a copy of a file before a change, when a reply is running.
+    fn snapshot(
+        &self,
+        chat: i64,
+        path: &Path,
+        prior: Prior<'_>,
+    ) -> Option<crate::checkpoint::Pending> {
+        self.checkpoints.as_ref()?.snapshot(chat, path, prior)
+    }
+
+    /// Records the change that was just tried: kept when it happened, dropped when not.
+    fn settle(
+        &self,
+        pending: Option<crate::checkpoint::Pending>,
+        happened: bool,
+        after: Option<String>,
+        trashed: bool,
+    ) {
+        let (Some(p), Some(cp)) = (pending, self.checkpoints.as_ref()) else {
+            return;
+        };
+        if happened {
+            cp.commit(p, after, trashed);
+        } else {
+            cp.discard(p);
         }
     }
 
@@ -475,9 +590,10 @@ impl FilesServer {
         Ok(PathBuf::from(checked.canonical))
     }
 
-    fn current_hash(path: &Path) -> Result<Option<String>, String> {
+    /// What the file holds now; `None` when it is not there.
+    fn current_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
         match std::fs::read(path) {
-            Ok(bytes) => Ok(Some(sha256_hex(&bytes))),
+            Ok(bytes) => Ok(Some(bytes)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(format!("could not read the file: {e}")),
         }
@@ -729,7 +845,7 @@ impl BuiltinServer for FilesServer {
             ),
             def(
                 "delete_file",
-                "Delete a file. Always asks the user.",
+                "Delete a file (it goes to the Trash). Always asks the user.",
                 json!({"type":"object","properties":{"path": path_schema("File to delete")},"required":["path"],"additionalProperties":false}),
                 false,
                 true,
@@ -1116,7 +1232,15 @@ impl BuiltinServer for FilesServer {
                     };
                     let print = fingerprint(&bytes, bytes.len() as u64);
                     let was_known = self.known(chat_id, &key, &print) == Known::Yes;
-                    return match write_atomic(&path, plan.updated.as_bytes()) {
+                    let pending = self.snapshot(chat_id, &path, Prior::Bytes(&bytes));
+                    let written = write_atomic(&path, plan.updated.as_bytes());
+                    self.settle(
+                        pending,
+                        written.is_ok(),
+                        Some(sha256_hex(plan.updated.as_bytes())),
+                        false,
+                    );
+                    return match written {
                         Ok(()) => {
                             // Known text with a known change is still known text.
                             if was_known {
@@ -1142,16 +1266,28 @@ impl BuiltinServer for FilesServer {
                         Err(e) => could_not_write(&e),
                     };
                 }
-                let current = match Self::current_hash(&path) {
-                    Ok(h) => h,
+                let current = match Self::current_bytes(&path) {
+                    Ok(b) => b,
                     Err(e) => return ToolOutput::error(e),
                 };
-                if current != expected {
+                if current.as_deref().map(sha256_hex) != expected {
                     return ToolOutput::error(CHANGED_AFTER_PREVIEW);
                 }
+                let prior = match &current {
+                    Some(b) => Prior::Bytes(b),
+                    None => Prior::Absent,
+                };
                 if tool == "write_file" {
                     let content = s(args, "content").unwrap_or_default();
-                    match write_atomic(&path, content.as_bytes()) {
+                    let pending = self.snapshot(chat_id, &path, prior);
+                    let written = write_atomic(&path, content.as_bytes());
+                    self.settle(
+                        pending,
+                        written.is_ok(),
+                        Some(sha256_hex(content.as_bytes())),
+                        false,
+                    );
+                    match written {
                         Ok(()) => {
                             // The model wrote every byte of it.
                             self.remember(
@@ -1168,11 +1304,24 @@ impl BuiltinServer for FilesServer {
                         Err(e) => could_not_write(&e),
                     }
                 } else {
-                    match std::fs::remove_file(&path) {
+                    let pending = self.snapshot(chat_id, &path, prior);
+                    let removed = self.disposal.dispose(&path);
+                    let kept = self.disposal.keeps();
+                    self.settle(pending, removed.is_ok(), None, kept);
+                    match removed {
                         Ok(()) => {
                             self.forget(chat_id, &key);
-                            ToolOutput::text(format!("Deleted {}.", path.display()))
+                            ToolOutput::text(if kept {
+                                format!("Moved {} to the Trash.", path.display())
+                            } else {
+                                format!("Deleted {}.", path.display())
+                            })
                         }
+                        Err(e) if kept => ToolOutput::error(format!(
+                            "could not move {} to the Trash ({}), so it was not deleted. A command (run_command) can delete it for good.",
+                            path.display(),
+                            io_reason(&e)
+                        )),
                         Err(e) => ToolOutput::error(format!(
                             "could not delete {}: {}",
                             path.display(),
@@ -1187,7 +1336,7 @@ impl BuiltinServer for FilesServer {
 }
 
 /// Writes through a temporary file in the same folder and renames it into place.
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -1908,6 +2057,139 @@ mod tests {
         assert_eq!(a.risk, Risk::AlwaysAsk);
         assert!(!out.is_error);
         assert!(!root.join("notes/a.txt").exists());
+    }
+
+    fn app_like(root: &Path) -> (FilesServer, Arc<Checkpoints>, PathBuf) {
+        let cp = Checkpoints::new(root.join("cp-store"));
+        let trash = root.join("trash-store");
+        let fs = FilesServer::default()
+            .with_checkpoints(cp.clone())
+            .with_disposal(Disposal::Folder(trash.clone()));
+        (fs, cp, trash)
+    }
+
+    /// The approved folder is a sub-folder, so the stores above stay out of the sandbox.
+    fn work_chat(root: &Path) -> (PathBuf, ChatContext) {
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        (work.clone(), chat(&work))
+    }
+
+    #[tokio::test]
+    async fn a_chat_reply_that_writes_edits_and_deletes_can_be_undone_end_to_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let (work, c) = work_chat(&root);
+        let (fs, cp, trash) = app_like(&root);
+        std::fs::write(
+            work.join("edit.txt"),
+            "one
+two
+",
+        )
+        .unwrap();
+        std::fs::write(work.join("gone.txt"), "precious").unwrap();
+        {
+            let _turn = cp.begin_turn(c.chat_id, 1);
+            cp.set_first_message(c.chat_id, 2);
+            let (_, out) = run(
+                &fs,
+                &c,
+                "write_file",
+                json!({"path": "new.txt", "content": "fresh"}),
+            )
+            .await
+            .unwrap();
+            assert!(!out.is_error);
+            let (_, out) = run(
+                &fs,
+                &c,
+                "edit_file",
+                json!({"path": "edit.txt", "old_text": "two", "new_text": "2"}),
+            )
+            .await
+            .unwrap();
+            assert!(!out.is_error);
+            let (_, out) = run(&fs, &c, "delete_file", json!({"path": "gone.txt"}))
+                .await
+                .unwrap();
+            assert!(!out.is_error);
+            assert_eq!(
+                out.joined_text(),
+                format!("Moved {} to the Trash.", work.join("gone.txt").display())
+            );
+        }
+        assert!(!work.join("gone.txt").exists());
+        assert_eq!(std::fs::read_dir(&trash).unwrap().count(), 1);
+        let listed = cp.replies(c.chat_id);
+        assert_eq!(listed[0].files.len(), 3);
+
+        let report = cp.undo(c.chat_id, 2, &Disposal::Folder(trash.clone()));
+        assert_eq!(report.restored.len(), 2, "{report:?}");
+        assert_eq!(report.removed.len(), 1);
+        assert_eq!(
+            std::fs::read_to_string(work.join("edit.txt")).unwrap(),
+            "one
+two
+"
+        );
+        assert_eq!(
+            std::fs::read_to_string(work.join("gone.txt")).unwrap(),
+            "precious"
+        );
+        assert!(!work.join("new.txt").exists());
+    }
+
+    /// By hand, on Windows or macOS (the Recycle Bin and the Trash are the person's, so it
+    /// never runs in CI): `cargo test -p tools -- --ignored the_real_trash`.
+    #[test]
+    #[ignore = "puts a file in the real Trash"]
+    fn the_real_trash_takes_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("harnessui-trash-test.txt");
+        std::fs::write(&f, "x").unwrap();
+        Disposal::Trash.dispose(&f).unwrap();
+        assert!(!f.exists());
+    }
+
+    #[tokio::test]
+    async fn a_refused_write_records_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let (work, c) = work_chat(&root);
+        let (fs, cp, _) = app_like(&root);
+        std::fs::write(work.join("a.txt"), "old").unwrap();
+        let a = args(json!({"path": "a.txt", "content": "new"}));
+        let Described::Action(action) = fs.describe("write_file", &a, &c).await else {
+            panic!("not described");
+        };
+        std::fs::write(work.join("a.txt"), "changed meanwhile").unwrap();
+        let _turn = cp.begin_turn(c.chat_id, 1);
+        cp.set_first_message(c.chat_id, 2);
+        let out = fs.call("write_file", &a, &action, ctx(c.clone())).await;
+        assert!(out.is_error && out.joined_text() == CHANGED_AFTER_PREVIEW);
+        assert!(cp.replies(c.chat_id).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_delete_that_cannot_reach_the_trash_deletes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let (work, c) = work_chat(&root);
+        let cp = Checkpoints::new(root.join("cp-store"));
+        let fs = FilesServer::default()
+            .with_checkpoints(cp.clone())
+            .with_disposal(Disposal::Fails);
+        std::fs::write(work.join("a.txt"), "keep me").unwrap();
+        let _turn = cp.begin_turn(c.chat_id, 1);
+        cp.set_first_message(c.chat_id, 2);
+        let (_, out) = run(&fs, &c, "delete_file", json!({"path": "a.txt"}))
+            .await
+            .unwrap();
+        assert!(out.is_error);
+        assert!(out.joined_text().starts_with("could not move"), "{out:?}");
+        assert!(work.join("a.txt").exists());
+        assert!(cp.replies(c.chat_id).is_empty());
     }
 
     #[tokio::test]

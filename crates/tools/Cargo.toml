@@ -11,6 +11,8 @@ publish.workspace = true
 # Strips Windows' \\?\ prefix from the app's own folders, which list_dir and
 # search_files never enter.
 dunce = { workspace = true }
+# delete_file and delete_folder go to the Trash.
+trash = { workspace = true }
 mcp-host = { workspace = true }
 policy = { workspace = true }
 async-trait = { workspace = true }
