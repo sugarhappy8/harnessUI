@@ -3,11 +3,13 @@ import { holdsModel } from "../store/modelChange";
 import { CHAT_WORDS } from "../lib/words";
 import { PANEL_BUTTON } from "./studio/styles";
 import { visiblePath } from "./FolderChip";
+import { localModelName } from "../lib/modelName";
+import type { ModelOption } from "../lib/types";
 
-/** [0.4.0 A3] The name a model goes by here: its file's name, made visible (A4 names models by
- *  the catalog; this is the one place this line changes then). */
-export function modelLabel(path: string): string {
-  return visiblePath(path.split(/[\\/]/).pop() ?? path);
+/** [0.4.0 A3] The name a model goes by here, as the header and the reply byline name it: its
+ *  catalog name when the model list gives one (B5), else its file's name, made visible. */
+export function modelLabel(path: string, options: ModelOption[] = []): string {
+  return visiblePath(localModelName(path, null, options)?.text ?? path.split(/[\\/]/).pop() ?? path);
 }
 
 /**
@@ -21,6 +23,7 @@ export function modelLabel(path: string): string {
 export function ModelGate(props: { modelRef: string | null; cantOpen: boolean; switching: boolean }) {
   const runtime = useApp((s) => s.runtime);
   const pickModel = useApp((s) => s.pickModel);
+  const options = useApp((s) => s.modelOptions);
   const { modelRef } = props;
   if (!modelRef?.startsWith("local:") || !runtime || props.cantOpen || props.switching) return null;
   const path = modelRef.slice(6);
@@ -30,7 +33,7 @@ export function ModelGate(props: { modelRef: string | null; cantOpen: boolean; s
     !holdsModel(runtime, path) &&
     (runtime.state === "ready" || runtime.state === "starting" || runtime.state === "failed");
   if (!nothingLoaded && !otherModel) return null;
-  const name = modelLabel(path);
+  const name = modelLabel(path, options);
   // The model that stays loaded; none when the other one failed to load or is on its way out.
   const keep =
     otherModel && (runtime.state === "ready" || runtime.state === "starting") ? runtime.modelPath : null;
@@ -50,11 +53,11 @@ export function ModelGate(props: { modelRef: string | null; cantOpen: boolean; s
         {keep && (
           <button
             type="button"
-            title={g.continueHint(modelLabel(keep))}
+            title={g.continueHint(modelLabel(keep, options))}
             onClick={() => void pickModel(`local:${keep}`)}
             className={PANEL_BUTTON}
           >
-            {g.continueWith(modelLabel(keep))}
+            {g.continueWith(modelLabel(keep, options))}
           </button>
         )}
       </div>

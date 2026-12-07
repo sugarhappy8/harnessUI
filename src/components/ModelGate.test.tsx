@@ -48,6 +48,22 @@ describe("ModelGate", () => {
     expect(pickModel).toHaveBeenLastCalledWith(`local:${B}`);
   });
 
+  it("names catalog models by their catalog name, as the header does", () => {
+    useApp.setState({
+      modelOptions: [
+        { ref: `local:${A}`, label: "a.gguf", source: "local", contextLength: null, friendlyName: "Model A" },
+        { ref: `local:${B}`, label: "b.gguf", source: "local", contextLength: null, friendlyName: "Model B" },
+      ],
+    });
+    try {
+      gate();
+      expect(screen.getByText("Model B is not loaded.")).toBeTruthy();
+      expect(buttons()).toEqual(["Load Model B", "Continue with Model A"]);
+    } finally {
+      useApp.setState({ modelOptions: [] });
+    }
+  });
+
   it("offers Continue while the other model is starting, but not when it failed", () => {
     useApp.setState({ runtime: runtime("starting", A) });
     gate();

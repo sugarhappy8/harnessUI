@@ -65,6 +65,9 @@ export function MicButton(props: {
   box: RefObject<HTMLTextAreaElement | null>;
   /** Writes the box's new text (the words put in at the caret). */
   setText: (value: string) => void;
+  /** No new recording now (a message in this box waits to be sent). A recording already
+   *  running can still be stopped. */
+  disabled?: boolean;
 }) {
   const { where } = props;
   const phase = useDictate((s) => s.phase);
@@ -86,7 +89,7 @@ export function MicButton(props: {
   function press() {
     const store = useDictate.getState();
     if (recording) void store.finish();
-    else if (phase === "idle") void store.start(where, deliver);
+    else if (phase === "idle" && !props.disabled) void store.start(where, deliver);
   }
 
   return (
@@ -98,7 +101,7 @@ export function MicButton(props: {
       aria-busy={working || undefined}
       title={recording || working ? label : `${label} (${DICTATE.shortcut(isMac)})`}
       data-dictate-ready={status === null ? undefined : status.installed !== null}
-      disabled={working || elsewhere}
+      disabled={working || elsewhere || (props.disabled === true && !recording)}
       onClick={press}
       className={`${COMPOSER_CHIP} w-8 justify-center px-0 disabled:opacity-60 ${
         recording ? "text-danger" : "text-fg-muted hover:text-fg"
@@ -177,11 +180,15 @@ export function useDictateKeys(
   where: DictateWhere,
   box: RefObject<HTMLTextAreaElement | null>,
   setText: (value: string) => void,
+  /** No new recording now (see MicButton's `disabled`). */
+  off = false,
 ): void {
   const deliver = useDeliver(where, box, setText);
   const latest = useRef(deliver);
+  const isOff = useRef(off);
   useEffect(() => {
     latest.current = deliver;
+    isOff.current = off;
   });
   useEffect(() => {
     const el = box.current;
@@ -204,7 +211,7 @@ export function useDictateKeys(
       }
       if (!isDictateChord(e)) return;
       e.preventDefault();
-      if (e.repeat || store.phase !== "idle") return;
+      if (e.repeat || store.phase !== "idle" || isOff.current) return;
       held = true;
       void store.start(where, (text) => latest.current(text));
     };

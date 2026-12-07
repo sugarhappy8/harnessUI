@@ -55,6 +55,17 @@ describe("Send while the model loads", () => {
     expect(screen.getByRole("button", { name: "Don't send" })).toBeTruthy();
   });
 
+  it("turns the microphone off while a message waits, and back on when it is taken back", () => {
+    render(ui({ holdReason: LOADING }));
+    const mic = () => document.querySelector("[data-dictate-button='chat']") as HTMLButtonElement;
+    expect(mic().disabled).toBe(false);
+    type("Hello");
+    fireEvent.click(send());
+    expect(mic().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Don't send" }));
+    expect(mic().disabled).toBe(false);
+  });
+
   it("sends once when the hold ends, and empties the box once the app took it", async () => {
     const view = render(ui({ holdReason: LOADING }));
     type("Hello");

@@ -4,6 +4,7 @@ import { useApp } from "../store/app";
 import { COMMAND_WORDS } from "../lib/words";
 import { CARD_BUTTON } from "./studio/styles";
 import type { ToolCallView } from "./ToolCallCard";
+import { calledTool } from "./CalledTool";
 
 /**
  * [0.4.0 A6] The button on a running terminal card. It ends that one command (and the
@@ -48,5 +49,7 @@ const STOPPED_HEADER = "Stopped by the user";
 /** A command that ended because the person pressed Stop or the command's own button. It
  *  reads "Stopped by you", not "Failed". Only the app's own first line counts. */
 export function stoppedByUser(call: ToolCallView): boolean {
-  return call.name === "run_command" && call.text.startsWith(STOPPED_HEADER);
+  // A command run through `call_tool` is the same command (A2 names its card by the tool it ran).
+  const name = calledTool(call)?.name ?? call.name;
+  return name === "run_command" && call.text.startsWith(STOPPED_HEADER);
 }

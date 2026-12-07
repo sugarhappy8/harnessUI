@@ -207,12 +207,25 @@ export function Composer(props: {
     [setDraft],
   );
   const ref = useRef<HTMLTextAreaElement>(null);
-  // [0.4.0 B2] Words heard (the microphone, an attached audio file) go in at the caret.
+  // [0.4.0 A3] Send was pressed while the model loads: the message waits (it stays in the box,
+  // which is read only meanwhile) and goes when the hold ends. `unsent`: the model did not
+  // become ready, so it did not go.
+  // `fired`: the hold has ended and the message is being sent (see the effect below).
+  const [queued, setQueued] = useState<{ chatId: number | null; fired: boolean } | null>(null);
+  const [unsent, setUnsent] = useState(false);
+  // [0.4.0 B2] Words heard (the microphone, an attached audio file) go in at the caret. They are
+  // for the person to check, so a message still waiting for the model to load does not go with
+  // them unseen: the wait is called off (Send again sends it), and the "did not send" line goes.
   const setSpoken = useCallback(
-    (value: string) => setDraft((d) => ({ ...d, text: value, chips: chipsInText(d.chips, value) })),
+    (value: string) => {
+      setDraft((d) => ({ ...d, text: value, chips: chipsInText(d.chips, value) }));
+      setQueued((q) => (q && !q.fired ? null : q));
+      setUnsent(false);
+    },
     [setDraft],
   );
-  useDictateKeys("chat", ref, setSpoken);
+  // No new recording while a message waits to be sent (its box is read only).
+  useDictateKeys("chat", ref, setSpoken, queued !== null);
   // [0.0.6 item 5] A program file dropped on the window puts its path in the box (rea installed).
   const dropped = useDroppedPrograms(chatId, ref, setText);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -224,12 +237,6 @@ export function Composer(props: {
   // [0.3.0 F3] A message is on its way: its mentions are being checked, or the app has not
   // said yet whether it takes it. Nothing more is sent meanwhile.
   const [sending, setSending] = useState(false);
-  // [0.4.0 A3] Send was pressed while the model loads: the message waits (it stays in the box,
-  // which is read only meanwhile) and goes when the hold ends. `unsent`: the model did not
-  // become ready, so it did not go.
-  // `fired`: the hold has ended and the message is being sent (see the effect below).
-  const [queued, setQueued] = useState<{ chatId: number | null; fired: boolean } | null>(null);
-  const [unsent, setUnsent] = useState(false);
   // Another chat opened while the message waited: the queue is cancelled, and the message stays
   // in its own chat's box. The hold ended in a refusal (the model failed to load): nothing is
   // sent, and the box says so. Otherwise the message goes (`fired`).
@@ -698,7 +705,7 @@ export function Composer(props: {
                 e.target.value = "";
               }}
             />
-            <MicButton where="chat" box={ref} setText={setSpoken} />
+            <MicButton where="chat" box={ref} setText={setSpoken} disabled={queued !== null} />
             {props.busy ? (
               <button
                 type="button"

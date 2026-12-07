@@ -12,7 +12,7 @@ import { CloudMark } from "./CloudMark";
 import { RuntimeIndicator } from "./RuntimeIndicator";
 import { UsageLine } from "./UsageLine";
 import { MEMORY_ERRORS, MemoryErrorActions, ModelSettingsAction } from "./MemoryErrorActions";
-import { ModelGate } from "./ModelGate";
+import { ModelGate, modelLabel } from "./ModelGate";
 import { SystemPromptDialog } from "./SystemPromptDialog";
 import { ErrorBanner } from "./ErrorBanner";
 import { ToolCallCard, type ToolCallView } from "./ToolCallCard";
@@ -425,7 +425,8 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
   const modelRef = detail?.chat.modelRef ?? null;
   const localPath = modelRef?.startsWith("local:") ? modelRef.slice(6) : null;
   // [0.3.0 F7] The model list dims this chat's model: this version cannot open the file.
-  const cantOpen = useApp((s) => s.modelOptions.some((o) => o.ref === modelRef && o.cantOpen === true));
+  const modelOptions = useApp((s) => s.modelOptions);
+  const cantOpen = modelOptions.some((o) => o.ref === modelRef && o.cantOpen === true);
   // [0.3.0 F2] One local model is loaded at a time, and each chat remembers its own. What the
   // runtime reports (ready, how much it remembers, tools, thinking) is this chat's only while
   // the loaded model is this chat's: the app refuses a message sent to any other.
@@ -459,8 +460,8 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
   // [0.3.0 F7] A file this version cannot open: the header offers another model, not Load.
   else if (cantOpen && !(mine && runtime?.state === "ready")) disabledReason = CANT_OPEN.messageBox;
   else if (otherModel) {
-    // The model by its file name, as the list above names it.
-    const name = visiblePath(localPath.split(/[\\/]/).pop() ?? localPath);
+    // The model as the header names it: its catalog name, else its file name.
+    const name = modelLabel(localPath, modelOptions);
     disabledReason = CHAT_WORDS.notLoadedBox(name);
   } else if (modelRef.startsWith("local:") && runtime?.state === "starting") holdReason = STILL_LOADING;
   else if (modelRef.startsWith("local:") && runtime?.state === "stopped" && runtime.unloadedPath)

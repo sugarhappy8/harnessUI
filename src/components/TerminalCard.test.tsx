@@ -93,6 +93,19 @@ describe("the button that ends one command", () => {
     expect(screen.getByText("Cancelled")).toBeTruthy();
   });
 
+  it("reads Stopped by you for a command run through call_tool too", () => {
+    const wrapped = call({
+      name: "call_tool",
+      arguments: { name: "run_command", arguments: { command: "ping -n 60 127.0.0.1" } },
+      status: "error",
+      text: "Stopped by the user\nSome output",
+    });
+    render(<ToolCallCard call={wrapped} />);
+    expect(screen.getByText("Stopped by you")).toBeTruthy();
+    expect(screen.queryByText("Failed")).toBeNull();
+    expect(screen.queryByText(/Stopped by the user/)).toBeNull();
+  });
+
   it("does not read another tool's result as a stopped command", () => {
     render(<ToolCallCard call={call({ name: "fetch", status: "error", text: "Stopped by the user" })} />);
     expect(screen.getByText("Failed")).toBeTruthy();
