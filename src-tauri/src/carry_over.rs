@@ -17,7 +17,7 @@
 use serde::Serialize;
 use tauri::State;
 
-use crate::chat::{NEW_CHAT_TITLE, TurnSlot, chat_dto, text_content, visible_summary};
+use crate::chat::{NEW_CHAT_TITLE, TurnSlot, chat_dto, visible_summary};
 use crate::commands::only_main_window;
 use crate::dto::ChatDto;
 use crate::error::{AppError, AppResult};
@@ -49,12 +49,29 @@ fn continued_title(old: &str) -> String {
         .collect()
 }
 
-/// The new chat's first line, shown above the divider that stands for the summary.
+/// The old chat's title as the new chat's first line names it (hidden characters shown).
+fn carried_from(old_title: &str) -> String {
+    visible_summary(old_title)
+}
+
+/// The new chat's first line, shown above the divider that stands for the summary. Stored as
+/// text for the chat's search (and any reader that knows no better); the chat shows it as an
+/// app note worded by `CHAT_WORDS.carriedNote` (src/lib/words.ts), never as something the
+/// person said: the message carries `carried_from`, the title it names (see `anchor_content`).
 fn continued_note(old_title: &str) -> String {
-    let title = visible_summary(old_title);
+    let title = carried_from(old_title);
     format!(
         "This chat carries on from \u{201c}{title}\u{201d}. The earlier messages were summarised."
     )
+}
+
+/// The anchor message's content: its text, marked with the chat it carries on from.
+fn anchor_content(old_title: &str) -> serde_json::Value {
+    serde_json::json!([{
+        "type": "text",
+        "text": continued_note(old_title),
+        "carried_from": carried_from(old_title),
+    }])
 }
 
 /// Makes the new chat from `old` and the written `summary`: steps 5 to 8 of the command.
@@ -107,7 +124,7 @@ async fn fill(
             chat_id: new,
             parent_id: None,
             role: store::Role::User,
-            content: text_content(&note),
+            content: anchor_content(&old.title),
             reasoning: None,
             status: store::MessageStatus::Complete,
             model_ref: None,
@@ -121,11 +138,7 @@ async fn fill(
             text: summary,
         })
         .await?;
-    for pin in store.pins_for_chat(old.id).await? {
-        if pin.chat_id.is_some() {
-            store.add_pin(new, false, pin.text).await?;
-        }
-    }
+    crate::pinned::copy_chat_pins(store, old.id, new).await?;
     if let Some(task) = store.get_task(old.id).await? {
         store
             .change_task(new, move |slot| {
@@ -188,26 +201,41 @@ pub async fn continue_in_new_chat(
     };
     let written =
         agent::summarise_chat(&req.client, &listed, &sanitizer, input, slot.cancel.clone()).await;
-    let summary = match written {
-        Ok(text) => text,
-        Err(agent::turn::TurnStatus::Stopped) => {
-            return Err(AppError::new("cancelled", "Stopped.", "", String::new()));
-        }
-        Err(other) => {
-            let next = if target.local {
-                "Start a new chat instead, or let this model remember more in Model settings."
-            } else {
-                "Start a new chat instead."
-            };
-            return Err(AppError::new(
-                "summary_failed",
-                "Could not summarise this chat.",
-                next,
-                format!("{other:?}"),
-            ));
-        }
+    finish(&state.store, slot, &req.chat, written, target.local).await
+}
+
+/// What a summary that could not be written says: `cancelled` for the Stop button (the chat
+/// goes quiet), else `summary_failed` with the way on that fits the chat's model (a local
+/// model can be given more memory; one on an endpoint cannot).
+fn summary_error(status: &agent::turn::TurnStatus, local: bool) -> AppError {
+    if matches!(status, agent::turn::TurnStatus::Stopped) {
+        return AppError::new("cancelled", "Stopped.", "", String::new());
+    }
+    let next = if local {
+        "Start a new chat instead, or let this model remember more in Model settings."
+    } else {
+        "Start a new chat instead."
     };
-    let new = carry_over(&state.store, &req.chat, summary).await?;
+    AppError::new(
+        "summary_failed",
+        "Could not summarise this chat.",
+        next,
+        format!("{status:?}"),
+    )
+}
+
+/// The end of the command: the written summary (or why there is none) becomes the new chat.
+/// The chat's slot is held to the end, so no reply starts in the old chat until the new chat
+/// exists (or the command failed), and is given back on every way out.
+async fn finish(
+    store: &store::Store,
+    slot: TurnSlot<'_>,
+    old: &store::Chat,
+    written: Result<String, agent::turn::TurnStatus>,
+    local: bool,
+) -> AppResult<ContinuedChatDto> {
+    let summary = written.map_err(|status| summary_error(&status, local))?;
+    let new = carry_over(store, old, summary).await?;
     drop(slot);
     Ok(ContinuedChatDto {
         chat: chat_dto(&new),

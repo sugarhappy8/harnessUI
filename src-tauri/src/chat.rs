@@ -320,7 +320,16 @@ async fn message_dto(state: &AppState, m: &store::Message) -> AppResult<MessageD
         tool_calls: tool_calls_of(&m.content),
         tool_result: tool_result_of(&m.content),
         mentions: crate::mentions::mention_refs(&m.content),
+        carried_from: carried_from_of(&m.content),
     })
+}
+
+/// [0.4.0 A3] The chat a message says its chat carries on from (see `carry_over`).
+pub(crate) fn carried_from_of(content: &serde_json::Value) -> Option<String> {
+    content
+        .as_array()?
+        .iter()
+        .find_map(|p| p.get("carried_from")?.as_str().map(str::to_owned))
 }
 
 fn tool_calls_of(content: &serde_json::Value) -> Vec<crate::dto::ToolCallDto> {

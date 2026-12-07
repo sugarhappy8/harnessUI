@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::chat::text_content;
 
 const SUMMARY: &str = "Goal: finish the report.\nWhat is left: the charts.";
 
@@ -54,18 +55,10 @@ async fn old_chat(store: &store::Store, title: &str) -> store::Chat {
 }
 
 async fn with_pins_and_task(store: &store::Store, old: &store::Chat) {
-    store
-        .add_pin(old.id, false, "Use metric units.".into())
-        .await
-        .unwrap();
-    store
-        .add_pin(old.id, true, "Be polite.".into())
-        .await
-        .unwrap();
-    store
-        .add_pin(old.id, false, "Cite sources.".into())
-        .await
-        .unwrap();
+    let pin = crate::pinned::pin_for_test;
+    pin(store, old.id, false, "Use metric units.").await;
+    pin(store, old.id, true, "Be polite.").await;
+    pin(store, old.id, false, "Cite sources.").await;
     let id = old.id;
     store
         .change_task(id, move |slot| {
@@ -208,4 +201,123 @@ fn the_note_names_the_old_chat_and_shows_hidden_characters() {
         continued_note("a\u{202E}b"),
         "This chat carries on from \u{201c}a\\u{202E}b\u{201d}. The earlier messages were summarised."
     );
+}
+
+#[test]
+fn the_anchor_is_marked_as_an_app_note_with_the_old_title() {
+    let content = anchor_content("a\u{202E}b");
+    assert_eq!(
+        crate::chat::carried_from_of(&content).as_deref(),
+        Some("a\\u{202E}b")
+    );
+    // The stored text is the same sentence, for the chat's search.
+    assert_eq!(crate::chat::text_of(&content), continued_note("a\u{202E}b"));
+    // A message the person wrote is never one.
+    assert_eq!(crate::chat::carried_from_of(&text_content("hi")), None);
+}
+
+#[tokio::test]
+async fn the_new_chats_first_message_says_where_it_comes_from() {
+    let store = store::Store::open_in_memory().unwrap();
+    let old = old_chat(&store, "Report").await;
+    let new = carry_over(&store, &old, SUMMARY.into()).await.unwrap();
+    let anchor = new.leaf_message_id.unwrap();
+    let path = store.path_to(new.id, anchor).await.unwrap();
+    assert_eq!(
+        crate::chat::carried_from_of(&path[0].content).as_deref(),
+        Some("Report")
+    );
+}
+
+#[test]
+fn the_note_is_worded_the_same_in_the_chat_screen() {
+    // The chat shows `CHAT_WORDS.carriedNote(title)`; the stored sentence is its twin.
+    let words = include_str!("../../../src/lib/words.ts").replace("\r\n", "\n");
+    let stored = continued_note("TITLE");
+    let template = stored.replace("TITLE", "${title}");
+    assert!(words.contains(&template), "{template}");
+}
+
+#[test]
+fn a_stop_is_quiet_and_other_failures_say_what_to_do_next() {
+    use agent::turn::TurnStatus;
+    let stopped = summary_error(&TurnStatus::Stopped, true);
+    assert_eq!(stopped.code, "cancelled");
+    let failed = TurnStatus::Failed {
+        code: "context_full".into(),
+        message: "full".into(),
+    };
+    let local = summary_error(&failed, true);
+    assert_eq!(local.code, "summary_failed");
+    assert_eq!(local.message, "Could not summarise this chat.");
+    assert!(local.next_step.contains("Model settings"));
+    let endpoint = summary_error(&failed, false);
+    assert_eq!(endpoint.code, "summary_failed");
+    assert_eq!(endpoint.next_step, "Start a new chat instead.");
+    // Any status that is not a summary ends the same way.
+    assert_eq!(
+        summary_error(&TurnStatus::MistakeBudget, false).code,
+        "summary_failed"
+    );
+}
+
+#[tokio::test]
+async fn finishing_gives_the_slot_back_on_every_way_out() {
+    use agent::turn::TurnStatus;
+    let store = store::Store::open_in_memory().unwrap();
+    let old = old_chat(&store, "Report").await;
+    let generation = crate::state::Generation::default();
+    let count = || async {
+        store
+            .list_chats(store::ListChats {
+                query: None,
+                limit: 0,
+                offset: 0,
+                include_archived: true,
+            })
+            .await
+            .unwrap()
+            .len()
+    };
+    // The slot is held while the summary is written.
+    let slot = TurnSlot::take(&generation, old.id, None).unwrap();
+    assert_eq!(
+        TurnSlot::take(&generation, old.id, None)
+            .err()
+            .unwrap()
+            .code,
+        "busy"
+    );
+    let done = finish(&store, slot, &old, Ok(SUMMARY.into()), true)
+        .await
+        .unwrap();
+    assert_eq!(done.chat.title, "Report (continued)");
+    assert_eq!(generation.running_chat(), None);
+    assert_eq!(count().await, 2);
+    // Stop: no chat is made, the slot is given back, the error is the quiet one.
+    let slot = TurnSlot::take(&generation, old.id, None).unwrap();
+    let err = finish(&store, slot, &old, Err(TurnStatus::Stopped), true)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(err.code, "cancelled");
+    assert_eq!(generation.running_chat(), None);
+    // The model failed: the same.
+    let slot = TurnSlot::take(&generation, old.id, None).unwrap();
+    let err = finish(
+        &store,
+        slot,
+        &old,
+        Err(TurnStatus::Failed {
+            code: "no_answer".into(),
+            message: String::new(),
+        }),
+        false,
+    )
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(err.code, "summary_failed");
+    assert_eq!(generation.running_chat(), None);
+    assert_eq!(count().await, 2);
 }

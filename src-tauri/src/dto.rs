@@ -83,6 +83,10 @@ pub struct MessageDto {
     /// For a user message: the files and definitions it mentioned (shown as chips).
     #[serde(default)]
     pub mentions: Vec<crate::mentions::MentionRef>,
+    /// [0.4.0 A3] The first line of a chat made by "Summarise and continue in a new chat": the
+    /// title of the chat it carries on from. The chat shows it as a note of the app, not as a
+    /// message the person wrote.
+    pub carried_from: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
