@@ -9,6 +9,7 @@ set_system_prompt
 switch_branch
 send_message
 regenerate
+undo_reply_changes
 stop_generation
 running_turn
 runtime_status

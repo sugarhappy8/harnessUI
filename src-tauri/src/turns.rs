@@ -1496,6 +1496,9 @@ async fn persist_loop(
                 match inserted {
                     Ok(id) => {
                         parent = id;
+                        if role == store::Role::Assistant {
+                            state.checkpoints.set_first_message(chat_id.0, id.0);
+                        }
                         if role == store::Role::Assistant && usage.prompt_tokens.is_some() {
                             let _ = state
                                 .store
@@ -1540,6 +1543,7 @@ async fn persist_loop(
                 match inserted {
                     Ok(id) => {
                         parent = id;
+                        state.checkpoints.set_first_message(chat_id.0, id.0);
                         if error.is_some() {
                             let _ = state
                                 .store
@@ -1971,6 +1975,10 @@ pub async fn run(
         deltas: Mutex::new(DeltaBuffer::default()),
         shared: shared.clone(),
     };
+    // 0.4.0 B1: from here on a change to a file keeps a copy of the file as it was. The
+    // guard lives to the end of the turn, past the persister, which names the reply's first
+    // message.
+    let _checkpoint_turn = state.checkpoints.begin_turn(chat_id.0, req.reply_to.0);
     let persister = tokio::spawn(persist_loop(
         app.clone(),
         chat_id,
@@ -2066,6 +2074,19 @@ pub async fn run(
     drop(tools);
     drop(sink);
     let _ = persister.await;
+    // Old copies go by age and size once a reply is done (the live chats are checked at
+    // the start of the app).
+    {
+        let cp = state.checkpoints.clone();
+        tokio::task::spawn_blocking(move || {
+            cp.prune(
+                tools::checkpoint::now_ms(),
+                tools::checkpoint::KEEP_MS,
+                tools::checkpoint::MAX_TOTAL_BYTES,
+                None,
+            )
+        });
+    }
     let (status, message) = match &outcome.status {
         agent::turn::TurnStatus::Completed => ("complete", None),
         agent::turn::TurnStatus::Stopped => ("stopped", None),

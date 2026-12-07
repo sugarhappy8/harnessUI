@@ -8,6 +8,7 @@ mod artifacts;
 mod attachments;
 mod browser_cmd;
 mod chat;
+mod checkpoints;
 mod children;
 mod commands;
 mod computer_cmd;
@@ -126,6 +127,7 @@ pub fn run() {
             chat::switch_branch,
             chat::send_message,
             chat::regenerate,
+            checkpoints::undo_reply_changes,
             chat::stop_generation,
             chat::running_turn,
             attachments::get_attachment,
@@ -540,12 +542,38 @@ pub fn run() {
                     .ok()
                     .flatten()
                     .unwrap_or_default();
+            // 0.4.0 B1: the copies kept before a reply changes a file. Old ones are removed
+            // off the start (by age and size, and those of chats that are gone).
+            let checkpoints = tools::Checkpoints::new(data_dir.join("checkpoints"));
+            {
+                let (store, cp) = (store.clone(), checkpoints.clone());
+                tauri::async_runtime::spawn(async move {
+                    let live: Option<std::collections::HashSet<i64>> = store
+                        .list_chats(store::ListChats {
+                            include_archived: true,
+                            ..Default::default()
+                        })
+                        .await
+                        .ok()
+                        .map(|rows| rows.into_iter().map(|c| c.id.0).collect());
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        cp.prune(
+                            tools::checkpoint::now_ms(),
+                            tools::checkpoint::KEEP_MS,
+                            tools::checkpoint::MAX_TOTAL_BYTES,
+                            live.as_ref(),
+                        )
+                    })
+                    .await;
+                });
+            }
             let host = tauri::async_runtime::block_on(toolset::build_host(
                 &handle,
                 secrets.clone(),
                 skills.clone(),
                 pass_through,
                 identity,
+                checkpoints.clone(),
             ));
             let browser = tauri::async_runtime::block_on(browser_cmd::build(&handle, &store));
             host.add_builtin(browser.clone());
@@ -566,6 +594,7 @@ pub fn run() {
                 model_busy,
                 offload: Default::default(),
                 usage: Default::default(),
+                checkpoints,
             });
             app.manage(turns::PendingApprovals::default());
             // 0.3.0 Task RW3: a voice model's files recorded relative to the models folder are

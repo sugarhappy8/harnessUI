@@ -30,6 +30,9 @@ pub struct AppState {
     pub offload: crate::offload::Measurements,
     /// 0.0.6 item 6 (WP10d): the usage line's reader thread.
     pub usage: crate::usage_cmd::UsageReader,
+    /// 0.4.0 B1: copies of files as they were before a reply changed them, for "Undo file
+    /// changes" (also held by the files server).
+    pub checkpoints: Arc<tools::Checkpoints>,
 }
 
 /// What holds a [`BusyGuard`].
