@@ -1997,3 +1997,16 @@ describe("[0.4.0 A3] no dead ends in chat", () => {
     expect(COMPOSER_WORDS.queuedCancel).toBe("Don't send");
   });
 });
+
+describe("the terminal card's button words", () => {
+  it("are pinned and plain", async () => {
+    const { COMMAND_WORDS } = await import("./words");
+    expect(COMMAND_WORDS).toEqual({
+      kill: "Stop this command",
+      stopping: "Stopping…",
+      killTip: "Ends only this command. The reply goes on and is told you stopped it.",
+      stoppedByYou: "Stopped by you",
+    });
+    for (const text of Object.values(COMMAND_WORDS)) plain(text);
+  });
+});

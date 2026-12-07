@@ -39,6 +39,7 @@
     "allow-continue-in-new-chat",
     "allow-stop-generation",
     "allow-running-turn",
+    "allow-kill-command",
     "allow-runtime-status",
     "allow-list-backends",
     "allow-load-local-model",

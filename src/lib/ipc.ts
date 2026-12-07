@@ -137,6 +137,8 @@ export function regenerate(
 export const stopGeneration = (chatId?: number | null) => invoke<void>("stop_generation", { chatId: chatId ?? null });
 /** [0.0.7 P6] The chat whose reply the app is writing now (null: none). */
 export const runningTurn = () => invoke<number | null>("running_turn");
+/** [0.4.0 A6] Ends one running command, not the reply. False: nothing ran under that id. */
+export const killCommand = (chatId: number, callId: string) => invoke<boolean>("kill_command", { chatId, callId });
 /** [0.0.7 P6] Sent when a reply starts and when it ends: the chat whose reply is being
  *  written now (null: none). */
 export function onTurnRunning(handler: (chatId: number | null) => void): Promise<UnlistenFn> {

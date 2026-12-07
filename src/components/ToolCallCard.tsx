@@ -6,8 +6,9 @@ import { TOOL_CARD_EXTRAS } from "./toolcards";
 import { calledTool } from "./CalledTool";
 import { TOOL_ICONS } from "./toolIcons";
 import { useToolTitles } from "../lib/toolTitles";
-import { TOOL_CARD, toolLook } from "../lib/words";
+import { COMMAND_WORDS, TOOL_CARD, toolLook } from "../lib/words";
 import { CARD_BUTTON } from "./studio/styles";
+import { stoppedByUser } from "./TerminalCard";
 import { FOCUS_RING } from "./ui/styles";
 import {
   Ban,
@@ -67,6 +68,7 @@ function StatusIcon(props: { status: string }) {
     case "denied":
     case "cancelled":
     case "refused":
+    case "stopped":
       return <Ban size={14} className="shrink-0 text-fg-muted" aria-label={props.status} />;
     default:
       return <XCircle size={14} className="shrink-0 text-danger" aria-label="Failed" />;
@@ -81,6 +83,7 @@ const STATUS_TEXT: Record<string, string> = {
   denied: "Denied",
   cancelled: "Cancelled",
   refused: "Not allowed",
+  stopped: COMMAND_WORDS.stoppedByYou,
 };
 
 /**
@@ -233,6 +236,8 @@ export function ToolCallCard(props: { call: ToolCallView }) {
   const rawName = calledTool(c)?.name ?? c.name;
   const title = useToolTitles((s) => (Object.hasOwn(s.titles, rawName) ? s.titles[rawName] : undefined));
   const look = toolLook(rawName, title);
+  // [0.4.0 A6] A command the person ended reads "Stopped by you", not "Failed".
+  const status = stoppedByUser(c) ? "stopped" : c.status;
   const Icon = TOOL_ICONS[look.kind];
   // A failed card says why in one line without being opened. Denied and cancelled are the
   // person's own doing; opened, the card shows the whole result.
@@ -265,8 +270,8 @@ export function ToolCallCard(props: { call: ToolCallView }) {
           {look.name}
         </span>
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg-muted">{argSummary(c.arguments)}</span>
-        <StatusIcon status={c.status} />
-        <span className="shrink-0 text-meta whitespace-nowrap">{STATUS_TEXT[c.status] ?? c.status}</span>
+        <StatusIcon status={status} />
+        <span className="shrink-0 text-meta whitespace-nowrap">{STATUS_TEXT[status] ?? status}</span>
       </button>
       {helperNow && !open && (
         // Under the tool's name: past the chevron and the icon.

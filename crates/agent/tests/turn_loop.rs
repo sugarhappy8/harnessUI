@@ -1941,6 +1941,29 @@ async fn refusals_hard_limits_and_tool_errors_are_not_mistakes() {
     assert!(all_text(&h.chats()[3]).contains("status=\"error\""));
 }
 
+/// 0.4.0 A6: a call that ends on its own (the Kill button cancels the call's own token, not
+/// the turn's) comes back as an ordinary error; the turn asks the model again and completes.
+#[tokio::test]
+async fn a_call_that_ends_on_its_own_cancel_does_not_stop_the_turn() {
+    let h = Harness::new(vec![
+        reply_text(sse::tool_call(
+            "c1",
+            "write_file",
+            json!({"path": "/p/a", "content": "x"}),
+        )),
+        reply_text(sse::text("Understood, I left it.")),
+    ])
+    .await;
+    h.grant_files();
+    h.tools
+        .set("write_file", Behaviour::Error("Stopped by the user".into()));
+    let outcome = h.run(input("Go")).await;
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    assert_eq!(h.chats().len(), 2, "the model is asked again");
+    let results = results(&outcome);
+    assert_eq!(results[0].status, CallStatus::Error);
+}
+
 /// Waits for the turn and checks it ended within one second of the cancel.
 async fn assert_stops_within_a_second(
     h: &Harness,

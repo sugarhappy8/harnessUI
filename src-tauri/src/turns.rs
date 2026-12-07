@@ -722,6 +722,9 @@ struct AppTools {
     hidden: Vec<mcp_host::RegisteredTool>,
     /// Shared with the policy gate and the sink: the id of the call in progress.
     shared: Arc<TurnShared>,
+    /// 0.4.0 A6: true in the chat's own tool host, whose calls the Kill button can end one by
+    /// one. A helper's call ids come from its own model and can collide, so it is false there.
+    killable: bool,
     /// [0.0.5 full access] What the tools reach while the chat is in Full access
     /// (`approvals::whole_computer`), worked out the first time it is needed in the turn:
     /// looking at every drive is not free, and a chat that is not in Full access never does.
@@ -818,6 +821,7 @@ impl AppTools {
             shared: Arc::default(),
             whole_computer: self.whole_computer.clone(),
             home: self.home.clone(),
+            killable: false,
         };
         let ready_host = self.host.clone();
         let policy = AppPolicy::for_chat(
@@ -969,6 +973,15 @@ impl ToolHost for AppTools {
         };
         let chat = self.chat_now();
         let chat_id = chat.chat_id;
+        let call_id = self.shared.current_call();
+        // 0.4.0 A6: the call runs under a token of its own, a child of the turn's, so the
+        // Kill button ends this command alone while Stop (the parent) still ends everything.
+        let kill = cancel.child_token();
+        let _registered = self.killable.then(|| {
+            self.app
+                .state::<crate::kill::CallKills>()
+                .register(chat_id, &call_id, kill.clone())
+        });
         let mut out = self
             .host
             .call(
@@ -977,13 +990,15 @@ impl ToolHost for AppTools {
                 action,
                 CallContext {
                     chat,
-                    cancel,
+                    cancel: kill.clone(),
                     progress: self.progress.clone(),
                 },
             )
             .await;
+        if kill.is_cancelled() && !cancel.is_cancelled() {
+            crate::kill::note_killed(&mut out);
+        }
         // ---- After a call. One line per feature, each a call into that feature's module. ----
-        let call_id = self.shared.current_call();
         // [0.0.4 outputs] keeps the full text of a shortened result and says how to read it.
         crate::outputs::after_call(&self.app, chat_id, &call_id, name, &mut out).await;
         // [0.0.4 task] notes changed files and completed checks in the chat's task.
@@ -1943,6 +1958,7 @@ pub async fn run(
         shared: shared.clone(),
         whole_computer: Arc::default(),
         home: app.path().home_dir().ok(),
+        killable: true,
     };
     let ready_host = host.clone();
     let policy = AppPolicy::for_chat(

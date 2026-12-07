@@ -3778,3 +3778,11 @@ export const CRASH = {
     voice: VOICE_NAV.name,
   },
 } as const;
+
+/** The terminal card's button that ends one command (0.4.0 A6). */
+export const COMMAND_WORDS = {
+  kill: "Stop this command",
+  stopping: "Stopping…",
+  killTip: "Ends only this command. The reply goes on and is told you stopped it.",
+  stoppedByYou: "Stopped by you",
+} as const;

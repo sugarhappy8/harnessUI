@@ -12,6 +12,7 @@ regenerate
 continue_in_new_chat
 stop_generation
 running_turn
+kill_command
 runtime_status
 list_backends
 load_local_model

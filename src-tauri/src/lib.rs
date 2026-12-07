@@ -24,6 +24,8 @@ mod gpu;
 mod gpu_lease;
 mod hotkey;
 mod hub;
+// 0.4.0 A6: end one running command without stopping the turn.
+mod kill;
 mod load_settings;
 mod load_tracker;
 mod logging;
@@ -129,6 +131,7 @@ pub fn run() {
             chat::regenerate,
             chat::stop_generation,
             chat::running_turn,
+            kill::kill_command,
             carry_over::continue_in_new_chat,
             attachments::get_attachment,
             mentions::search_mentions,
@@ -571,6 +574,7 @@ pub fn run() {
                 usage: Default::default(),
             });
             app.manage(turns::PendingApprovals::default());
+            app.manage(kill::CallKills::default());
             // 0.3.0 Task RW3: a voice model's files recorded relative to the models folder are
             // recorded whole (the database only), so a change of the folder strands no model.
             {

@@ -1099,6 +1099,9 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "stop_generation":
       stopReply();
       return null;
+    // [0.4.0 A6] Ending one command: the preview runs none, so there is never one to end.
+    case "kill_command":
+      return true;
     // The message box's `@` and the check of a message's mentions (mock/chats.ts).
     case "search_mentions":
       return searchMentions(String(a.query ?? ""));
