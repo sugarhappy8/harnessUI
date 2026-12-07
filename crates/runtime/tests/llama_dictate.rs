@@ -183,12 +183,10 @@ async fn a_speech_model_hears_and_answers_json_text() {
     assert_eq!(refused, Err(AsrError::Unauthorized));
 
     // Another answer format is refused.
-    let form = format!(
-        "--b\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\ntext\r\n\
-         --b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n\
-         Content-Type: audio/wav\r\n\r\n"
-    );
-    let mut body = form.into_bytes();
+    let form = "--b\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\ntext\r\n\
+                --b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n\
+                Content-Type: audio/wav\r\n\r\n";
+    let mut body = form.as_bytes().to_vec();
     body.extend_from_slice(&wav);
     body.extend_from_slice(b"\r\n--b--\r\n");
     let status = client
