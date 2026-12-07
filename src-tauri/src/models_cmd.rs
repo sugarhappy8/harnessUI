@@ -535,6 +535,7 @@ pub async fn set_local_model_settings(
 /// spelling. Makes no network request.
 #[tauri::command]
 pub async fn list_model_options(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     chat_model: Option<String>,
 ) -> AppResult<Vec<crate::model_options::ModelOptionEntry>> {
@@ -550,7 +551,12 @@ pub async fn list_model_options(
     let newer =
         crate::hub::newer_kinds_for_lists(&state.store, state.runtime.probed_backends().as_deref())
             .await;
-    let local = local_model_options(&state.store, loaded.as_deref(), chat, newer).await?;
+    let mut local = local_model_options(&state.store, loaded.as_deref(), chat, newer).await?;
+    // 0.4.0: a file that is exactly a catalog model carries the catalog's name. The in-memory
+    // catalog only; nothing is fetched.
+    let rows = state.store.list_models().await?;
+    let catalog = crate::hub::current_catalog(&app).await;
+    crate::model_options::apply_catalog_names(&mut local, &rows, &catalog);
     let mut endpoints = Vec::new();
     for p in state.store.list_providers().await? {
         let cached: Vec<ModelOptionDto> = state

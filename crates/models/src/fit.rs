@@ -596,6 +596,33 @@ pub fn check(input: &FitInput, target: &Target) -> FitResult {
     )
 }
 
+/// Bits per weight of the file a search row estimates: Q4_K_M (4.85), the common 4-bit one.
+pub const SEARCH_ESTIMATE_BITS: f64 = 4.85;
+
+/// What a search row can say without reading any file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchEstimate {
+    pub size_bytes: u64,
+    pub verdict: Verdict,
+}
+
+/// From the parameter count alone: the weights at [`SEARCH_ESTIMATE_BITS`], plus the catalog's
+/// own unmeasured allowance ([`crate::catalog::UNMEASURED_ALLOWANCE_BYTES`]) for memory and
+/// working space, judged by `target.room().verdict(needed)` like every other verdict here.
+/// `size_bytes` is the file's size alone. `None` without a count.
+pub fn search_estimate(parameters: u64, target: &Target) -> Option<SearchEstimate> {
+    if parameters == 0 {
+        return None;
+    }
+    let size_bytes = (parameters as f64 * SEARCH_ESTIMATE_BITS / 8.0) as u64;
+    let needed = size_bytes.saturating_add(crate::catalog::UNMEASURED_ALLOWANCE_BYTES);
+    Some(SearchEstimate {
+        size_bytes,
+        verdict: target.room().verdict(needed),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1528,5 +1555,43 @@ mod tests {
 
     fn input_without_window() -> FitInput {
         input(4 * GB, 8192)
+    }
+
+    #[test]
+    fn search_estimate_sizes_a_7b_at_about_4_2_gb() {
+        let t = Target::Cpu {
+            ram_free_bytes: 64_000_000_000,
+        };
+        let e = search_estimate(7_000_000_000, &t).unwrap();
+        assert!(e.size_bytes.abs_diff(4_243_750_000) <= 1);
+    }
+
+    #[test]
+    fn search_estimate_uses_the_same_room_as_other_verdicts() {
+        let gpu = |free| Target::Gpu {
+            free_bytes: free,
+            ram_free_bytes: None,
+            name: String::new(),
+        };
+        for free in [6_000_000_000u64, 24_000_000_000] {
+            let t = gpu(free);
+            let e = search_estimate(7_000_000_000, &t).unwrap();
+            let needed = e.size_bytes + crate::catalog::UNMEASURED_ALLOWANCE_BYTES;
+            assert_eq!(e.verdict, t.room().verdict(needed));
+        }
+        assert_eq!(
+            search_estimate(7_000_000_000, &gpu(24_000_000_000))
+                .unwrap()
+                .verdict,
+            Verdict::Green
+        );
+    }
+
+    #[test]
+    fn search_estimate_is_none_without_parameters() {
+        let t = Target::Cpu {
+            ram_free_bytes: 8_000_000_000,
+        };
+        assert_eq!(search_estimate(0, &t), None);
     }
 }

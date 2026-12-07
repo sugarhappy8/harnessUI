@@ -21,7 +21,7 @@ use crate::state::AppState;
 
 mod compare;
 // 0.3.0 (V9): Voice's search reads its files through the same session cache.
-pub(crate) use compare::{Hub, LiveHub, is_commit, remember_up_to};
+pub(crate) use compare::{Hub, Installed, LiveHub, catalog_name_of, is_commit, remember_up_to};
 // 0.3.0 (F7): what the runner makes of one file, from the file's own first bytes.
 pub(crate) mod file_check;
 // 0.3.0 (F7): what a repository's page says of its model and its files before a click.
@@ -240,22 +240,71 @@ pub async fn hardware_info(state: State<'_, AppState>) -> AppResult<HardwareDto>
 
 // ---- Search and detail ------------------------------------------------------
 
-#[tauri::command]
-pub async fn hub_search(app: AppHandle, query: SearchQuery) -> AppResult<SearchPage> {
-    hf_client(&app)
-        .await?
-        .search(&query)
-        .await
-        .map_err(hf_error)
+/// One search result for the chat's Browse: the listing's summary and, when the listing gives
+/// a parameter count, an estimated size and fit verdict (0.4.0). The estimate is never read
+/// from a file; the repository page has the exact ones.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResultView {
+    #[serde(flatten)]
+    pub summary: models::hf::RepoSummary,
+    pub estimate: Option<models::SearchEstimate>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchPageView {
+    pub items: Vec<SearchResultView>,
+    pub next: Option<String>,
+}
+
+/// Adds the estimates. A model this version can't open yet gets none (the same rule as the
+/// repository page: no verdict for what cannot load).
+fn view_page(page: SearchPage, target: &Target) -> SearchPageView {
+    SearchPageView {
+        items: page
+            .items
+            .into_iter()
+            .map(|summary| {
+                let estimate = match (&summary.unknown_architecture, summary.parameters) {
+                    (None, Some(p)) => models::search_estimate(p, target),
+                    _ => None,
+                };
+                SearchResultView { summary, estimate }
+            })
+            .collect(),
+        next: page.next,
+    }
 }
 
 #[tauri::command]
-pub async fn hub_search_next(app: AppHandle, next: String) -> AppResult<SearchPage> {
-    hf_client(&app)
+pub async fn hub_search(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    query: SearchQuery,
+) -> AppResult<SearchPageView> {
+    let page = hf_client(&app)
+        .await?
+        .search(&query)
+        .await
+        .map_err(hf_error)?;
+    let (target, _) = detect(&state).await;
+    Ok(view_page(page, &target))
+}
+
+#[tauri::command]
+pub async fn hub_search_next(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    next: String,
+) -> AppResult<SearchPageView> {
+    let page = hf_client(&app)
         .await?
         .search_next(&next)
         .await
-        .map_err(hf_error)
+        .map_err(hf_error)?;
+    let (target, _) = detect(&state).await;
+    Ok(view_page(page, &target))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2194,6 +2243,58 @@ fn check_compare_items(items: &[crate::dto::CompareItem]) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn summary(
+        id: &str,
+        parameters: Option<u64>,
+        unknown: Option<&str>,
+    ) -> models::hf::RepoSummary {
+        models::hf::RepoSummary {
+            id: id.into(),
+            downloads: 10,
+            likes: 1,
+            gated: models::hf::Gated::No,
+            license: None,
+            last_modified: None,
+            pipeline_tag: None,
+            not_for_all_audiences: false,
+            unknown_architecture: unknown.map(str::to_string),
+            parameters,
+        }
+    }
+
+    #[test]
+    fn a_search_page_gets_an_estimate_only_where_the_listing_has_a_count() {
+        let target = Target::Cpu {
+            ram_free_bytes: 64_000_000_000,
+        };
+        let page = SearchPage {
+            items: vec![
+                summary("o/with", Some(7_000_000_000), None),
+                summary("o/without", None, None),
+            ],
+            next: None,
+        };
+        let v = serde_json::to_value(view_page(page, &target)).unwrap();
+        assert!(v["items"][0]["estimate"]["sizeBytes"].is_u64());
+        assert_eq!(v["items"][0]["estimate"]["verdict"], "green");
+        assert_eq!(v["items"][0]["id"], "o/with");
+        assert_eq!(v["items"][0]["downloads"], 10);
+        assert!(v["items"][1]["estimate"].is_null());
+    }
+
+    #[test]
+    fn a_kind_this_version_cannot_open_gets_no_estimate() {
+        let target = Target::Cpu {
+            ram_free_bytes: 64_000_000_000,
+        };
+        let page = SearchPage {
+            items: vec![summary("o/new", Some(7_000_000_000), Some("futurearch"))],
+            next: None,
+        };
+        let view = view_page(page, &target);
+        assert!(view.items[0].estimate.is_none());
+    }
 
     /// First run sends each entry's summary and goodAt to the screen.
     #[test]
