@@ -701,6 +701,9 @@ pub async fn install_update(app: AppHandle, state: State<'_, AppState>) -> AppRe
     // starts again at its next use, so there is nothing else to put back.
     let _voice_held = crate::voice::hold_starts(&app);
     crate::voice::stop(&app).await;
+    // 0.4.0: the dictation engine the same way.
+    let _dictate_held = crate::dictate::hold_starts(&app);
+    crate::dictate::stop(&app).await;
     if STOP_BEFORE_INSTALL {
         stop_for_install(&app, &state).await;
     }

@@ -13,6 +13,7 @@ mod commands;
 mod computer_cmd;
 mod context_cmd;
 mod diagnostics;
+mod dictate;
 mod downloads;
 mod dto;
 mod error;
@@ -397,6 +398,11 @@ pub fn run() {
             voice::search::voice_download_repo,
             voice::import::voice_inspect_files,
             voice::import::voice_add_files,
+            dictate::commands::dictate_status,
+            dictate::commands::dictate_download,
+            dictate::commands::dictate_remove,
+            dictate::commands::dictate_transcribe,
+            dictate::commands::dictate_cancel,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -529,6 +535,11 @@ pub fn run() {
                 voice_folder,
             )));
             app.manage(voice_engine);
+            // 0.4.0: speaking instead of typing: the dictation engine, started on first use.
+            app.manage(Arc::new(dictate::engine::DictateEngine::new(
+                dictate::engine::app_deps(handle.clone()),
+            )));
+            app.manage(dictate::transcribe::Cancels::default());
             let skills = Arc::new(tools::SkillsServer::new());
             let pass_through: Vec<String> =
                 tauri::async_runtime::block_on(store.get_setting(toolset::TERMINAL_PASS_THROUGH))
@@ -695,6 +706,8 @@ pub fn run() {
             // turn starts no llama-server while the app ends (nothing would stop it on macOS
             // and Linux). Taken before anything here waits, and never let go.
             voice::hold_starts_for_good(handle);
+            // 0.4.0: and so does the dictation engine.
+            dictate::hold_starts_for_good(handle);
             // Stop llama-server cleanly; the Job Object / reaper is the backstop.
             if let Some(state) = handle.try_state::<state::AppState>() {
                 let runtime = state.runtime.clone();
@@ -726,6 +739,8 @@ pub fn run() {
                     host.shutdown().await;
                     // 0.3.0: the voice engine's own llama-server stops too.
                     voice::stop(handle).await;
+                    // 0.4.0: and the dictation engine's.
+                    dictate::stop(handle).await;
                     runtime.shutdown().await;
                 });
             }

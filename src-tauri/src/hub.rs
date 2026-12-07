@@ -626,6 +626,8 @@ async fn start_group(
     );
     // 0.3.0: nor one a voice model uses.
     used.extend(crate::voice::models::voice_files_used(&state.store, &dir).await?);
+    // 0.4.0: nor one the speech model uses.
+    used.extend(crate::dictate::models::dictate_files_used(&state.store).await?);
     let mut files = Vec::new();
     for f in model_files.iter().chain(projector) {
         let dest = download_destination(&dir, repo, &f.path, commit, f.sha256.as_deref(), &used)
@@ -1671,6 +1673,8 @@ pub(crate) async fn app_model_files(
 ) -> AppResult<BTreeSet<String>> {
     let mut files = store.gen_model_files().await?;
     files.extend(crate::voice::models::voice_model_paths(store, models_dir).await?);
+    // 0.4.0: and both files of the speech model.
+    files.extend(crate::dictate::models::dictate_model_paths(store).await?);
     Ok(files)
 }
 

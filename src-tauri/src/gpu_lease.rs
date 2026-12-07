@@ -216,6 +216,8 @@ impl ChatSide for RuntimeChat {
 
     async fn stop_voice_on_card(&self) {
         crate::voice::stop_if_on_card(self.runtime.app()).await;
+        // 0.4.0: and the dictation engine too.
+        crate::dictate::stop_if_on_card(self.runtime.app()).await;
     }
 }
 
