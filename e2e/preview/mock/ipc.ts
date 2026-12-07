@@ -1093,6 +1093,9 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return writeReply(Number(a.chatId), String(a.text ?? ""), a.onEvent);
     case "regenerate":
       return writeReply(Number(a.chatId), null, a.onEvent);
+    // 0.4.0 B1: "Undo file changes".
+    case "undo_reply_changes":
+      return { restored: ["/home/me/docs/gpu-notes.md", "/home/me/docs/old-log.txt"], removed: [], skipped: [] };
     case "stop_generation":
       stopReply();
       return null;

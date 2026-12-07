@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { BackendKind, ContextSource, FitResult, LoadFailure, LoadStage, ModelBusy, Verdict } from "./types";
 import {
+  AGAIN,
+  UNDO,
   aboutWords,
   adjustmentWords,
   automaticResult,
@@ -1947,5 +1949,39 @@ describe("Read aloud's and Settings → Voice's words (0.3.0 W4)", () => {
       typeof w === "string" ? [w] : typeof w === "function" ? [w(2)] : Object.values(w),
     );
     for (const text of all) plain(text);
+  });
+});
+
+describe("[0.4.0 B1] undoing a reply's file changes", () => {
+  it("counts the files", () => {
+    expect(UNDO.summary(1)).toBe("This reply changed 1 file");
+    expect(UNDO.summary(2)).toBe("This reply changed 2 files");
+    expect(AGAIN.filesIntro(1)).toBe("1 file it changed:");
+    expect(AGAIN.filesIntro(3)).toBe("3 files it changed:");
+    expect(AGAIN.commands(1)).toBe("It also ran 1 command, which can't be undone here.");
+    expect(AGAIN.commands(2)).toBe("It also ran 2 commands, which can't be undone here.");
+  });
+
+  it("tells what an undo did, in one line", () => {
+    expect(
+      UNDO.report({
+        restored: ["a", "b"],
+        removed: ["c"],
+        skipped: [{ path: "d", why: "changedSince", detail: null }],
+      }),
+    ).toBe("Put back 2 files. Moved 1 to the Trash. Left 1 alone: it changed after this reply.");
+    expect(UNDO.report({ restored: [], removed: [], skipped: [] })).toBe("");
+    expect(UNDO.report({ restored: ["a"], removed: [], skipped: [] })).toBe("Put back 1 file.");
+  });
+
+  it("uses plain words, never the machinery's", () => {
+    const texts = [
+      ...Object.values(UNDO).flatMap((w) =>
+        typeof w === "string" ? [w] : typeof w === "function" ? [] : Object.values(w),
+      ),
+      ...Object.values(AGAIN).flatMap((w) => (typeof w === "string" ? [w] : [w(2)])),
+      UNDO.summary(2),
+    ];
+    for (const t of texts) expect(t).not.toMatch(/checkpoint|manifest|blob|snapshot|\bsha\b|hash/i);
   });
 });
