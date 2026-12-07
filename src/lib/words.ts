@@ -20,6 +20,7 @@ import type {
   Verdict as StudioVerdict,
 } from "../components/studio/types";
 import type { CantRunReason, ProcessorNote, VoicePair } from "../components/voice/types";
+import { goodAtWords, joinWords, licenseWords } from "./abilities";
 import { APP_NAME } from "./app";
 import { formatBytes, formatCount, formatEta } from "./format";
 import type {
@@ -3239,6 +3240,58 @@ export const VOICE_NAV = {
   title: "Voice (Ctrl+J)",
 } as const;
 
+/** Models → Browse (0.4.0): what it leads with, and what a search row says about a model it has
+ *  not read. The size and fit of a row are estimates from the model's size at the common
+ *  4-bit file; the repository's page has the exact ones. */
+export const BROWSE = {
+  recommended: GET_MODELS.recommended,
+  recommendedNote: "From the list that comes with this app. Free to download, and they run on this computer.",
+  popular: GET_MODELS.popular,
+  results: GET_MODELS.results,
+  noneFit: "None of the recommended models fits this computer. Search below for a smaller one.",
+  /** Recommended models shown before "Show N more". */
+  recommendedShown: 4,
+  showMore: (n: number) => `Show ${n} more`,
+  showFewer: GET_MODELS.showFewer,
+  details: "Details",
+  /** What a catalog model can do, as short labels on its card. */
+  capabilities: { tools: "Uses tools", vision: "Reads images", thinking: "Thinks first" } as Record<string, string>,
+  topPick: GET_MODELS.topPick,
+  installed: GET_MODELS.installed,
+  download: LOCAL_MODELS.download,
+  fitsEstimate: "Should fit this computer",
+  estimateWords: { green: "Should fit", yellow: "Tight fit", red: "Too big" } satisfies Record<Verdict, string>,
+  estimateAbout: (size: string) => `about ${size}`,
+  estimateNote:
+    "Sizes and fit are estimated from the model's size at the common 4-bit file. Open a model to see each file's real size.",
+  downloads: GET_MODELS.downloads,
+} as const;
+
+/** A catalog model's licence in plain words, by its SPDX id. An id this table does not know
+ *  says to check the licence: a raw id is never shown as if it were plain words. */
+export const LICENCE_PLAIN: Record<string, string> = {
+  "apache-2.0": LICENCE_BADGE.yes,
+  mit: LICENCE_BADGE.yes,
+  "bsd-2-clause": LICENCE_BADGE.yes,
+  "bsd-3-clause": LICENCE_BADGE.yes,
+  unknown: LICENCE_BADGE.unclear,
+};
+
+/** A licence id in plain words (`LICENCE_PLAIN`), the "check the licence" line when unknown. */
+export function licencePlain(id: string): string {
+  const key = id.toLowerCase();
+  return (Object.prototype.hasOwnProperty.call(LICENCE_PLAIN, key) ? LICENCE_PLAIN[key] : undefined) ?? LICENCE_BADGE.unclear;
+}
+
+/** A repository's page (0.4.0): the file marked as the best for this computer. */
+export const REPO_PAGE = {
+  best: "Best for this computer",
+  bestHint: "The largest file that fits comfortably in this computer's memory.",
+} as const;
+
+/** The chat header's model button with nothing loaded and no chat open. */
+export const MODEL_PICKER = { choose: "Choose a model" } as const;
+
 /** Every sentence the Voice section shows (design 6; each task of Voice adds its own here).
  *  Task W1: the section's shell and its first run. A download's own words (how far it got,
  *  Pause, Resume, Cancel, "Ready", *Use it*) are `STUDIO_DOWNLOADS`', as Voice shows a download
@@ -3279,6 +3332,8 @@ export const VOICE = {
     installed: GET_MODELS.installed,
     /** The model Voice speaks with now: nothing to download, nothing to *Use*. */
     inUse: "In use",
+    /** The mark on the first suggested model (0.4.0), as Studio's cards have it. */
+    topPick: GET_MODELS.topPick,
   },
   /** The clips: the list's name, what it says before any clip is made, and the button that
    *  reads the page of older ones. */
@@ -3687,7 +3742,47 @@ export const FIRST_RUN = {
   /** The banner's second line there (Task WW4), in place of the backend's "Get it in Voice.",
    *  which the button says: the chat waits. */
   chatLater: "You can set up the chat later in Settings.",
+  /** A row's lead and details lines are `firstRunLead` and `firstRunDetails`, below. */
+  /** Shown on a row only while another row is tested, so the contrast is true. */
+  untestedRow: "not yet tested on real hardware",
+  /** Said once under the list when no suggestion that fits has been tested. */
+  untestedAll:
+    "No suggestion has passed the tool-calling test on real hardware yet, so none is preselected automatically. Choose one above to download it.",
+  /** The caption under the selected row's quote. */
+  publisherQuote: "From the model's publisher",
+  /** The closing card: what the app offers after this screen. */
+  afterTitle: "After this",
+  afterChat: `${SECTION_TABS.chat} is where you talk to a model and let it use tools.`,
+  afterStudio: `${STUDIO_NAV.name} makes pictures and video.`,
+  afterVoice: `${VOICE_NAV.name} reads your text aloud and makes voices.`,
+  afterModels:
+    "Studio and Voice have their own Get models pages. Chat models are in the Models button in the sidebar, any time.",
 } as const;
+
+/** A first-run row's lead: what the model is good for, then its download size
+ *  ("Good for coding, using tools and long documents · 12.0 GB download"). At most three phrases. */
+export function firstRunLead(goodAt: readonly string[], totalBytes: number): string {
+  const words = goodAtWords(goodAt).slice(0, 3);
+  const first = words.length ? `Good for ${joinWords(words)}` : "A chat model";
+  return `${first} · ${formatBytes(totalBytes)} download`;
+}
+
+/** A first-run row's details line: file type, licence in words, and whether it fits. */
+export function firstRunDetails(s: {
+  quant: string;
+  license: string;
+  fits: boolean;
+  memoryNeeded: number;
+  installed: boolean;
+}): string {
+  const parts = [
+    s.quant,
+    licenseWords(s.license),
+    s.fits ? "fits this computer" : `needs about ${formatBytes(s.memoryNeeded)} of memory`,
+  ];
+  if (s.installed) parts.push("already downloaded");
+  return parts.join(" · ");
+}
 
 /** Settings → Voice (0.3.0 Task W4, design 6.7): the page after Studio. Opening it reads what
  *  is saved; each control sends its own change. Why a change was refused is the backend's words,

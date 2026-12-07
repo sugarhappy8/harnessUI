@@ -28,7 +28,7 @@ import {
 import { pictureBytes } from "./pictures";
 import { answerApproval, chatFor, resolveMentions, searchMentions, stopReply, writeReply } from "./chats";
 import type { MentionInput } from "../../../src/lib/types";
-import { type ChecksMode, compareFacts, fileChecksFor, INSTALLED_CANT_OPEN, repoViewFor, searchPage } from "./chatModels";
+import { type ChecksMode, compareFacts, fileChecksFor, INSTALLED_CANT_OPEN, recommendedList, repoViewFor, searchPage } from "./chatModels";
 import type {
   SuggestedVoiceModel,
   Voice,
@@ -1072,6 +1072,16 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       if (firstRunFlag === "voice") {
         return { done: false, hardware: { target: "gpu", gpuName: "Radeon RX 7600", gpuFreeBytes: 7e9, ramTotalBytes: 34359738368, ramAvailableBytes: 2e10, usableBytes: 7e9, backend: "vulkan", intelMac: false }, pick: null, suggestions: [], catalogSequence: 1, refreshDisabledReason: null };
       }
+      // `?firstrun=models` (A4): the first run with three suggestions, none tested: one with a long
+      // goodAt and a publisher's quote, one already downloaded, one that does not fit.
+      if (firstRunFlag === "models") {
+        const row = (id: string, name: string, over: Record<string, unknown>) => ({ id, name, repo: `org/${id}`, quant: "Q4_K_M", capabilities: ["tools"], license: "apache-2.0", summary: null, goodAt: ["chat"], totalBytes: 5e9, memoryNeeded: 7e9, recommendedCtx: 8192, tierGb: 8, fits: true, tested: false, installed: false, ...over });
+        return { done: false, hardware: { target: "gpu", gpuName: "Radeon RX 7600", gpuFreeBytes: 7e9, ramTotalBytes: 34359738368, ramAvailableBytes: 2e10, usableBytes: 7e9, backend: "vulkan", intelMac: false }, pick: null, suggestions: [
+          row("big", "Example Coder 12B", { goodAt: ["coding", "tools", "long-documents", "math", "speed"], totalBytes: 7.2e9, summary: "A model made for writing and fixing code, with a long memory for big projects." }),
+          row("have", "Example Chat 4B", { goodAt: ["chat", "writing"], totalBytes: 2.5e9, installed: true }),
+          row("huge", "Example Large 32B", { goodAt: ["reasoning", "coding"], totalBytes: 19e9, memoryNeeded: 24e9, fits: false }),
+        ], catalogSequence: 1, refreshDisabledReason: null };
+      }
       return { done: true, hardware: { target: "gpu", gpuName: "Radeon RX 7600", gpuFreeBytes: 7e9, ramTotalBytes: 34359738368, ramAvailableBytes: 2e10, usableBytes: 7e9, backend: "vulkan", intelMac: false }, pick: null, suggestions: [], catalogSequence: 1, refreshDisabledReason: null };
     case "import_model":
       // As studio/errors.rs `voice_model` says it (`hub.rs` refuses a voice model's file).
@@ -1121,7 +1131,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "runtime_status":
       return RUNTIME;
     case "list_model_options":
-      return MODEL_OPTIONS;
+      // [0.4.0] `?cantopen=1`: the first model is a catalog model and has its catalog's name.
+      return cantOpen ? MODEL_OPTIONS.map((o, i) => (i === 0 ? { ...o, friendlyName: "Qwen3 8B" } : o)) : MODEL_OPTIONS;
     case "pending_approvals":
       return [];
     case "running_turn":
@@ -1157,7 +1168,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "compare_facts":
       return cantOpen ? (a.items as Record<string, string>[]).map(compareFacts) : null;
     case "catalog_list":
-      return cantOpen ? [] : null;
+      return cantOpen ? recommendedList() : null;
     case "disk_usage":
       return { modelsDir: "/home/me/models", totalBytes: 12_327_783_488 };
     case "set_setting":

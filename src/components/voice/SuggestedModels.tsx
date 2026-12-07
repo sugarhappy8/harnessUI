@@ -71,7 +71,7 @@ const ACTION = `${PRIMARY_BUTTON} inline-flex items-center gap-1.5 disabled:opac
 let refusedStart: ErrorInfo | null = null;
 
 /** One suggested model. */
-function SuggestedCard(props: { model: SuggestedVoiceModel }) {
+function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean }) {
   const { model } = props;
   const nameId = useId();
   const done = useVoice((s) => s.doneDownloads);
@@ -105,9 +105,13 @@ function SuggestedCard(props: { model: SuggestedVoiceModel }) {
   return (
     <article aria-label={model.name} data-suggested-card={model.catalogId} className={MODEL_CARD}>
       <div className="min-w-0">
-        <h3 id={nameId} className="text-[15px] leading-snug font-semibold">
-          {model.name}
-        </h3>
+        <div className="flex items-start gap-2">
+          <h3 id={nameId} className="text-[15px] leading-snug font-semibold">
+            {model.name}
+          </h3>
+          {/* [0.4.0] The first suggested model, marked as Studio's top pick is. */}
+          {props.topPick && <Pill accent>{VOICE.card.topPick}</Pill>}
+        </div>
         <p className="text-meta break-words">{VOICE.card.from(model.repo)}</p>
       </div>
       <p className="text-sm text-fg-muted">{model.why}</p>
@@ -169,8 +173,8 @@ export function SuggestedModels(props: { clonesOnly?: boolean }) {
   const shown = props.clonesOnly ? suggested.filter((m) => m.clones) : suggested;
   return (
     <div data-suggested-models className={SUGGESTED_GRID}>
-      {shown.map((model) => (
-        <SuggestedCard key={model.catalogId} model={model} />
+      {shown.map((model, i) => (
+        <SuggestedCard key={model.catalogId} model={model} topPick={i === 0 && shown.length > 1} />
       ))}
     </div>
   );

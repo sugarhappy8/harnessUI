@@ -95,8 +95,7 @@ describe("the chat header's Cloud mark", () => {
     const button = screen.getByRole("button", { name: "Thinking low" });
     expect(button.getAttribute("aria-pressed")).toBe("false");
     expect(button.title).toBe("Thinking is low: this model always thinks a little; faster answers");
-    expect(button.querySelector("[data-thinking='short']")!.textContent).toBe("Low");
-    expect(button.querySelector("[data-thinking='full']")!.textContent).toBe("Thinking low");
+    expect(button.textContent).toBe("Thinking low");
     cleanup();
     // On reads the same for every model.
     show(

@@ -78,6 +78,17 @@ describe("the sidebar's model chip, in plain words", () => {
     expect(chip()).toBe("The model did not loadRuns on this computer");
   });
 
+  it("names a catalog model by the catalog, with the file name first in the tooltip (0.4.0)", () => {
+    useApp.setState({ modelOptions: [{ ref: "local:/models/a.gguf", label: "a.gguf", source: "local" as const, contextLength: null, friendlyName: "Fancy 4B" }] });
+    show(status({}));
+    const name = screen.getByText("Fancy 4B");
+    expect(name.closest("button")?.title).toBe("a.gguf · /models/a.gguf");
+    cleanup();
+    useApp.setState({ modelOptions: [] });
+    show(status({}));
+    expect(screen.getByText("a.gguf").closest("button")?.title).toBe("/models/a.gguf");
+  });
+
   // A GGUF named with a right-to-left override reads reversed unless the name is escaped
   // (the header's model menu does the same).
   it("shows the model's name and path with hidden and right-to-left characters as codes", () => {

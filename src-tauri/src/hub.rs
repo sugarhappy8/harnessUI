@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use models::catalog::{Catalog, first_run};
+use models::catalog::{Catalog, Entry, Suggestion, first_run};
 use models::download::FileSpec;
 use models::fit::{FitInput, Target};
 use models::hf::{HfClient, HfConfig, HfError, SearchPage, SearchQuery};
@@ -21,7 +21,7 @@ use crate::state::AppState;
 
 mod compare;
 // 0.3.0 (V9): Voice's search reads its files through the same session cache.
-pub(crate) use compare::{Hub, LiveHub, is_commit, remember_up_to};
+pub(crate) use compare::{Hub, Installed, LiveHub, catalog_name_of, is_commit, remember_up_to};
 // 0.3.0 (F7): what the runner makes of one file, from the file's own first bytes.
 pub(crate) mod file_check;
 // 0.3.0 (F7): what a repository's page says of its model and its files before a click.
@@ -240,22 +240,71 @@ pub async fn hardware_info(state: State<'_, AppState>) -> AppResult<HardwareDto>
 
 // ---- Search and detail ------------------------------------------------------
 
-#[tauri::command]
-pub async fn hub_search(app: AppHandle, query: SearchQuery) -> AppResult<SearchPage> {
-    hf_client(&app)
-        .await?
-        .search(&query)
-        .await
-        .map_err(hf_error)
+/// One search result for the chat's Browse: the listing's summary and, when the listing gives
+/// a parameter count, an estimated size and fit verdict (0.4.0). The estimate is never read
+/// from a file; the repository page has the exact ones.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResultView {
+    #[serde(flatten)]
+    pub summary: models::hf::RepoSummary,
+    pub estimate: Option<models::SearchEstimate>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchPageView {
+    pub items: Vec<SearchResultView>,
+    pub next: Option<String>,
+}
+
+/// Adds the estimates. A model this version can't open yet gets none (the same rule as the
+/// repository page: no verdict for what cannot load).
+fn view_page(page: SearchPage, target: &Target) -> SearchPageView {
+    SearchPageView {
+        items: page
+            .items
+            .into_iter()
+            .map(|summary| {
+                let estimate = match (&summary.unknown_architecture, summary.parameters) {
+                    (None, Some(p)) => models::search_estimate(p, target),
+                    _ => None,
+                };
+                SearchResultView { summary, estimate }
+            })
+            .collect(),
+        next: page.next,
+    }
 }
 
 #[tauri::command]
-pub async fn hub_search_next(app: AppHandle, next: String) -> AppResult<SearchPage> {
-    hf_client(&app)
+pub async fn hub_search(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    query: SearchQuery,
+) -> AppResult<SearchPageView> {
+    let page = hf_client(&app)
+        .await?
+        .search(&query)
+        .await
+        .map_err(hf_error)?;
+    let (target, _) = detect(&state).await;
+    Ok(view_page(page, &target))
+}
+
+#[tauri::command]
+pub async fn hub_search_next(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    next: String,
+) -> AppResult<SearchPageView> {
+    let page = hf_client(&app)
         .await?
         .search_next(&next)
         .await
-        .map_err(hf_error)
+        .map_err(hf_error)?;
+    let (target, _) = detect(&state).await;
+    Ok(view_page(page, &target))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1897,6 +1946,11 @@ pub struct SuggestionDto {
     pub quant: String,
     pub capabilities: Vec<String>,
     pub license: String,
+    /// The publisher's own words from the model card (a quote of at most two sentences),
+    /// trimmed; None when the catalog has none or it is blank.
+    pub summary: Option<String>,
+    /// Catalog `goodAt` keys (fixed vocabulary, in order); the webview has words for each.
+    pub good_at: Vec<String>,
     pub total_bytes: u64,
     pub memory_needed: u64,
     pub recommended_ctx: u64,
@@ -1904,6 +1958,32 @@ pub struct SuggestionDto {
     pub fits: bool,
     pub tested: bool,
     pub installed: bool,
+}
+
+/// One first-run suggestion as the webview gets it; pure, so it can be tested without a store.
+pub(crate) fn suggestion_dto(s: &Suggestion, e: &Entry, installed: bool) -> SuggestionDto {
+    SuggestionDto {
+        id: s.id.clone(),
+        name: e.name.clone(),
+        repo: e.repo.clone(),
+        quant: e.quant.clone(),
+        capabilities: e.capabilities.clone(),
+        license: e.license.spdx.clone(),
+        summary: e
+            .summary
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string),
+        good_at: e.good_at.clone(),
+        total_bytes: e.total_bytes(),
+        memory_needed: s.memory_needed,
+        recommended_ctx: s.recommended_ctx,
+        tier_gb: s.tier_gb,
+        fits: s.fits,
+        tested: s.tested,
+        installed,
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1943,21 +2023,7 @@ pub async fn first_run_info(app: AppHandle, state: State<'_, AppState>) -> AppRe
                 .is_some(),
             Err(_) => false,
         };
-        suggestions.push(SuggestionDto {
-            name: e.name.clone(),
-            repo: e.repo.clone(),
-            quant: e.quant.clone(),
-            capabilities: e.capabilities.clone(),
-            license: e.license.spdx.clone(),
-            total_bytes: e.total_bytes(),
-            memory_needed: s.memory_needed,
-            recommended_ctx: s.recommended_ctx,
-            tier_gb: s.tier_gb,
-            fits: s.fits,
-            tested: s.tested,
-            installed,
-            id: s.id,
-        });
+        suggestions.push(suggestion_dto(&s, e, installed));
     }
     Ok(FirstRunDto {
         done: done || has_models,
@@ -2177,6 +2243,107 @@ fn check_compare_items(items: &[crate::dto::CompareItem]) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn summary(
+        id: &str,
+        parameters: Option<u64>,
+        unknown: Option<&str>,
+    ) -> models::hf::RepoSummary {
+        models::hf::RepoSummary {
+            id: id.into(),
+            downloads: 10,
+            likes: 1,
+            gated: models::hf::Gated::No,
+            license: None,
+            last_modified: None,
+            pipeline_tag: None,
+            not_for_all_audiences: false,
+            unknown_architecture: unknown.map(str::to_string),
+            parameters,
+        }
+    }
+
+    #[test]
+    fn a_search_page_gets_an_estimate_only_where_the_listing_has_a_count() {
+        let target = Target::Cpu {
+            ram_free_bytes: 64_000_000_000,
+        };
+        let page = SearchPage {
+            items: vec![
+                summary("o/with", Some(7_000_000_000), None),
+                summary("o/without", None, None),
+            ],
+            next: None,
+        };
+        let v = serde_json::to_value(view_page(page, &target)).unwrap();
+        assert!(v["items"][0]["estimate"]["sizeBytes"].is_u64());
+        assert_eq!(v["items"][0]["estimate"]["verdict"], "green");
+        assert_eq!(v["items"][0]["id"], "o/with");
+        assert_eq!(v["items"][0]["downloads"], 10);
+        assert!(v["items"][1]["estimate"].is_null());
+    }
+
+    #[test]
+    fn a_kind_this_version_cannot_open_gets_no_estimate() {
+        let target = Target::Cpu {
+            ram_free_bytes: 64_000_000_000,
+        };
+        let page = SearchPage {
+            items: vec![summary("o/new", Some(7_000_000_000), Some("futurearch"))],
+            next: None,
+        };
+        let view = view_page(page, &target);
+        assert!(view.items[0].estimate.is_none());
+    }
+
+    /// First run sends each entry's summary and goodAt to the screen.
+    #[test]
+    fn first_run_suggestion_carries_the_summary_and_good_at() {
+        let c = Catalog::bundled();
+        let picked = first_run(&c, 64 * 1_000_000_000);
+        let s = picked.suggestions.first().expect("a suggestion");
+        let e = c.models.get(&s.id).expect("its entry");
+        let dto = suggestion_dto(s, e, false);
+        assert_eq!(dto.good_at, e.good_at);
+        assert!(!dto.good_at.is_empty());
+        assert_eq!(dto.summary.as_deref(), e.summary.as_deref().map(str::trim));
+        assert!(dto.summary.is_some());
+        let v = serde_json::to_value(&dto).unwrap();
+        assert!(v["goodAt"].is_array());
+        assert!(v["summary"].is_string());
+    }
+
+    #[test]
+    fn a_blank_summary_is_left_out() {
+        let c = Catalog::bundled();
+        let picked = first_run(&c, 64 * 1_000_000_000);
+        let s = &picked.suggestions[0];
+        let mut e = c.models.get(&s.id).unwrap().clone();
+        e.summary = Some("  \n".into());
+        assert_eq!(suggestion_dto(s, &e, false).summary, None);
+        e.summary = None;
+        assert_eq!(suggestion_dto(s, &e, false).summary, None);
+    }
+
+    /// Guards the refactor: every field the screen had before still comes through.
+    #[test]
+    fn first_run_suggestion_keeps_what_it_had() {
+        let c = Catalog::bundled();
+        let picked = first_run(&c, 64 * 1_000_000_000);
+        let s = &picked.suggestions[0];
+        let e = c.models.get(&s.id).unwrap();
+        let dto = suggestion_dto(s, e, true);
+        assert_eq!(dto.id, s.id);
+        assert_eq!(dto.name, e.name);
+        assert_eq!(dto.quant, e.quant);
+        assert_eq!(dto.license, e.license.spdx);
+        assert_eq!(dto.total_bytes, e.total_bytes());
+        assert_eq!(dto.memory_needed, s.memory_needed);
+        assert_eq!(dto.fits, s.fits);
+        assert!(!dto.tested);
+        assert!(dto.installed);
+        assert!(!suggestion_dto(s, e, false).installed);
+    }
 
     fn table(fixture: &str) -> Vec<models::TensorShape> {
         models::gguf::testing::shapes(fixture)

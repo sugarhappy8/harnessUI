@@ -141,23 +141,23 @@ describe("ModelPicker: a gear on each local model", () => {
 // size, so the chip does not change width as the model loads.
 describe("ModelPicker: the trigger looks like Studio's model chip (0.3.0)", () => {
   const A = "/models/a.gguf";
-  function show(modelRef: string | null, runtime: Partial<RuntimeStatus> | null) {
+  function show(modelRef: string | null, runtime: Partial<RuntimeStatus> | null, friendlyName?: string, chatOpen = modelRef !== null) {
     useApp.setState({
       runtime: runtime as RuntimeStatus | null,
       pickModel: async () => undefined,
       refreshModelOptions: async () => undefined,
       modelOptions: [
-        { ref: `local:${A}`, label: "a.gguf", source: "local", contextLength: null },
+        { ref: `local:${A}`, label: "a.gguf", source: "local", contextLength: null, friendlyName },
         { ref: "provider:1:x", label: "x", source: "provider", contextLength: null },
       ],
       detail:
-        modelRef === null
+        !chatOpen
           ? null
           : {
               chat: {
                 id: 1,
                 title: "t",
-                modelRef,
+                modelRef: modelRef as string,
                 systemPrompt: null,
                 leafMessageId: null,
                 createdAt: 0,
@@ -224,9 +224,31 @@ describe("ModelPicker: the trigger looks like Studio's model chip (0.3.0)", () =
     const remote = show("provider:1:x", { state: "ready", modelPath: A });
     expect(remote.dot?.className.split(" ").filter((c) => c.startsWith("bg-"))).toEqual(["bg-accent"]);
     cleanup();
-    const none = show(null, { state: "ready", modelPath: A });
+    const none = show(null, { state: "stopped", modelPath: null });
     expect(none.dot).toBeNull();
     expect(none.button.textContent).toBe("Choose a model");
+  });
+
+  it("names the loaded model, with a dot, when no chat is open", () => {
+    const loaded = show(null, { state: "ready", modelPath: A });
+    expect(loaded.button.textContent).toBe("a.gguf");
+    expect(loaded.dot?.className).toContain("bg-success");
+    cleanup();
+    const starting = show(null, { state: "starting", modelPath: A });
+    expect(starting.button.textContent).toBe("a.gguf");
+    expect(starting.dot?.className).toContain("bg-fg-muted/75");
+  });
+
+  it("keeps 'Choose a model' for an open chat with no model while one is loaded", () => {
+    const open = show(null, { state: "ready", modelPath: A }, undefined, true);
+    expect(open.button.textContent).toBe("Choose a model");
+    expect(open.dot).toBeNull();
+  });
+
+  it("shows a catalog model's name with its file name as the tooltip", () => {
+    const { button } = show(`local:${A}`, { state: "ready", modelPath: A }, "Fancy 4B");
+    expect(button.textContent).toBe("Fancy 4B");
+    expect(button.getAttribute("title")).toBe("a.gguf");
   });
 });
 

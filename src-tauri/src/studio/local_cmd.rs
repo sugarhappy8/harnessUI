@@ -3773,6 +3773,7 @@ pub(crate) mod tests {
             pipeline_tag: tag.map(str::to_owned),
             not_for_all_audiences: false,
             unknown_architecture: None,
+            parameters: None,
         }
     }
 

@@ -1473,6 +1473,7 @@ describe("Voice's words (0.3.0)", () => {
     expect(VOICE.card.download).toBe("Download");
     expect(VOICE.card.installed).toBe("Installed");
     expect(VOICE.card.inUse).toBe("In use");
+    expect(VOICE.card.topPick).toBe("Top pick");
     expect(VOICE.clips).toEqual({ title: "Clips", none: "Nothing made yet.", showOlder: "Show older" });
     expect(VOICE.composer.text).toBe("Text to speak");
     expect(VOICE.composer.placeholder).toBe("Type what the voice should say…");
@@ -1857,6 +1858,48 @@ describe("the first-run screen's words", () => {
     expect(FIRST_RUN.openVoice).toBe("Open Voice instead");
     expect(FIRST_RUN.chatLater).toBe("You can set up the chat later in Settings.");
     for (const words of [FIRST_RUN.openVoice, FIRST_RUN.chatLater]) plain(words);
+  });
+
+  it("lead each row with what it is good for (three phrases at most) and its download size", async () => {
+    const { firstRunLead } = await import("./words");
+    expect(firstRunLead(["coding", "tools", "long-documents", "math", "speed"], 12e9)).toBe(
+      "Good for coding, using tools and long documents · 12.0 GB download",
+    );
+    expect(firstRunLead(["coding", "nonsense_key"], 2e9)).toBe("Good for coding · 2.0 GB download");
+    expect(firstRunLead([], 2e9)).toBe("A chat model · 2.0 GB download");
+    plain(firstRunLead(["coding", "tools"], 5e9));
+    plain(firstRunLead([], 5e9));
+  });
+
+  it("put file type, licence and memory on a details line", async () => {
+    const { firstRunDetails } = await import("./words");
+    const s = { quant: "Q4_K_M", license: "apache-2.0", fits: true, memoryNeeded: 20e9, installed: false };
+    expect(firstRunDetails(s)).toBe("Q4_K_M · Apache 2.0 · fits this computer");
+    expect(firstRunDetails({ ...s, fits: false })).toBe("Q4_K_M · Apache 2.0 · needs about 20.0 GB of memory");
+    expect(firstRunDetails({ ...s, installed: true })).toBe("Q4_K_M · Apache 2.0 · fits this computer · already downloaded");
+  });
+
+  it("pin the notices and the closing card", async () => {
+    const { FIRST_RUN } = await import("./words");
+    expect(FIRST_RUN.untestedRow).toBe("not yet tested on real hardware");
+    expect(FIRST_RUN.untestedAll).toMatch(/none is preselected automatically/);
+    expect(FIRST_RUN.publisherQuote).toBe("From the model's publisher");
+    expect(FIRST_RUN.afterTitle).toBe("After this");
+    expect(FIRST_RUN.afterChat).toBe("Chat is where you talk to a model and let it use tools.");
+    expect(FIRST_RUN.afterStudio).toBe("Studio makes pictures and video.");
+    expect(FIRST_RUN.afterVoice).toBe("Voice reads your text aloud and makes voices.");
+    expect(FIRST_RUN.afterModels).toContain("Models button");
+    for (const words of [
+      FIRST_RUN.untestedRow,
+      FIRST_RUN.untestedAll,
+      FIRST_RUN.publisherQuote,
+      FIRST_RUN.afterTitle,
+      FIRST_RUN.afterChat,
+      FIRST_RUN.afterStudio,
+      FIRST_RUN.afterVoice,
+      FIRST_RUN.afterModels,
+    ])
+      plain(words);
   });
 });
 

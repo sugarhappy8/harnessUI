@@ -668,6 +668,14 @@ pub struct CatalogListEntry {
     pub installed_path: Option<String>,
     /// The user's own results with this file.
     pub results: Vec<YourResult>,
+    /// 0.4.0: whether the catalog's own estimate says it fits this computer (the first-run
+    /// rule). Not a measurement; the file's own fit is `fit`.
+    pub fits: bool,
+    /// 0.4.0: exactly one entry, the first that fits (the tested pick when there is one),
+    /// is the top pick; none when nothing fits.
+    pub top_pick: bool,
+    /// 0.4.0: the SPDX id of the entry's licence; the screen puts it in plain words.
+    pub licence_id: String,
 }
 
 /// 0.0.6 item 6 (WP10d): what the loaded model takes on its graphics device. JSON

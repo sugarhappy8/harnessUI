@@ -4,18 +4,16 @@ import { Boxes, ChevronDown, FolderOpen, HardDrive, Globe, Settings2 } from "luc
 import { refreshModelsAfterDownloads, useApp } from "../store/app";
 import { holdsModel } from "../store/modelChange";
 import type { ModelOption } from "../lib/types";
-import { CANT_OPEN, cantOpenReason } from "../lib/words";
+import { CANT_OPEN, MODEL_PICKER, cantOpenReason } from "../lib/words";
+import { localModelName, modelRefName } from "../lib/modelName";
 import { openVoiceModels } from "../lib/openVoice";
 import { visiblePath } from "./FolderChip";
 import { openModelSettings } from "./ModelSettings";
 import { FOCUS_RING } from "./ui/styles";
 
-function labelFor(ref: string | null, options: { ref: string; label: string }[]): string {
-  if (!ref) return "Choose a model";
-  const found = options.find((o) => o.ref === ref);
-  if (found) return found.label;
-  if (ref.startsWith("local:")) return ref.slice(6).split(/[\\/]/).pop() ?? ref;
-  return ref;
+/** The header button's words and its tooltip (the file name, when a catalog name stands for it). */
+function labelFor(ref: string | null, options: ModelOption[]): { text: string; title: string } {
+  return modelRefName(ref, options) ?? { text: MODEL_PICKER.choose, title: MODEL_PICKER.choose };
 }
 
 /** [0.0.6 item 8] How a local entry reads: its file name, and the end of its folder when
@@ -72,8 +70,21 @@ export function ModelPicker() {
   // [0.3.0 F7] A dimmed row's reason is its description for a screen reader: the ids hang on this.
   const reasonId = useId();
   const local = modelOptions.filter((o) => o.source === "local");
+  const friendly = (o: ModelOption) => {
+    const n = localModelName(o.ref.slice("local:".length), null, modelOptions);
+    return n && n.text !== n.title ? n.text : null;
+  };
   const remote = modelOptions.filter((o) => o.source === "provider");
-  const shownName = visiblePath(labelFor(current, modelOptions));
+  // [0.4.0] With no chat open the button names the model loaded now (or loading), as the line
+  // beside it does; "Choose a model" only when nothing is loaded. An open chat with no model
+  // keeps "Choose a model": sending there fails until one is chosen.
+  const loaded =
+    detail === null && current === null && (runtime?.state === "ready" || runtime?.state === "starting") && runtime.modelPath
+      ? localModelName(runtime.modelPath, runtime.modelName ?? null, modelOptions)
+      : null;
+  const named = loaded ?? labelFor(current, modelOptions);
+  const shownName = visiblePath(named.text);
+  const shownTitle = visiblePath(named.title);
   // [0.3.0 C4] The chip's dot, as on Studio's model chip: green while this chat's model is
   // loaded and ready on this computer, grey while it is not (also while it loads: the line
   // beside the chip says so), and the accent for an endpoint's model, which nothing here loads.
@@ -82,7 +93,11 @@ export function ModelPicker() {
   const localPath = current?.startsWith("local:") ? current.slice(6) : null;
   const dot =
     current === null
-      ? null
+      ? loaded
+        ? runtime?.state === "ready"
+          ? "bg-success"
+          : "bg-fg-muted/75"
+        : null
       : localPath === null
         ? "bg-accent"
         : holdsModel(runtime, localPath) && runtime?.state === "ready"
@@ -119,7 +134,7 @@ export function ModelPicker() {
             FOCUS_RING
           }
           aria-label="Model for this chat"
-          title={shownName}
+          title={shownTitle}
         >
           {dot && <span data-model-dot aria-hidden className={`size-2 shrink-0 rounded-full ${dot}`} />}
           <span data-model-name className="line-clamp-1 break-all">
@@ -154,11 +169,15 @@ export function ModelPicker() {
                 // that works and fail. The reason is the sentence its page, the chat header and
                 // its Installed row say, as a tooltip and as the row's description.
                 disabled={o.cantOpen}
-                title={o.cantOpen ? cantOpenReason(o.cantOpenWhy) : visiblePath(o.ref.slice("local:".length))}
+                title={
+                  o.cantOpen
+                    ? cantOpenReason(o.cantOpenWhy)
+                    : (friendly(o) ? `${visiblePath(o.label)} · ` : "") + visiblePath(o.ref.slice("local:".length))
+                }
                 aria-describedby={o.cantOpen ? `${reasonId}-${i}` : undefined}
                 className="flex min-w-0 flex-1 cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[disabled]:opacity-60 data-[highlighted]:bg-bg-muted"
               >
-                <HardDrive size={14} aria-hidden /> <span className="truncate">{visiblePath(o.label)}</span>
+                <HardDrive size={14} aria-hidden /> <span className="truncate">{visiblePath(friendly(o) ?? o.label)}</span>
                 {o.cantOpen && (
                   <>
                     {" "}
