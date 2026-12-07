@@ -107,6 +107,17 @@ describe("a draft with nothing in it", () => {
     expect(stored()).toEqual([]);
   });
 
+  // [0.4.0 B2] An audio file waiting for *Turn into text* keeps the draft too.
+  it("stays while an audio file is attached, and goes once it is turned into text", () => {
+    expect(NO_DRAFT.audios).toEqual([]);
+    const audio = { id: 1, fileName: "memo.mp3", file: new File(["x"], "memo.mp3", { type: "audio/mpeg" }) };
+    editDraft(4, (d) => ({ ...d, audios: [audio] }));
+    expect(stored()).toEqual(["4"]);
+    expect(draftOf(4).audios).toEqual([audio]);
+    editDraft(4, (d) => ({ ...d, audios: [] }));
+    expect(stored()).toEqual([]);
+  });
+
   it("stays while it says why a file was not taken", () => {
     editDraft(1, (d) => ({ ...d, problem: "old-scan.bmp is not a PNG, JPEG, GIF or WebP image." }));
     expect(stored()).toEqual(["1"]);

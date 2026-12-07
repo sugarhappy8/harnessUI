@@ -1,0 +1,171 @@
+// Speaking instead of typing (0.4.0): the microphone button, its line, the hold-to-talk keys,
+// and where the words go in the box.
+import { useRef, useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { Recorder } from "../lib/dictate/recorder";
+import type { DictateStatus } from "../lib/dictate/types";
+import { DICTATE } from "../lib/words";
+import { setDictateApi, setRecorderFactory, useDictate, type DictateApi } from "../store/dictate";
+import { APACHE } from "./voice/testing/fixtures";
+import { clock, DictateLine, insertSpoken, isDictateChord, MicButton, useDictateKeys } from "./MicButton";
+
+const OFFER = {
+  catalogId: "qwen3-asr-0.6b-q8",
+  name: "Qwen3-ASR 0.6B",
+  why: "Turns your speech into text",
+  languagesNote: "30 languages",
+  sizeBytes: 1_019_142_080,
+  repo: "ggml-org/Qwen3-ASR-0.6B-GGUF",
+  licence: APACHE,
+};
+const READY: DictateStatus = { offer: OFFER, installed: { catalogId: OFFER.catalogId, name: OFFER.name }, downloadGroup: null };
+
+describe("insertSpoken and clock", () => {
+  it("puts the words at the caret, with a space either side only where one is missing", () => {
+    expect(insertSpoken("", 0, 0, " hello ")).toEqual({ value: "hello", caret: 5 });
+    expect(insertSpoken("Say this", 8, 8, "and that")).toEqual({ value: "Say this and that", caret: 17 });
+    expect(insertSpoken("Say ", 4, 4, "that")).toEqual({ value: "Say that", caret: 8 });
+    expect(insertSpoken("onetwo", 3, 3, "and")).toEqual({ value: "one and two", caret: 7 });
+    expect(insertSpoken("one OLD two", 4, 7, "new")).toEqual({ value: "one new two", caret: 7 });
+    expect(insertSpoken("keep", 4, 4, "   ")).toEqual({ value: "keep", caret: 4 });
+  });
+
+  it("reads minutes and seconds", () => {
+    expect(clock(0)).toBe("0:00");
+    expect(clock(7.9)).toBe("0:07");
+    expect(clock(65)).toBe("1:05");
+  });
+
+  it("knows the chord", () => {
+    const k = (p: Partial<KeyboardEvent>) => ({ ctrlKey: false, metaKey: false, shiftKey: false, code: "", key: "", ...p });
+    expect(isDictateChord(k({ ctrlKey: true, shiftKey: true, code: "Space" }))).toBe(true);
+    expect(isDictateChord(k({ metaKey: true, shiftKey: true, key: " " }))).toBe(true);
+    expect(isDictateChord(k({ ctrlKey: true, code: "Space" }))).toBe(false);
+    expect(isDictateChord(k({ shiftKey: true, code: "Space" }))).toBe(false);
+  });
+});
+
+/** A box with the button, its line and the keys, as a composer has them. */
+function Box(props: { onSend?: () => void }) {
+  const [text, setText] = useState("Hello");
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useDictateKeys("chat", ref, setText);
+  return (
+    <div>
+      <textarea aria-label="Message" ref={ref} value={text} onChange={(e) => setText(e.target.value)} />
+      <MicButton where="chat" box={ref} setText={setText} />
+      <button type="button" onClick={props.onSend}>
+        Send
+      </button>
+      <p aria-live="polite">
+        <DictateLine where="chat" />
+      </p>
+    </div>
+  );
+}
+
+let api: { status: ReturnType<typeof vi.fn>; transcribe: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn> };
+let recorders: { stop: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn> }[];
+
+beforeEach(() => {
+  api = {
+    status: vi.fn(() => Promise.resolve(READY)),
+    transcribe: vi.fn(() => Promise.resolve({ text: "and goodbye" })),
+    cancel: vi.fn(() => Promise.resolve()),
+  };
+  setDictateApi(api as unknown as DictateApi);
+  recorders = [];
+  setRecorderFactory(() => {
+    const rec = {
+      stop: vi.fn(() => Promise.resolve(new Int16Array(16_000).fill(500))),
+      cancel: vi.fn(),
+      seconds: () => 0,
+    };
+    recorders.push(rec);
+    return Promise.resolve(rec as Recorder);
+  });
+  useDictate.setState({ status: null, phase: "idle", where: null, seconds: 0, notice: null });
+});
+
+afterEach(() => {
+  cleanup();
+  setDictateApi(null);
+  setRecorderFactory(null);
+});
+
+describe("MicButton", () => {
+  it("names the keys to hold, records on a click and puts the words at the caret on the next", async () => {
+    const onSend = vi.fn();
+    render(<Box onSend={onSend} />);
+    const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    const mic = screen.getByRole("button", { name: DICTATE.button.speak });
+    expect(mic.title).toContain("Shift Space");
+    await waitFor(() => expect(mic.getAttribute("data-dictate-ready")).toBe("true"));
+    box.focus();
+    box.setSelectionRange(5, 5);
+    await act(async () => fireEvent.click(mic));
+    expect(screen.getByRole("button", { name: DICTATE.button.stop }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText(DICTATE.listening("0:00"))).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: DICTATE.button.stop })));
+    await waitFor(() => expect(box.value).toBe("Hello and goodbye"));
+    expect(recorders[0]!.stop).toHaveBeenCalled();
+    expect(screen.getByText(DICTATE.checkIt)).toBeTruthy();
+    expect(onSend).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement).toBe(box));
+  });
+
+  it("with no speech model, says where to get it and opens Voice's Get models", async () => {
+    api.status.mockResolvedValue({ ...READY, installed: null });
+    render(<Box />);
+    const opened = vi.fn();
+    window.addEventListener("app:open-voice", opened);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: DICTATE.button.speak })));
+    expect(recorders).toHaveLength(0);
+    expect(screen.getByText(DICTATE.needModel("1.0 GB"))).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: DICTATE.getModel }));
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect((opened.mock.calls[0]![0] as CustomEvent).detail).toBe("models");
+    window.removeEventListener("app:open-voice", opened);
+  });
+
+  it("is off while another box turns its words into text", () => {
+    useDictate.setState({ phase: "working", where: "voice" });
+    render(<Box />);
+    expect((screen.getByRole("button", { name: DICTATE.button.speak }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("records while the keys are held and finishes when one is let go", async () => {
+    render(<Box />);
+    const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    await waitFor(() => expect(useDictate.getState().status).not.toBeNull());
+    box.setSelectionRange(5, 5);
+    await act(async () => fireEvent.keyDown(box, { key: " ", code: "Space", ctrlKey: true, shiftKey: true }));
+    expect(useDictate.getState().phase).toBe("recording");
+    // Held down, the key repeats: still one recording.
+    await act(async () => fireEvent.keyDown(box, { key: " ", code: "Space", ctrlKey: true, shiftKey: true, repeat: true }));
+    expect(recorders).toHaveLength(1);
+    await act(async () => fireEvent.keyUp(window, { key: "Shift", code: "ShiftLeft" }));
+    await waitFor(() => expect(box.value).toBe("Hello and goodbye"));
+  });
+
+  it("finishes when the window loses the keyboard", async () => {
+    render(<Box />);
+    const box = screen.getByRole("textbox", { name: "Message" });
+    await act(async () => fireEvent.keyDown(box, { key: " ", code: "Space", ctrlKey: true, shiftKey: true }));
+    await act(async () => fireEvent.blur(window));
+    await waitFor(() => expect(api.transcribe).toHaveBeenCalledTimes(1));
+  });
+
+  it("throws the recording away on Esc, and puts nothing in the box", async () => {
+    render(<Box />);
+    const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    await act(async () => fireEvent.keyDown(box, { key: " ", code: "Space", ctrlKey: true, shiftKey: true }));
+    await act(async () => fireEvent.keyDown(box, { key: "Escape", code: "Escape" }));
+    expect(recorders[0]!.cancel).toHaveBeenCalled();
+    await act(async () => fireEvent.keyUp(window, { key: " ", code: "Space" }));
+    expect(api.transcribe).not.toHaveBeenCalled();
+    expect(box.value).toBe("Hello");
+    expect(useDictate.getState().phase).toBe("idle");
+  });
+});

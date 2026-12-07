@@ -1433,6 +1433,42 @@ describe("the error boundaries' words (0.2.1)", () => {
 
 // 0.3.0 Voice (Task W1): the section's shell and first run. The design gives the title of the
 // first run, the three processor notes and the buttons' names; they are pinned word for word.
+describe("speaking instead of typing (0.4.0 B2)", () => {
+  it("names the right settings page for the microphone on each system", async () => {
+    const { DICTATE } = await import("./words");
+    expect(DICTATE.denied(true)).toContain("System Settings > Privacy & Security > Microphone");
+    expect(DICTATE.denied(false)).toContain("Settings > Privacy & security > Microphone");
+    expect(DICTATE.shortcut(true)).toBe("Hold ⌘ Shift Space to speak");
+    expect(DICTATE.shortcut(false)).toBe("Hold Ctrl Shift Space to speak");
+    expect(DICTATE.listening("0:07")).toBe("Listening... 0:07");
+  });
+
+  it("says the download is once, and that it then works with no internet", async () => {
+    const { DICTATE } = await import("./words");
+    const need = DICTATE.needModel("1.0 GB");
+    expect(need).toContain("(1.0 GB)");
+    expect(need).toContain("one-time download");
+    expect(need).toContain("no internet");
+    expect(DICTATE.file.tooBig("memo.mp3")).toBe("memo.mp3 is larger than 32 MB.");
+  });
+
+  it("are plain, with no code words and no em dash", async () => {
+    const { DICTATE } = await import("./words");
+    const all: string[] = [];
+    const walk = (v: unknown) => {
+      if (typeof v === "string") all.push(v);
+      else if (typeof v === "function") all.push(String((v as (...a: unknown[]) => unknown)("x", "y")));
+      else if (v && typeof v === "object") Object.values(v).forEach(walk);
+    };
+    walk(DICTATE);
+    for (const text of all) {
+      plain(text);
+      expect(text).not.toMatch(/dictat|worklet|llama|ASR|mmproj|—/);
+      expect(text).not.toContain("—");
+    }
+  });
+});
+
 describe("Voice's words (0.3.0)", () => {
   it("names Voice in the sidebar and the shortcut sheet, and in its crash notice", async () => {
     const { VOICE_NAV, CRASH } = await import("./words");

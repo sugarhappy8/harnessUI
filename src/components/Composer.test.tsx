@@ -905,3 +905,63 @@ describe("what the box says about attachments (WW2 R2-22)", () => {
     expect(screen.getByRole("button", { name: "Send" }).getAttribute("aria-describedby")).toBe(line.id);
   });
 });
+
+// [0.4.0 B2] Speaking instead of typing: audio files wait as chips with *Turn into text*, are
+// never sent with the message, and their words land in the box; the microphone sits by Attach.
+describe("audio files and the microphone (0.4.0 B2)", () => {
+  afterEach(cleanup);
+
+  const mp3 = (name = "memo.mp3", bytes = 3) => new File([new Uint8Array(bytes)], name, { type: "audio/mpeg" });
+
+  it("takes audio files in the picker, and has the microphone beside Attach", () => {
+    setup();
+    const input = document.querySelector<HTMLInputElement>("input[type=file]")!;
+    for (const ext of [".wav", ".mp3", ".flac", ".ogg"]) expect(input.accept.split(",")).toContain(ext);
+    expect(screen.getByRole("button", { name: "Attach files" }).title).toBe("Attach images, PDFs, text files or audio");
+    screen.getByRole("button", { name: "Speak instead of typing" });
+  });
+
+  it("an audio file is a chip, not a document, and is never sent", async () => {
+    const { box, onSend } = setup();
+    fireEvent.paste(box, { clipboardData: { files: [mp3()] } });
+    await screen.findByText("memo.mp3");
+    screen.getByRole("button", { name: "Turn into text" });
+    type(box, "hi");
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0]![1]).toEqual([]);
+    expect(onSend.mock.calls[0]![2]).toEqual([]);
+  });
+
+  it("takes 4 audio files at most and none over 32 MB, saying so", async () => {
+    const { box } = setup();
+    const big = new File([new Uint8Array(1)], "long.wav", { type: "audio/wav" });
+    Object.defineProperty(big, "size", { value: 32 * 1024 * 1024 + 1 });
+    fireEvent.paste(box, { clipboardData: { files: [1, 2, 3, 4, 5].map((n) => mp3(`m${n}.mp3`)).concat(big) } });
+    await screen.findByText("long.wav is larger than 32 MB. 4 audio files at most. The rest were not added.");
+    expect(screen.getAllByRole("button", { name: "Turn into text" })).toHaveLength(4);
+  });
+
+  it("Turn into text puts the words in the box and takes the chip away", async () => {
+    const { setDictateApi, useDictate } = await import("../store/dictate");
+    const transcribe = vi.fn(() => Promise.resolve({ text: "from the file" }));
+    setDictateApi({
+      status: () => Promise.resolve({ offer: null, installed: { catalogId: "x", name: "x" }, downloadGroup: null }),
+      transcribe,
+      cancel: () => Promise.resolve(),
+    });
+    try {
+      const { box } = setup();
+      type(box, "Notes:");
+      fireEvent.paste(box, { clipboardData: { files: [mp3()] } });
+      fireEvent.click(await screen.findByRole("button", { name: "Turn into text" }));
+      await waitFor(() => expect(box.value).toBe("Notes: from the file"));
+      expect((transcribe.mock.calls[0] as unknown[])[1]).toBe("file");
+      expect(screen.queryByText("memo.mp3")).toBeNull();
+      screen.getByText("Typed from your voice. Check it before you send.");
+    } finally {
+      setDictateApi(null);
+      useDictate.setState({ status: null, notice: null });
+    }
+  });
+});
