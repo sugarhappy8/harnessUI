@@ -2,6 +2,11 @@
 
 All notable changes, by milestone. Dates are UTC.
 
+## 0.4.0 (unreleased)
+
+### Changed
+- **The website's privacy policy and terms cover Voice.** They say what Voice keeps, where, the AI label in each WAV file, and the consent you tick before a voice is made; the FAQ no longer calls current versions early test builds.
+
 ## 0.3.1 (2026-12-06)
 
 Chat, Studio and Voice are now tabs. In 0.3.0 Studio and Voice were small icon buttons in the sidebar, which did not say what they were, and the home page did not explain them. This release shows the three sections as labelled tabs, and the home page has a tabbed section that explains each one.

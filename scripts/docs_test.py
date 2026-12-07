@@ -1020,6 +1020,13 @@ class VoiceDocs(unittest.TestCase):
             for quote in re.findall(r'"Made with an AI[^"]*"', flat(read(rel))):
                 self.assertEqual(quote, f'"{label}"', f"{rel}: a quote of the label differs from AI_COMMENT")
 
+    def test_the_website_wording_matches_the_app(self):
+        """0.4.0 A1: the paste-ready website text quotes the consent statement, its warning and
+        the AI label as the code has them."""
+        wording = flat(read("docs/dev/0.4.0/a1-website-wording.md"))
+        for const, rel in (("CONSENT_TEXT", "reference.rs"), ("CONSENT_WARNING", "reference.rs"), ("AI_COMMENT", "wav.rs"), ("SOFTWARE", "wav.rs")):
+            self.assertIn(rust_str(f"crates/voice/src/{rel}", const), wording, f"website wording: quote {const} whole")
+
     def test_security_and_the_readme_agree_that_nothing_read_aloud_is_kept(self):
         sentences = re.split(r"(?<=[.!?])\s+", flat(self.part("SECURITY.md")))
         aloud = [s for s in sentences if "every sound read aloud" in s]
