@@ -2,19 +2,27 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, Check, CircleSlash, Download, ExternalLink, Lock } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type { ErrorInfo, RepoView, VariantView } from "../../lib/types";
-import { licenseWords } from "../../lib/abilities";
+import { licenseWords, quantWords } from "../../lib/abilities";
 import { formatBytes, formatParams } from "../../lib/format";
-import { CANT_OPEN, refusedFileWords, tokensWithWords } from "../../lib/words";
+import { CANT_OPEN, REPO_PAGE, refusedFileWords, tokensWithWords } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { COMPARE_FULL, COMPARE_LIMIT, useAddToComparison, useCompare } from "../../store/compare";
 import { ErrorBanner } from "../ErrorBanner";
 import { FitBadge } from "../FitBadge";
 import { SafeLink } from "../Markdown";
 import { Badge } from "./Badge";
+import { bestFile } from "./bestFile";
 import { CantOpenBox } from "./CantOpen";
 import { AddToComparison, Outside, shown } from "./Compare";
 import { tokenAction } from "./gated";
 import { useFileChecks } from "./useFileChecks";
+
+/** A file's quantisation in plain words with a capital ("Smaller file, good quality"); null
+ *  for a label this app does not know. */
+function quantLine(label: string): string | null {
+  const words = quantWords(label);
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : null;
+}
 
 /** The most of a model card shown (the backend reads at most 256 KB of it). */
 const CARD_CHARS = 262_144;
@@ -157,6 +165,8 @@ export function RepoDetail(props: {
   // Picture, video, speech, an early layout: no update would change it, so the words say what
   // it is instead.
   const noUpdate = cantOpen && view?.cantOpenWhy ? CANT_OPEN[view.cantOpenWhy] : null;
+  // [0.4.0] The one file marked "Best for this computer".
+  const best = view ? bestFile(view) : null;
 
   async function download(v: VariantView) {
     if (!view || cantOpen || startingRef.current) return;
@@ -247,7 +257,15 @@ export function RepoDetail(props: {
                       {formatBytes(v.totalSize)}
                       {v.files.length > 1 ? ` · ${v.files.length} parts` : ""}
                     </span>
+                    {v.label === best && (
+                      <span className="ml-2 font-normal">
+                        <Badge title={REPO_PAGE.bestHint}>{REPO_PAGE.best}</Badge>
+                      </span>
+                    )}
                   </p>
+                  {/* What the file is like, in plain words; nothing for an upload's own label
+                      this app does not know (no guessing). */}
+                  {quantLine(v.label) && <p data-quant className="text-xs text-fg-muted">{quantLine(v.label)}</p>}
                   {/* A verdict only for a file that was read and opens (or is on this computer):
                       "Fits" beside "Not checked yet" or "Can't be read" would promise too much. */}
                   {v.fit &&

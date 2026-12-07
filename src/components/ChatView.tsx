@@ -29,6 +29,7 @@ import { Tip } from "./ui/Tip";
 import { formatCount } from "../lib/format";
 import { INPUT_DELAY_MS } from "../lib/useInputDelay";
 import { usePageVisible, usePoll } from "../lib/usePoll";
+import { modelRefName } from "../lib/modelName";
 import type { MessageDto, ModelBusy, ModelOption, ToolResultDto } from "../lib/types";
 
 // The chat's page since 0.3.0 Task C2: the section's grey page (`studio-page` on the root, as
@@ -44,7 +45,7 @@ import type { MessageDto, ModelBusy, ModelOption, ToolResultDto } from "../lib/t
 export function replyModelName(modelRef: string | null, options: ModelOption[]): string | null {
   if (!modelRef) return null;
   const listed = options.find((o) => o.ref === modelRef);
-  if (listed) return listed.label;
+  if (listed) return modelRefName(modelRef, options)?.text ?? listed.label;
   if (modelRef.startsWith("local:")) return modelRef.slice(6).split(/[\\/]/).pop() || null;
   // "remote:<endpoint>:<the model's id there>".
   return /^remote:\d+:(.+)$/.exec(modelRef)?.[1] ?? null;
@@ -58,13 +59,15 @@ export function replyModelName(modelRef: string | null, options: ModelOption[]):
 const ReplyAuthor = memo(function ReplyAuthor(props: { modelRef: string | null }) {
   const options = useApp((s) => s.modelOptions);
   const name = replyModelName(props.modelRef, options);
+  // The file name, as the tooltip, when a catalog name is shown instead.
+  const fileTitle = modelRefName(props.modelRef, options)?.title ?? null;
   return (
     <div data-reply-author className="enter flex min-w-0 items-center gap-2">
       <BrandMark size={18} />
       {/* [WW2 R2-23] Who wrote it, for a screen reader: the mark above is not read. */}
       <span className="sr-only">{name !== null ? `${CHAT_WORDS.app}, ` : CHAT_WORDS.app}</span>
       {name !== null && (
-        <bdi dir="ltr" className="truncate text-meta" title={visiblePath(name)}>
+        <bdi dir="ltr" className="truncate text-meta" title={visiblePath(fileTitle ?? name)}>
           {visiblePath(name)}
         </bdi>
       )}
@@ -634,14 +637,9 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
                     className={`${THINKING_BUTTON} @max-2xl:h-6`}
                   >
                     <Brain size={15} aria-hidden />
-                    {/* "On" or "Off" at every width; "Thinking on" from @5xl while the chat has no
-                        meter yet, from @7xl beside the meter (which takes that room first). */}
-                    <span data-thinking="short" className={used === null ? "@5xl:hidden" : "@7xl:hidden"}>
-                      {detail.chat.thinking ? "On" : offWord === "low" ? "Low" : "Off"}
-                    </span>
-                    <span data-thinking="full" className={used === null ? "hidden @5xl:inline" : "hidden @7xl:inline"}>
-                      Thinking {detail.chat.thinking ? "on" : offWord}
-                    </span>
+                    {/* [0.4.0] The same words at every width: "Thinking on", "Thinking off" or
+                        "Thinking low"; the header wraps before it cuts anything. */}
+                    <span>Thinking {detail.chat.thinking ? "on" : offWord}</span>
                   </button>
                 )}
               </div>

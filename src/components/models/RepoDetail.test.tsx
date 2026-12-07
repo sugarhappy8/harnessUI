@@ -460,7 +460,9 @@ describe("the rows of a page fill in after it shows", () => {
   // line under its name, for a verdict that never comes, and stood 56 pixels high.
   /** The lines of words a row shows on its left: its name, then a verdict (or the line kept for
    *  it while the check of its file runs), then any note. */
-  const lines = (label: string) => (rowOf(label).firstElementChild as HTMLElement).children.length;
+  // [0.4.0] Not counting the plain-words line about the file's quality (`data-quant`).
+  const kids = (label: string) => [...(rowOf(label).firstElementChild as HTMLElement).children].filter((c) => !c.hasAttribute("data-quant"));
+  const lines = (label: string) => kids(label).length;
 
   it("keeps a line under a row's name only while its check runs, or for its verdict or its reason", async () => {
     const checks = later<Record<string, FileCheck | null>>();
@@ -478,7 +480,7 @@ describe("the rows of a page fill in after it shows", () => {
     // keeps its height. Not checked yet: no line.
     expect(within(rowOf("Q4_K_M")).getByText("Can't be read")).toBeTruthy();
     expect(lines("Q4_K_M")).toBe(2);
-    expect((rowOf("Q4_K_M").firstElementChild as HTMLElement).children[1]?.textContent).toBe("This file is in an early layout.");
+    expect(kids("Q4_K_M")[1]?.textContent).toBe("This file is in an early layout.");
     expect(within(rowOf("Q6_K")).getByText("Not checked yet")).toBeTruthy();
     expect(lines("Q6_K")).toBe(1);
     // A file that opens has its verdict on that line.
@@ -486,7 +488,7 @@ describe("the rows of a page fill in after it shows", () => {
     expect(lines("Q5_K_M")).toBe(2);
     // A note stays, right under the name.
     expect(lines("Q2_K")).toBe(2);
-    expect((rowOf("Q2_K").firstElementChild as HTMLElement).children[1]?.textContent).toBe("No checksum is published for this file.");
+    expect(kids("Q2_K")[1]?.textContent).toBe("No checksum is published for this file.");
   });
 
   it("keeps no line under a row's name once the checks fail", async () => {
@@ -827,5 +829,72 @@ describe("the page of a model this version can open", () => {
     await open({ ...VIEW, architectureSupported: null });
     expect(screen.queryByRole("status", { name: "This version can't open this model yet" })).toBeNull();
     expect(screen.getAllByRole("button", { name: "Download" })).toHaveLength(2);
+  });
+});
+
+// [0.4.0 B5] The one file marked "Best for this computer", and every file in plain words.
+describe("the file marked best for this computer", () => {
+  type Row = { label: string; bits: number | null; verdict?: "green" | "yellow" | "red"; check?: FileCheck | null; installed?: boolean };
+  async function showRows(rows: Row[]) {
+    const view: RepoView = {
+      ...VIEW,
+      variants: rows.map((r) => ({
+        label: r.label,
+        files: [{ path: `alpha-${r.label}.gguf`, size: 1e9, sha256: "0".repeat(64) }],
+        totalSize: 1e9,
+        bits: r.bits,
+        fit: { ...fit, verdict: r.verdict ?? "green" },
+        installed: r.installed ?? false,
+        hasChecksum: true,
+        check: r.check === undefined ? ("opens" as const) : r.check,
+      })),
+    };
+    ipcMock.hubRepo.mockResolvedValue(view);
+    render(<RepoDetail repoId="someone/alpha-GGUF" onBack={() => undefined} onStarted={() => undefined} />);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 5));
+    });
+  }
+  const marked = () => screen.queryAllByText("Best for this computer").map((b) => b.closest("li")?.textContent ?? "");
+
+  it("marks the largest green file that is not full size", async () => {
+    await showRows([
+      { label: "Q4_K_M", bits: 4.85 },
+      { label: "Q8_0", bits: 8.5 },
+      { label: "F16", bits: 16 },
+    ]);
+    const rows = marked();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain("Q8_0");
+  });
+
+  it("marks nothing when no file is green", async () => {
+    await showRows([{ label: "Q4_K_M", bits: 4.85, verdict: "yellow" }, { label: "Q2_K", bits: 2.9, verdict: "red" }]);
+    expect(marked()).toEqual([]);
+  });
+
+  it("does not mark a file whose check is not \"opens\"", async () => {
+    await showRows([
+      { label: "Q8_0", bits: 8.5, check: null },
+      { label: "Q4_K_M", bits: 4.85 },
+    ]);
+    const rows = marked();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain("Q4_K_M");
+  });
+
+  it("an installed green file can be the marked one", async () => {
+    await showRows([{ label: "Q5_K_M", bits: 5.7, installed: true, check: null }]);
+    expect(marked()[0]).toContain("Q5_K_M");
+  });
+
+  it("describes each file in plain words and says nothing for an unknown label", async () => {
+    await showRows([
+      { label: "Q4_K_M", bits: 4.85 },
+      { label: "weird-upload", bits: null },
+    ]);
+    const items = screen.getAllByRole("listitem");
+    expect(items[0]!.textContent).toContain("Smaller file, good quality");
+    expect(items[1]!.textContent).not.toMatch(/file, |quality/);
   });
 });

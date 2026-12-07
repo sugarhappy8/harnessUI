@@ -270,6 +270,9 @@ export interface ModelOption {
   /** [0.0.6 item 8] The end of a local file's folder ("Downloads\models"), only when another
    *  file in the list has the same name. */
   hint?: string;
+  /** [0.4.0] The catalog's name for a file that is exactly a catalog model. `label` stays the
+   *  file name. */
+  friendlyName?: string;
   /** [0.0.6 item 8] A local file used recently; installed models never used are left without
    *  it. The list starts with these, then the endpoints' models, then the other installed ones. */
   recent?: boolean;
@@ -354,10 +357,25 @@ export interface RepoSummary {
    *  runner does not know it. A hint from the repository's first file, not a verdict: the
    *  page reads the files. Null or left out: nothing to say. */
   unknownArchitecture?: string | null;
+  /** [0.4.0] The parameter count from the listing, when it gives one (the chat search only). */
+  parameters?: number | null;
+}
+
+/** [0.4.0] What a search row can say without reading a file: the size of the common 4-bit file
+ *  for the listing's parameter count, and the fit verdict for that. An estimate, never exact. */
+export interface SearchEstimate {
+  sizeBytes: number;
+  verdict: Verdict;
+}
+
+/** A row of the chat's Browse: the listing's summary and, where the listing gives a parameter
+ *  count, an estimate. */
+export interface SearchResult extends RepoSummary {
+  estimate?: SearchEstimate | null;
 }
 
 export interface SearchPage {
-  items: RepoSummary[];
+  items: SearchResult[];
   next: string | null;
 }
 
@@ -1165,6 +1183,12 @@ export interface CatalogListEntry {
   fit: FitResult | null;
   installedPath: string | null;
   results: YourResult[];
+  /** [0.4.0] The catalog's own estimate says it fits this computer. */
+  fits: boolean;
+  /** [0.4.0] Exactly one entry (the first that fits) is the top pick; none when nothing fits. */
+  topPick: boolean;
+  /** [0.4.0] The licence's SPDX id; words.ts puts it in plain words. */
+  licenceId: string;
 }
 
 /** The Other apps page (`share_status`). */

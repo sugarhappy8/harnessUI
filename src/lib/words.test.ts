@@ -1472,6 +1472,7 @@ describe("Voice's words (0.3.0)", () => {
     expect(VOICE.card.download).toBe("Download");
     expect(VOICE.card.installed).toBe("Installed");
     expect(VOICE.card.inUse).toBe("In use");
+    expect(VOICE.card.topPick).toBe("Top pick");
     expect(VOICE.clips).toEqual({ title: "Clips", none: "Nothing made yet.", showOlder: "Show older" });
     expect(VOICE.composer.text).toBe("Text to speak");
     expect(VOICE.composer.placeholder).toBe("Type what the voice should say…");

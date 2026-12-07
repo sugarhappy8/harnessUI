@@ -310,7 +310,7 @@ describe("the header (header-layout)", () => {
     expect(classes("[data-header-controls]")).toContain("self-start");
   });
 
-  it("says whether Thinking is on in words at every width, never by its colour alone (header-layout r2)", () => {
+  it("says whether Thinking is on in the same words at every width, never by its colour alone (header-layout r2)", () => {
     const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
     for (const on of [true, false]) {
       for (const messages of [[], [message(1, "user", "hi"), answered]]) {
@@ -319,18 +319,11 @@ describe("the header (header-layout)", () => {
         show({ ...d, chat: { ...d.chat, thinking: on } });
         const button = screen.getByRole("button", { name: on ? "Thinking on" : "Thinking off" });
         expect(button.getAttribute("aria-pressed")).toBe(String(on));
-        // "On" or "Off" beside the icon in every header (no class hides it below a width), and
-        // "Thinking on" or "Thinking off" in a wide one; one of the two shows at any width.
-        // Beside the meter (a chat with messages) the long form waits for a wider header.
+        // [0.4.0] The same words at every width, in one piece: no short form, no class hides it.
+        expect(button.textContent).toBe(on ? "Thinking on" : "Thinking off");
+        expect(button.querySelector("[data-thinking]")).toBeNull();
         const meter = document.querySelector("[title^='How much it can remember']");
         expect(!!meter).toBe(messages.length > 0);
-        const wide = meter ? "@7xl" : "@5xl";
-        const short = button.querySelector("[data-thinking='short']") as HTMLElement;
-        const full = button.querySelector("[data-thinking='full']") as HTMLElement;
-        expect(short.textContent).toBe(on ? "On" : "Off");
-        expect(short.className).toBe(`${wide}:hidden`);
-        expect(full.textContent).toBe(on ? "Thinking on" : "Thinking off");
-        expect(full.className).toBe(`hidden ${wide}:inline`);
         cleanup();
       }
     }
@@ -638,6 +631,13 @@ describe("who wrote a reply (0.3.0 C2)", () => {
   const said = (line: HTMLElement) => line.querySelector<HTMLElement>(".sr-only")!;
   /** What a line shows: the model's name, if any. */
   const shown = (line: HTMLElement) => line.querySelector("bdi")?.textContent ?? "";
+
+  it("shows a catalog model's name, with its file name as the tooltip (0.4.0)", () => {
+    useApp.setState({ modelOptions: [{ ...LISTED[0]!, friendlyName: "Qwen3 8B" }, LISTED[1]!] });
+    show(detail(QWEN, null, [message(1, "user", "hi"), reply(2, "hello", QWEN)]));
+    expect(shown(lines()[0]!)).toBe("Qwen3 8B");
+    expect(lines()[0]!.querySelector("bdi")!.title).toBe("Qwen3-8B-Q4_K_M.gguf");
+  });
 
   it("names the model that wrote the reply, as the chat's list names it", () => {
     useApp.setState({ modelOptions: LISTED });

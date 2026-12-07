@@ -1,20 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Lock, Search } from "lucide-react";
+import { ChevronRight, Lock, Search } from "lucide-react";
 import * as ipc from "../../lib/ipc";
-import type { ErrorInfo, HubSort, RepoSummary, RepoView } from "../../lib/types";
+import type { CatalogListEntry, ErrorInfo, HubSort, RepoView, SearchResult } from "../../lib/types";
 import { licenseWords } from "../../lib/abilities";
-import { formatCount } from "../../lib/format";
+import { formatBytes } from "../../lib/format";
+import { BROWSE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { COMPARE_FULL, COMPARE_LIMIT, useCompare, useRepoInComparison } from "../../store/compare";
 import { ErrorBanner } from "../ErrorBanner";
+import { FitDot } from "../FitBadge";
+import { FOCUS_RING } from "../ui/styles";
 import { Badge } from "./Badge";
 import { CantOpenHint } from "./CantOpen";
 import { AddToComparison, Outside } from "./Compare";
+import { RecommendedCard } from "./RecommendedCard";
 import { RepoDetail } from "./RepoDetail";
 import { tokenAction } from "./gated";
 
 /** One search result: opens the repository; Add to comparison puts it in without a file. */
-function ResultRow(props: { repo: RepoSummary; onOpen: () => void }) {
+function ResultRow(props: { repo: SearchResult; onOpen: () => void }) {
   const r = props.repo;
   const compare = useRepoInComparison(r.id);
   return (
@@ -22,11 +26,11 @@ function ResultRow(props: { repo: RepoSummary; onOpen: () => void }) {
       <button
         type="button"
         onClick={props.onOpen}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-bg-muted"
+        className={`group flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md border border-transparent px-2 py-1.5 text-left text-sm hover:border-border-strong hover:bg-bg-muted ${FOCUS_RING}`}
       >
         {/* The hint sits under the name, not beside it: a long name keeps its room at any width. */}
         <span className="min-w-0 flex-1">
-          <span className="block truncate" title={r.id}>
+          <span className="block truncate group-hover:underline" title={r.id}>
             {r.id}
           </span>
           {r.unknownArchitecture && (
@@ -41,9 +45,15 @@ function ResultRow(props: { repo: RepoSummary; onOpen: () => void }) {
             <Outside text={licenseWords(r.license)} cap={60} />
           </Badge>
         )}
-        <span className="w-16 text-right text-xs text-fg-muted" title="Downloads">
-          {formatCount(r.downloads)}
-        </span>
+        {r.estimate && (
+          // An estimate from the model's size, never read from a file; the page has the real ones.
+          <span className="shrink-0 text-right" title={BROWSE.estimateNote}>
+            <span className="block text-xs text-fg-muted">{BROWSE.estimateAbout(formatBytes(r.estimate.sizeBytes))}</span>
+            <FitDot verdict={r.estimate.verdict} word={BROWSE.estimateWords[r.estimate.verdict]} />
+          </span>
+        )}
+        <span className="w-28 shrink-0 text-right text-xs text-fg-muted">{BROWSE.downloads(r.downloads)}</span>
+        <ChevronRight size={14} className="shrink-0 text-fg-muted" aria-hidden />
       </button>
       <AddToComparison
         added={compare.added}
@@ -87,7 +97,11 @@ export function Browse(props: { onStarted: () => void }) {
   const [text, setText] = useState("");
   const [sort, setSort] = useState<HubSort>("downloads");
   const [allGguf, setAllGguf] = useState(false);
-  const [items, setItems] = useState<RepoSummary[]>([]);
+  const [items, setItems] = useState<SearchResult[]>([]);
+  // [0.4.0] The app's own list for this computer, read once; null until read, and left null when
+  // it cannot be read (the section is then not shown, Browse works as before).
+  const [recommended, setRecommended] = useState<CatalogListEntry[] | null>(null);
+  const [showAllRecommended, setShowAllRecommended] = useState(false);
   const [next, setNext] = useState<string | null>(null);
   // What the list answers (`queryKey`); `null` until the first search has answered.
   const [answered, setAnswered] = useState<string | null>(null);
@@ -138,6 +152,21 @@ export function Browse(props: { onStarted: () => void }) {
     } finally {
       if (newest()) setBusy(false);
     }
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const list = await ipc.catalogList(null);
+        if (alive) setRecommended(list.filter((e) => e.fits));
+      } catch {
+        // Nothing to lead with; the search below is unaffected.
+      }
+    })();
+    return () => {
+      alive = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -213,6 +242,42 @@ export function Browse(props: { onStarted: () => void }) {
         Show all GGUF repositories (including speech, image and video models that cannot chat)
       </label>
       {error && <ErrorBanner error={error} action={tokenAction(error)} onDismiss={() => setError(null)} />}
+      {text.trim() === "" && !error && recommended && (
+        <section aria-labelledby="browse-recommended" className="space-y-2">
+          <div>
+            <h3 id="browse-recommended" className="text-sm font-semibold">
+              {BROWSE.recommended}
+            </h3>
+            <p className="text-xs text-fg-muted">{BROWSE.recommendedNote}</p>
+          </div>
+          {recommended.length === 0 ? (
+            <p className="text-sm text-fg-muted">{BROWSE.noneFit}</p>
+          ) : (
+            <ul className="space-y-2">
+              {(showAllRecommended ? recommended : recommended.slice(0, BROWSE.recommendedShown)).map((e) => (
+                <RecommendedCard
+                  key={e.catalog.id}
+                  entry={e}
+                  onOpen={(id) => setPage({ id })}
+                  onStarted={props.onStarted}
+                />
+              ))}
+            </ul>
+          )}
+          {recommended.length > BROWSE.recommendedShown && (
+            <button
+              type="button"
+              className="text-xs text-accent underline"
+              onClick={() => setShowAllRecommended((v) => !v)}
+            >
+              {showAllRecommended ? BROWSE.showFewer : BROWSE.showMore(recommended.length - BROWSE.recommendedShown)}
+            </button>
+          )}
+        </section>
+      )}
+      {(items.length > 0 || none) && (
+        <h3 className="text-sm font-semibold">{text.trim() === "" ? BROWSE.popular : BROWSE.results}</h3>
+      )}
       {compareFull && items.length > 0 && <p className="text-xs text-fg-muted">{COMPARE_FULL}</p>}
       <ul className="space-y-1">
         {items.map((r) => (
@@ -220,6 +285,7 @@ export function Browse(props: { onStarted: () => void }) {
         ))}
       </ul>
       {none && <p className="text-sm text-fg-muted">No matching models.</p>}
+      {items.some((r) => r.estimate) && <p className="text-xs text-fg-muted">{BROWSE.estimateNote}</p>}
       {next && (
         <button type="button" disabled={busy} onClick={() => void more()} className="text-sm text-accent disabled:opacity-40">
           {busy ? "Loading…" : "Show more"}

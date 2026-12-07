@@ -28,7 +28,7 @@ import {
 import { pictureBytes } from "./pictures";
 import { answerApproval, chatFor, resolveMentions, searchMentions, stopReply, writeReply } from "./chats";
 import type { MentionInput } from "../../../src/lib/types";
-import { type ChecksMode, compareFacts, fileChecksFor, INSTALLED_CANT_OPEN, repoViewFor, searchPage } from "./chatModels";
+import { type ChecksMode, compareFacts, fileChecksFor, INSTALLED_CANT_OPEN, recommendedList, repoViewFor, searchPage } from "./chatModels";
 import type {
   SuggestedVoiceModel,
   Voice,
@@ -1125,7 +1125,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "runtime_status":
       return RUNTIME;
     case "list_model_options":
-      return MODEL_OPTIONS;
+      // [0.4.0] `?cantopen=1`: the first model is a catalog model and has its catalog's name.
+      return cantOpen ? MODEL_OPTIONS.map((o, i) => (i === 0 ? { ...o, friendlyName: "Qwen3 8B" } : o)) : MODEL_OPTIONS;
     case "pending_approvals":
       return [];
     case "running_turn":
@@ -1161,7 +1162,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "compare_facts":
       return cantOpen ? (a.items as Record<string, string>[]).map(compareFacts) : null;
     case "catalog_list":
-      return cantOpen ? [] : null;
+      return cantOpen ? recommendedList() : null;
     case "disk_usage":
       return { modelsDir: "/home/me/models", totalBytes: 12_327_783_488 };
     case "get_setting":

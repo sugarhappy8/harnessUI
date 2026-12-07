@@ -5,13 +5,14 @@
 // Generated once; the memory verdicts are made up (the page does not show them for a model
 // that cannot open).
 import type {
+  CatalogListEntry,
   CompareFacts,
   FileChecks,
   FitResult,
   InstalledModel,
-  RepoSummary,
   RepoView,
   SearchPage,
+  SearchResult,
   Verdict,
 } from "../../../src/lib/types";
 
@@ -188,7 +189,7 @@ export function repoViewFor(repo: string): RepoView {
   return { ...opensView(), id: repo };
 }
 
-function hit(id: string, downloads: number, patch: Partial<RepoSummary> = {}): RepoSummary {
+function hit(id: string, downloads: number, patch: Partial<SearchResult> = {}): SearchResult {
   return {
     id,
     downloads,
@@ -205,8 +206,8 @@ function hit(id: string, downloads: number, patch: Partial<RepoSummary> = {}): R
 export function searchPage(): SearchPage {
   return {
     items: [
-      hit("unsloth/Qwen3-8B-GGUF", 4_812_330),
-      hit("bartowski/gemma-3-12b-it-GGUF", 1_204_551, { license: "gemma" }),
+      hit("unsloth/Qwen3-8B-GGUF", 4_812_330, { estimate: { sizeBytes: 5_700_000_000, verdict: "green" } }),
+      hit("bartowski/gemma-3-12b-it-GGUF", 1_204_551, { license: "gemma", estimate: { sizeBytes: 9_200_000_000, verdict: "yellow" } }),
       hit(CANT_OPEN_REPO, 39_177, { pipelineTag: "image-text-to-text", unknownArchitecture: NEW_KIND }),
       hit("ggml-org/gpt-oss-20b-GGUF", 902_118),
       hit(PICTURE_REPO, 311_204, { license: "other", pipelineTag: "text-to-image" }),
@@ -284,4 +285,42 @@ export function compareFacts(item: Record<string, string>): CompareFacts {
     results: [],
     problem: null,
   };
+}
+
+/** `catalog_list` (0.4.0 B5): the app's own list for this computer; one top pick, one that does
+ *  not fit, one installed. */
+export function recommendedList(): CatalogListEntry[] {
+  const entry = (id: string, name: string, extra: Partial<CatalogListEntry> = {}): CatalogListEntry => ({
+    catalog: {
+      id,
+      name,
+      summary: `${name} is a general model for chat, writing and questions.`,
+      source: null,
+      goodAt: ["chat", "writing"],
+      publisher: "Example Labs",
+      parameters: 8e9,
+      activeParameters: null,
+      languages: [],
+      released: null,
+      capabilities: ["tools", "thinking"],
+      license: null,
+    },
+    repo: OPENS_REPO,
+    file: `${id}.gguf`,
+    quant: "Q4_K_M",
+    sizeBytes: 5_000_000_000,
+    fit: null,
+    installedPath: null,
+    results: [],
+    fits: true,
+    topPick: false,
+    licenceId: "apache-2.0",
+    ...extra,
+  });
+  return [
+    entry("qwen3-8b", "Qwen3 8B", { topPick: true }),
+    entry("gemma-3-12b", "Gemma 3 12B", { sizeBytes: 7_600_000_000, licenceId: "gemma" }),
+    entry("llama-70b", "Llama 70B", { sizeBytes: 42_000_000_000, fits: false }),
+    entry("phi-4-mini", "Phi 4 Mini", { sizeBytes: 2_500_000_000, installedPath: "/home/me/models/phi-4-mini.gguf" }),
+  ];
 }

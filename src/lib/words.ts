@@ -3031,6 +3031,58 @@ export const VOICE_NAV = {
   title: "Voice (Ctrl+J)",
 } as const;
 
+/** Models → Browse (0.4.0): what it leads with, and what a search row says about a model it has
+ *  not read. The size and fit of a row are estimates from the model's size at the common
+ *  4-bit file; the repository's page has the exact ones. */
+export const BROWSE = {
+  recommended: GET_MODELS.recommended,
+  recommendedNote: "From the list that comes with this app. Free to download, and they run on this computer.",
+  popular: GET_MODELS.popular,
+  results: GET_MODELS.results,
+  noneFit: "None of the recommended models fits this computer. Search below for a smaller one.",
+  /** Recommended models shown before "Show N more". */
+  recommendedShown: 4,
+  showMore: (n: number) => `Show ${n} more`,
+  showFewer: GET_MODELS.showFewer,
+  details: "Details",
+  /** What a catalog model can do, as short labels on its card. */
+  capabilities: { tools: "Uses tools", vision: "Reads images", thinking: "Thinks first" } as Record<string, string>,
+  topPick: GET_MODELS.topPick,
+  installed: GET_MODELS.installed,
+  download: LOCAL_MODELS.download,
+  fitsEstimate: "Should fit this computer",
+  estimateWords: { green: "Should fit", yellow: "Tight fit", red: "Too big" } satisfies Record<Verdict, string>,
+  estimateAbout: (size: string) => `about ${size}`,
+  estimateNote:
+    "Sizes and fit are estimated from the model's size at the common 4-bit file. Open a model to see each file's real size.",
+  downloads: GET_MODELS.downloads,
+} as const;
+
+/** A catalog model's licence in plain words, by its SPDX id. An id this table does not know
+ *  says to check the licence: a raw id is never shown as if it were plain words. */
+export const LICENCE_PLAIN: Record<string, string> = {
+  "apache-2.0": LICENCE_BADGE.yes,
+  mit: LICENCE_BADGE.yes,
+  "bsd-2-clause": LICENCE_BADGE.yes,
+  "bsd-3-clause": LICENCE_BADGE.yes,
+  unknown: LICENCE_BADGE.unclear,
+};
+
+/** A licence id in plain words (`LICENCE_PLAIN`), the "check the licence" line when unknown. */
+export function licencePlain(id: string): string {
+  const key = id.toLowerCase();
+  return (Object.prototype.hasOwnProperty.call(LICENCE_PLAIN, key) ? LICENCE_PLAIN[key] : undefined) ?? LICENCE_BADGE.unclear;
+}
+
+/** A repository's page (0.4.0): the file marked as the best for this computer. */
+export const REPO_PAGE = {
+  best: "Best for this computer",
+  bestHint: "The largest file that fits comfortably in this computer's memory.",
+} as const;
+
+/** The chat header's model button with nothing loaded and no chat open. */
+export const MODEL_PICKER = { choose: "Choose a model" } as const;
+
 /** Every sentence the Voice section shows (design 6; each task of Voice adds its own here).
  *  Task W1: the section's shell and its first run. A download's own words (how far it got,
  *  Pause, Resume, Cancel, "Ready", *Use it*) are `STUDIO_DOWNLOADS`', as Voice shows a download
@@ -3071,6 +3123,8 @@ export const VOICE = {
     installed: GET_MODELS.installed,
     /** The model Voice speaks with now: nothing to download, nothing to *Use*. */
     inUse: "In use",
+    /** The mark on the first suggested model (0.4.0), as Studio's cards have it. */
+    topPick: GET_MODELS.topPick,
   },
   /** The clips: the list's name, what it says before any clip is made, and the button that
    *  reads the page of older ones. */

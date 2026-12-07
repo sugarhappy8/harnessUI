@@ -19,6 +19,7 @@ import {
 } from "../lib/words";
 import { usePageVisible, usePoll } from "../lib/usePoll";
 import { toErrorInfo, useApp } from "../store/app";
+import { runtimeModelText } from "../lib/modelName";
 import {
   changeWaits,
   holdsModel,
@@ -244,6 +245,7 @@ function WaitingLine(props: { words: string; onError: (err: unknown) => void }) 
 
 function Status() {
   const runtime = useApp((s) => s.runtime);
+  const modelOptions = useApp((s) => s.modelOptions);
   const detail = useApp((s) => s.detail);
   const generating = useApp((s) => s.generation !== null);
   const showError = useApp((s) => s.showError);
@@ -436,7 +438,7 @@ function Status() {
             <DropdownMenu.Portal>
               <DropdownMenu.Content align="start" sideOffset={4} className={MENU_LIST}>
                 <DropdownMenu.Label className="px-2.5 py-1 text-xs text-fg-muted">
-                  <bdi dir="ltr">{visiblePath(runtime.modelName ?? "Local model")}</bdi> · runs on{" "}
+                  <bdi dir="ltr">{visiblePath(runtimeModelText(runtime, modelOptions))}</bdi> · runs on{" "}
                   {backendWords(runtime.backend)}
                   <span className="block">{full}</span>
                   {shared && <span className="block text-accent">Used by another app</span>}
@@ -616,7 +618,7 @@ function Status() {
               <DropdownMenu.Item className={MENU_ITEM} onSelect={unload}>
                 <PowerOff size={14} aria-hidden />
                 <span className="min-w-0 wrap-anywhere">
-                  Unload <bdi dir="ltr">{visiblePath(runtime.modelName ?? "Local model")}</bdi> to free memory
+                  Unload <bdi dir="ltr">{visiblePath(runtimeModelText(runtime, modelOptions))}</bdi> to free memory
                 </span>
               </DropdownMenu.Item>
             </DropdownMenu.Content>

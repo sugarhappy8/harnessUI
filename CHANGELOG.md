@@ -5,6 +5,10 @@ All notable changes, by milestone. Dates are UTC.
 ## 0.4.0 (unreleased)
 
 ### Changed
+- **Getting a chat model is as easy as in Studio.** *Models → Browse* opens on the models recommended for this computer (what each is good at, its size, its licence in plain words) with one *Top pick*; Hugging Face results show an estimated size and fit and say how many downloads they have; a model's page marks the file that is best for this computer and describes the others in plain words.
+- **Catalog models have their own names.** A model you got from the recommended list shows its catalog name in the header, the sidebar and above its replies, with the file name in the tooltip.
+- **Voice's Get models marks a Top pick.**
+- **Smaller fixes in the header.** The Thinking switch always says *Thinking on* or *Thinking off*, and with no chat open the header names the loaded model instead of *Choose a model*.
 - **First run says what each model is good for.** Each suggested model now leads with what it is good for and the size of its download ("Good for coding · 12.0 GB download"); the file type, licence and memory it needs are on a smaller line under it, and the model you pick shows the publisher's own words about it. The "not yet tested on real hardware" note shows once, or only on the rows it is true for, the choice buttons use the app's colour, and a closing card names Chat, Studio and Voice and the Models button. No model is marked tested yet, so none is chosen for you.
 
 ## 0.3.1 (2026-12-06)

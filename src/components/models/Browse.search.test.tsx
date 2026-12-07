@@ -395,3 +395,23 @@ describe("No matching models.", () => {
     expect(screen.queryByText(NONE)).toBeNull();
   });
 });
+
+describe("a search row's estimate (0.4.0)", () => {
+  it("shows a size, a fit word and the download count in words, or only the count without an estimate", async () => {
+    await open({
+      items: [{ ...hit(ALPHA), estimate: { sizeBytes: 4.2e9, verdict: "green" } }, hit(BETA)],
+      next: null,
+    });
+    const rows = screen.getAllByRole("listitem");
+    const alpha = rows.find((r) => r.textContent?.includes(ALPHA))!;
+    const beta = rows.find((r) => r.textContent?.includes(BETA))!;
+    expect(alpha.textContent).toContain("about 4.2 GB");
+    expect(alpha.textContent).toContain("Should fit");
+    expect(alpha.textContent).toContain("10 downloads");
+    expect(beta.textContent).not.toContain("about");
+    expect(beta.textContent).not.toContain("Should fit");
+    expect(beta.textContent).toContain("10 downloads");
+    // The row looks clickable: a chevron at its end, inside the button that opens the page.
+    expect(alpha.querySelector("button svg.lucide-chevron-right")).not.toBeNull();
+  });
+});

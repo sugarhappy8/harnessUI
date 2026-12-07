@@ -151,6 +151,9 @@ function listEntry(id: string): CatalogListEntry {
     fit: fit("green"),
     installedPath: null,
     results: [],
+    fits: true,
+    topPick: false,
+    licenceId: "apache-2.0",
   };
 }
 
