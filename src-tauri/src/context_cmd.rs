@@ -96,11 +96,11 @@ pub struct ContextView {
 }
 
 /// The shown tools for the loop to list. Nothing is described or run.
-struct Listed {
-    infos: Vec<ToolInfo>,
+pub(crate) struct Listed {
+    pub(crate) infos: Vec<ToolInfo>,
     /// [0.0.7] The tools kept back, for the loop's check of the tool list.
-    kept_back: Vec<ToolInfo>,
-    host: mcp_host::Host,
+    pub(crate) kept_back: Vec<ToolInfo>,
+    pub(crate) host: mcp_host::Host,
 }
 
 #[async_trait]

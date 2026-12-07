@@ -1931,6 +1931,12 @@ export const COMPOSER_WORDS = {
   /** [0.3.0 F3] Under the attached pictures, and why Send is off: the chat's local model was
    *  loaded without its picture file, and the app refuses a message with a picture then. */
   cantReadPictures: "This model can't read pictures",
+  /** [0.4.0 A3] Send pressed while the model loads: the line above the box, and its button. */
+  queued: "Your message will send when the model is ready.",
+  queuedCancel: "Don't send",
+  /** The model did not become ready: the message stayed in the box. */
+  queueDropped: "The model didn't load, so your message was not sent. It is still in the box.",
+  queuedSendTitle: "Send when the model is ready",
 } as const;
 
 /**
@@ -1976,6 +1982,30 @@ export const CHAT_WORDS = {
   /** [WW5 Q-1] The button at the start of the chat's top bar while the chat list is folded: its
    *  name and tooltip, with the shortcut that does the same (written as the sidebar's are). */
   showChats: "Show chats (Ctrl+B)",
+  /** [0.4.0 A3] Above the message box when the chat's model is not the one loaded. */
+  modelGate: {
+    group: "Model for this chat",
+    notLoaded: (name: string) => `${name} is not loaded.`,
+    load: (name: string) => `Load ${name}`,
+    loadHint: (name: string) =>
+      `Loads ${name} for this chat. The model that is loaded now is unloaded to make room.`,
+    continueWith: (name: string) => `Continue with ${name}`,
+    continueHint: (name: string) => `Switches this chat to ${name} from now on. Nothing is loaded.`,
+  },
+  /** [0.4.0 A3] The box's placeholder for the same state (the buttons above are the way out). */
+  notLoadedBox: (name: string) => `${name} is not loaded. Use a button above.`,
+  /** [0.4.0 A3] The visible word on the Regenerate button. */
+  regenerate: "Regenerate",
+  /** [0.4.0 A3] What the memory errors offer besides Model settings. */
+  tooLong: {
+    summarise: "Summarise and continue in a new chat",
+    summarising: "Summarising…",
+    summariseHint:
+      "Writes a summary of this chat and starts a new chat with it, your pinned instructions and the task.",
+    newChat: "Start a new chat",
+    editPins: "Edit pinned instructions",
+    chooseTools: "Choose tools",
+  },
 } as const;
 
 /** [0.4.0 A2] The kinds of tool a card has an icon for. The first 14 are exactly the `group`

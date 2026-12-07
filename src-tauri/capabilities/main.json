@@ -36,6 +36,7 @@
     "allow-switch-branch",
     "allow-send-message",
     "allow-regenerate",
+    "allow-continue-in-new-chat",
     "allow-stop-generation",
     "allow-running-turn",
     "allow-runtime-status",

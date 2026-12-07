@@ -77,8 +77,11 @@ enum SummaryPlan {
     DoesNotFit,
 }
 
+mod carry_over;
+mod inert;
 mod preview;
 
+pub(super) use carry_over::summarise_chat;
 pub(super) use preview::preview;
 
 /// What to do after a response was handled.
@@ -239,6 +242,9 @@ pub(super) struct Turn<'a> {
     /// ([`WROTE_A_RESULT_NOTE`]). Cleared as soon as that request is built.
     retry_note: Option<&'static str>,
     truncation_noted: bool,
+    /// [0.4.0 A3] Stage 2 summarises every earlier message, not only what does not fit
+    /// ([`summarise_chat`]); set only there.
+    summarise_all: bool,
 }
 
 impl<'a> Turn<'a> {
@@ -330,6 +336,7 @@ impl<'a> Turn<'a> {
             wrap_note: None,
             retry_note: None,
             truncation_noted: false,
+            summarise_all: false,
             input,
         };
         this.specs = this.tool_specs();
@@ -1096,6 +1103,9 @@ impl<'a> Turn<'a> {
     /// Stage 2: how many of the oldest `earlier` messages a summary would replace, so that
     /// the rest, this turn and the summary fit under the trigger.
     fn summarisable(&self, earlier: &[HistoryMessage]) -> usize {
+        if self.summarise_all {
+            return earlier.len();
+        }
         let turn_tokens: u32 = self.turn.iter().map(|m| self.calibrated(m)).sum();
         let keep = self
             .budget

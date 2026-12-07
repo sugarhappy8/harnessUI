@@ -9,6 +9,7 @@ set_system_prompt
 switch_branch
 send_message
 regenerate
+continue_in_new_chat
 stop_generation
 running_turn
 runtime_status

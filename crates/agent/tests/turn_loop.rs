@@ -4963,3 +4963,119 @@ fn more_hidden_characters_cannot_make_a_summary_pass_for_an_app_note() {
         "{out}"
     );
 }
+
+// ---- [0.4.0 A3] summarise_chat ------------------------------------------------------------
+
+const CHAT_SUMMARY: &str = "Goal: plan a trip.\nDecisions: Lisbon.\nWork done: flights found.\nWhat is left: hotel.\nExact paths and identifiers: none";
+
+/// Three short turns on a big context, with a pinned instruction a summary must not carry.
+fn short_chat() -> TurnInput {
+    let mut history = Vec::new();
+    for n in 1..=3 {
+        let mut user = HistoryMessage::user(format!("Question {n}"));
+        user.id = Some(n * 10);
+        let mut answer = HistoryMessage::assistant(format!("Answer {n}"));
+        answer.id = Some(n * 10 + 1);
+        history.extend([user, answer]);
+    }
+    let mut input = input("unused");
+    input.history = history;
+    input.caps.n_ctx = 32_768;
+    input.pinned = vec!["ALWAYS-ANSWER-IN-HAIKU".to_owned()];
+    input
+}
+
+async fn summarise(
+    h: &Harness,
+    input: TurnInput,
+    cancel: CancellationToken,
+) -> Result<String, TurnStatus> {
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        agent::summarise_chat(&h.client, &h.tools, &h.sanitizer, input, cancel),
+    )
+    .await
+    .expect("the summary did not finish")
+}
+
+#[tokio::test]
+async fn summarise_chat_summarises_everything_even_when_it_would_fit() {
+    let h = Harness::new(vec![reply_text(sse::text(CHAT_SUMMARY))]).await;
+    let text = summarise(&h, short_chat(), CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(text, CHAT_SUMMARY);
+    let chats = h.chats();
+    assert_eq!(chats.len(), 1);
+    let sent = all_text(&chats[0]);
+    for n in 1..=3 {
+        assert!(sent.contains(&format!("Question {n}")), "{sent}");
+    }
+    assert!(
+        sent.contains("Write a summary of the conversation"),
+        "{sent}"
+    );
+    assert!(!sent.contains("Fold in everything the earlier summary"));
+}
+
+#[tokio::test]
+async fn summarise_chat_folds_in_the_stored_summary() {
+    let h = Harness::new(vec![reply_text(sse::text(CHAT_SUMMARY))]).await;
+    let mut input = short_chat();
+    input.summary = Some(CompactionSummary {
+        text: "Goal: an older goal.".into(),
+        covered_ids: vec![],
+    });
+    let text = summarise(&h, input, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(text, CHAT_SUMMARY);
+    let sent = all_text(&h.chats()[0]);
+    assert!(
+        sent.contains("Fold in everything the earlier summary"),
+        "{sent}"
+    );
+    assert!(sent.contains("an older goal"));
+}
+
+#[tokio::test]
+async fn summarise_chat_sends_no_tools_and_no_pins() {
+    let h = Harness::new(vec![reply_text(sse::text(CHAT_SUMMARY))]).await;
+    summarise(&h, short_chat(), CancellationToken::new())
+        .await
+        .unwrap();
+    let request = &h.chats()[0];
+    assert!(
+        request["tools"]
+            .as_array()
+            .is_none_or(|tools| tools.is_empty()),
+        "{}",
+        request["tools"]
+    );
+    assert!(!all_text(request).contains("ALWAYS-ANSWER-IN-HAIKU"));
+    assert!(all_text(request).contains("You are a careful assistant."));
+}
+
+#[tokio::test]
+async fn summarise_chat_stops_when_cancelled() {
+    let h = Harness::new(vec![reply_text(sse::text(CHAT_SUMMARY))]).await;
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let result = summarise(&h, short_chat(), cancel).await;
+    assert_eq!(result, Err(TurnStatus::Stopped));
+}
+
+#[tokio::test]
+async fn summarise_chat_fails_in_words_when_the_server_fails() {
+    let h = Harness::new(vec![
+        Reply::json(500, &json!({"error": "boom"})),
+        Reply::json(500, &json!({"error": "boom"})),
+        Reply::json(500, &json!({"error": "boom"})),
+    ])
+    .await;
+    let result = summarise(&h, short_chat(), CancellationToken::new()).await;
+    match result {
+        Err(TurnStatus::Failed { code, .. }) => assert_eq!(code, "summary_failed"),
+        other => panic!("{other:?}"),
+    }
+}

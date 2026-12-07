@@ -7,6 +7,7 @@ mod approvals;
 mod artifacts;
 mod attachments;
 mod browser_cmd;
+mod carry_over;
 mod chat;
 mod children;
 mod commands;
@@ -128,6 +129,7 @@ pub fn run() {
             chat::regenerate,
             chat::stop_generation,
             chat::running_turn,
+            carry_over::continue_in_new_chat,
             attachments::get_attachment,
             mentions::search_mentions,
             mentions::resolve_mentions,

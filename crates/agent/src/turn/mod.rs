@@ -732,6 +732,20 @@ pub async fn preview_turn(
     runner::preview(client, tools, sanitizer, input).await
 }
 
+/// [0.4.0 A3] Summarises the whole chat in `input.history` with the chat's own model, for a new
+/// chat to start from: the loop's stage 2 run until every message is covered, with no tools
+/// and no pinned instructions in the requests. Returns the summary text; `Stopped` when
+/// cancelled, `summary_failed` when the model or server could not write it.
+pub async fn summarise_chat(
+    client: &OpenAiClient,
+    tools: &dyn ToolHost,
+    sanitizer: &Sanitizer,
+    input: TurnInput,
+    cancel: CancellationToken,
+) -> Result<String, TurnStatus> {
+    runner::summarise_chat(client, tools, sanitizer, input, cancel).await
+}
+
 /// Runs one turn. Never panics on bad input from the model, the server or a tool; every
 /// failure ends in a [`TurnStatus`].
 pub async fn run_turn(

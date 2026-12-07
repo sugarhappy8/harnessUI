@@ -12,28 +12,8 @@
 use crate::estimate::estimate_tokens;
 use crate::turn::{NextCompaction, SystemBlock, SystemBlockKind, TurnPreview};
 
+use super::inert::Inert;
 use super::*;
-
-struct Inert;
-
-impl super::super::PolicyGate for Inert {
-    fn decide(&self, _: &str, _: &policy::Action, _: bool, _: bool) -> policy::Decision {
-        policy::Decision::Refused {
-            reason: "a preview runs nothing".into(),
-        }
-    }
-}
-
-#[async_trait::async_trait]
-impl super::super::Approver for Inert {
-    async fn ask(&self, _: ApprovalRequest) -> Approval {
-        Approval::Cancelled
-    }
-}
-
-impl super::super::TurnSink for Inert {
-    fn event(&self, _: TurnEvent) {}
-}
 
 /// See [`super::super::preview_turn`].
 pub(in crate::turn) async fn preview(

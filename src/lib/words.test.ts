@@ -1949,3 +1949,44 @@ describe("Read aloud's and Settings → Voice's words (0.3.0 W4)", () => {
     for (const text of all) plain(text);
   });
 });
+
+describe("[0.4.0 A3] no dead ends in chat", () => {
+  it("the model gate names the model and never says context, LLM or shouts", async () => {
+    const { CHAT_WORDS } = await import("./words");
+    const g = CHAT_WORDS.modelGate;
+    const all = [
+      g.notLoaded("b.gguf"),
+      g.load("b.gguf"),
+      g.loadHint("b.gguf"),
+      g.continueWith("a.gguf"),
+      g.continueHint("a.gguf"),
+      CHAT_WORDS.notLoadedBox("b.gguf"),
+    ];
+    for (const text of all) {
+      expect(text).toMatch(/[ab]\.gguf/);
+      expect(text).not.toMatch(/context|LLM|!/i);
+    }
+    expect(g.load("b.gguf")).toBe("Load b.gguf");
+    expect(g.continueWith("a.gguf")).toBe("Continue with a.gguf");
+  });
+
+  it("the too-long actions are the words the roadmap names", async () => {
+    const { CHAT_WORDS } = await import("./words");
+    expect(CHAT_WORDS.tooLong.summarise).toBe("Summarise and continue in a new chat");
+    expect(CHAT_WORDS.tooLong.newChat).toBe("Start a new chat");
+    expect(CHAT_WORDS.regenerate).toBe("Regenerate");
+    for (const text of Object.values(CHAT_WORDS.tooLong)) expect(text).not.toMatch(/context|LLM|!/i);
+  });
+
+  it("the queued-send strings are plain", async () => {
+    const { COMPOSER_WORDS } = await import("./words");
+    for (const text of [
+      COMPOSER_WORDS.queued,
+      COMPOSER_WORDS.queuedCancel,
+      COMPOSER_WORDS.queueDropped,
+      COMPOSER_WORDS.queuedSendTitle,
+    ])
+      expect(text).not.toMatch(/context|LLM|!/i);
+    expect(COMPOSER_WORDS.queuedCancel).toBe("Don't send");
+  });
+});

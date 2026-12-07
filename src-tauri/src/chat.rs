@@ -14,7 +14,7 @@ use crate::error::{AppError, AppResult};
 use crate::state::{AppState, Generation};
 use crate::turns::TurnStreamEvent;
 
-const NEW_CHAT_TITLE: &str = "New chat";
+pub(crate) const NEW_CHAT_TITLE: &str = "New chat";
 
 /// Extracts the plain text of a stored message.
 pub fn text_of(content: &serde_json::Value) -> String {
@@ -30,7 +30,7 @@ pub fn text_of(content: &serde_json::Value) -> String {
     }
 }
 
-fn text_content(text: &str) -> serde_json::Value {
+pub(crate) fn text_content(text: &str) -> serde_json::Value {
     json!([{ "type": "text", "text": text }])
 }
 
@@ -138,11 +138,11 @@ const TURN_RUNNING: &str = "turn-running";
 /// [0.0.7 P6a review] before anything slow, so a Stop pressed meanwhile finds the turn; it is
 /// given back when dropped, also on an early error. The main window is told which chat holds
 /// it ([`TURN_RUNNING`]), and can ask after a reload ([`running_turn`]).
-struct TurnSlot<'a> {
+pub(crate) struct TurnSlot<'a> {
     generation: &'a Generation,
     id: u64,
     chat_id: store::ChatId,
-    cancel: CancellationToken,
+    pub(crate) cancel: CancellationToken,
     /// Where to say so; `None` in tests. Borrowed, never a clone: the tests drop slots, and
     /// dropping an owned handle would link Tauri's menu code, and with it muda's About box
     /// (`TaskDialogIndirect`, only in Common Controls 6), into the library's test program,
@@ -152,7 +152,7 @@ struct TurnSlot<'a> {
 }
 
 impl<'a> TurnSlot<'a> {
-    fn take(
+    pub(crate) fn take(
         generation: &'a Generation,
         chat_id: store::ChatId,
         app: Option<&'a tauri::AppHandle>,
@@ -259,7 +259,7 @@ where
     stored
 }
 
-fn chat_dto(c: &store::Chat) -> ChatDto {
+pub(crate) fn chat_dto(c: &store::Chat) -> ChatDto {
     ChatDto {
         id: c.id,
         title: c.title.clone(),
@@ -479,7 +479,7 @@ async fn earlier_summary(
 /// "[App note]" markers bracketed, control and tag characters and the default-ignorable
 /// code points assigned to nothing (those reserved ones included) escaped, and other
 /// hidden characters escaped only in and right next to a marker or a split block tag.
-fn visible_summary(text: &str) -> String {
+pub(crate) fn visible_summary(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in policy::sanitize::visible(&text.replace("\r\n", "\n")).chars() {
         if matches!(c, '\u{00AD}' | '\u{034F}') {
