@@ -10,8 +10,8 @@ use tokio_util::sync::CancellationToken;
 use super::{
     Approval, ApprovalRequest, CallDecision, CompactionStage, CompactionSummary,
     MAX_INVALID_CALLS_PER_TOOL, MAX_MISTAKES, NO_ANSWER_MESSAGE, SUMMARISING_NOTE,
-    SUMMARY_FAILED_NOTE, TurnDeps, TurnEvent, TurnInput, TurnOutcome, TurnStatus, UsageTotals,
-    repeat_limit, repeat_warning_at,
+    SUMMARY_FAILED_NOTE, TOOLS_REJECTED_NOTE, TurnDeps, TurnEvent, TurnInput, TurnOutcome,
+    TurnStatus, UsageTotals, repeat_limit, repeat_warning_at,
 };
 use crate::client::ProviderKind;
 use crate::context::{
@@ -448,6 +448,31 @@ impl<'a> Turn<'a> {
     }
 
     // ----- prompt --------------------------------------------------------------------------
+
+    /// 0.4.0 A6: the turn offers tools from a connected server and the app's own tools too, so
+    /// a request can be made again with the own ones alone. Never true when none would be left:
+    /// switching every tool off is not what this does.
+    fn has_external_tools_to_drop(&self) -> bool {
+        let tools = &self.deps.tools;
+        self.tools_on
+            && self.tools.iter().any(|t| !tools.is_builtin(&t.name))
+            && self.tools.iter().any(|t| tools.is_builtin(&t.name))
+    }
+
+    /// 0.4.0 A6: leaves the tools of connected servers out for the rest of the turn: the
+    /// system message's tool list and guide stop naming them, and a call to one gets the usual
+    /// "No such tool" answer. Nothing is replayed: the rejected request produced no reply and
+    /// ran no tool, `self.turn` is untouched, and earlier results stay in the history.
+    fn drop_external_tools(&mut self) {
+        let (own, dropped): (Vec<ToolInfo>, Vec<ToolInfo>) = std::mem::take(&mut self.tools)
+            .into_iter()
+            .partition(|t| self.deps.tools.is_builtin(&t.name));
+        self.unlisted_tools
+            .extend(dropped.into_iter().map(|t| t.name));
+        self.tools = own;
+        self.specs = self.tool_specs();
+        self.rebuild_system();
+    }
 
     fn tool_specs(&self) -> Vec<ToolSpec> {
         let llama = self.deps.client.config().kind == ProviderKind::LlamaServer;
@@ -1173,6 +1198,7 @@ impl<'a> Turn<'a> {
         let mut retried = false;
         let mut overflow_retried = false;
         let mut made_up_retried = false;
+        let mut tools_retried = false;
         loop {
             let prepared = self.prepare(choice, thinking_off).await;
             // A retry note is for the request just built, never a later one.
@@ -1234,7 +1260,25 @@ impl<'a> Turn<'a> {
                     });
                     return Err(provider_failure(&err));
                 }
-                Attempt::Failed(err) => return Err(provider_failure(&err)),
+                // 0.4.0 A6: a remote endpoint that turns the request down because of its
+                // tools gets it once more with the built-in tools only.
+                Attempt::Failed(err) => {
+                    if !tools_retried
+                        && !self.input.caps.local
+                        && err.rejects_tools()
+                        && self.has_external_tools_to_drop()
+                    {
+                        tools_retried = true;
+                        self.drop_external_tools();
+                        self.emit(TurnEvent::AppNote {
+                            text: TOOLS_REJECTED_NOTE.to_owned(),
+                        });
+                        // The tool schemas are part of the fixed overhead.
+                        self.measure().await?;
+                        continue;
+                    }
+                    return Err(provider_failure(&err));
+                }
                 Attempt::Done(reply) => {
                     if let Some(usage) = reply.usage {
                         self.observe(baseline, usage);

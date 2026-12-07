@@ -109,6 +109,10 @@ pub const NO_ANSWER_MESSAGE: &str = "The model returned no answer";
 /// per turn; the turn goes on with the other stages.
 pub const SUMMARY_FAILED_NOTE: &str = "Could not summarise earlier messages. The reply goes on, \
                                        but this chat may run out of room soon.";
+/// 0.4.0 A6: the note ([`TurnEvent::AppNote`]) when a model server (not on this computer)
+/// turned a request down because of its tools and the request is made again once with the
+/// built-in tools only. Nothing is run again: the rejected request ran no tool.
+pub const TOOLS_REJECTED_NOTE: &str = "The model server turned down the tools from your connected servers. Trying once more with the built-in tools only.";
 /// The note ([`TurnEvent::AppNote`]) while the model writes a summary of earlier messages.
 pub const SUMMARISING_NOTE: &str = "Summarising earlier messages to make room.";
 /// [0.0.7] The app note (for the model, in that request only) when a reply wrote a tool
@@ -175,6 +179,11 @@ pub trait ToolHost: Send + Sync {
     /// the turn's and the model server keeps its cached prompt; a call to it gets this answer.
     fn refusal(&self, _name: &str) -> Option<String> {
         None
+    }
+    /// 0.4.0 A6: the tool is one of the app's own, not one from a connected MCP server. Only
+    /// the app knows; the default (none is) keeps every other host as it was.
+    fn is_builtin(&self, _name: &str) -> bool {
+        false
     }
     /// Validates arguments against the tool's full schema (compiled once in the host).
     ///

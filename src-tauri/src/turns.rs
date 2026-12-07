@@ -899,6 +899,18 @@ impl AppTools {
     }
 }
 
+/// 0.4.0 A6: whether the tool the model calls `name` belongs to a built-in server.
+fn is_builtin_tool(
+    enabled: &[mcp_host::RegisteredTool],
+    builtin_servers: &std::collections::BTreeSet<String>,
+    name: &str,
+) -> bool {
+    enabled
+        .iter()
+        .find(|t| t.exposed == name)
+        .is_some_and(|t| builtin_servers.contains(&t.server))
+}
+
 #[async_trait]
 impl ToolHost for AppTools {
     fn tools(&self) -> Vec<ToolInfo> {
@@ -915,6 +927,15 @@ impl ToolHost for AppTools {
     }
     fn llama_schema(&self, name: &str) -> Option<Value> {
         self.host.llama_schema(name)
+    }
+    fn is_builtin(&self, name: &str) -> bool {
+        // 0.4.0 A6: `find_tools`, `call_tool` and `run_subagent` are tools of built-in servers
+        // too, so a request made again with the built-in tools only keeps them.
+        is_builtin_tool(
+            &self.enabled,
+            &crate::tool_catalog::builtin_servers(&self.host),
+            name,
+        )
     }
     async fn describe(&self, name: &str, args: &Map<String, Value>) -> Described {
         let chat = self.chat_now();
@@ -2182,6 +2203,54 @@ async fn latest_summary(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn registered(exposed: &str, server: &str) -> mcp_host::RegisteredTool {
+        mcp_host::RegisteredTool {
+            exposed: exposed.into(),
+            server: server.into(),
+            original: exposed.into(),
+            title: None,
+            def: mcp_host::ToolDef {
+                name: exposed.into(),
+                description: String::new(),
+                input_schema: json!({"type": "object"}),
+                destructive: None,
+                read_only: None,
+            },
+            fingerprint: String::new(),
+            schema_error: None,
+        }
+    }
+
+    /// 0.4.0 A6: the app's own tools, the finder's and the helper's among them, count as built
+    /// in; a connected server's do not, and a name nothing offers is not built in.
+    #[test]
+    fn the_apps_own_tools_count_as_built_in() {
+        let enabled = [
+            registered("read_file", "files"),
+            registered(
+                crate::tool_select::finder::FIND_TOOLS,
+                crate::tool_select::finder::SERVER_NAME,
+            ),
+            registered(
+                crate::tool_select::finder::CALL_TOOL,
+                crate::tool_select::finder::SERVER_NAME,
+            ),
+            registered(crate::subagent::TOOL_NAME, crate::subagent::SERVER_NAME),
+            registered("docs__search", "docs"),
+        ];
+        let builtin: std::collections::BTreeSet<String> =
+            ["files", crate::tool_select::finder::SERVER_NAME]
+                .into_iter()
+                .map(str::to_owned)
+                .chain([crate::subagent::SERVER_NAME.to_owned()])
+                .collect();
+        for name in ["read_file", "find_tools", "call_tool", "run_subagent"] {
+            assert!(is_builtin_tool(&enabled, &builtin, name), "{name}");
+        }
+        assert!(!is_builtin_tool(&enabled, &builtin, "docs__search"));
+        assert!(!is_builtin_tool(&enabled, &builtin, "nothing"));
+    }
 
     /// The agent loop ends a turn that has no answer with a "(stopped)" placeholder. It is
     /// not an answer: a failed turn stores one error message that keeps the text streamed

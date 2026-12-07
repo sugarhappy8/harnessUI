@@ -44,6 +44,8 @@ struct FakeTools {
     executed: Mutex<Vec<(String, Map<String, Value>)>>,
     /// How long `describe` takes (a describer doing I/O).
     describe_delay: Mutex<Duration>,
+    /// 0.4.0 A6: the names of the app's own tools; `None` when no tool is (the default).
+    builtin: Option<Vec<String>>,
 }
 
 fn tool(name: &str, description: &str, schema: Value) -> ToolInfo {
@@ -95,7 +97,14 @@ impl FakeTools {
             behaviour: Mutex::new(HashMap::new()),
             executed: Mutex::new(Vec::new()),
             describe_delay: Mutex::new(Duration::ZERO),
+            builtin: None,
         }
+    }
+
+    /// 0.4.0 A6: these tools are the app's own; the others come from a connected server.
+    fn with_builtin(mut self, names: &[&str]) -> Self {
+        self.builtin = Some(names.iter().map(|n| (*n).to_owned()).collect());
+        self
     }
 
     fn set(&self, name: &str, behaviour: Behaviour) {
@@ -128,6 +137,12 @@ impl ToolHost for FakeTools {
 
     fn kept_back(&self) -> Vec<ToolInfo> {
         self.kept_back.clone()
+    }
+
+    fn is_builtin(&self, name: &str) -> bool {
+        self.builtin
+            .as_ref()
+            .is_some_and(|b| b.iter().any(|n| n == name))
     }
 
     fn refusal(&self, name: &str) -> Option<String> {
@@ -1962,6 +1977,145 @@ async fn a_call_that_ends_on_its_own_cancel_does_not_stop_the_turn() {
     assert_eq!(h.chats().len(), 2, "the model is asked again");
     let results = results(&outcome);
     assert_eq!(results[0].status, CallStatus::Error);
+}
+
+// ---- 0.4.0 A6: a server that turns the tools down ---------------------------------------
+
+/// The tools of a chat with a connected server: `read_file`, `write_file` and `fetch` are the
+/// app's own, `docs__search` is the server's.
+fn tools_with_a_server() -> FakeTools {
+    let mut tools = default_tools();
+    tools.push(tool(
+        "docs__search",
+        "Search the docs.",
+        json!({"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"], "additionalProperties": false}),
+    ));
+    FakeTools::new(tools).with_builtin(&["read_file", "write_file", "fetch"])
+}
+
+fn tool_names(request: &Value) -> Vec<String> {
+    request["tools"]
+        .as_array()
+        .map(|tools| {
+            tools
+                .iter()
+                .map(|t| t["function"]["name"].as_str().unwrap().to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn rejects_tools() -> Reply {
+    Reply::json(
+        400,
+        &json!({"error": {"message": "registry does not support tools"}}),
+    )
+}
+
+fn guide_with_the_server() -> agent::prompt::ToolGuide {
+    let mut guide = listed_tools();
+    guide.groups.push(agent::prompt::ToolGroup {
+        label: "Docs".into(),
+        own: false,
+        tools: vec![agent::prompt::ListedTool {
+            name: "docs__search".into(),
+            purpose: "Search the docs.".into(),
+        }],
+    });
+    guide
+}
+
+#[tokio::test]
+async fn a_request_rejected_for_its_tools_is_retried_once_with_built_in_tools_only() {
+    let mut h = Harness::new(vec![rejects_tools(), reply_text(sse::text("ok"))]).await;
+    h.tools = tools_with_a_server();
+    let mut turn = input("Hi");
+    turn.tool_guide = Some(guide_with_the_server());
+    let outcome = h.run(turn).await;
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    let chats = h.chats();
+    assert_eq!(chats.len(), 2);
+    assert!(tool_names(&chats[0]).contains(&"docs__search".to_owned()));
+    assert_eq!(tool_names(&chats[0]).len(), 4);
+    assert_eq!(tool_names(&chats[1]), ["read_file", "write_file", "fetch"]);
+    assert!(app_notes(&h).contains(&agent::turn::TOOLS_REJECTED_NOTE.to_owned()));
+    assert!(h.tools.executed().is_empty());
+    let system = |chat: &Value| chat["messages"][0]["content"].as_str().unwrap().to_owned();
+    assert!(system(&chats[0]).contains("docs__search"));
+    assert!(!system(&chats[1]).contains("docs__search"));
+}
+
+#[tokio::test]
+async fn the_retry_is_made_once() {
+    let mut h = Harness::new(vec![rejects_tools(), rejects_tools()]).await;
+    h.tools = tools_with_a_server();
+    let outcome = h.run(input("Hi")).await;
+    assert!(
+        matches!(&outcome.status, TurnStatus::Failed { code, .. } if code == "http"),
+        "{:?}",
+        outcome.status
+    );
+    assert_eq!(h.chats().len(), 2);
+}
+
+#[tokio::test]
+async fn nothing_already_run_is_run_again() {
+    let mut h = Harness::new(vec![
+        reply_text(sse::tool_call("c1", "read_file", json!({"path": "/p/a"}))),
+        rejects_tools(),
+        reply_text(sse::text("Done.")),
+    ])
+    .await;
+    h.tools = tools_with_a_server();
+    h.grant_files();
+    h.tools
+        .set("read_file", Behaviour::Text("file text".into()));
+    let outcome = h.run(input("Read a")).await;
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    assert_eq!(h.tools.executed().len(), 1);
+    let chats = h.chats();
+    assert_eq!(chats.len(), 3);
+    let retried = all_text(&chats[2]);
+    assert!(retried.contains("file text"), "{retried}");
+    assert_eq!(tool_names(&chats[2]), ["read_file", "write_file", "fetch"]);
+}
+
+#[tokio::test]
+async fn no_retry_when_all_tools_are_built_in_or_none_is() {
+    for builtin in [
+        &["read_file", "write_file", "fetch", "docs__search"][..],
+        &[][..],
+    ] {
+        let mut h = Harness::new(vec![rejects_tools(), reply_text(sse::text("ok"))]).await;
+        h.tools = tools_with_a_server().with_builtin(builtin);
+        let outcome = h.run(input("Hi")).await;
+        assert!(matches!(outcome.status, TurnStatus::Failed { .. }));
+        assert_eq!(h.chats().len(), 1, "built in: {builtin:?}");
+    }
+}
+
+#[tokio::test]
+async fn no_retry_for_a_local_model() {
+    let mut h = Harness::new(vec![rejects_tools(), reply_text(sse::text("ok"))]).await;
+    h.tools = tools_with_a_server();
+    let mut turn = input("Hi");
+    turn.caps.local = true;
+    let outcome = h.run(turn).await;
+    assert!(matches!(outcome.status, TurnStatus::Failed { .. }));
+    assert_eq!(h.chats().len(), 1);
+}
+
+#[tokio::test]
+async fn a_400_that_is_not_about_tools_is_not_retried() {
+    let mut h = Harness::new(vec![
+        Reply::json(400, &json!({"error": {"message": "invalid temperature"}})),
+        reply_text(sse::text("ok")),
+    ])
+    .await;
+    h.tools = tools_with_a_server();
+    let outcome = h.run(input("Hi")).await;
+    assert!(matches!(outcome.status, TurnStatus::Failed { .. }));
+    assert_eq!(h.chats().len(), 1);
 }
 
 /// Waits for the turn and checks it ended within one second of the cancel.
