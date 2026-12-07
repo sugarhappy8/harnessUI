@@ -16,6 +16,7 @@
 //!   (sandbox step 5), and so are the folders around them.
 
 use super::*;
+use crate::checkpoint::OtherKind;
 use policy::path::{CaseRule, Fs, is_within, lexical};
 
 /// The tools of this module, in the order they are listed.
@@ -61,7 +62,7 @@ pub(super) fn defs() -> Vec<ToolDef> {
         ),
         def(
             "delete_folder",
-            "Delete a folder and everything in it. Works only in Full access.",
+            "Delete a folder and everything in it (it goes to the Trash). Works only in Full access.",
             json!({"type":"object","properties":{
                 "path": path_schema("Folder to delete")
             },"required":["path"],"additionalProperties":false}),
@@ -481,9 +482,22 @@ impl FilesServer {
                     ));
                 }
                 let target = path.clone();
-                match tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&target)).await {
-                    Ok(Ok(())) => ToolOutput::text(format!(
-                        "Deleted the folder {shown} and everything in it."
+                let disposal = self.disposal().clone();
+                let kept = disposal.keeps();
+                match tokio::task::spawn_blocking(move || disposal.dispose(&target)).await {
+                    Ok(Ok(())) => {
+                        if let Some(cp) = self.checkpoints() {
+                            cp.note_other(ctx.chat.chat_id, OtherKind::FolderDeleted, &path, None);
+                        }
+                        ToolOutput::text(if kept {
+                            format!("Moved the folder {shown} and everything in it to the Trash.")
+                        } else {
+                            format!("Deleted the folder {shown} and everything in it.")
+                        })
+                    }
+                    Ok(Err(e)) if kept => ToolOutput::error(format!(
+                        "could not move {shown} to the Trash ({}), so it was not deleted. A command (run_command) can delete it for good.",
+                        io_reason(&e)
                     )),
                     Ok(Err(e)) => ToolOutput::error(format!(
                         "could not delete all of {shown}: {}. Some of it may be gone already; list_dir shows what is left.",
@@ -493,6 +507,13 @@ impl FilesServer {
                 }
             }
             other => ToolOutput::error(format!("the files server has no tool named {other}")),
+        }
+    }
+
+    /// Lists a move under the reply (it is not undone).
+    fn note_moved(&self, chat: i64, from: &Path, to: &Path) {
+        if let Some(cp) = self.checkpoints() {
+            cp.note_other(chat, OtherKind::Moved, from, Some(to));
         }
     }
 
@@ -547,6 +568,7 @@ impl FilesServer {
                     seen.files
                         .retain(|(_, p), _| !Path::new(p).starts_with(from));
                 }
+                self.note_moved(chat.chat_id, from, &to);
                 ToolOutput::text(format!("Moved {shown_from} to {shown_to}."))
             }
             Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices && from.is_file() => {
@@ -554,9 +576,12 @@ impl FilesServer {
                 match std::fs::copy(from, &to) {
                     Ok(n) if Some(n) == std::fs::metadata(from).ok().map(|m| m.len()) => {
                         match std::fs::remove_file(from) {
-                            Ok(()) => ToolOutput::text(format!(
-                                "Moved {shown_from} to {shown_to} (copied to the other drive, then removed)."
-                            )),
+                            Ok(()) => {
+                                self.note_moved(chat.chat_id, from, &to);
+                                ToolOutput::text(format!(
+                                    "Moved {shown_from} to {shown_to} (copied to the other drive, then removed)."
+                                ))
+                            }
                             Err(e) => ToolOutput::error(format!(
                                 "copied {shown_from} to {shown_to}, but could not remove the original: {}",
                                 io_reason(&e)
@@ -700,6 +725,36 @@ mod tests {
     }
 
     /// Create, move, rename and delete: the organising a model does in Full access.
+    #[tokio::test]
+    async fn a_deleted_folder_goes_to_the_trash_and_a_move_is_listed() {
+        let s = setup();
+        let cp = crate::checkpoint::Checkpoints::new(s.app.join("cp"));
+        let holding = s._dir.path().join("holding");
+        let fs = FilesServer::default()
+            .with_checkpoints(cp.clone())
+            .with_disposal(Disposal::Folder(holding.clone()));
+        std::fs::create_dir_all(s.root.join("old")).unwrap();
+        std::fs::write(s.root.join("old/f.txt"), "x").unwrap();
+        std::fs::write(s.root.join("m.txt"), "m").unwrap();
+        let _turn = cp.begin_turn(1, 1);
+        cp.set_first_message(1, 2);
+        let (_, text) = ok(run(&fs, &s.chat, "delete_folder", json!({"path": "old"})).await);
+        assert!(text.contains("to the Trash"), "{text}");
+        assert!(!s.root.join("old").exists());
+        assert_eq!(std::fs::read_dir(&holding).unwrap().count(), 1);
+        ok(run(
+            &fs,
+            &s.chat,
+            "move_path",
+            json!({"from": "m.txt", "to": "n.txt"}),
+        )
+        .await);
+        let listed = cp.replies(1);
+        let kinds: Vec<_> = listed[0].others.iter().map(|o| o.kind).collect();
+        assert_eq!(kinds, [OtherKind::FolderDeleted, OtherKind::Moved]);
+        assert!(listed[0].files.is_empty());
+    }
+
     #[tokio::test]
     async fn folders_are_created_moved_and_deleted() {
         let s = setup();

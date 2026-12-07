@@ -321,6 +321,7 @@ async fn message_dto(state: &AppState, m: &store::Message) -> AppResult<MessageD
         tool_result: tool_result_of(&m.content),
         mentions: crate::mentions::mention_refs(&m.content),
         carried_from: carried_from_of(&m.content),
+        changes: None,
     })
 }
 
@@ -439,6 +440,18 @@ pub async fn get_chat(
     for m in &path {
         messages.push(message_dto(&state, m).await?);
     }
+    // [0.4.0 B1] What each reply on the shown branch did to files, on its first message.
+    {
+        let cp = state.checkpoints.clone();
+        let replies = tokio::task::spawn_blocking(move || cp.replies(chat_id.0))
+            .await
+            .unwrap_or_default();
+        for r in replies {
+            if let Some(m) = messages.iter_mut().find(|m| m.id.0 == r.first_message_id) {
+                m.changes = Some(r.into());
+            }
+        }
+    }
     let mut dto = chat_dto(&chat);
     // [0.0.4 profile] Thinking as the next turn has it: the user's choice, else the
     // model's tested settings, else on.
@@ -535,6 +548,9 @@ pub async fn delete_chat(
         }
     }
     state.store.delete_chat(chat_id).await?;
+    // [0.4.0 B1] The copies kept for undoing its file changes go with it.
+    let cp = state.checkpoints.clone();
+    let _ = tokio::task::spawn_blocking(move || cp.delete_chat(chat_id.0)).await;
     Ok(())
 }
 
@@ -1591,6 +1607,20 @@ mod tests {
         let body = body.split_once('{').unwrap().1;
         let first = body.lines().map(str::trim).find(|l| !l.is_empty()).unwrap();
         assert_eq!(first, "crate::commands::only_main_window(window.label())?;");
+    }
+
+    /// [0.4.0 B1] A message carries `changes` only when its reply changed files, and the
+    /// webview calls the undo command by this name.
+    #[test]
+    fn the_message_dto_carries_changes_only_when_there_are_some() {
+        let src = include_str!("dto.rs").replace("\r\n", "\n");
+        assert!(src.contains(
+            "#[serde(skip_serializing_if = \"Option::is_none\")]\n    pub changes: Option<ReplyChangesDto>,"
+        ));
+        assert!(
+            include_str!("../../src/lib/ipc.ts")
+                .contains("invoke<UndoReport>(\"undo_reply_changes\", { chatId, firstMessageId })")
+        );
     }
 
     /// [0.0.7 P6] `copyAttachments` as the webview sends it (src/lib/ipc.ts `CopyAttachments`).

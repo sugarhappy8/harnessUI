@@ -60,6 +60,7 @@ import type {
   ShareSetup,
   ShareStatus,
 } from "./types";
+import type { UndoReport } from "./types";
 
 export interface AppInfo {
   name: string;
@@ -132,6 +133,10 @@ export function regenerate(
   channel.onmessage = onEvent;
   return invoke<void>("regenerate", { chatId, assistantMessageId, onEvent: channel });
 }
+
+/** [0.4.0 B1] Puts back the files the reply that starts with this message changed. */
+export const undoReplyChanges = (chatId: number, firstMessageId: number) =>
+  invoke<UndoReport>("undo_reply_changes", { chatId, firstMessageId });
 
 /** Stops the reply being written. [0.0.7 P6] With a chat, only when the reply is that chat's. */
 export const stopGeneration = (chatId?: number | null) => invoke<void>("stop_generation", { chatId: chatId ?? null });

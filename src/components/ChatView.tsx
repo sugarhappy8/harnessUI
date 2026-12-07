@@ -32,6 +32,8 @@ import { INPUT_DELAY_MS } from "../lib/useInputDelay";
 import { usePageVisible, usePoll } from "../lib/usePoll";
 import { modelRefName } from "../lib/modelName";
 import type { MessageDto, ModelBusy, ModelOption, ToolResultDto } from "../lib/types";
+import { changesToReplace, type Replaced } from "../lib/replyChanges";
+import { AgainDialog, ReplyChangesRow } from "./ReplyChanges";
 
 // The chat's page since 0.3.0 Task C2: the section's grey page (`studio-page` on the root, as
 // Studio's and Voice's), with the faint glow of the accent behind the messages. The messages,
@@ -84,6 +86,25 @@ function continuesReply(shown: MessageDto[], i: number): boolean {
 
 /** [0.3.0 C2] How such a step follows the one above it: closely, the turns' own gap taken back. */
 const CONTINUES = " -mt-4.5";
+
+/** [0.4.0 B1] The row under the last step of a reply that changed files: the reply is the run of
+ *  assistant messages `steps` ends with, and its first message holds what it changed. */
+function ReplyChangesUnder(props: { chatId: number; steps: MessageDto[]; busy: boolean }) {
+  let first = props.steps.length - 1;
+  while (first > 0 && props.steps[first - 1]?.role === "assistant") first -= 1;
+  const reply = props.steps.slice(first);
+  const head = reply[0];
+  if (!head?.changes || (head.changes.files.length === 0 && head.changes.others.length === 0)) return null;
+  return (
+    <ReplyChangesRow
+      chatId={props.chatId}
+      firstMessageId={head.id}
+      changes={head.changes}
+      ranCommands={reply.some((m) => m.toolCalls.some((c) => c.name === "run_command"))}
+      busy={props.busy}
+    />
+  );
+}
 
 /** The reply being written. Text arrives many times a second; when rendering it cannot
  *  keep up (a long answer with code), React shows the latest it has finished instead of
@@ -490,8 +511,31 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
   // [WW4 P-4] An edit the app took sends the keyboard to the message box from here: the edited
   // row may have left the list by then (the chat shows the edit's branch), with its edit box
   // and the focus in it.
+  // [0.4.0 B1] Running again over a reply that changed files asks first and lists them; nothing
+  // starts, and no state changes, before the answer.
+  const [again, setAgain] = useState<
+    (Replaced & { kind: "regenerate" | "edit"; answer: (proceed: boolean) => void }) | null
+  >(null);
+  const askAgain = useCallback(
+    (kind: "regenerate" | "edit", fromIndex: number): Promise<boolean> => {
+      const replaced = changesToReplace(messages, fromIndex, kind);
+      if (replaced.files.length === 0 && replaced.others.length === 0 && replaced.commands === 0) return Promise.resolve(true);
+      return new Promise<boolean>((resolve) => {
+        setAgain({
+          ...replaced,
+          kind,
+          answer: (proceed) => {
+            setAgain(null);
+            resolve(proceed);
+          },
+        });
+      });
+    },
+    [messages],
+  );
   const editResend = useCallback(
     async (m: MessageDto, text: string, attachmentIds: number[]) => {
+      if (!(await askAgain("edit", messages.findIndex((x) => x.id === m.id)))) return false;
       const taken = await send(
         text,
         m.parentId,
@@ -503,16 +547,22 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
       if (taken) window.dispatchEvent(new Event("app:focus-input"));
       return taken;
     },
-    [send],
+    [send, askAgain, messages],
   );
   // [WW2 R2-19] Regenerate goes away while the new reply is written: the message box takes the
   // keyboard's place, not the page.
   const onRegenerate = useCallback(
     (id: number) => {
-      window.dispatchEvent(new Event("app:focus-input"));
-      void regenerate(id);
+      void askAgain(
+        "regenerate",
+        messages.findIndex((x) => x.id === id),
+      ).then((proceed) => {
+        if (!proceed) return;
+        window.dispatchEvent(new Event("app:focus-input"));
+        void regenerate(id);
+      });
     },
-    [regenerate],
+    [regenerate, askAgain, messages],
   );
   const onSwitchBranch = useCallback((id: number) => void switchBranch(id), [switchBranch]);
 
@@ -736,6 +786,9 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
                 const view = waiting && stored.status === "running" ? { ...stored, status: "waiting" } : stored;
                 return <ToolCallCard key={c.id} call={view} />;
               })}
+              {detail && !busyHere && m.role === "assistant" && shown[i + 1]?.role !== "assistant" && (
+                <ReplyChangesUnder chatId={detail.chat.id} steps={messages.slice(0, hidden + i + 1)} busy={busy} />
+              )}
               {detail && m.error && MEMORY_ERRORS.has(m.error.code) && (
                 <MemoryErrorActions
                   code={m.error.code}
@@ -917,6 +970,7 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
         onOpenChange={setPromptOpen}
         onSave={(t) => void setSystemPrompt(t)}
       />
+      {again && <AgainDialog kind={again.kind} files={again.files} others={again.others} commands={again.commands} onAnswer={again.answer} />}
     </main>
   );
 }

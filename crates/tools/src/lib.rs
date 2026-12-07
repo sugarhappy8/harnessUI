@@ -4,6 +4,7 @@
 //! policy action with a preview (no side effects) and `call` runs the approved action,
 //! re-checking it immediately before any side effect.
 
+pub mod checkpoint;
 pub mod errors;
 pub mod files;
 pub mod git;
@@ -16,7 +17,8 @@ pub mod skills;
 pub mod symbols;
 pub mod terminal;
 
-pub use files::FilesServer;
+pub use checkpoint::Checkpoints;
+pub use files::{Disposal, FilesServer};
 pub use git::{GitBackend, GitConfig, GitServer, TokenSource};
 pub use skills::{Skill, SkillsServer};
 pub use terminal::{TerminalConfig, TerminalServer, TerminalShell};

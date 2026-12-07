@@ -1106,6 +1106,9 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     // [0.4.0 A3] The preview has one list of chats: carrying a chat over opens that same chat.
     case "continue_in_new_chat":
       return { chat: chatFor(Number(a.chatId)).chat };
+    // 0.4.0 B1: "Undo file changes".
+    case "undo_reply_changes":
+      return { restored: ["/home/me/docs/gpu-notes.md", "/home/me/docs/old-log.txt"], removed: [], skipped: [] };
     case "stop_generation":
       stopReply();
       return null;

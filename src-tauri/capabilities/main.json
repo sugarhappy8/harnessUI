@@ -37,6 +37,7 @@
     "allow-send-message",
     "allow-regenerate",
     "allow-continue-in-new-chat",
+    "allow-undo-reply-changes",
     "allow-stop-generation",
     "allow-running-turn",
     "allow-kill-command",

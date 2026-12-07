@@ -909,7 +909,8 @@ fn full_access_adds_one_paragraph_to_the_preamble() {
         "{on_text}"
     );
     assert!(on_text.contains("Only the app's own folders are out of reach."));
-    assert!(on_text.contains("do not go to the trash"));
+    assert!(on_text.contains("go to the Trash, and the app keeps a copy of each file"));
+    assert!(!on_text.contains("do not go to the trash"));
     // Without the paragraph and the folders, the two are the same.
     let paragraph_end = on_text.find("Tool results arrive").unwrap();
     let paragraph_start = on_text.find("Full access is on:").unwrap();

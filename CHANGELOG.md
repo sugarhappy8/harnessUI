@@ -11,6 +11,8 @@ All notable changes, by milestone. Dates are UTC.
 - Nothing for these leaves the computer: the notices, the progress and the remembered window use only the operating system.
 - **Stop one command.** A running terminal card has a *Stop this command* button. It ends that command and the programs it started, and nothing else: the reply goes on, and the model is told you stopped it. The card reads "Stopped by you". *Stop* still ends the whole reply.
 - **Another search service in one click.** When the search service refuses a search or limits you, the search card offers the other services you have set up. Nothing changes until you click, and the search is not run again for you.
+- **Undo what the model changed.** Before a reply changes a file, the app keeps a copy on this computer. A reply that changed files shows *Undo file changes*, which lists the files first and puts each back as it was. A file you changed yourself afterwards is left alone. Copies are kept 30 days (2 GiB at most) and are removed with the chat. Commands the model runs still can't be undone.
+- **Regenerate and Edit and resend ask first** when the reply they replace changed files, and list them.
 
 ### Changed
 - **Wording for the website's Voice privacy policy and terms is written.** `docs/dev/0.4.0/a1-website-wording.md` says what Voice keeps, where, the AI label in each WAV file and the consent you tick before a voice is made; the website is a separate repository, so it changes in its own pull request, which is merged on release day.
@@ -22,6 +24,7 @@ All notable changes, by milestone. Dates are UTC.
 - **Voice's Get models marks a Top pick.**
 - **Smaller fixes in the header.** The Thinking switch always says *Thinking on* or *Thinking off*, and with no chat open the header names the loaded model instead of *Choose a model*.
 - **First run says what each model is good for.** Each suggested model now leads with what it is good for and the size of its download ("Good for coding · 12.0 GB download"); the file type, licence and memory it needs are on a smaller line under it, and the model you pick shows the publisher's own words about it. The "not yet tested on real hardware" note shows once, or only on the rows it is true for, the choice buttons use the app's colour, and a closing card names Chat, Studio and Voice and the Models button. No model is marked tested yet, so none is chosen for you.
+- **Deleted files go to the Trash.** `delete_file` and `delete_folder` no longer remove for good; if the Trash cannot be used, nothing is deleted.
 
 ### Fixed
 - **A model server that turns down tools no longer ends the reply.** When a model server you connected (not the built-in one) rejects a request because of its tools, harnessUI tries that request once more with its built-in tools only and says so in the chat. Nothing you already approved is run again.

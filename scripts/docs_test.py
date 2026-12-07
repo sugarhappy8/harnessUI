@@ -1323,5 +1323,51 @@ class Notifications0_4_0Docs(unittest.TestCase):
         self.assertIn("Tell me when something finishes", read("src/lib/words.ts"))
 
 
+class UndoDocs(unittest.TestCase):
+    """What the docs say about undoing a reply's file changes and about the Trash (0.4.0 B1) is
+    what the code does: the limits are read from checkpoint.rs, the files named exist, and no doc
+    still says deleted files skip the trash."""
+
+    CHECKPOINT = "crates/tools/src/checkpoint.rs"
+
+    def rust_number(self, name: str) -> str:
+        found = re.search(rf"pub const {name}: \w+ =\s*([^;]+);", read(self.CHECKPOINT))
+        if found is None:
+            raise AssertionError(f"{self.CHECKPOINT}: no `pub const {name}`")
+        return found.group(1).strip()
+
+    def test_the_limits_the_docs_state_are_the_code_s(self):
+        self.assertEqual(self.rust_number("MAX_FILE_BYTES"), "100 * 1024 * 1024")
+        self.assertEqual(self.rust_number("KEEP_MS"), "30 * 24 * 60 * 60 * 1000")
+        self.assertEqual(self.rust_number("MAX_TOTAL_BYTES"), "2 * 1024 * 1024 * 1024")
+        bullet = paragraph(section("### 9.3 Built-in servers"), "- *Deletes go to the Trash")
+        for stated in ("100 MiB", "30 days", "2 GiB"):
+            self.assertIn(stated, bullet)
+
+    def test_the_architecture_names_files_that_exist(self):
+        bullet = paragraph(section("### 9.3 Built-in servers"), "- *Deletes go to the Trash")
+        for path in backticked(bullet):
+            if path.startswith("crates/"):
+                self.assertTrue((ROOT / path).is_file(), path)
+        self.assertIn(self.CHECKPOINT, bullet)
+        self.assertIn("crates/tools/src/files.rs", bullet)
+
+    def test_no_doc_says_deleted_files_skip_the_trash(self):
+        for rel in ("ARCHITECTURE.md", "SECURITY.md", "README.md", "crates/agent/src/prompt.rs"):
+            self.assertNotIn("do not go to the trash", flat(read(rel)), rel)
+
+    def test_the_replacing_text_does_not_promise_an_app_note(self):
+        text = flat(read("ARCHITECTURE.md"))
+        self.assertNotIn("the new turn starts with an app note listing them", text)
+        self.assertIn("the app lists them and asks before running again", text)
+
+    def test_security_says_the_copies_stay_here_and_go_with_the_chat(self):
+        text = flat(read("SECURITY.md"))
+        self.assertIn("the app keeps a copy of each file the model changes or deletes", text)
+
+    def test_the_trash_crate_is_in_the_dependency_table(self):
+        self.assertRegex(read("ARCHITECTURE.md"), r"\| `trash` \| 5\.4 \|")
+
+
 if __name__ == "__main__":
     unittest.main()

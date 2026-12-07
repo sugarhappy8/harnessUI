@@ -3,7 +3,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const core = vi.hoisted(() => ({ invoke: vi.fn(), Channel: class {} }));
 vi.mock("@tauri-apps/api/core", () => core);
 
-import { killCommand, loadLocalModel, modelLoadInfo, previewModelLoadSettings, reloadLocalModel, unloadModel } from "./ipc";
+import {
+  killCommand,
+  loadLocalModel,
+  modelLoadInfo,
+  previewModelLoadSettings,
+  reloadLocalModel,
+  undoReplyChanges,
+  unloadModel,
+} from "./ipc";
 
 const replaced = { code: "load_replaced", message: "Replaced.", hint: "", details: "" };
 
@@ -89,5 +97,15 @@ describe("ending one command", () => {
     core.invoke.mockResolvedValue(true);
     await expect(killCommand(4, "c1")).resolves.toBe(true);
     expect(core.invoke).toHaveBeenLastCalledWith("kill_command", { chatId: 4, callId: "c1" });
+  });
+});
+
+describe("undoing a reply's file changes", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  it("calls undo_reply_changes with the chat and the reply's first message", async () => {
+    core.invoke.mockResolvedValue({ restored: [], removed: [], skipped: [] });
+    await undoReplyChanges(4, 12);
+    expect(core.invoke).toHaveBeenLastCalledWith("undo_reply_changes", { chatId: 4, firstMessageId: 12 });
   });
 });

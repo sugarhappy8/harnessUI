@@ -49,6 +49,7 @@ import type {
   UsageNow,
   Verdict,
 } from "./types";
+import type { UndoReport } from "./types";
 
 /** Backends in plain words (D4). */
 export const BACKEND_WORDS: Record<BackendKind, string> = {
@@ -3907,4 +3908,64 @@ export const SEARCH_FALLBACK = {
   none: "No other search service is set up. Add a key or a SearXNG address in Settings.",
   openSettings: "Open search settings",
   failed: "The search service could not be changed. Try again, or change it in Settings.",
+} as const;
+
+/** [0.4.0 B1] Undoing what a reply changed in files ("Undo file changes" under the reply). */
+export const UNDO = {
+  summary: (n: number) => (n === 1 ? "This reply changed 1 file" : `This reply changed ${n} files`),
+  button: "Undo file changes",
+  title: "Undo this reply's file changes?",
+  intro: "These files go back to how they were before this reply:",
+  created: "Made by this reply. It goes to the Trash.",
+  edited: "Changed by this reply. The earlier version comes back.",
+  deleted: "Deleted by this reply. It comes back.",
+  noCopy: "No copy was kept, so this one can't be undone.",
+  commands: "Commands this reply ran can't be undone here.",
+  confirm: "Undo changes",
+  keep: "Keep changes",
+  undone: "File changes undone",
+  /** One line after an undo: "Put back 2 files. Moved 1 to the Trash. Left 1 alone: it changed after this reply." */
+  report: (r: UndoReport): string => {
+    const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+    const parts: string[] = [];
+    if (r.restored.length > 0) parts.push(`Put back ${files(r.restored.length)}.`);
+    if (r.removed.length > 0) parts.push(`Moved ${r.removed.length} to the Trash.`);
+    const left = r.skipped.filter((s) => s.why !== "alreadyUndone");
+    if (left.length > 0) {
+      const why = [...new Set(left.map((s) => UNDO.skipped[s.why]))].join("; ");
+      parts.push(`Left ${left.length} alone: ${why}.`);
+    }
+    return parts.join(" ");
+  },
+  skipped: {
+    changedSince: "it changed after this reply",
+    noCopy: "no copy was kept",
+    copyMissing: "its saved copy is gone",
+    alreadyUndone: "already undone",
+    failed: "it could not be written",
+  },
+  othersOnly: (n: number) => (n === 1 ? "This reply moved or deleted 1 item" : `This reply moved or deleted ${n} items`),
+  folderDeleted: "Folder moved to the Trash. Restore it from the Trash.",
+  moved: "Moved. Move it back yourself.",
+} as const;
+
+/** [0.4.0 B1] The question before Regenerate or Edit and resend runs again over a reply that
+ *  changed files. */
+export const AGAIN = {
+  titleRegenerate: "Run this reply again?",
+  titleEdit: "Send the edited message?",
+  bodyRegenerate:
+    "The reply you are replacing changed files on this computer. Running again does not undo that.",
+  bodyEdit:
+    "The replies after this message changed files on this computer. Sending the edit does not undo that.",
+  filesIntro: (n: number) => (n === 1 ? "1 file it changed:" : `${n} files it changed:`),
+  othersIntro: "Folders it deleted or things it moved:",
+  commands: (n: number) =>
+    n === 1
+      ? "It also ran 1 command, which can't be undone here."
+      : `It also ran ${n} commands, which can't be undone here.`,
+  tip: "To put the files back first, cancel and use Undo file changes under the reply.",
+  runRegenerate: "Run again",
+  runEdit: "Send edit",
+  cancel: "Cancel",
 } as const;

@@ -67,6 +67,44 @@ export interface MessageDto {
   /** [0.4.0 A3] The first line of a chat made by "Summarise and continue in a new chat": the
    *  title of the chat it carries on from. Shown as a note of the app, not as a message. */
   carriedFrom?: string | null;
+  /** For the first message of a reply that changed files: what it changed. */
+  changes?: ReplyChanges;
+}
+
+/** What a reply did to files on this computer. */
+export interface ReplyChanges {
+  files: ChangedFile[];
+  /** Things the reply did that "Undo file changes" does not undo. */
+  others: OtherChange[];
+  undone: boolean;
+}
+
+export interface ChangedFile {
+  path: string;
+  /** The file's own name, without the folders. */
+  name: string;
+  change: "created" | "edited" | "deleted";
+  /** A copy was kept, so it can be put back. */
+  copy: boolean;
+  trashed: boolean;
+  undone: boolean;
+}
+
+export interface OtherChange {
+  kind: "folderDeleted" | "moved";
+  path: string;
+  to: string | null;
+}
+
+/** What "Undo file changes" did. */
+export interface UndoReport {
+  restored: string[];
+  removed: string[];
+  skipped: {
+    path: string;
+    why: "changedSince" | "noCopy" | "copyMissing" | "alreadyUndone" | "failed";
+    detail: string | null;
+  }[];
 }
 
 export interface ToolCallDto {
