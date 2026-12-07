@@ -2,6 +2,12 @@
 
 All notable changes, by milestone. Dates are UTC.
 
+## 0.4.0 (unreleased)
+
+### Changed
+- **Tool cards use plain words.** A card says "Read a file" or "Run a command" with an icon for its kind, instead of `read_file` in code font; the real name is in the tooltip and in the opened card. A tool from an MCP server shows the server's own title for it when it gives one. A failed card says why in one line without being opened. The reply speed (such as "40.6 tokens/s") is now a tooltip on a small gauge under the reply.
+- **The approval buttons say what they do.** "Allow for this chat" is now "Allow this tool in this chat", and "Allow all in this chat" is "Allow everything in this chat", each with a line under it saying what it covers and for how long. When the app asks has not changed.
+
 ## 0.3.1 (2026-12-06)
 
 Chat, Studio and Voice are now tabs. In 0.3.0 Studio and Voice were small icon buttons in the sidebar, which did not say what they were, and the home page did not explain them. This release shows the three sections as labelled tabs, and the home page has a tabbed section that explains each one.

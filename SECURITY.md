@@ -70,9 +70,9 @@ order is:
    card labelled "recovered from text".
 5. Untrusted content in this turn and an outbound action → a card that says why.
 6. A grant for this chat covers it → allowed and logged as "allowed by grant".
-7. Otherwise → a card with *Allow once*, *Allow for this chat* and *Deny*.
+7. Otherwise → a card with *Allow once*, *Allow this tool in this chat* and *Deny*.
 
-*Allow for this chat* grants live in memory only: they end when the app quits or when you
+*Allow this tool in this chat* grants live in memory only: they end when the app quits or when you
 choose *Tools → Forget everything I allowed in this chat*, and are never written to disk.
 A card that offers only *Allow once* can never create a grant, whatever answer reaches it.
 Stop (the button, Esc or the global hotkey) closes an open card and cancels the call.
@@ -168,7 +168,7 @@ can check what a model then does with the copy.
   Lottie animations and small videos the page loaded, its scripts as `.txt` files,
   `animations.json`, screenshots and `report.md`. At most 300 MB and 2,000 files, and no file
   over 25 MB; what was left out is listed with the reason. Saving is a write: in Ask first a
-  card says what, where and how much, and *Allow for this chat* covers that site into that
+  card says what, where and how much, and *Allow this tool in this chat* covers that site into that
   folder only. A folder outside the approved ones, the app's own folders and skill folders
   are refused in every mode; a `.git`, ssh or autostart folder always asks. The folder is
   checked again just before writing, every file is created new, and file names come from
@@ -355,7 +355,7 @@ new chat, and helpers (subagents) never get it.
   their full paths. A program inside an approved folder is refused (a project could have
   put it there), and before each run the file must still be the same file.
 - **Ask first and Allow all:** every hand-off shows a card with *Allow once* and *Deny*,
-  even after *Allow for this chat* and whether or not the model read outside content. The
+  even after *Allow this tool in this chat* and whether or not the model read outside content. The
   card names the program, the folder, what the app may read or change, that the task runs
   online with your account and uses your plan or credit, and that what the program reads is
   sent to Anthropic (Claude Code) or OpenAI (Codex). When the program is set up to use the
@@ -422,8 +422,8 @@ pointed at, in any mode.
 
 **What it reaches in each mode:**
 
-- **Ask first:** opening or checking a file asks (*Allow once*, *Allow for this chat*,
-  *Deny*). *Allow for this chat* covers rea opening other files in that approved folder in
+- **Ask first:** opening or checking a file asks (*Allow once*, *Allow this tool in this chat*,
+  *Deny*). *Allow this tool in this chat* covers rea opening other files in that approved folder in
   this chat, nothing else; a grant to read files does not cover rea, and the other way
   round. Further questions about the file already open need no card.
 - **Allow all:** files in the chat's approved folders open without a card.
