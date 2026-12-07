@@ -22,7 +22,8 @@ The release waits for all of these (the plan's one gate is Task L17). Nothing in
       legal review before release").
 - [ ] **The website goes with it.** The website's privacy and terms pull request (the
       `harnessUI-website` repository, the branch of the same name) is merged on release day,
-      with the terms' "0.0.x are early test builds" line brought up to date.
+      with the terms' "0.0.x are early test builds" line brought up to date, and with the
+      Voice wording of [a1-website-wording.md](../0.4.0/a1-website-wording.md) added (0.4.0).
 - [ ] **The CHANGELOG's 0.1.0 heading carries the release day.**
 - [ ] **The updater key is in the repository's secrets**, as for every release since 0.0.8.
 

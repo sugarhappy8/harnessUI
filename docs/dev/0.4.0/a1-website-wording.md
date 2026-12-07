@@ -27,7 +27,7 @@ Before harnessUI makes a voice from recordings you must confirm: "This is my voi
 
 Replace "Versions 0.0.x are early test builds" with:
 
-Versions 0.3.x are early releases. The installers are not signed yet, so your system asks for the usual confirmation the first time you open one; the README says what to click.
+harnessUI is in early releases (versions before 1.0). The installers are not signed yet, so your system asks for the usual confirmation the first time you open one; the README says what to click.
 
 Owner: adjust this sentence once code signing (A7) is decided. Do not claim signing before it exists.
 

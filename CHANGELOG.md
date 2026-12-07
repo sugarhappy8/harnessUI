@@ -5,7 +5,7 @@ All notable changes, by milestone. Dates are UTC.
 ## 0.4.0 (unreleased)
 
 ### Changed
-- **The website's privacy policy and terms cover Voice.** They say what Voice keeps, where, the AI label in each WAV file, and the consent you tick before a voice is made; the FAQ no longer calls current versions early test builds.
+- **Wording for the website's Voice privacy policy and terms is written.** `docs/dev/0.4.0/a1-website-wording.md` says what Voice keeps, where, the AI label in each WAV file and the consent you tick before a voice is made; the website is a separate repository, so it changes in its own pull request, which is merged on release day.
 
 ## 0.3.1 (2026-12-06)
 

@@ -1026,6 +1026,15 @@ class VoiceDocs(unittest.TestCase):
         wording = flat(read("docs/dev/0.4.0/a1-website-wording.md"))
         for const, rel in (("CONSENT_TEXT", "reference.rs"), ("CONSENT_WARNING", "reference.rs"), ("AI_COMMENT", "wav.rs"), ("SOFTWARE", "wav.rs")):
             self.assertIn(rust_str(f"crates/voice/src/{rel}", const), wording, f"website wording: quote {const} whole")
+        # The reference length and the default folder, as the code has them.
+        source = read("crates/voice/src/reference.rs")
+        low = re.search(r"pub const MIN_REFERENCE_SECONDS: f64 = (\d+)\.0;", source)
+        high = re.search(r"pub const MAX_REFERENCE_SECONDS: f64 = (\d+)\.0;", source)
+        self.assertTrue(low and high, "reference.rs: MIN/MAX_REFERENCE_SECONDS")
+        self.assertIn(f"a short reference of {low.group(1)} to {high.group(1)} seconds", wording)
+        self.assertIn("(`<home>/harnessUI/voice`)", read("src-tauri/src/voice/clips.rs"))
+        self.assertIn("`harnessUI/voice` in your home folder by default", wording)
+        self.assertNotIn("0.3.x", wording)
 
     def test_security_and_the_readme_agree_that_nothing_read_aloud_is_kept(self):
         sentences = re.split(r"(?<=[.!?])\s+", flat(self.part("SECURITY.md")))
