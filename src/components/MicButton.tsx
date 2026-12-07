@@ -1,0 +1,223 @@
+import { type RefObject, useEffect, useRef } from "react";
+import { Loader2, Mic, Square, X } from "lucide-react";
+import { openVoiceModels } from "../lib/openVoice";
+import { DICTATE } from "../lib/words";
+import { type DictateWhere, useDictate } from "../store/dictate";
+import { COMPOSER_CHIP } from "./studio/styles";
+import { FOCUS_RING } from "./ui/styles";
+
+// Speaking instead of typing (0.4.0, roadmap B2 step 1), for a text box: the microphone button,
+// the line under the box while it listens or after, and the hold-to-talk keys (Ctrl+Shift+Space,
+// ⌘+Shift+Space on a Mac, held while the box has the keyboard). The words heard go into the box
+// at the caret, for the person to check; nothing is ever sent by itself.
+
+const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+
+/** "0:07" for 7.4 seconds. */
+export function clock(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+/** `value` with `words` put in place of its selection `start`..`end`, a space either side
+ *  where the neighbour is not one already; and where the caret goes after them. */
+export function insertSpoken(value: string, start: number, end: number, words: string): { value: string; caret: number } {
+  const text = words.trim();
+  if (text === "") return { value, caret: end };
+  const before = value.slice(0, start);
+  const after = value.slice(end);
+  const lead = before !== "" && !/\s$/.test(before) ? " " : "";
+  const tail = after !== "" && !/^\s/.test(after) ? " " : "";
+  const inserted = `${lead}${text}${tail}`;
+  return { value: before + inserted + after, caret: before.length + lead.length + text.length };
+}
+
+/** Puts `words` into `box` at its caret through `set` (the box's own state), then gives the
+ *  box the keyboard back with the caret after them. */
+export function placeSpoken(box: HTMLTextAreaElement | null, words: string, set: (value: string) => void): void {
+  const value = box?.value ?? "";
+  const start = box?.selectionStart ?? value.length;
+  const end = box?.selectionEnd ?? value.length;
+  const next = insertSpoken(value, start, end, words);
+  set(next.value);
+  requestAnimationFrame(() => {
+    if (!box) return;
+    box.focus();
+    box.setSelectionRange(next.caret, next.caret);
+  });
+}
+
+/** What the box does with the words heard: puts them in, then says to check them. */
+function useDeliver(where: DictateWhere, box: RefObject<HTMLTextAreaElement | null>, set: (value: string) => void) {
+  const latest = useRef(set);
+  useEffect(() => {
+    latest.current = set;
+  }, [set]);
+  return (text: string) => {
+    placeSpoken(box.current, text, (v) => latest.current(v));
+    useDictate.getState().say(where, DICTATE.checkIt);
+  };
+}
+
+/** The microphone button. */
+export function MicButton(props: {
+  where: DictateWhere;
+  box: RefObject<HTMLTextAreaElement | null>;
+  /** Writes the box's new text (the words put in at the caret). */
+  setText: (value: string) => void;
+}) {
+  const { where } = props;
+  const phase = useDictate((s) => s.phase);
+  const mine = useDictate((s) => s.where === where);
+  const deliver = useDeliver(where, props.box, props.setText);
+  const status = useDictate((s) => s.status);
+
+  // Knows on its first showing whether a speech model is here, so the first press is quick.
+  useEffect(() => {
+    if (useDictate.getState().status === null) void useDictate.getState().refresh();
+  }, []);
+
+  const recording = phase === "recording" && mine;
+  const working = phase === "working" && mine;
+  // Another box is recording, or turning its words into text: one at a time.
+  const elsewhere = phase !== "idle" && !mine;
+  const label = recording ? DICTATE.button.stop : working ? DICTATE.button.working : DICTATE.button.speak;
+
+  function press() {
+    const store = useDictate.getState();
+    if (recording) void store.finish();
+    else if (phase === "idle") void store.start(where, deliver);
+  }
+
+  return (
+    <button
+      type="button"
+      data-dictate-button={where}
+      aria-label={label}
+      aria-pressed={recording}
+      aria-busy={working || undefined}
+      title={recording || working ? label : `${label} (${DICTATE.shortcut(isMac)})`}
+      data-dictate-ready={status === null ? undefined : status.installed !== null}
+      disabled={working || elsewhere}
+      onClick={press}
+      className={`${COMPOSER_CHIP} w-8 justify-center px-0 disabled:opacity-60 ${
+        recording ? "text-danger" : "text-fg-muted hover:text-fg"
+      }`}
+    >
+      {working ? (
+        <Loader2 size={16} className="animate-spin" aria-hidden />
+      ) : recording ? (
+        <Square size={13} fill="currentColor" aria-hidden />
+      ) : (
+        <Mic size={16} aria-hidden />
+      )}
+    </button>
+  );
+}
+
+/** The line under a box: "Listening... 0:07" while it records, "Turning your speech into
+ *  text..." after, else what happened last (with *Get the speech model* when it is missing). */
+export function DictateLine(props: { where: DictateWhere }) {
+  const { where } = props;
+  const phase = useDictate((s) => (s.where === where ? s.phase : "idle"));
+  const seconds = useDictate((s) => s.seconds);
+  const notice = useDictate((s) => (s.notice?.where === where ? s.notice : null));
+  if (phase === "recording") {
+    return (
+      <span data-dictate-line="listening" className="text-fg-muted">
+        <span className="font-medium text-danger">{DICTATE.listening(clock(seconds))}</span> {DICTATE.listeningHint}
+      </span>
+    );
+  }
+  if (phase === "working") {
+    return (
+      <span data-dictate-line="working" className="text-fg-muted">
+        {DICTATE.turning}
+      </span>
+    );
+  }
+  if (notice === null) return null;
+  return (
+    <span data-dictate-line={notice.kind} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span className={notice.kind === "error" ? "text-danger" : notice.kind === "needModel" ? "text-warning" : "text-fg-muted"}>
+        {notice.text}
+      </span>
+      {notice.kind === "needModel" && (
+        <button
+          type="button"
+          onClick={() => {
+            useDictate.getState().dismissNotice();
+            openVoiceModels();
+          }}
+          className={`-mx-1 rounded-md px-1 text-accent underline ${FOCUS_RING}`}
+        >
+          {DICTATE.getModel}
+        </button>
+      )}
+      <button
+        type="button"
+        aria-label={DICTATE.dismiss}
+        onClick={() => useDictate.getState().dismissNotice()}
+        className={`grid size-5 shrink-0 place-items-center rounded-md text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
+      >
+        <X size={12} aria-hidden />
+      </button>
+    </span>
+  );
+}
+
+/** Whether `e` is the hold-to-talk chord: Ctrl (⌘) + Shift + Space. */
+export function isDictateChord(e: Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "shiftKey" | "code" | "key">): boolean {
+  return (e.ctrlKey || e.metaKey) && e.shiftKey && (e.code === "Space" || e.key === " ");
+}
+
+/** The hold-to-talk keys on `box`: the chord held starts a recording for it, letting go of any
+ *  of its keys (or the window losing the keyboard) finishes it, and Esc throws it away. */
+export function useDictateKeys(
+  where: DictateWhere,
+  box: RefObject<HTMLTextAreaElement | null>,
+  setText: (value: string) => void,
+): void {
+  const deliver = useDeliver(where, box, setText);
+  const latest = useRef(deliver);
+  useEffect(() => {
+    latest.current = deliver;
+  });
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    // Started by the keys (a click's recording is not finished by a key going up).
+    let held = false;
+    const finish = () => {
+      if (!held) return;
+      held = false;
+      void useDictate.getState().finish();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      const store = useDictate.getState();
+      if (e.key === "Escape" && store.phase !== "idle" && store.where === where) {
+        e.preventDefault();
+        e.stopPropagation();
+        held = false;
+        store.cancel();
+        return;
+      }
+      if (!isDictateChord(e)) return;
+      e.preventDefault();
+      if (e.repeat || store.phase !== "idle") return;
+      held = true;
+      void store.start(where, (text) => latest.current(text));
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (held && (e.code === "Space" || e.key === " " || e.key === "Control" || e.key === "Meta" || e.key === "Shift")) finish();
+    };
+    el.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", finish);
+    return () => {
+      el.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", finish);
+    };
+  }, [box, where]);
+}

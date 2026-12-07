@@ -9,6 +9,7 @@ import { useTokenSaved } from "../studio/ModelCard";
 import { SearchBox } from "../studio/ModelSearch";
 import { MODEL_GRID, SECONDARY_BUTTON } from "../studio/styles";
 import { FOCUS_RING } from "../ui/styles";
+import { DictateSection } from "./DictateCard";
 import { GetModelsWhy } from "./EmptyStates";
 import { ResultCard } from "./ModelCard";
 import { ModelDetail } from "./ModelDetail";
@@ -122,9 +123,13 @@ export function GetModelsView() {
         </p>
       </div>
       {asked.query === "" ? (
-        <Section title={VOICE.getModels.suggested} icon={Sparkles}>
-          <SuggestedModels />
-        </Section>
+        <>
+          <Section title={VOICE.getModels.suggested} icon={Sparkles}>
+            <SuggestedModels />
+          </Section>
+          {/* [0.4.0 B2] The speech model, for speaking instead of typing. */}
+          <DictateSection />
+        </>
       ) : (
         <Section title={VOICE.search.results} icon={TrendingUp}>
           {asked.error !== null ? (

@@ -617,6 +617,54 @@ function outputById(id: string) {
   return null;
 }
 
+// ---- speaking instead of typing (0.4.0, roadmap B2) ---------------------------------------
+
+/** `?dictate=none`: the speech model is not on this computer yet (a press says where to get it,
+ *  and Voice → Get models offers it). `?dictate=quiet`: every recording is heard as silence, in
+ *  the backend's words. `?dictate=nooffer`: the catalog offers no speech model. No flag: it is
+ *  installed, and every recording or audio file turns into the same sentence after a moment. */
+const dictateQuery = new URLSearchParams(location.search);
+const dictateFlag = dictateQuery.get("dictate");
+const DICTATE_OFFER = {
+  catalogId: "qwen3-asr-0.6b-q8",
+  name: "Qwen3-ASR 0.6B",
+  why: "Turns your speech into text, in many languages",
+  languagesNote: "30 languages, English and Chinese among them",
+  sizeBytes: 804749536 + 214392544,
+  repo: "ggml-org/Qwen3-ASR-0.6B-GGUF",
+  licence: APACHE,
+};
+const dictate = {
+  installed: dictateFlag !== "none" && dictateFlag !== "nooffer",
+  group: null as string | null,
+};
+/** The backend's words (src-tauri/src/dictate/errors.rs). */
+const DICTATE_ERRORS = {
+  noModel: {
+    code: "dictate_no_model",
+    message: "To type with your voice, get the free speech model first.",
+    nextStep: "Open Voice → Get models and download the speech model. It is a one-time download.",
+    details: "",
+  },
+  nothingHeard: {
+    code: "dictate_nothing_heard",
+    message: "I couldn't hear any words.",
+    nextStep: "Try again, a little closer to the microphone.",
+    details: "",
+  },
+};
+
+/** The speech model's download finished (`window.__preview.finishDictateDownload()`). */
+function finishDictateDownload() {
+  const groupId = dictate.group;
+  if (!groupId) return;
+  dictate.group = null;
+  dictate.installed = true;
+  state.downloads = state.downloads.map((g) => (g.id === groupId ? { ...g, status: "done", bytesDone: g.bytesTotal, bytesPerSecond: null } : g));
+  const done = state.downloads.find((g) => g.id === groupId);
+  if (done) void emit("download-progress", done);
+}
+
 async function handle(cmd: string, args: Args): Promise<unknown> {
   // IPC payloads are untyped here; each case reads the arguments api.ts sends.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1063,6 +1111,38 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return added;
     }
 
+    // ---- speaking instead of typing (0.4.0) ------------------------------------------------
+    case "dictate_status":
+      return {
+        offer: dictateFlag === "nooffer" ? null : DICTATE_OFFER,
+        installed: dictate.installed ? { catalogId: DICTATE_OFFER.catalogId, name: DICTATE_OFFER.name } : null,
+        downloadGroup: dictate.group,
+      };
+    case "dictate_download": {
+      const group = voiceDownload({
+        id: "dictate-group",
+        repo: DICTATE_OFFER.repo,
+        label: DICTATE_OFFER.name,
+        bytesDone: Math.round(DICTATE_OFFER.sizeBytes * 0.3),
+        bytesTotal: DICTATE_OFFER.sizeBytes,
+        voiceModelId: null,
+      });
+      dictate.group = group.id;
+      state.downloads = [group, ...state.downloads.filter((g) => g.id !== group.id)];
+      void emit("download-progress", group);
+      return group.id;
+    }
+    case "dictate_remove":
+      dictate.installed = false;
+      return null;
+    case "dictate_transcribe":
+      if (!dictate.installed) throw DICTATE_ERRORS.noModel;
+      await new Promise((r) => setTimeout(r, 600));
+      if (dictateFlag === "quiet") throw DICTATE_ERRORS.nothingHeard;
+      return { text: "Can you make the summary shorter and add a list of the main points?" };
+    case "dictate_cancel":
+      return null;
+
     // ---- the app shell and chat ------------------------------------------------------------
     case "app_info":
       return { name: "harnessUI", version: "0.1.2", identifier: "app.harnessui", os: "linux", arch: "x86_64", commit: "967f38f" };
@@ -1281,6 +1361,8 @@ export function installMocks() {
     },
     /** Files dropped on the window, as the webview reports them (Task W3: *Make a voice*). */
     dropFiles: (paths: string[]) => emit("tauri://drag-drop", { paths, position: { x: 0, y: 0 } }),
+    /** Speaking instead of typing (0.4.0): the speech model's download finished at once. */
+    finishDictateDownload,
     /** Sends an app event, as the backend would (`studio-progress`, `download-progress`…). */
     emit: (event: string, payload: unknown) => emit(event, payload),
   };

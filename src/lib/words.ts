@@ -3532,6 +3532,64 @@ export const VOICE_SETTINGS = {
   make: VOICE.picker.make,
 } as const;
 
+/** Speaking instead of typing (0.4.0, roadmap B2): the microphone button in the chat box and in
+ *  Voice, the hold-to-talk keys, *Turn into text* on an audio file attached in the chat, and the
+ *  speech model's card in Voice → Get models. The backend's own errors keep their words
+ *  (src-tauri/src/dictate/errors.rs); these are the webview's. */
+export const DICTATE = {
+  button: {
+    speak: "Speak instead of typing",
+    stop: "Stop and turn into text",
+    working: "Turning your speech into text",
+  },
+  /** The button's tooltip: the keys to hold. */
+  shortcut: (mac: boolean) => `Hold ${mac ? "⌘ Shift Space" : "Ctrl Shift Space"} to speak`,
+  /** The keyboard shortcut sheet's row. */
+  shortcutRow: "Hold to speak instead of typing",
+  /** Under the box while it records: "Listening... 0:07". */
+  listening: (time: string) => `Listening... ${time}`,
+  listeningHint: "Click again, or let go of the keys, to finish. Esc throws it away.",
+  turning: "Turning your speech into text...",
+  /** After the words land in the box. */
+  checkIt: "Typed from your voice. Check it before you send.",
+  limit: "Stopped at 5 minutes. Turning what you said into text.",
+  needModel: (size: string) =>
+    `To type with your voice, get the free speech model (${size}) in Voice. It is a one-time download. After that it works with no internet, and your voice stays on this computer.`,
+  /** The button beside `needModel`: opens Voice → Get models. */
+  getModel: "Get the speech model",
+  /** `needModel` while no speech model is offered (the catalog has none this build can use). */
+  noOffer: "Speaking instead of typing needs a speech model, and none is offered right now. Update the app and try again.",
+  downloading: "The speech model is downloading. Try again once it is done.",
+  denied: (mac: boolean) =>
+    mac
+      ? "harnessUI can't use the microphone. Allow it in System Settings > Privacy & Security > Microphone, then try again."
+      : "harnessUI can't use the microphone. Allow it in Settings > Privacy & security > Microphone, then try again.",
+  noMicrophone: "No microphone found. Plug one in and try again.",
+  micBusy: "Another app is using the microphone. Close it there and try again.",
+  micFailed: "The microphone didn't start. Try again.",
+  dismiss: "Dismiss",
+  /** An audio file attached in the chat box. */
+  file: {
+    /** The Attach button's tooltip, now that it takes audio too. */
+    attachTitle: "Attach images, PDFs, text files or audio",
+    turnIntoText: "Turn into text",
+    working: "Turning into text...",
+    remove: (name: string) => `Remove ${name}`,
+    tooBig: (name: string) => `${name} is larger than 32 MB.`,
+    tooMany: (max: number) => `${max} audio files at most. The rest were not added.`,
+  },
+  /** The speech model's card in Voice → Get models. */
+  card: {
+    title: "Speak instead of typing",
+    intro: "Lets you speak instead of typing, in the chat and in Voice. Free, and it works with no internet once it is downloaded.",
+    from: VOICE.card.from,
+    download: VOICE.card.download,
+    installed: VOICE.card.installed,
+    remove: "Remove",
+    removeQuestion: "Remove the speech model? Speaking instead of typing stops working until you download it again.",
+  },
+} as const;
+
 /** The shared controls in `src/components/ui`. */
 export const UI = {
   close: "Close",

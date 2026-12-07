@@ -177,6 +177,20 @@ Reading aloud and the engine:
 - `&voiceengine=processor`: the voice engine runs on the processor while Studio is working, so
   its note shows.
 
+## Speaking instead of typing (0.4.0)
+
+The microphone button sits in the chat box and in Voice's box; the mock answers the dictation
+commands (`dictate_*` in `mock/ipc.ts`). The recorder itself is the browser's: the page asks for
+the real microphone when the button is pressed.
+
+- No flag: the speech model is installed, and every recording or attached audio file turns into
+  the same sentence after a moment.
+- `?dictate=none`: the speech model is not on this computer yet; a press says where to get it,
+  and Voice → Get models offers it. Its download moves by itself, and
+  `__preview.finishDictateDownload()` finishes it.
+- `?dictate=quiet`: every recording is heard as silence, in the backend's words.
+- `?dictate=nooffer`: the catalog offers no speech model, so Get models shows no card for it.
+
 ## Run it
 
 From the repo, with `node_modules` installed:
