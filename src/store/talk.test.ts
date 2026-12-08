@@ -394,6 +394,23 @@ describe("interrupting the reply", () => {
     expect(send).toHaveBeenLastCalledWith("No, tell me about Porto instead");
   });
 
+  it("the interrupted reply ending while the words wait for it is not the new turn's end", async () => {
+    await untilSpeaking();
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(2) });
+    await flush();
+    asked[1]!.answer("What about Porto");
+    await flush();
+    expect(phase()).toBe("thinking");
+    useApp.setState({ generation: null });
+    await flush();
+    vi.advanceTimersByTime(10);
+    expect(send).toHaveBeenLastCalledWith("What about Porto");
+    expect(phase()).toBe("thinking");
+    readingStarted();
+    expect(phase()).toBe("speaking");
+  });
+
   it("a short sound that started over the reply, of under two words, is dropped (most likely its echo)", async () => {
     await untilSpeaking();
     useApp.setState({ generation: null });

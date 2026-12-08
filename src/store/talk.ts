@@ -127,6 +127,9 @@ let strictOn = false;
 let strictStart = false;
 /** Talk's send is on its way (`useApp.send` has not answered): a failure then is the send's. */
 let sending = false;
+/** The reply being written now is the one Talk's send started (not one it interrupted, still
+ *  ending): only its end can pause Talk or bring it back to listening. */
+let ownTurn = false;
 
 /** What a speech engine makes up from a short sound with no words in it (a cough, a door, the
  *  tail of the reply's own echo), normalised (`normaliseWords`). Dropped from an utterance under
@@ -221,6 +224,7 @@ function letGo(): void {
   request = null;
   before = null;
   sending = false;
+  ownTurn = false;
   strictOn = false;
   strictStart = false;
 }
@@ -347,6 +351,8 @@ export const useTalk = create<TalkState>()((set, get) => {
   /** Stops the reading and the reply, and hears what is said (`to`). */
   function interrupt(to: "hearing" | "listening"): void {
     const chatId = get().chatId;
+    // The reply stopped here is not waited for any more: its end says nothing.
+    ownTurn = false;
     // The phase first: the reading stopped below is not the turn's end for `onReadingEnded`.
     go(to);
     strict(false);
@@ -584,8 +590,12 @@ export const useTalk = create<TalkState>()((set, get) => {
           return;
         }
         if (now.approvals !== was.approvals) approvalsChanged();
+        if (sending && was.generation === null && now.generation !== null && now.generation.chatId === get().chatId) ownTurn = true;
         const g = was.generation;
-        if (g !== null && g.chatId === get().chatId && now.generation?.chatId !== g.chatId) turnEnded(g);
+        if (g !== null && g.chatId === get().chatId && now.generation?.chatId !== g.chatId && ownTurn) {
+          ownTurn = false;
+          turnEnded(g);
+        }
       }),
       useStudio.subscribe((now, was) => {
         if (now.view !== was.view && now.view !== "chat") get().end();
