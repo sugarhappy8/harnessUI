@@ -1,0 +1,819 @@
+// Talk mode (0.4.1, design section 2): listening -> hearing -> turning -> thinking -> speaking ->
+// listening, with interrupts, approvals, needs, pauses and ends; nothing sent or played once
+// Talk ended, and no loop on a failure.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Listener, ListenerOptions } from "../lib/talk/listener";
+import type { VadEvent } from "../lib/talk/vad";
+import type { ApprovalRequest, ChatDetail, ErrorInfo, MessageDto } from "../lib/types";
+import type { DictateStatus } from "../lib/dictate/types";
+
+const ipcMock = vi.hoisted(() => ({
+  isTauri: () => false,
+  getChat: vi.fn(),
+  listChats: vi.fn(async () => []),
+  sendMessage: vi.fn(),
+  stopGeneration: vi.fn(async () => undefined),
+}));
+vi.mock("../lib/ipc", () => ipcMock);
+vi.mock("../components/voice/api");
+
+// Read aloud, seen through what Talk uses of it.
+const ra = vi.hoisted(() => ({
+  started: new Set<(chatId: number) => void>(),
+  ended: new Set<(e: { chatId: number; how: string; error: unknown }) => void>(),
+  talkFollow: vi.fn(),
+  stop: vi.fn(),
+}));
+vi.mock("./readAloud", async () => {
+  const { create } = await import("zustand");
+  const useReadAloud = create(() => ({ reading: null as unknown, playing: false, failed: {}, play: vi.fn(), stop: ra.stop, dismiss: vi.fn() }));
+  return {
+    talkFollow: ra.talkFollow,
+    onReadingStarted: (cb: (chatId: number) => void) => {
+      ra.started.add(cb);
+      return () => void ra.started.delete(cb);
+    },
+    onReadingEnded: (cb: (e: { chatId: number; how: string; error: unknown }) => void) => {
+      ra.ended.add(cb);
+      return () => void ra.ended.delete(cb);
+    },
+    useReadAloud,
+  };
+});
+
+const { RecorderError } = await import("../lib/dictate/recorder");
+const { setListenerFactory } = await import("../lib/talk/listener");
+const { APACHE, KOKORO, models } = await import("../components/voice/testing/fixtures");
+const voiceApi = await import("../components/voice/api");
+const { DICTATE, TALK } = await import("../lib/words");
+const { useApp } = await import("./app");
+const { noticeText, setDictateApi, useDictate } = await import("./dictate");
+const { useStudio } = await import("./studio");
+const { useVoice } = await import("./voice");
+const { useReadAloud } = await import("./readAloud");
+const { cleanWords, HALLUCINATIONS, IDLE_MS, STRICT_TAIL_MS, useTalk } = await import("./talk");
+
+const OFFER = {
+  catalogId: "qwen3-asr-0.6b-q8",
+  name: "Qwen3-ASR 0.6B",
+  why: "Turns your speech into text",
+  languagesNote: "30 languages",
+  sizeBytes: 1_019_142_080,
+  repo: "ggml-org/Qwen3-ASR-0.6B-GGUF",
+  licence: APACHE,
+};
+const READY: DictateStatus = { offer: OFFER, installed: { catalogId: OFFER.catalogId, name: OFFER.name }, downloadGroup: null };
+const MISSING: DictateStatus = { offer: OFFER, installed: null, downloadGroup: null };
+
+const chat = (id: number, modelRef: string | null = "local:/m.gguf", messages: MessageDto[] = []): ChatDetail => ({
+  chat: { id, title: `Chat ${id}`, modelRef, systemPrompt: null, leafMessageId: null, createdAt: 0, updatedAt: 0, thinking: true, workingFolder: null },
+  messages,
+});
+
+function failedReply(id: number, error: ErrorInfo): MessageDto {
+  return {
+    id,
+    parentId: id - 1,
+    role: "assistant",
+    text: "",
+    reasoning: null,
+    status: "error",
+    modelRef: null,
+    promptTokens: null,
+    completionTokens: null,
+    tokensPerSecond: null,
+    error,
+    createdAt: 0,
+    siblingIds: [id],
+    imageIds: [],
+    documents: [],
+    toolCalls: [],
+    toolResult: null,
+  };
+}
+
+const gen = (chatId: number, since = 3) => ({
+  chatId,
+  text: "",
+  reasoning: "",
+  tools: [],
+  notes: [],
+  step: 0,
+  tokensPerSecond: null,
+  promptTokens: null,
+  completionTokens: null,
+  contextUsed: null,
+  nCtx: null,
+  since,
+});
+
+function approval(id: string, chatId: number): ApprovalRequest {
+  return { id, chatId, callId: "c1", server: "files", tool: "write", summary: "Write a file", preview: "", card: "onceOnly", reason: "normal" };
+}
+
+// ---- the fake listener ----------------------------------------------------------------------
+
+interface Fake extends Listener {
+  emit(e: VadEvent): void;
+  opts: ListenerOptions;
+  strict: boolean[];
+  paused: boolean[];
+  closed: boolean;
+}
+let fakes: Fake[] = [];
+/** Opens at once unless a test holds it (`held`). */
+let hold = false;
+let held: { resolve(): void; reject(e: unknown): void; fake: Fake }[] = [];
+
+/** As the real listener: while hearing is paused only levels pass; pausing it during an
+ *  utterance delivers one `cancel` at once, inside the call (listener.ts, ed35cbd). */
+function makeFake(onEvent: (e: VadEvent) => void, opts: ListenerOptions = {}): Fake {
+  let speaking = false;
+  let paused = false;
+  const deliver = (e: VadEvent) => {
+    if (e.type === "start") speaking = true;
+    else if (e.type !== "level") speaking = false;
+    onEvent(e);
+  };
+  const f: Fake = {
+    opts,
+    strict: [],
+    paused: [],
+    closed: false,
+    emit: (e) => {
+      if (f.closed || (paused && e.type !== "level")) return;
+      deliver(e);
+    },
+    setStrict: (on) => void f.strict.push(on),
+    pauseHearing: (on) => {
+      f.paused.push(on);
+      if (on && !paused && speaking && !f.closed) deliver({ type: "cancel" });
+      paused = on;
+    },
+    close: () => {
+      f.closed = true;
+    },
+  };
+  return f;
+}
+
+const fake = () => fakes[fakes.length - 1]!;
+const lastStrict = () => fake().strict[fake().strict.length - 1];
+const hearingPaused = () => fake().paused[fake().paused.length - 1] === true;
+
+// ---- the fake speech engine -----------------------------------------------------------------
+
+interface Asked {
+  id: string;
+  kind: string;
+  bytes: number;
+  answer(text: string): void;
+  refuse(e: unknown): void;
+}
+let asked: Asked[] = [];
+const dictate = {
+  status: vi.fn(async (): Promise<DictateStatus> => READY),
+  transcribe: vi.fn(
+    (audio: Uint8Array, kind: string, id: string) =>
+      new Promise<{ text: string }>((resolve, reject) => {
+        asked.push({ id, kind, bytes: audio.byteLength, answer: (text) => resolve({ text }), refuse: reject });
+      }),
+  ),
+  cancel: vi.fn(async () => undefined),
+  download: vi.fn(async () => "g1"),
+};
+
+// ---- the chat -------------------------------------------------------------------------------
+
+const send = vi.fn(async (...args: [string]) => {
+  void args;
+  useApp.setState({ generation: gen(1) });
+  return true;
+});
+const stop = vi.fn(async (...args: [(number | null)?]): Promise<void> => void args);
+
+async function flush() {
+  for (let i = 0; i < 30; i++) await Promise.resolve();
+}
+
+const phase = () => useTalk.getState().phase;
+const audio = (seconds: number) => new Int16Array(Math.round(16_000 * seconds)).fill(800);
+
+function readingStarted(chatId = 1) {
+  for (const cb of [...ra.started]) cb(chatId);
+}
+function readingEnded(how: string, error: unknown = null, chatId = 1) {
+  for (const cb of [...ra.ended]) cb({ chatId, how, error });
+}
+
+/** Talk on and listening. */
+async function talk() {
+  await useTalk.getState().start();
+  await flush();
+  expect(phase()).toBe("listening");
+}
+
+/** Someone says something `seconds` long, and the engine hears `words`. */
+async function utter(words: string, seconds = 2) {
+  fake().emit({ type: "start" });
+  fake().emit({ type: "end", audio: audio(seconds) });
+  await flush();
+  asked[asked.length - 1]!.answer(words);
+  await flush();
+}
+
+/** Talk listening, then thinking: words sent, the reply started. */
+async function untilThinking() {
+  await talk();
+  await utter("What is the weather like in Lisbon");
+  expect(phase()).toBe("thinking");
+}
+
+/** Then speaking: the reply's sound started. */
+async function untilSpeaking() {
+  await untilThinking();
+  readingStarted();
+  expect(phase()).toBe("speaking");
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  fakes = [];
+  hold = false;
+  held = [];
+  asked = [];
+  setListenerFactory(async (onEvent, opts) => {
+    const f = makeFake(onEvent, opts);
+    fakes.push(f);
+    if (!hold) return f;
+    return new Promise<Listener>((resolve, reject) => held.push({ resolve: () => resolve(f), reject, fake: f }));
+  });
+  dictate.status.mockReset().mockResolvedValue(READY);
+  dictate.cancel.mockClear();
+  dictate.transcribe.mockClear();
+  setDictateApi(dictate as never);
+  send.mockClear();
+  stop.mockClear();
+  ra.talkFollow.mockClear();
+  ra.stop.mockClear();
+  vi.mocked(voiceApi.voiceModels).mockResolvedValue(models([KOKORO]));
+  useDictate.setState({ status: null, phase: "idle", where: null, seconds: 0, notice: null });
+  useVoice.setState({ models: models([KOKORO]) });
+  useApp.setState({ activeChatId: 1, detail: chat(1), generation: null, runningTurn: null, approvals: [], error: null, send, stop });
+  useStudio.setState({ view: "chat" });
+  useReadAloud.setState({ reading: null });
+});
+
+afterEach(() => {
+  useTalk.getState().end();
+  useTalk.getState().setChatBlock(null);
+  setListenerFactory(null);
+  setDictateApi(null);
+  vi.useRealTimers();
+});
+
+describe("the whole loop", () => {
+  it("listens, hears, turns the speech into text, sends it, speaks the reply, and listens again", async () => {
+    await useTalk.getState().start();
+    await flush();
+    expect(ra.talkFollow).toHaveBeenLastCalledWith(true);
+    expect(fakes).toHaveLength(1);
+    expect(fake().opts.signal).toBeInstanceOf(AbortSignal);
+    expect(useTalk.getState()).toMatchObject({ phase: "listening", line: TALK.listening, chatId: 1 });
+
+    fake().emit({ type: "level", level: 0.42 });
+    expect(useTalk.getState().level).toBe(0.42);
+    fake().emit({ type: "start" });
+    expect(useTalk.getState()).toMatchObject({ phase: "hearing", line: TALK.hearing });
+    fake().emit({ type: "end", audio: audio(2) });
+    expect(useTalk.getState()).toMatchObject({ phase: "turning", line: TALK.turning });
+    // Nothing new is heard while it is turned into text.
+    expect(hearingPaused()).toBe(true);
+    await flush();
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ kind: "pcm16k", bytes: 2 * 16_000 * 2 });
+
+    asked[0]!.answer(" What is the weather like in Lisbon? ");
+    await flush();
+    expect(send).toHaveBeenCalledWith("What is the weather like in Lisbon?");
+    expect(useTalk.getState()).toMatchObject({ phase: "thinking", line: TALK.thinking });
+    // Still nothing heard while it thinks.
+    expect(hearingPaused()).toBe(true);
+
+    readingStarted();
+    expect(useTalk.getState()).toMatchObject({ phase: "speaking", line: TALK.speaking });
+    expect(lastStrict()).toBe(true);
+    expect(hearingPaused()).toBe(false);
+
+    useApp.setState({ generation: null });
+    await flush();
+    expect(phase()).toBe("speaking");
+    readingEnded("read");
+    expect(useTalk.getState()).toMatchObject({ phase: "listening", line: TALK.listening });
+    // The higher bar stays 300 ms more, for the echo's tail.
+    expect(lastStrict()).toBe(true);
+    vi.advanceTimersByTime(STRICT_TAIL_MS - 1);
+    expect(lastStrict()).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(lastStrict()).toBe(false);
+
+    // And round again.
+    await utter("And tomorrow");
+    expect(send).toHaveBeenLastCalledWith("And tomorrow");
+  });
+
+  it("a reply with nothing to read: listening again when it ends, hearing back on", async () => {
+    await untilThinking();
+    useApp.setState({ generation: null });
+    await flush();
+    readingEnded("nothing");
+    expect(phase()).toBe("listening");
+    expect(hearingPaused()).toBe(false);
+  });
+
+  it("a reply that nothing reads (the reading never began): listening again once it ends", async () => {
+    await untilThinking();
+    useApp.setState({ generation: null });
+    await flush();
+    vi.advanceTimersByTime(1);
+    expect(phase()).toBe("listening");
+  });
+
+  it("empty words, or only the engine's marker for none: back to listening, nothing sent", async () => {
+    await talk();
+    for (const words of ["", "   ", "[BLANK_AUDIO]", "(silence)", " [ Silence ] ", "..."]) {
+      await utter(words, 3);
+      expect(phase()).toBe("listening");
+      expect(hearingPaused()).toBe(false);
+    }
+    expect(send).not.toHaveBeenCalled();
+    expect(cleanWords("[BLANK_AUDIO] Hello there")).toBe("Hello there");
+  });
+});
+
+describe("what a short sound makes up", () => {
+  it.each(HALLUCINATIONS)("drops %j heard in an utterance under 1.5 s", async (words) => {
+    await talk();
+    await utter(`${words[0]!.toUpperCase()}${words.slice(1)}.`, 1.2);
+    expect(phase()).toBe("listening");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("never drops a longer utterance", async () => {
+    await talk();
+    await utter("Thank you.", 1.6);
+    expect(send).toHaveBeenCalledWith("Thank you.");
+  });
+
+  it("sends real words in a short utterance", async () => {
+    await talk();
+    await utter("Yes", 0.5);
+    expect(send).toHaveBeenCalledWith("Yes");
+  });
+});
+
+describe("interrupting the reply", () => {
+  it("by voice: the reading and the reply stop, the bar is lowered, and what is said is heard and sent", async () => {
+    await untilSpeaking();
+    fake().emit({ type: "start" });
+    expect(phase()).toBe("hearing");
+    expect(ra.stop).toHaveBeenCalled();
+    expect(stop).toHaveBeenCalledWith(1);
+    expect(lastStrict()).toBe(false);
+    // The stopped reading's end is not the turn's end.
+    readingEnded("stopped");
+    expect(phase()).toBe("hearing");
+    fake().emit({ type: "end", audio: audio(2) });
+    await flush();
+    asked[1]!.answer("No, tell me about Porto instead");
+    await flush();
+    // The reply interrupted is still ending: the words wait for it.
+    expect(send).toHaveBeenCalledTimes(1);
+    useApp.setState({ generation: null });
+    await flush();
+    expect(send).toHaveBeenLastCalledWith("No, tell me about Porto instead");
+  });
+
+  it("a short sound that started over the reply, of under two words, is dropped (most likely its echo)", async () => {
+    await untilSpeaking();
+    useApp.setState({ generation: null });
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(0.5) });
+    await flush();
+    asked[1]!.answer("Right.");
+    await flush();
+    expect(phase()).toBe("listening");
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("a short barge-in of two words is sent", async () => {
+    await untilSpeaking();
+    useApp.setState({ generation: null });
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(0.5) });
+    await flush();
+    asked[1]!.answer("Stop now");
+    await flush();
+    expect(send).toHaveBeenLastCalledWith("Stop now");
+  });
+
+  it("an utterance that started in the echo's tail (strict still on) counts as a barge-in", async () => {
+    await untilSpeaking();
+    useApp.setState({ generation: null });
+    readingEnded("read");
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(0.6) });
+    await flush();
+    asked[1]!.answer("Okay then.");
+    await flush();
+    // "okay then" is two words: sent; "Right." would not be.
+    expect(send).toHaveBeenLastCalledWith("Okay then.");
+  });
+
+  it("by a tap: the reading and the reply stop, and it listens", async () => {
+    await untilSpeaking();
+    useTalk.getState().tap();
+    expect(phase()).toBe("listening");
+    expect(ra.stop).toHaveBeenCalled();
+    expect(stop).toHaveBeenCalledWith(1);
+    expect(lastStrict()).toBe(false);
+    expect(hearingPaused()).toBe(false);
+  });
+
+  it("a tap while it thinks stops the reply too", async () => {
+    await untilThinking();
+    useTalk.getState().tap();
+    expect(phase()).toBe("listening");
+    expect(stop).toHaveBeenCalledWith(1);
+    expect(hearingPaused()).toBe(false);
+  });
+
+  it("does not stop a reply that has already ended", async () => {
+    await untilSpeaking();
+    useApp.setState({ generation: null });
+    useTalk.getState().tap();
+    expect(stop).not.toHaveBeenCalled();
+  });
+});
+
+describe("approvals", () => {
+  it("an approval card for Talk's chat: waiting, nothing heard; answered: back to thinking", async () => {
+    await untilThinking();
+    useApp.getState().addApproval(approval("a1", 2));
+    expect(phase()).toBe("thinking");
+    useApp.getState().addApproval(approval("a2", 1));
+    expect(useTalk.getState()).toMatchObject({ phase: "waiting", line: TALK.waiting });
+    expect(hearingPaused()).toBe(true);
+    useApp.getState().removeApproval("a2");
+    expect(phase()).toBe("thinking");
+    expect(hearingPaused()).toBe(true);
+  });
+
+  it("while speaking: waiting with nothing heard, then speaking again with hearing back", async () => {
+    await untilSpeaking();
+    useApp.getState().addApproval(approval("a1", 1));
+    expect(phase()).toBe("waiting");
+    expect(hearingPaused()).toBe(true);
+    // Nothing heard interrupts it (the listener passes nothing on; a stray start does nothing).
+    fake().emit({ type: "start" });
+    expect(phase()).toBe("waiting");
+    expect(ra.stop).not.toHaveBeenCalled();
+    useApp.getState().removeApproval("a1");
+    expect(phase()).toBe("speaking");
+    expect(hearingPaused()).toBe(false);
+  });
+
+  it("a card while someone is heard (after a barge-in): the cancel that pausing hearing gives does not undo waiting; answered: listening", async () => {
+    await untilSpeaking();
+    fake().emit({ type: "start" });
+    expect(phase()).toBe("hearing");
+    useApp.getState().addApproval(approval("a1", 1));
+    expect(useTalk.getState()).toMatchObject({ phase: "waiting", line: TALK.waiting });
+    expect(hearingPaused()).toBe(true);
+    // The utterance was dropped by the pause: nothing is turned into text.
+    fake().emit({ type: "end", audio: audio(2) });
+    await flush();
+    expect(asked).toHaveLength(1);
+    useApp.getState().removeApproval("a1");
+    expect(phase()).toBe("listening");
+    expect(hearingPaused()).toBe(false);
+  });
+
+  it("the reply starts speaking or ends while the card waits: it goes back to where that leads", async () => {
+    await untilThinking();
+    useApp.getState().addApproval(approval("a1", 1));
+    readingStarted();
+    expect(phase()).toBe("waiting");
+    expect(lastStrict()).toBe(true);
+    readingEnded("read");
+    expect(phase()).toBe("waiting");
+    useApp.getState().removeApproval("a1");
+    expect(phase()).toBe("listening");
+    expect(hearingPaused()).toBe(false);
+  });
+});
+
+describe("ending", () => {
+  it("while turning speech into text: the request is cancelled and nothing is sent", async () => {
+    await talk();
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(2) });
+    await flush();
+    useTalk.getState().end();
+    expect(dictate.cancel).toHaveBeenCalledWith(asked[0]!.id);
+    expect(fake().closed).toBe(true);
+    asked[0]!.answer("Send this anyway");
+    await flush();
+    expect(send).not.toHaveBeenCalled();
+    expect(useTalk.getState()).toMatchObject({ phase: "off", chatId: null, line: "" });
+  });
+
+  it("while speaking: the reading stops, the microphone is let go, the reply goes on on screen", async () => {
+    await untilSpeaking();
+    useTalk.getState().end();
+    expect(ra.stop).toHaveBeenCalled();
+    expect(ra.talkFollow).toHaveBeenLastCalledWith(false);
+    expect(fake().closed).toBe(true);
+    expect(stop).not.toHaveBeenCalled();
+    expect(phase()).toBe("off");
+  });
+
+  it("ends when another chat is opened", async () => {
+    await talk();
+    useApp.setState({ activeChatId: 2, detail: chat(2) });
+    expect(phase()).toBe("off");
+    expect(fake().closed).toBe(true);
+  });
+
+  it("ends when the chat is left for Studio or Voice", async () => {
+    await talk();
+    useStudio.setState({ view: "voice" });
+    expect(phase()).toBe("off");
+    expect(fake().closed).toBe(true);
+  });
+
+  it("ends when Models → Compare opens", async () => {
+    await talk();
+    window.dispatchEvent(new CustomEvent("app:open-models", { detail: "installed" }));
+    expect(phase()).toBe("listening");
+    window.dispatchEvent(new CustomEvent("app:open-models", { detail: "compare" }));
+    expect(phase()).toBe("off");
+  });
+
+  it("ended while the microphone opens: it is let go as soon as it opens, and nothing is said", async () => {
+    hold = true;
+    void useTalk.getState().start();
+    await flush();
+    expect(held).toHaveLength(1);
+    useTalk.getState().end();
+    expect(held[0]!.fake.opts.signal!.aborted).toBe(true);
+    held[0]!.resolve();
+    await flush();
+    expect(held[0]!.fake.closed).toBe(true);
+    expect(useTalk.getState()).toMatchObject({ phase: "off", line: "" });
+  });
+
+  it("ended while the microphone opens, which then rejects with the abort: no failure said", async () => {
+    hold = true;
+    void useTalk.getState().start();
+    await flush();
+    useTalk.getState().end();
+    held[0]!.reject(new DOMException("aborted", "AbortError"));
+    await flush();
+    expect(useTalk.getState()).toMatchObject({ phase: "off", line: "" });
+  });
+
+  it("after ending, a reading's start or end and a late approval change nothing", async () => {
+    await untilThinking();
+    useTalk.getState().end();
+    readingStarted();
+    readingEnded("read");
+    useApp.getState().addApproval(approval("a1", 1));
+    expect(phase()).toBe("off");
+  });
+});
+
+describe("pauses", () => {
+  it("after 60 s of listening with nothing said: paused, the microphone let go", async () => {
+    await talk();
+    vi.advanceTimersByTime(IDLE_MS - 1);
+    expect(phase()).toBe("listening");
+    vi.advanceTimersByTime(1);
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.pausedIdle });
+    expect(fake().closed).toBe(true);
+    // A tap starts again, checking the needs again.
+    useTalk.getState().tap();
+    await flush();
+    expect(phase()).toBe("listening");
+    expect(fakes).toHaveLength(2);
+  });
+
+  it("hearing someone, or a sound too short to be words, starts the 60 s afresh", async () => {
+    await talk();
+    vi.advanceTimersByTime(IDLE_MS - 10);
+    fake().emit({ type: "start" });
+    fake().emit({ type: "cancel" });
+    expect(phase()).toBe("listening");
+    vi.advanceTimersByTime(IDLE_MS - 10);
+    expect(phase()).toBe("listening");
+    vi.advanceTimersByTime(10);
+    expect(phase()).toBe("paused");
+  });
+
+  it("a send the app refuses: paused with its reason, and it does not try again", async () => {
+    const refused: ErrorInfo = { code: "no_model", message: "No model is loaded.", nextStep: "Load one at the top.", details: "" };
+    send.mockImplementationOnce(async () => {
+      useApp.setState({ error: refused });
+      return false;
+    });
+    await talk();
+    await utter("Hello there");
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.sendFailed("No model is loaded. Load one at the top.") });
+    expect(fake().closed).toBe(true);
+    await flush();
+    vi.advanceTimersByTime(IDLE_MS * 2);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(phase()).toBe("paused");
+  });
+
+  it("a reply that fails: paused with the reason the app stored", async () => {
+    const failure: ErrorInfo = { code: "engine", message: "The model stopped.", nextStep: "", details: "" };
+    await untilSpeaking();
+    useApp.setState({ generation: null, detail: chat(1, "local:/m.gguf", [failedReply(5, failure)]) });
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.replyFailed("The model stopped.") });
+    expect(ra.stop).toHaveBeenCalled();
+    expect(ra.talkFollow).toHaveBeenLastCalledWith(false);
+    expect(fake().closed).toBe(true);
+  });
+
+  it("a failure the send's call ends with: paused with its words", async () => {
+    await untilThinking();
+    useApp.setState({ generation: null, error: { code: "x", message: "The engine stopped.", nextStep: "Try again.", details: "" } });
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.replyFailed("The engine stopped. Try again.") });
+  });
+
+  it("the speech engine fails: paused with its words", async () => {
+    await talk();
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(2) });
+    await flush();
+    asked[0]!.refuse({ code: "dictate_failed", message: "The speech engine stopped.", nextStep: "Try again." });
+    await flush();
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.heardFailed("The speech engine stopped. Try again.") });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("the voice fails: paused with its words", async () => {
+    await untilSpeaking();
+    readingEnded("failed", { code: "voice_engine_failed", message: "The voice engine stopped.", nextStep: "Try again.", details: "" });
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.voiceFailed("The voice engine stopped. Try again.") });
+    expect(fake().closed).toBe(true);
+  });
+
+  it("the microphone can't be used: paused in the mic button's words", async () => {
+    setListenerFactory(async () => {
+      throw new RecorderError("denied");
+    });
+    await useTalk.getState().start();
+    await flush();
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.micFailed(noticeText(new RecorderError("denied"))!) });
+  });
+
+  it("the microphone goes away mid-conversation: paused, saying so", async () => {
+    await talk();
+    fake().opts.onLost!(new RecorderError("none"));
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.micFailed(DICTATE.noMicrophone) });
+  });
+
+  it("a transcription answered after a pause acts on nothing", async () => {
+    await talk();
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(2) });
+    await flush();
+    fake().opts.onLost!(new RecorderError("none"));
+    asked[0]!.answer("Too late");
+    await flush();
+    expect(send).not.toHaveBeenCalled();
+    expect(phase()).toBe("paused");
+  });
+});
+
+describe("what Talk needs", () => {
+  it("lists what is missing, with sizes, and starts by itself once all of it is there", async () => {
+    dictate.status.mockResolvedValue(MISSING);
+    useVoice.setState({ models: models([]) });
+    vi.mocked(voiceApi.voiceModels).mockResolvedValue(models([]));
+    useApp.setState({ detail: chat(1, null) });
+    await useTalk.getState().start();
+    await flush();
+    const s = useTalk.getState();
+    expect(s.phase).toBe("needs");
+    expect(s.needs.map((n) => [n.need, n.sizeBytes, n.catalogId])).toEqual([
+      ["speech", OFFER.sizeBytes, OFFER.catalogId],
+      ["voice", 270_000_000, "kokoro-82m"],
+      ["chat", null, null],
+    ]);
+    expect(s.needs[0]!.line).toBe(TALK.needSpeech("1.0 GB"));
+    expect(s.needs[2]!.line).toBe(TALK.needChat);
+    expect(fakes).toHaveLength(0);
+
+    useDictate.setState({ status: READY });
+    expect(useTalk.getState().needs.map((n) => n.need)).toEqual(["voice", "chat"]);
+    useVoice.setState({ models: models([KOKORO]) });
+    expect(useTalk.getState().needs.map((n) => n.need)).toEqual(["chat"]);
+    useApp.setState({ detail: chat(1) });
+    await flush();
+    expect(phase()).toBe("listening");
+    expect(fakes).toHaveLength(1);
+  });
+
+  it("the chat box's own reason it can't send is a need until it clears", async () => {
+    useTalk.getState().setChatBlock("The model is still loading…");
+    await useTalk.getState().start();
+    await flush();
+    expect(useTalk.getState().needs).toEqual([{ need: "chat", sizeBytes: null, catalogId: null, line: "The model is still loading…" }]);
+    useTalk.getState().setChatBlock(null);
+    await flush();
+    expect(phase()).toBe("listening");
+  });
+
+  it("gets the speech model in place and starts the suggested voice model's download", async () => {
+    dictate.status.mockResolvedValue(MISSING);
+    useVoice.setState({ models: models([]) });
+    vi.mocked(voiceApi.voiceModels).mockResolvedValue(models([]));
+    vi.mocked(voiceApi.voiceDownloadSuggested).mockResolvedValue("vg1");
+    await useTalk.getState().start();
+    await flush();
+    const getModel = vi.spyOn(useDictate.getState(), "getModel").mockResolvedValue(undefined);
+    useDictate.setState({ getModel });
+    await useTalk.getState().getNeed("speech");
+    expect(getModel).toHaveBeenCalledWith("chat");
+    await useTalk.getState().getNeed("voice");
+    expect(voiceApi.voiceDownloadSuggested).toHaveBeenCalledWith("kokoro-82m");
+  });
+});
+
+describe("the mic button and Talk exclude each other", () => {
+  it("Talk does not start while the mic button records", async () => {
+    useDictate.setState({ phase: "recording" });
+    await useTalk.getState().start();
+    expect(phase()).toBe("off");
+    expect(fakes).toHaveLength(0);
+  });
+
+  it("the mic button does not start while Talk is on", async () => {
+    await talk();
+    await useDictate.getState().start("chat", vi.fn());
+    expect(useDictate.getState().phase).toBe("idle");
+  });
+});
+
+describe("a first send with no chat open", () => {
+  it("goes on in the chat the send made", async () => {
+    useApp.setState({ activeChatId: null, detail: null, runtime: { state: "ready" } as never });
+    send.mockImplementationOnce(async () => {
+      useApp.setState({ activeChatId: 7, detail: chat(7), generation: gen(7) });
+      return true;
+    });
+    await talk();
+    expect(useTalk.getState().chatId).toBeNull();
+    await utter("Start a new chat about Lisbon");
+    expect(useTalk.getState()).toMatchObject({ phase: "thinking", chatId: 7 });
+    readingStarted(7);
+    expect(phase()).toBe("speaking");
+  });
+});
+
+describe("a tap while the send is on its way", () => {
+  it("stops it, listens, and a refusal of the stopped send says nothing", async () => {
+    let answer: (ok: boolean) => void = () => undefined;
+    send.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          useApp.setState({ generation: gen(1) });
+          answer = resolve;
+        }),
+    );
+    await talk();
+    await utter("Tell me a story");
+    expect(phase()).toBe("thinking");
+    useTalk.getState().tap();
+    expect(stop).toHaveBeenCalledWith(1);
+    useApp.setState({ generation: null });
+    answer(false);
+    await flush();
+    expect(phase()).toBe("listening");
+  });
+});
+
+describe("a card already waiting when Talk starts", () => {
+  it("waits for it before hearing anything", async () => {
+    useApp.setState({ approvals: [approval("a1", 1)] });
+    await useTalk.getState().start();
+    await flush();
+    expect(phase()).toBe("waiting");
+    expect(hearingPaused()).toBe(true);
+    useApp.getState().removeApproval("a1");
+    expect(phase()).toBe("listening");
+  });
+});

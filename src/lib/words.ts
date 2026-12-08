@@ -4044,3 +4044,39 @@ export const AGAIN = {
   runEdit: "Send edit",
   cancel: "Cancel",
 } as const;
+
+/** [0.4.1] Talk mode: the talk panel's one line (store/talk.ts), what Talk needs before it
+ *  starts, and why it paused. The microphone's errors keep `DICTATE`'s words. */
+export const TALK = {
+  /** What it is doing, one at a time. */
+  checking: "Getting ready...",
+  listening: "Listening",
+  hearing: "Hearing you",
+  turning: DICTATE.turning,
+  thinking: "Thinking...",
+  speaking: "Speaking",
+  waiting: "Waiting for you to answer on screen",
+  paused: "Paused. Tap the circle to talk again.",
+  /** After 60 seconds with nothing said: the microphone is let go. */
+  pausedIdle: "Paused. Tap the circle to talk again.",
+  /** What Talk needs before it starts (the panel lists each, with its size). */
+  needs: "Talk needs a few things first.",
+  needSpeech: (size: string | null) =>
+    size === null ? "The speech model, to hear you." : `The speech model, to hear you (${size}).`,
+  needVoice: (size: string | null) =>
+    size === null ? "A voice model, to answer aloud." : `A voice model, to answer aloud (${size}).`,
+  needChat: "A chat model for this chat.",
+  /** No speech model is offered for this build. */
+  noSpeechOffer: DICTATE.noOffer,
+  /** No voice model is suggested to download. */
+  noVoiceOffer: "Get a voice model in Voice.",
+  /** Why it paused. `why` is the engine's or the app's own words. */
+  heardFailed: (why: string) => `Paused. Your speech could not be turned into text. ${why}`.trim(),
+  sendFailed: (why: string) => `Paused. The message was not sent. ${why}`.trim(),
+  replyFailed: (why: string) => `Paused. The reply stopped. ${why}`.trim(),
+  voiceFailed: (why: string) => `Paused. The reply could not be read aloud. ${why}`.trim(),
+  /** A reply was still being written (one Talk did not send) when Talk had words to send. */
+  busy: "Paused. A reply is still being written. Wait for it, then tap the circle.",
+  /** The microphone's own failures, in `DICTATE`'s words, after "Paused.". */
+  micFailed: (why: string) => `Paused. ${why}`,
+} as const;
