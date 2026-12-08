@@ -825,3 +825,33 @@ words go into the box for you to check; nothing is sent by itself. Recordings ar
   refused. The file is never sent with the message.
 - **Logs.** No log line, error, event or debug output holds the sound, the words heard or the
   name of an attached file; logs hold sizes and seconds only.
+
+## Talk (0.4.1)
+
+Talk, the button beside the microphone in the chat's message box, is a spoken conversation in
+the open chat: it listens, sends what you said as a message when you stop talking, reads the
+reply aloud and listens again. It adds no backend command: it uses the speech engine above and
+the voice engine of Voice, through the same commands as the mic button and Read aloud. Talk
+keeps no audio and no transcript.
+
+- **The microphone** is open only while Talk is on and not paused (or while the mic button
+  records; the two never use it at once). Talk asks for it when it starts and lets it go when
+  it ends or pauses: on End or Esc, another chat, leaving the chat, opening Models → Compare,
+  after 60 seconds with nothing said, or on a failure. The microphone rules above apply: only
+  the app's main window may use it, and your system's own switch still decides.
+- **The sound is never written to disk or sent anywhere.** Each stretch of speech is held in
+  memory until its words come back from the speech engine on 127.0.0.1, then dropped. The words are
+  sent as a chat message and kept like anything you type; no transcript is kept anywhere else.
+  The reply is read aloud the way Read aloud reads it, and nothing read aloud is kept. Talk
+  writes no log line with the sound or the words heard.
+- **Approvals are never answered by voice.** While an approval card for the chat is on screen,
+  nothing heard counts, and Talk waits until every card is answered by click. Nothing Talk
+  hears can answer a card, and a chat model cannot start Talk: there is no tool for it.
+- **Words are sent without a check.** Unlike the mic button, which puts the words in the box for
+  you to check, Talk sends what it heard. Anything said near the computer while Talk listens can
+  reach the chat's model, which is a cloud company if the chat uses one. A tool the reply then
+  calls still asks as the chat's approval mode says.
+- **The reply's own sound.** With speakers, the microphone can hear the reply. While it plays,
+  and for 300 ms after, Talk needs a louder and longer sound to start hearing, and drops a short
+  sound (under 0.8 s, fewer than two words) heard then, so the reply rarely sends itself as a
+  message. Headphones avoid this. Talk has not yet been tried with a real microphone.

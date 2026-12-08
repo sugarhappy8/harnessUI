@@ -39,6 +39,7 @@ A local-first desktop app that gives AI models running on your own hardware the 
 - **Stop.** The Stop button, Esc, or the global hotkey (Ctrl+Alt+Backspace on Windows, Ctrl+Option+Delete on macOS) stops the reply and cancels any running tool. A running terminal command also has its own *Stop this command* button, which ends only that command.
 - **Undo file changes (0.4.0).** Before a reply first changes a file, harnessUI keeps a copy on this computer, and files the model deletes go to the Trash. *Undo file changes* under the reply lists the files and puts them back. Regenerate and Edit and resend say what the old reply changed and ask first. Commands the model ran in the terminal can't be undone this way.
 - **Speak instead of typing (0.4.0).** The microphone button in the message box and in Voice, or holding Ctrl+Shift+Space (⌘+Shift+Space on a Mac), turns what you say into text in the box, for you to check before sending. The speech model (Qwen3-ASR 0.6B) is a one-time download in *Voice → Get models*; after that it works offline, and recordings are never saved.
+- **Talk (0.4.1).** The Talk button beside the microphone in the chat's message box starts a spoken conversation: you speak, what you said is sent when you stop talking, the reply is read aloud, and then it listens again. It needs the speech model and a voice model, and offers each with one click.
 - **Notices and the taskbar (0.4.0).** While harnessUI is behind other windows, a notice says "Your picture is ready", "Your video is ready" or "Download finished", each with "Open harnessUI to see it.", or "Waiting for your approval" with "Open harnessUI to allow or deny it." The taskbar (Dock on a Mac) shows the progress of downloads and Studio runs, and a mark shows while an approval waits. The window opens where you left it, at the size you left it. The notice never shows your chats, prompts or file names, and nothing is sent anywhere. *Settings → General → Tell me when something finishes* turns the notices off.
 
 ## Studio: pictures and short videos
@@ -69,6 +70,15 @@ Press the microphone button in the chat's message box or in Voice's box, or hold
 
 - **The speech model** is Qwen3-ASR 0.6B (about 1 GB, 30 languages, free for any use, including commercial): a one-time download in Voice → *Get models*. After that it works with no internet.
 - **Speed and memory.** It runs in its own copy of llama.cpp's `llama-server`, on the graphics card only when it fits beside the chat model, otherwise on the processor. It stops 5 minutes after it was last used.
+
+## Talk: a spoken conversation
+
+Press the Talk button beside the microphone in the chat's message box (its tooltip says *Talk with the model*). A circle takes the box's place and listens. Speak: when you stop talking, what you said is turned into text on this computer and sent in the open chat, the reply is read aloud as it is written, and then Talk listens again. To interrupt the reply, tap the circle or start talking over it. *End* or Esc ends Talk (Esc then ends Talk only; a reply on its way is still written in the chat). Your messages and the replies stay in the chat like any other; Talk keeps no audio and no transcript anywhere else.
+
+- **What it needs.** The speech model (to hear you), a voice model (to answer aloud) and a chat model for the chat. When one is missing, the panel lists it with a button that gets it: a download for the speech model and the voice model, the model picker for the chat model. Talk starts by itself once all three are there. Replies are read with the voice and speed chosen in *Settings → Voice*.
+- **Approvals are never answered by voice.** When a reply asks for your approval, Talk stops listening and says "Waiting for you to answer on screen" until you click an answer.
+- **When it ends or pauses.** Talk ends when you open another chat, leave the chat, or open *Models → Compare*. It pauses and lets the microphone go after 60 seconds with nothing said, when something fails (it says why), and when a reply it did not send is still being written. Tap the circle to talk again.
+- **Use headphones if you can.** With speakers, the microphone can hear the reply. Talk then needs a clearer, longer sound before it treats it as you, so the reply does not interrupt itself, but headphones work best. Talk has not yet been tried with a real microphone and speakers (see the 0.4.1 notes in CHANGELOG.md).
 
 ## Download
 

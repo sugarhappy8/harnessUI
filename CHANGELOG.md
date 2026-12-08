@@ -2,6 +2,32 @@
 
 All notable changes, by milestone. Dates are UTC.
 
+## 0.4.1 (2026-12-08)
+
+Talk with the model, and a fix for getting the speech model. The owner asked: "please i wanna talk back and forth with in chat if i download a voice model", and found a bug: after downloading Chatterbox Turbo and another voice from the chat's *Get the speech model*, the microphone still did not work. Voice models make the app speak; the microphone needs the speech model, which that page listed after the voices. This release fixes that and adds **Talk**, a spoken back-and-forth in the chat.
+
+### Added
+- **Talk.** A Talk button beside the microphone in the chat box (its tooltip says "Talk with the model"). A panel with a circle takes the box's place: it listens, sends what you said when you stop talking, reads the reply aloud as it is written, then listens again. The circle grows with your voice, and with the reply's while it speaks; one line says what is happening ("Listening", "Hearing you", "Thinking...", "Speaking"). Interrupt the reply by tapping the circle or by talking over it. *End* or Esc ends Talk; a reply on its way is still written in the chat.
+- **Your messages and the replies stay in the chat as usual.** Talk keeps no audio and no transcript anywhere else: what you say is turned into text on this computer, sent as a normal message, and the sound is dropped.
+- **Approvals are never answered by voice.** When a reply asks for approval, Talk says "Waiting for you to answer on screen" and does not listen until you click.
+- **What Talk needs, one click each.** Talk needs the speech model (to hear you), a voice model (to answer aloud) and a chat model for the chat. When one is missing, the panel lists it with its size and a button that gets it, and Talk starts by itself once all three are there.
+- **When Talk ends or pauses.** It ends when you open another chat, leave the chat, or open *Models → Compare*. It pauses, and lets the microphone go, after 60 seconds with nothing said, when something fails (it says why: the microphone, turning speech into text, the send, the reply or the voice), and when a reply it did not send is still being written. Tap the circle to talk again. A failure is never tried again by itself.
+- Talk uses only what the app already had: the speech model and the voice engine on this computer, and the chat. Nothing new goes over the internet.
+
+### Fixed
+- **"Get the speech model" in the chat now gets the speech model.** It used to open *Voice → Get models*, where the voice models came first, so people downloaded a voice instead. It now downloads the speech model right there, and the line under the box shows its progress ("Getting the speech model... 34%"), says when the download is paused (with *Resume*) or failed (with *Try again*), and says "The speech model is ready. Press the mic to speak." when it is done. The line also says plainly that voices let the app talk and the speech model lets it hear you.
+- **Voice → Get models puts the speech model first**, above *Suggested*, which now says: "Voices let the app speak. To speak to it, get the speech model above."
+- **Esc in the artifact source editor and the task editor's fields belongs to that field.** It no longer also stops a reply (or ends Talk).
+- **Tests wait longer for slow screens.** The app's interface tests now wait up to 4 seconds for something to appear, so a busy build machine does not fail them.
+
+### Known limits
+- **Talk has not been tried with a real microphone or speakers.** It was built and tested with simulated microphones and made-up test sound only; the builder could not try it on a real computer. The owner's own try is the first real one, and the release waits for it.
+- **Echo: headphones work best.** With speakers, the microphone can hear the reply. While the app speaks, Talk uses a stricter bar before it treats a sound as you (louder and longer), and drops a very short sound heard then, so the reply should not interrupt itself; but a quiet voice may need to speak up to interrupt, and loud speakers may still be heard. Headphones avoid both.
+- **Hearing when you stop talking has limits.** A held note or a steady drone longer than about 4.5 seconds is ignored as noise. In a very loud room the circle may say "Hearing you" for a moment when no one speaks. A fan switching on in the middle of a sentence can lose that sentence. In a very noisy room Talk may not hear you stop and send at 60 seconds instead.
+- **Words the speech model invents in silence.** Speech models sometimes turn a cough or silence into "Thank you." or "you". Talk drops a short sound whose only words are one of a short list ("Thank you.", "Thanks", "Bye", "Okay" and a few more), but that list is a guess, not yet checked on real recordings.
+- **The circle follows the reply's loudness only for plain 16-bit WAV sound**, which is what the app's voices make. Any other sound and the circle pulses gently instead.
+- **The Mac app is still ad-hoc signed**, so its first open needs right-click → *Open*, and macOS may ask again for permissions it already gave, such as the microphone, after the update.
+
 ## 0.4.0 (2026-12-07)
 
 Undo, speaking instead of typing, and easier chat models. After 0.3.1 the owner asked for a list of what to improve; this release builds the first part of it. You can now undo the files a reply changed (deletes go to the Trash), speak into the chat box instead of typing, and pick a chat model from a "Recommended for this computer" list with the best file marked. Tool cards and approvals use plain words, a chat no longer ends at a dead end, one command can be stopped without ending the reply, and the app tells you when something long finishes.
