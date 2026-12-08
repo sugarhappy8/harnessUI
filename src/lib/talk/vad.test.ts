@@ -40,6 +40,32 @@ function tone(length: number, rms: number, hz = 400): Int16Array {
   return out;
 }
 
+/** Speech-like sound (the review's generator): syllables of 160 ms at `rms` with 60 ms dips
+ *  between them at a tenth of that (or the room's `bg`, if louder). 3 syllables: 600 ms. */
+function word(rms: number, syllables = 3, bg = 0.003, seed = 1): Int16Array {
+  const parts: Int16Array[] = [];
+  for (let i = 0; i < syllables; i++) {
+    parts.push(noise(ms(160), rms, seed * 100 + i * 2));
+    if (i < syllables - 1) parts.push(noise(ms(60), Math.max(bg, rms * 0.1), seed * 100 + i * 2 + 1));
+  }
+  return join(...parts);
+}
+
+/** Words of 600 ms with `pause` ms of the room between them, at least `length` ms long. */
+function sentence(length: number, rms: number, pause = 300, bg = 0.003, seed = 1): Int16Array {
+  const parts: Int16Array[] = [];
+  let at = 0;
+  for (let i = 0; at < length; i++) {
+    if (i > 0) {
+      parts.push(noise(ms(pause), bg, seed * 1000 + i));
+      at += pause;
+    }
+    parts.push(word(rms, 3, bg, seed * 1000 + i + 500));
+    at += 600;
+  }
+  return join(...parts);
+}
+
 function join(...parts: Int16Array[]): Int16Array {
   const out = new Int16Array(parts.reduce((n, p) => n + p.length, 0));
   let at = 0;
@@ -90,26 +116,35 @@ describe("the defaults", () => {
       startMs: 150,
       strictStartMs: 300,
       endMs: 900,
-      minSpeechMs: 300,
+      minSpeechMs: 200,
       preRollMs: 300,
       trailMs: 200,
       limitMs: 60_000,
       initialFloor: 0.003,
       maxFloor: 0.05,
       calibrateMs: 400,
+      calibrateQuantile: 0.2,
+      calibrateMaxFloor: 0.02,
+      continueFloorMultiplier: 2,
+      continueMinThreshold: 0.006,
+      minWindowMs: 1600,
+      stuckMs: 2000,
     });
   });
 });
 
 describe("the level", () => {
-  it("maps -60 dB..0 dB to 0..1", () => {
+  it("maps -50 dB..-10 dB to 0..1", () => {
     expect(levelOf(0)).toBe(0);
-    expect(levelOf(0.0005)).toBe(0);
-    expect(levelOf(0.001)).toBeCloseTo(0, 6);
-    expect(levelOf(0.01)).toBeCloseTo(1 / 3, 6);
-    expect(levelOf(0.1)).toBeCloseTo(2 / 3, 6);
-    expect(levelOf(1)).toBeCloseTo(1, 6);
-    expect(levelOf(2)).toBe(1);
+    expect(levelOf(0.002)).toBe(0);
+    expect(levelOf(10 ** (-50 / 20))).toBeCloseTo(0, 6);
+    expect(levelOf(0.01)).toBeCloseTo(0.25, 6);
+    expect(levelOf(0.1)).toBeCloseTo(0.75, 6);
+    expect(levelOf(10 ** (-10 / 20))).toBeCloseTo(1, 6);
+    expect(levelOf(1)).toBe(1);
+    // A quiet room is near 0, speech near 0.7..0.9.
+    expect(levelOf(0.003)).toBe(0);
+    expect(levelOf(0.06)).toBeGreaterThan(0.6);
   });
 
   it("comes once per 20 ms frame, carried across chunks", () => {
@@ -124,7 +159,7 @@ describe("the level", () => {
   it("follows the loudness of each frame", () => {
     const vad = createVad();
     const events = levels(vad.push(join(silence(FRAME), tone(FRAME, 0.1))));
-    expect(events.map((e) => e.level)).toEqual([0, expect.closeTo(2 / 3, 2)]);
+    expect(events.map((e) => e.level)).toEqual([0, expect.closeTo(0.75, 2)]);
   });
 });
 
@@ -184,10 +219,10 @@ describe("a 1 s burst", () => {
   });
 });
 
-describe("a start without 300 ms of speech", () => {
+describe("a start without 200 ms of speech", () => {
   it("is cancelled, not ended", () => {
     const vad = createVad();
-    const events = vad.push(join(silence(ms(500)), tone(ms(200), 0.1), silence(ms(1500))));
+    const events = vad.push(join(silence(ms(500)), tone(ms(170), 0.1), silence(ms(1500))));
     expect(types(events)).toEqual(["start", "cancel"]);
   });
 });
@@ -218,7 +253,7 @@ describe("strict mode", () => {
 
   it("ignores a 200 ms burst that normal mode would start on", () => {
     const sound2 = join(silence(ms(500)), tone(ms(200), 0.2), silence(ms(1500)));
-    expect(types(createVad().push(sound2))).toEqual(["start", "cancel"]);
+    expect(types(createVad().push(sound2))).toEqual(["start", "end"]);
     const vad = createVad();
     vad.setStrict(true);
     expect(types(vad.push(sound2))).toEqual([]);
@@ -228,22 +263,25 @@ describe("strict mode", () => {
 describe("the 60 s limit", () => {
   it("hands over 60 s and keeps working", () => {
     const vad = createVad();
-    // 400 ms of quiet to calibrate on, then 62 s of speech: the first utterance is 0.1 s..60.1 s.
-    const events = vad.push(join(silence(ms(400)), tone(ms(62_000), 0.1), silence(ms(1500))));
+    // 400 ms of quiet to calibrate on, then 62 s of talk: the first utterance is 0.1 s..60.1 s.
+    const talk = sentence(62_000, 0.1);
+    const events = vad.push(join(silence(ms(400)), talk, silence(ms(1500))));
     expect(types(events)).toEqual(["start", "limit", "start", "end"]);
     const [, limit, , end] = notLevel(events);
     expect(audioOf(limit).length).toBe(ms(60_000));
-    // Nothing handed over twice: the next utterance begins where the limit cut, with 200 ms after.
-    expect(audioOf(end).length).toBe(ms(2300) + ms(200));
+    // Nothing handed over twice: the next utterance is at most what is left after 60.1 s.
+    const left = ms(400) + talk.length - ms(60_100);
+    expect(audioOf(end).length).toBeGreaterThan(left - ms(1000));
+    expect(audioOf(end).length).toBeLessThanOrEqual(left + ms(200));
   });
 });
 
 describe("the noise floor", () => {
   it("does not climb while speech goes on", () => {
     const vad = createVad();
-    // 10 s of speech at 0.02; were it learned, the bar would still be over 0.011 after the 600 ms
+    // 10 s of talk at 0.02; were it learned, the bar would still be over 0.011 after the 600 ms
     // of quiet left once it ends.
-    const first = vad.push(join(silence(ms(500)), tone(ms(10_000), 0.02), silence(ms(1500))));
+    const first = vad.push(join(silence(ms(500)), sentence(10_000, 0.02, 300, 0), silence(ms(1500))));
     expect(types(first)).toEqual(["start", "end"]);
     const second = vad.push(join(tone(ms(1000), 0.011), silence(ms(1500))));
     expect(types(second)).toEqual(["start", "end"]);
@@ -251,13 +289,14 @@ describe("the noise floor", () => {
 
   it("follows a room that gets louder, but no higher than 0.05", () => {
     const vad = createVad();
-    // 30 s of noise rising from 0.003 to 0.1, then 2 s at 0.1: no speech heard in it.
+    // 30 s of noise rising from 0.003 to 0.08, then 2 s at 0.08: no speech heard in it. (A room
+    // over 0.1, twice the highest floor, would stay over the continue bar: very loud, not handled.)
     const parts: Int16Array[] = [];
-    for (let i = 0; i < 300; i++) parts.push(noise(ms(100), 0.003 * (0.1 / 0.003) ** (i / 299), i + 10));
-    parts.push(noise(ms(2000), 0.1, 999));
+    for (let i = 0; i < 300; i++) parts.push(noise(ms(100), 0.003 * (0.08 / 0.003) ** (i / 299), i + 10));
+    parts.push(noise(ms(2000), 0.08, 999));
     expect(types(vad.push(join(...parts)))).toEqual([]);
-    // With the floor held at 0.05, the bar is 0.15: a voice at 0.2 is heard (at 0.1 x 3 it would not be).
-    expect(types(vad.push(join(tone(ms(1000), 0.2), noise(ms(1500), 0.1, 1000))))).toEqual(["start", "end"]);
+    // With the floor held at 0.05, the bar is 0.15: a voice at 0.2 is heard (at 0.08 x 3 it would not be).
+    expect(types(vad.push(join(tone(ms(1000), 0.2), noise(ms(1500), 0.08, 1000))))).toEqual(["start", "end"]);
   });
 
   it("does not learn the reply's sound while it plays", () => {
@@ -347,6 +386,105 @@ describe("calibration", () => {
     vad.reset();
     expect(types(vad.push(join(tone(ms(1000), 0.1), silence(ms(1500)))))).toEqual(["start", "end"]);
   });
+});
+
+describe("speech-like sound", () => {
+  const bg = 0.003;
+  const room = (length: number, seed = 7) => noise(ms(length), bg, seed);
+
+  it.each([200, 600, 850])("keeps a %i ms pause inside one utterance", (pause) => {
+    const vad = createVad();
+    vad.push(room(1000));
+    const events = vad.push(join(word(0.05), room(pause, 8), word(0.05, 3, bg, 2), room(2000, 9)));
+    expect(types(events)).toEqual(["start", "end"]);
+    expect(audioOf(notLevel(events)[1]).length).toBeGreaterThanOrEqual(ms(300 + 600 + pause + 600));
+  });
+
+  it.each([900, 1000])("splits at a %i ms pause", (pause) => {
+    const vad = createVad();
+    vad.push(room(1000));
+    const events = vad.push(join(word(0.05), room(pause, 8), word(0.05, 3, bg, 2), room(2000, 9)));
+    expect(types(events)).toEqual(["start", "end", "start", "end"]);
+  });
+
+  it("keeps quiet words trailing off at the end", () => {
+    const vad = createVad();
+    vad.push(room(1000));
+    // Words at 0.05 from 1.0 s, 200 ms of room, then quiet words at 0.008 and 0.009 (under the
+    // start bar, 0.01) to 3.6 s.
+    const quietWords = join(word(0.008, 3, bg, 3), word(0.009, 3, bg, 4));
+    const events = vad.push(join(word(0.05), word(0.05, 3, bg, 2), room(200, 8), quietWords, room(3000, 9)));
+    expect(types(events)).toEqual(["start", "end"]);
+    // From 300 ms before the speech (0.7 s) to 200 ms after the last quiet word (3.8 s).
+    const audio = audioOf(notLevel(events)[1]);
+    expect(audio.length).toBeGreaterThanOrEqual(ms(3600 - 700));
+    expect(audio.length).toBeLessThanOrEqual(ms(3800 - 700) + FRAME);
+  });
+
+  it("hears a one-word answer of 220 ms, not a 100 ms click", () => {
+    const vad = createVad();
+    vad.push(room(1000));
+    expect(types(vad.push(join(noise(ms(220), 0.06, 2), room(2000, 8))))).toEqual(["start", "end"]);
+    expect(types(vad.push(join(noise(ms(100), 0.06, 3), room(2000, 9))))).toEqual([]);
+  });
+
+  it("goes on while the reply starts playing mid-utterance (strict gates only the start)", () => {
+    const vad = createVad();
+    vad.push(noise(ms(2000), 0.005));
+    const before = vad.push(join(word(0.02, 3, 0.005, 1), word(0.02, 3, 0.005, 2)));
+    expect(types(before)).toEqual(["start"]);
+    vad.setStrict(true);
+    const after = vad.push(join(...[3, 4, 5].map((k) => word(0.02, 3, 0.005, k)), noise(ms(2000), 0.005, 9)));
+    expect(types(after)).toEqual(["end"]);
+    expect(audioOf(notLevel(after)[0]).length).toBeGreaterThanOrEqual(ms(3000));
+  });
+
+  it("keeps a soft voice going after a strict start, as one utterance", () => {
+    const vad = createVad();
+    vad.push(room(1000));
+    vad.setStrict(true);
+    // A sustained loud call (300 ms unbroken starts in strict mode), then softer words.
+    const soft = [2, 3, 4].map((k) => word(0.02, 3, bg, k));
+    const events = vad.push(join(noise(ms(400), 0.1, 5), ...soft, room(2000, 9)));
+    expect(types(events)).toEqual(["start", "end"]);
+    expect(audioOf(notLevel(events)[1]).length).toBeGreaterThanOrEqual(ms(400 + 1800));
+  });
+});
+
+describe("a noise that starts after calibration", () => {
+  it("is cancelled once, learned, and a voice over it is still heard", () => {
+    const vad = createVad();
+    vad.push(noise(ms(2000), 0.003));
+    // A fan at 0.015 comes on for 70 s: over the first bar, never under the continue bar.
+    const fan = types(vad.push(noise(ms(70_000), 0.015, 2)));
+    expect(fan).not.toContain("limit");
+    expect(fan.length === 0 || fan.join() === "start,cancel").toBe(true);
+    // Speech at 4x the fan.
+    const talk = join(word(0.06, 3, 0.015, 3), noise(ms(300), 0.015, 4), word(0.06, 3, 0.015, 5));
+    expect(types(vad.push(join(talk, noise(ms(2000), 0.015, 6))))).toEqual(["start", "end"]);
+  });
+});
+
+describe("calibration while someone is already talking", () => {
+  const bg = 0.003;
+  function check(lead: number, rms: number) {
+    const talk = sentence(5000, rms, 300, bg, 2);
+    const events = createVad().push(join(noise(ms(lead), bg, 1), talk, noise(ms(3000), bg, 3)));
+    expect(types(events)).toEqual(["start", "end"]);
+    const startFrames = levels(events.slice(0, events.findIndex((e) => e.type === "start"))).length;
+    // Heard no later than 200 ms after calibration ends.
+    expect(startFrames * 20).toBeLessThanOrEqual(400 + 200);
+    // The audio reaches back 300 ms before the run that started it (8 frames), and no further.
+    const begin = (startFrames - 8) * 20 - 300;
+    const audio = audioOf(notLevel(events)[1]);
+    expect(audio.length).toBeGreaterThanOrEqual(ms(lead + 5000 - begin) - FRAME);
+    expect(audio.length).toBeLessThanOrEqual(ms(lead + talk.length / 16 + 200 - begin) + FRAME);
+    // The pre-roll holds speech said during calibration.
+    expect(rmsOf(audio.subarray(0, ms(300)))).toBeGreaterThan(rms / 4);
+  }
+
+  it("from the first sample at 0.06", () => check(0, 0.06));
+  it("from 200 ms at 0.04", () => check(200, 0.04));
 });
 
 describe("options", () => {
