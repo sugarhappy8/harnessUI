@@ -842,6 +842,8 @@ keeps no audio and no transcript.
 - **The sound is never written to disk or sent anywhere.** Each stretch of speech is held in
   memory until its words come back from the speech engine on 127.0.0.1, then dropped. The words are
   sent as a chat message and kept like anything you type; no transcript is kept anywhere else.
+  When a send is refused, the words go into the chat's message box instead, in memory like
+  anything typed there, for you to send or delete.
   The reply is read aloud the way Read aloud reads it, and nothing read aloud is kept. Talk
   writes no log line with the sound or the words heard.
 - **Approvals are never answered by voice.** While an approval card for the chat is on screen,
