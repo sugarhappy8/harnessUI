@@ -6,7 +6,7 @@ import type { DownloadGroup } from "../lib/types";
 import type { DictateStatus } from "../lib/dictate/types";
 import { APACHE } from "../components/voice/testing/fixtures";
 import { DICTATE } from "../lib/words";
-import { setDictateApi, setRecorderFactory, useDictate, type DictateApi } from "./dictate";
+import { dictateCommands, setDictateApi, setMicTaken, setRecorderFactory, useDictate, type DictateApi } from "./dictate";
 import { useDownloads } from "./downloads";
 
 const OFFER = {
@@ -71,6 +71,23 @@ afterEach(() => {
 });
 
 describe("the dictation store", () => {
+  it("starts no recording while something else holds the microphone (Talk mode, 0.4.1)", async () => {
+    setMicTaken(() => true);
+    try {
+      await useDictate.getState().start("chat", vi.fn());
+    } finally {
+      setMicTaken(null);
+    }
+    expect(factory).not.toHaveBeenCalled();
+    expect(useDictate.getState().phase).toBe("idle");
+    await useDictate.getState().start("chat", vi.fn());
+    expect(factory).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands out the commands in use, for Talk mode to turn its words into text the same way", () => {
+    expect(dictateCommands()).toBe(api);
+  });
+
   it("never opens the microphone while no speech model is on this computer", async () => {
     api.status.mockResolvedValue(MISSING);
     await useDictate.getState().start("chat", vi.fn());

@@ -94,6 +94,19 @@ export function setRecorderFactory(next: RecorderFactory | null): void {
   makeRecorder = next ?? createRecorder;
 }
 
+/** The commands in use (the app's, unless a test handed in its own): Talk mode (store/talk.ts)
+ *  turns its utterances into text through the same ones. */
+export function dictateCommands(): DictateApi {
+  return commands;
+}
+
+/** Whether something else holds the microphone (0.4.1: Talk mode is on): a press then starts no
+ *  recording. Set by store/talk.ts, which imports this store (not the other way round). */
+let micTaken: () => boolean = () => false;
+export function setMicTaken(taken: (() => boolean) | null): void {
+  micTaken = taken ?? (() => false);
+}
+
 const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 
 /** What a recording on its way holds. */
@@ -395,7 +408,8 @@ export const useDictate = create<DictateState>()((set, get) => {
     },
 
     async start(where, onText) {
-      if (get().phase !== "idle") return;
+      // Talk mode and the mic button exclude each other.
+      if (get().phase !== "idle" || micTaken()) return;
       // Taken now: a second press before the microphone opens does nothing.
       const mine = ++press;
       stopAsked = false;

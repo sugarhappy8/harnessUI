@@ -15,6 +15,11 @@
 // under `LIVE`, whose row the chat keeps with its Stop reading, until what was queued is read). A
 // new send, Stop, another chat, or leaving the chat stops the reading; an attempt the app throws
 // away is not read on.
+//
+// Talk mode (0.4.1): while Talk is on (`talkFollow(true)`) the reply being written in the open
+// chat is read whatever *Read replies aloud* says, and Talk hears when its sound starts
+// (`onReadingStarted`) and when the reading of that reply is over (`onReadingEnded`): read to
+// its end, nothing to read, failed, or stopped. Once per reply that starts while Talk is on.
 import { create } from "zustand";
 import * as ipc from "../lib/ipc";
 import { followReply, MAX_SPEAK_CHARS, readySentenceList, sentenceList, speechText, type Sentence } from "../lib/speech";
@@ -77,6 +82,12 @@ interface Session {
   cutSound: (() => void) | null;
   /** What pauses this reading when another sound starts. */
   interrupt: () => void;
+  /** Talk mode: begun as the reply being written's (`LIVE`), whatever key it moved to since. */
+  live: boolean;
+  /** Its sound has started. */
+  sounding: boolean;
+  /** Everything queued was read (it was not stopped). */
+  done: boolean;
 }
 
 let session: Session | null = null;
@@ -100,6 +111,73 @@ let following: Following | null = null;
 /** The reply being written that is read aloud, kept once a failure stopped following it, so the
  *  failure moves to its stored reply when it ends (Task WW1). */
 let liveTurn: { chatId: number; after: number } | null = null;
+
+// ---- Talk mode (0.4.1) ----------------------------------------------------------------------
+
+/** How the reading of a reply Talk follows ended: read to its end, nothing in it to read (or not
+ *  followed: the chat not on screen), failed (`error`, as said under the reply), or stopped (Stop
+ *  reading, Stop, a new send, another chat, another sound, `stop()`). */
+export interface ReadingEnd {
+  chatId: number;
+  how: "read" | "nothing" | "failed" | "stopped";
+  error: ErrorInfo | null;
+}
+
+/** Whether Talk is on: the reply being written is read whatever *Read replies aloud* says. */
+let talkOn = false;
+/** The reply that started while Talk was on, until its reading is over. `unfollowed`: it was not
+ *  read (not the open chat, or the chat not on screen), so it ends with nothing read when the
+ *  reply ends. `last`: how the reading of it that ended last ended. */
+let talkTurn: { chatId: number; unfollowed: boolean; last: Omit<ReadingEnd, "chatId"> | null } | null = null;
+const startedListeners = new Set<(chatId: number) => void>();
+const endedListeners = new Set<(e: ReadingEnd) => void>();
+
+/** Talk mode: while on, the reply being written in the open chat (on screen) is read aloud as if
+ *  *Read replies aloud* were on, and `onReadingStarted` / `onReadingEnded` say how its reading
+ *  goes. Turning it off stops nothing (Talk stops the reading itself) and says nothing more. */
+export function talkFollow(on: boolean): void {
+  talkOn = on;
+  if (!on) talkTurn = null;
+}
+
+/** Talk mode: `cb` hears the chat whose reply's sound has started (once per reading of it).
+ *  Returns what stops hearing. */
+export function onReadingStarted(cb: (chatId: number) => void): () => void {
+  startedListeners.add(cb);
+  return () => void startedListeners.delete(cb);
+}
+
+/** Talk mode: `cb` hears, once per reply that started while Talk was on, that its reading is
+ *  over and how. Returns what stops hearing. */
+export function onReadingEnded(cb: (e: ReadingEnd) => void): () => void {
+  endedListeners.add(cb);
+  return () => void endedListeners.delete(cb);
+}
+
+function tell<T>(listeners: Set<(e: T) => void>, e: T): void {
+  for (const cb of [...listeners]) {
+    try {
+      cb(e);
+    } catch (err) {
+      console.warn("Read aloud: a listener failed", err);
+    }
+  }
+}
+
+/** The reading of the reply Talk follows stopped: said so unless a reading of it says more. */
+function talkStopped(): void {
+  if (talkTurn !== null && !talkTurn.unfollowed && (following !== null || session?.live)) {
+    talkTurn.last = { how: "stopped", error: null };
+  }
+}
+
+/** Says the reading of the reply Talk follows is over, once nothing of it is followed or read. */
+function settleTalk(): void {
+  const t = talkTurn;
+  if (t === null || t.unfollowed || following !== null || session?.live) return;
+  talkTurn = null;
+  tell(endedListeners, { chatId: t.chatId, how: t.last?.how ?? "nothing", error: t.last?.error ?? null });
+}
 
 /** The one `<audio>` reading aloud plays through; `null` until something was played. */
 export function readAloudAudio(): HTMLAudioElement | null {
@@ -126,12 +204,16 @@ export const useReadAloud = create<ReadAloudState>()((set) => ({
   playing: false,
   failed: {},
   play: (messageId, text) => {
+    talkStopped();
     following = null;
     read(messageId, text);
+    settleTalk();
   },
   stop: () => {
+    talkStopped();
     following = null;
     if (session) end(session);
+    settleTalk();
   },
   dismiss: (key) => set((s) => ({ failed: without(s.failed, key) })),
 }));
@@ -188,6 +270,9 @@ function begin(key: ReadKey, queue: Sentence[], open: boolean): void {
       if (s.key === LIVE) following = null;
       end(s);
     },
+    live: key === LIVE,
+    sounding: false,
+    done: false,
   };
   session = s;
   // One sound at a time: a Voice clip playing pauses, and one that starts stops this.
@@ -217,7 +302,10 @@ async function run(s: Session): Promise<void> {
     for (;;) {
       const sound = await next;
       if (s.over) return;
-      if (sound === null) break;
+      if (sound === null) {
+        s.done = true;
+        break;
+      }
       if (s.pieces === 1) readEngine();
       next = ask(s);
       // Its failure is taken once this piece has played (below), not as unhandled meanwhile.
@@ -281,7 +369,12 @@ function play(s: Session, sound: ArrayBuffer): Promise<void> {
     el.playbackRate = speed();
     el.play().then(
       () => {
-        if (!s.over) useReadAloud.setState({ playing: true });
+        if (s.over) return;
+        useReadAloud.setState({ playing: true });
+        if (!s.sounding) {
+          s.sounding = true;
+          if (s.live && talkTurn !== null && !talkTurn.unfollowed) tell(startedListeners, talkTurn.chatId);
+        }
       },
       (e: unknown) => {
         // Paused before it began (stopped meanwhile): no failure.
@@ -316,6 +409,10 @@ function end(s: Session, error?: ErrorInfo): void {
     ...(current ? { reading: null, playing: false } : {}),
     ...(error && !s.unstored ? { failed: { ...st.failed, [String(key)]: error } } : {}),
   }));
+  if (s.live && talkTurn !== null) {
+    talkTurn.last = error ? { how: "failed", error } : { how: s.done ? "read" : "stopped", error: null };
+  }
+  settleTalk();
 }
 
 function failed(s: Session, e: unknown): void {
@@ -388,6 +485,7 @@ function turnEnded(): void {
     } else s.unstored = true;
   }
   moveLiveFailure(after);
+  settleTalk();
 }
 
 /** The open chat's reply stored after message `after`, when there is one (never an older one). */
@@ -409,14 +507,18 @@ function moveLiveFailure(after: number): void {
 
 /** Stops the reading of the reply being written. */
 function stopLive(): void {
+  talkStopped();
   following = null;
   if (session?.key === LIVE) end(session);
+  settleTalk();
 }
 
 /** Stops every reading. */
 function stopAll(): void {
+  talkStopped();
   following = null;
   if (session) end(session);
+  settleTalk();
 }
 
 /** A new reply starts: whatever is read stops; with *Read replies aloud* on, this one is read if
@@ -426,7 +528,10 @@ function turnStarted(g: Generation): void {
   liveTurn = null;
   useReadAloud.setState((st) => ({ failed: without(st.failed, LIVE) }));
   const open = useApp.getState().detail?.chat.id === g.chatId;
-  if (useVoice.getState().prefs?.readAloud && open && useStudio.getState().view === "chat") {
+  const shown = open && useStudio.getState().view === "chat";
+  // Talk mode: its reply is read whatever the setting says, and Talk hears how its reading ends.
+  if (talkOn) talkTurn = { chatId: g.chatId, unfollowed: !shown, last: null };
+  if ((useVoice.getState().prefs?.readAloud || talkOn) && shown) {
     follow(g);
   }
 }
@@ -474,6 +579,12 @@ export function followReplies(): () => void {
       if (following === null) {
         // A failure stopped following the reply: it still moves to the stored reply at the end.
         if (g === null && liveTurn !== null && was?.chatId === liveTurn.chatId) moveLiveFailure(liveTurn.after);
+        // Talk mode: a reply that was not read ends with nothing read.
+        if (g === null && talkTurn?.unfollowed && was?.chatId === talkTurn.chatId) {
+          const t = talkTurn;
+          talkTurn = null;
+          tell(endedListeners, { chatId: t.chatId, how: "nothing", error: null });
+        }
         return;
       }
       if (g !== null && g.chatId === following.chatId) followText(g.text);
@@ -483,7 +594,8 @@ export function followReplies(): () => void {
       if (now.view !== before.view && now.view !== "chat") stopAll();
     }),
     useVoice.subscribe((now, before) => {
-      if (before.prefs?.readAloud === true && now.prefs?.readAloud !== true) stopLive();
+      // Talk mode reads the reply whatever the setting says.
+      if (before.prefs?.readAloud === true && now.prefs?.readAloud !== true && !talkOn) stopLive();
     }),
   ];
   const onStop = (e: Event) => {
@@ -495,6 +607,7 @@ export function followReplies(): () => void {
     if (f === null || (e as CustomEvent<number>).detail !== f.chatId) return;
     // What was read of it stops; the attempt that replaces it is read from its start.
     if (session?.key === LIVE) end(session);
+    if (talkTurn !== null) talkTurn.last = null;
     f.text = "";
     f.queued = 0;
   };

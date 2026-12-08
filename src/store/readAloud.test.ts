@@ -26,7 +26,9 @@ const { READ_ALOUD } = await import("../lib/words");
 const { useApp } = await import("./app");
 const { useStudio } = await import("./studio");
 const { playbackStarted, useVoice } = await import("./voice");
-const { followReplies, LIVE, readAloudAudio, readState, retryLive, useReadAloud } = await import("./readAloud");
+const readAloudTalk = await import("./readAloud");
+const { followReplies, LIVE, readAloudAudio, readState, retryLive, useReadAloud } = readAloudTalk;
+type ReadingEnd = import("./readAloud").ReadingEnd;
 
 /** Each `voice_speak` asked, in order, answered when the test says. */
 interface Asked {
@@ -573,5 +575,166 @@ describe("Read replies aloud: the reply being written", () => {
     expect(readState(useReadAloud.getState(), 5)).toBe("error");
     expect(useReadAloud.getState().failed["5"]).toEqual(ENGINE_STOPPED);
     expect(asked).toHaveLength(1);
+  });
+});
+
+describe("Talk mode (0.4.1): talkFollow, onReadingStarted, onReadingEnded", () => {
+  const { talkFollow, onReadingStarted, onReadingEnded } = readAloudTalk;
+  let starts: number[] = [];
+  let ends: ReadingEnd[] = [];
+  let unhear: (() => void)[] = [];
+
+  beforeEach(() => {
+    starts = [];
+    ends = [];
+    unhear = [onReadingStarted((c) => starts.push(c)), onReadingEnded((e) => ends.push(e))];
+  });
+  afterEach(() => {
+    for (const u of unhear) u();
+    talkFollow(false);
+  });
+
+  async function send() {
+    void useApp.getState().send("Plan a day in Lisbon", null);
+    await flush();
+    emit({ type: "started", userMessageId: 4 });
+    await flush();
+  }
+  async function finish(text: string | null) {
+    stored = chat(1, [message(4, "user", "Plan a day in Lisbon"), ...(text === null ? [] : [message(5, "assistant", text)])]);
+    if (text !== null) emit({ type: "messageSaved", messageId: 5, role: "assistant" });
+    emit({ type: "finished", status: "complete", message: null });
+    await flush();
+  }
+
+  it("reads the reply being written with Read replies aloud off, says when its sound starts, and when it was read to its end", async () => {
+    talkFollow(true);
+    unfollow = followReplies();
+    await send();
+    emit({ type: "content", text: "Lisbon is hilly. Trams" });
+    await flush();
+    expect(said()).toEqual(["Lisbon is hilly."]);
+    expect(starts).toEqual([]);
+    asked[0]!.answer();
+    await flush();
+    expect(starts).toEqual([1]);
+    emit({ type: "content", text: " help." });
+    await finish("Lisbon is hilly. Trams help.");
+    await ended();
+    expect(ends).toEqual([]);
+    asked[1]!.answer();
+    await flush();
+    await ended();
+    expect(ends).toEqual([{ chatId: 1, how: "read", error: null }]);
+    // Said once.
+    expect(starts).toEqual([1]);
+  });
+
+  it("a reply that ends with no words at all: nothing read", async () => {
+    talkFollow(true);
+    unfollow = followReplies();
+    await send();
+    await finish(null);
+    expect(asked).toEqual([]);
+    expect(ends).toEqual([{ chatId: 1, how: "nothing", error: null }]);
+  });
+
+  it("says a voice failure, with the engine's words", async () => {
+    talkFollow(true);
+    unfollow = followReplies();
+    await send();
+    emit({ type: "content", text: "One sentence here. Two" });
+    await flush();
+    asked[0]!.refuse(ENGINE_STOPPED);
+    await flush();
+    expect(ends).toEqual([{ chatId: 1, how: "failed", error: ENGINE_STOPPED }]);
+    // Once: the end of the reply says nothing more.
+    await finish("One sentence here. Two.");
+    expect(ends).toHaveLength(1);
+  });
+
+  it("says it was stopped by stop(), before the sound started and while it plays", async () => {
+    talkFollow(true);
+    unfollow = followReplies();
+    await send();
+    useReadAloud.getState().stop();
+    expect(ends).toEqual([{ chatId: 1, how: "stopped", error: null }]);
+    await finish("Late words.");
+    expect(ends).toHaveLength(1);
+    expect(asked).toEqual([]);
+
+    await send();
+    emit({ type: "content", text: "One sentence here. Two" });
+    await flush();
+    asked[0]!.answer();
+    await flush();
+    useReadAloud.getState().stop();
+    expect(ends).toEqual([
+      { chatId: 1, how: "stopped", error: null },
+      { chatId: 1, how: "stopped", error: null },
+    ]);
+  });
+
+  it("says it was stopped by Stop", async () => {
+    talkFollow(true);
+    unfollow = followReplies();
+    await send();
+    emit({ type: "content", text: "One sentence here. Two" });
+    await flush();
+    void useApp.getState().stop(1);
+    await flush();
+    expect(ends).toEqual([{ chatId: 1, how: "stopped", error: null }]);
+  });
+
+  it("an attempt thrown away is not the end: the one that replaces it is read and ends the reading", async () => {
+    talkFollow(true);
+    unfollow = followReplies();
+    await send();
+    emit({ type: "content", text: "Thrown away text. More of it" });
+    await flush();
+    emit({ type: "discarded" });
+    await flush();
+    expect(ends).toEqual([]);
+    emit({ type: "content", text: "Fresh start." });
+    await finish("Fresh start.");
+    for (const a of asked.slice(1)) a.answer();
+    await flush();
+    await ended();
+    expect(ends).toEqual([{ chatId: 1, how: "read", error: null }]);
+  });
+
+  it("keeps reading when Read replies aloud is turned off meanwhile", async () => {
+    useVoice.setState({ prefs: { ...PREFS, readAloud: true } });
+    talkFollow(true);
+    unfollow = followReplies();
+    await send();
+    emit({ type: "content", text: "One sentence here. Two" });
+    await flush();
+    useVoice.setState({ prefs: { ...PREFS, readAloud: false } });
+    await flush();
+    expect(readState(useReadAloud.getState(), LIVE)).toBe("loading");
+    expect(ends).toEqual([]);
+  });
+
+  it("with Talk off nothing is said, and a reply is read only with the setting on (0.4.0 as it was)", async () => {
+    unfollow = followReplies();
+    await send();
+    emit({ type: "content", text: "One sentence here. Two" });
+    await finish("One sentence here. Two.");
+    expect(asked).toEqual([]);
+    expect(ends).toEqual([]);
+    expect(starts).toEqual([]);
+  });
+
+  it("a reply not on screen (Talk on, the chat left) ends with nothing read once it ends", async () => {
+    talkFollow(true);
+    unfollow = followReplies();
+    useStudio.setState({ view: "voice" });
+    await send();
+    emit({ type: "content", text: "One sentence here. Two" });
+    await flush();
+    expect(asked).toEqual([]);
+    await finish("One sentence here. Two.");
+    expect(ends).toEqual([{ chatId: 1, how: "nothing", error: null }]);
   });
 });
