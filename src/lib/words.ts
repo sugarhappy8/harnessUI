@@ -4081,4 +4081,21 @@ export const TALK = {
   busy: "Paused. A reply is still being written. Wait for it, then tap the circle.",
   /** The microphone's own failures, in `DICTATE`'s words, after "Paused.". */
   micFailed: (why: string) => `Paused. ${why}`,
+  /** The chat box's Talk button: its name and tooltip (T5). */
+  button: "Talk with the model",
+  /** The talk panel: its name for a screen reader, End, and the hint under it: Esc, and what a
+   *  tap on the circle does now (interrupts the reply, or starts again). */
+  panel: "Talk",
+  end: "End",
+  hint: "Esc to end",
+  hintInterrupt: "Esc to end · Tap the circle to interrupt the reply",
+  hintAgain: "Esc to end · Tap the circle to talk again",
+  /** The circle's name while a tap interrupts the reply, and while a tap starts again. */
+  interrupt: "Interrupt",
+  again: "Talk again",
+  /** A need's button: the speech model and the voice model download in place; the chat model is
+   *  chosen in the model picker; with no voice model to suggest, Voice's Get models opens. */
+  download: "Download",
+  chooseModel: MODEL_PICKER.choose,
+  openVoice: "Open Voice",
 } as const;

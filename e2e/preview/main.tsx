@@ -2,12 +2,13 @@
 // `?view=studio` opens Studio at start (as Ctrl+G does); the theme follows the browser's
 // prefers-color-scheme (Playwright's `colorScheme`), as the app's "System" theme does.
 // `?crash=root` draws a part that throws at once, to show the whole window's error notice.
+// `__preview.showTalk(phase)` puts the chat box's talk panel in a phase (0.4.1 T5; see README).
 import "../../src/lib/freeze";
 import { installMocks } from "./mock/ipc";
 
 installMocks();
 
-const [{ StrictMode, createElement }, { createRoot }, { default: App }, { UiProviders }, { AppRoot }, trusted, theme, app, studioStore, appStore, crash] =
+const [{ StrictMode, createElement }, { createRoot }, { default: App }, { UiProviders }, { AppRoot }, trusted, theme, app, studioStore, appStore, crash, talkStore, words] =
   await Promise.all([
     import("react"),
     import("react-dom/client"),
@@ -20,6 +21,8 @@ const [{ StrictMode, createElement }, { createRoot }, { default: App }, { UiProv
     import("../../src/store/studio"),
     import("../../src/store/app"),
     import("../../src/lib/crash"),
+    import("../../src/store/talk"),
+    import("../../src/lib/words"),
   ]);
 await import("../../src/styles.css");
 
@@ -30,6 +33,34 @@ document.title = app.APP_NAME;
 const preview = (window as unknown as { __preview: Record<string, unknown> }).__preview;
 preview.useStudio = studioStore.useStudio;
 preview.useApp = appStore.useApp;
+preview.useTalk = talkStore.useTalk;
+
+// [0.4.1 T5] Talk's phases after "needs" need a real microphone, which the page has none of: this
+// sets the store as Talk would (its line, a level for the circle), with nothing listening. The
+// circle's tap and End act on the real store (End ends, as `end()` does from any phase).
+const { TALK } = words;
+const TALK_SHOWN: Record<string, { line: string; level?: number }> = {
+  checking: { line: TALK.checking },
+  listening: { line: TALK.listening, level: 0.35 },
+  hearing: { line: TALK.hearing, level: 0.86 },
+  turning: { line: TALK.turning },
+  thinking: { line: TALK.thinking },
+  speaking: { line: TALK.speaking },
+  waiting: { line: TALK.waiting },
+  paused: { line: TALK.pausedIdle },
+  failed: { line: TALK.sendFailed("The model stopped while it was loading. Choose Load at the top to try again.") },
+};
+preview.showTalk = (phase: string) => {
+  const shown = TALK_SHOWN[phase];
+  if (!shown) throw new Error(`no such Talk phase: ${phase}`);
+  talkStore.useTalk.setState({
+    phase: phase === "failed" ? "paused" : (phase as never),
+    line: shown.line,
+    level: shown.level ?? 0,
+    needs: [],
+    chatId: appStore.useApp.getState().activeChatId,
+  });
+};
 
 const params = new URLSearchParams(location.search);
 if (params.get("view") === "studio") studioStore.useStudio.getState().showStudio("image");

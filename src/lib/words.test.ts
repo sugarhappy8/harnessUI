@@ -1483,6 +1483,35 @@ describe("speaking instead of typing (0.4.0 B2)", () => {
   });
 });
 
+describe("Talk's button and panel (0.4.1 T5)", () => {
+  it("names the button, the panel, End and the circle in the design's words", async () => {
+    const { TALK } = await import("./words");
+    expect(TALK.button).toBe("Talk with the model");
+    expect(TALK.panel).toBe("Talk");
+    expect(TALK.end).toBe("End");
+    expect(TALK.hint).toBe("Esc to end");
+    expect(TALK.hintInterrupt).toBe("Esc to end · Tap the circle to interrupt the reply");
+    expect(TALK.hintAgain).toBe("Esc to end · Tap the circle to talk again");
+    expect(TALK.interrupt).toBe("Interrupt");
+    expect(TALK.again).toBe("Talk again");
+  });
+
+  it("offers each need's way to get it", async () => {
+    const { TALK, MODEL_PICKER } = await import("./words");
+    expect(TALK.download).toBe("Download");
+    expect(TALK.chooseModel).toBe(MODEL_PICKER.choose);
+    expect(TALK.openVoice).toBe("Open Voice");
+  });
+
+  it("are plain, with no code words and no em dash", async () => {
+    const { TALK } = await import("./words");
+    for (const text of [TALK.button, TALK.panel, TALK.end, TALK.hint, TALK.hintInterrupt, TALK.hintAgain, TALK.interrupt, TALK.again, TALK.download, TALK.chooseModel, TALK.openVoice]) {
+      plain(text);
+      expect(text).not.toMatch(/dictat|worklet|VAD|ASR|—/);
+    }
+  });
+});
+
 describe("Voice's words (0.3.0)", () => {
   it("names Voice in the sidebar and the shortcut sheet, and in its crash notice", async () => {
     const { VOICE_NAV, CRASH } = await import("./words");

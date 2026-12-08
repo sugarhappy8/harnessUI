@@ -14,6 +14,7 @@ import { COMPOSE_IMAGES_EVENT, type ComposeImagesDetail } from "../lib/composeIm
 import { resolveMentions, searchMentions } from "../lib/ipc";
 import { COMPOSER_WORDS, DICTATE } from "../lib/words";
 import { useDictate } from "../store/dictate";
+import { useTalk } from "../store/talk";
 import { type Draft, editDraft, editDraftById, holdDraft, releaseDraft, useDraft } from "../store/drafts";
 import { ApprovalHint } from "./AllowAllButton";
 import { AUDIO_EXTENSIONS, AudioChip, isAudioFile, withAudios } from "./AudioChip";
@@ -31,6 +32,8 @@ import {
 } from "./MentionPicker";
 import { DictateLine, MicButton, placeSpoken, useDictateKeys } from "./MicButton";
 import { COMPOSER_CHIP } from "./studio/styles";
+import { TalkButton } from "./talk/TalkButton";
+import { TalkPanel, talkHint } from "./talk/TalkPanel";
 import { FOCUS_RING } from "./ui/styles";
 
 /** [0.3.0 P1] The buttons in the notes after a drop (*Add a folder…*, *Open Tools panel*): words
@@ -263,6 +266,23 @@ export function Composer(props: {
   }, [chatId]);
   const listId = useId();
   const reasonId = useId();
+  // [0.4.1 T5] Talk: while it is on, the talk panel takes the box's place in its frame (the box
+  // stays, hidden, with what was written in it). Talk needs the box's own reason it cannot send
+  // now: no chat model, a model loading, a reply in another chat.
+  const talking = useTalk((s) => s.phase !== "off");
+  const hint = useTalk((s) => talkHint(s.phase, s.line));
+  const block = props.disabledReason ?? props.holdReason ?? null;
+  useEffect(() => {
+    useTalk.getState().setChatBlock(block);
+  }, [block]);
+  // Talk ended with the keyboard in the panel (now gone): it comes back to the box.
+  const wasTalking = useRef(talking);
+  useEffect(() => {
+    if (wasTalking.current && !talking && (document.activeElement === null || document.activeElement === document.body)) {
+      ref.current?.focus();
+    }
+    wasTalking.current = talking;
+  }, [talking]);
   const pickerOpen = picking !== null;
 
   // Search as the query changes; ask again while the folders are still being indexed.
@@ -467,7 +487,8 @@ export function Composer(props: {
         if (e.dataTransfer.types.includes("Files")) e.preventDefault();
       }}
       onDrop={(e) => {
-        if (e.dataTransfer.files.length > 0) {
+        // Not while Talk is on: what is dropped would go to a box that is not shown.
+        if (e.dataTransfer.files.length > 0 && !talking) {
           e.preventDefault();
           void addFiles(dropped.withoutPrograms([...e.dataTransfer.files]));
         }
@@ -487,282 +508,293 @@ export function Composer(props: {
         {/* [0.3.0 C3] One card in two rows, as Studio's composer: what is attached and the text,
             then the buttons. It reads (and tabs) in the order it is seen. */}
         <div className="composer flex flex-col gap-2 rounded-2xl p-2.5">
-          {(images.length > 0 || documents.length > 0 || audios.length > 0) && (
-            <div
-              role="group"
-              aria-label={COMPOSER_WORDS.attachments}
-              className="flex flex-wrap items-center gap-2 px-1 pt-1.5"
-            >
-              {images.map((img, i) => (
-                <div key={`${img.fileName}-${i}`} className="relative">
-                  <img
-                    src={`data:${img.mime};base64,${img.data}`}
-                    alt={img.fileName}
-                    className="size-16 rounded-xl border border-border object-cover"
+          {talking && <TalkPanel />}
+          {/* `contents`: the box's parts are the card's own rows, as if this were not here. */}
+          <div data-composer-box hidden={talking} className={talking ? "hidden" : "contents"}>
+            {(images.length > 0 || documents.length > 0 || audios.length > 0) && (
+              <div
+                role="group"
+                aria-label={COMPOSER_WORDS.attachments}
+                className="flex flex-wrap items-center gap-2 px-1 pt-1.5"
+              >
+                {images.map((img, i) => (
+                  <div key={`${img.fileName}-${i}`} className="relative">
+                    <img
+                      src={`data:${img.mime};base64,${img.data}`}
+                      alt={img.fileName}
+                      className="size-16 rounded-xl border border-border object-cover"
+                    />
+                    <button
+                      type="button"
+                      aria-label={`Remove ${img.fileName}`}
+                      // The "8 pictures at most" notice goes too: what is attached now was all kept.
+                      onClick={() => setDraft((d) => ({ ...d, images: d.images.filter((_, j) => j !== i), cut: false }))}
+                      className={PICTURE_REMOVE}
+                    >
+                      <X size={12} aria-hidden />
+                    </button>
+                  </div>
+                ))}
+                {documents.map((d, i) => (
+                  <span key={`${d.fileName}-${i}`} className={ATTACHMENT_CHIP}>
+                    <FileText size={12} className="shrink-0 text-fg-muted" aria-hidden />
+                    <span className="truncate">{d.fileName}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${d.fileName}`}
+                      // The "8 files at most" notice goes too, as for pictures.
+                      onClick={() =>
+                        setDraft((d) => ({ ...d, documents: d.documents.filter((_, j) => j !== i), filesCut: false }))
+                      }
+                      className={CHIP_REMOVE}
+                    >
+                      <X size={11} aria-hidden />
+                    </button>
+                  </span>
+                ))}
+                {audios.map((a) => (
+                  <AudioChip
+                    key={a.id}
+                    audio={a}
+                    onText={(words) => {
+                      setDraft((d) => ({ ...d, audios: d.audios.filter((x) => x.id !== a.id) }));
+                      placeSpoken(ref.current, words, setSpoken);
+                      useDictate.getState().say("chat", DICTATE.checkIt);
+                    }}
+                    onProblem={(message) => setDraft((d) => ({ ...d, problem: message }))}
+                    onRemove={() => setDraft((d) => ({ ...d, audios: d.audios.filter((x) => x.id !== a.id) }))}
                   />
-                  <button
-                    type="button"
-                    aria-label={`Remove ${img.fileName}`}
-                    // The "8 pictures at most" notice goes too: what is attached now was all kept.
-                    onClick={() => setDraft((d) => ({ ...d, images: d.images.filter((_, j) => j !== i), cut: false }))}
-                    className={PICTURE_REMOVE}
-                  >
-                    <X size={12} aria-hidden />
-                  </button>
-                </div>
-              ))}
-              {documents.map((d, i) => (
-                <span key={`${d.fileName}-${i}`} className={ATTACHMENT_CHIP}>
-                  <FileText size={12} className="shrink-0 text-fg-muted" aria-hidden />
-                  <span className="truncate">{d.fileName}</span>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${d.fileName}`}
-                    // The "8 files at most" notice goes too, as for pictures.
-                    onClick={() =>
-                      setDraft((d) => ({ ...d, documents: d.documents.filter((_, j) => j !== i), filesCut: false }))
-                    }
-                    className={CHIP_REMOVE}
-                  >
-                    <X size={11} aria-hidden />
-                  </button>
+                ))}
+              </div>
+            )}
+            {/* [WW2 R2-22] What the box says about what was attached, or could not be: said
+                politely, and always there (one that appears with its words is often not read).
+                Empty, it takes no room: its gap above is taken back. */}
+            <div data-composer-notices aria-live="polite" className="flex flex-col gap-1 px-1 text-xs empty:-mt-2">
+              {draft.cut && <span className="text-warning">{COMPOSER_WORDS.tooManyPictures(MAX_IMAGES)}</span>}
+              {draft.filesCut && <span className="text-warning">{COMPOSER_WORDS.tooManyFiles(MAX_DOCUMENTS)}</span>}
+              {draft.problem && <span className="text-danger">{draft.problem}</span>}
+              <DictateLine where="chat" />
+              {picturesOff !== null && (
+                <span id={reasonId} className="text-warning">
+                  {picturesOff}
                 </span>
-              ))}
-              {audios.map((a) => (
-                <AudioChip
-                  key={a.id}
-                  audio={a}
-                  onText={(words) => {
-                    setDraft((d) => ({ ...d, audios: d.audios.filter((x) => x.id !== a.id) }));
-                    placeSpoken(ref.current, words, setSpoken);
-                    useDictate.getState().say("chat", DICTATE.checkIt);
-                  }}
-                  onProblem={(message) => setDraft((d) => ({ ...d, problem: message }))}
-                  onRemove={() => setDraft((d) => ({ ...d, audios: d.audios.filter((x) => x.id !== a.id) }))}
-                />
-              ))}
+              )}
+              {queued !== null && (
+                <span role="status" data-queued className="text-fg-muted">
+                  {COMPOSER_WORDS.queued}
+                </span>
+              )}
+              {unsent && queued === null && (
+                <span data-queue-unsent className="text-warning">
+                  {COMPOSER_WORDS.queueDropped}
+                </span>
+              )}
             </div>
-          )}
-          {/* [WW2 R2-22] What the box says about what was attached, or could not be: said
-              politely, and always there (one that appears with its words is often not read).
-              Empty, it takes no room: its gap above is taken back. */}
-          <div data-composer-notices aria-live="polite" className="flex flex-col gap-1 px-1 text-xs empty:-mt-2">
-            {draft.cut && <span className="text-warning">{COMPOSER_WORDS.tooManyPictures(MAX_IMAGES)}</span>}
-            {draft.filesCut && <span className="text-warning">{COMPOSER_WORDS.tooManyFiles(MAX_DOCUMENTS)}</span>}
-            {draft.problem && <span className="text-danger">{draft.problem}</span>}
-            <DictateLine where="chat" />
-            {picturesOff !== null && (
-              <span id={reasonId} className="text-warning">
-                {picturesOff}
-              </span>
-            )}
-            {queued !== null && (
-              <span role="status" data-queued className="text-fg-muted">
-                {COMPOSER_WORDS.queued}
-              </span>
-            )}
-            {unsent && queued === null && (
-              <span data-queue-unsent className="text-warning">
-                {COMPOSER_WORDS.queueDropped}
-              </span>
-            )}
-          </div>
-          {chips.length > 0 && (
-            <ul aria-label="Mentions" className="flex flex-wrap gap-1.5 px-1">
-              {chips.map((c) => (
-                <li
-                  key={c.label}
-                  className={`${ATTACHMENT_CHIP} font-mono`}
-                  title={c.kind === "file" ? c.input.path : `${c.kind} in ${c.input.path}`}
-                >
-                  <AtSign size={11} className="shrink-0 text-accent" aria-hidden />
-                  <span className="truncate">{c.label}</span>
-                  <button
-                    type="button"
-                    aria-label={`Remove mention ${c.label}`}
-                    onClick={() => removeChip(c.label)}
-                    className={CHIP_REMOVE}
+            {chips.length > 0 && (
+              <ul aria-label="Mentions" className="flex flex-wrap gap-1.5 px-1">
+                {chips.map((c) => (
+                  <li
+                    key={c.label}
+                    className={`${ATTACHMENT_CHIP} font-mono`}
+                    title={c.kind === "file" ? c.input.path : `${c.kind} in ${c.input.path}`}
                   >
-                    <X size={11} aria-hidden />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <label className="sr-only" htmlFor="composer">
-            Message
-          </label>
-          <textarea
-            id="composer"
-            ref={ref}
-            value={text}
-            role="combobox"
-            aria-autocomplete="list"
-            aria-haspopup="listbox"
-            aria-expanded={pickerOpen && hits.length > 0}
-            aria-controls={pickerOpen && hits.length > 0 ? listId : undefined}
-            aria-activedescendant={pickerOpen && hits.length > 0 ? optionId(listId, active) : undefined}
-            readOnly={queued !== null}
-            aria-readonly={queued !== null || undefined}
-            onChange={(e) => {
-              const value = e.target.value;
-              setUnsent(false);
-              // [0.4.0 B2] The line about words heard goes once the text is changed.
-              if (useDictate.getState().notice?.where === "chat") useDictate.getState().dismissNotice();
-              // A chip whose `@name` was deleted from the text is dropped.
-              setDraft((d) => ({ ...d, text: value, chips: chipsInText(d.chips, value) }));
-              track(value, e.target.selectionStart);
-            }}
-            onSelect={(e) => track(e.currentTarget.value, e.currentTarget.selectionStart)}
-            onBlur={() => setPicking(null)}
-            onPaste={(e) => {
-              const files = [...e.clipboardData.files];
-              if (files.length > 0) {
-                e.preventDefault();
-                void addFiles(files);
-              }
-            }}
-            onKeyDown={(e) => {
-              if (pickerOpen) {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  setPicking(null);
-                  return;
-                }
-                if (hits.length > 0) {
-                  if (e.key === "ArrowDown") {
-                    e.preventDefault();
-                    setActive((a) => (a + 1) % hits.length);
-                    return;
-                  }
-                  if (e.key === "ArrowUp") {
-                    e.preventDefault();
-                    setActive((a) => (a - 1 + hits.length) % hits.length);
-                    return;
-                  }
-                  if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    const hit = hits[active] ?? hits[0];
-                    if (hit) choose(hit);
-                    return;
-                  }
-                }
-              }
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                void submit();
-              }
-            }}
-            // [0.3.0 C3] It grows with the text, also with a long line that wraps (as Studio's
-            // prompt does), where the browser can size a field by its content; elsewhere it has
-            // a row for each line written.
-            rows={Math.min(8, Math.max(1, text.split("\n").length))}
-            placeholder={props.disabledReason ?? props.holdReason ?? messagePlaceholder(workingFolderName)}
-            className="field-sizing-content max-h-48 w-full resize-none bg-transparent px-1.5 py-1 text-[15px] leading-relaxed outline-none placeholder:text-fg-muted"
-          />
-          {dropped.notes.length > 0 && (
-            <div className="flex items-start gap-2 px-1.5 text-xs text-fg-muted" aria-live="polite">
-              <ul className="min-w-0 flex-1 space-y-1">
-                {dropped.notes.map((n, i) => (
-                  <li key={`${n.path}-${i}`} className="flex flex-wrap items-center gap-x-2">
-                    <span className="min-w-0 break-words">{dropNoteText(n)}</span>
-                    {n.kind === "addFolder" && n === dropped.notes.find((x) => x.kind === "addFolder") && (
-                      <button type="button" onClick={() => void dropped.addFolder()} className={DROP_NOTE_ACTION}>
-                        Add a folder…
-                      </button>
-                    )}
-                    {n.kind === "turnOn" && (
-                      <button type="button" onClick={dropped.openTools} className={DROP_NOTE_ACTION}>
-                        Open Tools panel
-                      </button>
-                    )}
+                    <AtSign size={11} className="shrink-0 text-accent" aria-hidden />
+                    <span className="truncate">{c.label}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove mention ${c.label}`}
+                      onClick={() => removeChip(c.label)}
+                      className={CHIP_REMOVE}
+                    >
+                      <X size={11} aria-hidden />
+                    </button>
                   </li>
                 ))}
               </ul>
-              <button type="button" aria-label="Dismiss" onClick={dropped.dismiss} className={DROP_NOTE_DISMISS}>
-                <X size={12} aria-hidden />
-              </button>
-            </div>
-          )}
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              aria-label="Attach files"
-              title={DICTATE.file.attachTitle}
-              onClick={() => fileInput.current?.click()}
-              className={`${COMPOSER_CHIP} w-8 justify-center px-0 text-fg-muted hover:text-fg`}
-            >
-              <Paperclip size={16} aria-hidden />
-            </button>
-            <input
-              ref={fileInput}
-              type="file"
-              accept={[...IMAGE_TYPES, ...DOCUMENT_EXTENSIONS, ...AUDIO_EXTENSIONS].join(",")}
-              multiple
-              hidden
+            )}
+            <label className="sr-only" htmlFor="composer">
+              Message
+            </label>
+            <textarea
+              id="composer"
+              ref={ref}
+              value={text}
+              role="combobox"
+              aria-autocomplete="list"
+              aria-haspopup="listbox"
+              aria-expanded={pickerOpen && hits.length > 0}
+              aria-controls={pickerOpen && hits.length > 0 ? listId : undefined}
+              aria-activedescendant={pickerOpen && hits.length > 0 ? optionId(listId, active) : undefined}
+              readOnly={queued !== null}
+              aria-readonly={queued !== null || undefined}
               onChange={(e) => {
-                if (e.target.files) void addFiles([...e.target.files]);
-                e.target.value = "";
+                const value = e.target.value;
+                setUnsent(false);
+                // [0.4.0 B2] The line about words heard goes once the text is changed.
+                if (useDictate.getState().notice?.where === "chat") useDictate.getState().dismissNotice();
+                // A chip whose `@name` was deleted from the text is dropped.
+                setDraft((d) => ({ ...d, text: value, chips: chipsInText(d.chips, value) }));
+                track(value, e.target.selectionStart);
               }}
+              onSelect={(e) => track(e.currentTarget.value, e.currentTarget.selectionStart)}
+              onBlur={() => setPicking(null)}
+              onPaste={(e) => {
+                const files = [...e.clipboardData.files];
+                if (files.length > 0) {
+                  e.preventDefault();
+                  void addFiles(files);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (pickerOpen) {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setPicking(null);
+                    return;
+                  }
+                  if (hits.length > 0) {
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setActive((a) => (a + 1) % hits.length);
+                      return;
+                    }
+                    if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setActive((a) => (a - 1 + hits.length) % hits.length);
+                      return;
+                    }
+                    if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      const hit = hits[active] ?? hits[0];
+                      if (hit) choose(hit);
+                      return;
+                    }
+                  }
+                }
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void submit();
+                }
+              }}
+              // [0.3.0 C3] It grows with the text, also with a long line that wraps (as Studio's
+              // prompt does), where the browser can size a field by its content; elsewhere it has
+              // a row for each line written.
+              rows={Math.min(8, Math.max(1, text.split("\n").length))}
+              placeholder={props.disabledReason ?? props.holdReason ?? messagePlaceholder(workingFolderName)}
+              className="field-sizing-content max-h-48 w-full resize-none bg-transparent px-1.5 py-1 text-[15px] leading-relaxed outline-none placeholder:text-fg-muted"
             />
-            <MicButton where="chat" box={ref} setText={setSpoken} disabled={queued !== null} />
-            {props.busy ? (
+            {dropped.notes.length > 0 && (
+              <div className="flex items-start gap-2 px-1.5 text-xs text-fg-muted" aria-live="polite">
+                <ul className="min-w-0 flex-1 space-y-1">
+                  {dropped.notes.map((n, i) => (
+                    <li key={`${n.path}-${i}`} className="flex flex-wrap items-center gap-x-2">
+                      <span className="min-w-0 break-words">{dropNoteText(n)}</span>
+                      {n.kind === "addFolder" && n === dropped.notes.find((x) => x.kind === "addFolder") && (
+                        <button type="button" onClick={() => void dropped.addFolder()} className={DROP_NOTE_ACTION}>
+                          Add a folder…
+                        </button>
+                      )}
+                      {n.kind === "turnOn" && (
+                        <button type="button" onClick={dropped.openTools} className={DROP_NOTE_ACTION}>
+                          Open Tools panel
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <button type="button" aria-label="Dismiss" onClick={dropped.dismiss} className={DROP_NOTE_DISMISS}>
+                  <X size={12} aria-hidden />
+                </button>
+              </div>
+            )}
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                // [WW2 R2-19] Stop and Send take each other's place: the message box keeps the
-                // keyboard's place, not the page.
-                onClick={() => {
-                  ref.current?.focus();
-                  props.onStop();
-                }}
-                className={`enter-fade ml-auto grid size-9 shrink-0 place-items-center rounded-full bg-danger text-danger-fg shadow-soft hover:bg-danger-hover ${FOCUS_RING}`}
-                aria-label="Stop"
-                title="Stop"
+                aria-label="Attach files"
+                title={DICTATE.file.attachTitle}
+                onClick={() => fileInput.current?.click()}
+                className={`${COMPOSER_CHIP} w-8 justify-center px-0 text-fg-muted hover:text-fg`}
               >
-                <Square size={13} fill="currentColor" aria-hidden />
+                <Paperclip size={16} aria-hidden />
               </button>
-            ) : queued !== null ? (
-              <>
-                <Loader2 size={16} className="ml-auto animate-spin text-fg-muted" aria-hidden />
+              <input
+                ref={fileInput}
+                type="file"
+                accept={[...IMAGE_TYPES, ...DOCUMENT_EXTENSIONS, ...AUDIO_EXTENSIONS].join(",")}
+                multiple
+                hidden
+                onChange={(e) => {
+                  if (e.target.files) void addFiles([...e.target.files]);
+                  e.target.value = "";
+                }}
+              />
+              <MicButton where="chat" box={ref} setText={setSpoken} disabled={queued !== null} />
+              <TalkButton disabled={queued !== null} />
+              {props.busy ? (
+                <button
+                  type="button"
+                  // [WW2 R2-19] Stop and Send take each other's place: the message box keeps the
+                  // keyboard's place, not the page.
+                  onClick={() => {
+                    ref.current?.focus();
+                    props.onStop();
+                  }}
+                  className={`enter-fade ml-auto grid size-9 shrink-0 place-items-center rounded-full bg-danger text-danger-fg shadow-soft hover:bg-danger-hover ${FOCUS_RING}`}
+                  aria-label="Stop"
+                  title="Stop"
+                >
+                  <Square size={13} fill="currentColor" aria-hidden />
+                </button>
+              ) : queued !== null ? (
+                <>
+                  <Loader2 size={16} className="ml-auto animate-spin text-fg-muted" aria-hidden />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQueued(null);
+                      ref.current?.focus();
+                    }}
+                    className={`${COMPOSER_CHIP} px-3`}
+                  >
+                    {COMPOSER_WORDS.queuedCancel}
+                  </button>
+                </>
+              ) : (
                 <button
                   type="button"
                   onClick={() => {
-                    setQueued(null);
                     ref.current?.focus();
+                    void submit();
                   }}
-                  className={`${COMPOSER_CHIP} px-3`}
+                  disabled={sendOff}
+                  aria-busy={sending || undefined}
+                  // No focus ring of its own: `.btn-primary`'s shadow would cover it, so it keeps
+                  // the page's focus outline.
+                  className="btn-primary ml-auto grid size-9 shrink-0 place-items-center rounded-full"
+                  aria-label="Send"
+                  aria-describedby={picturesOff !== null ? reasonId : undefined}
+                  title={props.holdReason ? COMPOSER_WORDS.queuedSendTitle : "Send (Enter)"}
                 >
-                  {COMPOSER_WORDS.queuedCancel}
+                  {sending ? (
+                    <Loader2 size={16} className="animate-spin" aria-hidden />
+                  ) : (
+                    <ArrowUp size={16} strokeWidth={2.5} aria-hidden />
+                  )}
                 </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  ref.current?.focus();
-                  void submit();
-                }}
-                disabled={sendOff}
-                aria-busy={sending || undefined}
-                // No focus ring of its own: `.btn-primary`'s shadow would cover it, so it keeps
-                // the page's focus outline.
-                className="btn-primary ml-auto grid size-9 shrink-0 place-items-center rounded-full"
-                aria-label="Send"
-                aria-describedby={picturesOff !== null ? reasonId : undefined}
-                title={props.holdReason ? COMPOSER_WORDS.queuedSendTitle : "Send (Enter)"}
-              >
-                {sending ? (
-                  <Loader2 size={16} className="animate-spin" aria-hidden />
-                ) : (
-                  <ArrowUp size={16} strokeWidth={2.5} aria-hidden />
-                )}
-              </button>
-            )}
+              )}
+            </div>
           </div>
         </div>
         {/* [0.3.0 P1] Wraps in a narrow window, its lines even, instead of being cut short. */}
         <p className="mt-1.5 px-3 text-center text-balance text-meta">
-          Enter to send · Shift+Enter for a new line · <ApprovalHint />
+          {talking ? (
+            hint
+          ) : (
+            <>
+              Enter to send · Shift+Enter for a new line · <ApprovalHint />
+            </>
+          )}
         </p>
       </div>
     </div>

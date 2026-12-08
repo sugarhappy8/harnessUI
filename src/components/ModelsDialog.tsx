@@ -5,6 +5,7 @@ import { Browse } from "./models/Browse";
 import { Compare, CompareTabLabel } from "./models/Compare";
 import { Downloads } from "./models/Downloads";
 import { Installed } from "./models/Installed";
+import { useTalk } from "../store/talk";
 
 // The Models dialog: the shell and its tabs. Each tab is its own file in ./models/ (0.0.5:
 // Installed is WP2's, Browse and RepoDetail are WP4b's; a new tab adds one trigger and one
@@ -29,6 +30,13 @@ export function ModelsDialog(props: { open: boolean; onOpenChange: (open: boolea
     window.addEventListener("app:open-models", onOpen);
     return () => window.removeEventListener("app:open-models", onOpen);
   }, []);
+
+  // [0.4.1 T5] Compare shown (its tab chosen, or the dialog opened on it) ends Talk. The dialog
+  // opened on another tab does not: Talk's "chat model" need opens the model picker, whose
+  // *Models...* may lead here.
+  useEffect(() => {
+    if (props.open && tab === "compare") useTalk.getState().end();
+  }, [props.open, tab]);
 
   return (
     <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>

@@ -411,7 +411,8 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
   // and take their real one once on screen, after the jump to the end; a picture or a code block
   // can grow later too. While the chat follows its end it goes on to the new end each time the
   // column changes size; the observer runs before the browser paints, so a short chat shows no
-  // jump, and a reader who scrolled up stays where they are.
+  // jump, and a reader who scrolled up stays where they are. [0.4.1 T5] The same when the view
+  // itself gets shorter (the talk panel, taller than the box it replaces, takes its place).
   useEffect(() => {
     const column = columnRef.current;
     if (!column || typeof ResizeObserver === "undefined") return;
@@ -419,6 +420,7 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
       if (pinnedRef.current && isListRef.current) toEnd();
     });
     observer.observe(column);
+    if (scrollerRef.current) observer.observe(scrollerRef.current);
     return () => observer.disconnect();
   }, [toEnd]);
 
