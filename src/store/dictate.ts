@@ -314,8 +314,16 @@ export const useDictate = create<DictateState>()((set, get) => {
         id = await commands.download(offer.catalogId);
       } catch (err) {
         // Not said once dismissed or replaced: a dismissed line stays hidden.
-        if (live()) say(failedNotice(me.where, err));
-        return;
+        if (!live()) return;
+        // Refused, but one of the model's downloads is going: that one is followed instead.
+        const going = useDownloads
+          .getState()
+          .groups.find((g) => g.repo === offer.repo && (g.status === "downloading" || g.status === "queued" || g.status === "verifying"));
+        if (!going) {
+          say(failedNotice(me.where, err));
+          return;
+        }
+        id = going.id;
       }
       if (!live()) return;
     }
@@ -408,12 +416,16 @@ export const useDictate = create<DictateState>()((set, get) => {
       if (!status?.installed) {
         set({ phase: "idle", where: null, notice: needModelNotice(status, where) });
         // A download on its way stays in the line, now under this box: the one followed, or
-        // one started elsewhere (Voice's card), followed from now on.
+        // one started elsewhere (Voice's card), followed from now on. One the download list
+        // does not hold (not read since Voice stopped following it) is followed too: the
+        // follow reads the list, and then shows it as it is (paused, failed or going on).
         const g = groupOf(status);
         if (follow !== null) {
           follow.where = where;
           follow.show();
-        } else if (g && unfinished(g) && g.status !== "paused") void getIt(where, false, g.id);
+        } else if (status?.downloadGroup && (g === undefined || (unfinished(g) && g.status !== "paused"))) {
+          void getIt(where, false, status.downloadGroup);
+        }
         return;
       }
       // Recording now: no follow's late line takes the place of this press's.
