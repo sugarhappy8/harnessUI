@@ -655,7 +655,14 @@ export const useVoice = create<VoiceState>()((set, get) => {
     ]);
     // The preferences first: the model to start on is theirs.
     set({ voices, prefs });
+    // A model the store chose before this first read (Talk read the models while Voice was not
+    // open, and could not read the preferences) is kept, as it is installed; with no default
+    // saved yet it becomes the default, as the first run's rule says (re-review N-1). A default
+    // the person saved is never written over.
+    const chosen = get().modelId;
     await readModels();
+    const now = get();
+    if (chosen !== null && now.modelId === chosen && prefs.defaultModelId === null) saveDefault(chosen, prefs, now.models);
     set((s) => ({
       loaded: true,
       voice: startingVoice(prefs, s.models?.installed.find((m) => m.id === s.modelId)),

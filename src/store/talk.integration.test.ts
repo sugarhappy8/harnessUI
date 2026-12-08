@@ -25,6 +25,7 @@ const { KOKORO, models, PREFS } = await import("../components/voice/testing/fixt
 const { setListenerFactory } = await import("../lib/talk/listener");
 const { TALK } = await import("../lib/words");
 const { useApp } = await import("./app");
+const { draftOf, useDrafts } = await import("./drafts");
 const { setDictateApi } = await import("./dictate");
 const { useStudio } = await import("./studio");
 const { useVoice } = await import("./voice");
@@ -153,6 +154,7 @@ beforeEach(() => {
   useStudio.setState({ view: "chat" });
   useApp.setState({ activeChatId: 1, detail: stored, generation: null, runningTurn: null, approvals: [], error: null });
   useReadAloud.setState({ reading: null, playing: false, failed: {} });
+  useDrafts.setState({ byChat: {} });
   // The chat is drawn: read aloud follows it, subscribed before Talk.
   unfollow = followReplies();
 });
@@ -219,8 +221,10 @@ describe("Talk with the real stores", () => {
     await talk();
     await say("Hello there, how are you");
     await flush();
-    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.sendFailed("No model is loaded.") });
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: `${TALK.sendFailed("No model is loaded.")} ${TALK.wordsKept}` });
     expect(useApp.getState().error?.message).toBe("No model is loaded.");
+    // What was said is in the chat's draft, for the box once Talk ends (final review M-4, N-2).
+    expect(draftOf(1).text).toBe("Hello there, how are you");
   });
 
   it("C1: a reply that ends with an error before anything was read pauses Talk with the stored reason", async () => {

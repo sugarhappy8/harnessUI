@@ -149,6 +149,10 @@ let strictOn = false;
 let strictStart = false;
 /** Talk's send is on its way (`useApp.send` has not answered): a failure then is the send's. */
 let sending = false;
+/** Counts Talk's sends; `failedSend` is the one a failure paused Talk for while it was on its way
+ *  (`settle`, as the app says the refusal), so its words are kept once the send answers. */
+let sendCount = 0;
+let failedSend: number | null = null;
 /** Talk's reply: the one its send started, or one started in its chat some other way (Regenerate,
  *  Continue, or one already running when Talk started) that it took on, until what comes after
  *  it is decided (`settle`). Not one it interrupted, still ending: that one's end says nothing.
@@ -479,6 +483,8 @@ export const useTalk = create<TalkState>()((set, get) => {
     const failure = turnFailure(t);
     if (failure !== null) {
       turn = null;
+      // The send's failure: whether the words were stored is known once `send` answers.
+      if (sending) failedSend = sendCount;
       pause(sending ? TALK.sendFailed(errorWords(failure)) : TALK.replyFailed(errorWords(failure)));
       return;
     }
@@ -617,10 +623,11 @@ export const useTalk = create<TalkState>()((set, get) => {
       if (!current()) return;
       if (!ok) {
         keepWords(get().chatId, words);
-        return pause(TALK.busy, "busy");
+        return pause(`${TALK.busy} ${TALK.wordsKept}`, "busy");
       }
     }
     sending = true;
+    const sent = ++sendCount;
     turn = newTurn(null);
     // `send` never rejects; a throw all the same counts as refused.
     const ok = await useApp
@@ -628,14 +635,25 @@ export const useTalk = create<TalkState>()((set, get) => {
       .send(words)
       .catch(() => false);
     if (epoch === mine) sending = false;
+    // The app said the refusal before `send` answered, and that paused Talk (`settle`): the send
+    // stored nothing, so the words go to the chat box, and the pause line says so (N-2).
+    if (failedSend === sent) {
+      failedSend = null;
+      if (!ok && get().phase === "paused" && get().pausedBy === "failure") {
+        keepWords(get().chatId, words);
+        set({ line: `${get().line} ${TALK.wordsKept}` });
+      }
+      return;
+    }
     // Sent, or the person moved on meanwhile (a tap stopped it): nothing more to say.
     if (ok || !current()) return;
     keepWords(get().chatId, words);
     const t = turn;
     turn = null;
     const failure = t ? turnFailure(t) : null;
-    if (failure) pause(TALK.sendFailed(errorWords(failure)));
-    else pause(TALK.busy, "busy");
+    // The pause line says where the words went (re-review N-2).
+    if (failure) pause(`${TALK.sendFailed(errorWords(failure))} ${TALK.wordsKept}`);
+    else pause(`${TALK.busy} ${TALK.wordsKept}`, "busy");
   }
 
   function readingStarted(chatId: number): void {
@@ -812,11 +830,16 @@ export const useTalk = create<TalkState>()((set, get) => {
       stopNeedWatch();
       set({ phase: "checking", pausedBy: null, line: TALK.checking, needs: [], level: 0, chatId: phase === "off" ? useApp.getState().activeChatId : get().chatId });
       const voice = useVoice.getState();
+      /** The voice models, read after Settings → Voice when Voice has not read it yet, so the
+       *  model the store chooses as it reads them is the saved default (and a model that arrives
+       *  later is saved as the default while there is none: re-review N-1). */
+      const readVoice = async () => {
+        if (voice.prefs === null) await voice.refreshPrefs().catch((e: unknown) => console.warn("Talk: Settings → Voice could not be read", e));
+        await voice.refreshModels().catch((e: unknown) => console.warn("Talk: the voice models could not be read", e));
+      };
       await Promise.all([
         useDictate.getState().refresh(),
-        voice.models === null || voice.models.installed.length === 0
-          ? voice.refreshModels().catch((e: unknown) => console.warn("Talk: the voice models could not be read", e))
-          : null,
+        voice.models === null || voice.models.installed.length === 0 ? readVoice() : null,
       ]);
       if (epoch !== mine || get().phase !== "checking") return;
       const needs = currentNeeds();

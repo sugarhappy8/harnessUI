@@ -21,7 +21,7 @@ vi.mock("../lib/ipc", () => ({
 vi.mock("../components/voice/api");
 
 const api = await import("../components/voice/api");
-const { KOKORO, models } = await import("../components/voice/testing/fixtures");
+const { CHATTERBOX, ENGINE, KOKORO, models, PREFS } = await import("../components/voice/testing/fixtures");
 const { setListenerFactory } = await import("../lib/talk/listener");
 const { useApp } = await import("./app");
 const { setDictateApi, useDictate } = await import("./dictate");
@@ -68,8 +68,14 @@ beforeEach(async () => {
   vi.mocked(api.onVoiceModelsChanged).mockResolvedValue(() => undefined);
   vi.mocked(api.voiceModels).mockImplementation(async () => (installed ? models([KOKORO]) : models([], { "kokoro-82m": { downloadGroup: "vg1" } })));
   vi.mocked(api.voiceDownloadSuggested).mockResolvedValue("vg1");
+  // What Voice's first read (`load`) reads besides the models, and the save of a default.
+  vi.mocked(api.voicePrefs).mockReset().mockResolvedValue(PREFS);
+  vi.mocked(api.voiceSetPrefs).mockReset().mockImplementation(async (patch) => ({ ...PREFS, ...patch }) as never);
+  vi.mocked(api.voiceVoices).mockResolvedValue([]);
+  vi.mocked(api.voiceClips).mockResolvedValue({ clips: [], next: null });
+  vi.mocked(api.voiceEngineStatus).mockResolvedValue(ENGINE);
   // Voice was never opened this session: nothing has read it.
-  useVoice.setState({ loaded: false, models: null, modelId: null, doneDownloads: [], error: null });
+  useVoice.setState({ loaded: false, models: null, prefs: null, modelId: null, doneDownloads: [], error: null });
   unfollow = followVoice();
   await flush();
   setDictateApi({
@@ -134,6 +140,64 @@ describe("a voice model Talk needs, Voice never opened", () => {
     expect(warn).toHaveBeenCalled();
     expect(useTalk.getState().phase).toBe("needs");
     warn.mockRestore();
+  });
+});
+
+describe("the voice model Talk got, as Voice's default (re-review N-1 and the older one)", () => {
+  async function downloadThroughTalk() {
+    await useTalk.getState().start();
+    await flush();
+    await useTalk.getState().getNeed("voice");
+    await flush();
+    installed = true;
+    progress(done());
+    await flush();
+    expect(useTalk.getState().phase).toBe("listening");
+  }
+
+  it("N-1: downloaded through Talk before Voice is opened, it is saved as the default (none was saved)", async () => {
+    await downloadThroughTalk();
+    expect(api.voiceSetPrefs).toHaveBeenCalledExactlyOnceWith({ defaultModelId: KOKORO.id });
+    // Voice opened later: on that model, and nothing saved again.
+    vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, defaultModelId: KOKORO.id });
+    await useVoice.getState().load();
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    expect(api.voiceSetPrefs).toHaveBeenCalledTimes(1);
+  });
+
+  it("N-1: Talk could not read Settings → Voice: the default is saved once Voice opens", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.mocked(api.voicePrefs).mockRejectedValueOnce({ code: "x", message: "No.", nextStep: "", details: "" });
+    await downloadThroughTalk();
+    expect(api.voiceSetPrefs).not.toHaveBeenCalled();
+    await useVoice.getState().load();
+    expect(useVoice.getState().modelId).toBe(KOKORO.id);
+    expect(api.voiceSetPrefs).toHaveBeenCalledExactlyOnceWith({ defaultModelId: KOKORO.id });
+    warn.mockRestore();
+  });
+
+  it("N-1: a default the person saved is never written over", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.mocked(api.voicePrefs).mockRejectedValueOnce({ code: "x", message: "No.", nextStep: "", details: "" });
+    await downloadThroughTalk();
+    // Saved meanwhile (Settings, another window): Voice opens with it, and saves nothing.
+    vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, defaultModelId: CHATTERBOX.id });
+    await useVoice.getState().load();
+    expect(api.voiceSetPrefs).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("Talk started before Voice is opened: its read keeps the saved default, and Voice opens on it", async () => {
+    installed = true;
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO, CHATTERBOX]));
+    vi.mocked(api.voicePrefs).mockResolvedValue({ ...PREFS, defaultModelId: CHATTERBOX.id });
+    await useTalk.getState().start();
+    await flush();
+    expect(useTalk.getState().phase).toBe("listening");
+    expect(useVoice.getState().modelId).toBe(CHATTERBOX.id);
+    await useVoice.getState().load();
+    expect(useVoice.getState().modelId).toBe(CHATTERBOX.id);
+    expect(api.voiceSetPrefs).not.toHaveBeenCalled();
   });
 });
 

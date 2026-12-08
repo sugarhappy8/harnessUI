@@ -4079,6 +4079,9 @@ export const TALK = {
   voiceFailed: (why: string) => `Paused. The reply could not be read aloud. ${why}`.trim(),
   /** A reply was still being written (one Talk did not send) when Talk had words to send. */
   busy: "Paused. A reply is still being written. Wait for it, then tap the circle.",
+  /** After a pause line, when the words heard were not sent and were put in the chat box, which
+   *  shows them once Talk ends (re-review N-2). */
+  wordsKept: "Your words are in the chat box.",
   /** The microphone's own failures, in `DICTATE`'s words, after "Paused.". */
   micFailed: (why: string) => `Paused. ${why}`,
   /** The chat box's Talk button: its name and tooltip (T5). */

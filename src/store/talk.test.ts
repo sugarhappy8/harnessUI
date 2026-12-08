@@ -43,7 +43,7 @@ vi.mock("./readAloud", async () => {
 
 const { RecorderError } = await import("../lib/dictate/recorder");
 const { setListenerFactory } = await import("../lib/talk/listener");
-const { APACHE, KOKORO, models } = await import("../components/voice/testing/fixtures");
+const { APACHE, KOKORO, models, PREFS } = await import("../components/voice/testing/fixtures");
 const voiceApi = await import("../components/voice/api");
 const { DICTATE, TALK } = await import("../lib/words");
 const { useApp } = await import("./app");
@@ -269,8 +269,9 @@ beforeEach(() => {
     useReadAloud.setState({ reading: null, playing: false });
   });
   vi.mocked(voiceApi.voiceModels).mockResolvedValue(models([KOKORO]));
+  vi.mocked(voiceApi.voicePrefs).mockResolvedValue(PREFS);
   useDictate.setState({ status: null, phase: "idle", where: null, seconds: 0, notice: null });
-  useVoice.setState({ models: models([KOKORO]) });
+  useVoice.setState({ models: models([KOKORO]), prefs: null });
   useApp.setState({ activeChatId: 1, detail: chat(1), generation: null, runningTurn: null, approvals: [], error: null, send, stop });
   useStudio.setState({ view: "chat" });
   useReadAloud.setState({ reading: null, playing: false });
@@ -689,7 +690,7 @@ describe("pauses", () => {
     send.mockImplementationOnce(async () => false);
     await talk();
     await utter("Hello there");
-    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.busy, pausedBy: "busy" });
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: `${TALK.busy} ${TALK.wordsKept}`, pausedBy: "busy" });
     useTalk.getState().end();
     expect(useTalk.getState().pausedBy).toBeNull();
   });
@@ -702,7 +703,7 @@ describe("pauses", () => {
     });
     await talk();
     await utter("Hello there");
-    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.sendFailed("No model is loaded. Load one at the top."), pausedBy: "failure" });
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: `${TALK.sendFailed("No model is loaded. Load one at the top.")} ${TALK.wordsKept}`, pausedBy: "failure" });
     expect(fake().closed).toBe(true);
     await flush();
     vi.advanceTimersByTime(IDLE_MS * 2);
@@ -718,10 +719,35 @@ describe("pauses", () => {
     });
     await talk();
     await utter("Plan a day in Lisbon with trams and custard tarts");
-    expect(phase()).toBe("paused");
+    // The pause line says where the words went (re-review N-2).
+    expect(useTalk.getState().line).toBe(`${TALK.sendFailed("No model is loaded.")} ${TALK.wordsKept}`);
     expect(draftOf(1).text).toBe("Plan a day in Lisbon with trams and custard tarts");
     // Another chat's draft is not touched.
     expect(draftOf(2).text).toBe("");
+  });
+
+  it("re-review N-2: the app refuses as the send runs (the reply's end says it): the words are kept and the line says so", async () => {
+    send.mockImplementationOnce(async () => {
+      useApp.setState({ generation: gen(1) });
+      useApp.setState({ generation: null, error: { code: "no_model", message: "No model is loaded.", nextStep: "", details: "" } });
+      return false;
+    });
+    await talk();
+    await utter("Hello there");
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", pausedBy: "failure", line: `${TALK.sendFailed("No model is loaded.")} ${TALK.wordsKept}` });
+    expect(draftOf(1).text).toBe("Hello there");
+  });
+
+  it("re-review N-2: a send that failed but was stored all the same (it answers true): no words in the box, no line about them", async () => {
+    send.mockImplementationOnce(async () => {
+      useApp.setState({ generation: gen(1) });
+      useApp.setState({ generation: null, error: { code: "x", message: "The engine stopped.", nextStep: "", details: "" } });
+      return true;
+    });
+    await talk();
+    await utter("Hello there");
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.sendFailed("The engine stopped.") });
+    expect(draftOf(1).text).toBe("");
   });
 
   it("final review M-4: a draft already written is kept, the words added on a new line", async () => {
@@ -743,7 +769,7 @@ describe("pauses", () => {
     await flush();
     vi.advanceTimersByTime(QUIET_WAIT_MS);
     await flush();
-    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.busy, pausedBy: "busy" });
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: `${TALK.busy} ${TALK.wordsKept}`, pausedBy: "busy" });
     expect(draftOf(1).text).toBe("What about Porto");
   });
 

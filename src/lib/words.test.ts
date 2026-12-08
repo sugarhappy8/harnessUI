@@ -1505,6 +1505,13 @@ describe("Talk's button and panel (0.4.1 T5)", () => {
     expect(TALK.chooseOrLoad).toBe("Choose or load a model");
   });
 
+  it("says where the words went when a pause kept them (re-review N-2)", async () => {
+    const { TALK } = await import("./words");
+    expect(TALK.wordsKept).toBe("Your words are in the chat box.");
+    plain(TALK.wordsKept);
+    expect(TALK.wordsKept).not.toContain("—");
+  });
+
   it("are plain, with no code words and no em dash", async () => {
     const { TALK } = await import("./words");
     for (const text of [TALK.button, TALK.panel, TALK.end, TALK.hint, TALK.hintInterrupt, TALK.hintAgain, TALK.interrupt, TALK.again, TALK.download, TALK.chooseModel, TALK.load, TALK.chooseOrLoad, TALK.openVoice]) {
