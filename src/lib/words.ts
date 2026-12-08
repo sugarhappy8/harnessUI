@@ -3323,6 +3323,8 @@ export const VOICE = {
     back: GET_MODELS.back,
     /** The heading over the catalog's suggested models. */
     suggested: "Suggested",
+    /** Under the heading, while the speech model is offered above. */
+    suggestedHint: "Voices let the app speak. To speak to it, get the speech model above.",
   },
   /** A suggested model's card: where its files come from, its one button, and the mark once it
    *  is on this computer. What it is for, its voices and its languages are the catalog's words. */
@@ -3859,12 +3861,17 @@ export const DICTATE = {
   checkIt: "Typed from your voice. Check it before you send.",
   limit: "Stopped at 5 minutes. Turning what you said into text.",
   needModel: (size: string) =>
-    `To type with your voice, get the free speech model (${size}) in Voice. It is a one-time download. After that it works with no internet, and your voice stays on this computer.`,
-  /** The button beside `needModel`: opens Voice → Get models. */
+    `To speak instead of typing, the app needs its speech model (${size}, free, one time). Voices in Voice let the app talk; this lets it hear you. After that it works with no internet, and your voice stays on this computer.`,
+  /** The button beside `needModel`: downloads the speech model here. */
   getModel: "Get the speech model",
   /** `needModel` while no speech model is offered (the catalog has none this build can use). */
   noOffer: "Speaking instead of typing needs a speech model, and none is offered right now. Update the app and try again.",
   downloading: "The speech model is downloading. Try again once it is done.",
+  /** The line while *Get the speech model* downloads it; the percent when it is known. */
+  gettingModel: (percent: number | null) =>
+    percent === null ? "Getting the speech model..." : `Getting the speech model... ${percent}%`,
+  /** The line once the speech model is on this computer. */
+  ready: "The speech model is ready. Press the mic to speak.",
   denied: (mac: boolean) =>
     mac
       ? "harnessUI can't use the microphone. Allow it in System Settings > Privacy & Security > Microphone, then try again."

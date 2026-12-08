@@ -1,6 +1,5 @@
 import { type RefObject, useEffect, useRef } from "react";
 import { Loader2, Mic, Square, X } from "lucide-react";
-import { openVoiceModels } from "../lib/openVoice";
 import { DICTATE } from "../lib/words";
 import { type DictateWhere, useDictate } from "../store/dictate";
 import { COMPOSER_CHIP } from "./studio/styles";
@@ -149,8 +148,7 @@ export function DictateLine(props: { where: DictateWhere }) {
         <button
           type="button"
           onClick={() => {
-            useDictate.getState().dismissNotice();
-            openVoiceModels();
+            void useDictate.getState().getModel(where);
           }}
           className={`-mx-1 rounded-md px-1 text-accent underline ${FOCUS_RING}`}
         >

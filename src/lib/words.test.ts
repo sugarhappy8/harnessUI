@@ -1449,8 +1449,8 @@ describe("speaking instead of typing (0.4.0 B2)", () => {
   it("says the download is once, and that it then works with no internet", async () => {
     const { DICTATE } = await import("./words");
     const need = DICTATE.needModel("1.0 GB");
-    expect(need).toContain("(1.0 GB)");
-    expect(need).toContain("one-time download");
+    expect(need).toContain("(1.0 GB, free, one time)");
+    expect(need).toContain("lets it hear you");
     expect(need).toContain("no internet");
     expect(DICTATE.file.tooBig("memo.mp3")).toBe("memo.mp3 is larger than 32 MB.");
   });
@@ -1506,6 +1506,7 @@ describe("Voice's words (0.3.0)", () => {
       subtitle: "Voice models that run on this computer: free, and private.",
       back: "Back",
       suggested: "Suggested",
+      suggestedHint: "Voices let the app speak. To speak to it, get the speech model above.",
     });
     expect(VOICE.card.from("ggml-org/Kokoro-82M-GGUF")).toBe("ggml-org/Kokoro-82M-GGUF on Hugging Face");
     expect(VOICE.card.download).toBe("Download");

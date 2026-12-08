@@ -22,9 +22,11 @@
 import { create } from "zustand";
 import * as api from "../lib/dictate/api";
 import { createRecorder, type Recorder, RecorderError, type RecorderFactory } from "../lib/dictate/recorder";
+import type { DownloadGroup } from "../lib/types";
 import type { DictateKind, DictateStatus, DictateText } from "../lib/dictate/types";
 import { formatBytes } from "../lib/format";
 import { DICTATE } from "../lib/words";
+import { toErrorInfo } from "./app";
 import { useDownloads } from "./downloads";
 
 /** Which box a recording is for. */
@@ -33,8 +35,8 @@ export type DictateWhere = "chat" | "voice";
 /** A line under a box: what happened, or why it did not work. */
 export interface DictateNotice {
   where: DictateWhere;
-  /** `needModel` lines offer *Get the speech model*. */
-  kind: "info" | "error" | "needModel";
+  /** `needModel` lines offer *Get the speech model*; `downloading` lines follow its download. */
+  kind: "info" | "error" | "needModel" | "downloading";
   text: string;
 }
 
@@ -51,6 +53,9 @@ export interface DictateState {
   start(where: DictateWhere, onText: (text: string) => void): Promise<void>;
   finish(): Promise<void>;
   cancel(): void;
+  /** *Get the speech model*: downloads the offered model here and follows it in the line for
+   *  `where` (or follows the download already running), then says it is ready. */
+  getModel(where: DictateWhere): Promise<void>;
   transcribeFile(file: File): Promise<string>;
   dismissNotice(): void;
   /** For the box: its words landed (`checkIt`). */
@@ -62,12 +67,14 @@ export interface DictateApi {
   status(): Promise<DictateStatus>;
   transcribe(audio: Uint8Array, kind: DictateKind, requestId: string): Promise<DictateText>;
   cancel(requestId: string): Promise<void>;
+  download(catalogId: string): Promise<string>;
 }
 
 const realApi: DictateApi = {
   status: api.dictateStatus,
   transcribe: api.dictateTranscribe,
   cancel: api.dictateCancel,
+  download: api.dictateDownload,
 };
 
 let commands: DictateApi = realApi;
@@ -141,6 +148,23 @@ function needModelNotice(status: DictateStatus | null, where: DictateWhere): Dic
   if (!status?.offer) return { where, kind: "error", text: DICTATE.noOffer };
   return { where, kind: "needModel", text: DICTATE.needModel(formatBytes(status.offer.sizeBytes)) };
 }
+
+/** The text a failed download says (the error's message and next step). */
+function failureText(err: unknown): string {
+  const info = toErrorInfo(err);
+  return info.nextStep ? `${info.message} ${info.nextStep}` : info.message;
+}
+
+/** The percent of the speech model's download `groups` hold (by group id, else by repository),
+ *  `null` while there is no such group or its size is not known. */
+function percentOf(groups: readonly DownloadGroup[], group: string | null, repo: string): number | null {
+  const g = groups.find((x) => x.id === group) ?? groups.find((x) => x.repo === repo && x.status !== "done" && x.status !== "cancelled");
+  if (!g || g.bytesTotal <= 0) return null;
+  return Math.min(100, Math.floor((g.bytesDone / g.bytesTotal) * 100));
+}
+
+/** Which *Get the speech model* press is followed now (a later press replaces it). */
+let following = 0;
 
 /** Whether the download store follows the speech model's download for `refresh`. */
 let watching = false;
@@ -272,6 +296,72 @@ export const useDictate = create<DictateState>()((set, get) => {
       if (request !== null) void commands.cancel(request).catch(() => undefined);
       request = null;
       set({ phase: "idle", where: null, seconds: 0 });
+    },
+
+    async getModel(where) {
+      const mine = ++following;
+      if (!get().status?.offer) await get().refresh();
+      let status = get().status;
+      if (!status?.offer) {
+        set({ notice: { where, kind: "error", text: DICTATE.noOffer } });
+        return;
+      }
+      if (status.installed) {
+        set({ notice: { where, kind: "info", text: DICTATE.ready } });
+        return;
+      }
+      const offer = status.offer;
+      const size = formatBytes(offer.sizeBytes);
+      const running = () =>
+        useDownloads.getState().groups.find((g) => g.repo === offer.repo && g.status !== "done" && g.status !== "cancelled")?.id ?? null;
+      let group: string | null = status.downloadGroup ?? running();
+      const show = () =>
+        set({
+          notice: {
+            where,
+            kind: "downloading",
+            text: DICTATE.gettingModel(percentOf(useDownloads.getState().groups, group, offer.repo)),
+          },
+        });
+      show();
+      if (group === null) {
+        try {
+          group = await commands.download(offer.catalogId);
+        } catch (err) {
+          if (following === mine) set({ notice: { where, kind: "needModel", text: `${failureText(err)} ${DICTATE.needModel(size)}` } });
+          return;
+        }
+      }
+      // Follows the download: the line's percent moves with it; it ends done or cancelled.
+      await new Promise<void>((resolve) => {
+        const settled = (): "done" | "cancelled" | null => {
+          const groups = useDownloads.getState().groups;
+          const g = groups.find((x) => x.id === group) ?? groups.find((x) => x.repo === offer.repo);
+          return g && (g.status === "done" || g.status === "cancelled") ? g.status : null;
+        };
+        const unsubscribe = useDownloads.subscribe(() => {
+          if (following !== mine) {
+            unsubscribe();
+            resolve();
+            return;
+          }
+          if (settled() !== null) {
+            unsubscribe();
+            resolve();
+          } else if (get().notice?.kind === "downloading") show();
+        });
+        if (settled() !== null) {
+          unsubscribe();
+          resolve();
+        }
+      });
+      if (following !== mine) return;
+      await get().refresh();
+      status = get().status;
+      // Dismissed meanwhile: the download went on, the line stays hidden.
+      if (get().notice?.kind !== "downloading") return;
+      if (status?.installed) set({ notice: { where, kind: "info", text: DICTATE.ready } });
+      else set({ notice: { where, kind: "needModel", text: DICTATE.needModel(size) } });
     },
 
     async transcribeFile(file) {

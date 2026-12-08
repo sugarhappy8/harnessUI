@@ -2,6 +2,7 @@
 // the words handed to the box once, and every failure said in plain words.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RecorderError, type Recorder } from "../lib/dictate/recorder";
+import type { DownloadGroup } from "../lib/types";
 import type { DictateStatus } from "../lib/dictate/types";
 import { APACHE } from "../components/voice/testing/fixtures";
 import { DICTATE } from "../lib/words";
@@ -36,7 +37,7 @@ function fakeRecorder(samples = 16_000) {
   return rec;
 }
 
-let api: { status: ReturnType<typeof vi.fn>; transcribe: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn> };
+let api: { status: ReturnType<typeof vi.fn>; download: ReturnType<typeof vi.fn>; transcribe: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn> };
 let recorders: ReturnType<typeof fakeRecorder>[];
 let factory: ReturnType<typeof vi.fn>;
 let onLimit: (() => void) | null;
@@ -46,6 +47,7 @@ beforeEach(() => {
     status: vi.fn(() => Promise.resolve(READY)),
     transcribe: vi.fn(() => Promise.resolve({ text: "hello there" })),
     cancel: vi.fn(() => Promise.resolve()),
+    download: vi.fn(() => Promise.resolve("g1")),
   };
   setDictateApi(api as unknown as DictateApi);
   recorders = [];
@@ -259,5 +261,73 @@ describe("the dictation store", () => {
     useDownloads.setState({ groups: [group] });
     useDownloads.setState({ groups: [{ ...group, status: "done" }] });
     await vi.waitFor(() => expect(useDictate.getState().status?.installed).not.toBeNull());
+  });
+});
+
+function group(over: Partial<DownloadGroup> = {}): DownloadGroup {
+  return {
+    id: "g1",
+    repo: OFFER.repo,
+    label: OFFER.name,
+    fileCount: 2,
+    bytesDone: 0,
+    bytesTotal: 1000,
+    status: "downloading",
+    error: null,
+    bytesPerSecond: null,
+    unverified: false,
+    ...over,
+  };
+}
+
+describe("getModel (the line's Get the speech model)", () => {
+  beforeEach(() => {
+    api.status.mockResolvedValue(MISSING);
+  });
+
+  it("downloads the offered model, shows the percent, then says it is ready", async () => {
+    const getting = useDictate.getState().getModel("chat");
+    await vi.waitFor(() => expect(api.download).toHaveBeenCalledWith(OFFER.catalogId));
+    expect(useDictate.getState().notice).toEqual({ where: "chat", kind: "downloading", text: DICTATE.gettingModel(null) });
+    useDownloads.getState().put(group({ bytesDone: 340 }));
+    expect(useDictate.getState().notice).toMatchObject({ kind: "downloading", text: "Getting the speech model... 34%" });
+    api.status.mockResolvedValue(READY);
+    useDownloads.getState().put(group({ bytesDone: 1000, status: "done" }));
+    await getting;
+    expect(useDictate.getState().notice).toEqual({ where: "chat", kind: "info", text: DICTATE.ready });
+  });
+
+  it("says a failure and offers the button again", async () => {
+    api.download.mockRejectedValue({ code: "network", message: "Hugging Face could not be reached.", nextStep: "Check your connection." });
+    await useDictate.getState().getModel("chat");
+    const n = useDictate.getState().notice!;
+    expect(n.kind).toBe("needModel");
+    expect(n.text).toBe(`Hugging Face could not be reached. Check your connection. ${DICTATE.needModel("1.0 GB")}`);
+  });
+
+  it("follows a download already running instead of starting another", async () => {
+    useDownloads.setState({ groups: [group({ id: "g9", bytesDone: 500 })] });
+    api.status.mockResolvedValue({ ...MISSING, downloadGroup: "g9" });
+    const getting = useDictate.getState().getModel("chat");
+    await vi.waitFor(() => expect(useDictate.getState().notice?.text).toBe("Getting the speech model... 50%"));
+    expect(api.download).not.toHaveBeenCalled();
+    api.status.mockResolvedValue(READY);
+    useDownloads.getState().put(group({ id: "g9", bytesDone: 1000, status: "done" }));
+    await getting;
+    expect(useDictate.getState().notice).toMatchObject({ kind: "info", text: DICTATE.ready });
+  });
+
+  it("keeps the line hidden when it was dismissed, and says nothing is offered when none is", async () => {
+    const getting = useDictate.getState().getModel("chat");
+    await vi.waitFor(() => expect(api.download).toHaveBeenCalled());
+    useDictate.getState().dismissNotice();
+    api.status.mockResolvedValue(READY);
+    useDownloads.getState().put(group({ status: "done" }));
+    await getting;
+    expect(useDictate.getState().notice).toBeNull();
+    api.status.mockResolvedValue({ offer: null, installed: null, downloadGroup: null });
+    useDictate.setState({ status: null });
+    await useDictate.getState().getModel("chat");
+    expect(useDictate.getState().notice).toMatchObject({ kind: "error", text: DICTATE.noOffer });
   });
 });

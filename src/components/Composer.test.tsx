@@ -949,6 +949,7 @@ describe("audio files and the microphone (0.4.0 B2)", () => {
       status: () => Promise.resolve({ offer: null, installed: { catalogId: "x", name: "x" }, downloadGroup: null }),
       transcribe,
       cancel: () => Promise.resolve(),
+      download: () => Promise.resolve("g1"),
     });
     try {
       const { box } = setup();
