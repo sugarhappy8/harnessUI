@@ -4,6 +4,8 @@
 // stopped, the audio context closed) as soon as it ends: stopped, thrown away or at its limit.
 // The sound comes from an AudioWorklet (public/dictate-worklet.js, a file of the app's own, as
 // the page's rules allow), is brought down to 16 kHz mono and kept as 16-bit samples in memory.
+// Opening the microphone (`openMicrophone`) is shared with Talk's listener (0.4.1,
+// src/lib/talk/listener.ts), which keeps the stream open for a whole conversation instead.
 // Nothing is written anywhere: `stop` hands the samples to the caller, which sends them to the
 // app's own speech engine and drops them.
 
@@ -103,6 +105,86 @@ export function concat(parts: readonly Int16Array[]): Int16Array {
   return out;
 }
 
+/** The microphone, open: its sound handed over a block at a time until `close`. */
+export interface Microphone {
+  /** Lets it go: every track stopped, the audio context closed. Safe to call more than once;
+   *  no block is handed over after it. */
+  close(): void;
+}
+
+export interface OpenMicrophoneOptions {
+  /** Aborting it while the microphone opens lets everything go and rejects with the signal's
+   *  reason (an `AbortError`); aborting it once open is `close`. */
+  signal?: AbortSignal;
+}
+
+/** The browser's own echo, noise and gain handling on, one channel: the same for dictation and
+ *  for Talk (whose echo cancellation keeps the reply's sound from the speakers out). */
+const MIC_CONSTRAINTS: MediaStreamConstraints = {
+  audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+};
+
+/** Opens the microphone and hands each block of its sound to `onChunk`, at `PCM_RATE` as 16-bit
+ *  samples, until `close`. Used by the recorder and by Talk's listener (src/lib/talk/listener.ts).
+ *  Throws a `RecorderError` when the microphone can't be used, with everything let go. */
+export async function openMicrophone(
+  onChunk: (pcm: Int16Array) => void,
+  opts: OpenMicrophoneOptions = {},
+): Promise<Microphone> {
+  const { signal } = opts;
+  const aborted = () => signal?.aborted === true;
+  const abortReason = (): unknown => signal?.reason ?? new DOMException("The microphone was let go.", "AbortError");
+  if (aborted()) throw abortReason();
+  const media = typeof navigator !== "undefined" ? navigator.mediaDevices : undefined;
+  if (!media?.getUserMedia) throw new RecorderError("failed");
+  let stream: MediaStream;
+  try {
+    stream = await media.getUserMedia(MIC_CONSTRAINTS);
+  } catch (err) {
+    throw aborted() ? abortReason() : mapError(err);
+  }
+  let ctx: AudioContext | null = null;
+  let source: MediaStreamAudioSourceNode | null = null;
+  let node: AudioWorkletNode | null = null;
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    signal?.removeEventListener("abort", close);
+    if (node) {
+      node.port.onmessage = null;
+      node.disconnect();
+    }
+    source?.disconnect();
+    for (const track of stream.getTracks()) track.stop();
+    if (ctx) void ctx.close().catch(() => undefined);
+  };
+  try {
+    if (aborted()) throw abortReason();
+    const context = new AudioContext();
+    ctx = context;
+    await context.audioWorklet.addModule(WORKLET_URL);
+    if (aborted()) throw abortReason();
+    const input = context.createMediaStreamSource(stream);
+    source = input;
+    const worklet = new AudioWorkletNode(context, "dictate-capture");
+    node = worklet;
+    const state = downsampler(context.sampleRate);
+    worklet.port.onmessage = (event: MessageEvent<Float32Array>) => {
+      if (closed) return;
+      const pcm = toInt16(downsample(event.data, state));
+      if (pcm.length > 0) onChunk(pcm);
+    };
+    // Not connected to the speakers: nothing is heard back.
+    input.connect(worklet);
+  } catch (err) {
+    close();
+    throw aborted() ? abortReason() : mapError(err);
+  }
+  signal?.addEventListener("abort", close, { once: true });
+  return { close };
+}
+
 /** A recording on its way. */
 export interface Recorder {
   /** Ends it and lets the microphone go: the sound, 16-bit mono at `PCM_RATE`. */
@@ -118,52 +200,24 @@ export type RecorderFactory = (onLimit: () => void) => Promise<Recorder>;
 
 /** Opens the microphone and records until `stop` or `cancel`. Throws a `RecorderError`. */
 export const createRecorder: RecorderFactory = async (onLimit) => {
-  const media = typeof navigator !== "undefined" ? navigator.mediaDevices : undefined;
-  if (!media?.getUserMedia) throw new RecorderError("failed");
-  let stream: MediaStream;
-  try {
-    stream = await media.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
-  } catch (err) {
-    throw mapError(err);
-  }
-  const release = (ctx: AudioContext | null) => {
-    for (const track of stream.getTracks()) track.stop();
-    if (ctx) void ctx.close().catch(() => undefined);
-  };
-  let ctx: AudioContext | null = null;
-  try {
-    ctx = new AudioContext();
-    await ctx.audioWorklet.addModule(WORKLET_URL);
-  } catch (err) {
-    release(ctx);
-    throw mapError(err);
-  }
-  const source = ctx.createMediaStreamSource(stream);
-  const node = new AudioWorkletNode(ctx, "dictate-capture");
   const parts: Int16Array[] = [];
-  const state = downsampler(ctx.sampleRate);
   const max = MAX_RECORD_SECONDS * PCM_RATE;
   let samples = 0;
   let ended = false;
   let limited = false;
-  node.port.onmessage = (event: MessageEvent<Float32Array>) => {
+  const mic = await openMicrophone((pcm) => {
     if (ended || samples >= max) return;
-    const part = toInt16(downsample(event.data, state)).subarray(0, max - samples);
+    const part = pcm.subarray(0, max - samples);
     parts.push(part);
     samples += part.length;
     if (samples >= max && !limited) {
       limited = true;
       onLimit();
     }
-  };
-  // Not connected to the speakers: nothing is heard back.
-  source.connect(node);
+  });
   const end = () => {
     ended = true;
-    node.port.onmessage = null;
-    source.disconnect();
-    node.disconnect();
-    release(ctx);
+    mic.close();
   };
   return {
     stop: () => {

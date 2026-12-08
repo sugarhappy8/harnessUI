@@ -1,8 +1,9 @@
 // Speaking instead of typing (0.4.0): the recorder's sums, its errors, and that it lets the
-// microphone go (jsdom has no microphone: a fake one stands in).
+// microphone go (jsdom has no microphone: a fake one stands in, src/lib/testing/microphone.ts).
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { fakeMicrophone } from "../testing/microphone";
 import {
   concat,
   createRecorder,
@@ -10,6 +11,7 @@ import {
   downsampler,
   MAX_RECORD_SECONDS,
   mapError,
+  openMicrophone,
   PCM_RATE,
   RecorderError,
   toInt16,
@@ -78,43 +80,11 @@ describe("mapError", () => {
   });
 });
 
-/** A fake microphone and audio context: what was asked, and what was let go. */
-function fakeAudio(opts: { refuse?: string; rate?: number } = {}) {
-  const track = { stop: vi.fn() };
-  const stream = { getTracks: () => [track] };
-  const getUserMedia = vi.fn(() =>
-    opts.refuse ? Promise.reject(Object.assign(new Error("no"), { name: opts.refuse })) : Promise.resolve(stream),
-  );
-  const ports: { onmessage: ((e: { data: Float32Array }) => void) | null }[] = [];
-  const close = vi.fn(() => Promise.resolve());
-  const addModule = vi.fn(() => Promise.resolve());
-  class FakeContext {
-    sampleRate = opts.rate ?? 48_000;
-    audioWorklet = { addModule };
-    close = close;
-    createMediaStreamSource() {
-      return { connect: vi.fn(), disconnect: vi.fn() };
-    }
-  }
-  class FakeNode {
-    port = { onmessage: null as ((e: { data: Float32Array }) => void) | null };
-    constructor() {
-      ports.push(this.port);
-    }
-    disconnect() {}
-  }
-  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia }, platform: "Win32" });
-  vi.stubGlobal("AudioContext", FakeContext);
-  vi.stubGlobal("AudioWorkletNode", FakeNode);
-  const feed = (samples: Float32Array) => ports[0]?.onmessage?.({ data: samples });
-  return { track, getUserMedia, close, addModule, feed };
-}
-
 describe("createRecorder", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("records at 16 kHz and lets the microphone go on stop", async () => {
-    const audio = fakeAudio({ rate: 48_000 });
+    const audio = fakeMicrophone({ rate: 48_000 });
     const rec = await createRecorder(() => undefined);
     expect(audio.addModule).toHaveBeenCalledWith(WORKLET_URL);
     audio.feed(sine(48_000, 0.5));
@@ -129,7 +99,7 @@ describe("createRecorder", () => {
   });
 
   it("lets it go on cancel too, and keeps nothing", async () => {
-    const audio = fakeAudio();
+    const audio = fakeMicrophone();
     const rec = await createRecorder(() => undefined);
     audio.feed(sine(48_000, 0.1));
     rec.cancel();
@@ -139,7 +109,7 @@ describe("createRecorder", () => {
   });
 
   it("stops taking sound at five minutes and says so once", async () => {
-    const audio = fakeAudio({ rate: PCM_RATE });
+    const audio = fakeMicrophone({ rate: PCM_RATE });
     const onLimit = vi.fn();
     const rec = await createRecorder(onLimit);
     const minute = new Float32Array(PCM_RATE * 60).fill(0.1);
@@ -150,11 +120,62 @@ describe("createRecorder", () => {
   });
 
   it("says why the microphone could not be used", async () => {
-    fakeAudio({ refuse: "NotAllowedError" });
+    fakeMicrophone({ refuse: "NotAllowedError" });
     await expect(createRecorder(() => undefined)).rejects.toMatchObject({ kind: "denied" });
     vi.unstubAllGlobals();
     vi.stubGlobal("navigator", { platform: "Win32" });
     await expect(createRecorder(() => undefined)).rejects.toMatchObject({ kind: "failed" });
+  });
+});
+
+describe("openMicrophone", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks for one channel with the browser's echo, noise and gain handling", async () => {
+    const audio = fakeMicrophone();
+    const mic = await openMicrophone(() => undefined);
+    expect(audio.getUserMedia).toHaveBeenCalledWith({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    expect(audio.addModule).toHaveBeenCalledWith(WORKLET_URL);
+    mic.close();
+  });
+
+  it("hands each block over at 16 kHz as 16-bit samples, until it is closed", async () => {
+    const audio = fakeMicrophone({ rate: 48_000 });
+    const chunks: Int16Array[] = [];
+    const mic = await openMicrophone((pcm) => chunks.push(pcm));
+    audio.feed(new Float32Array(480).fill(0.5));
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]).toBeInstanceOf(Int16Array);
+    expect(Array.from(chunks[0]!)).toEqual(new Array(160).fill(16384));
+    mic.close();
+    mic.close();
+    expect(audio.track.stop).toHaveBeenCalledTimes(1);
+    expect(audio.close).toHaveBeenCalledTimes(1);
+    expect(audio.sources[0]!.disconnect).toHaveBeenCalled();
+    expect(audio.nodes[0]!.disconnect).toHaveBeenCalled();
+    audio.feed(new Float32Array(480).fill(0.5));
+    expect(chunks).toHaveLength(1);
+  });
+
+  it("is closed by its signal once open", async () => {
+    const audio = fakeMicrophone();
+    const stop = new AbortController();
+    const chunks: Int16Array[] = [];
+    await openMicrophone((pcm) => chunks.push(pcm), { signal: stop.signal });
+    stop.abort();
+    expect(audio.track.stop).toHaveBeenCalledTimes(1);
+    expect(audio.close).toHaveBeenCalledTimes(1);
+    audio.feed(new Float32Array(480).fill(0.5));
+    expect(chunks).toHaveLength(0);
+  });
+
+  it("lets everything go when a later step fails", async () => {
+    const audio = fakeMicrophone({ failNode: true });
+    await expect(openMicrophone(() => undefined)).rejects.toMatchObject({ kind: "failed" });
+    expect(audio.track.stop).toHaveBeenCalled();
+    expect(audio.close).toHaveBeenCalled();
   });
 });
 
