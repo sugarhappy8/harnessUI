@@ -2,7 +2,8 @@
 // detector (src/lib/talk/vad.ts).
 //
 // The microphone is opened the way the 0.4.0 recorder opens it (`openMicrophone` in
-// src/lib/dictate/recorder.ts: the same worklet, constraints and downsampling to 16 kHz Int16),
+// src/lib/dictate/recorder.ts: the same worklet, constraints with the browser's automatic gain
+// added, and downsampling to 16 kHz Int16),
 // once when Talk starts, and let go (every track stopped, the audio context closed) by `close`,
 // when Talk ends or pauses. Every block of sound goes into the detector and every event it gives
 // is handed to `onEvent` as it comes: the levels for the circle on screen, and each utterance
@@ -70,6 +71,9 @@ export async function createListener(onEvent: (e: VadEvent) => void, opts: Liste
     },
     {
       signal,
+      // The browser's automatic gain, for Talk only: a quiet voice across the room still clears
+      // the detector's bar. The mic button keeps 0.4.0's microphone.
+      autoGainControl: true,
       onLost: (err) => {
         if (closed) return;
         closed = true;

@@ -47,7 +47,7 @@ afterEach(() => {
 });
 
 describe("createListener", () => {
-  it("opens the microphone as the recorder does and forwards what the detector says", async () => {
+  it("opens the microphone as the recorder does, with the browser's automatic gain added, and forwards what the detector says", async () => {
     const audio = fakeMicrophone({ rate: RATE });
     const events: VadEvent[] = [];
     const listener = await createListener((e) => events.push(e));

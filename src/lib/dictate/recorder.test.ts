@@ -86,6 +86,8 @@ describe("createRecorder", () => {
   it("records at 16 kHz and lets the microphone go on stop", async () => {
     const audio = fakeMicrophone({ rate: 48_000 });
     const rec = await createRecorder(() => undefined);
+    // The mic button's microphone as in 0.4.0: no automatic gain (final review M-3).
+    expect(audio.getUserMedia).toHaveBeenCalledWith({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
     expect(audio.addModule).toHaveBeenCalledWith(WORKLET_URL);
     audio.feed(sine(48_000, 0.5));
     expect(rec.seconds()).toBeCloseTo(0.5, 2);
@@ -131,13 +133,22 @@ describe("createRecorder", () => {
 describe("openMicrophone", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("asks for one channel with the browser's echo, noise and gain handling", async () => {
+  it("asks for one channel with the browser's echo and noise handling, as the 0.4.0 mic button did (no automatic gain)", async () => {
     const audio = fakeMicrophone();
     const mic = await openMicrophone(() => undefined);
     expect(audio.getUserMedia).toHaveBeenCalledWith({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
     });
     expect(audio.addModule).toHaveBeenCalledWith(WORKLET_URL);
+    mic.close();
+  });
+
+  it("asks for the browser's automatic gain too only when told to (Talk)", async () => {
+    const audio = fakeMicrophone();
+    const mic = await openMicrophone(() => undefined, { autoGainControl: true });
+    expect(audio.getUserMedia).toHaveBeenCalledWith({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
     mic.close();
   });
 

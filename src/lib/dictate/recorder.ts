@@ -121,13 +121,19 @@ export interface OpenMicrophoneOptions {
    *  let go first. Never called after `close`. Lost while opening, it rejects with that error
    *  instead. */
   onLost?: (err: RecorderError) => void;
+  /** The browser's automatic gain too (Talk only). The mic button keeps 0.4.0's microphone
+   *  without it: gain raised in the pauses would change what the speech engine's silence check
+   *  hears (final review M-3). */
+  autoGainControl?: boolean;
 }
 
-/** The browser's own echo, noise and gain handling on, one channel: the same for dictation and
- *  for Talk (whose echo cancellation keeps the reply's sound from the speakers out). */
-const MIC_CONSTRAINTS: MediaStreamConstraints = {
-  audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-};
+/** The browser's own echo and noise handling on, one channel: the same for dictation and for
+ *  Talk (whose echo cancellation keeps the reply's sound from the speakers out). Talk adds the
+ *  browser's automatic gain (`autoGainControl`). */
+function micConstraints(autoGainControl: boolean): MediaStreamConstraints {
+  const audio: MediaTrackConstraints = { channelCount: 1, echoCancellation: true, noiseSuppression: true };
+  return { audio: autoGainControl ? { ...audio, autoGainControl: true } : audio };
+}
 
 /** Opens the microphone and hands each block of its sound to `onChunk`, at `PCM_RATE` as 16-bit
  *  samples, until `close`. Used by the recorder and by Talk's listener (src/lib/talk/listener.ts).
@@ -136,7 +142,7 @@ export async function openMicrophone(
   onChunk: (pcm: Int16Array) => void,
   opts: OpenMicrophoneOptions = {},
 ): Promise<Microphone> {
-  const { signal, onLost } = opts;
+  const { signal, onLost, autoGainControl = false } = opts;
   const aborted = () => signal?.aborted === true;
   const abortReason = (): unknown => signal?.reason ?? new DOMException("The microphone was let go.", "AbortError");
   if (aborted()) throw abortReason();
@@ -144,7 +150,7 @@ export async function openMicrophone(
   if (!media?.getUserMedia) throw new RecorderError("failed");
   let stream: MediaStream;
   try {
-    stream = await media.getUserMedia(MIC_CONSTRAINTS);
+    stream = await media.getUserMedia(micConstraints(autoGainControl));
   } catch (err) {
     throw aborted() ? abortReason() : mapError(err);
   }
