@@ -675,6 +675,20 @@ describe("Talk mode (0.4.1): talkFollow, onReadingStarted, onReadingEnded", () =
     ]);
   });
 
+  it("says how the reading ended before the state says nothing is read (Talk decides first)", async () => {
+    talkFollow(true);
+    unfollow = followReplies();
+    let readingThen: unknown = "unset";
+    unhear.push(onReadingEnded(() => (readingThen = useReadAloud.getState().reading)));
+    await send();
+    emit({ type: "content", text: "One sentence here. Two" });
+    await flush();
+    asked[0]!.refuse(ENGINE_STOPPED);
+    await flush();
+    expect(readingThen).toBe(LIVE);
+    expect(useReadAloud.getState().reading).toBeNull();
+  });
+
   it("says it was stopped by Stop", async () => {
     talkFollow(true);
     unfollow = followReplies();

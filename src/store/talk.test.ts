@@ -51,7 +51,7 @@ const { noticeText, setDictateApi, useDictate } = await import("./dictate");
 const { useStudio } = await import("./studio");
 const { useVoice } = await import("./voice");
 const { useReadAloud } = await import("./readAloud");
-const { cleanWords, HALLUCINATIONS, IDLE_MS, STRICT_TAIL_MS, useTalk } = await import("./talk");
+const { cleanWords, HALLUCINATIONS, IDLE_MS, STRICT_TAIL_MS, TURNING_TIMEOUT_MS, useTalk } = await import("./talk");
 
 const OFFER = {
   catalogId: "qwen3-asr-0.6b-q8",
@@ -199,11 +199,15 @@ async function flush() {
 const phase = () => useTalk.getState().phase;
 const audio = (seconds: number) => new Int16Array(Math.round(16_000 * seconds)).fill(800);
 
+/** As the real read aloud: the sound plays, then Talk hears it started. */
 function readingStarted(chatId = 1) {
+  useReadAloud.setState({ reading: "live", playing: true });
   for (const cb of [...ra.started]) cb(chatId);
 }
+/** As the real read aloud: Talk hears how it ended, then nothing is read any more. */
 function readingEnded(how: string, error: unknown = null, chatId = 1) {
   for (const cb of [...ra.ended]) cb({ chatId, how, error });
+  useReadAloud.setState({ reading: null, playing: false });
 }
 
 /** Talk on and listening. */
@@ -255,13 +259,17 @@ beforeEach(() => {
   send.mockClear();
   stop.mockClear();
   ra.talkFollow.mockClear();
-  ra.stop.mockClear();
+  ra.stop.mockReset().mockImplementation(() => {
+    const following = ra.talkFollow.mock.calls.at(-1)?.[0] === true;
+    if (following && useReadAloud.getState().reading !== null) for (const cb of [...ra.ended]) cb({ chatId: useTalk.getState().chatId ?? 1, how: "stopped", error: null });
+    useReadAloud.setState({ reading: null, playing: false });
+  });
   vi.mocked(voiceApi.voiceModels).mockResolvedValue(models([KOKORO]));
   useDictate.setState({ status: null, phase: "idle", where: null, seconds: 0, notice: null });
   useVoice.setState({ models: models([KOKORO]) });
   useApp.setState({ activeChatId: 1, detail: chat(1), generation: null, runningTurn: null, approvals: [], error: null, send, stop });
   useStudio.setState({ view: "chat" });
-  useReadAloud.setState({ reading: null });
+  useReadAloud.setState({ reading: null, playing: false });
 });
 
 afterEach(() => {
@@ -522,6 +530,8 @@ describe("approvals", () => {
     readingStarted();
     expect(phase()).toBe("waiting");
     expect(lastStrict()).toBe(true);
+    useApp.setState({ generation: null });
+    expect(phase()).toBe("waiting");
     readingEnded("read");
     expect(phase()).toBe("waiting");
     useApp.getState().removeApproval("a1");
@@ -831,6 +841,151 @@ describe("a card already waiting when Talk starts", () => {
     expect(phase()).toBe("waiting");
     expect(hearingPaused()).toBe(true);
     useApp.getState().removeApproval("a1");
+    expect(phase()).toBe("listening");
+  });
+});
+
+describe("review fixes", () => {
+  it("I2: a tap while the words wait for the interrupted reply to end: they are never sent", async () => {
+    await untilSpeaking();
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(2) });
+    await flush();
+    asked[1]!.answer("Tell me about Porto instead");
+    await flush();
+    expect(phase()).toBe("thinking");
+    useTalk.getState().tap();
+    expect(phase()).toBe("listening");
+    useApp.setState({ generation: null });
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(phase()).toBe("listening");
+  });
+
+  it("I3: the reading stopped by the person while the reply runs: listening, and the reply's end later changes nothing", async () => {
+    await untilSpeaking();
+    readingEnded("stopped");
+    expect(phase()).toBe("listening");
+    expect(hearingPaused()).toBe(false);
+    useApp.setState({ generation: null });
+    await flush();
+    vi.advanceTimersByTime(10);
+    expect(phase()).toBe("listening");
+    // The next turn: hearing stays off while it thinks.
+    await utter("And what about tomorrow");
+    expect(phase()).toBe("thinking");
+    vi.advanceTimersByTime(10);
+    expect(hearingPaused()).toBe(true);
+    readingStarted();
+    expect(phase()).toBe("speaking");
+  });
+
+  it("I4: a reply Talk did not send (Regenerate, Continue) is taken on: thinking, nothing heard, then speaking", async () => {
+    await talk();
+    useApp.setState({ generation: gen(1) });
+    expect(phase()).toBe("thinking");
+    expect(hearingPaused()).toBe(true);
+    readingStarted();
+    expect(phase()).toBe("speaking");
+    expect(lastStrict()).toBe(true);
+    useApp.setState({ generation: null });
+    readingEnded("read");
+    expect(phase()).toBe("listening");
+  });
+
+  it("I4: a reply taken on while someone is heard or words are turned into text drops those words", async () => {
+    await talk();
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(2) });
+    await flush();
+    useApp.setState({ generation: gen(1) });
+    expect(phase()).toBe("thinking");
+    expect(dictate.cancel).toHaveBeenCalledWith(asked[0]!.id);
+    asked[0]!.answer("These words are dropped");
+    await flush();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("I4: any read-aloud sound while Talk listens puts the higher bar on while it plays, and 300 ms after", async () => {
+    await talk();
+    useReadAloud.setState({ reading: 5, playing: true });
+    expect(lastStrict()).toBe(true);
+    expect(phase()).toBe("listening");
+    useReadAloud.setState({ reading: null, playing: false });
+    expect(lastStrict()).toBe(true);
+    vi.advanceTimersByTime(STRICT_TAIL_MS);
+    expect(lastStrict()).toBe(false);
+  });
+
+  it("Ma: a card that comes while turning: the words are not sent, waiting, then listening once answered", async () => {
+    await talk();
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(2) });
+    await flush();
+    useApp.getState().addApproval(approval("a1", 1));
+    expect(phase()).toBe("turning");
+    asked[0]!.answer("Yes, go ahead and do it");
+    await flush();
+    expect(phase()).toBe("waiting");
+    expect(send).not.toHaveBeenCalled();
+    useApp.getState().removeApproval("a1");
+    expect(phase()).toBe("listening");
+    expect(hearingPaused()).toBe(false);
+  });
+
+  it("Mb: an error the app shows while the reply runs (a search) is not the reply's failure", async () => {
+    await untilThinking();
+    useApp.setState({ error: { code: "search", message: "The search failed.", nextStep: "", details: "" } });
+    useApp.setState({ generation: null });
+    readingEnded("nothing");
+    expect(phase()).toBe("listening");
+  });
+
+  it("Mc: the reply ends (nothing reading it) while a card waits: listening once it is answered", async () => {
+    await untilThinking();
+    useApp.getState().addApproval(approval("a1", 1));
+    useApp.setState({ generation: null });
+    expect(phase()).toBe("waiting");
+    useApp.getState().removeApproval("a1");
+    expect(phase()).toBe("listening");
+    expect(hearingPaused()).toBe(false);
+  });
+
+  it("Md: a tap while turning drops the words on their way and listens", async () => {
+    await talk();
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(2) });
+    await flush();
+    useTalk.getState().tap();
+    expect(phase()).toBe("listening");
+    expect(hearingPaused()).toBe(false);
+    expect(dictate.cancel).toHaveBeenCalledWith(asked[0]!.id);
+    asked[0]!.answer("Too late");
+    await flush();
+    expect(send).not.toHaveBeenCalled();
+    expect(phase()).toBe("listening");
+  });
+
+  it("Md: a transcription that never answers pauses after 60 s", async () => {
+    await talk();
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(2) });
+    await flush();
+    vi.advanceTimersByTime(TURNING_TIMEOUT_MS - 1);
+    expect(phase()).toBe("turning");
+    vi.advanceTimersByTime(1);
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.turningTimeout });
+    expect(dictate.cancel).toHaveBeenCalledWith(asked[0]!.id);
+    expect(fake().closed).toBe(true);
+  });
+
+  it("Me: a reply already running in the chat when Talk starts is taken on, and listening follows its end", async () => {
+    useApp.setState({ generation: gen(1) });
+    await useTalk.getState().start();
+    await flush();
+    expect(phase()).toBe("thinking");
+    expect(hearingPaused()).toBe(true);
+    useApp.setState({ generation: null });
     expect(phase()).toBe("listening");
   });
 });

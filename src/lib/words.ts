@@ -4072,6 +4072,8 @@ export const TALK = {
   noVoiceOffer: "Get a voice model in Voice.",
   /** Why it paused. `why` is the engine's or the app's own words. */
   heardFailed: (why: string) => `Paused. Your speech could not be turned into text. ${why}`.trim(),
+  /** Turning the speech into text did not answer in time (60 s). */
+  turningTimeout: "Paused. Turning your speech into text took too long. Tap the circle to try again.",
   sendFailed: (why: string) => `Paused. The message was not sent. ${why}`.trim(),
   replyFailed: (why: string) => `Paused. The reply stopped. ${why}`.trim(),
   voiceFailed: (why: string) => `Paused. The reply could not be read aloud. ${why}`.trim(),

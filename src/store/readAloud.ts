@@ -405,14 +405,16 @@ function end(s: Session, error?: ErrorInfo): void {
   // A failure is said under its reply; with none on screen, only its code is kept, in the log.
   if (error && s.unstored) console.warn("Read aloud: a reading under no reply failed", error.code);
   const key = s.key;
-  useReadAloud.setState((st) => ({
-    ...(current ? { reading: null, playing: false } : {}),
-    ...(error && !s.unstored ? { failed: { ...st.failed, [String(key)]: error } } : {}),
-  }));
+  // Talk hears how the reading ended before the state says nothing is read: what it decides then
+  // (paused on a failure) must not be taken over by "nothing is read any more".
   if (s.live && talkTurn !== null) {
     talkTurn.last = error ? { how: "failed", error } : { how: s.done ? "read" : "stopped", error: null };
   }
   settleTalk();
+  useReadAloud.setState((st) => ({
+    ...(current ? { reading: null, playing: false } : {}),
+    ...(error && !s.unstored ? { failed: { ...st.failed, [String(key)]: error } } : {}),
+  }));
 }
 
 function failed(s: Session, e: unknown): void {
