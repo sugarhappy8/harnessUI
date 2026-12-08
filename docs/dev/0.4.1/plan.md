@@ -102,3 +102,12 @@ CHANGELOG 0.4.1 (honest Known limits: Talk not tried with a real mic by the buil
 0.4.1 everywhere (Cargo.toml, Cargo.lock, package.json, package-lock.json, tauri.conf.json,
 commands.rs test), README / ARCHITECTURE / SECURITY lines for Talk. Final whole-branch review at
 max effort. Draft PR, CI green. Release only after the owner has tried Talk and said so.
+
+## Rulings during the build
+- T2: `cancel` event added (start that never reached the minimum, or steady noise for 3 s).
+- T2: 400 ms start calibration on the 20th percentile, capped at 0.01; floor kept under 1.5x the running minimum while waiting.
+- T2: start bar 3x floor / 0.01; continue bar max(2x floor, 0.006, room 95th percentile); end = 900 ms under the bar within the last 1000 ms; strict start = 300 ms of speech within 400 ms; minimum speech 160 ms.
+- T2: steady noise = running min over the continue bar and over 0.35x the running max for 3 s -> cancel.
+- T2 (vad round cap reached): known limits kept for the owner's hardware test - a held note or drone over ~4.5 s is cancelled as noise; a room louder than 0.15 flashes Hearing; a room hovering at the bar can run to the 60 s limit; a fan switching on mid-sentence loses that sentence.
+- T3: listener `signal` (abort while opening), `onLost` (mic lost mid-session), resumes a suspended AudioContext; `pauseHearing(true)` mid-utterance emits one `cancel`, synchronously.
+- T4: strict on until 300 ms after the reading ends; hallucination guard (short utterances whose words are only "thank you", "you", ...); barge-in guard (barge-in under 0.8 s with under 2 words is dropped).
