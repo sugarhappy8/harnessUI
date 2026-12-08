@@ -51,6 +51,29 @@ function word(rms: number, syllables = 3, bg = 0.003, seed = 1): Int16Array {
   return join(...parts);
 }
 
+/** Fluent speech (the re-review's): words of three 160 ms syllables with 60 ms dips at `dip` x
+ *  `rms`, joined by 80 ms at `dip` x `rms` (words run together), for at least `length` ms. */
+function fluent(length: number, rms: number, dip: number, seed = 1): Int16Array {
+  const parts: Int16Array[] = [];
+  let at = 0;
+  for (let k = 0; at < length; k++) {
+    for (let i = 0; i < 3; i++) {
+      parts.push(noise(ms(160), rms, seed * 1000 + k * 10 + i));
+      parts.push(noise(ms(i < 2 ? 60 : 80), rms * dip, seed * 1000 + k * 10 + i + 5));
+    }
+    at += 3 * 160 + 2 * 60 + 80;
+  }
+  return join(...parts);
+}
+
+/** A room whose level jumps every 20 ms, log-uniformly between `lo` and `hi` (typing, a TV). */
+function flutter(length: number, lo: number, hi: number, seed = 1): Int16Array {
+  const rand = prng(seed);
+  const parts: Int16Array[] = [];
+  for (let t = 0; t < length; t += 20) parts.push(noise(ms(20), lo * (hi / lo) ** rand(), seed * 100_000 + t));
+  return join(...parts);
+}
+
 /** Words of 600 ms with `pause` ms of the room between them, at least `length` ms long. */
 function sentence(length: number, rms: number, pause = 300, bg = 0.003, seed = 1): Int16Array {
   const parts: Int16Array[] = [];
@@ -117,6 +140,7 @@ describe("the defaults", () => {
       strictStartMs: 300,
       endMs: 900,
       minSpeechMs: 160,
+      endWindowMs: 1000,
       preRollMs: 300,
       trailMs: 200,
       limitMs: 60_000,
@@ -124,11 +148,14 @@ describe("the defaults", () => {
       maxFloor: 0.05,
       calibrateMs: 400,
       calibrateQuantile: 0.2,
-      calibrateMaxFloor: 0.02,
+      calibrateMaxFloor: 0.01,
       continueFloorMultiplier: 2,
       continueMinThreshold: 0.006,
       minWindowMs: 1600,
-      stuckMs: 2000,
+      stuckMs: 3000,
+      steadyRatio: 0.35,
+      floorOverMin: 1.5,
+      roomQuantile: 0.95,
       strictWindowMs: 400,
     });
   });
@@ -492,6 +519,83 @@ describe("barge-in while the reply plays", () => {
     // 140 ms, a 40 ms dip, 140 ms: never 150 ms in a row.
     const broken = join(noise(ms(140), 0.06, 1), room(40, 2), noise(ms(140), 0.06, 3), room(2000, 4));
     expect(types(vad.push(broken))).toEqual([]);
+  });
+});
+
+describe("fluent, loud speech (dips that stay over the continue bar)", () => {
+  it.each([
+    [0.15, 0.1],
+    [0.06, 0.3],
+    [0.15, 0.25],
+    [0.06, 0.1],
+  ])("at %f with dips at %fx is one utterance", (rms, dip) => {
+    const vad = createVad();
+    vad.push(noise(ms(1000), 0.003));
+    // 8 s: well past the 3 s (plus the running window) after which a steady noise is cancelled.
+    const talk = fluent(8000, rms, dip, 2);
+    const events = vad.push(join(talk, noise(ms(2500), 0.003, 3)));
+    expect(types(events)).toEqual(["start", "end"]);
+    expect(audioOf(notLevel(events)[1]).length).toBeGreaterThanOrEqual(talk.length);
+  });
+
+  it("a loud fan (0.12) is still cancelled, once, and learned", () => {
+    const vad = createVad();
+    vad.push(noise(ms(1000), 0.003));
+    expect(types(vad.push(noise(ms(20_000), 0.12, 2)))).toEqual(["start", "cancel"]);
+  });
+});
+
+describe("a room whose level jumps about", () => {
+  it.each([0.008, 0.012])("(0.002..%f) does not keep an utterance from ending", (hi) => {
+    const vad = createVad();
+    expect(types(vad.push(flutter(5000, 0.002, hi, 1)))).toEqual([]);
+    const talk = join(word(0.05, 3, 0.002, 1), word(0.05, 3, 0.002, 2));
+    const events = vad.push(join(talk, flutter(6000, 0.002, hi, 2)));
+    expect(types(events)).toEqual(["start", "end"]);
+    // Ended within 1.2 s of the speech stopping, with at most ~200 ms of the room after it.
+    const endFrames = levels(events.slice(0, events.findIndex((e) => e.type === "end"))).length;
+    expect(endFrames * 20).toBeLessThanOrEqual(1200 + 1200);
+    const audio = audioOf(notLevel(events)[1]);
+    expect(audio.length).toBeLessThanOrEqual(ms(300 + 1200 + 200) + 3 * FRAME);
+  });
+});
+
+describe("a ticking clock (one 20 ms tick at 0.03 every 500 ms)", () => {
+  function ticking(length: number, seed: number): Int16Array {
+    const parts: Int16Array[] = [];
+    for (let t = 0; t < length; t += 500) parts.push(noise(ms(20), 0.03, seed + t), noise(ms(480), 0.003, seed + t + 1));
+    return join(...parts);
+  }
+
+  it("does not keep an utterance from ending, nor get into its audio", () => {
+    const vad = createVad();
+    expect(types(vad.push(ticking(5000, 1)))).toEqual([]);
+    const talk = join(word(0.05, 3, 0.003, 1), word(0.05, 3, 0.003, 2));
+    const events = vad.push(join(talk, ticking(4000, 2)));
+    expect(types(events)).toEqual(["start", "end"]);
+    const endFrames = levels(events.slice(0, events.findIndex((e) => e.type === "end"))).length;
+    expect(endFrames * 20).toBeLessThanOrEqual(1200 + 1000);
+    expect(audioOf(notLevel(events)[1]).length).toBeLessThanOrEqual(ms(300 + 1200 + 200) + FRAME);
+  });
+});
+
+describe("a sustained sound while calibrating", () => {
+  it("('heyyy' at 0.05) leaves no high floor once the room is quiet again", () => {
+    const vad = createVad();
+    const words = join(word(0.02, 3, 0.003, 1), word(0.02, 3, 0.003, 2));
+    const events = vad.push(join(noise(ms(500), 0.05, 1), noise(ms(150), 0.003, 2), words, noise(ms(2000), 0.003, 3)));
+    expect(types(events)).toEqual(["start", "end"]);
+    // Heard on the first syllable (650 ms + 160 ms), not once the floor has crept down.
+    const startFrames = levels(events.slice(0, events.findIndex((e) => e.type === "start"))).length;
+    expect(startFrames * 20).toBeLessThanOrEqual(650 + 160 + 40);
+  });
+
+  it("('heyyy' at 0.05 through the first 500 ms) does not hide the words after it", () => {
+    const vad = createVad();
+    const words = join(word(0.035, 3, 0.003, 1), word(0.035, 3, 0.003, 2));
+    const events = vad.push(join(noise(ms(500), 0.05, 1), noise(ms(150), 0.003, 2), words, noise(ms(2000), 0.003, 3)));
+    expect(types(events)).toEqual(["start", "end"]);
+    expect(audioOf(notLevel(events)[1]).length).toBeGreaterThanOrEqual(words.length);
   });
 });
 

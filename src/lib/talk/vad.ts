@@ -14,42 +14,56 @@
 //   mode keeps the unbroken 150 ms: a syllable is about that long, so speech starts as quickly,
 //   and two clicks close together cannot add up to a start.) Strict gates only the start: an
 //   utterance under way goes on as it would.
-// - `end`: inside an utterance a frame is speech over the lower CONTINUE bar, max(2 x floor,
-//   0.006), so quiet words trailing off are kept. The utterance ends after 900 ms of frames under
-//   it, once at least 160 ms of speech was heard (counting the frames that started it, so "yes"
-//   or "stop" is enough; with the defaults every start has that already). It holds the 300 ms before the first speech frame (so the first word is
-//   not cut), the speech, and at most 200 ms after the last frame over the continue bar.
+// - `end`: inside an utterance a frame is speech over the lower CONTINUE bar,
+//   max(2 x floor, 0.006, room), so quiet words trailing off are kept ("room" is below). The
+//   utterance ends once 900 ms of the last 1000 ms (45 of 50 frames) was under it: a clean pause
+//   of 900 ms ends it, an 850 ms one does not, and a room that jumps about now and then over the
+//   bar (typing, a TV) cannot keep it going for ever. At least 160 ms of speech must have been
+//   heard (counting the frames that started it, so "yes" or "stop" is enough; with the defaults
+//   every start has that already). It holds the 300 ms before the first speech frame (so the
+//   first word is not cut), the speech, and at most 200 ms after the speech's last frame over the
+//   continue bar (a frame in a run of at least 60 ms over it: a lone frame is the room, not a
+//   word).
 // - `cancel`: nothing to transcribe; Talk goes back to listening. Either a start that went quiet
-//   before enough speech was heard (only with a `minSpeechMs` over the start's), or a "start" that is a noise, not a voice:
-//   2 s without a single frame under the continue bar (speech always dips between words). Then
-//   the floor is set to the room's running minimum (below), so a fan that comes on is learned
-//   instead of read as endless speech and sent to the speech engine (which makes words out of
-//   noise).
+//   before enough speech was heard (only with a `minSpeechMs` over the start's), or a "start"
+//   that is a noise, not a voice: for 3 s on end, the quietest frame of the last 1.2..1.6 s was
+//   over the continue bar AND over 0.35 x the loudest of them. Speech rises and falls, by far
+//   more than that, even when it is fluent and loud (its dips over the bar); a fan or a hum is
+//   steady. Then the floor is set to that running minimum, so the fan is learned instead of read
+//   as endless speech and sent to the speech engine (which makes words out of noise).
 // - `limit`: the utterance reached 60 s (pre-roll included); it is handed over as it is and the
 //   detector starts afresh (the next utterance needs its own start, with no pre-roll from the one
 //   just handed over, so no sound is handed over twice).
 //
 // Calibration: for the first 400 ms of sound after `createVad` (not again after `reset`), nothing
 // can start (levels still flow), and the floor is then the 20th percentile of those frames' RMS,
-// held at 0.02 at most: a steady room (even louder than the first bar) is learned as it is, while
-// someone talking from the first moment teaches only their dips, so they are heard at once.
+// held at 0.01 at most: a steady room is learned as it is, while someone talking from the first
+// moment teaches only their dips, so they are heard at once.
 //
 // After that, the noise floor (RMS in -1..1 units) is a slow average of the frames that are not
 // speech, learned only between utterances: never from speech frames, never from the gaps inside
 // an utterance (they carry the tails of words), and never in strict mode (they carry the reply's
 // own sound from the speakers, which would leave the bar too high once it stops). It rises slowly
 // (about 2 s to follow a louder room, so a voice building up is not learned as noise) and falls
-// faster (about 0.4 s, so the bar comes back down quickly when the room quietens). It is held at
-// 0.05 at most: the start bar then stays at 0.15 or under, which a voice near the microphone
-// still reaches, so a loud room cannot make speech impossible.
+// faster (about 0.4 s, so the bar comes back down quickly when the room quietens). While waiting
+// (not in strict mode) it is also kept at or under 1.5 x the running minimum (or 0.003, if that
+// is higher), so a loud start (a long "heyyy" while calibrating) cannot leave it high once the
+// room is quiet again. It is held at 0.05 at most: the start bar then stays at 0.15 or under,
+// which a voice near the microphone still reaches.
 //
-// The running minimum: the quietest frame of the last 1.2..1.6 s, kept always (speech or not) as
-// the minima of four 400 ms windows, the current one included.
+// The running minimum and maximum: the quietest and loudest frames of the last 1.2..1.6 s, kept
+// always (speech or not) as the extremes of four 400 ms windows, the current one included.
 //
-// Known limits: fluent speech with no dip under the continue bar for 2 s (a very reverberant
-// room, run-on speech) is cancelled as a noise; and a room steadily over about 0.1 RMS (twice the
-// highest floor, louder than most speech) stays over the continue bar, so an utterance there only
-// stops at the 60 s limit.
+// The room: the level 95% of the frames between utterances stay under (followed in small
+// multiplicative steps; not learned in strict mode). In a steady room it is just over the floor
+// and changes nothing; in a room that jumps about it lifts the continue bar over the room's
+// usual peaks.
+//
+// Known limits: a held sound of over about 4.5 s that stays within a factor of 3 of itself (a
+// long sung note, a drone) is cancelled as a noise. A room steadily louder than 0.15 (the highest
+// start bar) starts and is cancelled again every few seconds: nothing is sent, but Talk shows
+// *Hearing you* for a moment each time. A room hovering right at the continue bar whose quietest
+// frames dip under it is neither ended nor cancelled, and runs to the 60 s limit.
 //
 // Pure and deterministic: no timers, no clock (time is counted in samples), and nothing allocated
 // per frame but the events themselves; the audio handed over is a copy.
@@ -65,7 +79,7 @@ export interface VadOptions {
   /** ...or, in strict mode, over max(strictFloorMultiplier x floor, strictMinThreshold). */
   strictFloorMultiplier: number;
   strictMinThreshold: number;
-  /** In an utterance, over max(continueFloorMultiplier x floor, continueMinThreshold). */
+  /** In an utterance, over max(continueFloorMultiplier x floor, continueMinThreshold, room). */
   continueFloorMultiplier: number;
   continueMinThreshold: number;
   /** Speech frames in a row before speech starts... */
@@ -73,9 +87,10 @@ export interface VadOptions {
   /** ...in strict mode, speech frames within the last strictWindowMs. */
   strictStartMs: number;
   strictWindowMs: number;
-  /** Frames under the continue bar in a row that end an utterance... */
+  /** An utterance ends once this much of the last endWindowMs was under the continue bar... */
   endMs: number;
-  /** ...once this much speech was heard, the start's frames included (otherwise: cancel). */
+  endWindowMs: number;
+  /** ...and this much speech was heard, the start's frames included (otherwise: cancel). */
   minSpeechMs: number;
   /** Kept from before the first speech frame. */
   preRollMs: number;
@@ -91,16 +106,22 @@ export interface VadOptions {
   floorRise: number;
   /** ...and toward a quieter one (~0.4 s). */
   floorFall: number;
+  /** While waiting, the floor is at most this x the running minimum (or initialFloor). */
+  floorOverMin: number;
   /** The first sound after `createVad` that only teaches the floor (0: none)... */
   calibrateMs: number;
   /** ...as this quantile of its frames' RMS... */
   calibrateQuantile: number;
   /** ...held at this at most. */
   calibrateMaxFloor: number;
-  /** The span of the running minimum (four windows of a quarter of it). */
+  /** The span of the running minimum and maximum (four windows of a quarter of it). */
   minWindowMs: number;
-  /** An utterance with no frame under the continue bar for this long is a noise: cancelled. */
+  /** An utterance is a noise once, for this long, the running minimum was over the continue
+   *  bar and over steadyRatio x the running maximum. */
   stuckMs: number;
+  steadyRatio: number;
+  /** The share of the frames between utterances the room level is over. */
+  roomQuantile: number;
 }
 
 export const VAD_DEFAULTS: Readonly<VadOptions> = Object.freeze({
@@ -116,6 +137,7 @@ export const VAD_DEFAULTS: Readonly<VadOptions> = Object.freeze({
   strictStartMs: 300,
   strictWindowMs: 400,
   endMs: 900,
+  endWindowMs: 1000,
   minSpeechMs: 160,
   preRollMs: 300,
   trailMs: 200,
@@ -124,11 +146,14 @@ export const VAD_DEFAULTS: Readonly<VadOptions> = Object.freeze({
   maxFloor: 0.05,
   floorRise: 0.01,
   floorFall: 0.05,
+  floorOverMin: 1.5,
   calibrateMs: 400,
   calibrateQuantile: 0.2,
-  calibrateMaxFloor: 0.02,
+  calibrateMaxFloor: 0.01,
   minWindowMs: 1600,
-  stuckMs: 2000,
+  stuckMs: 3000,
+  steadyRatio: 0.35,
+  roomQuantile: 0.95,
 });
 
 export type VadEvent =
@@ -143,8 +168,9 @@ export interface Vad {
   push(samples: Int16Array): VadEvent[];
   /** Raises the bar to start (for while the reply plays through the speakers). */
   setStrict(on: boolean): void;
-  /** Forgets the sound so far (a pending utterance, carried samples); keeps the learned noise
-   *  floor, the running minimum and the strict setting, and does not calibrate again. */
+  /** Forgets the sound so far (a pending utterance, carried samples); keeps what was learned of
+   *  the room (floor, running extremes, room level) and the strict setting, and does not
+   *  calibrate again. */
   reset(): void;
 }
 
@@ -158,8 +184,36 @@ export function levelOf(rms: number): number {
   return level < 0 ? 0 : level > 1 ? 1 : level;
 }
 
-/** The windows of the running minimum, the current one included. */
+/** The windows of the running minimum and maximum, the current one included. */
 const MIN_WINDOWS = 4;
+/** Over-bar frames in a row that make a frame part of the speech (for the trim). */
+const SPEECH_RUN = 3;
+/** The room level's step per frame (a fraction of itself). */
+const ROOM_STEP = 0.05;
+
+/** A fixed-size record of the last frames' yes/no, with the count of yes. */
+interface Bits {
+  bits: Uint8Array;
+  head: number;
+  count: number;
+}
+
+function bits(n: number): Bits {
+  return { bits: new Uint8Array(n), head: 0, count: 0 };
+}
+
+function addBit(b: Bits, on: boolean) {
+  const v = on ? 1 : 0;
+  b.count += v - b.bits[b.head]!;
+  b.bits[b.head] = v;
+  b.head = (b.head + 1) % b.bits.length;
+}
+
+function clearBits(b: Bits) {
+  b.bits.fill(0);
+  b.head = 0;
+  b.count = 0;
+}
 
 export function createVad(opts: Partial<VadOptions> = {}): Vad {
   const o: VadOptions = { ...VAD_DEFAULTS, ...opts };
@@ -167,9 +221,10 @@ export function createVad(opts: Partial<VadOptions> = {}): Vad {
   const toFrames = (ms: number) => (ms * o.sampleRate) / 1000 / F;
   const frames = (ms: number) => Math.max(1, Math.ceil(toFrames(ms)));
   const startFrames = frames(o.startMs);
-  const strictWindowFrames = Math.max(frames(o.strictWindowMs), frames(o.strictStartMs));
   const strictStartFrames = frames(o.strictStartMs);
+  const strictWindowFrames = Math.max(frames(o.strictWindowMs), strictStartFrames);
   const endFrames = frames(o.endMs);
+  const endWindowFrames = Math.max(frames(o.endWindowMs), endFrames);
   const minSpeechFrames = frames(o.minSpeechMs);
   const stuckFrames = frames(o.stuckMs);
   const windowFrames = frames(o.minWindowMs / MIN_WINDOWS);
@@ -178,51 +233,53 @@ export function createVad(opts: Partial<VadOptions> = {}): Vad {
   const trailSamples = Math.round((o.trailMs * o.sampleRate) / 1000);
   const limitSamples = Math.max(F, Math.round((o.limitMs * o.sampleRate) / 1000));
 
-  // The frames before a start: the pre-roll plus the longest run of speech frames that starts.
+  // The frames before a start: the pre-roll plus the longest speech that starts.
   const ringFrames = preRollFrames + Math.max(startFrames, strictWindowFrames);
   const ring = new Int16Array(ringFrames * F);
   // The utterance; whole frames, at least the limit (checked after each frame) or a start's frames.
   const utt = new Int16Array(Math.max(Math.ceil(limitSamples / F), ringFrames) * F);
   // The samples of an unfinished frame, carried to the next push.
   const rem = new Int16Array(F);
-  // Which of the last strictWindowFrames frames were over the start bar (1), oldest at `seenHead`.
-  const seen = new Uint8Array(strictWindowFrames);
+  // Waiting: which of the last frames were over the start bar (strict mode's window).
+  const seen = bits(strictWindowFrames);
+  // In an utterance: which of the last frames were under the continue bar.
+  const under = bits(endWindowFrames);
   // The calibration frames' RMS.
   const calibration = new Float64Array(calibrateFrames);
-  // The minima of the finished windows of the running minimum.
+  // The extremes of the finished windows of the running minimum and maximum.
   const minima = new Float64Array(MIN_WINDOWS - 1).fill(Infinity);
+  const maxima = new Float64Array(MIN_WINDOWS - 1).fill(0);
 
   let floor = o.initialFloor;
+  let room = o.initialFloor;
   let strict = false;
   let calibrated = 0; // calibration frames heard (kept by reset)
-  let windowMin = Infinity; // the current window's minimum...
+  let windowMin = Infinity; // the current window's extremes...
+  let windowMax = 0;
   let windowCount = 0; // ...over this many frames
-  let minimaHead = 0;
+  let windowsHead = 0;
   let remLen = 0;
   let ringHead = 0; // the slot the next frame goes in
   let ringCount = 0; // frames held (up to ringFrames)
   let run = 0; // speech frames in a row while waiting for a start
-  let seenHead = 0;
-  let seenCount = 0; // speech frames in `seen`
   let inUtt = false;
   let uttLen = 0;
   let heard = 0; // speech frames in the utterance, the start's run included
-  let quiet = 0; // frames under the continue bar in a row in the utterance
-  let loud = 0; // frames over the continue bar in a row in the utterance, the start's run included
-  let lastSpeechEnd = 0; // where the last speech frame ends in `utt`
+  let loud = 0; // frames over the continue bar in a row in the utterance
+  let steady = 0; // frames in a row the sound looked like a steady noise
+  let lastSpeechEnd = 0; // where the speech's last frame ends in `utt`
 
   function forget() {
     ringHead = 0;
     ringCount = 0;
     run = 0;
-    seen.fill(0);
-    seenHead = 0;
-    seenCount = 0;
+    clearBits(seen);
+    clearBits(under);
     inUtt = false;
     uttLen = 0;
     heard = 0;
-    quiet = 0;
     loud = 0;
+    steady = 0;
     lastSpeechEnd = 0;
   }
 
@@ -236,16 +293,26 @@ export function createVad(opts: Partial<VadOptions> = {}): Vad {
     return m;
   }
 
+  function runningMax(): number {
+    let m = windowMax;
+    for (let k = 0; k < maxima.length; k++) if (maxima[k]! > m) m = maxima[k]!;
+    return m;
+  }
+
   function track(rms: number) {
     if (rms < windowMin) windowMin = rms;
+    if (rms > windowMax) windowMax = rms;
     if (++windowCount < windowFrames) return;
     if (minima.length > 0) {
-      minima[minimaHead] = windowMin;
-      minimaHead = (minimaHead + 1) % minima.length;
+      minima[windowsHead] = windowMin;
+      maxima[windowsHead] = windowMax;
+      windowsHead = (windowsHead + 1) % minima.length;
       windowMin = Infinity;
+      windowMax = 0;
     } else {
       // A single window: it is the whole span, started afresh with this frame.
       windowMin = rms;
+      windowMax = rms;
     }
     windowCount = 0;
   }
@@ -254,6 +321,16 @@ export function createVad(opts: Partial<VadOptions> = {}): Vad {
     const sorted = calibration.slice().sort();
     const at = Math.min(sorted.length - 1, Math.max(0, Math.floor(o.calibrateQuantile * (sorted.length - 1))));
     floor = Math.min(sorted[at]!, o.calibrateMaxFloor, o.maxFloor);
+    room = floor;
+  }
+
+  /** Between utterances, out of strict mode: the room teaches the floor and the room level. */
+  function learn(rms: number, speech: boolean) {
+    room *= rms > room ? 1 + ROOM_STEP * o.roomQuantile : 1 - ROOM_STEP * (1 - o.roomQuantile);
+    if (!speech) floor += (rms > floor ? o.floorRise : o.floorFall) * (rms - floor);
+    const cap = Math.max(o.floorOverMin * runningMin(), o.initialFloor);
+    if (floor > cap) floor = cap;
+    if (floor > o.maxFloor) floor = o.maxFloor;
   }
 
   function frame(src: Int16Array, off: number, out: VadEvent[]) {
@@ -281,29 +358,25 @@ export function createVad(opts: Partial<VadOptions> = {}): Vad {
       const bar = strict
         ? Math.max(o.strictFloorMultiplier * floor, o.strictMinThreshold)
         : Math.max(o.floorMultiplier * floor, o.minThreshold);
-      const speech = rms > bar ? 1 : 0;
-      seenCount += speech - seen[seenHead]!;
-      seen[seenHead] = speech;
-      seenHead = (seenHead + 1) % strictWindowFrames;
-      if (!speech) {
-        run = 0;
-        if (!strict) {
-          floor += (rms > floor ? o.floorRise : o.floorFall) * (rms - floor);
-          if (floor > o.maxFloor) floor = o.maxFloor;
-        }
-        return;
-      }
-      run++;
-      // The frames of the speech that started: the run, or (strict) the window from its first
+      const speech = rms > bar;
+      addBit(seen, speech);
+      run = speech ? run + 1 : 0;
+      // The frames of the speech that starts: the run, or (strict) the window from its first
       // speech frame on.
-      let span = run;
-      let speechFrames = run;
+      let span = 0;
+      let speechFrames = 0;
       if (strict) {
-        if (seenCount < strictStartFrames) return;
-        span = strictWindowFrames;
-        while (seen[(seenHead + strictWindowFrames - span) % strictWindowFrames] === 0) span--;
-        speechFrames = seenCount;
-      } else if (run < startFrames) {
+        if (seen.count >= strictStartFrames) {
+          span = strictWindowFrames;
+          while (seen.bits[(seen.head + strictWindowFrames - span) % strictWindowFrames] === 0) span--;
+          speechFrames = seen.count;
+        }
+      } else if (run >= startFrames) {
+        span = run;
+        speechFrames = run;
+      }
+      if (span === 0) {
+        if (!strict) learn(rms, speech);
         return;
       }
       // Speech: the utterance is the pre-roll and the speech so far, oldest first.
@@ -317,34 +390,35 @@ export function createVad(opts: Partial<VadOptions> = {}): Vad {
       uttLen = n * F;
       heard = speechFrames;
       loud = run;
-      quiet = 0;
+      steady = 0;
       lastSpeechEnd = uttLen;
       run = 0;
-      seen.fill(0);
-      seenCount = 0;
+      clearBits(seen);
       out.push({ type: "start" });
     } else {
       uttLen += F;
-      if (rms > Math.max(o.continueFloorMultiplier * floor, o.continueMinThreshold)) {
+      const bar = Math.max(o.continueFloorMultiplier * floor, o.continueMinThreshold, room);
+      const over = rms > bar;
+      addBit(under, !over);
+      if (over) {
         heard++;
-        loud++;
-        quiet = 0;
-        lastSpeechEnd = uttLen;
+        if (++loud >= SPEECH_RUN) lastSpeechEnd = uttLen;
       } else {
         loud = 0;
-        quiet++;
       }
+      const min = runningMin();
+      steady = min > bar && min > o.steadyRatio * runningMax() ? steady + 1 : 0;
     }
 
     if (uttLen >= limitSamples) {
       out.push({ type: "limit", audio: utterance() });
       forget();
-    } else if (loud >= stuckFrames) {
-      // Never a dip: a noise, not a voice. The room is what its quietest moments are.
+    } else if (steady >= stuckFrames) {
+      // A steady sound: a noise, not a voice. The room is what its quietest moments are.
       floor = Math.min(runningMin(), o.maxFloor);
       out.push({ type: "cancel" });
       forget();
-    } else if (quiet >= endFrames) {
+    } else if (under.count >= endFrames) {
       out.push(heard >= minSpeechFrames ? { type: "end", audio: utterance() } : { type: "cancel" });
       forget();
     }
