@@ -1,7 +1,7 @@
 // Talk mode (0.4.1, design section 2): listening -> hearing -> turning -> thinking -> speaking ->
 // listening, with interrupts, approvals, needs, pauses and ends; nothing sent or played once
 // Talk ended, and no loop on a failure.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { Listener, ListenerOptions } from "../lib/talk/listener";
 import type { VadEvent } from "../lib/talk/vad";
 import type { ApprovalRequest, ChatDetail, ErrorInfo, MessageDto } from "../lib/types";
@@ -51,7 +51,8 @@ const { noticeText, setDictateApi, useDictate } = await import("./dictate");
 const { useStudio } = await import("./studio");
 const { useVoice } = await import("./voice");
 const { useReadAloud } = await import("./readAloud");
-const { cleanWords, HALLUCINATIONS, IDLE_MS, STRICT_TAIL_MS, TURNING_TIMEOUT_MS, useTalk } = await import("./talk");
+const { cleanWords, HALLUCINATIONS, IDLE_MS, QUIET_WAIT_MS, STRICT_TAIL_MS, TURNING_TIMEOUT_MS, useTalk } = await import("./talk");
+const { draftOf, editDraft, useDrafts } = await import("./drafts");
 
 const OFFER = {
   catalogId: "qwen3-asr-0.6b-q8",
@@ -64,6 +65,8 @@ const OFFER = {
 };
 const READY: DictateStatus = { offer: OFFER, installed: { catalogId: OFFER.catalogId, name: OFFER.name }, downloadGroup: null };
 const MISSING: DictateStatus = { offer: OFFER, installed: null, downloadGroup: null };
+/** The backend's answer for a sound with no words in it (src-tauri/src/dictate/errors.rs). */
+const NOTHING_HEARD: ErrorInfo = { code: "dictate_nothing_heard", message: "I couldn't hear any words.", nextStep: "Try again, a little closer to the microphone.", details: "" };
 
 const chat = (id: number, modelRef: string | null = "local:/m.gguf", messages: MessageDto[] = []): ChatDetail => ({
   chat: { id, title: `Chat ${id}`, modelRef, systemPrompt: null, leafMessageId: null, createdAt: 0, updatedAt: 0, thinking: true, workingFolder: null },
@@ -242,6 +245,7 @@ async function untilSpeaking() {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  useDrafts.setState({ byChat: {} });
   fakes = [];
   hold = false;
   held = [];
@@ -345,6 +349,40 @@ describe("the whole loop", () => {
     await flush();
     vi.advanceTimersByTime(1);
     expect(phase()).toBe("listening");
+  });
+
+  it("the engine hears no words (the backend's dictate_nothing_heard, as it sends it): back to listening, nothing sent, no pause, the microphone kept", async () => {
+    await talk();
+    for (let i = 0; i < 2; i++) {
+      fake().emit({ type: "start" });
+      fake().emit({ type: "end", audio: audio(0.6) });
+      await flush();
+      asked[asked.length - 1]!.refuse(NOTHING_HEARD);
+      await flush();
+      expect(useTalk.getState()).toMatchObject({ phase: "listening", pausedBy: null, line: TALK.listening });
+      expect(hearingPaused()).toBe(false);
+      expect(fake().closed).toBe(false);
+    }
+    // The request already ended: nothing to cancel. The next utterance is heard and sent.
+    expect(dictate.cancel).not.toHaveBeenCalled();
+    expect(fakes).toHaveLength(1);
+    expect(send).not.toHaveBeenCalled();
+    await utter("Hello there");
+    expect(send).toHaveBeenCalledWith("Hello there");
+  });
+
+  it("no words heard while a card came: waits for the card, nothing sent", async () => {
+    await talk();
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(0.6) });
+    await flush();
+    useApp.setState({ approvals: [approval("a1", 1)] });
+    asked[0]!.refuse(NOTHING_HEARD);
+    await flush();
+    expect(phase()).toBe("waiting");
+    useApp.setState({ approvals: [] });
+    expect(phase()).toBe("listening");
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("empty words, or only the engine's marker for none: back to listening, nothing sent", async () => {
@@ -670,6 +708,72 @@ describe("pauses", () => {
     vi.advanceTimersByTime(IDLE_MS * 2);
     expect(send).toHaveBeenCalledTimes(1);
     expect(phase()).toBe("paused");
+  });
+
+  it("final review M-4: a refused send puts what was said in the chat's draft, for the box to show when Talk ends", async () => {
+    const refused: ErrorInfo = { code: "no_model", message: "No model is loaded.", nextStep: "", details: "" };
+    send.mockImplementationOnce(async () => {
+      useApp.setState({ error: refused });
+      return false;
+    });
+    await talk();
+    await utter("Plan a day in Lisbon with trams and custard tarts");
+    expect(phase()).toBe("paused");
+    expect(draftOf(1).text).toBe("Plan a day in Lisbon with trams and custard tarts");
+    // Another chat's draft is not touched.
+    expect(draftOf(2).text).toBe("");
+  });
+
+  it("final review M-4: a draft already written is kept, the words added on a new line", async () => {
+    editDraft(1, (d) => ({ ...d, text: "Half a thought" }));
+    send.mockImplementationOnce(async () => false);
+    await talk();
+    await utter("Hello there");
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", pausedBy: "busy" });
+    expect(draftOf(1).text).toBe("Half a thought\nHello there");
+  });
+
+  it("final review M-4: words that wait too long for the interrupted reply go to the draft too; sent words never do", async () => {
+    await untilSpeaking();
+    expect(draftOf(1).text).toBe("");
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(2) });
+    await flush();
+    asked[1]!.answer("What about Porto");
+    await flush();
+    vi.advanceTimersByTime(QUIET_WAIT_MS);
+    await flush();
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.busy, pausedBy: "busy" });
+    expect(draftOf(1).text).toBe("What about Porto");
+  });
+
+  it.each(["end", "pause"] as const)("final review M-6: words waiting for the interrupted reply let go of what they wait with on %s", async (how) => {
+    await untilSpeaking();
+    const subscribe = useApp.subscribe;
+    const offs: Mock[] = [];
+    const spy = vi.spyOn(useApp, "subscribe").mockImplementation((listener) => {
+      const off = vi.fn(subscribe(listener));
+      offs.push(off);
+      return off;
+    });
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(2) });
+    await flush();
+    asked[1]!.answer("What about Porto");
+    await flush();
+    spy.mockRestore();
+    expect(phase()).toBe("thinking");
+    // The wait's own subscription: Talk's watchers subscribed at start, before the spy.
+    expect(offs).toHaveLength(1);
+    expect(offs[0]).not.toHaveBeenCalled();
+    if (how === "end") useTalk.getState().end();
+    else fake().opts.onLost!(new RecorderError("none"));
+    expect(phase()).toBe(how === "end" ? "off" : "paused");
+    expect(offs[0]).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+    useApp.setState({ generation: null });
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it("a reply that fails: paused with the reason the app stored", async () => {

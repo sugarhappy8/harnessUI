@@ -926,8 +926,11 @@ export function followVoice(): () => void {
   let stopped = false;
   const again = () => {
     const s = useVoice.getState();
-    // Before the first read, that read lists the models as they are.
     if (s.loaded) s.refreshModels().catch(s.fail);
+    // Read already without Voice opened (Talk's needs, a download it started: 0.4.1 I-2): read
+    // again, so what waits on them (Talk starting by itself) sees the model arrive. Not Voice's
+    // read, so a failure is no banner. With nothing read yet, Voice's first read lists them.
+    else if (s.models !== null) s.refreshModels().catch((e: unknown) => console.warn("Voice: the models could not be read again", e));
   };
   const stops = [
     listenInEffect(() =>

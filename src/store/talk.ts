@@ -10,8 +10,9 @@
 //   `start` is someone speaking, `cancel` a sound too short to be words, `end` / `limit` an
 //   utterance.
 // - turning: the utterance goes to the app's own speech engine (`dictate_transcribe`, one request
-//   at a time, through store/dictate.ts's commands); nothing new is heard meanwhile. No words (or
-//   only a "[BLANK_AUDIO]" kind of marker): back to listening, nothing sent.
+//   at a time, through store/dictate.ts's commands); nothing new is heard meanwhile. No words (the
+//   engine's `dictate_nothing_heard`, or only a "[BLANK_AUDIO]" kind of marker): back to
+//   listening, nothing sent, no pause.
 // - thinking: the words are sent in the open chat (`useApp.send`); nothing is heard until the
 //   reply speaks.
 // - speaking: the reply is read aloud as it is written (store/readAloud.ts, `talkFollow`), with
@@ -49,6 +50,7 @@ import { formatBytes } from "../lib/format";
 import { DICTATE, TALK } from "../lib/words";
 import { toErrorInfo, turnChatId, useApp } from "./app";
 import { dictateCommands, noticeText, setMicTaken, useDictate } from "./dictate";
+import { editDraft } from "./drafts";
 import { onReadingEnded, onReadingStarted, talkFollow, useReadAloud, type ReadingEnd } from "./readAloud";
 import { useStudio } from "./studio";
 import { useVoice } from "./voice";
@@ -136,6 +138,8 @@ let strictTimer: ReturnType<typeof setTimeout> | null = null;
 let before: TalkPhase | null = null;
 /** What ends Talk and what it follows, from `start()` (from off) to `end()`. */
 let watching: (() => void)[] = [];
+/** Lets go of the wait for a reply to end (`quiet`), while one is on its way. */
+let quietStop: (() => void) | null = null;
 /** What re-checks the needs, while `phase` is "needs". */
 let needWatch: (() => void)[] = [];
 let chatBlock: string | null = null;
@@ -250,6 +254,7 @@ function letGo(): void {
   listener?.close();
   listener = null;
   cancelTurning();
+  quietStop?.();
   before = null;
   sending = false;
   turn = null;
@@ -265,6 +270,16 @@ function cancelTurning(): void {
   if (request !== null) void dictateCommands().cancel(request).catch(() => undefined);
   request = null;
 }
+
+/** The transcription on its way answered: nothing left to cancel or to time out. */
+function turned(): void {
+  if (turningTimer !== null) clearTimeout(turningTimer);
+  turningTimer = null;
+  request = null;
+}
+
+/** The speech engine's answer for a sound with no words in it (src-tauri/src/dictate/errors.rs). */
+const NOTHING_HEARD = "dictate_nothing_heard";
 
 /** The newest message the open chat has stored (0 with none). */
 function newestStored(): number {
@@ -326,21 +341,32 @@ function sameNeeds(a: TalkNeed[], b: TalkNeed[]): boolean {
   return a.length === b.length && a.every((n, i) => n.need === b[i]!.need && n.line === b[i]!.line && n.sizeBytes === b[i]!.sizeBytes);
 }
 
-/** Resolves `true` once no reply is being written, `false` after `ms`. */
+/** Resolves `true` once no reply is being written, `false` after `ms`, or at once when Talk
+ *  pauses or ends (`letGo`: its subscription and timer are let go then, final review M-6). */
 function quiet(ms: number): Promise<boolean> {
   if (turnChatId(useApp.getState()) === null) return Promise.resolve(true);
+  quietStop?.();
   return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      unsubscribe();
-      resolve(false);
-    }, ms);
-    const unsubscribe = useApp.subscribe((s) => {
-      if (turnChatId(s) !== null) return;
+    const done = (ok: boolean) => {
       clearTimeout(timer);
       unsubscribe();
-      resolve(true);
+      if (quietStop === stop) quietStop = null;
+      resolve(ok);
+    };
+    const stop = () => done(false);
+    const timer = setTimeout(stop, ms);
+    const unsubscribe = useApp.subscribe((s) => {
+      if (turnChatId(s) === null) done(true);
     });
+    quietStop = stop;
   });
+}
+
+/** Words heard and not sent (the send refused, or waiting too long for a reply to end) go into
+ *  the chat's draft, for the box to show when Talk ends (final review M-4): a draft already
+ *  written is kept, the words added on a new line. Kept only there, in memory, as typed words. */
+function keepWords(chatId: number | null, words: string): void {
+  editDraft(chatId, (d) => ({ ...d, text: d.text === "" ? words : `${d.text}${d.text.endsWith("\n") ? "" : "\n"}${words}` }));
 }
 
 export const useTalk = create<TalkState>()((set, get) => {
@@ -549,14 +575,20 @@ export const useTalk = create<TalkState>()((set, get) => {
       ({ text } = await dictateCommands().transcribe(bytes, "pcm16k", id));
     } catch (err) {
       if (!current()) return;
+      // A sound with no words in it (a cough, a laugh, a door): the engine answers that it heard
+      // none, as `dictate_nothing_heard`. That is no failure: as for no words, back to listening.
+      if (toErrorInfo(err).code === NOTHING_HEARD) {
+        turned();
+        toListening();
+        approvalsChanged();
+        return;
+      }
       cancelTurning();
       pause(TALK.heardFailed(noticeText(err) ?? ""));
       return;
     }
     if (!current()) return;
-    if (turningTimer !== null) clearTimeout(turningTimer);
-    turningTimer = null;
-    request = null;
+    turned();
     const ms = (audio.length / SAMPLE_RATE) * 1000;
     if (dropWords(text, ms, strictStart)) {
       toListening();
@@ -583,7 +615,10 @@ export const useTalk = create<TalkState>()((set, get) => {
     if (turnChatId(useApp.getState()) !== null) {
       const ok = await quiet(QUIET_WAIT_MS);
       if (!current()) return;
-      if (!ok) return pause(TALK.busy, "busy");
+      if (!ok) {
+        keepWords(get().chatId, words);
+        return pause(TALK.busy, "busy");
+      }
     }
     sending = true;
     turn = newTurn(null);
@@ -595,6 +630,7 @@ export const useTalk = create<TalkState>()((set, get) => {
     if (epoch === mine) sending = false;
     // Sent, or the person moved on meanwhile (a tap stopped it): nothing more to say.
     if (ok || !current()) return;
+    keepWords(get().chatId, words);
     const t = turn;
     turn = null;
     const failure = t ? turnFailure(t) : null;
@@ -743,6 +779,13 @@ export const useTalk = create<TalkState>()((set, get) => {
         if (now.playing !== was.playing) soundChanged(now.playing);
         // A reading that ends saying nothing (not Talk's own) may be what the reply waited on.
         if (was.reading !== null && now.reading === null) settle();
+      }),
+      // The speech model Talk got from its needs is ready: Talk goes on by itself, and the box's
+      // "ready, press the mic" line, hidden under Talk, would be left out of place for when it
+      // ends (final review M-1). The mic button is off while Talk is on: the line is Talk's.
+      useDictate.subscribe((now, was) => {
+        const n = now.notice;
+        if (n !== was.notice && n?.where === "chat" && n.kind === "info" && n.text === DICTATE.ready) now.dismissNotice();
       }),
       onReadingStarted(readingStarted),
       onReadingEnded(readingEnded),

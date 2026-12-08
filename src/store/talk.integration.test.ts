@@ -71,6 +71,7 @@ let strict: boolean[] = [];
 let paused: boolean[] = [];
 // The speech engine.
 let answers: ((text: string) => void)[] = [];
+let refusals: ((e: unknown) => void)[] = [];
 // The voice: each `voice_speak` answered when the test says; the `<audio>` plays when asked.
 let spoken: { answer(): void; refuse(e: unknown): void }[] = [];
 const sounding = new WeakSet<HTMLMediaElement>();
@@ -100,6 +101,7 @@ beforeEach(() => {
   strict = [];
   paused = [];
   answers = [];
+  refusals = [];
   spoken = [];
   stored = chat(1, [message(1, "user", "Hi"), message(2, "assistant", "Hello.")]);
   setListenerFactory(async (cb) => {
@@ -115,7 +117,11 @@ beforeEach(() => {
   });
   setDictateApi({
     status: async () => ({ offer: null, installed: { catalogId: "x", name: "x" }, downloadGroup: null }),
-    transcribe: () => new Promise<{ text: string }>((resolve) => answers.push((text) => resolve({ text }))),
+    transcribe: () =>
+      new Promise<{ text: string }>((resolve, reject) => {
+        answers.push((text) => resolve({ text }));
+        refusals.push(reject);
+      }),
     cancel: async () => undefined,
     download: async () => "g",
   } as never);
@@ -192,6 +198,20 @@ describe("Talk with the real stores", () => {
     await ended();
     expect(phase()).toBe("listening");
     expect(paused.at(-1)).toBe(false);
+  });
+
+  it("a sound with no words (the backend's dictate_nothing_heard): listening again, nothing sent, no pause", async () => {
+    await talk();
+    hearEvent({ type: "start" });
+    hearEvent({ type: "end", audio: audio(0.6) });
+    await flush();
+    refusals[refusals.length - 1]!({ code: "dictate_nothing_heard", message: "I couldn't hear any words.", nextStep: "Try again, a little closer to the microphone.", details: "" });
+    await flush();
+    expect(useTalk.getState()).toMatchObject({ phase: "listening", pausedBy: null });
+    expect(paused.at(-1)).toBe(false);
+    expect(ipcMock.sendMessage).not.toHaveBeenCalled();
+    await say("Plan a day in Lisbon");
+    expect(phase()).toBe("thinking");
   });
 
   it("C1: a send the app refuses pauses Talk with the reason (read aloud hearing the end first says nothing was read)", async () => {
