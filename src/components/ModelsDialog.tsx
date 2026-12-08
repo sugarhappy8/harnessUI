@@ -19,21 +19,40 @@ const TABS = ["installed", "browse", "compare", "downloads"];
 
 export function ModelsDialog(props: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const [tab, setTab] = useState("installed");
+  // The tab asked for by the event that opens the dialog, until it opens.
+  const [asked, setAsked] = useState<string | null>(null);
+  const [wasOpen, setWasOpen] = useState(props.open);
+  // [0.4.1 final review M-2] Each opening starts on the tab asked for, else on Installed, never
+  // on the tab it was left on: set as it opens, before anything acts on the tab (Compare ends
+  // Talk, below). Not as it closes, so the closing dialog does not change under the eye.
+  if (props.open !== wasOpen) {
+    setWasOpen(props.open);
+    if (props.open) {
+      setTab(asked ?? "installed");
+      setAsked(null);
+    }
+  } else if (props.open && asked !== null) {
+    // Asked while it was open already: the tab changed at once.
+    setAsked(null);
+  }
 
   // [0.0.7 P2] "Learn more" after a load without the image file opens the dialog on Installed:
   // the event's detail names the tab (App opens the dialog itself).
   useEffect(() => {
     const onOpen = (event: Event) => {
       const wanted: unknown = (event as CustomEvent<unknown>).detail;
-      if (typeof wanted === "string" && TABS.includes(wanted)) setTab(wanted);
+      if (typeof wanted === "string" && TABS.includes(wanted)) {
+        setTab(wanted);
+        setAsked(wanted);
+      }
     };
     window.addEventListener("app:open-models", onOpen);
     return () => window.removeEventListener("app:open-models", onOpen);
   }, []);
 
-  // [0.4.1 T5] Compare shown (its tab chosen, or the dialog opened on it) ends Talk. The dialog
-  // opened on another tab does not: Talk's "chat model" need opens the model picker, whose
-  // *Models...* may lead here.
+  // [0.4.1 T5] Compare shown (its tab chosen, or the dialog asked to open on it) ends Talk. The
+  // dialog opened on another tab, or with no tab asked (on Installed), does not: Talk's "chat
+  // model" need opens the model picker, whose *Find and manage models…* may lead here.
   useEffect(() => {
     if (props.open && tab === "compare") useTalk.getState().end();
   }, [props.open, tab]);
