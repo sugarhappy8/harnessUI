@@ -96,6 +96,7 @@ describe("the defaults", () => {
       limitMs: 60_000,
       initialFloor: 0.003,
       maxFloor: 0.05,
+      calibrateMs: 400,
     });
   });
 });
@@ -227,12 +228,13 @@ describe("strict mode", () => {
 describe("the 60 s limit", () => {
   it("hands over 60 s and keeps working", () => {
     const vad = createVad();
-    const events = vad.push(join(tone(ms(62_000), 0.1), silence(ms(1500))));
+    // 400 ms of quiet to calibrate on, then 62 s of speech: the first utterance is 0.1 s..60.1 s.
+    const events = vad.push(join(silence(ms(400)), tone(ms(62_000), 0.1), silence(ms(1500))));
     expect(types(events)).toEqual(["start", "limit", "start", "end"]);
     const [, limit, , end] = notLevel(events);
     expect(audioOf(limit).length).toBe(ms(60_000));
     // Nothing handed over twice: the next utterance begins where the limit cut, with 200 ms after.
-    expect(audioOf(end).length).toBe(ms(2000) + ms(200));
+    expect(audioOf(end).length).toBe(ms(2300) + ms(200));
   });
 });
 
@@ -260,6 +262,7 @@ describe("the noise floor", () => {
 
   it("does not learn the reply's sound while it plays", () => {
     const vad = createVad();
+    vad.push(silence(ms(400)));
     vad.setStrict(true);
     // The reply coming back at 0.015: under the strict bar, so not speech, and not learned.
     expect(types(vad.push(tone(ms(5000), 0.015, 600)))).toEqual([]);
@@ -291,7 +294,9 @@ describe("reset", () => {
   it("keeps the learned floor and the strict setting", () => {
     // 0.012 is over the first bar (0.01) but under the one learned from noise at 0.005 (~0.0145).
     const soft = join(tone(ms(1000), 0.012), noise(ms(1500), 0.005, 2));
-    expect(types(createVad().push(soft))).toEqual(["start", "end"]);
+    const calibrated = createVad();
+    calibrated.push(silence(ms(400)));
+    expect(types(calibrated.push(soft))).toEqual(["start", "end"]);
     const vad = createVad();
     vad.push(noise(ms(5000), 0.005));
     vad.reset();
@@ -306,9 +311,47 @@ describe("reset", () => {
   });
 });
 
+describe("calibration", () => {
+  it("learns a steady noise from the first 400 ms, so it never starts", () => {
+    // 0.012 is over the first bar (0.01): without calibration it would read as speech.
+    expect(types(createVad().push(noise(ms(20_000), 0.012)))).toEqual([]);
+    expect(types(createVad({ calibrateMs: 0 }).push(noise(ms(20_000), 0.012)))).toContain("start");
+  });
+
+  it("then hears a voice at 4x that noise", () => {
+    const vad = createVad();
+    const sound = join(noise(ms(2000), 0.012), tone(ms(1000), 0.048), noise(ms(1500), 0.012, 2));
+    expect(types(vad.push(sound))).toEqual(["start", "end"]);
+  });
+
+  it("does not start inside the first 400 ms, though levels flow", () => {
+    const vad = createVad();
+    const events = vad.push(join(tone(ms(300), 0.1), silence(ms(3000))));
+    expect(types(events)).toEqual([]);
+    expect(levels(events.slice(0, 15)).every((e) => e.level > 0.6)).toBe(true);
+    expect(levels(events).length).toBe(165);
+  });
+
+  it("does not start until calibration is over, in chunks too", () => {
+    // Speech from 200 ms on: the run counts only from 400 ms, so the start comes 150 ms after that.
+    const sound = join(silence(ms(200)), tone(ms(1000), 0.2), silence(ms(1500)));
+    const events = feed(createVad(), sound, [97, 641]);
+    expect(types(events)).toEqual(["start", "end"]);
+    const startAt = events.findIndex((e) => e.type === "start");
+    expect(levels(events.slice(0, startAt)).length * 20).toBe(400 + 160);
+  });
+
+  it("is not repeated on reset", () => {
+    const vad = createVad();
+    vad.push(silence(ms(400)));
+    vad.reset();
+    expect(types(vad.push(join(tone(ms(1000), 0.1), silence(ms(1500)))))).toEqual(["start", "end"]);
+  });
+});
+
 describe("options", () => {
   it("can be changed one at a time", () => {
     const vad = createVad({ limitMs: 2000 });
-    expect(types(vad.push(join(tone(ms(2500), 0.1), silence(ms(1500)))))).toEqual(["start", "limit", "start", "end"]);
+    expect(types(vad.push(join(silence(ms(400)), tone(ms(2500), 0.1), silence(ms(1500)))))).toEqual(["start", "limit", "start", "end"]);
   });
 });

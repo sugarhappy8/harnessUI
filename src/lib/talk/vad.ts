@@ -18,7 +18,14 @@
 //   detector starts afresh (the next utterance needs its own start, with no pre-roll from the one
 //   just handed over, so no sound is handed over twice).
 //
-// The noise floor (RMS in -1..1 units, initially 0.003) is a slow average of the frames that are
+// Calibration: for the first 400 ms of sound after `createVad` (not again after `reset`), every
+// frame teaches the floor and nothing can start (levels still flow); then the floor is the mean
+// RMS of those frames, held at 0.05 at most. A room that is steadily louder than the first bar
+// (a fan near the microphone) is so learned as noise instead of read as endless speech. Someone
+// speaking in those first 400 ms raises the floor for a while; it falls back within a second or
+// so of quiet.
+//
+// After that, the noise floor (RMS in -1..1 units, initially 0.003) is a slow average of the frames that are
 // not speech, learned only between utterances: never from speech frames, never from the quiet
 // gaps inside an utterance (they carry the tails of words), and never in strict mode (they carry
 // the reply's own sound from the speakers, which would leave the bar too high once it stops). It
@@ -62,6 +69,8 @@ export interface VadOptions {
   floorRise: number;
   /** ...and toward a quieter one (~0.4 s). */
   floorFall: number;
+  /** The first sound after `createVad` that only teaches the floor (0: none). */
+  calibrateMs: number;
 }
 
 export const VAD_DEFAULTS: Readonly<VadOptions> = Object.freeze({
@@ -82,6 +91,7 @@ export const VAD_DEFAULTS: Readonly<VadOptions> = Object.freeze({
   maxFloor: 0.05,
   floorRise: 0.01,
   floorFall: 0.05,
+  calibrateMs: 400,
 });
 
 export type VadEvent =
@@ -97,7 +107,7 @@ export interface Vad {
   /** Raises the bar to start (for while the reply plays through the speakers). */
   setStrict(on: boolean): void;
   /** Forgets the sound so far (a pending utterance, carried samples); keeps the learned noise
-   *  floor and the strict setting. */
+   *  floor and the strict setting, and does not calibrate again. */
   reset(): void;
 }
 
@@ -118,6 +128,7 @@ export function createVad(opts: Partial<VadOptions> = {}): Vad {
   const minSpeechFrames = frames(o.minSpeechMs);
   const preRollFrames = Math.round((o.preRollMs * o.sampleRate) / 1000 / F);
   const trailSamples = Math.round((o.trailMs * o.sampleRate) / 1000);
+  const calibrateFrames = Math.max(0, Math.round((o.calibrateMs * o.sampleRate) / 1000 / F));
   const limitSamples = Math.max(F, Math.round((o.limitMs * o.sampleRate) / 1000));
 
   // The frames before a start: the pre-roll plus the longest run of speech frames that starts.
@@ -130,6 +141,8 @@ export function createVad(opts: Partial<VadOptions> = {}): Vad {
 
   let floor = o.initialFloor;
   let strict = false;
+  let calibrated = 0; // frames of calibration heard (kept by reset)
+  let calibrationSum = 0;
   let remLen = 0;
   let ringHead = 0; // the slot the next frame goes in
   let ringCount = 0; // frames held (up to ringFrames)
@@ -167,6 +180,14 @@ export function createVad(opts: Partial<VadOptions> = {}): Vad {
     }
     const rms = Math.sqrt(sum / F) / 32768;
     out.push({ type: "level", level: levelOf(rms) });
+    if (calibrated < calibrateFrames) {
+      // Calibrating (never in an utterance): the frame went into the ring for the pre-roll.
+      ringHead = (ringHead + 1) % ringFrames;
+      if (ringCount < ringFrames) ringCount++;
+      calibrationSum += rms;
+      if (++calibrated === calibrateFrames) floor = Math.min(calibrationSum / calibrateFrames, o.maxFloor);
+      return;
+    }
     const bar = strict
       ? Math.max(o.strictFloorMultiplier * floor, o.strictMinThreshold)
       : Math.max(o.floorMultiplier * floor, o.minThreshold);
