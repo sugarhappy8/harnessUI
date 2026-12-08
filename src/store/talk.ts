@@ -551,6 +551,8 @@ export const useTalk = create<TalkState>()((set, get) => {
     const ms = (audio.length / SAMPLE_RATE) * 1000;
     if (dropWords(text, ms, strictStart)) {
       toListening();
+      // A card that came meanwhile is waited for.
+      approvalsChanged();
       return;
     }
     // A card came while the words were turned into text: nothing is sent while it is open.
@@ -711,8 +713,10 @@ export const useTalk = create<TalkState>()((set, get) => {
         }
         const chatId = get().chatId;
         const runs = (x: typeof now) => chatId !== null && turnChatId(x) === chatId;
-        // An error set while the reply runs is not the reply's.
-        if (turn !== null && now.error !== was.error && runs(now)) turn.errorSeen = now.error;
+        // An error set while the reply runs, or after it ended while its reading plays, is not the
+        // reply's: only one set in the very update that ends it is, or one set while Talk's own
+        // send is on its way (a refusal).
+        if (turn !== null && !sending && now.error !== was.error && !(runs(was) && !runs(now))) turn.errorSeen = now.error;
         if (now.approvals !== was.approvals) approvalsChanged();
         const g = now.generation;
         if (g !== null && was.generation === null && g.chatId === chatId) {
@@ -790,6 +794,8 @@ export const useTalk = create<TalkState>()((set, get) => {
         utter += 1;
         cancelTurning();
         toListening();
+        // A card that came meanwhile is waited for.
+        approvalsChanged();
       }
       else if (phase === "paused" || phase === "needs") void get().start();
     },

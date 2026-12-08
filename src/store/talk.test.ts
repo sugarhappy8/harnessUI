@@ -989,3 +989,39 @@ describe("review fixes", () => {
     expect(phase()).toBe("listening");
   });
 });
+
+describe("re-review minors", () => {
+  it("dropped words while a card is on screen: waiting, not listening", async () => {
+    await talk();
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(2) });
+    await flush();
+    useApp.getState().addApproval(approval("a1", 1));
+    asked[0]!.answer("[BLANK_AUDIO]");
+    await flush();
+    expect(phase()).toBe("waiting");
+    expect(hearingPaused()).toBe(true);
+    useApp.getState().removeApproval("a1");
+    expect(phase()).toBe("listening");
+  });
+
+  it("a tap while turning with a card on screen: waiting, not listening", async () => {
+    await talk();
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(2) });
+    await flush();
+    useApp.getState().addApproval(approval("a1", 1));
+    useTalk.getState().tap();
+    expect(phase()).toBe("waiting");
+    expect(hearingPaused()).toBe(true);
+  });
+
+  it("an error the app shows after the reply ended, while its reading plays, is not the reply's failure", async () => {
+    await untilSpeaking();
+    useApp.setState({ generation: null });
+    expect(phase()).toBe("speaking");
+    useApp.setState({ error: { code: "search", message: "The search failed.", nextStep: "", details: "" } });
+    readingEnded("read");
+    expect(phase()).toBe("listening");
+  });
+});
