@@ -189,6 +189,16 @@ export function readAloudAudio(): HTMLAudioElement | null {
  *  it is not known); `null` while none plays. */
 let playingPiece: { envelope: Envelope | null } | null = null;
 
+/** The piece's loudness, or null (the circle pulses) for anything it cannot read: its level
+ *  never stops a sound that can play. */
+function envelopeOf(sound: ArrayBuffer): Envelope | null {
+  try {
+    return wavEnvelope(sound);
+  } catch {
+    return null;
+  }
+}
+
 /** How loud the reading is now (0.4.1 T5: Talk's circle grows with it): the RMS of the piece
  *  playing at the element's time, from its WAV bytes; 0 when nothing plays; `null` when the
  *  piece's sound is not plain 16-bit PCM. Nothing in how the sound plays is touched. */
@@ -364,7 +374,7 @@ async function ask(s: Session): Promise<ArrayBuffer | null> {
 function play(s: Session, sound: ArrayBuffer): Promise<void> {
   const el = (element ??= document.createElement("audio"));
   const url = URL.createObjectURL(new Blob([sound], { type: "audio/wav" }));
-  const piece = { envelope: wavEnvelope(sound) };
+  const piece = { envelope: envelopeOf(sound) };
   return new Promise<void>((resolve, reject) => {
     const settle = (error: ErrorInfo | null) => {
       if (playingPiece === piece) playingPiece = null;

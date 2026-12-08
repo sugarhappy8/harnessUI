@@ -322,6 +322,18 @@ describe("reading a reply aloud", () => {
     expect(readAloudLevel()).toBe(0);
   });
 
+  it("T5 N2: bytes the envelope cannot read still play; the level is unknown (null)", async () => {
+    useReadAloud.getState().play(5, "One sentence.");
+    await flush();
+    // Not an ArrayBuffer: a DataView over it throws. The reading must not fail for its level.
+    asked[0]!.answer(new Uint8Array(64).fill(7) as unknown as ArrayBuffer);
+    await flush();
+    expect(readState(useReadAloud.getState(), 5)).toBe("playing");
+    expect(readAloudLevel()).toBeNull();
+    await ended();
+    expect(readAloudLevel()).toBe(0);
+  });
+
   it("T5 I1: reading aloud plays through the <audio> element alone: no audio context is made", async () => {
     const made = vi.fn();
     vi.stubGlobal(

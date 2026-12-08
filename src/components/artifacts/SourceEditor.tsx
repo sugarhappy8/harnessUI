@@ -31,6 +31,8 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
       }}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
+          // The box's own key: not also the chat's (Talk ends, a reply stops on Esc).
+          event.preventDefault();
           leaving.current = true;
           return;
         }

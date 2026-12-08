@@ -57,7 +57,11 @@ export function TextEditor(props: {
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") props.onApply(value);
-            if (e.key === "Escape") props.onCancel();
+            if (e.key === "Escape") {
+              // The field's own key: not also the chat's (Talk ends, a reply stops on Esc).
+              e.preventDefault();
+              props.onCancel();
+            }
           }}
         />
       )}

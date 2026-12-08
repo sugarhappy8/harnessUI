@@ -1,6 +1,8 @@
 import { useState } from "react";
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useTalk } from "../../store/talk";
+import { TalkPanel } from "../talk/TalkPanel";
 import { SourceEditor } from "./SourceEditor";
 
 function Editor(props: { initial: string }) {
@@ -8,8 +10,14 @@ function Editor(props: { initial: string }) {
   return <SourceEditor label="Source" value={text} onChange={setText} />;
 }
 
+const INITIAL_TALK = useTalk.getState();
+
 describe("SourceEditor", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    useTalk.setState(INITIAL_TALK, true);
+  });
 
   it("Tab puts two spaces where the caret is, and the caret after them", () => {
     render(<Editor initial={"ab\ncd"} />);
@@ -40,6 +48,25 @@ describe("SourceEditor", () => {
     // Back in the box, Tab indents again.
     fireEvent.blur(box);
     expect(fireEvent.keyDown(box, { key: "Tab" })).toBe(false);
+  });
+
+  it("takes Escape as its own, so Talk stays on and the reply is not stopped (0.4.1 T5 N1)", () => {
+    const end = vi.fn();
+    vi.stubGlobal("requestAnimationFrame", () => 0);
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+    act(() => useTalk.setState({ phase: "listening", line: "Listening", end }));
+    render(
+      <>
+        <TalkPanel />
+        <Editor initial={"ab"} />
+      </>,
+    );
+    const box = screen.getByLabelText("Source") as HTMLTextAreaElement;
+    box.focus();
+    expect(fireEvent.keyDown(box, { key: "Escape" })).toBe(false);
+    expect(end).not.toHaveBeenCalled();
+    // Escape still lets the next Tab leave the box.
+    expect(fireEvent.keyDown(box, { key: "Tab" })).toBe(true);
   });
 
   it("passes on what is typed", () => {
