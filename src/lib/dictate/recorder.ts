@@ -113,9 +113,14 @@ export interface Microphone {
 }
 
 export interface OpenMicrophoneOptions {
-  /** Aborting it while the microphone opens lets everything go and rejects with the signal's
-   *  reason (an `AbortError`); aborting it once open is `close`. */
+  /** Aborting it while the microphone opens lets everything go at once and rejects with the
+   *  signal's reason (an `AbortError` unless another was given); aborting it once open is `close`. */
   signal?: AbortSignal;
+  /** Called once, with `RecorderError("none")`, when the microphone goes away while open
+   *  (unplugged, taken for exclusive use, permission revoked, the computer asleep): everything is
+   *  let go first. Never called after `close`. Lost while opening, it rejects with that error
+   *  instead. */
+  onLost?: (err: RecorderError) => void;
 }
 
 /** The browser's own echo, noise and gain handling on, one channel: the same for dictation and
@@ -131,7 +136,7 @@ export async function openMicrophone(
   onChunk: (pcm: Int16Array) => void,
   opts: OpenMicrophoneOptions = {},
 ): Promise<Microphone> {
-  const { signal } = opts;
+  const { signal, onLost } = opts;
   const aborted = () => signal?.aborted === true;
   const abortReason = (): unknown => signal?.reason ?? new DOMException("The microphone was let go.", "AbortError");
   if (aborted()) throw abortReason();
@@ -143,28 +148,47 @@ export async function openMicrophone(
   } catch (err) {
     throw aborted() ? abortReason() : mapError(err);
   }
+  const tracks = stream.getTracks();
   let ctx: AudioContext | null = null;
   let source: MediaStreamAudioSourceNode | null = null;
   let node: AudioWorkletNode | null = null;
   let closed = false;
+  let opened = false;
+  let lost = false;
   const close = () => {
     if (closed) return;
     closed = true;
     signal?.removeEventListener("abort", close);
+    for (const track of tracks) track.removeEventListener("ended", onEnded);
     if (node) {
       node.port.onmessage = null;
       node.disconnect();
     }
     source?.disconnect();
-    for (const track of stream.getTracks()) track.stop();
+    for (const track of tracks) track.stop();
     if (ctx) void ctx.close().catch(() => undefined);
   };
+  function onEnded() {
+    if (closed) return;
+    lost = true;
+    close();
+    if (opened) onLost?.(new RecorderError("none"));
+  }
+  // From here on an abort or a lost microphone lets everything go at once, even while the worklet
+  // loads (a module that never loads would otherwise keep the microphone).
+  signal?.addEventListener("abort", close, { once: true });
+  for (const track of tracks) track.addEventListener("ended", onEnded);
+  /** Why opening stopped, when it was not a step failing. */
+  const stopped = (): unknown => (aborted() ? abortReason() : lost ? new RecorderError("none") : null);
   try {
-    if (aborted()) throw abortReason();
+    if (closed || aborted()) throw stopped();
     const context = new AudioContext();
     ctx = context;
+    // Made without a recent click (Talk starts by itself once its downloads finish) it may start
+    // suspended. Not awaited: WebKit's resume can stay pending.
+    if (context.state !== "running") void context.resume().catch(() => undefined);
     await context.audioWorklet.addModule(WORKLET_URL);
-    if (aborted()) throw abortReason();
+    if (closed || aborted()) throw stopped();
     const input = context.createMediaStreamSource(stream);
     source = input;
     const worklet = new AudioWorkletNode(context, "dictate-capture");
@@ -179,9 +203,9 @@ export async function openMicrophone(
     input.connect(worklet);
   } catch (err) {
     close();
-    throw aborted() ? abortReason() : mapError(err);
+    throw stopped() ?? mapError(err);
   }
-  signal?.addEventListener("abort", close, { once: true });
+  opened = true;
   return { close };
 }
 
@@ -198,7 +222,9 @@ export interface Recorder {
 /** Makes a recorder; `onLimit` is called once at `MAX_RECORD_SECONDS`. */
 export type RecorderFactory = (onLimit: () => void) => Promise<Recorder>;
 
-/** Opens the microphone and records until `stop` or `cancel`. Throws a `RecorderError`. */
+/** Opens the microphone and records until `stop` or `cancel`. Throws a `RecorderError`.
+ *  A microphone lost mid-recording is let go by `openMicrophone` and the recording simply hears
+ *  nothing more: `stop` still hands over what it heard (as in 0.4.0). */
 export const createRecorder: RecorderFactory = async (onLimit) => {
   const parts: Int16Array[] = [];
   const max = MAX_RECORD_SECONDS * PCM_RATE;

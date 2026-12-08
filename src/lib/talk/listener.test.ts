@@ -238,6 +238,147 @@ describe("closing while it opens (the signal)", () => {
   });
 });
 
+describe("closing while it opens: the details", () => {
+  it("lets the microphone go at once when aborted while the worklet loads", async () => {
+    const audio = fakeMicrophone({ holdModule: true });
+    const stop = new AbortController();
+    const opening = createListener(() => undefined, { signal: stop.signal });
+    await vi.waitFor(() => expect(audio.addModule).toHaveBeenCalled());
+    stop.abort();
+    // Not waiting for a module that may never load.
+    expect(audio.track.stop).toHaveBeenCalledTimes(1);
+    expect(audio.close).toHaveBeenCalledTimes(1);
+    audio.loadModule();
+    await expect(opening).rejects.toMatchObject({ name: "AbortError" });
+    expect(audio.track.stop).toHaveBeenCalledTimes(1);
+    expect(audio.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects with the signal's own reason", async () => {
+    fakeMicrophone({ holdModule: true });
+    const stop = new AbortController();
+    const reason = new Error("talk ended");
+    const opening = createListener(() => undefined, { signal: stop.signal });
+    stop.abort(reason);
+    await expect(opening).rejects.toBe(reason);
+  });
+
+  it("rejects with the abort's reason when the module then fails", async () => {
+    const audio = fakeMicrophone({ holdModule: true });
+    const stop = new AbortController();
+    const reason = new Error("talk ended");
+    const opening = createListener(() => undefined, { signal: stop.signal });
+    await vi.waitFor(() => expect(audio.addModule).toHaveBeenCalled());
+    stop.abort(reason);
+    audio.failModule("NotSupportedError");
+    await expect(opening).rejects.toBe(reason);
+  });
+
+  it("rejects with the abort's reason when the microphone is then refused", async () => {
+    const audio = fakeMicrophone({ holdMic: true, refuse: "NotAllowedError" });
+    const stop = new AbortController();
+    const reason = new Error("talk ended");
+    const opening = createListener(() => undefined, { signal: stop.signal });
+    stop.abort(reason);
+    audio.grantMic();
+    await expect(opening).rejects.toBe(reason);
+    expect(audio.contexts).toHaveLength(0);
+  });
+
+  it("does not hand back a listener aborted as the microphone finished opening", async () => {
+    const stop = new AbortController();
+    const reason = new Error("talk ended");
+    const audio = fakeMicrophone({ onConnect: () => stop.abort(reason) });
+    const onEvent = vi.fn();
+    await expect(createListener(onEvent, { signal: stop.signal })).rejects.toBe(reason);
+    expect(audio.track.stop).toHaveBeenCalledTimes(1);
+    expect(audio.close).toHaveBeenCalledTimes(1);
+    play(audio, SPOKEN());
+    expect(onEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe("pausing mid-utterance", () => {
+  it("cancels an utterance under way exactly once", async () => {
+    const audio = fakeMicrophone({ rate: RATE });
+    const events: VadEvent[] = [];
+    const listener = await createListener((e) => events.push(e));
+    play(audio, join(quiet(0.5), tone(0.5)));
+    expect(kinds(events)).toEqual(["start"]);
+    listener.pauseHearing(true);
+    expect(kinds(events)).toEqual(["start", "cancel"]);
+    expect(events.at(-1)).toEqual({ type: "cancel" });
+    play(audio, join(tone(0.5), quiet(1.2)));
+    listener.pauseHearing(false);
+    listener.pauseHearing(true);
+    expect(kinds(events)).toEqual(["start", "cancel"]);
+    listener.close();
+  });
+
+  it("cancels nothing when no utterance is under way", async () => {
+    const audio = fakeMicrophone({ rate: RATE });
+    const events: VadEvent[] = [];
+    const listener = await createListener((e) => events.push(e));
+    listener.pauseHearing(true);
+    listener.pauseHearing(false);
+    play(audio, SPOKEN());
+    expect(kinds(events)).toEqual(["start", "end"]);
+    listener.pauseHearing(true);
+    expect(kinds(events)).toEqual(["start", "end"]);
+    listener.close();
+  });
+});
+
+describe("the microphone lost mid-conversation", () => {
+  it("says so once, lets everything go and delivers nothing after", async () => {
+    const audio = fakeMicrophone({ rate: RATE });
+    const events: VadEvent[] = [];
+    const onLost = vi.fn();
+    const listener = await createListener((e) => events.push(e), { onLost });
+    play(audio, quiet(0.2));
+    audio.loseTrack();
+    audio.loseTrack();
+    expect(onLost).toHaveBeenCalledTimes(1);
+    expect(onLost.mock.calls[0]![0]).toBeInstanceOf(RecorderError);
+    expect(onLost.mock.calls[0]![0]).toMatchObject({ kind: "none" });
+    expect(audio.track.stop).toHaveBeenCalledTimes(1);
+    expect(audio.close).toHaveBeenCalledTimes(1);
+    const count = events.length;
+    audio.ports[0]?.onmessage?.({ data: tone(0.5) });
+    expect(events.length).toBe(count);
+    listener.close();
+    expect(audio.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not reported after it was closed", async () => {
+    const audio = fakeMicrophone();
+    const onLost = vi.fn();
+    const listener = await createListener(() => undefined, { onLost });
+    listener.close();
+    audio.loseTrack();
+    expect(onLost).not.toHaveBeenCalled();
+  });
+});
+
+describe("at 44.1 kHz", () => {
+  it("hears an utterance from end to end", async () => {
+    const rate = 44_100;
+    const audio = fakeMicrophone({ rate });
+    const events: VadEvent[] = [];
+    const listener = await createListener((e) => events.push(e));
+    const sound = join(quiet(0.5, rate), tone(1, rate), quiet(1.2, rate));
+    play(audio, sound);
+    const expected = createVad().push(toInt16(downsample(sound, downsampler(rate))));
+    expect(events.map((e) => e.type)).toEqual(expected.map((e) => e.type));
+    expect(kinds(events)).toEqual(["start", "end"]);
+    const end = events.find((e) => e.type === "end");
+    const length = end?.type === "end" ? end.audio.length : 0;
+    expect(length).toBeGreaterThan(PCM_RATE);
+    expect(length).toBeLessThanOrEqual(1.5 * PCM_RATE);
+    listener.close();
+  });
+});
+
 describe("makeListener", () => {
   it("uses the factory set for tests, and the real one again after null", async () => {
     const fake = { setStrict: vi.fn(), pauseHearing: vi.fn(), close: vi.fn() };

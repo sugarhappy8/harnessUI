@@ -2,7 +2,8 @@
 // 0.4.0 recorder and the 0.4.1 listener (src/lib/dictate/recorder.test.ts,
 // src/lib/talk/listener.test.ts): what was asked for, what was made, and what was let go.
 // `feed` posts a block of sound as the worklet would. `hold*` keeps a step waiting until the
-// test lets it finish, so a close or an abort can land in the middle of opening.
+// test lets it finish, so a close or an abort can land in the middle of opening. `loseTrack`
+// ends the track as the browser does when the microphone is lost (unplugged, taken, revoked).
 import { vi } from "vitest";
 
 export interface FakeMicrophoneOptions {
@@ -18,6 +19,10 @@ export interface FakeMicrophoneOptions {
   failModule?: string;
   /** The worklet node cannot be made. */
   failNode?: boolean;
+  /** The audio context's state when made ("running" unless given). */
+  state?: AudioContextState;
+  /** Called when the source is connected to the node: the last step of opening. */
+  onConnect?: () => void;
 }
 
 type Port = { onmessage: ((e: { data: Float32Array }) => void) | null };
@@ -35,7 +40,16 @@ function deferred() {
 }
 
 export function fakeMicrophone(opts: FakeMicrophoneOptions = {}) {
-  const track = { stop: vi.fn() };
+  const ended = new Set<() => void>();
+  const track = {
+    stop: vi.fn(),
+    addEventListener: vi.fn((type: string, fn: () => void) => {
+      if (type === "ended") ended.add(fn);
+    }),
+    removeEventListener: vi.fn((type: string, fn: () => void) => {
+      if (type === "ended") ended.delete(fn);
+    }),
+  };
   const stream = { getTracks: () => [track] };
   const mic = deferred();
   if (!opts.holdMic) mic.resolve();
@@ -51,19 +65,23 @@ export function fakeMicrophone(opts: FakeMicrophoneOptions = {}) {
     opts.failModule && !opts.holdModule ? Promise.reject(named(opts.failModule)) : module.promise,
   );
   const close = vi.fn(() => Promise.resolve());
+  // As WebKit's can: a resume that never settles.
+  const resume = vi.fn(() => new Promise<void>(() => undefined));
   const contexts: unknown[] = [];
   const ports: Port[] = [];
   const sources: { connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }[] = [];
   const nodes: { disconnect: ReturnType<typeof vi.fn> }[] = [];
   class FakeContext {
     sampleRate = opts.rate ?? 48_000;
+    state: AudioContextState = opts.state ?? "running";
     audioWorklet = { addModule };
     close = close;
+    resume = resume;
     constructor() {
       contexts.push(this);
     }
     createMediaStreamSource() {
-      const source = { connect: vi.fn(), disconnect: vi.fn() };
+      const source = { connect: vi.fn(() => opts.onConnect?.()), disconnect: vi.fn() };
       sources.push(source);
       return source;
     }
@@ -87,6 +105,7 @@ export function fakeMicrophone(opts: FakeMicrophoneOptions = {}) {
     getUserMedia,
     addModule,
     close,
+    resume,
     contexts,
     ports,
     sources,
@@ -95,6 +114,12 @@ export function fakeMicrophone(opts: FakeMicrophoneOptions = {}) {
     grantMic: () => mic.resolve(),
     loadModule: () => module.resolve(),
     failModule: (name: string) => module.reject(named(name)),
+    /** The browser ends the track: the microphone is gone. */
+    loseTrack: () => {
+      for (const fn of [...ended]) fn();
+    },
+    /** How many "ended" handlers are listening now. */
+    endedListeners: () => ended.size,
   };
 }
 

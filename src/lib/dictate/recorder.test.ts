@@ -171,6 +171,68 @@ describe("openMicrophone", () => {
     expect(chunks).toHaveLength(0);
   });
 
+  it("resumes a suspended audio context without waiting for it", async () => {
+    // Talk can start with no recent click (once its downloads finish): the context starts suspended.
+    const audio = fakeMicrophone({ state: "suspended" });
+    const mic = await openMicrophone(() => undefined);
+    expect(audio.resume).toHaveBeenCalledTimes(1);
+    mic.close();
+    vi.unstubAllGlobals();
+    const running = fakeMicrophone();
+    (await openMicrophone(() => undefined)).close();
+    expect(running.resume).not.toHaveBeenCalled();
+  });
+
+  it("says once when the microphone is lost, and lets everything go", async () => {
+    const audio = fakeMicrophone();
+    const onLost = vi.fn();
+    const chunks: Int16Array[] = [];
+    const mic = await openMicrophone((pcm) => chunks.push(pcm), { onLost });
+    audio.loseTrack();
+    audio.loseTrack();
+    expect(onLost).toHaveBeenCalledTimes(1);
+    expect(onLost.mock.calls[0]![0]).toBeInstanceOf(RecorderError);
+    expect(onLost.mock.calls[0]![0]).toMatchObject({ kind: "none" });
+    expect(audio.track.stop).toHaveBeenCalledTimes(1);
+    expect(audio.close).toHaveBeenCalledTimes(1);
+    audio.feed(new Float32Array(480).fill(0.5));
+    expect(chunks).toHaveLength(0);
+    mic.close();
+    expect(audio.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not call a microphone closed on purpose lost", async () => {
+    const audio = fakeMicrophone();
+    const onLost = vi.fn();
+    const mic = await openMicrophone(() => undefined, { onLost });
+    mic.close();
+    expect(audio.endedListeners()).toBe(0);
+    audio.loseTrack();
+    expect(onLost).not.toHaveBeenCalled();
+  });
+
+  it("rejects as lost when the microphone goes while it opens", async () => {
+    const audio = fakeMicrophone({ holdModule: true });
+    const onLost = vi.fn();
+    const opening = openMicrophone(() => undefined, { onLost });
+    await vi.waitFor(() => expect(audio.addModule).toHaveBeenCalled());
+    audio.loseTrack();
+    expect(audio.close).toHaveBeenCalledTimes(1);
+    audio.loadModule();
+    await expect(opening).rejects.toMatchObject({ kind: "none" });
+    expect(onLost).not.toHaveBeenCalled();
+    expect(audio.nodes).toHaveLength(0);
+  });
+
+  it("a recording whose microphone is lost keeps what it heard (0.4.0 behaviour)", async () => {
+    const audio = fakeMicrophone({ rate: PCM_RATE });
+    const rec = await createRecorder(() => undefined);
+    audio.feed(new Float32Array(1600).fill(0.1));
+    audio.loseTrack();
+    expect(audio.track.stop).toHaveBeenCalled();
+    expect((await rec.stop()).length).toBe(1600);
+  });
+
   it("lets everything go when a later step fails", async () => {
     const audio = fakeMicrophone({ failNode: true });
     await expect(openMicrophone(() => undefined)).rejects.toMatchObject({ kind: "failed" });
