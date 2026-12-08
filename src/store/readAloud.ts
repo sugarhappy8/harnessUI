@@ -22,6 +22,7 @@
 // its end, nothing to read, failed, or stopped. Once per reply that starts while Talk is on.
 import { create } from "zustand";
 import * as ipc from "../lib/ipc";
+import { envelopeAt, wavEnvelope, type Envelope } from "../lib/talk/envelope";
 import { followReply, MAX_SPEAK_CHARS, readySentenceList, sentenceList, speechText, type Sentence } from "../lib/speech";
 import type { ErrorInfo } from "../lib/types";
 import { READ_ALOUD } from "../lib/words";
@@ -182,6 +183,19 @@ function settleTalk(): void {
 /** The one `<audio>` reading aloud plays through; `null` until something was played. */
 export function readAloudAudio(): HTMLAudioElement | null {
   return element;
+}
+
+/** The piece playing, with its loudness envelope (`null`: its sound is not plain 16-bit PCM, so
+ *  it is not known); `null` while none plays. */
+let playingPiece: { envelope: Envelope | null } | null = null;
+
+/** How loud the reading is now (0.4.1 T5: Talk's circle grows with it): the RMS of the piece
+ *  playing at the element's time, from its WAV bytes; 0 when nothing plays; `null` when the
+ *  piece's sound is not plain 16-bit PCM. Nothing in how the sound plays is touched. */
+export function readAloudLevel(): number | null {
+  if (playingPiece === null || element === null || element.paused) return 0;
+  if (playingPiece.envelope === null) return null;
+  return envelopeAt(playingPiece.envelope, element.currentTime);
 }
 
 function speed(): number {
@@ -350,8 +364,10 @@ async function ask(s: Session): Promise<ArrayBuffer | null> {
 function play(s: Session, sound: ArrayBuffer): Promise<void> {
   const el = (element ??= document.createElement("audio"));
   const url = URL.createObjectURL(new Blob([sound], { type: "audio/wav" }));
+  const piece = { envelope: wavEnvelope(sound) };
   return new Promise<void>((resolve, reject) => {
     const settle = (error: ErrorInfo | null) => {
+      if (playingPiece === piece) playingPiece = null;
       el.removeEventListener("ended", onEnded);
       el.removeEventListener("error", onError);
       s.cutSound = null;
@@ -364,6 +380,7 @@ function play(s: Session, sound: ArrayBuffer): Promise<void> {
     s.cutSound = () => settle(null);
     el.addEventListener("ended", onEnded);
     el.addEventListener("error", onError);
+    playingPiece = piece;
     el.src = url;
     el.defaultPlaybackRate = speed();
     el.playbackRate = speed();

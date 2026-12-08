@@ -1,7 +1,8 @@
 // The chat box and Talk (0.4.1 T5): the Talk button beside the mic, the talk panel in the box's
 // place while Talk is on (in the same frame), and the box's reason it cannot send told to Talk.
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render as renderBare, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 
 vi.mock("../lib/ipc", () => ({ searchMentions: vi.fn(), resolveMentions: vi.fn() }));
 vi.mock("./AllowAllButton", () => ({ ApprovalHint: () => null }));
@@ -11,6 +12,7 @@ const { Composer } = await import("./Composer");
 const { useTalk } = await import("../store/talk");
 const { useDrafts } = await import("../store/drafts");
 const { DICTATE, TALK } = await import("../lib/words");
+const { UiProviders } = await import("./ui/UiProviders");
 const INITIAL = useTalk.getState();
 
 let setChatBlock: Mock<(reason: string | null) => void>;
@@ -29,18 +31,27 @@ afterEach(() => {
   useDrafts.setState({ byChat: {} });
 });
 
-function box(props: { disabledReason?: string | null; holdReason?: string | null } = {}) {
+// The Talk button's tooltip needs the app's provider, as App has above it.
+function render(ui: ReactElement) {
+  return renderBare(ui, { wrapper: UiProviders });
+}
+
+function box(
+  props: { disabledReason?: string | null; holdReason?: string | null; onSend?: () => Promise<boolean> } = {},
+) {
   return (
     <Composer
       busy={false}
       disabledReason={props.disabledReason ?? null}
       holdReason={props.holdReason ?? null}
       chatId={3}
-      onSend={() => Promise.resolve(true)}
+      onSend={props.onSend ?? (() => Promise.resolve(true))}
       onStop={() => undefined}
     />
   );
 }
+
+const message = () => screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
 
 describe("Composer and Talk", () => {
   it("puts the Talk button right after the mic", () => {
@@ -70,15 +81,84 @@ describe("Composer and Talk", () => {
   });
 
   it("keeps what was written while Talk is on", () => {
-    useDrafts.setState({ byChat: {} });
     render(box());
-    const message = screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
-    act(() => {
-      message.focus();
-    });
+    fireEvent.change(message(), { target: { value: "half a thought" } });
     act(() => useTalk.setState({ phase: "listening", line: TALK.listening }));
     act(() => useTalk.setState({ phase: "off", line: "" }));
-    expect(screen.getByRole("combobox", { name: "Message" })).toBe(message);
+    expect(message().value).toBe("half a thought");
+  });
+
+  it("T5 M6: writes no suggestion into the box hidden while Talk is on", () => {
+    render(box());
+    act(() => useTalk.setState({ phase: "listening", line: TALK.listening }));
+    act(() => {
+      window.dispatchEvent(new CustomEvent("app:compose", { detail: "Tell me a story" }));
+    });
+    act(() => useTalk.setState({ phase: "off", line: "" }));
+    expect(message().value).toBe("");
+    act(() => {
+      window.dispatchEvent(new CustomEvent("app:compose", { detail: "Tell me a story" }));
+    });
+    expect(message().value).toBe("Tell me a story");
+  });
+
+  it("leaves the keyboard where it is at the end when it is elsewhere on the page", () => {
+    render(
+      <>
+        <input aria-label="Elsewhere" />
+        {box()}
+      </>,
+    );
+    act(() => useTalk.setState({ phase: "listening", line: TALK.listening }));
+    const elsewhere = screen.getByRole("textbox", { name: "Elsewhere" });
+    act(() => {
+      elsewhere.focus();
+    });
+    act(() => useTalk.setState({ phase: "off", line: "" }));
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("T5 M12: the Talk button is off while the box's own send is on its way", async () => {
+    let answer: (ok: boolean) => void = () => undefined;
+    const onSend = () =>
+      new Promise<boolean>((resolve) => {
+        answer = resolve;
+      });
+    render(box({ onSend }));
+    fireEvent.change(message(), { target: { value: "hello" } });
+    const talk = () => screen.getByRole("button", { name: TALK.button }) as HTMLButtonElement;
+    expect(talk().disabled).toBe(false);
+    await act(async () => {
+      fireEvent.keyDown(message(), { key: "Enter" });
+      await Promise.resolve();
+    });
+    expect(talk().disabled).toBe(true);
+    await act(async () => {
+      answer(true);
+      await Promise.resolve();
+    });
+    expect(talk().disabled).toBe(false);
+  });
+
+  it("T5 M3: gives the talk panel what to offer for the chat model", () => {
+    render(
+      <Composer
+        busy={false}
+        disabledReason="The model is not loaded"
+        chatId={3}
+        talkChatFix="load"
+        onSend={() => Promise.resolve(true)}
+        onStop={() => undefined}
+      />,
+    );
+    act(() =>
+      useTalk.setState({
+        phase: "needs",
+        line: TALK.needs,
+        needs: [{ need: "chat", sizeBytes: null, catalogId: null, line: "The model is not loaded" }],
+      }),
+    );
+    expect(screen.getByRole("button", { name: TALK.load })).toBeTruthy();
   });
 
   it("tells Talk the box's reason it cannot send, the hold's when only that, and none", () => {

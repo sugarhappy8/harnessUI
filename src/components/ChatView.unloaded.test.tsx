@@ -28,8 +28,8 @@ vi.mock("./FolderChip", async (original) => ({
 vi.mock("./AllowAllButton", () => ({ ApprovalModeMenu: () => null }));
 vi.mock("./SystemPromptDialog", () => ({ SystemPromptDialog: () => null }));
 vi.mock("./Composer", () => ({
-  Composer: (p: { disabledReason: string | null; holdReason?: string | null }) => (
-    <p data-testid="composer" data-hold={String(p.holdReason != null)}>
+  Composer: (p: { disabledReason: string | null; holdReason?: string | null; talkChatFix?: string | null }) => (
+    <p data-testid="composer" data-hold={String(p.holdReason != null)} data-talk-fix={String(p.talkChatFix)}>
       {p.disabledReason ?? p.holdReason ?? "ready"}
     </p>
   ),
@@ -397,5 +397,36 @@ describe("the message box while a switch to the chat's model runs", () => {
     expect(await shown({ ...holding("ready", A), reloadWaiting: true })).toBe(
       "b.gguf is not loaded. Use a button above.",
     );
+  });
+});
+
+describe("what Talk's list offers for the chat model (0.4.1 T5 M3)", () => {
+  afterEach(cleanup);
+  const fix = () => screen.getByTestId("composer").getAttribute("data-talk-fix");
+
+  it("the picker when no model is chosen, or this version cannot open it", () => {
+    show(stopped(null), null);
+    expect(fix()).toBe("choose");
+    cleanup();
+    showNoChat(stopped(null));
+    expect(fix()).toBe("choose");
+  });
+
+  it("the header's Load when the chat's model was unloaded, or another model is loaded", () => {
+    show(stopped(A));
+    expect(fix()).toBe("load");
+    cleanup();
+    show(holding("ready", B));
+    expect(fix()).toBe("load");
+  });
+
+  it("choose or load when the chat's model is simply not loaded", () => {
+    show(stopped(null));
+    expect(fix()).toBe("chooseOrLoad");
+  });
+
+  it("nothing while the model is still loading", () => {
+    show(holding("starting", A));
+    expect(fix()).toBe("null");
   });
 });

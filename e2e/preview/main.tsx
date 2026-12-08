@@ -58,6 +58,8 @@ preview.showTalk = (phase: string) => {
     line: shown.line,
     level: shown.level ?? 0,
     needs: [],
+    // Why Talk paused, which decides the colour and the hint: 60 s of quiet, or a failure.
+    pausedBy: phase === "paused" ? "idle" : phase === "failed" ? "failure" : null,
     chatId: appStore.useApp.getState().activeChatId,
   });
 };

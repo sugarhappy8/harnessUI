@@ -7,6 +7,7 @@ import { followReplies } from "../store/readAloud";
 import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
 import { MessageItem } from "./MessageItem";
 import { Composer } from "./Composer";
+import type { ChatFix } from "./talk/TalkPanel";
 import { ModelPicker } from "./ModelPicker";
 import { CloudMark } from "./CloudMark";
 import { RuntimeIndicator } from "./RuntimeIndicator";
@@ -451,35 +452,53 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
   // [0.4.0 A3] A model that is loading holds Send back instead of refusing it: the message
   // waits in the box and goes out when the model is ready (Composer).
   let holdReason: string | null = null;
+  // [0.4.1 T5] What Talk's list offers for the chat model, by the same reason: the picker, the
+  // header's Load, or nothing while the model comes by itself.
+  let talkChatFix: ChatFix = null;
   const STILL_LOADING = "The model is still loading…";
   // With no chat open, sending starts one with the loaded model.
   if (!detail) {
     if (runtime?.state === "starting") holdReason = STILL_LOADING;
-    else if (runtime?.state !== "ready") disabledReason = "Choose a model to start chatting";
-  } else if (!modelRef) disabledReason = "Choose a model above to start chatting";
+    else if (runtime?.state !== "ready") {
+      disabledReason = "Choose a model to start chatting";
+      talkChatFix = "choose";
+    }
+  } else if (!modelRef) {
+    disabledReason = "Choose a model above to start chatting";
+    talkChatFix = "choose";
+  }
   else if (switchWaits) disabledReason = switchWaitingReason(busyCounts);
   else if (switching) holdReason = STILL_LOADING;
   // [0.3.0 F7] A file this version cannot open: the header offers another model, not Load.
-  else if (cantOpen && !(mine && runtime?.state === "ready")) disabledReason = CANT_OPEN.messageBox;
+  else if (cantOpen && !(mine && runtime?.state === "ready")) {
+    disabledReason = CANT_OPEN.messageBox;
+    talkChatFix = "choose";
+  }
   else if (otherModel) {
     // The model as the header names it: its catalog name, else its file name.
     const name = modelLabel(localPath, modelOptions);
     disabledReason = CHAT_WORDS.notLoadedBox(name);
+    talkChatFix = "load";
   } else if (modelRef.startsWith("local:") && runtime?.state === "starting") holdReason = STILL_LOADING;
-  else if (modelRef.startsWith("local:") && runtime?.state === "stopped" && runtime.unloadedPath)
+  else if (modelRef.startsWith("local:") && runtime?.state === "stopped" && runtime.unloadedPath) {
     disabledReason = "The model was unloaded to free memory. Choose Load at the top to load it again.";
+    talkChatFix = "load";
+  }
   // [WW2, R2-17] The chat's own model failed to load: the step that can fix it, the failure's
   // own, else what the header offers (RuntimeIndicator: no Try again when it cannot work).
-  else if (mine && runtime?.state === "failed")
-    disabledReason = CHAT_WORDS.loadFailed(
-      runtime.error?.nextStep || (retryCanWork(runtime.loadFailure) ? CHAT_WORDS.loadAgain : CHAT_WORDS.loadAnother),
-    );
-  else if (modelRef.startsWith("local:") && runtime?.state !== "ready")
+  else if (mine && runtime?.state === "failed") {
+    const again = retryCanWork(runtime.loadFailure);
+    disabledReason = CHAT_WORDS.loadFailed(runtime.error?.nextStep || (again ? CHAT_WORDS.loadAgain : CHAT_WORDS.loadAnother));
+    talkChatFix = again ? "load" : "chooseOrLoad";
+  } else if (modelRef.startsWith("local:") && runtime?.state !== "ready") {
     disabledReason = "The model is not loaded. Pick it again from the list above.";
+    talkChatFix = "chooseOrLoad";
+  }
   // [0.0.7 P6] The app writes one reply at a time; the line above the box names the chat.
   if (disabledReason === null && elsewhere !== null) {
     disabledReason = "You can send when the reply in the other chat is done";
     holdReason = null;
+    talkChatFix = null;
   }
   // [0.3.0 F3] A local model loaded without its picture file reads no pictures, and the app
   // refuses a message that has one. Known only once the model is ready, and about this chat
@@ -962,6 +981,7 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
         busy={busyHere}
         disabledReason={disabledReason}
         holdReason={holdReason}
+        talkChatFix={talkChatFix}
         picturesReason={readsNoPictures ? COMPOSER_WORDS.cantReadPictures : null}
         chatId={detail?.chat.id ?? null}
         onSend={(t, images, documents, mentions) => send(t, undefined, images, documents, mentions)}

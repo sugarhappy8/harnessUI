@@ -2,12 +2,19 @@
 // being written by a send that is not Talk's, while the mic button records, and when the box says
 // no new message can start now.
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render as renderBare, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { TALK } from "../../lib/words";
 import { useApp } from "../../store/app";
 import { useDictate } from "../../store/dictate";
 import { useTalk } from "../../store/talk";
+import { UiProviders } from "../ui/UiProviders";
 import { TalkButton } from "./TalkButton";
+
+// The app's tooltip needs its provider, as App has above it.
+function render(ui: ReactElement) {
+  return renderBare(ui, { wrapper: UiProviders });
+}
 
 const INITIAL_TALK = useTalk.getState();
 const INITIAL_APP = useApp.getState();
@@ -29,9 +36,11 @@ afterEach(() => {
 const button = () => screen.getByRole("button", { name: TALK.button }) as HTMLButtonElement;
 
 describe("TalkButton", () => {
-  it("is named and titled 'Talk with the model', and starts Talk", () => {
+  it("is named 'Talk with the model', with the app's tooltip (no native title), and starts Talk", () => {
     render(<TalkButton />);
-    expect(button().title).toBe(TALK.button);
+    expect(button().getAttribute("title")).toBeNull();
+    // Radix's trigger marks the button it shows the tip for.
+    expect(button().getAttribute("data-state")).toBe("closed");
     expect(button().disabled).toBe(false);
     fireEvent.click(button());
     expect(start).toHaveBeenCalledTimes(1);
@@ -53,6 +62,22 @@ describe("TalkButton", () => {
     expect(button().disabled).toBe(true);
     act(() => useDictate.setState({ phase: "working", where: "chat" }));
     expect(button().disabled).toBe(true);
+  });
+
+  it("T5 I1: makes no audio context when pressed", () => {
+    const made = vi.fn();
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        constructor() {
+          made();
+        }
+      },
+    );
+    render(<TalkButton />);
+    fireEvent.click(button());
+    vi.unstubAllGlobals();
+    expect(made).not.toHaveBeenCalled();
   });
 
   it("is off when the box says so (a message waits to be sent)", () => {

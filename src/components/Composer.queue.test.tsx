@@ -1,7 +1,8 @@
 // [0.4.0 A3] Send pressed while the model loads: the message waits in the box and goes when the
 // model is ready; Don't send takes it back.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { render } from "../lib/testing/renderWithUi";
 import { COMPOSER_WORDS } from "../lib/words";
 
 vi.mock("../lib/ipc", () => ({

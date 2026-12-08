@@ -626,7 +626,7 @@ describe("pauses", () => {
     vi.advanceTimersByTime(IDLE_MS - 1);
     expect(phase()).toBe("listening");
     vi.advanceTimersByTime(1);
-    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.pausedIdle });
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.pausedIdle, pausedBy: "idle" });
     expect(fake().closed).toBe(true);
     // A tap starts again, checking the needs again.
     useTalk.getState().tap();
@@ -647,6 +647,15 @@ describe("pauses", () => {
     expect(phase()).toBe("paused");
   });
 
+  it("T5 M4: a send refused with no reason (a reply still being written) pauses as busy, not as a failure; a new Talk clears it", async () => {
+    send.mockImplementationOnce(async () => false);
+    await talk();
+    await utter("Hello there");
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.busy, pausedBy: "busy" });
+    useTalk.getState().end();
+    expect(useTalk.getState().pausedBy).toBeNull();
+  });
+
   it("a send the app refuses: paused with its reason, and it does not try again", async () => {
     const refused: ErrorInfo = { code: "no_model", message: "No model is loaded.", nextStep: "Load one at the top.", details: "" };
     send.mockImplementationOnce(async () => {
@@ -655,7 +664,7 @@ describe("pauses", () => {
     });
     await talk();
     await utter("Hello there");
-    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.sendFailed("No model is loaded. Load one at the top.") });
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.sendFailed("No model is loaded. Load one at the top."), pausedBy: "failure" });
     expect(fake().closed).toBe(true);
     await flush();
     vi.advanceTimersByTime(IDLE_MS * 2);
@@ -667,7 +676,7 @@ describe("pauses", () => {
     const failure: ErrorInfo = { code: "engine", message: "The model stopped.", nextStep: "", details: "" };
     await untilSpeaking();
     useApp.setState({ generation: null, detail: chat(1, "local:/m.gguf", [failedReply(5, failure)]) });
-    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.replyFailed("The model stopped.") });
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.replyFailed("The model stopped."), pausedBy: "failure" });
     expect(ra.stop).toHaveBeenCalled();
     expect(ra.talkFollow).toHaveBeenLastCalledWith(false);
     expect(fake().closed).toBe(true);
@@ -676,7 +685,7 @@ describe("pauses", () => {
   it("a failure the send's call ends with: paused with its words", async () => {
     await untilThinking();
     useApp.setState({ generation: null, error: { code: "x", message: "The engine stopped.", nextStep: "Try again.", details: "" } });
-    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.replyFailed("The engine stopped. Try again.") });
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.replyFailed("The engine stopped. Try again."), pausedBy: "failure" });
   });
 
   it("the speech engine fails: paused with its words", async () => {
@@ -686,14 +695,14 @@ describe("pauses", () => {
     await flush();
     asked[0]!.refuse({ code: "dictate_failed", message: "The speech engine stopped.", nextStep: "Try again." });
     await flush();
-    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.heardFailed("The speech engine stopped. Try again.") });
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.heardFailed("The speech engine stopped. Try again."), pausedBy: "failure" });
     expect(send).not.toHaveBeenCalled();
   });
 
   it("the voice fails: paused with its words", async () => {
     await untilSpeaking();
     readingEnded("failed", { code: "voice_engine_failed", message: "The voice engine stopped.", nextStep: "Try again.", details: "" });
-    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.voiceFailed("The voice engine stopped. Try again.") });
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.voiceFailed("The voice engine stopped. Try again."), pausedBy: "failure" });
     expect(fake().closed).toBe(true);
   });
 
@@ -703,13 +712,13 @@ describe("pauses", () => {
     });
     await useTalk.getState().start();
     await flush();
-    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.micFailed(noticeText(new RecorderError("denied"))!) });
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.micFailed(noticeText(new RecorderError("denied"))!), pausedBy: "failure" });
   });
 
   it("the microphone goes away mid-conversation: paused, saying so", async () => {
     await talk();
     fake().opts.onLost!(new RecorderError("none"));
-    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.micFailed(DICTATE.noMicrophone) });
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.micFailed(DICTATE.noMicrophone), pausedBy: "failure" });
   });
 
   it("a transcription answered after a pause acts on nothing", async () => {
@@ -951,19 +960,17 @@ describe("review fixes", () => {
     expect(hearingPaused()).toBe(false);
   });
 
-  it("Md: a tap while turning drops the words on their way and listens", async () => {
+  it("T5 M2: a tap while turning does nothing: the words on their way are kept and sent", async () => {
     await talk();
     fake().emit({ type: "start" });
     fake().emit({ type: "end", audio: audio(2) });
     await flush();
     useTalk.getState().tap();
-    expect(phase()).toBe("listening");
-    expect(hearingPaused()).toBe(false);
-    expect(dictate.cancel).toHaveBeenCalledWith(asked[0]!.id);
-    asked[0]!.answer("Too late");
+    expect(phase()).toBe("turning");
+    expect(dictate.cancel).not.toHaveBeenCalled();
+    asked[0]!.answer("Still wanted");
     await flush();
-    expect(send).not.toHaveBeenCalled();
-    expect(phase()).toBe("listening");
+    expect(send).toHaveBeenCalledWith("Still wanted");
   });
 
   it("Md: a transcription that never answers pauses after 60 s", async () => {
@@ -974,7 +981,7 @@ describe("review fixes", () => {
     vi.advanceTimersByTime(TURNING_TIMEOUT_MS - 1);
     expect(phase()).toBe("turning");
     vi.advanceTimersByTime(1);
-    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.turningTimeout });
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: TALK.turningTimeout, pausedBy: "timeout" });
     expect(dictate.cancel).toHaveBeenCalledWith(asked[0]!.id);
     expect(fake().closed).toBe(true);
   });
@@ -1005,15 +1012,18 @@ describe("re-review minors", () => {
     expect(phase()).toBe("listening");
   });
 
-  it("a tap while turning with a card on screen: waiting, not listening", async () => {
+  it("a tap while turning with a card on screen changes nothing: the words wait for the card", async () => {
     await talk();
     fake().emit({ type: "start" });
     fake().emit({ type: "end", audio: audio(2) });
     await flush();
     useApp.getState().addApproval(approval("a1", 1));
     useTalk.getState().tap();
+    expect(phase()).toBe("turning");
+    asked[0]!.answer("Hello");
+    await flush();
     expect(phase()).toBe("waiting");
-    expect(hearingPaused()).toBe(true);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("an error the app shows after the reply ended, while its reading plays, is not the reply's failure", async () => {

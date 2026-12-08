@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { render } from "../lib/testing/renderWithUi";
 import type { ApprovalModeName } from "../lib/ipc";
 import type { ApprovedFolder, ChatDetail, CodingAppsStatus, ToolDto, ToolSelection } from "../lib/types";
 import { HEADER_CONTROL, HEADER_CONTROL_BOX } from "./ui/styles";

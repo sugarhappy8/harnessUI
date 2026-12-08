@@ -5,12 +5,9 @@
 // on a dB scale, a quiet room near 0.2, speech near 0.7..0.9). It is smoothed here, quick to rise
 // and slow to fall, so the circle breathes with the voice instead of flickering with each frame.
 //
-// The reply's sound is read from the one <audio> element reading aloud plays through
-// (`readAloudAudio()`), with a WebAudio AnalyserNode. A media element can be given to
-// `createMediaElementSource` only once in its life, and from then on its sound goes only where
-// that source is connected: so there is one source per element (kept in a WeakMap), connected
-// through the analyser to the speakers, and it is only made while the context runs (a suspended
-// context would silence the reply). Anything that fails leaves the circle on a gentle pulse.
+// The reply's sound is read aloud's own loudness envelope (`readAloudLevel()`, from each piece's
+// WAV bytes), not a Web Audio graph on its <audio> element: how the reply plays is never touched.
+// When it cannot be known (a sound that is not plain 16-bit PCM), the circle pulses gently.
 import { levelOf } from "../../lib/talk/vad";
 
 /** The circle's growth at full level: 96 px -> about 130 px. */
@@ -49,96 +46,8 @@ export function pulse(ms: number): number {
   return 0.25 + 0.2 * (0.5 - 0.5 * Math.cos((ms / 1600) * 2 * Math.PI));
 }
 
-let context: AudioContext | null = null;
-/** False once making the context failed: it is not tried again. */
-let contextFailed = false;
-const analysers = new WeakMap<HTMLMediaElement, AnalyserNode>();
-/** Elements whose source could not be made: never asked again (a second ask would throw). */
-const refused = new WeakSet<HTMLMediaElement>();
-
-function audioContext(): AudioContext | null {
-  if (context !== null || contextFailed) return context;
-  try {
-    const Ctor = (globalThis as { AudioContext?: typeof AudioContext }).AudioContext;
-    if (typeof Ctor !== "function") {
-      contextFailed = true;
-      return null;
-    }
-    context = new Ctor();
-  } catch {
-    contextFailed = true;
-  }
-  return context;
-}
-
-function resume(ctx: AudioContext): void {
-  try {
-    void ctx.resume().catch(() => undefined);
-  } catch {
-    // Nothing to do: the circle pulses instead.
-  }
-}
-
-/** Makes (or wakes) the context from the Talk button's press, so it may run: a browser lets an
- *  audio context start only from something the person did. */
-export function primeTalkAudio(): void {
-  const ctx = audioContext();
-  if (ctx) resume(ctx);
-}
-
-/** The analyser on `el`'s sound, made the first time (one per element); `null` when it cannot
- *  be read: no WebAudio, the context not running, or the element's source refused. */
-export function replyAnalyser(el: HTMLMediaElement): AnalyserNode | null {
-  const have = analysers.get(el);
-  if (have) return have;
-  if (refused.has(el)) return null;
-  const ctx = audioContext();
-  if (!ctx) return null;
-  if (ctx.state !== "running") {
-    resume(ctx);
-    return null;
-  }
-  let source: MediaElementAudioSourceNode;
-  try {
-    source = ctx.createMediaElementSource(el);
-  } catch {
-    refused.add(el);
-    return null;
-  }
-  try {
-    const analyser = ctx.createAnalyser();
-    analyser.fftSize = 1024;
-    source.connect(analyser);
-    analyser.connect(ctx.destination);
-    analysers.set(el, analyser);
-    return analyser;
-  } catch {
-    // The source exists now: its sound must still reach the speakers.
-    refused.add(el);
-    try {
-      source.connect(ctx.destination);
-    } catch {
-      // Nothing more can be done here.
-    }
-    return null;
-  }
-}
-
-let samples: Float32Array<ArrayBuffer> | null = null;
-
-/** The sound's level now, on the listener's scale (`levelOf` of its RMS). */
-export function analyserLevel(analyser: AnalyserNode): number {
-  const size = analyser.fftSize;
-  if (samples === null || samples.length !== size) samples = new Float32Array(size);
-  analyser.getFloatTimeDomainData(samples);
-  let sum = 0;
-  for (let i = 0; i < size; i++) sum += samples[i]! * samples[i]!;
-  return levelOf(Math.sqrt(sum / size));
-}
-
-/** For tests: forget the context and what it was given. */
-export function resetTalkAudioForTests(): void {
-  context = null;
-  contextFailed = false;
-  samples = null;
+/** What the circle follows while the reply speaks: read aloud's RMS now (`readAloudLevel()`) on
+ *  the listener's scale, or, when that cannot be known (`null`), the pulse at `ms`. */
+export function speakingLevel(rms: number | null, ms: number): number {
+  return rms === null ? pulse(ms) : visualLevel(levelOf(rms));
 }

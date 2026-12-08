@@ -1501,11 +1501,13 @@ describe("Talk's button and panel (0.4.1 T5)", () => {
     expect(TALK.download).toBe("Download");
     expect(TALK.chooseModel).toBe(MODEL_PICKER.choose);
     expect(TALK.openVoice).toBe("Open Voice");
+    expect(TALK.load).toBe("Load");
+    expect(TALK.chooseOrLoad).toBe("Choose or load a model");
   });
 
   it("are plain, with no code words and no em dash", async () => {
     const { TALK } = await import("./words");
-    for (const text of [TALK.button, TALK.panel, TALK.end, TALK.hint, TALK.hintInterrupt, TALK.hintAgain, TALK.interrupt, TALK.again, TALK.download, TALK.chooseModel, TALK.openVoice]) {
+    for (const text of [TALK.button, TALK.panel, TALK.end, TALK.hint, TALK.hintInterrupt, TALK.hintAgain, TALK.interrupt, TALK.again, TALK.download, TALK.chooseModel, TALK.load, TALK.chooseOrLoad, TALK.openVoice]) {
       plain(text);
       expect(text).not.toMatch(/dictat|worklet|VAD|ASR|—/);
     }

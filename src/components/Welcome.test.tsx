@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { render } from "../lib/testing/renderWithUi";
 import type { RuntimeStatus } from "../lib/types";
 
 vi.mock("../lib/ipc", () => ({ isTauri: () => false }));

@@ -26,11 +26,12 @@
 //   higher bar is on while it plays and 300 ms after. What follows a reply (paused on a failure,
 //   or listening) is decided in one place (`settle`), whichever is heard first: the reply's end
 //   or its reading's. A reading stopped by the person lets the reply go on on screen and listens.
-// - A tap while turning drops the words on their way; a transcription that does not answer in
-//   60 s pauses Talk.
+// - A tap while turning does nothing (the words on their way are kept); a transcription that does
+//   not answer in 60 s pauses Talk.
 // - paused: 60 s of listening with nothing said, or a failure (the microphone, the speech engine,
-//   the send, the reply, the voice): the microphone is let go and `line` says why. A tap starts
-//   again (checking the needs again). A failure never repeats by itself.
+//   the send, the reply, the voice): the microphone is let go, `line` says why and `pausedBy`
+//   names it for the panel. A tap starts again (checking the needs again). A failure never
+//   repeats by itself.
 //
 // Talk ends (the microphone let go, the transcription cancelled, the reading stopped; a reply on
 // its way keeps being written on screen) on `end()` (End, Esc), another chat, leaving the chat
@@ -78,8 +79,15 @@ export interface TalkNeed {
   line: string;
 }
 
+/** Why Talk paused: 60 s with nothing said, a reply it did not send still being written, the speech
+ *  engine too slow to answer, or something that failed (the microphone, the speech engine, the
+ *  send, the reply, the voice). */
+export type TalkPause = "idle" | "busy" | "timeout" | "failure";
+
 export interface TalkState {
   phase: TalkPhase;
+  /** Why it paused while `phase` is "paused"; `null` otherwise. */
+  pausedBy: TalkPause | null;
   /** The microphone's level, 0..1, as the detector gives it (not smoothed). */
   level: number;
   /** The panel's one line: what it is doing, or why it paused. */
@@ -93,8 +101,8 @@ export interface TalkState {
   start(): Promise<void>;
   /** Ends Talk: lets the microphone go, cancels a transcription, stops the reading. */
   end(): void;
-  /** The circle: interrupts the reply (speaking, thinking) and listens; while turning, drops the
-   *  words on their way and listens; from paused or needs, starts again. */
+  /** The circle: interrupts the reply (speaking, thinking) and listens; from paused or needs,
+   *  starts again. Nothing otherwise: while turning, the words on their way are kept (T5 M2). */
   tap(): void;
   /** One need's button: the speech model downloads in place (`useDictate.getModel`), the first
    *  suggested voice model starts downloading (`useVoice.downloadSuggested`). The chat model is
@@ -343,10 +351,10 @@ export const useTalk = create<TalkState>()((set, get) => {
       const mine = epoch;
       idleTimer = setTimeout(() => {
         idleTimer = null;
-        if (epoch === mine && get().phase === "listening") pause(TALK.pausedIdle);
+        if (epoch === mine && get().phase === "listening") pause(TALK.pausedIdle, "idle");
       }, IDLE_MS);
     }
-    set({ phase, line: line ?? lineOf(phase) });
+    set({ phase, pausedBy: null, line: line ?? lineOf(phase) });
   }
 
   function lineOf(phase: TalkPhase): string {
@@ -374,8 +382,9 @@ export const useTalk = create<TalkState>()((set, get) => {
     }
   }
 
-  /** Pauses with `line`: the microphone let go, nothing on its way acts, the reading stopped. */
-  function pause(line: string): void {
+  /** Pauses with `line` (`by`: why): the microphone let go, nothing on its way acts, the reading
+   *  stopped. */
+  function pause(line: string, by: TalkPause = "failure"): void {
     const phase = get().phase;
     if (phase === "off" || phase === "paused") return;
     epoch += 1;
@@ -383,7 +392,7 @@ export const useTalk = create<TalkState>()((set, get) => {
     // Off first, so the reading stopped here is not taken for the turn's end.
     talkFollow(false);
     if (phase !== "needs" && phase !== "checking") useReadAloud.getState().stop();
-    set({ phase: "paused", line, level: 0 });
+    set({ phase: "paused", pausedBy: by, line, level: 0 });
   }
 
   /** Listening again (or, under an approval card, once it is answered). */
@@ -467,7 +476,7 @@ export const useTalk = create<TalkState>()((set, get) => {
   /** Opens the microphone and listens. */
   async function open(mine: number): Promise<void> {
     stopNeedWatch();
-    set({ phase: "checking", line: TALK.checking, needs: [] });
+    set({ phase: "checking", pausedBy: null, line: TALK.checking, needs: [] });
     talkFollow(true);
     const c = new AbortController();
     ctrl = c;
@@ -532,7 +541,7 @@ export const useTalk = create<TalkState>()((set, get) => {
     const current = () => epoch === mine && request === id && utter === u;
     turningTimer = setTimeout(() => {
       turningTimer = null;
-      if (current()) pause(TALK.turningTimeout);
+      if (current()) pause(TALK.turningTimeout, "timeout");
     }, TURNING_TIMEOUT_MS);
     let text: string;
     try {
@@ -574,7 +583,7 @@ export const useTalk = create<TalkState>()((set, get) => {
     if (turnChatId(useApp.getState()) !== null) {
       const ok = await quiet(QUIET_WAIT_MS);
       if (!current()) return;
-      if (!ok) return pause(TALK.busy);
+      if (!ok) return pause(TALK.busy, "busy");
     }
     sending = true;
     turn = newTurn(null);
@@ -589,7 +598,8 @@ export const useTalk = create<TalkState>()((set, get) => {
     const t = turn;
     turn = null;
     const failure = t ? turnFailure(t) : null;
-    pause(failure ? TALK.sendFailed(errorWords(failure)) : TALK.busy);
+    if (failure) pause(TALK.sendFailed(errorWords(failure)));
+    else pause(TALK.busy, "busy");
   }
 
   function readingStarted(chatId: number): void {
@@ -741,6 +751,7 @@ export const useTalk = create<TalkState>()((set, get) => {
 
   return {
     phase: "off",
+    pausedBy: null,
     level: 0,
     line: "",
     needs: [],
@@ -756,7 +767,7 @@ export const useTalk = create<TalkState>()((set, get) => {
       const mine = epoch;
       letGo();
       stopNeedWatch();
-      set({ phase: "checking", line: TALK.checking, needs: [], level: 0, chatId: phase === "off" ? useApp.getState().activeChatId : get().chatId });
+      set({ phase: "checking", pausedBy: null, line: TALK.checking, needs: [], level: 0, chatId: phase === "off" ? useApp.getState().activeChatId : get().chatId });
       const voice = useVoice.getState();
       await Promise.all([
         useDictate.getState().refresh(),
@@ -783,20 +794,12 @@ export const useTalk = create<TalkState>()((set, get) => {
       stopWatching();
       talkFollow(false);
       if (phase !== "needs" && phase !== "checking" && phase !== "paused") useReadAloud.getState().stop();
-      set({ phase: "off", level: 0, line: "", needs: [], chatId: null });
+      set({ phase: "off", pausedBy: null, level: 0, line: "", needs: [], chatId: null });
     },
 
     tap() {
       const phase = get().phase;
       if (phase === "speaking" || phase === "thinking") interrupt("listening");
-      else if (phase === "turning") {
-        // The words on their way are dropped; nothing else is stopped.
-        utter += 1;
-        cancelTurning();
-        toListening();
-        // A card that came meanwhile is waited for.
-        approvalsChanged();
-      }
       else if (phase === "paused" || phase === "needs") void get().start();
     },
 

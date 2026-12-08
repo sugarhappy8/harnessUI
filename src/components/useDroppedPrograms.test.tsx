@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { render } from "../lib/testing/renderWithUi";
 import type { ApprovedFolder, DropAnswer, MentionCheck, MentionInput, MentionSearch } from "../lib/types";
 import { FOCUS_RING } from "./ui/styles";
 
@@ -19,6 +20,7 @@ vi.mock("./AllowAllButton", () => ({ ApprovalHint: () => null }));
 
 const { Composer } = await import("./Composer");
 const { useDrafts } = await import("../store/drafts");
+const { useTalk } = await import("../store/talk");
 const { dropNoteText, insertAtCaret, isProgramFile, isProgramHead, quotePath, MAX_DROPPED } = await import(
   "./useDroppedPrograms"
 );
@@ -93,6 +95,17 @@ describe("dropping a program file on the window (0.0.6 item 5)", () => {
     expect(box.value).toBe('What does "/w/hello-linux-x64" do?');
     expect(box.selectionStart).toBe('What does "/w/hello-linux-x64" '.length);
     expect(screen.queryByText(/add its folder/)).toBeNull();
+  });
+
+  it("T5 M6: puts nothing into the box hidden while Talk is on", async () => {
+    answers["/w/hello-linux-x64"] = { kind: "insert", path: "/w/hello-linux-x64", fileName: "hello-linux-x64" };
+    const box = await setup();
+    type(box, "Keep this", 9);
+    act(() => useTalk.setState({ phase: "listening", line: "Listening" }));
+    await dropPaths(["/w/hello-linux-x64"]);
+    expect(ipcMock.reverseDropped).not.toHaveBeenCalledWith(CHAT, ["/w/hello-linux-x64"]);
+    act(() => useTalk.setState({ phase: "off", line: "" }));
+    expect(box.value).toBe("Keep this");
   });
 
   it("says how to add the folder of a program outside the chat's folders, and that another can't be reached", async () => {

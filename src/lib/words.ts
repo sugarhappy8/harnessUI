@@ -4097,5 +4097,9 @@ export const TALK = {
    *  chosen in the model picker; with no voice model to suggest, Voice's Get models opens. */
   download: "Download",
   chooseModel: MODEL_PICKER.choose,
+  /** The chat's model is chosen but not loaded (unloaded, another model loaded): load it, as the
+   *  header's Load does. Its load failed: choose another, or load it again. */
+  load: "Load",
+  chooseOrLoad: "Choose or load a model",
   openVoice: "Open Voice",
 } as const;

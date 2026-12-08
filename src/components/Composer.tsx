@@ -33,7 +33,7 @@ import {
 import { DictateLine, MicButton, placeSpoken, useDictateKeys } from "./MicButton";
 import { COMPOSER_CHIP } from "./studio/styles";
 import { TalkButton } from "./talk/TalkButton";
-import { TalkPanel, talkHint } from "./talk/TalkPanel";
+import { TalkPanel, talkHint, type ChatFix } from "./talk/TalkPanel";
 import { FOCUS_RING } from "./ui/styles";
 
 /** [0.3.0 P1] The buttons in the notes after a drop (*Add a folder…*, *Open Tools panel*): words
@@ -193,6 +193,9 @@ export function Composer(props: {
    *  was written until the answer is `true`; on `false` it all stays (the chat shows why). */
   onSend: (text: string, images: ImageInput[], documents: DocumentInput[], mentions: MentionInput[]) => Promise<boolean>;
   onStop: () => void;
+  /** [0.4.1 T5] What the talk panel offers for the chat model while Talk needs one, as the
+   *  reason this box cannot send says (see `ChatFix`). */
+  talkChatFix?: ChatFix;
 }) {
   const chatId = props.chatId ?? null;
   // [0.0.6 item 7] The placeholder names the working folder when there is one.
@@ -230,7 +233,9 @@ export function Composer(props: {
   // No new recording while a message waits to be sent (its box is read only).
   useDictateKeys("chat", ref, setSpoken, queued !== null);
   // [0.0.6 item 5] A program file dropped on the window puts its path in the box (rea installed).
-  const dropped = useDroppedPrograms(chatId, ref, setText);
+  // [0.4.1 T5] Talk on: the box is hidden, and nothing is put into it unseen.
+  const talking = useTalk((s) => s.phase !== "off");
+  const dropped = useDroppedPrograms(chatId, ref, setText, talking);
   const fileInput = useRef<HTMLInputElement>(null);
   // Mentions: the picker while an `@` is typed.
   const [picking, setPicking] = useState<{ start: number; query: string } | null>(null);
@@ -269,8 +274,7 @@ export function Composer(props: {
   // [0.4.1 T5] Talk: while it is on, the talk panel takes the box's place in its frame (the box
   // stays, hidden, with what was written in it). Talk needs the box's own reason it cannot send
   // now: no chat model, a model loading, a reply in another chat.
-  const talking = useTalk((s) => s.phase !== "off");
-  const hint = useTalk((s) => talkHint(s.phase, s.line));
+  const hint = useTalk((s) => talkHint(s.phase, s.pausedBy));
   const block = props.disabledReason ?? props.holdReason ?? null;
   useEffect(() => {
     useTalk.getState().setChatBlock(block);
@@ -384,7 +388,8 @@ export function Composer(props: {
     // A suggestion was chosen on the welcome screen: write it into the box, send nothing.
     function onCompose(event: Event) {
       const detail: unknown = (event as CustomEvent<unknown>).detail;
-      if (typeof detail !== "string") return;
+      // [0.4.1 T5] Not into the box hidden while Talk is on.
+      if (typeof detail !== "string" || useTalk.getState().phase !== "off") return;
       setText(detail);
       requestAnimationFrame(() => {
         const box = ref.current;
@@ -508,7 +513,7 @@ export function Composer(props: {
         {/* [0.3.0 C3] One card in two rows, as Studio's composer: what is attached and the text,
             then the buttons. It reads (and tabs) in the order it is seen. */}
         <div className="composer flex flex-col gap-2 rounded-2xl p-2.5">
-          {talking && <TalkPanel />}
+          {talking && <TalkPanel chatFix={props.talkChatFix} />}
           {/* `contents`: the box's parts are the card's own rows, as if this were not here. */}
           <div data-composer-box hidden={talking} className={talking ? "hidden" : "contents"}>
             {(images.length > 0 || documents.length > 0 || audios.length > 0) && (
@@ -730,7 +735,7 @@ export function Composer(props: {
                 }}
               />
               <MicButton where="chat" box={ref} setText={setSpoken} disabled={queued !== null} />
-              <TalkButton disabled={queued !== null} />
+              <TalkButton disabled={queued !== null || sending} />
               {props.busy ? (
                 <button
                   type="button"

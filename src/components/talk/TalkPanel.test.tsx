@@ -7,7 +7,8 @@ import type { DownloadGroup } from "../../lib/types";
 import { DICTATE, TALK } from "../../lib/words";
 import { useDictate } from "../../store/dictate";
 import { useDownloads } from "../../store/downloads";
-import { useTalk, type TalkNeed, type TalkNeedKind, type TalkPhase } from "../../store/talk";
+import { useApp } from "../../store/app";
+import { useTalk, type TalkNeed, type TalkNeedKind, type TalkPause, type TalkPhase } from "../../store/talk";
 import { useVoice } from "../../store/voice";
 import { TalkPanel, talkHint } from "./TalkPanel";
 
@@ -35,8 +36,13 @@ afterEach(() => {
   useDownloads.setState(INITIAL_DOWNLOADS, true);
 });
 
-function show(phase: TalkPhase, line: string, needs: TalkNeed[] = []) {
-  act(() => useTalk.setState({ phase, line, needs }));
+function show(phase: TalkPhase, line: string, needs: TalkNeed[] = [], pausedBy: TalkPause | null = null) {
+  act(() => useTalk.setState({ phase, line, needs, pausedBy }));
+}
+
+/** What the screen reader is told (the panel's one live region). */
+function said(): string {
+  return document.querySelector("[data-talk-said]")?.textContent ?? "";
 }
 
 const SPEECH: TalkNeed = { need: "speech", sizeBytes: 1_000_000_000, catalogId: "qwen3-asr", line: TALK.needSpeech("1.0 GB") };
@@ -44,15 +50,45 @@ const VOICE: TalkNeed = { need: "voice", sizeBytes: 330_000_000, catalogId: "kok
 const CHAT: TalkNeed = { need: "chat", sizeBytes: null, catalogId: null, line: "Choose a model above to start chatting" };
 
 describe("TalkPanel", () => {
-  it("shows the circle and says what is happening, politely", () => {
+  it("shows the circle and the line saying what is happening", () => {
     show("listening", TALK.listening);
     render(<TalkPanel />);
     expect(screen.getByRole("group", { name: TALK.panel })).toBeTruthy();
     expect(screen.getByRole("button", { name: TALK.listening })).toBeTruthy();
     const line = screen.getByText(TALK.listening, { selector: "[data-talk-line]" });
-    expect(line.getAttribute("aria-live")).toBe("polite");
+    // Shown; what is said goes through the one live region.
+    expect(line.getAttribute("aria-live")).toBeNull();
     show("speaking", TALK.speaking);
     expect(screen.getByText(TALK.speaking, { selector: "[data-talk-line]" })).toBeTruthy();
+  });
+
+  it("T5 M1: says listening, waiting, a pause and what Talk needs, in one live region kept throughout", () => {
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    const region = document.querySelector("[data-talk-said]")!;
+    expect(region.getAttribute("aria-live")).toBe("polite");
+    expect(said()).toBe(TALK.listening);
+    show("waiting", TALK.waiting);
+    expect(said()).toBe(TALK.waiting);
+    show("paused", TALK.sendFailed("No model."), [], "failure");
+    expect(said()).toBe(TALK.sendFailed("No model."));
+    show("needs", TALK.needs, [CHAT]);
+    expect(said()).toBe(TALK.needs);
+    // The same element the whole time, whatever the panel shows.
+    expect(document.querySelector("[data-talk-said]")).toBe(region);
+  });
+
+  it("T5 M1: shows hearing and turning but does not say them", () => {
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    show("hearing", TALK.hearing);
+    expect(screen.getByText(TALK.hearing, { selector: "[data-talk-line]" })).toBeTruthy();
+    expect(said()).toBe(TALK.listening);
+    show("turning", TALK.turning);
+    expect(screen.getByText(TALK.turning, { selector: "[data-talk-line]" })).toBeTruthy();
+    expect(said()).toBe(TALK.listening);
+    show("listening", TALK.listening);
+    expect(said()).toBe(TALK.listening);
   });
 
   it("puts the keyboard on the circle when it opens", () => {
@@ -84,14 +120,29 @@ describe("TalkPanel", () => {
     expect(document.activeElement).toBe(elsewhere);
   });
 
-  it("says under the box what Esc and a tap do now", () => {
-    expect(talkHint("listening", TALK.listening)).toBe(TALK.hint);
-    expect(talkHint("needs", TALK.needs)).toBe(TALK.hint);
-    expect(talkHint("speaking", TALK.speaking)).toBe(TALK.hintInterrupt);
-    expect(talkHint("thinking", TALK.thinking)).toBe(TALK.hintInterrupt);
-    expect(talkHint("paused", TALK.sendFailed("No model."))).toBe(TALK.hintAgain);
-    // The idle pause's line says it already.
-    expect(talkHint("paused", TALK.pausedIdle)).toBe(TALK.hint);
+  it("T5 M4: says under the box what Esc and a tap do now, from why Talk paused", () => {
+    expect(talkHint("listening", null)).toBe(TALK.hint);
+    expect(talkHint("needs", null)).toBe(TALK.hint);
+    expect(talkHint("speaking", null)).toBe(TALK.hintInterrupt);
+    expect(talkHint("thinking", null)).toBe(TALK.hintInterrupt);
+    expect(talkHint("paused", "failure")).toBe(TALK.hintAgain);
+    // These pauses' lines end in "tap the circle" already.
+    expect(talkHint("paused", "idle")).toBe(TALK.hint);
+    expect(talkHint("paused", "busy")).toBe(TALK.hint);
+    expect(talkHint("paused", "timeout")).toBe(TALK.hint);
+  });
+
+  it("T5 M4: shows a failed pause in red, and a busy or idle one not", () => {
+    render(<TalkPanel />);
+    const line = () => document.querySelector("[data-talk-line]")!;
+    show("paused", TALK.sendFailed("No model."), [], "failure");
+    expect(line().className).toContain("text-danger");
+    show("paused", TALK.turningTimeout, [], "timeout");
+    expect(line().className).toContain("text-danger");
+    show("paused", TALK.busy, [], "busy");
+    expect(line().className).not.toContain("text-danger");
+    show("paused", TALK.pausedIdle, [], "idle");
+    expect(line().className).not.toContain("text-danger");
   });
 
   it("ends with End", () => {
@@ -104,15 +155,54 @@ describe("TalkPanel", () => {
   it("ends with Esc, and takes the key so the reply is not stopped as well", () => {
     show("speaking", TALK.speaking);
     render(<TalkPanel />);
-    const later = vi.fn();
-    window.addEventListener("keydown", later);
     const key = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
     act(() => {
       document.body.dispatchEvent(key);
     });
-    window.removeEventListener("keydown", later);
     expect(end).toHaveBeenCalledTimes(1);
     expect(key.defaultPrevented).toBe(true);
+  });
+
+  it("T5 I2: Esc from inside the panel ends Talk", () => {
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    const circle = screen.getByRole("button", { name: TALK.listening });
+    circle.focus();
+    fireEvent.keyDown(circle, { key: "Escape" });
+    expect(end).toHaveBeenCalledTimes(1);
+  });
+
+  it("T5 I2: Esc from a plain control outside the panel ends Talk", () => {
+    show("listening", TALK.listening);
+    render(
+      <>
+        <button type="button">Elsewhere</button>
+        <TalkPanel />
+      </>,
+    );
+    const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+    elsewhere.focus();
+    fireEvent.keyDown(elsewhere, { key: "Escape" });
+    expect(end).toHaveBeenCalledTimes(1);
+  });
+
+  it("T5 I2: Esc taken by the focused control's own handler leaves Talk on", () => {
+    show("listening", TALK.listening);
+    render(
+      <>
+        <input
+          aria-label="Search"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") e.preventDefault();
+          }}
+        />
+        <TalkPanel />
+      </>,
+    );
+    const input = screen.getByRole("textbox", { name: "Search" });
+    input.focus();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(end).not.toHaveBeenCalled();
   });
 
   it("leaves Esc to another dialog that has the keyboard, and to a key already taken", () => {
@@ -185,6 +275,50 @@ describe("TalkPanel", () => {
     expect(getNeed).toHaveBeenCalledWith("speech");
     fireEvent.click(screen.getByRole("button", { name: `${TALK.download}: ${VOICE.line}` }));
     expect(getNeed).toHaveBeenCalledWith("voice");
+  });
+
+  it("T5 M3: offers for the chat model what the chat box's reason asks for", () => {
+    const pickModel = vi.fn(() => Promise.resolve());
+    const before = useApp.getState();
+    act(() => useApp.setState({ pickModel, detail: { chat: { modelRef: "m-1" } } } as never));
+    show("needs", TALK.needs, [CHAT]);
+    const { rerender } = render(<TalkPanel chatFix="load" />);
+    fireEvent.click(screen.getByRole("button", { name: TALK.load }));
+    expect(pickModel).toHaveBeenCalledWith("m-1");
+    rerender(<TalkPanel chatFix="chooseOrLoad" />);
+    expect(screen.getByRole("button", { name: TALK.chooseOrLoad })).toBeTruthy();
+    rerender(<TalkPanel chatFix="choose" />);
+    expect(screen.getByRole("button", { name: TALK.chooseModel })).toBeTruthy();
+    // Still loading: nothing to press.
+    rerender(<TalkPanel chatFix={null} />);
+    const row = screen.getByRole("listitem");
+    expect(row.querySelector("button")).toBeNull();
+    act(() => useApp.setState(before, true));
+  });
+
+  it("T5 M8: moves the keyboard to the next need's button when a Download button goes away", async () => {
+    show("needs", TALK.needs, [SPEECH, VOICE]);
+    render(<TalkPanel />);
+    const speech = screen.getByRole("button", { name: `${TALK.download}: ${SPEECH.line}` });
+    speech.focus();
+    act(() => useDictate.setState({ notice: { where: "chat", kind: "downloading", text: DICTATE.gettingModel(1) } }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: `${TALK.download}: ${VOICE.line}` }));
+  });
+
+  it("T5 M8: moves the keyboard to the need's line when no later need has a button", async () => {
+    show("needs", TALK.needs, [SPEECH]);
+    render(<TalkPanel />);
+    screen.getByRole("button", { name: `${TALK.download}: ${SPEECH.line}` }).focus();
+    act(() => useDictate.setState({ notice: { where: "chat", kind: "downloading", text: DICTATE.gettingModel(1) } }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const line = screen.getByText(SPEECH.line, { selector: "[data-need-line]" });
+    expect(document.activeElement).toBe(line);
+    expect(line.getAttribute("tabindex")).toBe("-1");
   });
 
   it("opens the chat's model picker for the chat model", () => {

@@ -27,7 +27,8 @@ const { useApp } = await import("./app");
 const { useStudio } = await import("./studio");
 const { playbackStarted, useVoice } = await import("./voice");
 const readAloudTalk = await import("./readAloud");
-const { followReplies, LIVE, readAloudAudio, readState, retryLive, useReadAloud } = readAloudTalk;
+const { followReplies, LIVE, readAloudAudio, readAloudLevel, readState, retryLive, useReadAloud } = readAloudTalk;
+const { wav } = await import("../lib/testing/wav");
 type ReadingEnd = import("./readAloud").ReadingEnd;
 
 /** Each `voice_speak` asked, in order, answered when the test says. */
@@ -36,7 +37,7 @@ interface Asked {
   text: string;
   model: string | null;
   voice: unknown;
-  answer(): void;
+  answer(bytes?: ArrayBuffer): void;
   refuse(error: unknown): void;
 }
 let asked: Asked[] = [];
@@ -122,7 +123,7 @@ beforeEach(() => {
   vi.mocked(api.voiceSpeak).mockImplementation(
     (id, text, model, voice) =>
       new Promise<ArrayBuffer>((resolve, reject) => {
-        asked.push({ id, text, model, voice, answer: () => resolve(new ArrayBuffer(8)), refuse: reject });
+        asked.push({ id, text, model, voice, answer: (bytes?: ArrayBuffer) => resolve(bytes ?? new ArrayBuffer(8)), refuse: reject });
       }),
   );
   vi.mocked(api.voiceSpeakCancel).mockResolvedValue(undefined);
@@ -293,6 +294,52 @@ describe("reading a reply aloud", () => {
     await flush();
     expect(readState(useReadAloud.getState(), 5)).toBe("loading");
     expect(useReadAloud.getState().failed["5"]).toBeUndefined();
+  });
+
+  it("T5 I1: says how loud the piece playing is, from its WAV, at the element's time; 0 when nothing plays", async () => {
+    expect(readAloudLevel()).toBe(0);
+    let time = 0;
+    useReadAloud.getState().play(5, "One sentence.");
+    await flush();
+    // 20 ms at 0.5, then 20 ms of silence.
+    asked[0]!.answer(wav([...Array.from({ length: 480 }, (_, i) => (i % 2 ? 0.5 : -0.5)), ...new Array<number>(480).fill(0)]));
+    await flush();
+    vi.spyOn(audio(), "currentTime", "get").mockImplementation(() => time);
+    expect(readAloudLevel()).toBeCloseTo(0.5, 2);
+    time = 0.03;
+    expect(readAloudLevel()).toBeCloseTo(0, 3);
+    await ended();
+    expect(readAloudLevel()).toBe(0);
+  });
+
+  it("T5 I1: a sound that is not plain 16-bit PCM has no level (null) while it plays", async () => {
+    useReadAloud.getState().play(5, "One sentence.");
+    await flush();
+    asked[0]!.answer(wav([0, 0, 0, 0], { format: 3 }));
+    await flush();
+    expect(readAloudLevel()).toBeNull();
+    await ended();
+    expect(readAloudLevel()).toBe(0);
+  });
+
+  it("T5 I1: reading aloud plays through the <audio> element alone: no audio context is made", async () => {
+    const made = vi.fn();
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        constructor() {
+          made();
+        }
+      },
+    );
+    useReadAloud.getState().play(5, "One sentence.");
+    await flush();
+    asked[0]!.answer(wav(new Array<number>(960).fill(0.2)));
+    await flush();
+    readAloudLevel();
+    await ended();
+    expect(made).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 
   it("says when the sound cannot be played", async () => {
