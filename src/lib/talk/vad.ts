@@ -7,16 +7,20 @@
 //   -50 dB (RMS 0.003, a quiet room) -> 0 to -10 dB (RMS 0.32) -> 1, since loudness is heard
 //   logarithmically; speech sits near 0.7..0.9. Not smoothed here: the circle smooths it.
 // - `start`: speech began. Waiting for one, a frame is speech when its RMS is over the START bar,
-//   max(3 x floor, 0.01) (while the reply plays, `setStrict(true)`: max(6 x floor, 0.02)), and
-//   speech starts after 150 ms of such frames in a row (strict: 300 ms). Strict gates only the
-//   start: an utterance under way goes on as it would.
+//   max(3 x floor, 0.01), and speech starts after 150 ms of such frames in a row. While the reply
+//   plays (`setStrict(true)`) the bar is max(6 x floor, 0.02) and speech starts once 300 ms of
+//   the last 400 ms (15 of 20 frames) was over it: speech dips between syllables, and an unbroken
+//   run would let no voice interrupt the reply; a short echo burst is still not enough. (Normal
+//   mode keeps the unbroken 150 ms: a syllable is about that long, so speech starts as quickly,
+//   and two clicks close together cannot add up to a start.) Strict gates only the start: an
+//   utterance under way goes on as it would.
 // - `end`: inside an utterance a frame is speech over the lower CONTINUE bar, max(2 x floor,
 //   0.006), so quiet words trailing off are kept. The utterance ends after 900 ms of frames under
-//   it, once at least 200 ms of speech was heard (counting the frames that started it, so "yes"
-//   or "stop" is enough). It holds the 300 ms before the first speech frame (so the first word is
+//   it, once at least 160 ms of speech was heard (counting the frames that started it, so "yes"
+//   or "stop" is enough; with the defaults every start has that already). It holds the 300 ms before the first speech frame (so the first word is
 //   not cut), the speech, and at most 200 ms after the last frame over the continue bar.
 // - `cancel`: nothing to transcribe; Talk goes back to listening. Either a start that went quiet
-//   before 200 ms of speech was heard (a cough, a door), or a "start" that is a noise, not a voice:
+//   before enough speech was heard (only with a `minSpeechMs` over the start's), or a "start" that is a noise, not a voice:
 //   2 s without a single frame under the continue bar (speech always dips between words). Then
 //   the floor is set to the room's running minimum (below), so a fan that comes on is learned
 //   instead of read as endless speech and sent to the speech engine (which makes words out of
@@ -42,6 +46,11 @@
 // The running minimum: the quietest frame of the last 1.2..1.6 s, kept always (speech or not) as
 // the minima of four 400 ms windows, the current one included.
 //
+// Known limits: fluent speech with no dip under the continue bar for 2 s (a very reverberant
+// room, run-on speech) is cancelled as a noise; and a room steadily over about 0.1 RMS (twice the
+// highest floor, louder than most speech) stays over the continue bar, so an utterance there only
+// stops at the 60 s limit.
+//
 // Pure and deterministic: no timers, no clock (time is counted in samples), and nothing allocated
 // per frame but the events themselves; the audio handed over is a copy.
 
@@ -59,9 +68,11 @@ export interface VadOptions {
   /** In an utterance, over max(continueFloorMultiplier x floor, continueMinThreshold). */
   continueFloorMultiplier: number;
   continueMinThreshold: number;
-  /** Speech frames in a row before speech starts (strict mode: strictStartMs). */
+  /** Speech frames in a row before speech starts... */
   startMs: number;
+  /** ...in strict mode, speech frames within the last strictWindowMs. */
   strictStartMs: number;
+  strictWindowMs: number;
   /** Frames under the continue bar in a row that end an utterance... */
   endMs: number;
   /** ...once this much speech was heard, the start's frames included (otherwise: cancel). */
@@ -103,8 +114,9 @@ export const VAD_DEFAULTS: Readonly<VadOptions> = Object.freeze({
   continueMinThreshold: 0.006,
   startMs: 150,
   strictStartMs: 300,
+  strictWindowMs: 400,
   endMs: 900,
-  minSpeechMs: 200,
+  minSpeechMs: 160,
   preRollMs: 300,
   trailMs: 200,
   limitMs: 60_000,
@@ -155,6 +167,7 @@ export function createVad(opts: Partial<VadOptions> = {}): Vad {
   const toFrames = (ms: number) => (ms * o.sampleRate) / 1000 / F;
   const frames = (ms: number) => Math.max(1, Math.ceil(toFrames(ms)));
   const startFrames = frames(o.startMs);
+  const strictWindowFrames = Math.max(frames(o.strictWindowMs), frames(o.strictStartMs));
   const strictStartFrames = frames(o.strictStartMs);
   const endFrames = frames(o.endMs);
   const minSpeechFrames = frames(o.minSpeechMs);
@@ -166,12 +179,14 @@ export function createVad(opts: Partial<VadOptions> = {}): Vad {
   const limitSamples = Math.max(F, Math.round((o.limitMs * o.sampleRate) / 1000));
 
   // The frames before a start: the pre-roll plus the longest run of speech frames that starts.
-  const ringFrames = preRollFrames + Math.max(startFrames, strictStartFrames);
+  const ringFrames = preRollFrames + Math.max(startFrames, strictWindowFrames);
   const ring = new Int16Array(ringFrames * F);
   // The utterance; whole frames, at least the limit (checked after each frame) or a start's frames.
   const utt = new Int16Array(Math.max(Math.ceil(limitSamples / F), ringFrames) * F);
   // The samples of an unfinished frame, carried to the next push.
   const rem = new Int16Array(F);
+  // Which of the last strictWindowFrames frames were over the start bar (1), oldest at `seenHead`.
+  const seen = new Uint8Array(strictWindowFrames);
   // The calibration frames' RMS.
   const calibration = new Float64Array(calibrateFrames);
   // The minima of the finished windows of the running minimum.
@@ -187,6 +202,8 @@ export function createVad(opts: Partial<VadOptions> = {}): Vad {
   let ringHead = 0; // the slot the next frame goes in
   let ringCount = 0; // frames held (up to ringFrames)
   let run = 0; // speech frames in a row while waiting for a start
+  let seenHead = 0;
+  let seenCount = 0; // speech frames in `seen`
   let inUtt = false;
   let uttLen = 0;
   let heard = 0; // speech frames in the utterance, the start's run included
@@ -198,6 +215,9 @@ export function createVad(opts: Partial<VadOptions> = {}): Vad {
     ringHead = 0;
     ringCount = 0;
     run = 0;
+    seen.fill(0);
+    seenHead = 0;
+    seenCount = 0;
     inUtt = false;
     uttLen = 0;
     heard = 0;
@@ -261,7 +281,11 @@ export function createVad(opts: Partial<VadOptions> = {}): Vad {
       const bar = strict
         ? Math.max(o.strictFloorMultiplier * floor, o.strictMinThreshold)
         : Math.max(o.floorMultiplier * floor, o.minThreshold);
-      if (rms <= bar) {
+      const speech = rms > bar ? 1 : 0;
+      seenCount += speech - seen[seenHead]!;
+      seen[seenHead] = speech;
+      seenHead = (seenHead + 1) % strictWindowFrames;
+      if (!speech) {
         run = 0;
         if (!strict) {
           floor += (rms > floor ? o.floorRise : o.floorFall) * (rms - floor);
@@ -270,9 +294,20 @@ export function createVad(opts: Partial<VadOptions> = {}): Vad {
         return;
       }
       run++;
-      if (run < (strict ? strictStartFrames : startFrames)) return;
-      // Speech: the utterance is the pre-roll and the run, oldest first.
-      const n = Math.min(ringCount, run + preRollFrames);
+      // The frames of the speech that started: the run, or (strict) the window from its first
+      // speech frame on.
+      let span = run;
+      let speechFrames = run;
+      if (strict) {
+        if (seenCount < strictStartFrames) return;
+        span = strictWindowFrames;
+        while (seen[(seenHead + strictWindowFrames - span) % strictWindowFrames] === 0) span--;
+        speechFrames = seenCount;
+      } else if (run < startFrames) {
+        return;
+      }
+      // Speech: the utterance is the pre-roll and the speech so far, oldest first.
+      const n = Math.min(ringCount, span + preRollFrames);
       let slot = (ringHead - n + ringFrames) % ringFrames;
       for (let k = 0; k < n; k++) {
         utt.set(ring.subarray(slot * F, slot * F + F), k * F);
@@ -280,11 +315,13 @@ export function createVad(opts: Partial<VadOptions> = {}): Vad {
       }
       inUtt = true;
       uttLen = n * F;
-      heard = run;
+      heard = speechFrames;
       loud = run;
       quiet = 0;
       lastSpeechEnd = uttLen;
       run = 0;
+      seen.fill(0);
+      seenCount = 0;
       out.push({ type: "start" });
     } else {
       uttLen += F;

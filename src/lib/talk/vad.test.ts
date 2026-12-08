@@ -116,7 +116,7 @@ describe("the defaults", () => {
       startMs: 150,
       strictStartMs: 300,
       endMs: 900,
-      minSpeechMs: 200,
+      minSpeechMs: 160,
       preRollMs: 300,
       trailMs: 200,
       limitMs: 60_000,
@@ -129,6 +129,7 @@ describe("the defaults", () => {
       continueMinThreshold: 0.006,
       minWindowMs: 1600,
       stuckMs: 2000,
+      strictWindowMs: 400,
     });
   });
 });
@@ -219,9 +220,10 @@ describe("a 1 s burst", () => {
   });
 });
 
-describe("a start without 200 ms of speech", () => {
+describe("a start without enough speech", () => {
   it("is cancelled, not ended", () => {
-    const vad = createVad();
+    // With the defaults every start has the 160 ms it needs; asked for 300 ms, 170 ms is short.
+    const vad = createVad({ minSpeechMs: 300 });
     const events = vad.push(join(silence(ms(500)), tone(ms(170), 0.1), silence(ms(1500))));
     expect(types(events)).toEqual(["start", "cancel"]);
   });
@@ -421,9 +423,10 @@ describe("speech-like sound", () => {
     expect(audio.length).toBeLessThanOrEqual(ms(3800 - 700) + FRAME);
   });
 
-  it("hears a one-word answer of 220 ms, not a 100 ms click", () => {
+  it("hears a one-word answer of 160 ms or 220 ms, not a 100 ms click", () => {
     const vad = createVad();
     vad.push(room(1000));
+    expect(types(vad.push(join(noise(ms(160), 0.06, 1), room(2000, 7))))).toEqual(["start", "end"]);
     expect(types(vad.push(join(noise(ms(220), 0.06, 2), room(2000, 8))))).toEqual(["start", "end"]);
     expect(types(vad.push(join(noise(ms(100), 0.06, 3), room(2000, 9))))).toEqual([]);
   });
@@ -448,6 +451,47 @@ describe("speech-like sound", () => {
     const events = vad.push(join(noise(ms(400), 0.1, 5), ...soft, room(2000, 9)));
     expect(types(events)).toEqual(["start", "end"]);
     expect(audioOf(notLevel(events)[1]).length).toBeGreaterThanOrEqual(ms(400 + 1800));
+  });
+});
+
+describe("barge-in while the reply plays", () => {
+  const bg = 0.003;
+  const room = (length: number, seed = 7) => noise(ms(length), bg, seed);
+  function strictVad() {
+    const vad = createVad();
+    vad.push(room(1000));
+    vad.setStrict(true);
+    return vad;
+  }
+
+  it("hears words over the strict bar (0.02), dips and all", () => {
+    const vad = strictVad();
+    const events = vad.push(join(word(0.03, 3, bg, 1), room(300, 8), word(0.03, 3, bg, 2), room(2000, 9)));
+    expect(types(events)).toEqual(["start", "end"]);
+    // 15 speech frames within 20: the first word's two syllables and a dip, 400 ms in.
+    const startFrames = levels(events.slice(0, events.findIndex((e) => e.type === "start"))).length;
+    expect(startFrames * 20).toBeLessThanOrEqual(400);
+    // The audio holds the whole first word (no pre-roll before 1.0 s: the room before it).
+    expect(audioOf(notLevel(events)[1]).length).toBeGreaterThanOrEqual(ms(600 + 300 + 600));
+  });
+
+  it("does not take a 250 ms echo burst at 0.02", () => {
+    const vad = strictVad();
+    vad.push(noise(ms(3000), 0.015, 3));
+    expect(types(vad.push(join(noise(ms(250), 0.02, 4), room(2000, 9))))).toEqual([]);
+  });
+
+  it("does not take speech-like sound under the strict bar", () => {
+    const vad = strictVad();
+    expect(types(vad.push(join(sentence(5000, 0.015, 300, bg, 3), room(2000, 9))))).toEqual([]);
+  });
+
+  it("still starts on 8 frames in a row in normal mode, not on a broken 8", () => {
+    const vad = createVad();
+    vad.push(room(1000));
+    // 140 ms, a 40 ms dip, 140 ms: never 150 ms in a row.
+    const broken = join(noise(ms(140), 0.06, 1), room(40, 2), noise(ms(140), 0.06, 3), room(2000, 4));
+    expect(types(vad.push(broken))).toEqual([]);
   });
 });
 
