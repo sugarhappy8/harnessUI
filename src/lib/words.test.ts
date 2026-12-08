@@ -1455,6 +1455,17 @@ describe("speaking instead of typing (0.4.0 B2)", () => {
     expect(DICTATE.file.tooBig("memo.mp3")).toBe("memo.mp3 is larger than 32 MB.");
   });
 
+  it("says how the speech model's download in the line goes: checked, paused, failed (0.4.1 T1)", async () => {
+    const { DICTATE } = await import("./words");
+    expect(DICTATE.checkingModel).toBe("Checking the speech model...");
+    expect(DICTATE.modelPaused(null)).toBe("The speech model's download is paused.");
+    expect(DICTATE.modelPaused(34)).toBe("The speech model's download is paused at 34%.");
+    expect(DICTATE.resume).toBe("Resume");
+    expect(DICTATE.getModelFailed("Check your connection.")).toBe("The speech model didn't download. Check your connection.");
+    expect(DICTATE.getModelFailed("")).toBe("The speech model didn't download.");
+    expect(DICTATE.tryAgain).toBe("Try again");
+  });
+
   it("are plain, with no code words and no em dash", async () => {
     const { DICTATE } = await import("./words");
     const all: string[] = [];

@@ -135,6 +135,30 @@ describe("MicButton", () => {
     window.removeEventListener("app:open-voice", opened);
   });
 
+  it("says a download that failed in danger's colour, with Try again that asks for it again", async () => {
+    api.status.mockResolvedValue({ ...READY, installed: null });
+    api.download.mockRejectedValueOnce({ code: "network", message: "Hugging Face could not be reached.", nextStep: "Check your connection." });
+    render(<Box />);
+    await act(async () => useDictate.getState().getModel("chat"));
+    const text = DICTATE.getModelFailed("Hugging Face could not be reached. Check your connection.");
+    expect(screen.getByText(text).className).toContain("text-danger");
+    expect(screen.queryByRole("button", { name: DICTATE.getModel })).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: DICTATE.tryAgain })));
+    expect(api.download).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(DICTATE.gettingModel(null))).toBeTruthy();
+    act(() => useDictate.getState().dismissNotice());
+  });
+
+  it("says a paused download with Resume, which asks for it again", async () => {
+    render(<Box />);
+    act(() => useDictate.setState({ notice: { where: "chat", kind: "paused", text: DICTATE.modelPaused(34) } }));
+    expect(screen.getByText(DICTATE.modelPaused(34)).className).toContain("text-fg-muted");
+    api.status.mockResolvedValue({ ...READY, installed: null });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: DICTATE.resume })));
+    expect(api.download).toHaveBeenCalledWith(OFFER.catalogId);
+    act(() => useDictate.getState().dismissNotice());
+  });
+
   it("is off while another box turns its words into text", () => {
     useDictate.setState({ phase: "working", where: "voice" });
     render(<Box />);

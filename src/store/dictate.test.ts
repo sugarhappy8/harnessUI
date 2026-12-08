@@ -63,6 +63,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // Ends a download the line still follows.
+  useDictate.getState().dismissNotice();
   setDictateApi(null);
   setRecorderFactory(null);
   useDownloads.setState({ groups: [] });
@@ -280,6 +282,22 @@ function group(over: Partial<DownloadGroup> = {}): DownloadGroup {
   };
 }
 
+const NETWORK = { code: "network", message: "Hugging Face could not be reached.", nextStep: "Check your connection.", details: "" };
+
+/** Every subscription to the downloads store from now on, each with a spy on its stop. */
+async function subscriptions() {
+  // The status watch subscribes once, on the first refresh: done before counting.
+  await useDictate.getState().refresh();
+  const real = useDownloads.subscribe;
+  const stops: ReturnType<typeof vi.fn>[] = [];
+  const spy = vi.spyOn(useDownloads, "subscribe").mockImplementation((listener) => {
+    const stop = vi.fn(real(listener));
+    stops.push(stop);
+    return stop;
+  });
+  return { stops, restore: () => spy.mockRestore() };
+}
+
 describe("getModel (the line's Get the speech model)", () => {
   beforeEach(() => {
     api.status.mockResolvedValue(MISSING);
@@ -297,27 +315,187 @@ describe("getModel (the line's Get the speech model)", () => {
     expect(useDictate.getState().notice).toEqual({ where: "chat", kind: "info", text: DICTATE.ready });
   });
 
-  it("says a failure and offers the button again", async () => {
-    api.download.mockRejectedValue({ code: "network", message: "Hugging Face could not be reached.", nextStep: "Check your connection." });
+  it("says a download that could not start in the failure's words, and Try again starts it again", async () => {
+    api.download.mockRejectedValueOnce(NETWORK);
     await useDictate.getState().getModel("chat");
-    const n = useDictate.getState().notice!;
-    expect(n.kind).toBe("needModel");
-    expect(n.text).toBe(`Hugging Face could not be reached. Check your connection. ${DICTATE.needModel("1.0 GB")}`);
+    expect(useDictate.getState().notice).toEqual({
+      where: "chat",
+      kind: "downloadFailed",
+      text: DICTATE.getModelFailed("Hugging Face could not be reached. Check your connection."),
+    });
+    const again = useDictate.getState().getModel("chat");
+    await vi.waitFor(() => expect(api.download).toHaveBeenCalledTimes(2));
+    expect(useDictate.getState().notice).toMatchObject({ kind: "downloading" });
+    useDictate.getState().dismissNotice();
+    await again;
   });
 
-  it("follows a download already running instead of starting another", async () => {
+  it("says a download that failed on its way, with Try again, and stops following it", async () => {
+    const getting = useDictate.getState().getModel("chat");
+    await vi.waitFor(() => expect(api.download).toHaveBeenCalled());
+    useDownloads.getState().put(group({ bytesDone: 200 }));
+    useDownloads.getState().put(group({ bytesDone: 200, status: "error", error: NETWORK }));
+    await getting;
+    expect(useDictate.getState().notice).toEqual({
+      where: "chat",
+      kind: "downloadFailed",
+      text: DICTATE.getModelFailed("Hugging Face could not be reached. Check your connection."),
+    });
+    // Followed no longer: a later change of that group leaves the line as it is.
+    useDownloads.getState().put(group({ bytesDone: 300, status: "error", error: NETWORK }));
+    expect(useDictate.getState().notice?.kind).toBe("downloadFailed");
+    api.download.mockResolvedValueOnce("g2");
+    const again = useDictate.getState().getModel("chat");
+    await vi.waitFor(() => expect(api.download).toHaveBeenCalledTimes(2));
+    expect(useDictate.getState().notice).toMatchObject({ kind: "downloading", text: DICTATE.gettingModel(null) });
+    api.status.mockResolvedValue(READY);
+    useDownloads.getState().put(group({ id: "g2", bytesDone: 1000, status: "done" }));
+    await again;
+    expect(useDictate.getState().notice).toMatchObject({ kind: "info", text: DICTATE.ready });
+  });
+
+  it("follows only its own download: an old finished or cancelled one of the same model does not end it", async () => {
+    useDownloads.setState({
+      groups: [group({ id: "g-old", status: "cancelled", bytesDone: 10 }), group({ id: "g-done", status: "done", bytesDone: 1000 })],
+    });
+    let ended = false;
+    const getting = useDictate
+      .getState()
+      .getModel("chat")
+      .then(() => {
+        ended = true;
+      });
+    await vi.waitFor(() => expect(api.download).toHaveBeenCalled());
+    await Promise.resolve();
+    expect(useDictate.getState().notice).toMatchObject({ kind: "downloading", text: DICTATE.gettingModel(null) });
+    useDownloads.getState().put(group({ bytesDone: 200 }));
+    expect(useDictate.getState().notice).toMatchObject({ kind: "downloading", text: "Getting the speech model... 20%" });
+    expect(ended).toBe(false);
+    api.status.mockResolvedValue(READY);
+    useDownloads.getState().put(group({ bytesDone: 1000, status: "done" }));
+    await getting;
+    expect(useDictate.getState().notice).toMatchObject({ kind: "info", text: DICTATE.ready });
+  });
+
+  it("asks for the download even when one of the model's is running, paused or failed (the app joins, resumes or replaces it)", async () => {
+    for (const status of ["downloading", "paused", "error"] as const) {
+      api.download.mockClear();
+      useDownloads.setState({ groups: [group({ id: "g9", bytesDone: 500, status, error: status === "error" ? NETWORK : null })] });
+      api.status.mockResolvedValue({ ...MISSING, downloadGroup: "g9" });
+      useDictate.setState({ status: null });
+      api.download.mockResolvedValueOnce(status === "error" ? "g10" : "g9");
+      const getting = useDictate.getState().getModel("chat");
+      await vi.waitFor(() => expect(api.download).toHaveBeenCalledWith(OFFER.catalogId));
+      useDictate.getState().dismissNotice();
+      await getting;
+    }
+  });
+
+  it("follows a download already running: the line shows how far it got", async () => {
     useDownloads.setState({ groups: [group({ id: "g9", bytesDone: 500 })] });
     api.status.mockResolvedValue({ ...MISSING, downloadGroup: "g9" });
+    api.download.mockResolvedValue("g9");
     const getting = useDictate.getState().getModel("chat");
     await vi.waitFor(() => expect(useDictate.getState().notice?.text).toBe("Getting the speech model... 50%"));
-    expect(api.download).not.toHaveBeenCalled();
     api.status.mockResolvedValue(READY);
     useDownloads.getState().put(group({ id: "g9", bytesDone: 1000, status: "done" }));
     await getting;
     expect(useDictate.getState().notice).toMatchObject({ kind: "info", text: DICTATE.ready });
   });
 
-  it("keeps the line hidden when it was dismissed, and says nothing is offered when none is", async () => {
+  it("says a paused download with Resume, and follows it again once it goes on", async () => {
+    const getting = useDictate.getState().getModel("chat");
+    await vi.waitFor(() => expect(api.download).toHaveBeenCalled());
+    useDownloads.getState().put(group({ bytesDone: 340, status: "paused" }));
+    expect(useDictate.getState().notice).toEqual({ where: "chat", kind: "paused", text: DICTATE.modelPaused(34) });
+    useDownloads.getState().put(group({ bytesDone: 500 }));
+    expect(useDictate.getState().notice).toMatchObject({ kind: "downloading", text: "Getting the speech model... 50%" });
+    api.status.mockResolvedValue(READY);
+    useDownloads.getState().put(group({ bytesDone: 1000, status: "done" }));
+    await getting;
+    expect(useDictate.getState().notice).toMatchObject({ kind: "info", text: DICTATE.ready });
+  });
+
+  it("says the model is being checked while its files are checked, not 100%", async () => {
+    const getting = useDictate.getState().getModel("chat");
+    await vi.waitFor(() => expect(api.download).toHaveBeenCalled());
+    useDownloads.getState().put(group({ bytesDone: 1000, status: "verifying" }));
+    expect(useDictate.getState().notice).toMatchObject({ kind: "downloading", text: DICTATE.checkingModel });
+    useDownloads.getState().put(group({ bytesDone: 1000, checking: true }));
+    expect(useDictate.getState().notice).toMatchObject({ kind: "downloading", text: DICTATE.checkingModel });
+    useDictate.getState().dismissNotice();
+    await getting;
+  });
+
+  it("offers the button again when the download is cancelled, or is gone from the list", async () => {
+    for (const end of ["cancelled", "gone"] as const) {
+      api.download.mockClear();
+      useDownloads.setState({ groups: [] });
+      const getting = useDictate.getState().getModel("chat");
+      await vi.waitFor(() => expect(api.download).toHaveBeenCalled());
+      useDownloads.getState().put(group({ bytesDone: 300 }));
+      if (end === "cancelled") useDownloads.getState().put(group({ bytesDone: 300, status: "cancelled" }));
+      else useDownloads.setState({ groups: [] });
+      await getting;
+      expect(useDictate.getState().notice).toEqual({ where: "chat", kind: "needModel", text: DICTATE.needModel("1.0 GB") });
+    }
+  });
+
+  it("asks once more a moment later when the model is not counted as installed the moment its download ends", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const getting = useDictate.getState().getModel("chat");
+      await vi.waitFor(() => expect(api.download).toHaveBeenCalled());
+      useDownloads.getState().put(group({ bytesDone: 1000, status: "done" }));
+      await vi.advanceTimersByTimeAsync(100);
+      expect(useDictate.getState().notice?.kind).toBe("downloading");
+      api.status.mockResolvedValue(READY);
+      await vi.advanceTimersByTimeAsync(2000);
+      await getting;
+      expect(useDictate.getState().notice).toMatchObject({ kind: "info", text: DICTATE.ready });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the progress and the ready line when the mic is pressed during the download", async () => {
+    const getting = useDictate.getState().getModel("chat");
+    await vi.waitFor(() => expect(api.download).toHaveBeenCalled());
+    useDownloads.getState().put(group({ bytesDone: 300 }));
+    await useDictate.getState().start("chat", vi.fn());
+    expect(factory).not.toHaveBeenCalled();
+    expect(useDictate.getState().notice).toEqual({ where: "chat", kind: "downloading", text: "Getting the speech model... 30%" });
+    useDownloads.getState().put(group({ bytesDone: 600 }));
+    expect(useDictate.getState().notice).toMatchObject({ kind: "downloading", text: "Getting the speech model... 60%" });
+    // Pressed in Voice's box: the line moves there and goes on.
+    await useDictate.getState().start("voice", vi.fn());
+    expect(useDictate.getState().notice).toEqual({ where: "voice", kind: "downloading", text: "Getting the speech model... 60%" });
+    api.status.mockResolvedValue(READY);
+    useDownloads.getState().put(group({ bytesDone: 1000, status: "done" }));
+    await getting;
+    expect(useDictate.getState().notice).toEqual({ where: "voice", kind: "info", text: DICTATE.ready });
+  });
+
+  it("stops following the first press's download when a second press replaces it", async () => {
+    const subs = await subscriptions();
+    try {
+      const first = useDictate.getState().getModel("chat");
+      await vi.waitFor(() => expect(subs.stops).toHaveLength(1));
+      const second = useDictate.getState().getModel("chat");
+      expect(subs.stops[0]).toHaveBeenCalled();
+      await first;
+      await vi.waitFor(() => expect(subs.stops).toHaveLength(2));
+      expect(subs.stops[1]).not.toHaveBeenCalled();
+      // A dismiss stops it at once, not at the next change of the downloads.
+      useDictate.getState().dismissNotice();
+      expect(subs.stops[1]).toHaveBeenCalled();
+      await second;
+    } finally {
+      subs.restore();
+    }
+  });
+
+  it("keeps the line hidden when it was dismissed, whatever the download does then", async () => {
     const getting = useDictate.getState().getModel("chat");
     await vi.waitFor(() => expect(api.download).toHaveBeenCalled());
     useDictate.getState().dismissNotice();
@@ -325,9 +503,66 @@ describe("getModel (the line's Get the speech model)", () => {
     useDownloads.getState().put(group({ status: "done" }));
     await getting;
     expect(useDictate.getState().notice).toBeNull();
+  });
+
+  it("keeps the line hidden when it was dismissed before the download failed, to start or on its way", async () => {
+    api.status.mockResolvedValue(MISSING);
+    let refuse: (err: unknown) => void = () => undefined;
+    api.download.mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)));
+    const refused = useDictate.getState().getModel("chat");
+    await vi.waitFor(() => expect(api.download).toHaveBeenCalled());
+    useDictate.getState().dismissNotice();
+    refuse(NETWORK);
+    await refused;
+    expect(useDictate.getState().notice).toBeNull();
+
+    const failing = useDictate.getState().getModel("chat");
+    await vi.waitFor(() => expect(api.download).toHaveBeenCalledTimes(2));
+    useDictate.getState().dismissNotice();
+    useDownloads.getState().put(group({ status: "error", error: NETWORK }));
+    await failing;
+    expect(useDictate.getState().notice).toBeNull();
+  });
+
+  it("says nothing is offered when the catalog offers no speech model", async () => {
     api.status.mockResolvedValue({ offer: null, installed: null, downloadGroup: null });
-    useDictate.setState({ status: null });
     await useDictate.getState().getModel("chat");
-    expect(useDictate.getState().notice).toMatchObject({ kind: "error", text: DICTATE.noOffer });
+    expect(useDictate.getState().notice).toEqual({ where: "chat", kind: "error", text: DICTATE.noOffer });
+    expect(api.download).not.toHaveBeenCalled();
+  });
+});
+
+describe("a mic press while the speech model's download is not done", () => {
+  it("says a failed download with Try again instead of 'downloading'", async () => {
+    useDownloads.setState({ groups: [group({ id: "g5", status: "error", error: NETWORK })] });
+    api.status.mockResolvedValue({ ...MISSING, downloadGroup: "g5" });
+    await useDictate.getState().start("chat", vi.fn());
+    expect(useDictate.getState().notice).toEqual({
+      where: "chat",
+      kind: "downloadFailed",
+      text: DICTATE.getModelFailed("Hugging Face could not be reached. Check your connection."),
+    });
+    expect(api.download).not.toHaveBeenCalled();
+  });
+
+  it("says a paused download with Resume", async () => {
+    useDownloads.setState({ groups: [group({ id: "g5", status: "paused", bytesDone: 340 })] });
+    api.status.mockResolvedValue({ ...MISSING, downloadGroup: "g5" });
+    await useDictate.getState().start("chat", vi.fn());
+    expect(useDictate.getState().notice).toEqual({ where: "chat", kind: "paused", text: DICTATE.modelPaused(34) });
+    expect(api.download).not.toHaveBeenCalled();
+  });
+
+  it("follows a download started elsewhere (Voice's card) in the line, without asking for another", async () => {
+    useDownloads.setState({ groups: [group({ id: "g7", bytesDone: 200 })] });
+    api.status.mockResolvedValue({ ...MISSING, downloadGroup: "g7" });
+    await useDictate.getState().start("chat", vi.fn());
+    expect(useDictate.getState().notice).toEqual({ where: "chat", kind: "downloading", text: "Getting the speech model... 20%" });
+    useDownloads.getState().put(group({ id: "g7", bytesDone: 700 }));
+    expect(useDictate.getState().notice).toMatchObject({ kind: "downloading", text: "Getting the speech model... 70%" });
+    api.status.mockResolvedValue(READY);
+    useDownloads.getState().put(group({ id: "g7", bytesDone: 1000, status: "done" }));
+    await vi.waitFor(() => expect(useDictate.getState().notice).toMatchObject({ kind: "info", text: DICTATE.ready }));
+    expect(api.download).not.toHaveBeenCalled();
   });
 });

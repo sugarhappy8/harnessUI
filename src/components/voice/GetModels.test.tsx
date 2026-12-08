@@ -134,6 +134,27 @@ describe("Get models' search", () => {
     view.getByText(VOICE.getModels.suggestedHint);
   });
 
+  it("leaves the hint out once the speech model is on this computer", async () => {
+    useDictate.setState({
+      status: {
+        offer: {
+          catalogId: "qwen3-asr-0.6b-q8",
+          name: "Qwen3-ASR 0.6B",
+          why: "Turns your speech into text",
+          languagesNote: "30 languages",
+          sizeBytes: 1_019_142_080,
+          repo: "ggml-org/Qwen3-ASR-0.6B-GGUF",
+          licence: APACHE,
+        },
+        installed: { catalogId: "qwen3-asr-0.6b-q8", name: "Qwen3-ASR 0.6B" },
+        downloadGroup: null,
+      },
+    });
+    const view = await openGetModels();
+    view.getByRole("heading", { name: DICTATE.card.title });
+    expect(view.queryByText(VOICE.getModels.suggestedHint)).toBeNull();
+  });
+
   it("leaves the hint out when no speech model is offered", async () => {
     useDictate.setState({ status: { offer: null, installed: null, downloadGroup: null } });
     const view = await openGetModels();

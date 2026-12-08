@@ -3870,6 +3870,16 @@ export const DICTATE = {
   /** The line while *Get the speech model* downloads it; the percent when it is known. */
   gettingModel: (percent: number | null) =>
     percent === null ? "Getting the speech model..." : `Getting the speech model... ${percent}%`,
+  /** The line while the downloaded files are checked (instead of 100%). */
+  checkingModel: "Checking the speech model...",
+  /** The line while its download is paused; `resume` beside it goes on with it. */
+  modelPaused: (percent: number | null) =>
+    percent === null ? "The speech model's download is paused." : `The speech model's download is paused at ${percent}%.`,
+  resume: "Resume",
+  /** The line when its download failed (`why`: the error's message and next step); `tryAgain`
+   *  beside it asks for it again. */
+  getModelFailed: (why: string) => (why === "" ? "The speech model didn't download." : `The speech model didn't download. ${why}`),
+  tryAgain: "Try again",
   /** The line once the speech model is on this computer. */
   ready: "The speech model is ready. Press the mic to speak.",
   denied: (mac: boolean) =>

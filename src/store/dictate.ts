@@ -17,6 +17,9 @@
 //   errors in `DICTATE`'s words, the backend's in its own; a cancel says nothing.
 // - `transcribeFile(file)`: an audio file attached in the chat box, turned into text the same
 //   way, without the microphone.
+// - `getModel(where)`: the line's *Get the speech model* (and *Resume*, *Try again*) downloads
+//   the speech model in place and follows it in the line: the percent, "Checking...", paused,
+//   failed with the reason, then ready. A dismiss hides the line for good; the download goes on.
 //
 // The sound and the words stay in memory: nothing here writes or logs them.
 import { create } from "zustand";
@@ -27,7 +30,7 @@ import type { DictateKind, DictateStatus, DictateText } from "../lib/dictate/typ
 import { formatBytes } from "../lib/format";
 import { DICTATE } from "../lib/words";
 import { toErrorInfo } from "./app";
-import { useDownloads } from "./downloads";
+import { followDownloads, useDownloads } from "./downloads";
 
 /** Which box a recording is for. */
 export type DictateWhere = "chat" | "voice";
@@ -35,8 +38,10 @@ export type DictateWhere = "chat" | "voice";
 /** A line under a box: what happened, or why it did not work. */
 export interface DictateNotice {
   where: DictateWhere;
-  /** `needModel` lines offer *Get the speech model*; `downloading` lines follow its download. */
-  kind: "info" | "error" | "needModel" | "downloading";
+  /** `needModel` lines offer *Get the speech model*; `downloading` lines follow its download;
+   *  `paused` lines (its download paused) offer *Resume*, and `downloadFailed` lines (it failed)
+   *  *Try again*: each of the three buttons calls `getModel`. */
+  kind: "info" | "error" | "needModel" | "downloading" | "paused" | "downloadFailed";
   text: string;
 }
 
@@ -53,8 +58,9 @@ export interface DictateState {
   start(where: DictateWhere, onText: (text: string) => void): Promise<void>;
   finish(): Promise<void>;
   cancel(): void;
-  /** *Get the speech model*: downloads the offered model here and follows it in the line for
-   *  `where` (or follows the download already running), then says it is ready. */
+  /** *Get the speech model* (and *Resume*, *Try again*): asks the app for the offered model's
+   *  download (it joins one running, goes on with a paused one, starts a failed one afresh) and
+   *  follows it in the line for `where`, then says it is ready, or why it failed. */
   getModel(where: DictateWhere): Promise<void>;
   transcribeFile(file: File): Promise<string>;
   dismissNotice(): void;
@@ -142,29 +148,84 @@ export function noticeText(err: unknown): string | null {
   return DICTATE.micFailed;
 }
 
-/** The line a press says while no speech model is on this computer. */
-function needModelNotice(status: DictateStatus | null, where: DictateWhere): DictateNotice {
-  if (status?.downloadGroup) return { where, kind: "info", text: DICTATE.downloading };
-  if (!status?.offer) return { where, kind: "error", text: DICTATE.noOffer };
-  return { where, kind: "needModel", text: DICTATE.needModel(formatBytes(status.offer.sizeBytes)) };
-}
-
 /** The text a failed download says (the error's message and next step). */
 function failureText(err: unknown): string {
   const info = toErrorInfo(err);
   return info.nextStep ? `${info.message} ${info.nextStep}` : info.message;
 }
 
-/** The percent of the speech model's download `groups` hold (by group id, else by repository),
- *  `null` while there is no such group or its size is not known. */
-function percentOf(groups: readonly DownloadGroup[], group: string | null, repo: string): number | null {
-  const g = groups.find((x) => x.id === group) ?? groups.find((x) => x.repo === repo && x.status !== "done" && x.status !== "cancelled");
+/** Whether the download group `g` has not ended (done, failed or cancelled). */
+function unfinished(g: DownloadGroup): boolean {
+  return g.status !== "done" && g.status !== "error" && g.status !== "cancelled";
+}
+
+/** The percent `g` got to, `null` while there is none or its size is not known. */
+function percentOf(g: DownloadGroup | undefined): number | null {
   if (!g || g.bytesTotal <= 0) return null;
   return Math.min(100, Math.floor((g.bytesDone / g.bytesTotal) * 100));
 }
 
-/** Which *Get the speech model* press is followed now (a later press replaces it). */
+/** The line while the speech model's download `g` (`undefined` while not heard of yet) goes on. */
+function progressNotice(where: DictateWhere, g: DownloadGroup | undefined): DictateNotice {
+  if (g?.status === "paused") return { where, kind: "paused", text: DICTATE.modelPaused(percentOf(g)) };
+  if (g && (g.status === "verifying" || g.checking === true)) return { where, kind: "downloading", text: DICTATE.checkingModel };
+  return { where, kind: "downloading", text: DICTATE.gettingModel(percentOf(g)) };
+}
+
+/** The line when the speech model's download failed with `err`. */
+function failedNotice(where: DictateWhere, err: unknown): DictateNotice {
+  return { where, kind: "downloadFailed", text: DICTATE.getModelFailed(err == null ? "" : failureText(err)) };
+}
+
+/** The group of the offered model's unfinished download `status` names, if the download store
+ *  knows it. */
+function groupOf(status: DictateStatus | null): DownloadGroup | undefined {
+  const id = status?.downloadGroup;
+  return id ? useDownloads.getState().groups.find((g) => g.id === id) : undefined;
+}
+
+/** The line a press says while no speech model is on this computer: its download failed (with
+ *  *Try again*), paused (with *Resume*) or on its way, or *Get the speech model*. */
+function needModelNotice(status: DictateStatus | null, where: DictateWhere): DictateNotice {
+  if (!status?.offer) return { where, kind: "error", text: DICTATE.noOffer };
+  if (status.downloadGroup) {
+    const g = groupOf(status);
+    if (g?.status === "error") return failedNotice(where, g.error);
+    if (g?.status === "paused") return progressNotice(where, g);
+    if (!g || unfinished(g)) return { where, kind: "info", text: DICTATE.downloading };
+  }
+  return { where, kind: "needModel", text: DICTATE.needModel(formatBytes(status.offer.sizeBytes)) };
+}
+
+/** How long after the download ends the status is asked once more, when the model was not
+ *  counted as installed yet the first time. */
+const READY_AGAIN_MS = 1500;
+
+/** The line following the speech model's download: the box it is under (a press in another box
+ *  moves it there), how to draw it now, and how to stop following. */
+interface Follow {
+  where: DictateWhere;
+  show(): void;
+  stop(): void;
+}
+
+/** How a follow ended: the download done, failed (with its error), or stopped (cancelled, or
+ *  gone from the list). */
+type FollowEnd = { how: "done" | "stopped" } | { how: "failed"; error: unknown };
+
+/** Counts the follows begun: a follow whose count is not this one any more was replaced or
+ *  dismissed, and changes nothing. */
 let following = 0;
+/** The follow under way, `null` while none is. */
+let follow: Follow | null = null;
+
+/** Ends the follow under way (a later press, a dismiss, or a recording that starts). */
+function endFollow(): void {
+  following += 1;
+  const f = follow;
+  follow = null;
+  f?.stop();
+}
 
 /** Whether the download store follows the speech model's download for `refresh`. */
 let watching = false;
@@ -207,6 +268,108 @@ export const useDictate = create<DictateState>()((set, get) => {
     }
   }
 
+  /** Gets the speech model, and follows its download in the line under `where` until it is
+   *  ready, failed or stopped (cancelled, or gone from the list). `ask`: asks the app for the
+   *  download first (*Get the speech model*, *Resume*, *Try again*); else follows the running
+   *  download `known` (one started elsewhere, found by a press of the mic). Ends the follow
+   *  under way; a later press, a dismiss or a recording that starts ends this one. */
+  async function getIt(where: DictateWhere, ask: boolean, known: string | null) {
+    endFollow();
+    const mine = following;
+    const live = () => following === mine;
+    /** The download followed: by its id only once it is known (an older one of the same model
+     *  may still be in the list, finished or cancelled); before, the model's unfinished one. */
+    let id = known;
+    let repo: string | null = null;
+    const current = () => {
+      const groups = useDownloads.getState().groups;
+      return id !== null ? groups.find((g) => g.id === id) : groups.find((g) => g.repo === repo && unfinished(g));
+    };
+    const me: Follow = {
+      where,
+      show: () => {
+        if (live()) set({ notice: progressNotice(me.where, current()) });
+      },
+      stop: () => undefined,
+    };
+    follow = me;
+    const release = () => {
+      if (follow === me) follow = null;
+    };
+    const say = (notice: DictateNotice) => {
+      release();
+      set({ notice });
+    };
+
+    if (!get().status?.offer) await get().refresh();
+    if (!live()) return;
+    let status = get().status;
+    if (!status?.offer) return say({ where: me.where, kind: "error", text: DICTATE.noOffer });
+    if (status.installed) return say({ where: me.where, kind: "info", text: DICTATE.ready });
+    const offer = status.offer;
+    repo = offer.repo;
+    me.show();
+    if (ask) {
+      try {
+        id = await commands.download(offer.catalogId);
+      } catch (err) {
+        // Not said once dismissed or replaced: a dismissed line stays hidden.
+        if (live()) say(failedNotice(me.where, err));
+        return;
+      }
+      if (!live()) return;
+    }
+
+    // The app's downloads are heard while this follows, whatever view has been opened.
+    const stopListening = followDownloads();
+    const end = await new Promise<FollowEnd | null>((resolve) => {
+      let over = false;
+      let seen = false;
+      let unsubscribe: () => void = () => undefined;
+      const finish = (how: FollowEnd | null) => {
+        if (over) return;
+        over = true;
+        unsubscribe();
+        stopListening();
+        resolve(how);
+      };
+      const check = () => {
+        if (!live()) return finish(null);
+        const g = current();
+        if (g === undefined) {
+          // Not heard of yet: still on its way. Heard of and gone: the list was read again
+          // without it (cancelled), so it is over.
+          if (seen) finish({ how: "stopped" });
+          else me.show();
+          return;
+        }
+        seen = true;
+        if (g.status === "done") finish({ how: "done" });
+        else if (g.status === "error") finish({ how: "failed", error: g.error });
+        else if (g.status === "cancelled") finish({ how: "stopped" });
+        else me.show();
+      };
+      unsubscribe = useDownloads.subscribe(check);
+      me.stop = () => finish(null);
+      check();
+    });
+    if (end === null || !live()) return;
+    release();
+    if (end.how === "failed") return void set({ notice: failedNotice(me.where, end.error) });
+    await get().refresh();
+    if (!live()) return;
+    if (end.how === "done" && !get().status?.installed) {
+      // The app may count it as installed a moment after its download says done.
+      await new Promise((resolve) => setTimeout(resolve, READY_AGAIN_MS));
+      if (!live()) return;
+      await get().refresh();
+      if (!live()) return;
+    }
+    status = get().status;
+    if (status?.installed) set({ notice: { where: me.where, kind: "info", text: DICTATE.ready } });
+    else set({ notice: needModelNotice(status, me.where) });
+  }
+
   return {
     status: null,
     phase: "idle",
@@ -244,8 +407,17 @@ export const useDictate = create<DictateState>()((set, get) => {
       const status = get().status;
       if (!status?.installed) {
         set({ phase: "idle", where: null, notice: needModelNotice(status, where) });
+        // A download on its way stays in the line, now under this box: the one followed, or
+        // one started elsewhere (Voice's card), followed from now on.
+        const g = groupOf(status);
+        if (follow !== null) {
+          follow.where = where;
+          follow.show();
+        } else if (g && unfinished(g) && g.status !== "paused") void getIt(where, false, g.id);
         return;
       }
+      // Recording now: no follow's late line takes the place of this press's.
+      endFollow();
       let rec: Recorder;
       try {
         rec = await makeRecorder(() => {
@@ -299,69 +471,7 @@ export const useDictate = create<DictateState>()((set, get) => {
     },
 
     async getModel(where) {
-      const mine = ++following;
-      if (!get().status?.offer) await get().refresh();
-      let status = get().status;
-      if (!status?.offer) {
-        set({ notice: { where, kind: "error", text: DICTATE.noOffer } });
-        return;
-      }
-      if (status.installed) {
-        set({ notice: { where, kind: "info", text: DICTATE.ready } });
-        return;
-      }
-      const offer = status.offer;
-      const size = formatBytes(offer.sizeBytes);
-      const running = () =>
-        useDownloads.getState().groups.find((g) => g.repo === offer.repo && g.status !== "done" && g.status !== "cancelled")?.id ?? null;
-      let group: string | null = status.downloadGroup ?? running();
-      const show = () =>
-        set({
-          notice: {
-            where,
-            kind: "downloading",
-            text: DICTATE.gettingModel(percentOf(useDownloads.getState().groups, group, offer.repo)),
-          },
-        });
-      show();
-      if (group === null) {
-        try {
-          group = await commands.download(offer.catalogId);
-        } catch (err) {
-          if (following === mine) set({ notice: { where, kind: "needModel", text: `${failureText(err)} ${DICTATE.needModel(size)}` } });
-          return;
-        }
-      }
-      // Follows the download: the line's percent moves with it; it ends done or cancelled.
-      await new Promise<void>((resolve) => {
-        const settled = (): "done" | "cancelled" | null => {
-          const groups = useDownloads.getState().groups;
-          const g = groups.find((x) => x.id === group) ?? groups.find((x) => x.repo === offer.repo);
-          return g && (g.status === "done" || g.status === "cancelled") ? g.status : null;
-        };
-        const unsubscribe = useDownloads.subscribe(() => {
-          if (following !== mine) {
-            unsubscribe();
-            resolve();
-            return;
-          }
-          if (settled() !== null) {
-            unsubscribe();
-            resolve();
-          } else if (get().notice?.kind === "downloading") show();
-        });
-        if (settled() !== null) {
-          unsubscribe();
-          resolve();
-        }
-      });
-      if (following !== mine) return;
-      await get().refresh();
-      status = get().status;
-      // Dismissed meanwhile: the download went on, the line stays hidden.
-      if (get().notice?.kind !== "downloading") return;
-      if (status?.installed) set({ notice: { where, kind: "info", text: DICTATE.ready } });
-      else set({ notice: { where, kind: "needModel", text: DICTATE.needModel(size) } });
+      await getIt(where, true, null);
     },
 
     async transcribeFile(file) {
@@ -378,6 +488,8 @@ export const useDictate = create<DictateState>()((set, get) => {
     },
 
     dismissNotice() {
+      // A download followed goes on, with its line hidden from now on.
+      endFollow();
       if (get().notice !== null) set({ notice: null });
     },
 

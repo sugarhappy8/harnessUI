@@ -39,7 +39,8 @@ type Asked = { n: number; query: string; results: VoiceSearchResult[] | null; er
 
 /** Get models, Voice's full view; VoiceView draws it while `getModelsOpen`. */
 export function GetModelsView() {
-  const hasSpeech = useDictate((s) => s.status?.offer != null);
+  // The hint points at the speech model above while it is offered and not on this computer.
+  const hasSpeech = useDictate((s) => s.status?.offer != null && s.status.installed == null);
   const titleId = useId();
   const sendsId = useId();
   const showGetModels = useVoice((s) => s.showGetModels);
