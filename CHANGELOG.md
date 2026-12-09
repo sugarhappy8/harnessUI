@@ -2,7 +2,7 @@
 
 All notable changes, by milestone. Dates are UTC.
 
-## 0.4.1 (2026-12-08)
+## 0.4.1 (2026-12-09)
 
 Talk with the model, and a fix for getting the speech model. The owner asked: "please i wanna talk back and forth with in chat if i download a voice model", and found a bug: after downloading Chatterbox Turbo and another voice from the chat's *Get the speech model*, the microphone still did not work. Voice models make the app speak; the microphone needs the speech model, which that page listed after the voices. This release fixes that and adds **Talk**, a spoken back-and-forth in the chat.
 
@@ -21,7 +21,7 @@ Talk with the model, and a fix for getting the speech model. The owner asked: "p
 - **Tests wait longer for slow screens.** The app's interface tests now wait up to 4 seconds for something to appear, so a busy build machine does not fail them.
 
 ### Known limits
-- **Talk has not been tried with a real microphone or speakers.** It was built and tested with simulated microphones and made-up test sound only; the builder could not try it on a real computer. The owner's own try is the first real one, and the release waits for it.
+- **Talk has not been tried with a real microphone or speakers by its builder.** It was built and tested with simulated microphones and made-up test sound only. If it cuts you off, misses the end of what you say, or the reply interrupts itself, please say so: those limits are the ones below.
 - **Echo: headphones work best.** With speakers, the microphone can hear the reply. While the app speaks, Talk uses a stricter bar before it treats a sound as you (louder and longer), and drops a very short sound heard then, so the reply should not interrupt itself; but a quiet voice may need to speak up to interrupt, and loud speakers may still be heard. Headphones avoid both.
 - **Hearing when you stop talking has limits.** A held note or a steady drone longer than about 4.5 seconds is ignored as noise. In a very loud room the circle may say "Hearing you" for a moment when no one speaks. A fan switching on in the middle of a sentence can lose that sentence. In a very noisy room Talk may not hear you stop and send at 60 seconds instead.
 - **Words the speech model invents in silence.** Speech models sometimes turn a cough or silence into "Thank you." or "you". Talk drops a short sound whose only words are one of a short list ("Thank you.", "Thanks", "Bye", "Okay" and a few more), but that list is a guess, not yet checked on real recordings.
