@@ -25,11 +25,13 @@ vi.mock("../studio/api");
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 
 const api = await import("./api");
-const { KOKORO, models, repoDetail, RESULTS } = await import("./testing/fixtures");
+const { APACHE, KOKORO, models, repoDetail, RESULTS } = await import("./testing/fixtures");
 const { click, downloadListener, flush, showVoice } = await import("./testing/voice");
 const { useStudio } = await import("../../store/studio");
 const { useVoice } = await import("../../store/voice");
 const { useDownloads } = await import("../../store/downloads");
+const { useDictate } = await import("../../store/dictate");
+const { DICTATE, VOICE } = await import("../../lib/words");
 
 const STUDIO = useStudio.getState();
 const INITIAL = useVoice.getState();
@@ -53,6 +55,7 @@ beforeEach(() => {
   useStudio.setState(STUDIO, true);
   useVoice.setState(INITIAL, true);
   useDownloads.setState({ groups: [] });
+  useDictate.setState({ status: null });
   ipc.listDownloads.mockResolvedValue([]);
   ipc.onDownloadProgress.mockImplementation(downloadListener({}));
   ipc.hubTokenStatus.mockResolvedValue({ saved: false, account: null });
@@ -106,6 +109,56 @@ describe("Get models' search", () => {
     expect(view.getByRole("heading", { name: "Found on Hugging Face" })).toBeTruthy();
     expect(view.queryByRole("heading", { name: "Suggested" })).toBeNull();
     expect(view.getAllByRole("article")).toHaveLength(RESULTS.length);
+  });
+
+  it("puts the speech model above Suggested, with a hint under Suggested that says what each is for", async () => {
+    useDictate.setState({
+      status: {
+        offer: {
+          catalogId: "qwen3-asr-0.6b-q8",
+          name: "Qwen3-ASR 0.6B",
+          why: "Turns your speech into text",
+          languagesNote: "30 languages",
+          sizeBytes: 1_019_142_080,
+          repo: "ggml-org/Qwen3-ASR-0.6B-GGUF",
+          licence: APACHE,
+        },
+        installed: null,
+        downloadGroup: null,
+      },
+    });
+    const view = await openGetModels();
+    const speech = view.getByRole("heading", { name: DICTATE.card.title });
+    const suggested = view.getByRole("heading", { name: "Suggested" });
+    expect(speech.compareDocumentPosition(suggested) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    view.getByText(VOICE.getModels.suggestedHint);
+  });
+
+  it("leaves the hint out once the speech model is on this computer", async () => {
+    useDictate.setState({
+      status: {
+        offer: {
+          catalogId: "qwen3-asr-0.6b-q8",
+          name: "Qwen3-ASR 0.6B",
+          why: "Turns your speech into text",
+          languagesNote: "30 languages",
+          sizeBytes: 1_019_142_080,
+          repo: "ggml-org/Qwen3-ASR-0.6B-GGUF",
+          licence: APACHE,
+        },
+        installed: { catalogId: "qwen3-asr-0.6b-q8", name: "Qwen3-ASR 0.6B" },
+        downloadGroup: null,
+      },
+    });
+    const view = await openGetModels();
+    view.getByRole("heading", { name: DICTATE.card.title });
+    expect(view.queryByText(VOICE.getModels.suggestedHint)).toBeNull();
+  });
+
+  it("leaves the hint out when no speech model is offered", async () => {
+    useDictate.setState({ status: { offer: null, installed: null, downloadGroup: null } });
+    const view = await openGetModels();
+    expect(view.queryByText(VOICE.getModels.suggestedHint)).toBeNull();
   });
 
   it("puts \"Top pick\" on the first suggested model only, under the same heading (0.4.0)", async () => {

@@ -568,6 +568,17 @@ describe("where a chat opens (0.3.0 P1)", () => {
     expect(jump()).toBeNull();
   });
 
+  it("stays at its end when the box under it grows (0.4.1 T5: the talk panel takes the box's place)", () => {
+    show(chat());
+    expect(g.top).toBe(600);
+    // The scroller itself is shorter now: the browser calls the observers watching it.
+    g.client = 330;
+    act(() => {
+      for (const o of observers) if (o.targets.includes(scroller())) o.callback([], {} as ResizeObserver);
+    });
+    expect(g.top).toBe(670);
+  });
+
   it("stops following for a person who scrolls up while a reply is written, even a little", () => {
     useApp.setState({ activeChatId: 1, detail: chat(), generation: writing, turnNotes: null, error: null, approvals: [] });
     render(<ChatView />);

@@ -192,6 +192,18 @@ the real microphone when the button is pressed.
 - `?dictate=quiet`: every recording is heard as silence, in the backend's words.
 - `?dictate=nooffer`: the catalog offers no speech model, so Get models shows no card for it.
 
+## Talk (0.4.1)
+
+The Talk button sits beside the microphone in the chat box; pressing it puts the talk panel in
+the box's place. The page has no microphone, so only "needs" is driven through the UI:
+`?dictate=none&voice=none` and the Talk button list the speech model and a voice model, each with
+Download. The phases after it are set in the store as Talk would set them, with nothing listening:
+`__preview.showTalk(phase)` (`listening`, `hearing`, `turning`, `thinking`, `speaking`,
+`waiting`, `paused`, `failed` for a pause with a reason, or `checking`); End ends it.
+`__preview.useTalk` is the store. The `t-*` screens of `shoot.mjs` take the button and each phase
+at 1200x800, 1024x768 and 720x480, with motion on (the circle at its size for the level), and
+`t-hearing-still-*` with reduced motion (colour only): `--only 't-*'`.
+
 ## Run it
 
 From the repo, with `node_modules` installed:
@@ -203,7 +215,8 @@ npm run preview:pairs -- .cache/preview/before .cache/preview/after   # -> .cach
 pkill -f "e2e/preview/vite.config.ts"
 ```
 
-`shoot.mjs [--only ids] [--themes light,dark] [--scale 2] [--out DIR] [--base URL] [--strict]`.
+`shoot.mjs [--only ids] [--themes light,dark] [--scale 2] [--out DIR] [--base URL] [--strict]`
+(an id ending in `*` takes every screen whose id starts with what comes before it).
 The default output is `.cache/preview/after`, at 1280x800 and scale 2.
 
 After each screen the script records the **commands the mock did not answer**, whether the page

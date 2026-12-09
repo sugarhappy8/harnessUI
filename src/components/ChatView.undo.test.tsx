@@ -1,7 +1,8 @@
 // [0.4.0 B1] Regenerate and Edit and resend over a reply that changed files ask first, and list
 // the files; a reply that changed nothing runs at once.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { render } from "../lib/testing/renderWithUi";
 import type { ChatDetail, MessageDto, RuntimeStatus, TurnStreamEvent } from "../lib/types";
 import { AGAIN, UNDO } from "../lib/words";
 

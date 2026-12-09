@@ -655,7 +655,14 @@ export const useVoice = create<VoiceState>()((set, get) => {
     ]);
     // The preferences first: the model to start on is theirs.
     set({ voices, prefs });
+    // A model the store chose before this first read (Talk read the models while Voice was not
+    // open, and could not read the preferences) is kept, as it is installed; with no default
+    // saved yet it becomes the default, as the first run's rule says (re-review N-1). A default
+    // the person saved is never written over.
+    const chosen = get().modelId;
     await readModels();
+    const now = get();
+    if (chosen !== null && now.modelId === chosen && prefs.defaultModelId === null) saveDefault(chosen, prefs, now.models);
     set((s) => ({
       loaded: true,
       voice: startingVoice(prefs, s.models?.installed.find((m) => m.id === s.modelId)),
@@ -926,8 +933,11 @@ export function followVoice(): () => void {
   let stopped = false;
   const again = () => {
     const s = useVoice.getState();
-    // Before the first read, that read lists the models as they are.
     if (s.loaded) s.refreshModels().catch(s.fail);
+    // Read already without Voice opened (Talk's needs, a download it started: 0.4.1 I-2): read
+    // again, so what waits on them (Talk starting by itself) sees the model arrive. Not Voice's
+    // read, so a failure is no banner. With nothing read yet, Voice's first read lists them.
+    else if (s.models !== null) s.refreshModels().catch((e: unknown) => console.warn("Voice: the models could not be read again", e));
   };
   const stops = [
     listenInEffect(() =>

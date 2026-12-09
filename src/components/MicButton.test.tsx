@@ -65,7 +65,7 @@ function Box(props: { onSend?: () => void }) {
   );
 }
 
-let api: { status: ReturnType<typeof vi.fn>; transcribe: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn> };
+let api: { status: ReturnType<typeof vi.fn>; download: ReturnType<typeof vi.fn>; transcribe: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn> };
 let recorders: { stop: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn> }[];
 
 beforeEach(() => {
@@ -73,6 +73,7 @@ beforeEach(() => {
     status: vi.fn(() => Promise.resolve(READY)),
     transcribe: vi.fn(() => Promise.resolve({ text: "and goodbye" })),
     cancel: vi.fn(() => Promise.resolve()),
+    download: vi.fn(() => Promise.resolve("g1")),
   };
   setDictateApi(api as unknown as DictateApi);
   recorders = [];
@@ -115,7 +116,7 @@ describe("MicButton", () => {
     await waitFor(() => expect(document.activeElement).toBe(box));
   });
 
-  it("with no speech model, says where to get it and opens Voice's Get models", async () => {
+  it("with no speech model, says what it is and gets it in place, not in Voice", async () => {
     api.status.mockResolvedValue({ ...READY, installed: null });
     render(<Box />);
     const opened = vi.fn();
@@ -123,10 +124,39 @@ describe("MicButton", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: DICTATE.button.speak })));
     expect(recorders).toHaveLength(0);
     expect(screen.getByText(DICTATE.needModel("1.0 GB"))).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: DICTATE.getModel }));
-    expect(opened).toHaveBeenCalledTimes(1);
-    expect((opened.mock.calls[0]![0] as CustomEvent).detail).toBe("models");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: DICTATE.getModel })));
+    expect(api.download).toHaveBeenCalledWith(OFFER.catalogId);
+    expect(opened).not.toHaveBeenCalled();
+    const line = screen.getByText(DICTATE.gettingModel(null));
+    expect(line.className).toContain("text-fg-muted");
+    expect(screen.queryByRole("button", { name: DICTATE.getModel })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: DICTATE.dismiss }));
+    expect(screen.queryByText(DICTATE.gettingModel(null))).toBeNull();
     window.removeEventListener("app:open-voice", opened);
+  });
+
+  it("says a download that failed in danger's colour, with Try again that asks for it again", async () => {
+    api.status.mockResolvedValue({ ...READY, installed: null });
+    api.download.mockRejectedValueOnce({ code: "network", message: "Hugging Face could not be reached.", nextStep: "Check your connection." });
+    render(<Box />);
+    await act(async () => useDictate.getState().getModel("chat"));
+    const text = DICTATE.getModelFailed("Hugging Face could not be reached. Check your connection.");
+    expect(screen.getByText(text).className).toContain("text-danger");
+    expect(screen.queryByRole("button", { name: DICTATE.getModel })).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: DICTATE.tryAgain })));
+    expect(api.download).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(DICTATE.gettingModel(null))).toBeTruthy();
+    act(() => useDictate.getState().dismissNotice());
+  });
+
+  it("says a paused download with Resume, which asks for it again", async () => {
+    render(<Box />);
+    act(() => useDictate.setState({ notice: { where: "chat", kind: "paused", text: DICTATE.modelPaused(34) } }));
+    expect(screen.getByText(DICTATE.modelPaused(34)).className).toContain("text-fg-muted");
+    api.status.mockResolvedValue({ ...READY, installed: null });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: DICTATE.resume })));
+    expect(api.download).toHaveBeenCalledWith(OFFER.catalogId);
+    act(() => useDictate.getState().dismissNotice());
   });
 
   it("is off while another box turns its words into text", () => {

@@ -2,7 +2,8 @@
 // answers: a message the app refuses stays in the box (and an edit in its edit box) with the
 // reason in the error line above, and a Stop the app could not do says so.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { render } from "../lib/testing/renderWithUi";
 import type { ApprovalRequest, ChatDetail, ErrorInfo, MessageDto, RuntimeStatus, TurnStreamEvent } from "../lib/types";
 import { CHAT_WORDS } from "../lib/words";
 import { RUN } from "./studio/fixtures/models";

@@ -101,6 +101,7 @@ describe("the composer", () => {
       status: () => Promise.resolve({ offer: null, installed: { catalogId: "x", name: "x" }, downloadGroup: null }),
       transcribe: () => Promise.resolve({ text: "Good evening." }),
       cancel: () => Promise.resolve(),
+      download: () => Promise.resolve("g1"),
     });
     setRecorderFactory(() =>
       Promise.resolve({ stop: () => Promise.resolve(new Int16Array(16_000).fill(9)), cancel: () => undefined, seconds: () => 0 }),

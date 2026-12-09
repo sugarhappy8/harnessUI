@@ -1,7 +1,8 @@
 // [0.4.0 A3] The chat with its real message box while the model loads: Send is on, the message
 // waits and goes out once the model is ready; a load that fails sends nothing.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { render } from "../lib/testing/renderWithUi";
 import type { ChatDetail, RuntimeStatus, TurnStreamEvent } from "../lib/types";
 import { COMPOSER_WORDS } from "../lib/words";
 

@@ -1,0 +1,895 @@
+// Talk mode (0.4.1, design section 2): a spoken conversation in the open chat.
+//
+// One Talk is the time from `start()` to `end()`. It first checks what it needs (the speech
+// model, a voice model, a chat model for the open chat) and, with something missing, says what
+// (`needs`) and starts by itself once all of it is there. Then, one at a time:
+//
+//   listening -> hearing -> turning -> thinking -> speaking -> listening ...
+//
+// - listening / hearing: the microphone (src/lib/talk/listener.ts, opened once) hears the room;
+//   `start` is someone speaking, `cancel` a sound too short to be words, `end` / `limit` an
+//   utterance.
+// - turning: the utterance goes to the app's own speech engine (`dictate_transcribe`, one request
+//   at a time, through store/dictate.ts's commands); nothing new is heard meanwhile. No words (the
+//   engine's `dictate_nothing_heard`, or only a "[BLANK_AUDIO]" kind of marker): back to
+//   listening, nothing sent, no pause.
+// - thinking: the words are sent in the open chat (`useApp.send`); nothing is heard until the
+//   reply speaks.
+// - speaking: the reply is read aloud as it is written (store/readAloud.ts, `talkFollow`), with
+//   the detector's higher bar to start (`setStrict`) from its first sound until 300 ms after the
+//   reading ends, so its own sound from the speakers does not interrupt it. Someone speaking over
+//   it anyway (`start`), or a tap on the circle, interrupts it: the reading and the reply stop,
+//   and what they say is heard (a tap: listening).
+// - waiting: an approval card for this chat is on screen. Nothing is heard until every card is
+//   answered by click; then it goes back to where it was. Nothing heard ever answers a card.
+// - A reply started in Talk's chat some other way (Regenerate, Continue, one already running when
+//   Talk starts) is taken on as Talk's own: thinking, then speaking. Whatever read aloud plays, the
+//   higher bar is on while it plays and 300 ms after. What follows a reply (paused on a failure,
+//   or listening) is decided in one place (`settle`), whichever is heard first: the reply's end
+//   or its reading's. A reading stopped by the person lets the reply go on on screen and listens.
+// - A tap while turning does nothing (the words on their way are kept); a transcription that does
+//   not answer in 60 s pauses Talk.
+// - paused: 60 s of listening with nothing said, or a failure (the microphone, the speech engine,
+//   the send, the reply, the voice): the microphone is let go, `line` says why and `pausedBy`
+//   names it for the panel. A tap starts again (checking the needs again). A failure never
+//   repeats by itself.
+//
+// Talk ends (the microphone let go, the transcription cancelled, the reading stopped; a reply on
+// its way keeps being written on screen) on `end()` (End, Esc), another chat, leaving the chat
+// view, or opening Models → Compare. Every async answer of an earlier Talk or of a Talk that
+// paused since acts on nothing (`epoch`).
+//
+// The mic button and Talk exclude each other. Nothing heard or said is written or logged here:
+// each utterance is dropped once it is turned into text, and the words go only into the chat.
+import { create } from "zustand";
+import { RecorderError } from "../lib/dictate/recorder";
+import { makeListener, type Listener } from "../lib/talk/listener";
+import type { VadEvent } from "../lib/talk/vad";
+import type { ErrorInfo } from "../lib/types";
+import { formatBytes } from "../lib/format";
+import { DICTATE, TALK } from "../lib/words";
+import { toErrorInfo, turnChatId, useApp } from "./app";
+import { dictateCommands, noticeText, setMicTaken, useDictate } from "./dictate";
+import { editDraft } from "./drafts";
+import { onReadingEnded, onReadingStarted, talkFollow, useReadAloud, type ReadingEnd } from "./readAloud";
+import { useStudio } from "./studio";
+import { useVoice } from "./voice";
+
+export type TalkPhase =
+  | "off"
+  | "checking"
+  | "needs"
+  | "listening"
+  | "hearing"
+  | "turning"
+  | "thinking"
+  | "speaking"
+  | "waiting"
+  | "paused";
+
+/** What Talk needs before it starts. */
+export type TalkNeedKind = "speech" | "voice" | "chat";
+
+export interface TalkNeed {
+  need: TalkNeedKind;
+  /** The download's size, when known: the offered speech model's, the first suggested voice
+   *  model's. `null` for the chat model (the model picker chooses it). */
+  sizeBytes: number | null;
+  /** The catalog id `getNeed` downloads (`null`: none offered, and for the chat model). */
+  catalogId: string | null;
+  /** The panel's line for it (`TALK.needSpeech` / `needVoice`, or why the chat can't send). */
+  line: string;
+}
+
+/** Why Talk paused: 60 s with nothing said, a reply it did not send still being written, the speech
+ *  engine too slow to answer, or something that failed (the microphone, the speech engine, the
+ *  send, the reply, the voice). */
+export type TalkPause = "idle" | "busy" | "timeout" | "failure";
+
+export interface TalkState {
+  phase: TalkPhase;
+  /** Why it paused while `phase` is "paused"; `null` otherwise. */
+  pausedBy: TalkPause | null;
+  /** The microphone's level, 0..1, as the detector gives it (not smoothed). */
+  level: number;
+  /** The panel's one line: what it is doing, or why it paused. */
+  line: string;
+  /** What is missing while `phase` is "needs" (`[]` otherwise). */
+  needs: TalkNeed[];
+  /** The chat Talk talks in; `null` while off (or until a first send makes the chat). */
+  chatId: number | null;
+  /** Starts Talk (or again, from paused or needs): checks the needs, then listens. Does nothing
+   *  while the mic button records or turns speech into text. */
+  start(): Promise<void>;
+  /** Ends Talk: lets the microphone go, cancels a transcription, stops the reading. */
+  end(): void;
+  /** The circle: interrupts the reply (speaking, thinking) and listens; from paused or needs,
+   *  starts again. Nothing otherwise: while turning, the words on their way are kept (T5 M2). */
+  tap(): void;
+  /** One need's button: the speech model downloads in place (`useDictate.getModel`), the first
+   *  suggested voice model starts downloading (`useVoice.downloadSuggested`). The chat model is
+   *  chosen in the model picker, which the panel opens itself: nothing here. */
+  getNeed(need: TalkNeedKind): Promise<void>;
+  /** The chat box's own reason it can't send now (ChatView's `disabledReason`, or the hold while a
+   *  model loads), `null` when it can: Talk needs a chat model until it is `null`. */
+  setChatBlock(reason: string | null): void;
+}
+
+/** Listening this long with nothing said pauses Talk and lets the microphone go. */
+export const IDLE_MS = 60_000;
+/** The higher bar to start stays this long after the reading ends (its echo's tail). */
+export const STRICT_TAIL_MS = 300;
+/** Words to send while a reply is still ending (the one just interrupted) wait this long for it. */
+export const QUIET_WAIT_MS = 10_000;
+/** A transcription that has not answered after this long pauses Talk. */
+export const TURNING_TIMEOUT_MS = 60_000;
+
+/** Counts Talks begun, paused and ended: an answer for an earlier count acts on nothing. */
+let epoch = 0;
+let ctrl: AbortController | null = null;
+let listener: Listener | null = null;
+/** The transcription on its way, for `cancel`. */
+let request: string | null = null;
+let lastId = 0;
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
+let turningTimer: ReturnType<typeof setTimeout> | null = null;
+let strictTimer: ReturnType<typeof setTimeout> | null = null;
+/** The phase an approval card interrupted. */
+let before: TalkPhase | null = null;
+/** What ends Talk and what it follows, from `start()` (from off) to `end()`. */
+let watching: (() => void)[] = [];
+/** Lets go of the wait for a reply to end (`quiet`), while one is on its way. */
+let quietStop: (() => void) | null = null;
+/** What re-checks the needs, while `phase` is "needs". */
+let needWatch: (() => void)[] = [];
+let chatBlock: string | null = null;
+/** Whether the listener has the higher bar on now, and whether the utterance under way began
+ *  with it on. */
+let strictOn = false;
+let strictStart = false;
+/** Talk's send is on its way (`useApp.send` has not answered): a failure then is the send's. */
+let sending = false;
+/** Counts Talk's sends; `failedSend` is the one a failure paused Talk for while it was on its way
+ *  (`settle`, as the app says the refusal), so its words are kept once the send answers. */
+let sendCount = 0;
+let failedSend: number | null = null;
+/** Talk's reply: the one its send started, or one started in its chat some other way (Regenerate,
+ *  Continue, or one already running when Talk started) that it took on, until what comes after
+ *  it is decided (`settle`). Not one it interrupted, still ending: that one's end says nothing.
+ *  `errorSeen`: the app's error line as it was while the reply ran (an error set then is not the
+ *  reply's); `readingOver`: Read aloud said the reading of it is over. */
+interface Turn {
+  since: number | null;
+  errorSeen: ErrorInfo | null;
+  readingOver: boolean;
+}
+let turn: Turn | null = null;
+/** Counts utterances and interrupts (tap, voice, a reply taken on): words heard for an earlier
+ *  count are never sent. */
+let utter = 0;
+
+/** What a speech engine makes up from a short sound with no words in it (a cough, a door, the
+ *  tail of the reply's own echo), normalised (`normaliseWords`). Dropped from an utterance under
+ *  `SHORT_UTTERANCE_MS`; never from a longer one. */
+export const HALLUCINATIONS: readonly string[] = [
+  "thank you",
+  "thanks",
+  "thank you so much",
+  "thanks for watching",
+  "you",
+  "bye",
+  "okay",
+  "music",
+  "applause",
+  "blank audio",
+  "silence",
+];
+/** An utterance shorter than this whose words are one of `HALLUCINATIONS` is dropped. */
+export const SHORT_UTTERANCE_MS = 1500;
+/** An utterance that started under the higher bar (over the reply, or its echo's tail) shorter
+ *  than this with fewer than two words is dropped: most likely the reply's own sound. */
+export const SHORT_BARGE_IN_MS = 800;
+const SAMPLE_RATE = 16_000;
+
+/** Lowercase, with punctuation, brackets and extra spaces taken out: "[BLANK_AUDIO]" ->
+ *  "blank audio", " Thank you. " -> "thank you". */
+export function normaliseWords(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+/** Whether words `text` heard in an utterance of `ms` are not to be sent: none, made up from a
+ *  short sound, or (`strictStart`: it began under the higher bar) a short one of under two words. */
+export function dropWords(text: string, ms: number, strictStart: boolean): boolean {
+  const words = cleanWords(text);
+  if (words === "") return true;
+  if (ms < SHORT_UTTERANCE_MS && HALLUCINATIONS.includes(normaliseWords(words))) return true;
+  if (strictStart && ms < SHORT_BARGE_IN_MS && normaliseWords(words).split(" ").length < 2) return true;
+  return false;
+}
+
+/** The sounds the speech engine writes for no words, as the whole of its text. */
+const MARKER = /\[\s*(blank[_ ]audio|silence|no speech|inaudible|music|noise|sound)\s*\]|\(\s*(blank[_ ]audio|silence|no speech|inaudible|music|noise|sound)\s*\)|\*\s*(silence|music|noise)\s*\*/gi;
+
+/** The words of a transcription, without the engine's markers for no words; "" for none. */
+export function cleanWords(text: string): string {
+  const words = text.replace(MARKER, " ").replace(/\s+/g, " ").trim();
+  // Punctuation alone ("." or "...") is no words either.
+  return /[\p{L}\p{N}]/u.test(words) ? words : "";
+}
+
+/** The microphone's failure in DICTATE's words. */
+function micWords(err: unknown): string {
+  return err instanceof RecorderError ? (noticeText(err) ?? DICTATE.micFailed) : DICTATE.micFailed;
+}
+
+/** An error's message and next step. */
+function errorWords(e: ErrorInfo | null | undefined): string {
+  if (!e) return "";
+  return e.nextStep ? `${e.message} ${e.nextStep}` : e.message;
+}
+
+function clearIdle(): void {
+  if (idleTimer !== null) clearTimeout(idleTimer);
+  idleTimer = null;
+}
+
+function clearStrict(): void {
+  if (strictTimer !== null) clearTimeout(strictTimer);
+  strictTimer = null;
+}
+
+function strict(on: boolean): void {
+  clearStrict();
+  strictOn = on;
+  listener?.setStrict(on);
+}
+
+/** Hearing on (start, end, cancel and limit passed on) or off (levels only). */
+function hear(on: boolean): void {
+  listener?.pauseHearing(!on);
+}
+
+/** Lets the microphone go, cancels the transcription, clears the timers. */
+function letGo(): void {
+  clearIdle();
+  clearStrict();
+  ctrl?.abort();
+  ctrl = null;
+  listener?.close();
+  listener = null;
+  cancelTurning();
+  quietStop?.();
+  before = null;
+  sending = false;
+  turn = null;
+  utter += 1;
+  strictOn = false;
+  strictStart = false;
+}
+
+/** Cancels the transcription on its way, if any. */
+function cancelTurning(): void {
+  if (turningTimer !== null) clearTimeout(turningTimer);
+  turningTimer = null;
+  if (request !== null) void dictateCommands().cancel(request).catch(() => undefined);
+  request = null;
+}
+
+/** The transcription on its way answered: nothing left to cancel or to time out. */
+function turned(): void {
+  if (turningTimer !== null) clearTimeout(turningTimer);
+  turningTimer = null;
+  request = null;
+}
+
+/** The speech engine's answer for a sound with no words in it (src-tauri/src/dictate/errors.rs). */
+const NOTHING_HEARD = "dictate_nothing_heard";
+
+/** The newest message the open chat has stored (0 with none). */
+function newestStored(): number {
+  return Math.max(0, ...(useApp.getState().detail?.messages ?? []).map((m) => m.id));
+}
+
+function newTurn(since: number | null | undefined): Turn {
+  return { since: since ?? newestStored(), errorSeen: useApp.getState().error, readingOver: false };
+}
+
+function stopNeedWatch(): void {
+  for (const stop of needWatch) stop();
+  needWatch = [];
+}
+
+function stopWatching(): void {
+  for (const stop of watching) stop();
+  watching = [];
+}
+
+/** The chat box's reason it can't send, as Talk sees it: the box's own when it said one, else
+ *  no model for the open chat (or, with none open, no model loaded to start one with). */
+function chatReason(): string | null {
+  if (chatBlock !== null) return chatBlock;
+  const { detail, runtime } = useApp.getState();
+  if (detail) return detail.chat.modelRef ? null : TALK.needChat;
+  return runtime?.state === "ready" || runtime?.state === "starting" ? null : TALK.needChat;
+}
+
+/** What is missing now, from what the stores know. */
+function currentNeeds(): TalkNeed[] {
+  const needs: TalkNeed[] = [];
+  const status = useDictate.getState().status;
+  if (!status?.installed) {
+    const size = status?.offer?.sizeBytes ?? null;
+    needs.push({
+      need: "speech",
+      sizeBytes: size,
+      catalogId: status?.offer?.catalogId ?? null,
+      line: status?.offer ? TALK.needSpeech(size === null ? null : formatBytes(size)) : TALK.noSpeechOffer,
+    });
+  }
+  const models = useVoice.getState().models;
+  if (!models || models.installed.length === 0) {
+    const offer = models?.suggested.find((m) => m.installedId === null) ?? null;
+    needs.push({
+      need: "voice",
+      sizeBytes: offer?.sizeBytes ?? null,
+      catalogId: offer?.catalogId ?? null,
+      line: offer ? TALK.needVoice(formatBytes(offer.sizeBytes)) : TALK.noVoiceOffer,
+    });
+  }
+  const reason = chatReason();
+  if (reason !== null) needs.push({ need: "chat", sizeBytes: null, catalogId: null, line: reason });
+  return needs;
+}
+
+function sameNeeds(a: TalkNeed[], b: TalkNeed[]): boolean {
+  return a.length === b.length && a.every((n, i) => n.need === b[i]!.need && n.line === b[i]!.line && n.sizeBytes === b[i]!.sizeBytes);
+}
+
+/** Resolves `true` once no reply is being written, `false` after `ms`, or at once when Talk
+ *  pauses or ends (`letGo`: its subscription and timer are let go then, final review M-6). */
+function quiet(ms: number): Promise<boolean> {
+  if (turnChatId(useApp.getState()) === null) return Promise.resolve(true);
+  quietStop?.();
+  return new Promise((resolve) => {
+    const done = (ok: boolean) => {
+      clearTimeout(timer);
+      unsubscribe();
+      if (quietStop === stop) quietStop = null;
+      resolve(ok);
+    };
+    const stop = () => done(false);
+    const timer = setTimeout(stop, ms);
+    const unsubscribe = useApp.subscribe((s) => {
+      if (turnChatId(s) === null) done(true);
+    });
+    quietStop = stop;
+  });
+}
+
+/** Words heard and not sent (the send refused, or waiting too long for a reply to end) go into
+ *  the chat's draft, for the box to show when Talk ends (final review M-4): a draft already
+ *  written is kept, the words added on a new line. Kept only there, in memory, as typed words. */
+function keepWords(chatId: number | null, words: string): void {
+  editDraft(chatId, (d) => ({ ...d, text: d.text === "" ? words : `${d.text}${d.text.endsWith("\n") ? "" : "\n"}${words}` }));
+}
+
+export const useTalk = create<TalkState>()((set, get) => {
+  /** Moves to `phase` with its line; listening (re)starts the 60 s without speech. */
+  function go(phase: TalkPhase, line?: string): void {
+    clearIdle();
+    if (phase === "listening") {
+      const mine = epoch;
+      idleTimer = setTimeout(() => {
+        idleTimer = null;
+        if (epoch === mine && get().phase === "listening") pause(TALK.pausedIdle, "idle");
+      }, IDLE_MS);
+    }
+    set({ phase, pausedBy: null, line: line ?? lineOf(phase) });
+  }
+
+  function lineOf(phase: TalkPhase): string {
+    switch (phase) {
+      case "checking":
+        return TALK.checking;
+      case "needs":
+        return TALK.needs;
+      case "listening":
+        return TALK.listening;
+      case "hearing":
+        return TALK.hearing;
+      case "turning":
+        return TALK.turning;
+      case "thinking":
+        return TALK.thinking;
+      case "speaking":
+        return TALK.speaking;
+      case "waiting":
+        return TALK.waiting;
+      case "paused":
+        return TALK.paused;
+      default:
+        return "";
+    }
+  }
+
+  /** Pauses with `line` (`by`: why): the microphone let go, nothing on its way acts, the reading
+   *  stopped. */
+  function pause(line: string, by: TalkPause = "failure"): void {
+    const phase = get().phase;
+    if (phase === "off" || phase === "paused") return;
+    epoch += 1;
+    letGo();
+    // Off first, so the reading stopped here is not taken for the turn's end.
+    talkFollow(false);
+    if (phase !== "needs" && phase !== "checking") useReadAloud.getState().stop();
+    set({ phase: "paused", pausedBy: by, line, level: 0 });
+  }
+
+  /** Listening again (or, under an approval card, once it is answered). */
+  function toListening(): void {
+    if (get().phase === "waiting") {
+      before = "listening";
+      return;
+    }
+    hear(true);
+    go("listening");
+  }
+
+  /** Whether a reply is being written in Talk's chat. */
+  function running(): boolean {
+    const chatId = get().chatId;
+    return chatId !== null && turnChatId(useApp.getState()) === chatId;
+  }
+
+  /** Stops the reading and the reply, and hears what is said (`to`). */
+  function interrupt(to: "hearing" | "listening"): void {
+    const chatId = get().chatId;
+    utter += 1;
+    cancelTurning();
+    // The reply stopped here is not waited for any more: its end says nothing.
+    turn = null;
+    // The phase first: the reading stopped below is not the turn's end for `onReadingEnded`.
+    go(to);
+    useReadAloud.getState().stop();
+    // At once, not after the tail: the person is speaking over it.
+    strict(false);
+    hear(true);
+    const app = useApp.getState();
+    if (chatId !== null && turnChatId(app) === chatId) void app.stop(chatId);
+  }
+
+  /** A reply Talk did not send started in its chat (Regenerate, Continue, Edit and send, or one
+   *  running when Talk started): Talk takes it on as its own, as if it had sent it. */
+  function adopt(since: number | null | undefined): void {
+    const phase = get().phase;
+    if (phase !== "listening" && phase !== "hearing" && phase !== "turning") return;
+    utter += 1;
+    cancelTurning();
+    turn = newTurn(since);
+    go("thinking");
+    // Pausing during an utterance cancels it (the phase is set first).
+    hear(false);
+  }
+
+  /** Decides what follows Talk's reply once it is no longer written: a failure pauses; else,
+   *  once its reading is over (or with none on its way), listening again. The one place this is
+   *  decided, whichever is heard first: the reply's end or its reading's. */
+  function settle(): void {
+    const t = turn;
+    if (t === null) return;
+    const phase = get().phase;
+    if (phase !== "thinking" && phase !== "speaking" && phase !== "waiting") return;
+    if (running()) return;
+    const failure = turnFailure(t);
+    if (failure !== null) {
+      turn = null;
+      // The send's failure: whether the words were stored is known once `send` answers.
+      if (sending) failedSend = sendCount;
+      pause(sending ? TALK.sendFailed(errorWords(failure)) : TALK.replyFailed(errorWords(failure)));
+      return;
+    }
+    if (!t.readingOver && useReadAloud.getState().reading !== null) return;
+    turn = null;
+    toListening();
+  }
+
+  /** Why Talk's reply failed, if it did: an error the app said as it ended (one set while it ran
+   *  belongs to something else, such as a search), or a reply stored with an error. */
+  function turnFailure(t: Turn): ErrorInfo | null {
+    const s = useApp.getState();
+    if (s.error !== null && s.error !== t.errorSeen) return s.error;
+    const chatId = get().chatId;
+    if (s.detail?.chat.id !== chatId || chatId === null) return null;
+    const since = t.since ?? 0;
+    const failed = s.detail.messages.find((m) => m.role === "assistant" && m.id > since && m.status === "error");
+    return failed ? (failed.error ?? { code: "error", message: "", nextStep: "", details: "" }) : null;
+  }
+
+  /** Opens the microphone and listens. */
+  async function open(mine: number): Promise<void> {
+    stopNeedWatch();
+    set({ phase: "checking", pausedBy: null, line: TALK.checking, needs: [] });
+    talkFollow(true);
+    const c = new AbortController();
+    ctrl = c;
+    let l: Listener;
+    try {
+      l = await makeListener((e) => onEvent(mine, e), {
+        signal: c.signal,
+        onLost: (err) => {
+          if (epoch === mine) pause(TALK.micFailed(micWords(err)));
+        },
+      });
+    } catch (err) {
+      // Ended (or paused) while it opened: its rejection is the abort's, not a failure.
+      if (c.signal.aborted || epoch !== mine) return;
+      pause(TALK.micFailed(micWords(err)));
+      return;
+    }
+    if (c.signal.aborted || epoch !== mine) {
+      l.close();
+      return;
+    }
+    listener = l;
+    // A reading already playing (not Talk's): the higher bar while it plays.
+    if (useReadAloud.getState().playing) strict(true);
+    go("listening");
+    // A reply already being written in this chat is taken on; a card already waiting is waited for.
+    if (running()) adopt(useApp.getState().generation?.since);
+    approvalsChanged();
+  }
+
+  function onEvent(mine: number, e: VadEvent): void {
+    if (epoch !== mine) return;
+    const phase = get().phase;
+    switch (e.type) {
+      case "level":
+        set({ level: e.level });
+        return;
+      case "start":
+        strictStart = strictOn;
+        if (phase === "listening") go("hearing");
+        else if (phase === "speaking") interrupt("hearing");
+        return;
+      case "cancel":
+        if (phase === "hearing") go("listening");
+        else if (phase === "waiting" && before === "hearing") before = "listening";
+        return;
+      case "end":
+      case "limit":
+        if (phase === "hearing" || phase === "listening") void transcribe(mine, e.audio);
+        return;
+    }
+  }
+
+  async function transcribe(mine: number, audio: Int16Array): Promise<void> {
+    go("turning");
+    hear(false);
+    utter += 1;
+    const u = utter;
+    lastId += 1;
+    const id = `talk-${Date.now().toString(36)}-${lastId}`;
+    request = id;
+    const current = () => epoch === mine && request === id && utter === u;
+    turningTimer = setTimeout(() => {
+      turningTimer = null;
+      if (current()) pause(TALK.turningTimeout, "timeout");
+    }, TURNING_TIMEOUT_MS);
+    let text: string;
+    try {
+      const bytes = new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength);
+      ({ text } = await dictateCommands().transcribe(bytes, "pcm16k", id));
+    } catch (err) {
+      if (!current()) return;
+      // A sound with no words in it (a cough, a laugh, a door): the engine answers that it heard
+      // none, as `dictate_nothing_heard`. That is no failure: as for no words, back to listening.
+      if (toErrorInfo(err).code === NOTHING_HEARD) {
+        turned();
+        toListening();
+        approvalsChanged();
+        return;
+      }
+      cancelTurning();
+      pause(TALK.heardFailed(noticeText(err) ?? ""));
+      return;
+    }
+    if (!current()) return;
+    turned();
+    const ms = (audio.length / SAMPLE_RATE) * 1000;
+    if (dropWords(text, ms, strictStart)) {
+      toListening();
+      // A card that came meanwhile is waited for.
+      approvalsChanged();
+      return;
+    }
+    // A card came while the words were turned into text: nothing is sent while it is open.
+    const chatId = get().chatId;
+    if (chatId !== null && useApp.getState().approvals.some((a) => a.chatId === chatId)) {
+      before = "listening";
+      go("waiting");
+      return;
+    }
+    await sendWords(mine, u, cleanWords(text));
+  }
+
+  async function sendWords(mine: number, u: number, words: string): Promise<void> {
+    go("thinking");
+    /** The words are still to be sent: Talk not ended or paused, and no tap, barge-in or reply
+     *  taken on since they were heard. */
+    const current = () => epoch === mine && utter === u && get().phase === "thinking";
+    // The reply just interrupted may still be ending.
+    if (turnChatId(useApp.getState()) !== null) {
+      const ok = await quiet(QUIET_WAIT_MS);
+      if (!current()) return;
+      if (!ok) {
+        keepWords(get().chatId, words);
+        return pause(`${TALK.busy} ${TALK.wordsKept}`, "busy");
+      }
+    }
+    sending = true;
+    const sent = ++sendCount;
+    turn = newTurn(null);
+    // `send` never rejects; a throw all the same counts as refused.
+    const ok = await useApp
+      .getState()
+      .send(words)
+      .catch(() => false);
+    if (epoch === mine) sending = false;
+    // The app said the refusal before `send` answered, and that paused Talk (`settle`): the send
+    // stored nothing, so the words go to the chat box, and the pause line says so (N-2).
+    if (failedSend === sent) {
+      failedSend = null;
+      if (!ok && get().phase === "paused" && get().pausedBy === "failure") {
+        keepWords(get().chatId, words);
+        set({ line: `${get().line} ${TALK.wordsKept}` });
+      }
+      return;
+    }
+    // Sent, or the person moved on meanwhile (a tap stopped it): nothing more to say.
+    if (ok || !current()) return;
+    keepWords(get().chatId, words);
+    const t = turn;
+    turn = null;
+    const failure = t ? turnFailure(t) : null;
+    // The pause line says where the words went (re-review N-2).
+    if (failure) pause(`${TALK.sendFailed(errorWords(failure))} ${TALK.wordsKept}`);
+    else pause(`${TALK.busy} ${TALK.wordsKept}`, "busy");
+  }
+
+  function readingStarted(chatId: number): void {
+    if (chatId !== get().chatId || turn === null) return;
+    const phase = get().phase;
+    // The higher bar is already on: the sound is playing (`soundChanged`).
+    if (phase === "thinking") {
+      hear(true);
+      go("speaking");
+    } else if (phase === "waiting" && before === "thinking") {
+      before = "speaking";
+    }
+  }
+
+  function readingEnded(e: ReadingEnd): void {
+    if (e.chatId !== get().chatId) return;
+    const phase = get().phase;
+    if (phase !== "thinking" && phase !== "speaking" && phase !== "waiting") return;
+    if (e.how === "failed") return pause(TALK.voiceFailed(errorWords(e.error)));
+    if (e.how === "stopped") {
+      // Stopped by the person (Stop reading, another reply's speaker button, Stop) or by another
+      // sound: Talk stops waiting on this reply and listens; the reply goes on on screen.
+      if (turn === null && phase === "waiting") return;
+      turn = null;
+      toListening();
+      return;
+    }
+    if (turn === null) {
+      if (phase !== "waiting") toListening();
+      return;
+    }
+    turn.readingOver = true;
+    settle();
+  }
+
+  /** A reading started or stopped playing: whatever it reads, the higher bar is on while it
+   *  plays and 300 ms after (its echo's tail), so Talk never listens at the normal bar under it. */
+  function soundChanged(playing: boolean): void {
+    if (playing) {
+      strict(true);
+      return;
+    }
+    clearStrict();
+    strictTimer = setTimeout(() => {
+      strictTimer = null;
+      strictOn = false;
+      listener?.setStrict(false);
+    }, STRICT_TAIL_MS);
+  }
+
+  function approvalsChanged(): void {
+    const chatId = get().chatId;
+    const phase = get().phase;
+    const asking = chatId !== null && useApp.getState().approvals.some((a) => a.chatId === chatId);
+    // While turning, the words are held back when they come (`transcribe`).
+    if (asking && (phase === "listening" || phase === "hearing" || phase === "thinking" || phase === "speaking")) {
+      before = phase;
+      // The phase first: a `cancel` that pausing hearing gives lands in `before`.
+      go("waiting");
+      hear(false);
+    } else if (!asking && phase === "waiting") {
+      let back = before ?? "listening";
+      before = null;
+      // The reply was let go meanwhile: nothing to go back to.
+      if ((back === "thinking" || back === "speaking") && turn === null) back = "listening";
+      if (back === "thinking") go("thinking");
+      else if (back === "speaking") {
+        hear(true);
+        go("speaking");
+      } else {
+        hear(true);
+        go("listening");
+      }
+      // The reply may have ended while the card waited.
+      settle();
+    }
+  }
+
+  /** While in "needs": what changed may have brought what was missing. */
+  function recheck(): void {
+    if (get().phase !== "needs") return;
+    const needs = currentNeeds();
+    if (needs.length === 0) {
+      void open(epoch);
+      return;
+    }
+    if (!sameNeeds(needs, get().needs)) set({ needs });
+  }
+
+  function watchNeeds(): void {
+    stopNeedWatch();
+    needWatch = [
+      useDictate.subscribe((now, was) => {
+        if (now.status !== was.status) recheck();
+      }),
+      useVoice.subscribe((now, was) => {
+        if (now.models !== was.models) recheck();
+      }),
+      useApp.subscribe((now, was) => {
+        if (now.detail?.chat.modelRef !== was.detail?.chat.modelRef || now.runtime?.state !== was.runtime?.state) recheck();
+      }),
+    ];
+  }
+
+  /** What ends Talk, and what it follows, for the whole Talk. */
+  function watch(): void {
+    stopWatching();
+    const onModels = (e: Event) => {
+      if ((e as CustomEvent<unknown>).detail === "compare") get().end();
+    };
+    window.addEventListener("app:open-models", onModels);
+    watching = [
+      () => window.removeEventListener("app:open-models", onModels),
+      useApp.subscribe((now, was) => {
+        if (get().phase === "off") return;
+        if (now.activeChatId !== was.activeChatId) {
+          // Talk's first send, with no chat open, made the chat: Talk goes on in it.
+          if (sending && get().chatId === null && now.activeChatId !== null) set({ chatId: now.activeChatId });
+          else get().end();
+          return;
+        }
+        const chatId = get().chatId;
+        const runs = (x: typeof now) => chatId !== null && turnChatId(x) === chatId;
+        // An error set while the reply runs, or after it ended while its reading plays, is not the
+        // reply's: only one set in the very update that ends it is, or one set while Talk's own
+        // send is on its way (a refusal).
+        if (turn !== null && !sending && now.error !== was.error && !(runs(was) && !runs(now))) turn.errorSeen = now.error;
+        if (now.approvals !== was.approvals) approvalsChanged();
+        const g = now.generation;
+        if (g !== null && was.generation === null && g.chatId === chatId) {
+          if (sending && turn !== null) turn.since = g.since ?? turn.since;
+          else if (!sending) adopt(g.since);
+        }
+        if (runs(was) && !runs(now)) settle();
+      }),
+      useStudio.subscribe((now, was) => {
+        if (now.view !== was.view && now.view !== "chat") get().end();
+      }),
+      useReadAloud.subscribe((now, was) => {
+        if (get().phase === "off") return;
+        if (now.playing !== was.playing) soundChanged(now.playing);
+        // A reading that ends saying nothing (not Talk's own) may be what the reply waited on.
+        if (was.reading !== null && now.reading === null) settle();
+      }),
+      // The speech model Talk got from its needs is ready: Talk goes on by itself, and the box's
+      // "ready, press the mic" line, hidden under Talk, would be left out of place for when it
+      // ends (final review M-1). The mic button is off while Talk is on: the line is Talk's.
+      useDictate.subscribe((now, was) => {
+        const n = now.notice;
+        if (n !== was.notice && n?.where === "chat" && n.kind === "info" && n.text === DICTATE.ready) now.dismissNotice();
+      }),
+      onReadingStarted(readingStarted),
+      onReadingEnded(readingEnded),
+    ];
+  }
+
+  return {
+    phase: "off",
+    pausedBy: null,
+    level: 0,
+    line: "",
+    needs: [],
+    chatId: null,
+
+    async start() {
+      const phase = get().phase;
+      if (phase !== "off" && phase !== "paused" && phase !== "needs") return;
+      // The mic button is recording or turning its speech into text.
+      if (useDictate.getState().phase !== "idle") return;
+      if (phase === "off") watch();
+      epoch += 1;
+      const mine = epoch;
+      letGo();
+      stopNeedWatch();
+      set({ phase: "checking", pausedBy: null, line: TALK.checking, needs: [], level: 0, chatId: phase === "off" ? useApp.getState().activeChatId : get().chatId });
+      const voice = useVoice.getState();
+      /** The voice models, read after Settings → Voice when Voice has not read it yet, so the
+       *  model the store chooses as it reads them is the saved default (and a model that arrives
+       *  later is saved as the default while there is none: re-review N-1). */
+      const readVoice = async () => {
+        if (voice.prefs === null) await voice.refreshPrefs().catch((e: unknown) => console.warn("Talk: Settings → Voice could not be read", e));
+        await voice.refreshModels().catch((e: unknown) => console.warn("Talk: the voice models could not be read", e));
+      };
+      await Promise.all([
+        useDictate.getState().refresh(),
+        voice.models === null || voice.models.installed.length === 0 ? readVoice() : null,
+      ]);
+      if (epoch !== mine || get().phase !== "checking") return;
+      const needs = currentNeeds();
+      if (needs.length > 0) {
+        set({ phase: "needs", line: TALK.needs, needs });
+        watchNeeds();
+        return;
+      }
+      await open(mine);
+    },
+
+    end() {
+      const phase = get().phase;
+      if (phase === "off") return;
+      epoch += 1;
+      letGo();
+      stopNeedWatch();
+      stopWatching();
+      talkFollow(false);
+      if (phase !== "needs" && phase !== "checking" && phase !== "paused") useReadAloud.getState().stop();
+      set({ phase: "off", pausedBy: null, level: 0, line: "", needs: [], chatId: null });
+    },
+
+    tap() {
+      const phase = get().phase;
+      if (phase === "speaking" || phase === "thinking") interrupt("listening");
+      else if (phase === "paused" || phase === "needs") void get().start();
+    },
+
+    async getNeed(need) {
+      const item = get().needs.find((n) => n.need === need);
+      if (!item) return;
+      if (need === "speech") {
+        await useDictate.getState().getModel("chat");
+      } else if (need === "voice" && item.catalogId !== null) {
+        try {
+          await useVoice.getState().downloadSuggested(item.catalogId);
+        } catch (err) {
+          if (get().phase === "needs") set({ line: errorWords(toErrorInfo(err)) });
+        }
+      }
+    },
+
+    setChatBlock(reason) {
+      if (reason === chatBlock) return;
+      chatBlock = reason;
+      recheck();
+    },
+  };
+});
+
+// The mic button starts nothing while Talk is on.
+setMicTaken(() => useTalk.getState().phase !== "off");

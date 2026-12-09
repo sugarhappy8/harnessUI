@@ -1,4 +1,4 @@
-import { type Dispatch, type RefObject, type SetStateAction, useCallback, useEffect, useMemo, useState } from "react";
+import { type Dispatch, type RefObject, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as ipc from "../lib/ipc";
 import type { DroppedProgram } from "../lib/types";
 import { toErrorInfo, useApp } from "../store/app";
@@ -152,7 +152,13 @@ export function useDroppedPrograms(
   chatId: number | null,
   box: RefObject<HTMLTextAreaElement | null>,
   setText: Dispatch<SetStateAction<string>>,
+  /** [0.4.1 T5] Drops are not for the box now (it is hidden while Talk is on). */
+  off = false,
 ) {
+  const isOff = useRef(off);
+  useEffect(() => {
+    isOff.current = off;
+  }, [off]);
   // Both belong to the chat they were found for: another chat starts with none.
   const [known, setKnown] = useState<{ chat: number; installed: boolean } | null>(null);
   const [noted, setNoted] = useState<{ chat: number; notes: DropNote[] } | null>(null);
@@ -212,6 +218,7 @@ export function useDroppedPrograms(
     if (chatId === null) return;
     let alive = true;
     const onDrop = (dropped: string[]) => {
+      if (isOff.current) return;
       const paths = dropped.slice(0, MAX_DROPPED);
       if (paths.length === 0) return;
       ipc

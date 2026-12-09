@@ -1,0 +1,301 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AudioLines, Boxes, Download, Mic, type LucideIcon } from "lucide-react";
+import { TALK } from "../../lib/words";
+import { useApp } from "../../store/app";
+import { useDictate } from "../../store/dictate";
+import { useDownloads } from "../../store/downloads";
+import { useTalk, type TalkNeed, type TalkNeedKind, type TalkPause, type TalkPhase } from "../../store/talk";
+import { useVoice } from "../../store/voice";
+import { DictateLine } from "../MicButton";
+import { progressWords } from "../studio/DownloadState";
+import { COMPOSER_CHIP } from "../studio/styles";
+import { shownDownload } from "../voice/SuggestedModels";
+import { TalkCircle } from "./TalkCircle";
+
+// The talk panel (0.4.1 T5, design section 2): what the chat box shows while Talk is on, inside
+// the box's own frame. The circle, the one line saying what is happening, and End; Esc ends too.
+// Before it starts, while something is missing, the list of what Talk needs, each with the
+// button that gets it.
+//
+// A screen reader is told politely what it needs to know (listening, waiting for a card, paused
+// and why, what Talk needs), in one live region kept for the panel's whole life. The short-lived
+// phases ("Hearing you", "Turning your speech into text") are shown but not said: they come and
+// go with each word, and a voice saying them would be heard by the open microphone.
+
+/** The panel's buttons: the chat box's own chip (as its *Don't send*). */
+const BUTTON = `${COMPOSER_CHIP} px-3 font-medium`;
+/** End's width. */
+const END_ROOM = "w-[4.5rem]";
+
+/** What the chat model's need offers, as the chat box's reason it cannot send says: choose one
+ *  (none chosen, or one this version cannot open), load the chosen one (unloaded, another model
+ *  loaded), choose or load (its load failed); `null`: nothing to press, it comes by itself (the
+ *  model loading, a reply in another chat). */
+export type ChatFix = "choose" | "load" | "chooseOrLoad" | null;
+
+/** Esc belongs to a dialog, menu or list that has the keyboard. */
+function keyIsElsewhere(): boolean {
+  const active = document.activeElement;
+  return active instanceof Element && active.closest('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]') !== null;
+}
+
+/** The phases a screen reader is told about (the others keep what it was told last). */
+function announced(phase: TalkPhase): boolean {
+  return phase === "listening" || phase === "waiting" || phase === "paused" || phase === "needs";
+}
+
+/** The hint under the box while Talk is on: Esc, and what a tap on the circle does now; not
+ *  when the line says it already (after 60 s of quiet, a reply still being written, the speech
+ *  engine too slow: those lines end in "tap the circle"). */
+export function talkHint(phase: TalkPhase, pausedBy: TalkPause | null): string {
+  if (phase === "speaking" || phase === "thinking") return TALK.hintInterrupt;
+  if (phase === "paused" && pausedBy === "failure") return TALK.hintAgain;
+  return TALK.hint;
+}
+
+/** Panels shown now (StrictMode mounts one twice): the last one gone ends Talk. */
+let shown = 0;
+
+export function TalkPanel(props: { chatFix?: ChatFix }) {
+  const phase = useTalk((s) => s.phase);
+  const line = useTalk((s) => s.line);
+  const needs = useTalk((s) => s.needs);
+  const pausedBy = useTalk((s) => s.pausedBy);
+  const panel = useRef<HTMLDivElement>(null);
+  // What the screen reader was told last: changed only in the phases it is told about.
+  const [said, setSaid] = useState(announced(phase) ? line : "");
+  if (announced(phase) && line !== said) setSaid(line);
+
+  // Esc ends Talk when nothing else took it: on the document, after the focused control's own
+  // handler (one that takes Esc marks it taken), before the window's Esc (which would stop the
+  // reply: a reply on its way finishes on screen when Talk ends), which this marks taken too.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || keyIsElsewhere()) return;
+      e.preventDefault();
+      useTalk.getState().end();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  // The panel gone while Talk is on (the chat box went away): Talk ends with it.
+  useEffect(() => {
+    shown += 1;
+    return () => {
+      shown -= 1;
+      queueMicrotask(() => {
+        if (shown === 0 && useTalk.getState().phase !== "off") useTalk.getState().end();
+      });
+    };
+  }, []);
+
+  // The pressed Talk button is gone (and the circle, when the list of needs takes its place, and
+  // back): the keyboard goes to the circle, or to the first need's button. Not when it is
+  // somewhere else on the page.
+  const inNeeds = phase === "needs";
+  useEffect(() => {
+    const active = document.activeElement;
+    const ours = !active || active === document.body || panel.current?.contains(active) || active.closest("[hidden]") !== null;
+    if (!ours) return;
+    const at = panel.current;
+    const target = inNeeds
+      ? (at?.querySelector<HTMLElement>("[data-need] button") ?? at?.querySelector<HTMLElement>("[data-need-line]"))
+      : at?.querySelector<HTMLElement>("[data-talk-circle]");
+    target?.focus();
+  }, [inNeeds]);
+
+  const end = (
+    <button type="button" onClick={() => useTalk.getState().end()} className={`${BUTTON} ${END_ROOM} justify-center`}>
+      {TALK.end}
+    </button>
+  );
+  const failed = phase === "paused" && (pausedBy === "failure" || pausedBy === "timeout");
+
+  // End sits at the panel's top right in every phase, so the circle stays in the middle and the
+  // line has the whole width under it.
+  return (
+    <div ref={panel} data-talk-panel role="group" aria-label={TALK.panel} className="relative flex min-h-[9rem] flex-col">
+      <p data-talk-said aria-live="polite" className="sr-only">
+        {said}
+      </p>
+      {inNeeds ? (
+        <div className="flex flex-col gap-2.5 px-1 pt-0.5">
+          <div className="flex items-center gap-3">
+            <p data-talk-line className="min-w-0 flex-1 px-0.5 text-[15px] font-medium text-fg">
+              {line}
+            </p>
+            {end}
+          </div>
+          <ul className="flex flex-col gap-1.5">
+            {needs.map((n) => (
+              <NeedRow key={n.need} need={n} chatFix={props.chatFix === undefined ? "choose" : props.chatFix} />
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-1 flex-col items-center justify-center gap-4 pt-2.5">
+            <TalkCircle />
+            <p
+              data-talk-line
+              className={`max-w-full px-2 text-center text-[15px] leading-snug text-balance break-words ${failed ? "text-danger" : "text-fg"}`}
+            >
+              {line}
+            </p>
+          </div>
+          <div className="absolute top-0 right-0">{end}</div>
+        </>
+      )}
+    </div>
+  );
+}
+
+const NEED_ICON: Record<TalkNeedKind, LucideIcon> = { speech: Mic, voice: AudioLines, chat: Boxes };
+
+/** One thing Talk needs: its line, and the button that gets it (or how its download goes). */
+function NeedRow(props: { need: TalkNeed; chatFix: ChatFix }) {
+  const { need } = props;
+  const Icon = NEED_ICON[need.need];
+  return (
+    <li
+      data-need={need.need}
+      className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-border bg-bg-subtle px-3 py-2"
+    >
+      <Icon size={16} aria-hidden className="shrink-0 text-fg-muted" />
+      {/* Where the keyboard goes when this need's button goes away (its download started). */}
+      <span data-need-line tabIndex={-1} className="min-w-0 flex-1 rounded-md text-sm text-fg outline-none">
+        {need.line}
+      </span>
+      {need.need === "speech" ? (
+        <SpeechNeed need={need} />
+      ) : need.need === "voice" ? (
+        <VoiceNeed need={need} />
+      ) : (
+        <ChatNeed fix={props.chatFix} />
+      )}
+    </li>
+  );
+}
+
+/** Moves the keyboard on when a need's button holding it goes away: to the next need's button,
+ *  else to this need's line, so it never falls to the page. */
+function useKeepFocus() {
+  const ref = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    return () => {
+      // Still in the page here, and still holding the keyboard if it had it.
+      if (!el || document.activeElement !== el) return;
+      const row = el.closest<HTMLElement>("[data-need]");
+      const panel = el.closest<HTMLElement>("[data-talk-panel]");
+      const need = row?.dataset.need;
+      queueMicrotask(() => {
+        const active = document.activeElement;
+        if (!panel || (active && active !== document.body && active !== el)) return;
+        const rows = [...panel.querySelectorAll<HTMLElement>("[data-need]")];
+        const at = rows.findIndex((r) => r.dataset.need === need);
+        const next = rows
+          .slice(at + 1)
+          .map((r) => r.querySelector<HTMLButtonElement>("button"))
+          .find((b) => b !== null);
+        const target = next ?? rows[at]?.querySelector<HTMLElement>("[data-need-line]") ?? panel.querySelector<HTMLElement>("button");
+        target?.focus();
+      });
+    };
+  }, []);
+  return ref;
+}
+
+function GetButton(props: { need: TalkNeed }) {
+  const ref = useKeepFocus();
+  return (
+    <button
+      ref={ref}
+      type="button"
+      aria-label={`${TALK.download}: ${props.need.line}`}
+      onClick={() => void useTalk.getState().getNeed(props.need.need)}
+      className={BUTTON}
+    >
+      <Download size={14} aria-hidden />
+      {TALK.download}
+    </button>
+  );
+}
+
+/** The speech model: Download, then its download in the chat box's own line (with *Resume* or
+ *  *Try again* there when it pauses or fails). */
+function SpeechNeed(props: { need: TalkNeed }) {
+  // The line already follows the download, or offers its own button.
+  const inLine = useDictate((s) => s.notice?.where === "chat" && s.notice.kind !== "info" && s.notice.kind !== "error");
+  return (
+    <>
+      {props.need.catalogId !== null && !inLine && <GetButton need={props.need} />}
+      <div className="basis-full pl-7 text-xs empty:hidden">
+        <DictateLine where="chat" />
+      </div>
+    </>
+  );
+}
+
+/** A voice model: Download, then how far its download got. With none to suggest, Voice's Get
+ *  models (opening Voice ends Talk, as leaving the chat does). */
+function VoiceNeed(props: { need: TalkNeed }) {
+  const { catalogId } = props.need;
+  const done = useVoice((s) => s.doneDownloads);
+  const model = useVoice((s) => s.models?.suggested.find((m) => m.catalogId === catalogId) ?? null);
+  const download = useDownloads((s) => (model ? shownDownload(s.groups, done, model) : null));
+  if (catalogId === null) {
+    return (
+      <button
+        type="button"
+        onClick={() => window.dispatchEvent(new CustomEvent("app:open-voice", { detail: "models" }))}
+        className={BUTTON}
+      >
+        {TALK.openVoice}
+      </button>
+    );
+  }
+  if (download === null) return <GetButton need={props.need} />;
+  const pct = download.bytesTotal > 0 ? Math.min(100, (download.bytesDone / download.bytesTotal) * 100) : 0;
+  return (
+    <div className="flex basis-full items-center gap-2.5 pl-7 text-xs text-fg-muted">
+      <div
+        role="progressbar"
+        aria-label={props.need.line}
+        aria-valuenow={Math.round(pct)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        className="h-1.5 w-28 shrink-0 overflow-hidden rounded-full bg-bg-muted"
+      >
+        <div className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out" style={{ width: `${pct}%` }} />
+      </div>
+      <span className="min-w-0 tabular-nums">{progressWords(download)}</span>
+    </div>
+  );
+}
+
+/** The chat model: the chat's model picker (in the header above) opens, or the chat's own model
+ *  loads, as the header's Load does; nothing while it comes by itself. */
+function ChatNeed(props: { fix: ChatFix }) {
+  if (props.fix === null) return null;
+  if (props.fix === "load") {
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          const modelRef = useApp.getState().detail?.chat.modelRef;
+          if (modelRef) void useApp.getState().pickModel(modelRef);
+        }}
+        className={BUTTON}
+      >
+        {TALK.load}
+      </button>
+    );
+  }
+  return (
+    <button type="button" onClick={() => window.dispatchEvent(new Event("app:choose-model"))} className={BUTTON}>
+      {props.fix === "chooseOrLoad" ? TALK.chooseOrLoad : TALK.chooseModel}
+    </button>
+  );
+}

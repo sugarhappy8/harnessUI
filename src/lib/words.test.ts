@@ -1449,10 +1449,21 @@ describe("speaking instead of typing (0.4.0 B2)", () => {
   it("says the download is once, and that it then works with no internet", async () => {
     const { DICTATE } = await import("./words");
     const need = DICTATE.needModel("1.0 GB");
-    expect(need).toContain("(1.0 GB)");
-    expect(need).toContain("one-time download");
+    expect(need).toContain("(1.0 GB, free, one time)");
+    expect(need).toContain("lets it hear you");
     expect(need).toContain("no internet");
     expect(DICTATE.file.tooBig("memo.mp3")).toBe("memo.mp3 is larger than 32 MB.");
+  });
+
+  it("says how the speech model's download in the line goes: checked, paused, failed (0.4.1 T1)", async () => {
+    const { DICTATE } = await import("./words");
+    expect(DICTATE.checkingModel).toBe("Checking the speech model...");
+    expect(DICTATE.modelPaused(null)).toBe("The speech model's download is paused.");
+    expect(DICTATE.modelPaused(34)).toBe("The speech model's download is paused at 34%.");
+    expect(DICTATE.resume).toBe("Resume");
+    expect(DICTATE.getModelFailed("Check your connection.")).toBe("The speech model didn't download. Check your connection.");
+    expect(DICTATE.getModelFailed("")).toBe("The speech model didn't download.");
+    expect(DICTATE.tryAgain).toBe("Try again");
   });
 
   it("are plain, with no code words and no em dash", async () => {
@@ -1468,6 +1479,44 @@ describe("speaking instead of typing (0.4.0 B2)", () => {
       plain(text);
       expect(text).not.toMatch(/dictat|worklet|llama|ASR|mmproj|—/);
       expect(text).not.toContain("—");
+    }
+  });
+});
+
+describe("Talk's button and panel (0.4.1 T5)", () => {
+  it("names the button, the panel, End and the circle in the design's words", async () => {
+    const { TALK } = await import("./words");
+    expect(TALK.button).toBe("Talk with the model");
+    expect(TALK.panel).toBe("Talk");
+    expect(TALK.end).toBe("End");
+    expect(TALK.hint).toBe("Esc to end");
+    expect(TALK.hintInterrupt).toBe("Esc to end · Tap the circle to interrupt the reply");
+    expect(TALK.hintAgain).toBe("Esc to end · Tap the circle to talk again");
+    expect(TALK.interrupt).toBe("Interrupt");
+    expect(TALK.again).toBe("Talk again");
+  });
+
+  it("offers each need's way to get it", async () => {
+    const { TALK, MODEL_PICKER } = await import("./words");
+    expect(TALK.download).toBe("Download");
+    expect(TALK.chooseModel).toBe(MODEL_PICKER.choose);
+    expect(TALK.openVoice).toBe("Open Voice");
+    expect(TALK.load).toBe("Load");
+    expect(TALK.chooseOrLoad).toBe("Choose or load a model");
+  });
+
+  it("says where the words went when a pause kept them (re-review N-2)", async () => {
+    const { TALK } = await import("./words");
+    expect(TALK.wordsKept).toBe("Your words are in the chat box.");
+    plain(TALK.wordsKept);
+    expect(TALK.wordsKept).not.toContain("—");
+  });
+
+  it("are plain, with no code words and no em dash", async () => {
+    const { TALK } = await import("./words");
+    for (const text of [TALK.button, TALK.panel, TALK.end, TALK.hint, TALK.hintInterrupt, TALK.hintAgain, TALK.interrupt, TALK.again, TALK.download, TALK.chooseModel, TALK.load, TALK.chooseOrLoad, TALK.openVoice]) {
+      plain(text);
+      expect(text).not.toMatch(/dictat|worklet|VAD|ASR|—/);
     }
   });
 });
@@ -1506,6 +1555,7 @@ describe("Voice's words (0.3.0)", () => {
       subtitle: "Voice models that run on this computer: free, and private.",
       back: "Back",
       suggested: "Suggested",
+      suggestedHint: "Voices let the app speak. To speak to it, get the speech model above.",
     });
     expect(VOICE.card.from("ggml-org/Kokoro-82M-GGUF")).toBe("ggml-org/Kokoro-82M-GGUF on Hugging Face");
     expect(VOICE.card.download).toBe("Download");

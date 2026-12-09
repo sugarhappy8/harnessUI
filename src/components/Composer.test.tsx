@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { render } from "../lib/testing/renderWithUi";
 import { COMPOSE_IMAGES_EVENT } from "../lib/composeImages";
 import type { MentionCheck, MentionHit, MentionInput, MentionSearch } from "../lib/types";
 import { RUN } from "./studio/fixtures/models";
@@ -949,6 +950,7 @@ describe("audio files and the microphone (0.4.0 B2)", () => {
       status: () => Promise.resolve({ offer: null, installed: { catalogId: "x", name: "x" }, downloadGroup: null }),
       transcribe,
       cancel: () => Promise.resolve(),
+      download: () => Promise.resolve("g1"),
     });
     try {
       const { box } = setup();

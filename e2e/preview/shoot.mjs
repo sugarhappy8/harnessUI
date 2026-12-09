@@ -1,7 +1,7 @@
 // Takes the Studio screenshots with Playwright's Chromium, in the light and dark themes, and
 // measures each screen.
 //
-//   node e2e/preview/shoot.mjs [--out DIR] [--base URL] [--only a,b2,...] [--themes light,dark]
+//   node e2e/preview/shoot.mjs [--out DIR] [--base URL] [--only a,b2,t-*,...] [--themes light,dark]
 //                              [--scale 2] [--strict]
 //
 // The preview dev server must be running (`npm run preview:serve`, see README.md). Each screen
@@ -643,6 +643,73 @@ const SCREENS = [
   },
 ];
 
+// [0.4.1 T5] Talk: the Talk button beside the mic, and the talk panel in each phase, at the three
+// sizes the plan names. "needs" is driven through the UI (no speech model and no voice model,
+// then the Talk button); the phases after it need a microphone, so the page sets the store as
+// Talk would (`__preview.showTalk`, main.tsx). These run with motion on, so the circle shows its
+// size for the level (`still`: the reduced-motion look, colour only).
+const TALK_SIZES = [
+  { tag: "1200", viewport: { width: 1200, height: 800 } },
+  { tag: "1024", viewport: { width: 1024, height: 768 } },
+  { tag: "720", viewport: { width: 720, height: 480 } },
+];
+const TALK_STATES = [
+  {
+    id: "t-button",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.getByRole("button", { name: "Talk with the model" }).hover();
+      await settle(page, 300);
+    },
+  },
+  {
+    id: "t-needs",
+    run: async (page) => {
+      await open(page, "dictate=none&voice=none");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.getByRole("button", { name: "Talk with the model" }).click();
+      await page.waitForSelector("[data-need]");
+      await settle(page, 600);
+    },
+  },
+  ...["listening", "hearing", "thinking", "speaking", "waiting", "paused", "failed"].map((phase) => ({
+    id: `t-${phase}`,
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.evaluate((p) => window.__preview.showTalk(p), phase);
+      await settle(page, 900);
+    },
+  })),
+  {
+    id: "t-hearing-still",
+    still: true,
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.evaluate(() => window.__preview.showTalk("hearing"));
+      await settle(page, 600);
+    },
+  },
+];
+for (const state of TALK_STATES) {
+  for (const size of TALK_SIZES) {
+    SCREENS.push({
+      id: `${state.id}-${size.tag}`,
+      name: `${state.id}-${size.tag}`,
+      viewport: size.viewport,
+      motion: !state.still,
+      run: state.run,
+    });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("t-")) NOT_STUDIO.add(screen.id);
+
 /** Sideways scroll and body share, read in the page. */
 const measure = (page) =>
   page.evaluate(() => {
@@ -671,12 +738,13 @@ const measure = (page) =>
   const rows = [];
   for (const theme of THEMES) {
     for (const screen of SCREENS) {
-      if (ONLY && !ONLY.includes(screen.id)) continue;
+      // An id ending in "*" takes every screen whose id starts with what comes before it.
+      if (ONLY && !ONLY.some((o) => (o.endsWith("*") ? screen.id.startsWith(o.slice(0, -1)) : o === screen.id))) continue;
       const context = await browser.newContext({
         viewport: screen.viewport ?? { width: 1280, height: 800 },
         deviceScaleFactor: SCALE,
         colorScheme: theme,
-        reducedMotion: "reduce",
+        reducedMotion: screen.motion ? "no-preference" : "reduce",
       });
       const page = await context.newPage();
       page.on("pageerror", (e) => problems.push(`${screen.name} (${theme}): ${e.message}`));

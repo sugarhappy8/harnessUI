@@ -1,8 +1,7 @@
 import { type RefObject, useEffect, useRef } from "react";
 import { Loader2, Mic, Square, X } from "lucide-react";
-import { openVoiceModels } from "../lib/openVoice";
 import { DICTATE } from "../lib/words";
-import { type DictateWhere, useDictate } from "../store/dictate";
+import { type DictateNotice, type DictateWhere, useDictate } from "../store/dictate";
 import { COMPOSER_CHIP } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
 
@@ -118,8 +117,16 @@ export function MicButton(props: {
   );
 }
 
+/** The button a line offers, by its kind: each gets the speech model (`getModel`). */
+const ACTION: Partial<Record<DictateNotice["kind"], string>> = {
+  needModel: DICTATE.getModel,
+  paused: DICTATE.resume,
+  downloadFailed: DICTATE.tryAgain,
+};
+
 /** The line under a box: "Listening... 0:07" while it records, "Turning your speech into
- *  text..." after, else what happened last (with *Get the speech model* when it is missing). */
+ *  text..." after, else what happened last (with *Get the speech model* when it is missing,
+ *  *Resume* when its download is paused, *Try again* when it failed). */
 export function DictateLine(props: { where: DictateWhere }) {
   const { where } = props;
   const phase = useDictate((s) => (s.where === where ? s.phase : "idle"));
@@ -140,21 +147,20 @@ export function DictateLine(props: { where: DictateWhere }) {
     );
   }
   if (notice === null) return null;
+  const tone =
+    notice.kind === "error" || notice.kind === "downloadFailed" ? "text-danger" : notice.kind === "needModel" ? "text-warning" : "text-fg-muted";
   return (
     <span data-dictate-line={notice.kind} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-      <span className={notice.kind === "error" ? "text-danger" : notice.kind === "needModel" ? "text-warning" : "text-fg-muted"}>
-        {notice.text}
-      </span>
-      {notice.kind === "needModel" && (
+      <span className={tone}>{notice.text}</span>
+      {ACTION[notice.kind] !== undefined && (
         <button
           type="button"
           onClick={() => {
-            useDictate.getState().dismissNotice();
-            openVoiceModels();
+            void useDictate.getState().getModel(where);
           }}
           className={`-mx-1 rounded-md px-1 text-accent underline ${FOCUS_RING}`}
         >
-          {DICTATE.getModel}
+          {ACTION[notice.kind]}
         </button>
       )}
       <button

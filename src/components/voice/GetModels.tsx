@@ -3,6 +3,7 @@ import { ArrowLeft, CircleAlert, CloudOff, FilePlus2, Hourglass, RotateCw, Spark
 import type { ErrorInfo } from "../../lib/types";
 import { VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
+import { useDictate } from "../../store/dictate";
 import { SEARCH_MAX_CHARS, useVoice } from "../../store/voice";
 import { Quiet, Section } from "../studio/GetModels";
 import { useTokenSaved } from "../studio/ModelCard";
@@ -38,6 +39,8 @@ type Asked = { n: number; query: string; results: VoiceSearchResult[] | null; er
 
 /** Get models, Voice's full view; VoiceView draws it while `getModelsOpen`. */
 export function GetModelsView() {
+  // The hint points at the speech model above while it is offered and not on this computer.
+  const hasSpeech = useDictate((s) => s.status?.offer != null && s.status.installed == null);
   const titleId = useId();
   const sendsId = useId();
   const showGetModels = useVoice((s) => s.showGetModels);
@@ -124,11 +127,12 @@ export function GetModelsView() {
       </div>
       {asked.query === "" ? (
         <>
-          <Section title={VOICE.getModels.suggested} icon={Sparkles}>
+          {/* [0.4.0 B2] The speech model, for speaking instead of typing: first, so the person
+              who wants to speak finds it before the voices. */}
+          <DictateSection />
+          <Section title={VOICE.getModels.suggested} icon={Sparkles} note={hasSpeech ? VOICE.getModels.suggestedHint : undefined}>
             <SuggestedModels />
           </Section>
-          {/* [0.4.0 B2] The speech model, for speaking instead of typing. */}
-          <DictateSection />
         </>
       ) : (
         <Section title={VOICE.search.results} icon={TrendingUp}>

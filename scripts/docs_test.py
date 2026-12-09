@@ -11,8 +11,9 @@ CSP, the engine pin, the local rules and the scope note) is checked against the 
 keeps it, and CHANGELOG.md's 0.1.0 entry must say what Studio adds, local first. What
 README.md, SECURITY.md and ARCHITECTURE.md say about Voice (0.3.0: the consent statement, the
 AI label, the loopback rule, what never leaves the computer, the files of its section) and the
-preview harness's Voice flags are checked against the code. A failure names the sentence to
-correct.
+preview harness's Voice flags are checked against the code, and so is what they say about Talk
+(0.4.1: what it keeps, its limits, the files of its section, no new backend command). A failure
+names the sentence to correct.
 
     python3 -I scripts/docs_test.py
 
@@ -1482,6 +1483,120 @@ class DictationDocs(unittest.TestCase):
         for value in sorted(values):
             self.assertIn(f"`?dictate={value}`", readme, f"e2e/preview/README.md: name ?dictate={value}")
         self.assertIn("`__preview.finishDictateDownload()`", readme)
+
+
+class TalkDocs(unittest.TestCase):
+    """What the docs say about Talk (0.4.1) is what its code does: each of README.md, SECURITY.md
+    and ARCHITECTURE.md says Talk keeps no audio and no transcript and never answers an approval;
+    the limits and names they give are read from src/store/talk.ts and src/lib/words.ts; 7.13
+    names only files that exist and every file of Talk's own folders; Talk adds no backend command
+    and keeps nothing in the browser's storage; 13.6 says it sends nothing; the changelog has an
+    entry for the app's version and says Talk was not tried with a real microphone."""
+
+    PARTS = {
+        "README.md": "## Talk: a spoken conversation",
+        "SECURITY.md": "## Talk (0.4.1)",
+        "ARCHITECTURE.md": "### 7.13 Talk (0.4.1)",
+    }
+    STORE = "src/store/talk.ts"
+    FOLDERS = ("src/lib/talk", "src/components/talk")
+
+    def part(self, rel: str) -> str:
+        return doc_section(rel, self.PARTS[rel])
+
+    def ts_number(self, name: str) -> str:
+        found = re.search(rf"export const {name} = ([^;]+);", read(self.STORE))
+        self.assertIsNotNone(found, f"{self.STORE}: no `export const {name}`")
+        return found.group(1).strip()
+
+    def product_files(self) -> list[Path]:
+        files = [ROOT / self.STORE]
+        for folder in self.FOLDERS:
+            files += [f for f in sorted((ROOT / folder).glob("*.ts*")) if ".test." not in f.name]
+        return files
+
+    def test_every_doc_says_talk_keeps_no_audio_or_transcript_and_answers_no_approval(self):
+        for rel in self.PARTS:
+            text = self.part(rel)
+            self.assertIn("keeps no audio and no transcript", text, rel)
+            self.assertIn("Approvals are never answered by voice", text, rel)
+
+    def test_the_limits_the_docs_give_are_the_codes(self):
+        self.assertEqual(self.ts_number("IDLE_MS"), "60_000")
+        self.assertEqual(self.ts_number("TURNING_TIMEOUT_MS"), "60_000")
+        self.assertEqual(self.ts_number("STRICT_TAIL_MS"), "300")
+        self.assertEqual(self.ts_number("SHORT_BARGE_IN_MS"), "800")
+        for rel in self.PARTS:
+            self.assertIn("60 seconds", self.part(rel), rel)
+        for rel in ("SECURITY.md", "ARCHITECTURE.md"):
+            self.assertIn("300 ms", self.part(rel), rel)
+        arch = self.part("ARCHITECTURE.md")
+        for name in ("`IDLE_MS`", "`TURNING_TIMEOUT_MS`", "`STRICT_TAIL_MS`", "`SHORT_BARGE_IN_MS`", "`HALLUCINATIONS`"):
+            self.assertIn(name, arch)
+
+    def test_the_readme_names_the_button_and_end_as_the_app_does(self):
+        words = read("src/lib/words.ts")
+        self.assertIn('button: "Talk with the model",', words)
+        self.assertIn('end: "End",', words)
+        readme = self.part("README.md")
+        self.assertIn("*Talk with the model*", readme)
+        self.assertIn("*End*", readme)
+        self.assertIn("Esc", readme)
+
+    def test_7_13_names_only_files_that_exist_and_every_talk_file(self):
+        text = self.part("ARCHITECTURE.md")
+        named = named_paths(text)
+        self.assertGreater(len(named), 8)
+        for token in named:
+            self.assertTrue((ROOT / token.rstrip("/")).exists(), f"7.13 names {token}, which does not exist")
+        for f in self.product_files():
+            rel = f.relative_to(ROOT).as_posix()
+            self.assertIn(f"`{rel}`", text, f"7.13: name {rel}")
+
+    def test_talk_adds_no_backend_command_and_7_13_names_the_ones_it_uses(self):
+        for f in self.product_files():
+            code = f.read_text(encoding="utf-8")
+            for banned in ("invoke(", "@tauri-apps/api"):
+                self.assertNotIn(banned, code, f"{f.name}: Talk calls the backend only through the existing stores")
+        listed = read("src-tauri/commands.list")
+        text = self.part("ARCHITECTURE.md")
+        for command in ("dictate_status", "dictate_download", "dictate_transcribe", "dictate_cancel"):
+            self.assertIn(command, listed)
+            self.assertIn(f"`{command}`", text)
+        self.assertNotIn("talk_", listed)
+
+    def test_talk_keeps_nothing_in_the_browser_and_logs_no_words(self):
+        for f in self.product_files():
+            code = f.read_text(encoding="utf-8")
+            for banned in ("localStorage", "sessionStorage", "indexedDB", "console.log", "console.info", "console.debug"):
+                self.assertNotIn(banned, code, f"{f.name} must not use {banned}")
+
+    def test_13_6_says_talk_sends_nothing(self):
+        bullet = paragraph(section("### 13.6 Network use"), "- **Talk (0.4.1).**")
+        self.assertIn("send nothing", bullet)
+        self.assertIn("127.0.0.1", bullet)
+
+    def test_14_and_17_name_talk(self):
+        screens = paragraph(section("## 14. Frontend"), "- **Talk (0.4.1).**")
+        self.assertIn("`src/components/talk/`", screens)
+        tests = paragraph(section("## 17. Testing"), "**Added in 0.4.1 (Talk).**")
+        for path in named_paths(tests):
+            self.assertTrue((ROOT / path).exists(), f"17 names {path}, which does not exist")
+        self.assertIn("`src/store/talk.integration.test.ts`", tests)
+
+    def test_the_changelog_has_an_entry_for_the_apps_version(self):
+        version = json.loads(read("src-tauri/tauri.conf.json"))["version"]
+        self.assertIn(f'"version": "{version}"', read("package.json"))
+        heading = [line for line in read("CHANGELOG.md").splitlines() if line.startswith(f"## {version} (")]
+        self.assertEqual(len(heading), 1, f"CHANGELOG.md: one entry for {version}")
+
+    def test_the_changelog_says_talk_was_not_tried_with_a_real_microphone(self):
+        heading = next(line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.4.1 ("))
+        entry = doc_section("CHANGELOG.md", heading)
+        self.assertIn("### Known limits", entry)
+        self.assertIn("not been tried with a real microphone", entry)
+        self.assertIn("Headphones", entry)
+
 
 if __name__ == "__main__":
     unittest.main()

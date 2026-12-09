@@ -3323,6 +3323,8 @@ export const VOICE = {
     back: GET_MODELS.back,
     /** The heading over the catalog's suggested models. */
     suggested: "Suggested",
+    /** Under the heading, while the speech model is offered above. */
+    suggestedHint: "Voices let the app speak. To speak to it, get the speech model above.",
   },
   /** A suggested model's card: where its files come from, its one button, and the mark once it
    *  is on this computer. What it is for, its voices and its languages are the catalog's words. */
@@ -3859,12 +3861,27 @@ export const DICTATE = {
   checkIt: "Typed from your voice. Check it before you send.",
   limit: "Stopped at 5 minutes. Turning what you said into text.",
   needModel: (size: string) =>
-    `To type with your voice, get the free speech model (${size}) in Voice. It is a one-time download. After that it works with no internet, and your voice stays on this computer.`,
-  /** The button beside `needModel`: opens Voice → Get models. */
+    `To speak instead of typing, the app needs its speech model (${size}, free, one time). Voices in Voice let the app talk; this lets it hear you. After that it works with no internet, and your voice stays on this computer.`,
+  /** The button beside `needModel`: downloads the speech model here. */
   getModel: "Get the speech model",
   /** `needModel` while no speech model is offered (the catalog has none this build can use). */
   noOffer: "Speaking instead of typing needs a speech model, and none is offered right now. Update the app and try again.",
   downloading: "The speech model is downloading. Try again once it is done.",
+  /** The line while *Get the speech model* downloads it; the percent when it is known. */
+  gettingModel: (percent: number | null) =>
+    percent === null ? "Getting the speech model..." : `Getting the speech model... ${percent}%`,
+  /** The line while the downloaded files are checked (instead of 100%). */
+  checkingModel: "Checking the speech model...",
+  /** The line while its download is paused; `resume` beside it goes on with it. */
+  modelPaused: (percent: number | null) =>
+    percent === null ? "The speech model's download is paused." : `The speech model's download is paused at ${percent}%.`,
+  resume: "Resume",
+  /** The line when its download failed (`why`: the error's message and next step); `tryAgain`
+   *  beside it asks for it again. */
+  getModelFailed: (why: string) => (why === "" ? "The speech model didn't download." : `The speech model didn't download. ${why}`),
+  tryAgain: "Try again",
+  /** The line once the speech model is on this computer. */
+  ready: "The speech model is ready. Press the mic to speak.",
   denied: (mac: boolean) =>
     mac
       ? "harnessUI can't use the microphone. Allow it in System Settings > Privacy & Security > Microphone, then try again."
@@ -4026,4 +4043,66 @@ export const AGAIN = {
   runRegenerate: "Run again",
   runEdit: "Send edit",
   cancel: "Cancel",
+} as const;
+
+/** [0.4.1] Talk mode: the talk panel's one line (store/talk.ts), what Talk needs before it
+ *  starts, and why it paused. The microphone's errors keep `DICTATE`'s words. */
+export const TALK = {
+  /** What it is doing, one at a time. */
+  checking: "Getting ready...",
+  listening: "Listening",
+  hearing: "Hearing you",
+  turning: DICTATE.turning,
+  thinking: "Thinking...",
+  speaking: "Speaking",
+  waiting: "Waiting for you to answer on screen",
+  paused: "Paused. Tap the circle to talk again.",
+  /** After 60 seconds with nothing said: the microphone is let go. */
+  pausedIdle: "Paused. Tap the circle to talk again.",
+  /** What Talk needs before it starts (the panel lists each, with its size). */
+  needs: "Talk needs a few things first.",
+  needSpeech: (size: string | null) =>
+    size === null ? "The speech model, to hear you." : `The speech model, to hear you (${size}).`,
+  needVoice: (size: string | null) =>
+    size === null ? "A voice model, to answer aloud." : `A voice model, to answer aloud (${size}).`,
+  needChat: "A chat model for this chat.",
+  /** No speech model is offered for this build. */
+  noSpeechOffer: DICTATE.noOffer,
+  /** No voice model is suggested to download. */
+  noVoiceOffer: "Get a voice model in Voice.",
+  /** Why it paused. `why` is the engine's or the app's own words. */
+  heardFailed: (why: string) => `Paused. Your speech could not be turned into text. ${why}`.trim(),
+  /** Turning the speech into text did not answer in time (60 s). */
+  turningTimeout: "Paused. Turning your speech into text took too long. Tap the circle to try again.",
+  sendFailed: (why: string) => `Paused. The message was not sent. ${why}`.trim(),
+  replyFailed: (why: string) => `Paused. The reply stopped. ${why}`.trim(),
+  voiceFailed: (why: string) => `Paused. The reply could not be read aloud. ${why}`.trim(),
+  /** A reply was still being written (one Talk did not send) when Talk had words to send. */
+  busy: "Paused. A reply is still being written. Wait for it, then tap the circle.",
+  /** After a pause line, when the words heard were not sent and were put in the chat box, which
+   *  shows them once Talk ends (re-review N-2). */
+  wordsKept: "Your words are in the chat box.",
+  /** The microphone's own failures, in `DICTATE`'s words, after "Paused.". */
+  micFailed: (why: string) => `Paused. ${why}`,
+  /** The chat box's Talk button: its name and tooltip (T5). */
+  button: "Talk with the model",
+  /** The talk panel: its name for a screen reader, End, and the hint under it: Esc, and what a
+   *  tap on the circle does now (interrupts the reply, or starts again). */
+  panel: "Talk",
+  end: "End",
+  hint: "Esc to end",
+  hintInterrupt: "Esc to end · Tap the circle to interrupt the reply",
+  hintAgain: "Esc to end · Tap the circle to talk again",
+  /** The circle's name while a tap interrupts the reply, and while a tap starts again. */
+  interrupt: "Interrupt",
+  again: "Talk again",
+  /** A need's button: the speech model and the voice model download in place; the chat model is
+   *  chosen in the model picker; with no voice model to suggest, Voice's Get models opens. */
+  download: "Download",
+  chooseModel: MODEL_PICKER.choose,
+  /** The chat's model is chosen but not loaded (unloaded, another model loaded): load it, as the
+   *  header's Load does. Its load failed: choose another, or load it again. */
+  load: "Load",
+  chooseOrLoad: "Choose or load a model",
+  openVoice: "Open Voice",
 } as const;
