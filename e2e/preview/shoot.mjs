@@ -918,37 +918,89 @@ for (const screen of SCREENS) if (screen.id.startsWith("f3-")) NOT_STUDIO.add(sc
 // A run notes what a person needs and cannot reach, and the table fails for it under --strict
 // (the picture is still taken): the close button of a dialog (which is then pressed, and the dialog
 // opened again for the picture), the chat header's Whole computer, Full access and Cloud mark, the
-// message box's Send, Studio's and Voice's Get models and Create, the Panel's Close, and the first
-// run's heading and last button. `--only 'e1-*'`.
+// message box and its Send, Studio's and Voice's Get models and Create, the Panel's Close, and the
+// first run's heading and last button. The states `sysprompt`, `undo`, `confirmrun` and `reverse`
+// open the dialogs that are taller than a small zoomed window (the System prompt, the question
+// before Undo file changes with a long list, Make this video?, and Reverse engineering's download
+// question) and note that their title and both buttons are on screen. At the end of every state,
+// each open dialog is wholly inside the window. `--only 'e1-*'`.
 const ZOOM_150 = 1.5;
+
+/** Notes, for the table, what is wrong with the screen. */
+const note = (page, text) => (page.notes ??= []).push(text);
 
 /** Notes, for the table, that `locator` is not wholly inside the page's own window: what a person
  *  needs, cut off by the edge of a zoomed one. */
 async function insideWindow(page, locator, what) {
   const box = await locator.boundingBox();
-  page.cutOff ??= [];
   if (!box) {
-    page.cutOff.push(`${what} is not on screen`);
+    note(page, `${what} is not on screen`);
     return;
   }
   const { width, height } = page.viewportSize();
   if (box.x < -0.5 || box.y < -0.5 || box.x + box.width > width + 0.5 || box.y + box.height > height + 0.5) {
-    page.cutOff.push(
+    note(
+      page,
       `${what} is cut off: ${Math.round(box.x)},${Math.round(box.y)} ${Math.round(box.width)}x${Math.round(box.height)} in a window of ${width}x${height}`,
     );
   }
 }
 
-/** A dialog's close button is in the window, and pressing it closes the dialog; the dialog is then
- *  opened again (`reopen`) for the picture. */
-async function closesAndReopens(page, { close, dialog, reopen }) {
+/** Each dialog that is open (its own box: not a popover, which is not `fixed`) is wholly inside the
+ *  window, whatever it is: a dialog taller than the window was cut off at both edges. */
+async function dialogsInsideWindow(page) {
+  const open = await page.evaluate(() =>
+    [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')]
+      .filter((d) => d.getAttribute("data-state") !== "closed" && getComputedStyle(d).position === "fixed")
+      .map((d) => {
+        const r = d.getBoundingClientRect();
+        const label = d.getAttribute("aria-labelledby");
+        const name = (label && document.getElementById(label)?.textContent) || d.getAttribute("aria-label") || "a dialog";
+        return { name, x: r.x, y: r.y, width: r.width, height: r.height };
+      }),
+  );
+  const { width, height } = page.viewportSize();
+  for (const d of open) {
+    if (d.x < -0.5 || d.y < -0.5 || d.x + d.width > width + 0.5 || d.y + d.height > height + 0.5) {
+      note(
+        page,
+        `the dialog "${d.name}" is cut off: ${Math.round(d.x)},${Math.round(d.y)} ${Math.round(d.width)}x${Math.round(d.height)} in a window of ${width}x${height}`,
+      );
+    }
+  }
+}
+
+/** A dialog's close button (or Cancel) is in the window, and pressing it closes the dialog; the
+ *  dialog is then opened again (`reopen`) for the picture. `role` is "alertdialog" for a question. */
+async function closesAndReopens(page, { close, dialog, reopen, role = "dialog" }) {
   const button = page.getByRole("button", { name: close, exact: true });
   await insideWindow(page, button, close);
-  await button.click();
-  await page.getByRole("dialog", { name: dialog }).waitFor({ state: "hidden" });
+  try {
+    await button.click({ timeout: 3000 });
+  } catch {
+    // A person cannot press a button that is outside the window either (it is noted above): Esc
+    // closes the dialog, so the picture of what is left can still be taken.
+    note(page, `${close} could not be pressed`);
+    await page.keyboard.press("Escape");
+  }
+  await page.getByRole(role, { name: dialog }).waitFor({ state: "hidden" });
   await reopen();
-  await page.getByRole("dialog", { name: dialog }).waitFor();
+  await page.getByRole(role, { name: dialog }).waitFor();
   await settle(page, 600);
+}
+
+/** A dialog taller than a small zoomed window: its title and the buttons it names are on screen
+ *  (they are what a person reads and presses, the words between them may scroll), and its Cancel
+ *  (`close`) closes it; it is then opened again for the picture. */
+async function keepsItsEnds(page, { role = "dialog", title, buttons, close, reopen }) {
+  const dialog = page.getByRole(role, { name: title });
+  await dialog.waitFor();
+  await settle(page, 500);
+  await insideWindow(page, dialog.getByText(title, { exact: true }).first(), `the title "${title}"`);
+  for (const name of buttons) {
+    await insideWindow(page, dialog.getByRole("button", { name, exact: true }), `"${name}" of "${title}"`);
+  }
+  await closesAndReopens(page, { close, dialog: title, reopen, role });
 }
 
 const ZOOM_STATES = [
@@ -966,13 +1018,20 @@ const ZOOM_STATES = [
     },
   },
   {
-    // A chat whose model is not the one loaded: the gate above the message box.
+    // A chat whose model is not the one loaded: the gate above the message box. In a short window
+    // (28rem high or less for the page) Load and Continue are one row, and the messages above keep a
+    // line or two of room.
     id: "gate",
     run: async (page) => {
       await open(page, "");
       await openChat(page, "Lisbon in March");
       await settle(page, 800);
+      await insideWindow(page, page.locator("#composer"), "the message box");
       await insideWindow(page, page.getByRole("button", { name: "Send", exact: true }), "Send");
+      await insideWindow(page, page.getByRole("button", { name: /^Load / }), "Load");
+      await insideWindow(page, page.getByRole("button", { name: /^Continue with / }), "Continue");
+      const room = await page.locator("[data-chat-scroller]").evaluate((el) => el.getBoundingClientRect().height);
+      if (room < 32) note(page, `the messages have ${Math.round(room)} px of room above the gate, under a line (32 px)`);
     },
   },
   {
@@ -981,7 +1040,10 @@ const ZOOM_STATES = [
       await open(page, "");
       await openChat(page, "Vulkan or ROCm");
       await settle(page, 800);
+      await insideWindow(page, page.locator("#composer"), "the message box");
       await insideWindow(page, page.getByRole("button", { name: "Send", exact: true }), "Send");
+      await insideWindow(page, page.getByRole("button", { name: /^Load / }), "Load");
+      await insideWindow(page, page.getByRole("button", { name: /^Continue with / }), "Continue");
     },
   },
   {
@@ -993,6 +1055,25 @@ const ZOOM_STATES = [
       await page.getByRole("button", { name: "Panel", exact: true }).click();
       await settle(page, 900);
       await insideWindow(page, page.getByRole("button", { name: "Close the panel" }), "Close the panel");
+      // Where the Panel covers the chat (a page 680 px wide or less), the chat under it is off the
+      // page for the keys and for a screen reader: Tab and Shift+Tab never land in it.
+      if (page.viewportSize().width <= 680) {
+        const seen = await page.locator("#composer").evaluate((el) => getComputedStyle(el).visibility);
+        if (seen !== "hidden") note(page, `the chat under the Panel is not hidden (its message box is ${seen})`);
+        const inChat = () =>
+          page.evaluate(() => {
+            const at = document.activeElement;
+            return at?.closest("[data-composer], [data-chat-scroller]") ? (at.id || at.getAttribute("aria-label") || at.tagName) : null;
+          });
+        for (const key of ["Tab", "Shift+Tab"]) {
+          for (let i = 0; i < 14; i++) {
+            await page.keyboard.press(key);
+            const where = await inChat();
+            if (where) note(page, `${key} reached "${where}" in the chat under the Panel`);
+          }
+        }
+        await page.evaluate(() => document.activeElement?.blur?.());
+      }
     },
   },
   {
@@ -1076,6 +1157,79 @@ const ZOOM_STATES = [
     },
   },
   {
+    // The chat's System prompt: a title, a text box and two buttons; the text box gives way.
+    id: "sysprompt",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      const reopen = () => page.getByRole("button", { name: "System prompt", exact: true }).click();
+      await reopen();
+      await keepsItsEnds(page, { title: "System prompt for this chat", buttons: ["Close", "Cancel", "Save"], close: "Cancel", reopen });
+    },
+  },
+  {
+    // *Undo file changes* on a reply that changed twelve files (`?changes=12`): the question and its
+    // list; the list scrolls, the title and both buttons stay.
+    id: "undo",
+    run: async (page) => {
+      await open(page, "changes=12");
+      await openChat(page, "Vulkan or ROCm");
+      await settle(page, 800);
+      // (The button shows on hover: pressed where it is.)
+      const reopen = () => page.getByRole("button", { name: /Undo file changes/ }).click({ force: true });
+      await reopen();
+      await keepsItsEnds(page, {
+        role: "alertdialog",
+        title: "Undo this reply's file changes?",
+        buttons: ["Keep changes", "Undo changes"],
+        close: "Keep changes",
+        reopen,
+      });
+    },
+  },
+  {
+    // Studio's question before a cloud video: about ten lines of words and a tick box.
+    id: "confirmrun",
+    run: async (page) => {
+      await open(page);
+      await page.getByRole("tab", { name: /Video/ }).click();
+      await settle(page, 500);
+      await openSheet(page);
+      await sheetRow(page, /Veo 3.1/).click();
+      await settle(page, 500);
+      await typePrompt(page);
+      await settle(page, 400);
+      const reopen = () => page.getByRole("button", { name: "Create", exact: true }).click();
+      await reopen();
+      await keepsItsEnds(page, { role: "alertdialog", title: "Make this video?", buttons: ["Cancel", "Make video"], close: "Cancel", reopen });
+    },
+  },
+  {
+    // Settings → Reverse engineering → Download: the longest of the questions (terms and four licence
+    // links), over the Settings dialog.
+    id: "reverse",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.keyboard.press("Control+,");
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await settings.waitFor();
+      await settings.getByRole("tab", { name: "Reverse engineering" }).click();
+      await settle(page, 700);
+      const reopen = () => settings.locator("li").filter({ hasText: "Ghidra" }).first().getByRole("button", { name: /Download/ }).click();
+      await reopen();
+      await keepsItsEnds(page, {
+        role: "alertdialog",
+        title: "Download rea and Ghidra?",
+        buttons: ["Cancel", "Accept and download"],
+        close: "Cancel",
+        reopen,
+      });
+    },
+  },
+  {
     // First run is a card taller than a zoomed window: it starts at the top and scrolls.
     id: "firstrun",
     run: async (page) => {
@@ -1101,7 +1255,10 @@ for (const state of ZOOM_STATES) {
       viewport: size.viewport,
       zoom: ZOOM_150,
       platform: "Win32",
-      run: state.run,
+      run: async (page) => {
+        await state.run(page);
+        await dialogsInsideWindow(page);
+      },
     });
   }
 }
@@ -1210,9 +1367,9 @@ const measure = (page) =>
         row.sideways = m.sideways;
         row.share = m.share;
         if (row.unhandled.length) problems.push(`${screen.name} (${theme}): unhandled ${row.unhandled.join(", ")}`);
-        // [0.5.0 E1.1] What the run found cut off (insideWindow): the picture is taken, the table fails.
-        if (page.cutOff?.length) {
-          row.error = page.cutOff.join("; ");
+        // [0.5.0 E1.1] What the run found wrong (note): the picture is taken, the table fails.
+        if (page.notes?.length) {
+          row.error = page.notes.join("; ");
           problems.push(`${screen.name} (${theme}): ${row.error}`);
         }
       } catch (e) {

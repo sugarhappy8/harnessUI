@@ -28,9 +28,12 @@
 // message, as it does when it cannot take one (the box keeps it, the chat says why).
 // `?agent=run`: a reply first runs a command (with `hold=1` it keeps running). `?agent=ask`: a
 // reply first asks to write a file, with an approval card, and goes on when it is answered.
+// `?changes=12` (0.5.0 E1.1): the reply of *Vulkan or ROCm on a 7600?* changed that many files (two
+// without it), so *Undo file changes* asks its question over a long list of them.
 import { emit } from "@tauri-apps/api/event";
 import type {
   ApprovalRequest,
+  ChangedFile,
   ChatDetail,
   ErrorInfo,
   MentionCheck,
@@ -195,6 +198,23 @@ const TOO_LONG: ErrorInfo = {
  *  as a tool of an MCP server has, so its card's header must cut the name, not its status (WW2). */
 const NOTES_TOOL = new URLSearchParams(location.search).get("toolname") === "long" ? "github__list_pull_requests_for_repository" : "read_file";
 
+/** The files the reply of *Vulkan or ROCm on a 7600?* changed: two, or `?changes=<n>` of them (the
+ *  first two as ever, then made-up notes, created, edited and deleted in turn). */
+function changedFiles(): ChangedFile[] {
+  const wanted = Number(new URLSearchParams(location.search).get("changes") ?? 2);
+  const files: ChangedFile[] = [
+    { path: "/home/me/docs/gpu-notes.md", name: "gpu-notes.md", change: "edited", copy: true, trashed: false, undone: false },
+    { path: "/home/me/docs/old-log.txt", name: "old-log.txt", change: "deleted", copy: true, trashed: true, undone: false },
+  ];
+  const kinds = ["created", "edited", "deleted"] as const;
+  for (let i = files.length; i < wanted; i++) {
+    const name = `benchmark-notes-${i - 1}.md`;
+    const change = kinds[i % kinds.length]!;
+    files.push({ path: `/home/me/docs/benchmarks/${name}`, name, change, copy: change !== "created", trashed: change === "deleted", undone: false });
+  }
+  return files.slice(0, Math.max(1, wanted));
+}
+
 const BUILDERS: Record<number, (endsAt: number) => MessageDto[]> = {
   6: (t) =>
     thread(t, [
@@ -216,10 +236,7 @@ const BUILDERS: Record<number, (endsAt: number) => MessageDto[]> = {
         toolCalls: [{ id: "call_notes", name: NOTES_TOOL, arguments: { path: "docs/gpu-notes.md" }, recovered: false }],
         // 0.4.0 B1: what this reply changed, for the "Undo file changes" row.
         changes: {
-          files: [
-            { path: "/home/me/docs/gpu-notes.md", name: "gpu-notes.md", change: "edited", copy: true, trashed: false, undone: false },
-            { path: "/home/me/docs/old-log.txt", name: "old-log.txt", change: "deleted", copy: true, trashed: true, undone: false },
-          ],
+          files: changedFiles(),
           others: [],
           undone: false,
         },

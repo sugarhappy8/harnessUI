@@ -261,14 +261,26 @@ Cloud mark, with `?approval=fullAccess&cloud=1`), `gate` (a chat on another mode
 one: Load and Continue above the message box), `tools` (the same with a long model name, and the
 tool cards), `panel`, `welcome`, `list` (the chat list shown with *Show chats*, where a window
 too narrow for it has folded it), `studio`, `voice`, `models`, `settings`, `shortcuts` (with its
-three zoom rows) and `firstrun` (`?firstrun=models`): `--only 'e1-*'`, or `'e1-zoom150-chat-*'`.
+three zoom rows), `sysprompt` (the chat's System prompt), `undo` (the question before *Undo file
+changes* over a reply that changed twelve files, `?changes=12`), `confirmrun` (Studio's *Make this
+video?*), `reverse` (Settings → Reverse engineering → Download, `reverse_status` in the mock: nothing
+installed) and `firstrun` (`?firstrun=models`): `--only 'e1-*'`, or `'e1-zoom150-chat-*'`.
 Each run notes what a person needs and cannot reach, and the table fails for it under `--strict`
 while the picture is still taken: the close button of every dialog (which is then pressed, and the
-dialog opened again for the picture), the chat header's three marks, the message box's Send,
-Get models and Create in Studio and Voice, the Panel's Close, the first run's heading and its
-last button. A window under 616 px for the page starts without the chat list (Show chats shows
-it), so the helpers of `shoot.mjs` show it themselves where a screen picks a chat from it
-(`showList`), and open Settings and Models by their keys where there is no list to press.
+dialog opened again for the picture), the chat header's three marks, the message box and its
+Send, the gate's Load and Continue (and a line of room for the messages above them), Get models
+and Create in Studio and Voice, the Panel's Close, the first run's heading and its last button.
+The four dialogs of `sysprompt`, `undo`, `confirmrun` and `reverse` are taller than a small
+zoomed window, so each also notes that its title and its buttons are on screen; at the end of
+every state each open dialog is wholly inside the window, whichever it is. Where the Panel
+covers the chat (a page 680 px wide or less, `panel` at 720x480) the run presses Tab and
+Shift+Tab and notes a stop in the chat under it, and that the chat is `visibility: hidden`.
+A window under 616 px for the page starts without the chat list (Show chats shows it), so the
+helpers of `shoot.mjs` show it themselves where a screen picks a chat from it (`showList`), and
+open Settings and Models by their keys where there is no list to press.
+
+`?changes=12` gives the reply of *Vulkan or ROCm on a 7600?* that many changed files (two without
+it), so *Undo file changes* asks its question over a long list.
 
 ## Run it
 

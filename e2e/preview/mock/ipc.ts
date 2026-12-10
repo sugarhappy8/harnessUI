@@ -17,6 +17,7 @@ import {
   filesOf,
   planFor,
   repoFor,
+  REVERSE_STATUS,
   RUNS,
   RUNTIME,
   sameNamedDownloads,
@@ -1342,6 +1343,10 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         refusal: null,
         notes: [],
       };
+    // [0.5.0 E1.1] Settings → Reverse engineering with nothing installed: each row has Download, and
+    // Download asks its question (the longest words of the Settings dialogs, with licence links).
+    case "reverse_status":
+      return REVERSE_STATUS;
     case "reverse_dropped": {
       if (!dropped) return null;
       const paths = (a.paths as string[] | undefined) ?? [];
