@@ -209,7 +209,10 @@ in one).
 `__preview.useTalk` is the store. The `t-*` screens of `shoot.mjs` take the button and each phase
 at 1200x800, 1024x768 and 720x480, with motion on (the circle at its size for the level), and
 `t-hearing-still-*` with reduced motion (colour only): `--only 't-*'`. `t-listening-fullaccess-*`
-and `t-listening-allowall-*` take listening in a chat set to Full access and to Allow all.
+and `t-listening-allowall-*` take listening in a chat set to Full access and to Allow all;
+`t-listening-nochat-fullaccess-*` and `t-listening-nochat-allowall-*` take Talk on the first
+screen, with no chat open, and the mode every chat starts in set by `?approval=` (the line shows
+it, with no button).
 
 ## The shortcut sheet (0.5.0)
 

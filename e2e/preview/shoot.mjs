@@ -701,6 +701,21 @@ const TALK_STATES = [
       await settle(page, 900);
     },
   })),
+  // [0.5.0 A10] Talk started on the first screen, before any chat is open: the first words will make
+  // the chat, in the mode every chat starts in (`?approval=`), so the line shows that mode, with no
+  // button (there is no chat to put back in Ask first yet).
+  ...[
+    ["fullaccess", "fullAccess"],
+    ["allowall", "allowAll"],
+  ].map(([tag, mode]) => ({
+    id: `t-listening-nochat-${tag}`,
+    run: async (page) => {
+      await open(page, `approval=${mode}`);
+      await settle(page, 600);
+      await page.evaluate(() => window.__preview.showTalk("listening"));
+      await settle(page, 900);
+    },
+  })),
   {
     // [0.5.0 A8.1] Talk heard a short "Okay" and dropped it as made up: the notice shows in place
     // of the line for 2.5 s, on screen only.
