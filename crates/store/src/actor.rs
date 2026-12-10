@@ -340,6 +340,9 @@ fn write_copy(conn: &Connection, partial: &Path, target: &Path) -> Result<(), St
         .open(partial)?
         .sync_all()?;
     std::fs::rename(partial, target)?;
+    // The folder is not flushed after the rename, so on some file systems a power cut just
+    // after it can lose the new name. The complete `.partial` then stays; the next start
+    // replaces it only if the upgrade was lost too, as no copy is tried otherwise.
     Ok(())
 }
 
@@ -552,6 +555,7 @@ mod tests {
     // 0.5.0 A1.1: the copy before a schema upgrade.
 
     use std::fs::File;
+    use std::io::{Seek, SeekFrom, Write};
 
     use rusqlite::OpenFlags;
 
@@ -665,6 +669,56 @@ mod tests {
             )
             .expect("search");
         (version, titles, hits)
+    }
+
+    /// Adds a table to the database at `path` and overwrites its only page with 0xFF bytes,
+    /// so that reading it fails as "database disk image is malformed". No upgrade step reads
+    /// this table (no step made it, it has no foreign keys and none point at it), but
+    /// `VACUUM INTO` copies every table, so it fails part way, after it has started its
+    /// file: checked here with a copy into another folder.
+    fn damage_a_table_only_vacuum_reads(path: &Path) {
+        let (page_size, root) = {
+            let conn = Connection::open(path).expect("open raw");
+            conn.execute_batch(
+                "CREATE TABLE not_the_apps (note TEXT);
+                 INSERT INTO not_the_apps (note) VALUES ('read only by VACUUM INTO');",
+            )
+            .expect("table");
+            let page_size: i64 = conn
+                .pragma_query_value(None, "page_size", |r| r.get(0))
+                .expect("page_size");
+            let root: i64 = conn
+                .query_row(
+                    "SELECT rootpage FROM sqlite_master WHERE name = 'not_the_apps'",
+                    [],
+                    |r| r.get(0),
+                )
+                .expect("rootpage");
+            (
+                u64::try_from(page_size).expect("page size"),
+                u64::try_from(root).expect("root page"),
+            )
+        };
+        // Closing the last connection folded the log into the file and removed it, so the
+        // page is read from the file.
+        let mut wal = path.as_os_str().to_owned();
+        wal.push("-wal");
+        assert!(!Path::new(&wal).exists(), "no log is left");
+        let mut file = File::options().write(true).open(path).expect("open file");
+        file.seek(SeekFrom::Start((root - 1) * page_size))
+            .expect("seek");
+        file.write_all(&vec![0xFF; usize::try_from(page_size).expect("page size")])
+            .expect("damage");
+        file.sync_all().expect("flush");
+        drop(file);
+
+        let elsewhere = tempfile::tempdir().expect("elsewhere");
+        let out = elsewhere.path().join("out.db");
+        let conn = Connection::open(path).expect("open raw");
+        conn.execute("VACUUM INTO ?1", [out.to_str().expect("utf-8")])
+            .expect_err("VACUUM INTO meets the damaged page");
+        drop(conn);
+        assert!(out.exists(), "VACUUM INTO had started its file");
     }
 
     #[tokio::test]
@@ -799,6 +853,42 @@ mod tests {
             std::fs::read(partial.join("inside.txt")).expect("still there"),
             b"not the app's"
         );
+    }
+
+    /// The copy fails part way, after its file was started (here `VACUUM INTO` meets a
+    /// damaged page; a full disk, a failed flush or a failed rename take the same way out):
+    /// the unfinished file is removed, no older copy is deleted, and the upgrade still runs.
+    #[tokio::test]
+    async fn a_copy_that_fails_part_way_is_removed_and_older_ones_stay() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("app.db");
+        let long_ago = |h: u64| SystemTime::now() - Duration::from_secs(h * 3600);
+        let older = [
+            "app.db.before-0.2.0",
+            "app.db.before-0.3.0",
+            "app.db.before-0.4.0",
+        ];
+        for (h, name) in older.iter().enumerate() {
+            file_at(dir.path(), name, long_ago(10 - h as u64));
+        }
+        old_database(&path);
+        damage_a_table_only_vacuum_reads(&path);
+
+        let store = Store::open_with(&path, copy_as("0.5.0"))
+            .await
+            .expect("the upgrade still runs");
+
+        assert_eq!(schema_version(&store).await, latest());
+        assert_eq!(chat_titles(&store).await, ["kept chat"]);
+        // Neither the copy nor its unfinished `.partial` file is there, and every older copy
+        // is, untouched: they may be the only ones.
+        assert_eq!(copies_in(dir.path()), older);
+        for name in older {
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join(name)).expect("read"),
+                name
+            );
+        }
     }
 
     #[tokio::test]
@@ -989,7 +1079,8 @@ mod tests {
             "app.db.before-0.4.0",
         ];
 
-        // The copy fails.
+        // The copy can't start: a folder has its unfinished file's name. (A copy that fails
+        // part way: a_copy_that_fails_part_way_is_removed_and_older_ones_stay.)
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("app.db");
         for (h, name) in older.iter().enumerate() {
