@@ -1379,4 +1379,43 @@ describe("the line about tools a model's server turned down (0.5.0 A7)", () => {
     expect(row()).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toContain("Could not do that.");
   });
+
+  // [0.5.0 A7.2, review] The button goes away with the line, so the keyboard must not fall to the
+  // page: the message box takes it, as it does for Continue and Regenerate. Not before the app has
+  // forgotten the model, and not at all when it could not (the line and its button stay, and so
+  // does the keyboard).
+  it("hands the keyboard to the message box once the app has forgotten the model, and not when it could not", async () => {
+    const focus = vi.fn();
+    window.addEventListener("app:focus-input", focus);
+    try {
+      let forgotten: () => void = () => undefined;
+      forgetRefusal.mockReturnValueOnce(new Promise<void>((resolve) => (forgotten = resolve)));
+      useApp.setState({ toolsRefused: [REF] });
+      show(detail(REF, null, talk()));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Try tools again" }));
+      });
+      // The app has not answered: the line is still there, and the keyboard has not moved.
+      expect(row()).toBeTruthy();
+      expect(focus).not.toHaveBeenCalled();
+      await act(async () => forgotten());
+      expect(row()).toBeNull();
+      expect(focus).toHaveBeenCalledTimes(1);
+      cleanup();
+
+      // The app could not forget it: nothing is handed over.
+      focus.mockClear();
+      const failed = { code: "unexpected", message: "Could not do that.", nextStep: "Try again.", details: "" };
+      forgetRefusal.mockRejectedValueOnce(failed);
+      useApp.setState({ toolsRefused: [REF] });
+      show(detail(REF, null, talk()));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Try tools again" }));
+      });
+      expect(row()).toBeTruthy();
+      expect(focus).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("app:focus-input", focus);
+    }
+  });
 });

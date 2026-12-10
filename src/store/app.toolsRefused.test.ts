@@ -48,7 +48,8 @@ beforeEach(() => {
 
 describe("following the models whose server turned the tools down", () => {
   it("starts with none, so no line shows before the app has said", () => {
-    expect(useApp.getState().toolsRefused).toEqual([]);
+    // The store as it is made (beforeEach sets its own empty list, which says nothing about this).
+    expect(useApp.getInitialState().toolsRefused).toEqual([]);
   });
 
   it("reads the list once it listens, and takes each list the app sends after it", async () => {
