@@ -98,7 +98,7 @@ Builds of work in progress: every push also builds both installers in GitHub Act
 What you need:
 
 - **Windows:** Windows 10 or 11, 64-bit (x64). The app needs Microsoft's WebView2, which is part of Windows 11 and of up-to-date Windows 10; if it is missing, the installer downloads it (this needs an internet connection once).
-- **macOS:** macOS 13.3 or later. There is one disk image for every Mac, with Apple silicon or an Intel processor, so you do not need to know which one you have. Macs with an Intel processor run models on the CPU by default, which is slower; Metal can be picked in *Settings → Local models* and is worth trying on a Mac with a Radeon graphics card.
+- **macOS:** macOS 13.3 or later. There is one disk image for every Mac, with Apple silicon or an Intel processor, so you do not need to know which one you have. Intel Macs are not tested on real hardware. Macs with an Intel processor run models on the CPU by default, which is slower; Metal can be picked in *Settings → Local models* and is worth trying on a Mac with a Radeon graphics card.
 
 ### Opening unsigned builds
 

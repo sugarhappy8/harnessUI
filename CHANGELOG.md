@@ -12,6 +12,7 @@ All notable changes, by milestone. Dates are UTC.
 
 ### Known limits
 - **The ⌘ hints were checked with a pretend Mac.** Tests and the preview pages set the computer's name to a Mac's; nobody has looked at the hints in the app on a real Mac yet.
+- **Intel Macs are not tested on real hardware.** The Intel half of the Mac app only runs a short test on a CI machine; an Intel Mac without AVX2 cannot run the bundled engine.
 
 ## 0.4.1 (2026-12-09)
 
