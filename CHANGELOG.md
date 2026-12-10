@@ -4,6 +4,9 @@ All notable changes, by milestone. Dates are UTC.
 
 ## 0.5.0 (unreleased)
 
+### Added
+- **Zoom keys.** Ctrl or ⌘ with + and - now makes everything in the main window bigger or smaller, Ctrl or ⌘ with 0 puts it back to normal, and Ctrl with the mouse wheel zooms too. *Keyboard shortcuts* lists the three keys (*Make text bigger*, *Make text smaller*, *Normal text size*). The overlay and the stop indicator are not zoomed. At 150% in the smallest window, 720 x 480, every screen can be used: a window that narrow starts without the chat list (*Show chats* shows it, and picking a chat folds it again), the Panel covers the chat instead of squeezing it, the first run starts at its top and scrolls instead of cutting off its heading, and the Models and Settings dialogs and the Load and Continue buttons above the message box take the room a short window has, and the line under a message box that cannot send is left out there.
+
 ### Changed
 - **The keyboard shortcut list is in groups.** *Keyboard shortcuts* (Ctrl+/, ⌘/ on a Mac) now has headings (*Anywhere*, *Chat*, *Studio*, *Voice and Talk*, *In Studio's viewer*) and draws each key as a key cap. It lists three keys it left out: Enter makes the picture or video in Studio, Ctrl+Enter (⌘+Enter on a Mac) makes the clip in Voice, and Esc ends Talk. The key that stops a reply from anywhere sits under *Anywhere*.
 
@@ -15,6 +18,8 @@ All notable changes, by milestone. Dates are UTC.
 - **The Models dialog fits a small window.** Its title and close button stay on screen and its list scrolls.
 
 ### Known limits
+- **The zoom keys were checked with tests and a pretend zoom.** The 150% pictures are taken from the preview pages with the page laid out in a smaller window and drawn larger, as a webview does it; nobody has pressed the keys in the built app on Windows or a Mac yet.
+- **At 150% in the smallest window the chat's top bar takes about a third of the height.** The messages scroll in what is left.
 - **The ⌘ hints were checked with a pretend Mac.** Tests and the preview pages set the computer's name to a Mac's; nobody has looked at the hints in the app on a real Mac yet.
 - **The Mac microphone fix was checked on the built app, not by speaking.** Its builder built the Mac app and checked that its signature declares the microphone, that it runs with the hardened runtime and that it keeps the sentence macOS asks with, but did not open the app or speak into it. If macOS still does not ask, the README's *The microphone on a Mac* says what to do.
 - **The engines beside the Mac app declare the microphone too.** The Mac build signs `llama-server`, `llama-fit-params` and `sd-cli` the same way as the app, though none of them uses the microphone. macOS checks a program the app starts against the app's own microphone switch, so once you allow harnessUI the microphone, an engine taken over by a malicious model file could listen without macOS asking.
