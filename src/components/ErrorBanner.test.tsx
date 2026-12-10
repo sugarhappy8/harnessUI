@@ -18,6 +18,31 @@ const error = { code: "stepCap", message: "The model reached the step limit for 
 describe("ErrorBanner", () => {
   afterEach(cleanup);
 
+  // [0.5.0 E10.1] Copy details and Copied come from the words shared with the crash box. The banner
+  // is drawn again from a fresh copy of its module, with other words in words.ts, so a banner that
+  // keeps words of its own shows the old ones and fails this test.
+  it("Copy details uses the shared words", async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    vi.resetModules();
+    vi.doMock("../lib/words", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("../lib/words")>()),
+      COPY_DETAILS: { label: "Copy it (test words)", done: "Done (test words)" },
+    }));
+    try {
+      const { ErrorBanner: FreshBanner } = await import("./ErrorBanner");
+      render(<FreshBanner error={{ ...error, details: "code 42" }} />);
+      expect(screen.getByRole("button", { name: "Copy it (test words)" })).toBeTruthy();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Copy it (test words)" }));
+      });
+      expect(screen.getByRole("button", { name: "Done (test words)" })).toBeTruthy();
+    } finally {
+      vi.doUnmock("../lib/words");
+      vi.resetModules();
+    }
+  });
+
   it("is an alert by default, with no action", () => {
     render(<ErrorBanner error={{ ...error, code: "http_500" }} />);
     expect(screen.getByRole("alert")).toBeTruthy();

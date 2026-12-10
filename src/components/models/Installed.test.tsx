@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type {
   DownloadGroup,
   ImageFileOffer,
   InstalledModel,
   ModelBusy,
   ModelLoadInfo,
+  ModelOption,
   RuntimeStatus,
   UpdateStatus,
 } from "../../lib/types";
@@ -171,6 +172,22 @@ async function click(el: HTMLElement) {
   await act(async () => {
     fireEvent.click(el);
   });
+}
+
+/** The row (`li`) whose title is exactly `title`. [0.5.0 B18.1] A file name is under every row's
+ *  Details too, so a row is found by its title, not by the first place its name is written. */
+function rowTitled(title: string): HTMLElement {
+  const name = Array.from(document.querySelectorAll("[data-model-name]")).find((el) => el.textContent === title);
+  const row = name?.closest("li");
+  if (!row) throw new Error(`no row titled ${title}`);
+  return row;
+}
+
+/** What is drawn beside the size on a row, one entry for each badge. */
+function badgesOf(row: HTMLElement): (string | null)[] {
+  const badges = row.querySelector("[data-model-badges]");
+  if (!badges) throw new Error("the row has no badges");
+  return Array.from(badges.children).map((b) => b.textContent);
 }
 
 describe("Models → Installed", () => {
@@ -418,8 +435,12 @@ describe("Models → Installed", () => {
       },
     ]);
     await show();
-    expect(screen.getByText("remembers up to 40,960 tokens, about 30,000 words")).toBeTruthy();
-    expect(screen.getByText("uses part of itself at a time")).toBeTruthy();
+    // [0.5.0 B18.1] Beside the size, what it can do, in words; the exact count and the
+    // part-at-a-time line are under Details.
+    expect(screen.getByText("remembers about 30,000 words")).toBeTruthy();
+    const details = document.querySelector("[data-model-details]") as HTMLElement;
+    expect(within(details).getByText("40,960 tokens, about 30,000 words")).toBeTruthy();
+    expect(within(details).getByText("uses part of itself at a time")).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/\bcontext\b|MoE|40k/);
   });
 
@@ -519,11 +540,21 @@ describe("Models → Installed", () => {
     ipcMock.listInstalledModels.mockResolvedValue([odd]);
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     await show();
-    const name = screen.getByText("X-\\u{202E}fuug.Q4_K_M.gguf");
-    expect(name.tagName).toBe("BDI");
-    expect(name.getAttribute("dir")).toBe("ltr");
-    expect(name.parentElement?.getAttribute("title")).toBe("/models/X-\\u{202E}fuug.Q4_K_M.gguf");
-    expect(screen.getByText("someone/\\u{202E}evil-GGUF")).toBeTruthy();
+    // No catalog name for it, so the title is the file name; the file name is under Details too.
+    // Both are isolated left-to-right text, with the hidden characters as codes.
+    const names = screen.getAllByText("X-\\u{202E}fuug.Q4_K_M.gguf");
+    expect(names).toHaveLength(2);
+    for (const name of names) {
+      expect(name.tagName).toBe("BDI");
+      expect(name.getAttribute("dir")).toBe("ltr");
+    }
+    // [0.5.0 B18.1] The title has no tooltip with the path any more: the file name is under Details.
+    const title = document.querySelector("[data-model-name]") as HTMLElement;
+    expect(title.getAttribute("title")).toBeNull();
+    expect(screen.queryByTitle("/models/X-\\u{202E}fuug.Q4_K_M.gguf")).toBeNull();
+    const details = document.querySelector("[data-model-details]") as HTMLElement;
+    expect(within(details).getByText("someone/\\u{202E}evil-GGUF")).toBeTruthy();
+    expect(within(details).getAllByText("X-\\u{202E}fuug.Q4_K_M.gguf")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Settings for this model: X-\\u{202E}fuug.Q4_K_M.gguf" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Add to comparison: X-\\u{202E}fuug.Q4_K_M.gguf" })).toBeTruthy();
     await click(screen.getByRole("button", { name: "Delete X-\\u{202E}fuug.Q4_K_M.gguf" }));
@@ -588,6 +619,192 @@ describe("Models → Installed", () => {
   });
 });
 
+// ---- The row's name, what the model can do, and Details (0.5.0 B18.1) -----------------------
+//
+// A catalog model's row is titled by its catalog name, as the header, the sidebar and the chat's
+// model list name it. Beside its size sit only what it can do; the file's own facts (its file
+// name, repository, quantization and exact token count) are under a Details fold.
+
+const QWEN_FILE = "Qwen3-8B-Q4_K_M.gguf";
+const QWEN: InstalledModel = {
+  ...model(20, QWEN_FILE),
+  repo: "Qwen/Qwen3-8B-GGUF",
+  sizeBytes: 5_027_783_488,
+  projectorPath: "/models/mmproj-Qwen3-8B-F16.gguf",
+  summary: {
+    architecture: "qwen3",
+    quantization: "Q4_K_M",
+    sizeLabel: "8B",
+    contextLength: 8192,
+    templateTools: true,
+    templateThinking: false,
+    isMoe: false,
+  },
+};
+
+/** The chat's model list as the app builds it: the file's name as the label, and for a catalog
+ *  model its catalog name. */
+function listed(m: InstalledModel, friendlyName?: string): ModelOption {
+  return { ref: `local:${m.path}`, label: m.fileName, source: "local", contextLength: null, friendlyName };
+}
+
+function detailsOf(row: HTMLElement): HTMLDetailsElement {
+  const details = row.querySelector<HTMLDetailsElement>("[data-model-details]");
+  if (!details) throw new Error("the row has no Details");
+  return details;
+}
+
+describe("Models → Installed: names, what each model can do, and Details", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.listInstalledModels.mockResolvedValue([QWEN]);
+    ipcMock.modelLoadInfo.mockImplementation(async (path) => info(path));
+    useApp.setState({ runtime: null, activeChatId: 3, detail: null, error: null, modelOptions: [listed(QWEN, "Qwen3 8B")] });
+    useCompare.setState({ entries: [] });
+    studioApi.studioLocalModels.mockResolvedValue(LOCAL);
+  });
+  afterEach(() => {
+    cleanup();
+    useApp.setState({ modelOptions: [] });
+  });
+
+  it("titles a catalog model by its friendly name", async () => {
+    await show();
+    const row = rowTitled("Qwen3 8B");
+    const title = row.querySelector("[data-model-name]") as HTMLElement;
+    expect(title.textContent).toBe("Qwen3 8B");
+    // Still isolated as left-to-right text, as the file name was.
+    expect(title.querySelector("bdi")?.getAttribute("dir")).toBe("ltr");
+    // The file name is no longer the title, and not a tooltip on it either: it is under Details.
+    expect(title.textContent).not.toContain(QWEN_FILE);
+    expect(title.getAttribute("title")).toBeNull();
+    expect(title.querySelector("[title]")).toBeNull();
+    expect(screen.queryByTitle(QWEN.path)).toBeNull();
+    expect(within(detailsOf(row)).getByText(QWEN_FILE)).toBeTruthy();
+  });
+
+  it("titles a model by the chat list's label when that is all the list says about it", async () => {
+    useApp.setState({ modelOptions: [{ ...listed(QWEN), label: "Qwen3 8B" }] });
+    await show();
+    expect(rowTitled("Qwen3 8B").querySelector("[data-model-name]")?.textContent).toBe("Qwen3 8B");
+  });
+
+  it("keeps the file name as the title for a model the catalog has no name for, and for two files with one catalog name", async () => {
+    // Not in the catalog: nothing listed for it.
+    useApp.setState({ modelOptions: [] });
+    await show();
+    expect(rowTitled(QWEN_FILE).querySelector("[data-model-name]")?.textContent).toBe(QWEN_FILE);
+    cleanup();
+    // Two files that are both "Qwen3 8B": each is told apart by its file name.
+    const other: InstalledModel = { ...QWEN, id: 21, path: "/models/Qwen3-8B-Q8_0.gguf", fileName: "Qwen3-8B-Q8_0.gguf" };
+    ipcMock.listInstalledModels.mockResolvedValue([QWEN, other]);
+    useApp.setState({ modelOptions: [listed(QWEN, "Qwen3 8B"), listed(other, "Qwen3 8B")] });
+    await show();
+    expect(Array.from(document.querySelectorAll("[data-model-name]")).map((n) => n.textContent)).toEqual([
+      QWEN_FILE,
+      "Qwen3-8B-Q8_0.gguf",
+    ]);
+  });
+
+  it("keeps the file name, quantization and token count under Details", async () => {
+    await show();
+    const row = rowTitled("Qwen3 8B");
+    const details = detailsOf(row);
+    // A fold that starts shut, called Details.
+    expect(details.tagName).toBe("DETAILS");
+    expect(details.open).toBe(false);
+    expect(details.querySelector("summary")?.textContent).toBe("Details");
+    // The quantization is not among the badges, nor anywhere else outside Details.
+    expect(badgesOf(row).join(" ")).not.toContain("Q4_K_M");
+    const outside = row.cloneNode(true) as HTMLElement;
+    outside.querySelector("[data-model-details]")?.remove();
+    expect(outside.textContent).not.toContain("Q4_K_M");
+    expect(outside.textContent).not.toContain(".gguf");
+    // Inside: the file name, the quantization, the exact count and the repository.
+    const inside = within(details);
+    expect(inside.getByText(QWEN_FILE)).toBeTruthy();
+    expect(inside.getByText("Q4_K_M")).toBeTruthy();
+    expect(inside.getByText("8,192 tokens, about 6,000 words")).toBeTruthy();
+    expect(inside.getByText("Qwen/Qwen3-8B-GGUF")).toBeTruthy();
+    // It opens from its summary, with the keyboard or the pointer.
+    await click(details.querySelector("summary") as HTMLElement);
+    expect(details.open).toBe(true);
+  });
+
+  it("says what the model can do beside its size", async () => {
+    await show();
+    // Size first, then tools, vision (it has an image file), and how much it remembers in words.
+    expect(badgesOf(rowTitled("Qwen3 8B"))).toEqual([formatBytes(QWEN.sizeBytes), "tools", "vision", "remembers about 6,000 words"]);
+    // Thinking sits between tools and vision.
+    cleanup();
+    const thinker: InstalledModel = {
+      ...QWEN,
+      id: 22,
+      path: "/models/think.gguf",
+      fileName: "think.gguf",
+      summary: { ...QWEN.summary!, templateThinking: true, contextLength: 40_960 },
+    };
+    ipcMock.listInstalledModels.mockResolvedValue([thinker]);
+    useApp.setState({ modelOptions: [] });
+    await show();
+    expect(badgesOf(rowTitled("think.gguf"))).toEqual([
+      formatBytes(thinker.sizeBytes),
+      "tools",
+      "thinking",
+      "vision",
+      "remembers about 30,000 words",
+    ]);
+  });
+
+  it("keeps the repository, the part-at-a-time line and imported under Details, not beside the size", async () => {
+    const moe: InstalledModel = {
+      ...model(23, "Qwen3-30B-A3B-Q6_K.gguf"),
+      repo: "someone/Moe-GGUF",
+      source: "import",
+      summary: {
+        architecture: "qwen3moe",
+        quantization: "Q6_K",
+        sizeLabel: null,
+        contextLength: 40_960,
+        templateTools: true,
+        templateThinking: false,
+        isMoe: true,
+      },
+    };
+    ipcMock.listInstalledModels.mockResolvedValue([moe]);
+    useApp.setState({ modelOptions: [listed(moe, "Qwen3 30B-A3B")] });
+    await show();
+    const row = rowTitled("Qwen3 30B-A3B");
+    expect(badgesOf(row)).toEqual([formatBytes(moe.sizeBytes), "tools", "remembers about 30,000 words"]);
+    const inside = within(detailsOf(row));
+    for (const fact of [
+      "Qwen3-30B-A3B-Q6_K.gguf",
+      "someone/Moe-GGUF",
+      "Q6_K",
+      "40,960 tokens, about 30,000 words",
+      "uses part of itself at a time",
+      "imported",
+    ]) {
+      expect(inside.getByText(fact), fact).toBeTruthy();
+    }
+    // None of those is said a second time outside the fold.
+    const outside = row.cloneNode(true) as HTMLElement;
+    outside.querySelector("[data-model-details]")?.remove();
+    expect(outside.textContent).not.toMatch(/someone\/Moe|Q6_K|40,960|part of itself|imported/);
+  });
+
+  it("has only the file name under Details for a model whose file said nothing about itself", async () => {
+    ipcMock.listInstalledModels.mockResolvedValue([SMALL]);
+    useApp.setState({ modelOptions: [] });
+    await show();
+    const row = rowTitled("small.gguf");
+    expect(badgesOf(row)).toEqual([formatBytes(SMALL.sizeBytes)]);
+    const details = detailsOf(row);
+    expect(within(details).getByText("small.gguf")).toBeTruthy();
+    expect(details.textContent).not.toMatch(/tokens|undefined|null/);
+  });
+});
+
 // ---- A model this version can't open yet ---------------------------------------------
 //
 // The owner's Installed row said "The bundled llama.cpp cannot load inkling2_loop." in red,
@@ -629,9 +846,7 @@ const UPDATES: UpdateStatus = {
 
 async function rowOf(m: InstalledModel) {
   await show();
-  const row = screen.getByText(m.fileName).closest("li");
-  if (!row) throw new Error("no row");
-  return row;
+  return rowTitled(m.fileName);
 }
 
 describe("Models → Installed: a model this version can't open yet", () => {
@@ -678,7 +893,7 @@ describe("Models → Installed: a model this version can't open yet", () => {
     const why = row.querySelector(`[id="${use.getAttribute("aria-describedby")}"]`);
     expect(why?.textContent).toContain("Can't open yet: this version of harnessUI");
     // The model that can open keeps a plain Use.
-    const other = screen.getByText("small.gguf").closest("li")!;
+    const other = rowTitled("small.gguf");
     const useOther = Array.from(other.querySelectorAll("button")).find((b) => b.textContent === "Use") as HTMLButtonElement;
     expect(useOther.disabled).toBe(false);
     expect(useOther.getAttribute("aria-describedby")).toBeNull();

@@ -28,7 +28,7 @@ import {
 } from "./data";
 import { pictureBytes } from "./pictures";
 import { getArtifact, listArtifacts, notFound as artifactNotFound } from "./artifacts";
-import { answerApproval, chatFor, resolveMentions, searchMentions, stopReply, writeReply } from "./chats";
+import { answerApproval, chatFor, REFUSED_MODELS, resolveMentions, searchMentions, stopReply, writeReply } from "./chats";
 import type { MentionInput, ModelLoadSettings, PackInfo } from "../../../src/lib/types";
 import { type ChecksMode, compareFacts, fileChecksFor, INSTALLED_CANT_OPEN, recommendedList, repoViewFor, searchPage } from "./chatModels";
 import { modelLoadInfoFor, resetModelOverrides, saveModelOverrides } from "./modelSettings";
@@ -137,6 +137,11 @@ const modelSettingsOn = new URLSearchParams(location.search).get("modelsettings"
 const LONG_MODEL = MODEL_OPTIONS[2]!;
 const LOADED_LONG = { ...RUNTIME, modelPath: LONG_MODEL.ref.replace(/^local:/, ""), modelName: LONG_MODEL.label };
 const uninstalled = LOCAL_MODELS.recommended.map((e) => ({ ...e, installed: false }));
+
+/** [0.5.0 A7.2] The models whose server turned the tools of connected servers down, as the app keeps
+ *  them: in memory, none to start with (`?toolsrefused=1`: the model of *Refactor the download queue*). */
+const refused = new Set<string>(REFUSED_MODELS);
+const refusedList = () => [...refused].sort();
 
 const state = {
   prefs: (empty ? { ...PREFS, lastModel: {}, setups: [] } : { ...PREFS }) as StudioPrefs,
@@ -1441,11 +1446,13 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return [
         { id: 1, name: "OpenRouter", kind: "openrouter", baseUrl: "https://openrouter.ai/api/v1", hasApiKey: true, enabled: true, cloud: true },
       ];
-    // [0.5.0 A7] No server in the preview turns the tools down, so none is remembered; and
-    // forgetting one that is not remembered changes nothing, as in the app.
+    // [0.5.0 A7] No server in the preview turns the tools down unless `?toolsrefused=1` says so (that
+    // chat's model); forgetting one that is not remembered changes nothing, as in the app. *Try tools
+    // again* forgets the model and the app says the list changed, as `tools_refused.rs` does.
     case "tools_refused_models":
-      return [];
+      return refusedList();
     case "tools_refusal_forget":
+      if (refused.delete(String(a.modelRef))) void emit("tools-refusal-changed", refusedList());
       return null;
     case "list_backends":
       return [];
