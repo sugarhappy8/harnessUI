@@ -395,6 +395,40 @@ pub const MAX_CTX_CHECKPOINTS: u32 = 8;
 /// Longest alias passed to `-a`.
 const MAX_ALIAS_LEN: usize = 64;
 
+/// Every flag [`build_args`] can emit, in its order. The test `every_flag_is_in_the_help_text`
+/// checks each one against the pinned build's `--help` (`tests/fixtures/llama_server_help.txt`).
+pub const LLAMA_FLAGS: &[&str] = &[
+    "--host",
+    "--port",
+    "--no-webui",
+    "--no-slots",
+    "--offline",
+    "--jinja",
+    "--cors-origins",
+    "--no-context-shift",
+    "--video-ffmpeg-dir",
+    "-a",
+    "-m",
+    "--mmproj",
+    "-c",
+    "-np",
+    "--ctx-checkpoints",
+    "--device",
+    "-ngl",
+    "--fit",
+    "-fitt",
+    "--cpu-moe",
+    "--n-cpu-moe",
+    "-nkvo",
+    "-t",
+    "-fa",
+    "-ctk",
+    "-ctv",
+    "-lm",
+    "--cache-ram",
+    "--reasoning-budget",
+];
+
 /// The exact argument list for `cfg`:
 ///
 /// ```text
@@ -622,6 +656,7 @@ pub fn free_loopback_port() -> io::Result<u16> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::ffi::OsString;
 
     use super::*;
@@ -1054,6 +1089,121 @@ mod tests {
             }
         }
         assert_eq!(seen, 3 * 2 * 2 * 3 * 2 * 2);
+    }
+
+    /// The configurations that reach every branch of [`build_args`]: every combination of
+    /// `args_are_exact_for_every_combination`, then each Fine control choice with each card
+    /// use (on the device, where the choice has its words).
+    fn configs_reaching_every_branch() -> Vec<LaunchConfig> {
+        let mut configs = Vec::new();
+        for gpu in [GpuUse::All, GpuUse::Fit, GpuUse::Off] {
+            for save_memory in [false, true] {
+                for keep_in_memory in [false, true] {
+                    for device in [Some("Vulkan0"), None, Some("")] {
+                        for mmproj in [false, true] {
+                            for budget in [None, Some(0)] {
+                                configs.push(LaunchConfig {
+                                    gpu,
+                                    save_memory,
+                                    keep_in_memory,
+                                    device: device.map(str::to_owned),
+                                    mmproj: mmproj.then(|| PathBuf::from("/models/p.gguf")),
+                                    reasoning_budget: budget,
+                                    ..config()
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let choices = [
+            FineLaunch {
+                flash_attn: FlashAttn::On,
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                flash_attn: FlashAttn::Off,
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                threads: Some(4),
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                kv_in_computer_memory: true,
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                fit_margin_mib: Some(1024),
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                experts_on_cpu: ExpertsOnCpu::All,
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                experts_on_cpu: ExpertsOnCpu::FirstLayers(3),
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                gpu_layers: Some(20),
+                ..FineLaunch::default()
+            },
+        ];
+        for gpu in [GpuUse::All, GpuUse::Fit] {
+            for fine in &choices {
+                configs.push(LaunchConfig {
+                    gpu,
+                    fine: fine.clone(),
+                    ..config()
+                });
+            }
+        }
+        configs
+    }
+
+    /// `build_args` emits only the flags of [`LLAMA_FLAGS`], each named in the pinned build's
+    /// `--help` (the fixture, whose first line names the build). The configurations reach
+    /// every branch, so a flag added to `build_args` without an entry in the list fails here,
+    /// and a listed flag the fixture does not name fails here too. A value is never a flag:
+    /// a flag is a dash and then a letter (`-np`, `--host`), so `-1` or a path is not one.
+    #[test]
+    fn every_flag_is_in_the_help_text() {
+        let help = include_str!("../../tests/fixtures/llama_server_help.txt");
+        assert!(
+            help.starts_with("# llama-server --help, build b12774 (171527522)"),
+            "the fixture names the pinned build on its first line"
+        );
+        // Whole words of the help, so `-m` is not found inside `--mmproj`.
+        let named = |flag: &str| {
+            help.split(|c: char| c.is_whitespace() || ",|[]()=<>".contains(c))
+                .any(|word| word == flag)
+        };
+        let mut emitted = BTreeSet::new();
+        for cfg in configs_reaching_every_branch() {
+            for arg in build_args(&cfg) {
+                if arg.starts_with('-')
+                    && arg
+                        .trim_start_matches('-')
+                        .starts_with(|c: char| c.is_ascii_alphabetic())
+                {
+                    emitted.insert(arg);
+                }
+            }
+        }
+        for flag in &emitted {
+            assert!(
+                named(flag),
+                "{flag} is in build_args but not in the pinned --help"
+            );
+        }
+        let listed: BTreeSet<String> = LLAMA_FLAGS.iter().map(|f| (*f).to_owned()).collect();
+        assert_eq!(listed.len(), LLAMA_FLAGS.len(), "a flag is listed twice");
+        assert_eq!(
+            emitted, listed,
+            "LLAMA_FLAGS is exactly the flags build_args emits"
+        );
     }
 
     /// Fine control (item 6, section 3.1): every row of the table, as the exact words
