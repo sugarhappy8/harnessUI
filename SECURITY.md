@@ -515,7 +515,7 @@ GitHub, on Linux, Windows and macOS.
   up the models you add on Hugging Face, and Settings → Reverse engineering downloads what
   you click. 0.0.7 adds one more, also only when you ask: Models → Installed offers a
   model's image file from the file list saved when you downloaded the model, without asking
-  Hugging Face; it asks for that model's file list when you click *Look for an image file*
+  Hugging Face; it asks for that model's file list when you click *Add picture reading*
   (models downloaded before 0.0.7) or *Download the image file*, and by itself only once:
   the next time Installed shows that model after its image file couldn't be read. *Download the image file* downloads it
   like any model file (checked against its published size and checksum, saved only in the

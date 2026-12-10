@@ -2,6 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const core = vi.hoisted(() => ({ invoke: vi.fn(), Channel: class {} }));
 vi.mock("@tauri-apps/api/core", () => core);
+const events = vi.hoisted(() => ({
+  listen: vi.fn<(name: string, handler: (event: { payload: unknown }) => void) => Promise<() => void>>(
+    async () => () => undefined,
+  ),
+}));
+vi.mock("@tauri-apps/api/event", () => events);
 
 import {
   countChats,
@@ -9,6 +15,7 @@ import {
   listChats,
   loadLocalModel,
   modelLoadInfo,
+  onToolsRefusalChanged,
   previewModelLoadSettings,
   reloadLocalModel,
   toolsRefusalForget,
@@ -70,6 +77,8 @@ describe("one model's settings", () => {
       keepInMemory: "default" as const,
       device: "default" as const,
       thinkingLimit: "default" as const,
+      // 0.5.0 D1: Faster replies goes to the backend with the rest, as typed.
+      fasterReplies: "on" as const,
     };
     await previewModelLoadSettings("/m/a.gguf", draft);
     expect(core.invoke).toHaveBeenLastCalledWith("model_load_info", { path: "/m/a.gguf", overrides: draft });
@@ -153,5 +162,22 @@ describe("models whose server turned the tools down", () => {
     core.invoke.mockResolvedValue(null);
     await toolsRefusalForget("remote:3:llama3.2");
     expect(core.invoke).toHaveBeenLastCalledWith("tools_refusal_forget", { modelRef: "remote:3:llama3.2" });
+  });
+});
+
+describe("the app's word that the models whose server turned the tools down changed", () => {
+  it("onToolsRefusalChanged listens to tools-refusal-changed and hands on the list the app sends", async () => {
+    let send: (models: string[]) => void = () => undefined;
+    const unlisten = vi.fn();
+    events.listen.mockImplementationOnce(async (_name, handler) => {
+      send = (models) => handler({ payload: models });
+      return unlisten;
+    });
+    const heard = vi.fn();
+    await expect(onToolsRefusalChanged(heard)).resolves.toBe(unlisten);
+    expect(events.listen).toHaveBeenLastCalledWith("tools-refusal-changed", expect.any(Function));
+    send(["remote:3:llama3.2"]);
+    send([]);
+    expect(heard.mock.calls).toEqual([[["remote:3:llama3.2"]], [[]]]);
   });
 });

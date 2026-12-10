@@ -267,8 +267,12 @@ export const IMAGE_FILE_WORDS = {
   download: "Download the image file",
   downloadAnother: "Download another image file",
   downloadAgain: "Download the image file again",
-  look: "Look for an image file",
-  looking: "Looking for an image file…",
+  /** [0.5.0 B18.2] The button for a model whose repository has not been asked yet. */
+  look: "Add picture reading",
+  /** [0.5.0 B18.2] While it looks: in place of the button and its line. */
+  looking: "Looking for picture reading…",
+  /** [0.5.0 B18.2] The one line under the button: what it does. */
+  lookWhy: "Looks in the model's repository for the small file that lets it read pictures.",
   noOther: "Its repository has no other image file.",
   none: "Its repository has no image file.",
   /** After the download: for the model loaded now, and for one that is not. */
@@ -565,8 +569,14 @@ export const HELP = {
   saveMemory: "Lets the model remember more in the same memory. Answers may be slightly less accurate.",
   keepInMemory:
     "Stops the computer from moving the model out of memory, so replies don't pause after a break. Other programs get less memory. Not recommended with 16 GB or less.",
+  // [0.5.0 D1.1] Faster replies (n-gram speculation), the row after Keep the model in memory.
+  fasterReplies:
+    "Guesses the next words from text already in the chat. It can speed up rewriting a file and uses almost no extra memory. Changing it reloads the model.",
   thinking: "Longer thinking can give better answers but takes more time.",
 } as const;
+
+// [0.5.0 D1.1] Faster replies: the row's label in Settings for this model (help line: HELP.fasterReplies).
+export const FASTER_REPLIES_LABEL = "Faster replies";
 
 /** The label of the graphics setting; Macs say "Use Apple graphics" (D4). */
 export function gpuLabel(apple: boolean): string {
@@ -2066,6 +2076,14 @@ export const CHAT_WORDS = {
    *  chat's search (`carry_over.rs`, tested word for word). */
   carriedNote: (title: string) =>
     `This chat carries on from “${title}”. The earlier messages were summarised.`,
+} as const;
+
+/** [0.5.0 A7] The line above the message box while a model's server has turned down the tools of
+ *  the connected servers (the app remembers it until it quits, so each reply does not ask again),
+ *  and its button, which makes the next reply ask with them once more. */
+export const TOOLS_REFUSED = {
+  line: "This model's server turned down the tools from your connected servers, so they are off for this model until you quit or try again.",
+  again: "Try tools again",
 } as const;
 
 /** [0.4.0 A2] The kinds of tool a card has an icon for. The first 14 are exactly the `group`

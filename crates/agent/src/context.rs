@@ -310,7 +310,7 @@ pub fn group_digits(n: u64) -> String {
     out
 }
 
-fn tokens_for_chars(chars: usize, chars_per_token: f64) -> u32 {
+pub(crate) fn tokens_for_chars(chars: usize, chars_per_token: f64) -> u32 {
     #[allow(clippy::cast_precision_loss)]
     let tokens = (chars as f64 / chars_per_token.max(0.5)).ceil();
     if tokens >= f64::from(u32::MAX) {
@@ -396,6 +396,61 @@ fn byte_at_char(text: &str, chars: usize) -> usize {
     text.char_indices()
         .nth(chars)
         .map_or(text.len(), |(i, _)| i)
+}
+
+/// What the per-result cap leaves for the pictures of one tool result ([`picture_room`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PictureRoom {
+    /// How many pictures stay: the first ones, in the order the tool sent them.
+    pub kept: usize,
+    /// How many are left out.
+    pub left_out: usize,
+    /// What the cap leaves for the result's text, in tokens.
+    pub text_tokens: u32,
+}
+
+/// [0.5.0 E10.5] The first this many tokens of a tool result's text are counted before its
+/// pictures: a short text (a line saying what the picture shows) is never cut to make room
+/// for one.
+pub const RESULT_TEXT_FLOOR_TOKENS: u32 = 128;
+
+/// [0.5.0 E10.5] Counts each of a result's `pictures` as [`IMAGE_TOKENS_ESTIMATE`] tokens of
+/// the per-result `cap`, the estimate the app uses for a picture everywhere else. First comes
+/// the start of the text (`text_tokens` is all of it, and [`RESULT_TEXT_FLOOR_TOKENS`] of it
+/// count first), then the pictures, in the order the tool sent them; one that no longer fits
+/// is left out. The text may use what the kept pictures leave of the cap.
+pub fn picture_room(cap: u32, text_tokens: u32, pictures: usize) -> PictureRoom {
+    let first = text_tokens.min(RESULT_TEXT_FLOOR_TOKENS).min(cap);
+    let fit = usize::try_from((cap - first) / IMAGE_TOKENS_ESTIMATE).unwrap_or(usize::MAX);
+    let kept = pictures.min(fit);
+    // `kept` is at most `(cap - first) / IMAGE_TOKENS_ESTIMATE`: the product is at most the cap.
+    let used = u32::try_from(kept)
+        .unwrap_or(u32::MAX)
+        .saturating_mul(IMAGE_TOKENS_ESTIMATE);
+    PictureRoom {
+        kept,
+        left_out: pictures - kept,
+        text_tokens: cap.saturating_sub(used),
+    }
+}
+
+/// [0.5.0 E10.5] The line that stands where pictures were left out of a tool result, in the
+/// style of the other bracketed notes a tool result carries.
+pub fn pictures_left_out_note(left_out: usize, cap: u32) -> String {
+    let which = if left_out == 1 {
+        "an image was".to_owned()
+    } else {
+        format!(
+            "{} images were",
+            group_digits(u64::try_from(left_out).unwrap_or(u64::MAX))
+        )
+    };
+    format!(
+        "[{which} left out: a tool result may use about {} tokens, and an image counts as \
+         about {}]",
+        group_digits(u64::from(cap)),
+        group_digits(u64::from(IMAGE_TOKENS_ESTIMATE))
+    )
 }
 
 /// The arguments of a stubbed call: string values longer than a few lines are shortened.
@@ -723,6 +778,130 @@ mod tests {
 
         // The 8,000 cap applies to large windows.
         assert_eq!(ContextBudget::new(131_072, 1_300).result_cap, 8_000);
+    }
+
+    /// [0.5.0 E10.5] A picture counts as `IMAGE_TOKENS_ESTIMATE` tokens of the per-result cap,
+    /// the same estimate the context budget uses for a picture in a result. This is where the
+    /// estimate lives; `mcp-host` cannot import it (the agent depends on `mcp-host`).
+    #[test]
+    fn a_picture_counts_against_the_token_cap() {
+        // An 8k window: cap 1,582. One picture (1,024 tokens) fits, a second (2,048) does not.
+        let cap = ContextBudget::new(8_192, 1_300).result_cap;
+        assert_eq!(cap, 1_582);
+        assert_eq!(IMAGE_TOKENS_ESTIMATE, 1_024);
+        assert_eq!(
+            picture_room(cap, 4, 1),
+            PictureRoom {
+                kept: 1,
+                left_out: 0,
+                text_tokens: cap - IMAGE_TOKENS_ESTIMATE
+            }
+        );
+        assert_eq!(
+            picture_room(cap, 4, 3),
+            PictureRoom {
+                kept: 1,
+                left_out: 2,
+                text_tokens: 558
+            }
+        );
+        // A 32k window: cap 6,553 holds six pictures and leaves the text 409 tokens.
+        let cap = ContextBudget::new(32_768, 1_300).result_cap;
+        assert_eq!(cap, 6_553);
+        let room = picture_room(cap, 20_000, 9);
+        assert_eq!((room.kept, room.left_out, room.text_tokens), (6, 3, 409));
+        // The cap is exact: a picture fits when its estimate is at most what is left.
+        assert_eq!(picture_room(2_048, 0, 5).kept, 2);
+        assert_eq!(picture_room(2_047, 0, 5).kept, 1);
+        assert_eq!(picture_room(1_024, 0, 1).text_tokens, 0);
+        // A cap under one picture keeps none, and the text keeps all of it.
+        assert_eq!(
+            picture_room(1_023, 0, 2),
+            PictureRoom {
+                kept: 0,
+                left_out: 2,
+                text_tokens: 1_023
+            }
+        );
+        // No pictures: nothing counted, the text has the whole cap.
+        assert_eq!(
+            picture_room(1_582, 900, 0),
+            PictureRoom {
+                kept: 0,
+                left_out: 0,
+                text_tokens: 1_582
+            }
+        );
+    }
+
+    /// [0.5.0 E10.5] The start of the text counts before the pictures: a short text is never
+    /// cut to make room for one, and a long one keeps its first 128 tokens.
+    #[test]
+    fn a_short_text_is_counted_before_the_pictures() {
+        // Two pictures and four tokens of text do not fit 2,048: the second picture goes,
+        // and the text keeps the room it was not cut to.
+        assert_eq!(
+            picture_room(2_048, 4, 2),
+            PictureRoom {
+                kept: 1,
+                left_out: 1,
+                text_tokens: 1_024
+            }
+        );
+        assert_eq!(picture_room(2_048 + 4, 4, 2).kept, 2);
+        // A long text puts only its first 128 tokens ahead of the pictures.
+        assert_eq!(RESULT_TEXT_FLOOR_TOKENS, 128);
+        assert_eq!(picture_room(2_048 + 128, 5_000, 2).kept, 2);
+        assert_eq!(picture_room(2_048 + 127, 5_000, 2).kept, 1);
+        // The edge of a tight cap: a picture and 76 tokens of text fit 1,100, 77 do not.
+        assert_eq!(picture_room(1_100, 76, 1).kept, 1);
+        assert_eq!(picture_room(1_100, 77, 1).kept, 0);
+        // Whatever the numbers, pictures and text stay within the cap, a short text is whole,
+        // and the kept and left-out pictures are all of them.
+        for cap in [
+            0,
+            1,
+            500,
+            1_023,
+            1_024,
+            1_582,
+            3_000,
+            6_553,
+            8_000,
+            u32::MAX,
+        ] {
+            for text in [0, 4, 127, 128, 129, 5_000] {
+                for pictures in [0, 1, 2, 7, 50] {
+                    let room = picture_room(cap, text, pictures);
+                    let at = format!("cap {cap}, text {text}, pictures {pictures}: {room:?}");
+                    assert_eq!(room.kept + room.left_out, pictures, "{at}");
+                    let used = u64::from(IMAGE_TOKENS_ESTIMATE) * room.kept as u64;
+                    assert_eq!(used + u64::from(room.text_tokens), u64::from(cap), "{at}");
+                    assert!(
+                        room.text_tokens >= text.min(RESULT_TEXT_FLOOR_TOKENS).min(cap),
+                        "{at}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// [0.5.0 E10.5] The note that stands where pictures were left out says how many, and why.
+    #[test]
+    fn the_note_for_left_out_pictures_says_how_many_and_why() {
+        assert_eq!(
+            pictures_left_out_note(1, 1_582),
+            "[an image was left out: a tool result may use about 1,582 tokens, and an image \
+             counts as about 1,024]"
+        );
+        assert_eq!(
+            pictures_left_out_note(3, 6_553),
+            "[3 images were left out: a tool result may use about 6,553 tokens, and an image \
+             counts as about 1,024]"
+        );
+        // One line, in brackets, like the other notes a result carries.
+        let note = pictures_left_out_note(12, 1_582);
+        assert!(note.starts_with('[') && note.ends_with(']') && !note.contains('\n'));
     }
 
     #[test]

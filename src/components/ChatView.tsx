@@ -15,6 +15,7 @@ import { RuntimeIndicator } from "./RuntimeIndicator";
 import { UsageLine } from "./UsageLine";
 import { MEMORY_ERRORS, MemoryErrorActions, ModelSettingsAction } from "./MemoryErrorActions";
 import { ModelGate, modelLabel } from "./ModelGate";
+import { ToolsRefusedLine } from "./ToolsRefusedLine";
 import { SystemPromptDialog } from "./SystemPromptDialog";
 import { ErrorBanner } from "./ErrorBanner";
 import { ToolCallCard, type ToolCallView } from "./ToolCallCard";
@@ -1048,6 +1049,9 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
         </div>
       )}
       {detail && <ModelGate modelRef={modelRef} cantOpen={cantOpen} switching={switching} />}
+      {/* [0.5.0 A7] The server of this chat's model turned the tools of connected servers down: said
+          with the notices above the message box, with Try tools again. */}
+      {detail && <ToolsRefusedLine modelRef={modelRef} />}
       <Composer
         busy={busyHere}
         disabledReason={disabledReason}

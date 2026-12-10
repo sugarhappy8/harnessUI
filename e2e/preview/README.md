@@ -23,6 +23,7 @@ never committed: they go to `.cache/preview/` (ignored).
 | `mock/data.ts` | The records, built from `src/components/studio/fixtures/models.ts`: its cloud models, installed models (a generic SDXL model, an untested one, one that needs set-up) and a LoRA; plus an SDXL inpainting model, a second and a third LoRA (one of an unknown model type), Hugging Face hits and repositories (a supported one, an OpenRAIL one, a Lumina 2 one that cannot run, a Wan 2.2 A14B one with 15 quantisations, a LoRA one), set-up plans, finished runs, one local run in progress, chats and a loaded chat model. |
 | `mock/pictures.ts` | Sample pictures, drawn on a canvas per output id (PNG full size, JPEG thumbnails). |
 | `mock/chats.ts` | The chats, one per state of the chat screen (0.3.0), and the reply that is written piece by piece when a message is sent. |
+| `mock/modelSettings.ts` | The facts of Settings for this model (0.5.0 D1.1), answered with `?modelsettings=1`: one model file's choices, what they come to at launch, the fit marks and the picture of where it goes; Save keeps the choices and Reset to defaults forgets them. |
 | `shoot.mjs` | The Playwright script: each screen from a fresh page, driven by clicks and typing; measures each screen. |
 | `pairs.mjs` | One HTML page with each screen's before and after, side by side, in both themes: first the five pairs design 10.5 names for the owner (main view `a`, model sheet `b`, Get models `c`, a result's detail panel `d2`, grid `g`), then every screen. |
 
@@ -63,6 +64,12 @@ goes into the message box with a note to turn the group on, and a second one get
 shows *Whole computer* and *Full access* in words, its widest buttons. `?cloud=1` (0.5.0) makes
 every chat go to a server on the internet, so the header shows the Cloud mark beside the model's
 name: the two together are the widest header there is.
+`?modelsettings=1` (0.5.0 D1.1) gives Settings for this model its facts (`mock/modelSettings.ts`): the
+chat's *Model for this chat* menu then opens the panel, from the settings button of a model, with its
+*Faster replies* row right under *Keep the model in memory*; Save and Reset to defaults keep and
+forget the choices, and a change the loaded model has to restart for turns *Apply and restart* on.
+Left out, the mock answers nothing for the panel, as it always did, so no other screen changes.
+`shoot.mjs --only 'd11-*'` shoots it at the three sizes: as it opens, and with Faster replies On.
 `?real=1` answers Get models with real backend answers captured from Hugging Face
 (`src/components/studio/fixtures/real/`: the search for "qwen image uncensored" and the
 repositories saved there), and `&crash=detail` with it takes the parts out of their plans, so a
@@ -270,7 +277,9 @@ The `e1-zoom150-*` screens set their own zoom and take the app at 150% in the th
 plan, as a Windows computer: `chat` (the widest header: *Whole computer*, *Full access* and the
 Cloud mark, with `?approval=fullAccess&cloud=1`), `gate` (a chat on another model than the loaded
 one: Load and Continue above the message box), `tools` (the same with a long model name, and the
-tool cards), `panel`, `welcome`, `list` (the chat list shown with *Show chats*, where a window
+tool cards), `toolsrefused` (a chat on a model whose server turned the tools down,
+`?toolsrefused=1`: the line above the message box, which is one row with *Try tools again* in a
+short window), `panel`, `welcome`, `list` (the chat list shown with *Show chats*, where a window
 too narrow for it has folded it), `studio`, `studiogrid`, `voice`, `models`, `settings`,
 `shortcuts` (with its three zoom rows), `sysprompt` (the chat's System prompt), `undo` (the
 question before *Undo file changes* over a reply that changed twelve files, `?changes=12`),
@@ -280,8 +289,10 @@ installed), `slideover` (Studio's settings panel with Advanced open) and `firstr
 Each run notes what a person needs and cannot reach, and the table fails for it under `--strict`
 while the picture is still taken: the close button of every dialog (which is then pressed, and the
 dialog opened again for the picture), the chat header's three marks, the message box and its
-Send, the gate's Load and Continue (and a line of room for the messages above them), Get models
-and Create in Studio and Voice, the Panel's Close, the first run's heading and its last button.
+Send, the gate's Load and Continue and the tools line's *Try tools again* (each with a line of
+room, 32 px, for the messages above it; for the tools line also the message box with its hint
+under it, wholly in the window), Get models and Create in Studio and Voice, the Panel's Close,
+the first run's heading and its last button.
 The four dialogs of `sysprompt`, `undo`, `confirmrun` and `reverse` are taller than a small
 zoomed window, so each also notes that its title and its buttons are on screen; at the end of
 every state each open dialog is wholly inside the window, whichever it is, and none scrolls with
@@ -340,6 +351,29 @@ Summarise, the links are not Start a new chat and Model settings, or a red alert
 chat. Without `--strict` it is shot as it is, so the same screen can be taken from a build that
 has none of this (a "before" run). While the chat list is still shown at every size (before 0.5.0
 B1.2 folds it), the notice at 720x480 wraps and its first line is under the header.
+
+## A model server that turned the tools down (0.5.0)
+
+`?toolsrefused=1` puts *Refactor the download queue* on `llama3.2`, a model of an endpoint on this
+computer's network (`remote:3:llama3.2`), and makes the app remember that this model's server
+turned the tools of connected servers down: `tools_refused_models` answers that model, so the chat
+shows a line above its message box, "This model's server turned down the tools from your connected
+servers, so they are off for this model until you quit or try again.", with *Try tools again*.
+`tools_refusal_forget` forgets the model and sends `tools-refusal-changed` with the list as it is
+then, as the app does, so pressing the button in the preview makes the line go and puts the keyboard
+in the message box. Left out, no server has refused and `tools_refused_models` answers an empty
+list. The `a7-toolsoff-*` screens of `shoot.mjs` take the chat with the line, and the `a7-toolsagain-*`
+screens press *Try tools again* and take the chat after it, at 1200x800, 1024x768 and 720x480:
+`--only 'a7-*'`. With `--strict` an `a7-toolsoff` screen fails when the chat has no line, the line is
+in the header, cut off at a side or not above the message box, is set under 14 px, or its one button
+is not *Try tools again*; an `a7-toolsagain` screen fails when the line stays after the button or the
+keyboard is not in the message box. Without `--strict` they are shot as they are, so the same screens
+can be taken from a build that has none of this (a "before" run: the chat is on the local model there,
+with its own header, and no line). The line is meant to stand until *Try tools again*, so it must
+not take the window from the messages: in a short window (under 28rem high for the page: the
+smallest window at 150%, 480x320) its sentence is cut with an ellipsis and shares one row with the
+button, as the gate's buttons do, and the `toolsrefused` state of the `e1-zoom150-*` screens above
+fails when the messages are left under 32 px or the message box is cut off at the window's edge.
 
 ## Models → Installed rows (0.5.0)
 
