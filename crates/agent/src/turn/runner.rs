@@ -2181,9 +2181,9 @@ fn is_external(action: &policy::Action) -> bool {
 /// counts as [`crate::context::IMAGE_TOKENS_ESTIMATE`] tokens of the cap. They are counted in
 /// order, after the first tokens of the text ([`picture_room`]); the ones that do not fit are
 /// left out, and one line at the end of the text says so. The text is cut to what the pictures
-/// leave. The note goes after the cut text, and after the card's whole copy of it. The app's
-/// own tools size their text to the cap themselves and send their one or two pictures whole,
-/// so they are cut as they always were.
+/// and the note leave. The note goes after the cut text, and after the card's whole copy of
+/// it. The app's own tools size their text to the cap themselves and send their one or two
+/// pictures whole, so they are cut as they always were.
 fn shape_output(
     output: &mcp_host::ToolOutput,
     cap: u32,
@@ -2206,13 +2206,20 @@ fn shape_output(
         }
     }
     let mut text_tokens = cap;
-    let mut left_out = 0;
+    let mut note = None;
     if count_pictures {
         let text_tokens_in_all = tokens_for_chars(text.chars().count(), chars_per_token);
         let room = picture_room(cap, text_tokens_in_all, images.len());
         images.truncate(room.kept);
         text_tokens = room.text_tokens;
-        left_out = room.left_out;
+        if room.left_out > 0 {
+            let line = pictures_left_out_note(room.left_out, cap);
+            // The note takes its share of the cap too (and its line break), so that all of the
+            // result, text, note and pictures, stays within it.
+            let note_tokens = tokens_for_chars(line.chars().count() + 1, chars_per_token);
+            text_tokens = text_tokens.saturating_sub(note_tokens);
+            note = Some(line);
+        }
     }
     // The per-result cap holds for every tool; one that shortened its own output keeps its
     // full copy for the card.
@@ -2223,8 +2230,7 @@ fn shape_output(
     }
     // After the cut, so that the cut cannot take it. The card shows the whole copy when there
     // is one, so the note goes after that too.
-    if left_out > 0 {
-        let note = pictures_left_out_note(left_out, cap);
+    if let Some(note) = note {
         for shown in std::iter::once(&mut text).chain(full_text.as_mut()) {
             if !shown.is_empty() {
                 shown.push('\n');
@@ -2472,6 +2478,10 @@ mod tests {
             "{}",
             text_only.chars().count()
         );
+        // All of what the model gets, the text, the note and the kept picture, is within the cap.
+        let estimate = tokens_for_chars(shaped.text.chars().count(), 3.0)
+            + IMAGE_TOKENS_ESTIMATE * u32::try_from(shaped.images.len()).unwrap();
+        assert!(estimate <= cap, "{estimate} tokens of {cap}");
         // What the model gets is cut harder than the cap alone would cut it.
         let without_picture = shape_output(&output(vec![words(&long)]), cap, 3.0, true);
         assert!(text_only.chars().count() < without_picture.text.chars().count());
@@ -2479,6 +2489,38 @@ mod tests {
         // when there is one, and the note must not be missing from it.
         assert_eq!(shaped.full_text, Some(format!("{long}\n{note}")));
         assert_eq!(without_picture.full_text.as_deref(), Some(long.as_str()));
+    }
+
+    /// What the model is sent, the text, the note and the kept pictures, stays within the cap
+    /// for the window sizes people use, whatever the tool sent.
+    #[test]
+    fn a_result_with_pictures_stays_within_the_cap() {
+        for window in [4_096, 8_192, 16_384, 32_768, 65_536, 131_072] {
+            let cap = ContextBudget::new(window, 1_300).result_cap;
+            for pictures in [0, 1, 2, 3, 7, 12, 100] {
+                for text_chars in [0, 11, 400, 4_000, 60_000] {
+                    let mut content = Vec::new();
+                    if text_chars > 0 {
+                        content.push(words(&"w".repeat(text_chars)));
+                    }
+                    content.extend((0..pictures).map(|i| picture(&i.to_string())));
+                    let shaped = shape_output(&output(content), cap, 3.0, true);
+                    let kept = u32::try_from(shaped.images.len()).unwrap();
+                    let estimate = tokens_for_chars(shaped.text.chars().count(), 3.0)
+                        + IMAGE_TOKENS_ESTIMATE * kept;
+                    let at =
+                        format!("window {window}, {pictures} pictures, {text_chars} characters");
+                    assert!(estimate <= cap, "{at}: {estimate} tokens of {cap}");
+                    // The pictures that stay are the first ones the tool sent.
+                    for (n, (_, data)) in shaped.images.iter().enumerate() {
+                        assert_eq!(data, &format!("{n}AAAA"), "{at}");
+                    }
+                    // A note exactly when some were left out.
+                    let left_out = pictures - shaped.images.len();
+                    assert_eq!(shaped.text.contains("left out"), left_out > 0, "{at}");
+                }
+            }
+        }
     }
 
     /// A cap under one picture keeps none, and a result of pictures only is just the note.
