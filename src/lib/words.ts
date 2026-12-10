@@ -298,6 +298,16 @@ export const PACK_OLDER = {
 } as const;
 
 /**
+ * [0.5.0 D5.1] Settings → Local models → Backend downloads: one line under the ROCm download, in
+ * every state of that download. It repeats other people's reports on this card
+ * (docs/research/rocm-amd-runtime.md) until the owner's own measurements are in.
+ */
+export const PACKS = {
+  /** Under the ROCm row, never under CUDA's. */
+  rocmVsVulkan: "Vulkan is usually faster for replies on this card; ROCm mostly helps long prompts and Inkling 2.",
+} as const;
+
+/**
  * "a" or "an" before `word`, by its first sound. A kind's name is whatever its maker called it
  * ("inkling2", "lfm2", "sd3"), so the rule reads it the way a person would say it: a name that
  * starts with a run of letters without a vowel is spelled out, and then the first letter's own
