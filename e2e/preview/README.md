@@ -270,7 +270,9 @@ The `e1-zoom150-*` screens set their own zoom and take the app at 150% in the th
 plan, as a Windows computer: `chat` (the widest header: *Whole computer*, *Full access* and the
 Cloud mark, with `?approval=fullAccess&cloud=1`), `gate` (a chat on another model than the loaded
 one: Load and Continue above the message box), `tools` (the same with a long model name, and the
-tool cards), `panel`, `welcome`, `list` (the chat list shown with *Show chats*, where a window
+tool cards), `toolsrefused` (a chat on a model whose server turned the tools down,
+`?toolsrefused=1`: the line above the message box, which is one row with *Try tools again* in a
+short window), `panel`, `welcome`, `list` (the chat list shown with *Show chats*, where a window
 too narrow for it has folded it), `studio`, `studiogrid`, `voice`, `models`, `settings`,
 `shortcuts` (with its three zoom rows), `sysprompt` (the chat's System prompt), `undo` (the
 question before *Undo file changes* over a reply that changed twelve files, `?changes=12`),
@@ -280,8 +282,10 @@ installed), `slideover` (Studio's settings panel with Advanced open) and `firstr
 Each run notes what a person needs and cannot reach, and the table fails for it under `--strict`
 while the picture is still taken: the close button of every dialog (which is then pressed, and the
 dialog opened again for the picture), the chat header's three marks, the message box and its
-Send, the gate's Load and Continue (and a line of room for the messages above them), Get models
-and Create in Studio and Voice, the Panel's Close, the first run's heading and its last button.
+Send, the gate's Load and Continue and the tools line's *Try tools again* (each with a line of
+room, 32 px, for the messages above it; for the tools line also the message box with its hint
+under it, wholly in the window), Get models and Create in Studio and Voice, the Panel's Close,
+the first run's heading and its last button.
 The four dialogs of `sysprompt`, `undo`, `confirmrun` and `reverse` are taller than a small
 zoomed window, so each also notes that its title and its buttons are on screen; at the end of
 every state each open dialog is wholly inside the window, whichever it is, and none scrolls with
@@ -340,6 +344,29 @@ Summarise, the links are not Start a new chat and Model settings, or a red alert
 chat. Without `--strict` it is shot as it is, so the same screen can be taken from a build that
 has none of this (a "before" run). While the chat list is still shown at every size (before 0.5.0
 B1.2 folds it), the notice at 720x480 wraps and its first line is under the header.
+
+## A model server that turned the tools down (0.5.0)
+
+`?toolsrefused=1` puts *Refactor the download queue* on `llama3.2`, a model of an endpoint on this
+computer's network (`remote:3:llama3.2`), and makes the app remember that this model's server
+turned the tools of connected servers down: `tools_refused_models` answers that model, so the chat
+shows a line above its message box, "This model's server turned down the tools from your connected
+servers, so they are off for this model until you quit or try again.", with *Try tools again*.
+`tools_refusal_forget` forgets the model and sends `tools-refusal-changed` with the list as it is
+then, as the app does, so pressing the button in the preview makes the line go and puts the keyboard
+in the message box. Left out, no server has refused and `tools_refused_models` answers an empty
+list. The `a7-toolsoff-*` screens of `shoot.mjs` take the chat with the line, and the `a7-toolsagain-*`
+screens press *Try tools again* and take the chat after it, at 1200x800, 1024x768 and 720x480:
+`--only 'a7-*'`. With `--strict` an `a7-toolsoff` screen fails when the chat has no line, the line is
+in the header, cut off at a side or not above the message box, is set under 14 px, or its one button
+is not *Try tools again*; an `a7-toolsagain` screen fails when the line stays after the button or the
+keyboard is not in the message box. Without `--strict` they are shot as they are, so the same screens
+can be taken from a build that has none of this (a "before" run: the chat is on the local model there,
+with its own header, and no line). The line is meant to stand until *Try tools again*, so it must
+not take the window from the messages: in a short window (under 28rem high for the page: the
+smallest window at 150%, 480x320) its sentence is cut with an ellipsis and shares one row with the
+button, as the gate's buttons do, and the `toolsrefused` state of the `e1-zoom150-*` screens above
+fails when the messages are left under 32 px or the message box is cut off at the window's edge.
 
 ## Models → Installed rows (0.5.0)
 
@@ -437,7 +464,7 @@ sheet's foot, with the file read · `q` the model sheet at 900x650 (a full-heigh
 `z1`, `z2` first use (empty, the model sheet) · `z3` no model on this computer and none that fits
 (`?empty=1&fits=0`): *Get models* (Task U9) · `z4` first use's button, which opens the model that fits in
 its detail panel (Task U9) · `z5` the Video tab with picture models installed and no video model
-(`?empty=1&pictures=1`): "No video models on this computer yet" (U9 fix round 1) · `x1` chat, `x2` chat model menu, `x3` Models dialog (for comparison) · `x4-720` (file `x4-models-dialog-720`), `x4-1200` and `x4-1024`: the Models dialog at each size, its title and Close models on screen (A4), run with `--only 'x4-*'` · `e1-zoom150-<state>-<size>`, the app at 150% in each of the three sizes (E1.1), the states above, run with `--only 'e1-*'`.
+(`?empty=1&pictures=1`): "No video models on this computer yet" (U9 fix round 1) · `x1` chat, `x2` chat model menu, `x3` Models dialog (for comparison) · `x4-720` (file `x4-models-dialog-720`), `x4-1200` and `x4-1024`: the Models dialog at each size, its title and Close models on screen (A4), run with `--only 'x4-*'` · `e1-zoom150-<state>-<size>`, the app at 150% in each of the three sizes (E1.1), the states above, run with `--only 'e1-*'`. `e10-crash-details-1200`, `-1024` and `-720`: a model's page that cannot be drawn (`?real=1&crash=detail`), with its Details open and Copy details under the text (E10.1), run with `--only 'e10-*'`.
 
 ## Updating it for a redesign
 

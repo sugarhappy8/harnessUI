@@ -2072,6 +2072,14 @@ export const CHAT_WORDS = {
     `This chat carries on from “${title}”. The earlier messages were summarised.`,
 } as const;
 
+/** [0.5.0 A7] The line above the message box while a model's server has turned down the tools of
+ *  the connected servers (the app remembers it until it quits, so each reply does not ask again),
+ *  and its button, which makes the next reply ask with them once more. */
+export const TOOLS_REFUSED = {
+  line: "This model's server turned down the tools from your connected servers, so they are off for this model until you quit or try again.",
+  again: "Try tools again",
+} as const;
+
 /** [0.4.0 A2] The kinds of tool a card has an icon for. The first 14 are exactly the `group`
  *  values of src-tauri/src/tool_catalog.rs; a tool from an MCP server is "mcp". */
 export type ToolKind =
@@ -4050,6 +4058,13 @@ export const CRASH = {
     settings: "This page of Settings",
     voice: VOICE_NAV.name,
   },
+} as const;
+
+// 0.5.0 (E10.1): Copy details, in the crash box's Details and in the error banner. "Copied" shows
+// for 1.5 seconds after the text is on the clipboard.
+export const COPY_DETAILS = {
+  label: "Copy details",
+  done: "Copied",
 } as const;
 
 // 0.4.0 (A5): Settings -> General -> Notifications. The system notices themselves are made in

@@ -40,7 +40,9 @@ const ipcMock = vi.hoisted(() => {
     onRuntimeStatus: delayed("runtime-status"),
     onTurnRunning: delayed("turn-running"),
     onStopRequested: delayed("stop-requested"),
+    onToolsRefusalChanged: delayed("tools-refusal-changed"),
     runningTurn: vi.fn(async () => null as number | null),
+    toolsRefusedModels: vi.fn(async () => [] as string[]),
     pendingApprovals: vi.fn(async (): Promise<ApprovalRequest[]> => []),
     runtimeStatus: vi.fn(async () => null),
     listChats: vi.fn(async () => []),
@@ -95,7 +97,7 @@ const studioApi = await import("./components/studio/api");
 const voiceApi = await import("./components/voice/api");
 const { useVoice } = await import("./store/voice");
 
-const NAMES = ["approval-request", "approval-closed", "runtime-status", "turn-running"];
+const NAMES = ["approval-request", "approval-closed", "runtime-status", "turn-running", "tools-refusal-changed"];
 
 async function flush() {
   for (let i = 0; i < 5; i++) await Promise.resolve();
@@ -109,7 +111,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   listeners.byName.clear();
   listeners.delayed = true;
-  useApp.setState({ activeChatId: null, detail: null, generation: null, runningTurn: null, approvals: [] });
+  useApp.setState({ activeChatId: null, detail: null, generation: null, runningTurn: null, approvals: [], toolsRefused: [] });
   useStudio.setState({ view: "chat", tab: "image", live: {}, readyNotice: null });
   useVoice.setState({ getModelsOpen: false });
   // The automock answers undefined, which is no list of runs.
@@ -168,6 +170,21 @@ describe("the app's listeners (0.0.7 P6)", () => {
     }
     cleanup();
     for (const name of NAMES) expect(started(name)[1]!.unlisten, name).toHaveBeenCalledTimes(1);
+  });
+});
+
+// [0.5.0 A7] Which models' servers turned the tools of connected servers down: read at start (a
+// window that reloaded after a reply found one missed what was said before), then followed.
+describe("the models whose server turned the tools down", () => {
+  it("are read at start and followed, so the chat on one of them can say so", async () => {
+    ipcMock.toolsRefusedModels.mockResolvedValueOnce(["remote:3:llama3.2"]);
+    await renderApp();
+    expect(ipcMock.toolsRefusedModels).toHaveBeenCalledTimes(1);
+    expect(useApp.getState().toolsRefused).toEqual(["remote:3:llama3.2"]);
+    await act(async () => started("tools-refusal-changed")[0]!.handler([]));
+    expect(useApp.getState().toolsRefused).toEqual([]);
+    await act(async () => started("tools-refusal-changed")[0]!.handler(["remote:4:qwen3"]));
+    expect(useApp.getState().toolsRefused).toEqual(["remote:4:qwen3"]);
   });
 });
 
