@@ -371,6 +371,7 @@ mod tests {
             device: None,
             mmproj: None,
             fine: Default::default(),
+            speculation: Default::default(),
         }
     }
 

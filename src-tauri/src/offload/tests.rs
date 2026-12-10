@@ -112,6 +112,7 @@ fn resolved(ctx: u32, gpu: GpuUse, fine: FineLaunch) -> ResolvedLoad {
         device: None,
         mmproj: None,
         fine,
+        speculation: Default::default(),
     }
 }
 
