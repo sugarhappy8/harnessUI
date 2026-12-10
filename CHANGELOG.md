@@ -14,6 +14,8 @@ All notable changes, by milestone. Dates are UTC.
 
 - **Refresh catalog says when a catalog is for a newer harnessUI.** A downloaded model catalog can now name the oldest harnessUI it is for. When it names a newer one than yours, *Settings → General → Model catalog → Refresh catalog* says "This catalog needs a newer harnessUI." and keeps the catalog you have. A catalog kept by an earlier refresh is set aside the same way after going back to an older version.
 
+- **The MCP guide explains how to use servers that need a sign-in.** A hosted server that asks you to sign in to your account still can't be signed in to from harnessUI, which does not support that sign-in yet. Its message now also points to the guide, which shows how to run such a server through the `mcp-remote` bridge on this computer (Node.js needed). The guide warns that the bridge keeps its sign-in in a folder in your home folder, not in the keychain, and that a server which takes a token needs no bridge.
+
 - **Backend downloads says which engine is usually faster.** Under *AMD ROCm (RX 9000 series)* in *Settings → Local models*, a line says that Vulkan is usually faster for replies on this card, and that ROCm mostly helps long prompts and Inkling 2. The line repeats other people's reports on this card, not measurements on your computer.
 
 ### Fixed
@@ -48,6 +50,7 @@ All notable changes, by milestone. Dates are UTC.
 - **The start-up box has not been shown in a real window on any computer yet (Windows or Mac).** Its words and buttons are checked by tests in the code. The check in a real window is the owner's to do on Windows: what the box looks like, Explorer after *Open logs folder*, and Task Manager after *Quit*.
 - **The screen reader change was checked without a screen reader.** Tests, and the preview page (the real app in a browser, with pretend chats), show that the messages are not a live region, that opening another chat puts none of them in a live region, that the hidden line says *Reply finished.* once when a reply ends and that each message starts with a heading. Nobody has listened to it with NVDA on Windows or VoiceOver on a Mac yet. The headings a model writes inside a reply count as headings too, so a long reply with headings of its own has more of them than one for each message.
 - **Some lines in a chat are read by their own role, and the hidden line leaves some ends unsaid.** The error line under a reply that failed, the notice under a reply that was cut off and the notice of a turn that stopped are an alert or a status of their own. They are drawn with the chat when you open it, so a screen reader may read them then; whether it does is not known yet. The hidden line says nothing for a reply that was still being written when the app's window was reloaded (the window did not start it), and nothing for the summary that *Summarise and continue in a new chat* writes.
+- **The bridge steps in the MCP guide were not tried on a real hosted server.** The guide's steps follow the app's screens, but nobody has signed in to a hosted server through `mcp-remote` yet, so nobody has seen whether that sign-in finishes within the app's one-minute start limit. The folder it keeps its sign-in in (`.mcp-auth`) has not been checked on a real computer. harnessUI itself still can't sign in to such a server.
 
 ## 0.4.1 (2026-12-09)
 
