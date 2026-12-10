@@ -89,6 +89,14 @@ export function StudioView() {
   const startedRun = useStudio((s) => s.startedRun);
   const stream = useMemo(() => streamOf(runs, live, tab), [runs, live, tab]);
   const scroller = useRef<HTMLElement>(null);
+  // [0.5.0 E1.1] In a short window (under 28rem: the smallest window at 150% is 320 px tall) the
+  // results and the composer scroll as one column (below), as the composer alone took most of the
+  // height and left the pictures a strip of 31 px. What scrolls is then that column, not `main`.
+  const column = useRef<HTMLDivElement>(null);
+  const scrollBox = (): HTMLElement | null => {
+    const outer = column.current;
+    return outer && getComputedStyle(outer).overflowY !== "visible" ? outer : scroller.current;
+  };
   const queue = useMemo(() => queueSummary(Object.values(live).filter((r) => r.kind === tab)), [live, tab]);
   // The banner's error, and whether a read of what is saved gave it: a read that works puts
   // that one away, but not an action's (a failed *Get the list* stays until dismissed).
@@ -147,13 +155,13 @@ export function StudioView() {
   // The stream opens at its newest card, just above the composer, as a chat does: when Studio has
   // read what is saved, on another tab, and back from the grid or Get models.
   useLayoutEffect(() => {
-    const el = scroller.current;
+    const el = scrollBox();
     if (el && cards && loaded) el.scrollTop = el.scrollHeight;
   }, [cards, loaded, tab, shown]);
   // Get models and the grid open at their top, whatever the stream's scroll was (critique §2.2:
   // they kept it, and opened at their bottom with their headers and filters out of view).
   useLayoutEffect(() => {
-    const el = scroller.current;
+    const el = scrollBox();
     if (el && (localView || grid)) el.scrollTop = 0;
   }, [localView, grid]);
 
@@ -170,14 +178,14 @@ export function StudioView() {
   // from the bottom is kept until the older page is in (the oldest card shown changes).
   const keep = useRef<{ fromBottom: number; oldest: string | undefined } | null>(null);
   useLayoutEffect(() => {
-    const el = scroller.current;
+    const el = scrollBox();
     const kept = keep.current;
     if (!el || !kept || stream[0]?.id === kept.oldest) return;
     keep.current = null;
     el.scrollTop = el.scrollHeight - kept.fromBottom;
   }, [stream]);
   const loadMore = () => {
-    const el = scroller.current;
+    const el = scrollBox();
     if (el) keep.current = { fromBottom: el.scrollHeight - el.scrollTop, oldest: stream[0]?.id };
     useStudio
       .getState()
@@ -197,8 +205,18 @@ export function StudioView() {
     >
       <TopBar onError={fail} />
       <Tabs.Content value={tab} className="flex min-h-0 flex-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
-        <div data-results className="flex min-w-0 flex-1 flex-col">
-          <main ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
+        {/* [0.5.0 E1.1] In a short window the column scrolls as a whole and `main` is as tall as
+            what it holds (at least the room above the composer): the pictures get the whole
+            height when scrolled to, and the composer comes back at the column's end. */}
+        <div
+          ref={column}
+          data-results
+          className="flex min-w-0 flex-1 flex-col [@media(max-height:28rem)]:overflow-y-auto"
+        >
+          <main
+            ref={scroller}
+            className="min-h-0 flex-1 overflow-y-auto [@media(max-height:28rem)]:flex-[1_0_auto] [@media(max-height:28rem)]:overflow-y-visible"
+          >
             {localView ? (
               <>
                 {error && (

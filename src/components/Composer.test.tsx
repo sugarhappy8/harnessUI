@@ -856,6 +856,33 @@ describe("the hint under the box (0.3.0 P1)", () => {
   });
 });
 
+// [0.5.0 E1.1] At 150% in the smallest window the page is 320 px high: the header, the "not
+// loaded" buttons and the box fill it, and the hint under the box was cut at the window's edge.
+// While a reason blocks sending (the box says it, Enter does nothing) a short window leaves the
+// hint out; where sending works it stays.
+describe("the hint under a box that cannot send, in a short window (0.5.0 E1.1)", () => {
+  afterEach(cleanup);
+  const HINT = /Enter to send · Shift\+Enter for a new line/;
+
+  it("is left out of a short window while a reason blocks sending", () => {
+    render(
+      <Composer
+        busy={false}
+        disabledReason="gemma-4-12b-it-Q4_K_M.gguf is not loaded. Use a button above."
+        chatId={3}
+        onSend={vi.fn()}
+        onStop={() => undefined}
+      />,
+    );
+    expect(screen.getByText(HINT).className).toContain("[@media(max-height:28rem)]:hidden");
+  });
+
+  it("stays in a short window where sending works", () => {
+    setup();
+    expect(screen.getByText(HINT).className).not.toContain("max-height");
+  });
+});
+
 // WW2 R2-22: a picture too large, a file that cannot be read, the ninth picture or file, and
 // the model that reads no pictures were each said in plain words that no screen reader heard,
 // so an attach seemed to do nothing. They are said in a polite live region that is always

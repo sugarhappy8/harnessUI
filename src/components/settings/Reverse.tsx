@@ -732,19 +732,24 @@ export function Reverse() {
       <AlertDialog.Root open={asking !== null} onOpenChange={(o) => !o && setAsking(null)}>
         <AlertDialog.Portal>
           <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
-          <AlertDialog.Content className="fixed top-1/2 left-1/2 w-[32rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 shadow-pop">
-            <AlertDialog.Title className="text-base font-semibold">{asking?.title}</AlertDialog.Title>
-            <AlertDialog.Description className="mt-2 text-sm text-fg-muted">{asking?.text}</AlertDialog.Description>
-            {asking && asking.licenses.length > 0 && (
-              <ul className="mt-2 space-y-0.5 text-xs" aria-label="Licenses">
-                {asking.licenses.map((l) => (
-                  <li key={l.part}>
-                    <SafeLink href={l.url}>{`${partLabel(l.part)} license`}</SafeLink>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <div className="mt-4 flex justify-end gap-2 text-sm">
+          {/* [0.5.0 E1.1] A column no taller than the window (1rem above and below): the terms and the
+              links scroll, the title and the buttons stay (at 150% in the smallest window the box
+              was 358 px for a 288 px window, and Accept and download was under its edge). */}
+          <AlertDialog.Content className="fixed top-1/2 left-1/2 flex max-h-[calc(100vh-2rem)] w-[32rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface p-5 shadow-pop">
+            <AlertDialog.Title className="shrink-0 text-base font-semibold">{asking?.title}</AlertDialog.Title>
+            <div className="mt-2 min-h-0 overflow-y-auto">
+              <AlertDialog.Description className="text-sm text-fg-muted">{asking?.text}</AlertDialog.Description>
+              {asking && asking.licenses.length > 0 && (
+                <ul className="mt-2 space-y-0.5 text-xs" aria-label="Licenses">
+                  {asking.licenses.map((l) => (
+                    <li key={l.part}>
+                      <SafeLink href={l.url}>{`${partLabel(l.part)} license`}</SafeLink>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div className="mt-4 flex shrink-0 justify-end gap-2 text-sm">
               <AlertDialog.Cancel className="rounded-md px-3 py-1.5 hover:bg-bg-muted">Cancel</AlertDialog.Cancel>
               <AlertDialog.Action
                 className="rounded-md bg-accent px-3 py-1.5 text-accent-fg"

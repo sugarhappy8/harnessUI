@@ -716,7 +716,7 @@ export function SettingsDialog(props: {
           onEscapeKeyDown={(e) => {
             if (e.target instanceof Element && e.target.closest("[data-voice-rename]")) e.preventDefault();
           }}
-          className="fixed top-1/2 left-1/2 flex h-[41rem] max-h-[calc(100vh-9rem)] w-[48rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop"
+          className="fixed top-1/2 left-1/2 flex h-[41rem] max-h-[calc(100vh-9rem)] [@media(max-height:28rem)]:max-h-[calc(100vh-3rem)] w-[48rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop"
         >
           <div className="flex items-center justify-between border-b border-border px-5 py-3">
             <Dialog.Title className="text-base font-semibold">Settings</Dialog.Title>
