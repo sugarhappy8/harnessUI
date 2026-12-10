@@ -99,6 +99,11 @@ interface AppState {
   runningTurn: number | null;
   /** [0.4.0 A3] The chat being summarised into a new one (`continueInNewChat`). Null: none. */
   carrying: number | null;
+  /** [0.5.0 A7] The models (as model references, `remote:<endpoint>:<model>`) whose server turned
+   *  down the tools of connected servers since the app started, as the app says them
+   *  (`followToolsRefused`). The app keeps them in memory only. A chat on one of them says so above
+   *  its message box (ToolsRefusedLine). */
+  toolsRefused: string[];
   error: ErrorInfo | null;
   /** The panel beside the chat (artifacts, task, sources, context). */
   workbench: { open: boolean; tab: WorkbenchTab };
@@ -149,6 +154,13 @@ interface AppState {
   stop: (chatId?: number | null) => Promise<void>;
   /** [0.0.7 P6] What the app says about which chat's reply it is writing. */
   setRunningTurn: (chatId: number | null) => void;
+  /** [0.5.0 A7] What the app says about which models' servers turned the tools down. */
+  setToolsRefused: (models: string[]) => void;
+  /** [0.5.0 A7] *Try tools again*: asks the app to forget that this model's server turned the tools
+   *  down, so its next reply asks with them once more. The model leaves `toolsRefused` once the app
+   *  has done it (true). Never rejects: a refusal the app could not forget stays, its error shows
+   *  (`error`), and this answers false. */
+  forgetToolsRefusal: (modelRef: string) => Promise<boolean>;
   switchBranch: (messageId: number) => Promise<void>;
   setRuntime: (s: RuntimeStatus) => void;
   refreshModelOptions: () => Promise<void>;
@@ -590,6 +602,7 @@ export const useApp = create<AppState>((set, get) => {
     stoppedTurns: {},
     runningTurn: null,
     carrying: null,
+    toolsRefused: [],
     error: null,
     workbench: { open: false, tab: "artifacts" },
     openWorkbench: (tab) => set({ workbench: { open: true, tab: tab ?? get().workbench.tab } }),
@@ -824,6 +837,21 @@ export const useApp = create<AppState>((set, get) => {
       }
     },
 
+    setToolsRefused: (models) => set({ toolsRefused: models }),
+
+    forgetToolsRefusal: async (modelRef) => {
+      try {
+        await ipc.toolsRefusalForget(modelRef);
+      } catch (err) {
+        set({ error: toErrorInfo(err) });
+        return false;
+      }
+      // The app also says the list changed (`tools-refusal-changed`); this is that same change, so
+      // the line goes even if that word is late.
+      set({ toolsRefused: get().toolsRefused.filter((ref) => ref !== modelRef) });
+      return true;
+    },
+
     switchBranch: async (messageId) => {
       const chatId = get().activeChatId;
       if (chatId === null) return;
@@ -997,6 +1025,41 @@ export function followRunningTurn(): () => void {
         .runningTurn()
         .then((chatId) => {
           if (!heard && !stopped) useApp.getState().setRunningTurn(chatId);
+        })
+        .catch(() => undefined);
+    }
+    return unlisten;
+  });
+  return () => {
+    stopped = true;
+    stopListening();
+  };
+}
+
+/** [0.5.0 A7] Follows which models' servers turned the tools of connected servers down: the list
+ *  once (a window that reloaded missed what was said before it), and the list the app sends in its
+ *  `tools-refusal-changed` event each time it changes. A list that cannot be read leaves the line
+ *  out; the app keeps to its own tools for those models all the same. Returns the function that
+ *  stops following; outside the app it follows nothing. */
+export function followToolsRefused(): () => void {
+  if (!ipc.isTauri()) return () => undefined;
+  let heard = false;
+  // As `followRunningTurn`: React's development mode starts every effect, stops it and starts it
+  // again, and the follower it stopped must not apply a late answer.
+  let stopped = false;
+  const stopListening = listenInEffect(async () => {
+    const unlisten = await ipc.onToolsRefusalChanged((models) => {
+      if (stopped) return;
+      heard = true;
+      useApp.getState().setToolsRefused(models);
+    });
+    // Asked once listening has started, so nothing said in between is missed; what is heard while
+    // the answer is on its way is newer than it.
+    if (!stopped) {
+      ipc
+        .toolsRefusedModels()
+        .then((models) => {
+          if (!heard && !stopped) useApp.getState().setToolsRefused(models);
         })
         .catch(() => undefined);
     }

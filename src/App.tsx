@@ -16,7 +16,7 @@ import { PanelBoundary } from "./components/CrashNotice";
 import { StudioBoundary } from "./components/studio/StudioBoundary";
 import { VoiceView } from "./components/voice/VoiceView";
 import { VoiceBoundary } from "./components/voice/VoiceBoundary";
-import { followApprovals, followRunningTurn, turnChatId, useApp, toErrorInfo } from "./store/app";
+import { followApprovals, followRunningTurn, followToolsRefused, turnChatId, useApp, toErrorInfo } from "./store/app";
 import { followStudio, useStudio } from "./store/studio";
 import { followVoice, useVoice } from "./store/voice";
 import * as ipc from "./lib/ipc";
@@ -205,6 +205,13 @@ export default function App() {
   useEffect(() => {
     if (!ipc.isTauri()) return;
     return followRunningTurn();
+  }, []);
+
+  // [0.5.0 A7] Which models' servers turned the tools of connected servers down (the app keeps the
+  // list in memory): a chat on one of them says so above its message box.
+  useEffect(() => {
+    if (!ipc.isTauri()) return;
+    return followToolsRefused();
   }, []);
 
   // Studio's runs: their progress, also of runs that went on while this window reloaded.
