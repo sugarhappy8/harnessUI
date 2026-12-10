@@ -10,7 +10,7 @@ The last job of the release workflow, "Verify and publish the release", publishe
 
 Start the run in step 4 only when you accept that. If you do not, stop before step 4 and ask for the workflow to be changed first. That is an owner decision.
 
-The recommended route is a draft guard: one condition on the last job, so that a run started by hand leaves its release as a draft. Then you download the disk image from that draft, as step 5 says. The guard changes `.github/workflows/release.yml`, so it is its own pull request and needs the T4 read before it is merged. Ask Claude Code to make it before step 4.
+The recommended route is a draft guard: one condition on the last job, so that a run started by hand on a branch other than main leaves its release as a draft. Then you download the disk image from that draft, as step 5 says. The guard changes `.github/workflows/release.yml`, so it is its own pull request and needs the T4 read before it is merged. Ask Claude Code to make it before step 4.
 
 Without the guard, a second run cannot reuse the release that the first run published, because the action reuses only a draft that has the tag. Step 6 says what to do about that.
 
@@ -22,7 +22,7 @@ Without the guard, a second run cannot reuse the release that the first run publ
 - [ ] The updater key secret `TAURI_SIGNING_PRIVATE_KEY` is set on GitHub (with its password, if you set one). The run stops at its first job when it is missing.
 - [ ] Your password manager is open, ready to keep the certificate file and its password.
 - [ ] The speech model is on this Mac. In the app, open Voice, then its Get models page: the speech model is listed at the top. If it has a download button, use it and wait until the download is finished. Do not press the microphone button to check: that asks for the microphone before the test starts.
-- [ ] A copy of the app's data folder is saved somewhere safe. The folder is `~/Library/Application Support/io.github.sugarhappy8.harnessui` (in Finder: Go > Go to Folder, then paste the path). Step 5 runs the app on that folder.
+- [ ] A copy of the app's data folder is saved somewhere safe, made with harnessUI closed. The folder is `~/Library/Application Support/io.github.sugarhappy8.harnessui` (in Finder: Go > Go to Folder, then paste the path). Step 5 runs the app on that folder.
 
 ## 1. Make the certificate (on the Mac)
 
@@ -60,8 +60,8 @@ On GitHub, in this repository: Settings > Secrets and variables > Actions > New 
 ## 4. Run the release workflow by hand (first build)
 
 - [ ] On GitHub: Actions > Release > Run workflow. Choose the branch Claude Code names (`claude/0.5.0` for the first try) and start it. Without the draft guard, this run publishes the release when it passes (see "Read first").
-- [ ] Wait until every job is green. If a job fails, read the first red line of its log (never copy a secret value):
-  - If the line says the signing identity was not found (look for the words "no identity found"), do not write FAIL. Copy that one line into the chat for Claude Code. It will add the step that trusts the certificate (task F4.2a) and name the branch to run. Then do this step again on that branch.
+- [ ] Wait until every job is green. With the three secrets from step 3, the first run is likely to stop at the signing step, because the build may not find a self-made certificate on its own. That is expected, and it is not a FAIL. If a job fails, read the first red line of its log (never copy a secret value):
+  - If the red line is about signing (it mentions the signing identity, the certificate, codesign or the keychain; for example "failed to resolve signing identity" or "no identity found"), do not write FAIL. Copy that one line into the chat for Claude Code. It will add the workflow step that makes the certificate usable (task F4.2a) and name the branch to run. Then do this step again on that branch.
   - Any other red line: write FAIL with that line, and stop here.
 - [ ] Write down the commit the run built (the run page shows it).
 
@@ -78,10 +78,11 @@ On GitHub, in this repository: Settings > Secrets and variables > Actions > New 
 - [ ] Open harnessUI: right-click it in Applications > Open, then Open in the dialog. If the dialog has no Open button, or macOS refuses to open the app, go to System Settings > Privacy & Security and click Open Anyway.
 - [ ] If macOS says the app is damaged, write FAIL with the exact message. Do not run the `xattr` command from the README for this test: it hides the result.
 - [ ] Press the microphone button in the chat box (its name is "Speak instead of typing"). Then:
-  - If macOS asks for the microphone, click Allow. The line under the box then says "Listening..." with a timer. Press the button again to stop.
+  - If macOS asks for the microphone, click Allow. The timer under the box then counts up (0:01, 0:02, ...). The line says "Listening..." from the first press, but the count starts only once the microphone is open, so the timer is the sign. Press the button again to stop.
   - If macOS does not ask, stop here: the test has not started. Tell Claude Code.
   - If the box says the app needs its speech model, the test has not started either. Tell Claude Code.
   - If you clicked Don't Allow, the test has not started: run the `tccutil` line again, then press the button again.
+  - If a red line says harnessUI can't use the microphone, and you did not click Don't Allow, the test has not started. Tell Claude Code.
 - [ ] Quit harnessUI (harnessUI menu > Quit harnessUI).
 
 ## 6. Install the second build and check the microphone
@@ -91,7 +92,7 @@ On GitHub, in this repository: Settings > Secrets and variables > Actions > New 
 - [ ] Quit harnessUI if it is open. Download `harnessUI_<version>_universal.dmg` from the second run's release page.
 - [ ] Drag the new harnessUI.app into Applications and replace the old copy.
 - [ ] Open it the same way as in step 5 if macOS blocks it.
-- [ ] Press the microphone button. The line under the box must say "Listening..." and macOS must not ask for the microphone again. Press the button again to stop. If macOS asks again, write FAIL. If the box says the app needs its speech model, the test has not run: tell Claude Code.
+- [ ] Press the microphone button. The timer under the box must count up (0:01, 0:02, ...), and macOS must not ask for the microphone again. Press the button again to stop. If macOS asks again, write FAIL. If a red line says harnessUI can't use the microphone, write FAIL with that line. If the box says the app needs its speech model, the test has not run: tell Claude Code.
 - [ ] Quit harnessUI.
 
 ## 7. Check the signature (Terminal)
@@ -128,12 +129,12 @@ On GitHub, in this repository: Settings > Secrets and variables > Actions > New 
 
 Write PASS only if all of these hold:
 
-- the microphone asked once, in step 5, and in step 6 it started ("Listening...") without asking;
+- the microphone asked once, in step 5, and in step 6 its timer counted up without macOS asking;
 - the app and all three sidecars show `Authority=harnessUI Local Signing`;
 - the entitlement check shows only the microphone entitlement;
-- no step above failed, and no step said to stop.
+- no step above failed, and no step said to tell Claude Code.
 
-Otherwise write FAIL and say which step failed, with the exact message. A step that said to stop has not finished: tell Claude Code, and do not write a result yet.
+Otherwise write FAIL and say which step failed, with the exact message. A step that says to tell Claude Code has not finished: tell Claude Code, and do not write a result yet.
 
 - Result (PASS or FAIL): ______
 - Authority line of the installed app: ______
