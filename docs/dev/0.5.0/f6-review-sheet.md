@@ -41,24 +41,27 @@ a draft until you approve the new Allow all wording in section 3 (OD-42).
   - says the download starts only when you choose it: the Download button in Voice → Get models
     (SECURITY.md, "Speaking instead of typing (0.4.0)", "Getting the model", lines 819-821;
     ARCHITECTURE.md line 1370, section 13.6), the *Get the speech model* button on the microphone's
-    notice, or the download button in Talk's panel (README.md line 78);
+    notice, or the download button in Talk's panel (README.md, "Talk: a spoken conversation",
+    line 78);
   - does not say the download starts the first time you use the microphone or Talk. A microphone
     press with no speech model on the computer starts no recording; it shows a notice with a
     *Get the speech model* button (`src/store/dictate.ts`, header lines 5-6; `src/lib/words.ts`,
     `needModel` and `getModel`);
   - names Hugging Face, and the mirror too if you set one up.
 - **Talk sends without a check** (terms page, a new item "Talk sends what it heard", under "You're in
-  charge of what it does"). SECURITY.md lines 852-855 say Talk sends what it heard without a check,
-  and that what is said near the computer while Talk listens can reach the chat's model, which is a
-  cloud company if the chat uses one. Check that the final text:
-  - gives the timing in SECURITY.md's own words. SECURITY.md line 832 says Talk sends what you said
-    "when you stop talking" (README.md line 76 and CHANGELOG.md line 22 say the same). The app waits
-    for a pause of 900 milliseconds (about 0.9 seconds) first (`src/lib/talk/vad.ts` lines 19-20),
-    and the 0.5.0 plan adds a Voice setting for that pause, Short, Normal or Long
-    (`docs/dev/0.5.0/design.md`, A8.2, line 442). So the text must not say "as soon as you stop
-    speaking": it promises more speed than the app has;
-  - does not imply that Talk has been tried with a real microphone. SECURITY.md line 859 says it
-    has not been.
+  charge of what it does"). SECURITY.md, "Talk (0.4.1)", "Words are sent without a check", lines
+  852-855, says Talk sends what it heard without a check, and that what is said near the computer
+  while Talk listens can reach the chat's model, which is a cloud company if the chat uses one.
+  Check that the final text:
+  - gives the timing in SECURITY.md's own words. SECURITY.md, "Talk (0.4.1)", line 832, says Talk
+    sends what you said "when you stop talking" (README.md, "Talk: a spoken conversation", line 76,
+    and CHANGELOG.md, 0.4.1 "Added", line 22, say the same). The app waits for a pause of 900
+    milliseconds (about 0.9 seconds) first (`src/lib/talk/vad.ts` lines 19-20), and the 0.5.0 plan
+    adds a Voice setting for that pause, Short, Normal or Long (`docs/dev/0.5.0/design.md`, A8.2,
+    line 442). So the text must not say "as soon as you stop speaking": it promises more speed than
+    the app has;
+  - does not imply that Talk has been tried with a real microphone. SECURITY.md, "Talk (0.4.1)",
+    "The reply's own sound", line 859, says it has not been.
 - **The three early-release lines**: `public/index.html` line 23 (the FAQ answer), `public/index.html`
   line 26 (the download dialog) and `public/terms.html` line 80 (under "Provided as is"). Check that
   each new line says these are early releases and says nothing about code signing.
@@ -98,7 +101,8 @@ a draft until you approve the new Allow all wording in section 3 (OD-42).
 - The app already shows the licence on the speech model's card in Voice:
   `src/components/voice/DictateCard.tsx` line 99, a licence badge built from the catalog's licence
   block.
-- `README.md` line 71 says the model is "free for any use, including commercial".
+- `README.md` line 71 (the speech model bullet under "Speaking instead of typing") says the model is
+  "free for any use, including commercial".
 - Pull request: none. Any change would be part of the release pull request (claude/0.5.0 into main),
   which stays a draft until OD-42 is answered.
 
@@ -113,8 +117,9 @@ a draft until you approve the new Allow all wording in section 3 (OD-42).
   the licence and makes no other claim.
 - **The licence itself.** Check that the upstream card at that revision says Apache 2.0. This sheet
   was written without a network check.
-- **The "free" sentence.** `README.md` line 71 says "free for any use, including commercial". Decide
-  whether that sentence stays. This sheet does not change `README.md`.
+- **The "free" sentence.** `README.md` line 71 (under "Speaking instead of typing") says "free for
+  any use, including commercial". Decide whether that sentence stays. This sheet does not change
+  `README.md`.
 - **The check.** Run `python3 scripts/notices.py --check`; it must pass. It checks that
   `THIRD-PARTY-NOTICES.md` matches its sources. It does not judge the wording.
 
@@ -130,12 +135,14 @@ a draft until you approve the new Allow all wording in section 3 (OD-42).
 
 - Today: `SECURITY.md` lines 105-109, the "Allow all" bullet under "## Allow all and Full access"
   (line 99).
-- The planned wording: `docs/dev/0.5.0/design.md` lines 250-253 (the A2.1 sentence). Task A2.1
-  (`docs/dev/0.5.0/plan.md` lines 181-185) rewrites the rest of the bullet and makes
-  `ARCHITECTURE.md` line 1248 match it on the key sentence (design.md lines 236-238).
+- The planned wording: `docs/dev/0.5.0/design.md` lines 250-253 (the A2.1 sentence, under "### A2.
+  Allow all after the model has read outside content"). Task A2.1 (`docs/dev/0.5.0/plan.md` lines
+  181-185) rewrites the rest of the bullet and makes `ARCHITECTURE.md` line 1248 match it on the key
+  sentence (design.md lines 236-238).
 - The limits in the detail documents:
-  - `ARCHITECTURE.md` lines 1234-1244: the full list of what asks. Line 1248, "Limits to state
-    plainly" in section 13.3: Allow all cannot see what a script file or a program does once it runs.
+  - `ARCHITECTURE.md` lines 1234-1244, section 13.3 ("Policy engine"): the full list of what asks.
+  - `ARCHITECTURE.md` line 1248, "Limits to state plainly" in section 13.3: Allow all cannot see what
+    a script file or a program does once it runs.
   - `CHANGELOG.md` line 513, 0.0.4 "Known limits": Allow all and the benchmark's rule "do not see what
     a script file or a program does once it runs, including a script the model wrote a minute earlier".
   - `CHANGELOG.md` lines 434-435, 0.0.6 "Known limits": the command-line reading of the coding-assistant
@@ -151,23 +158,25 @@ a draft until you approve the new Allow all wording in section 3 (OD-42).
   the policy code. A2.1 changes only the words, so they must match the code.
 - **The outside-content clause.** "Sending data out after the model has read outside content in the
   same turn" is the clause A2 narrows. As written it is broader than the app: a script the model
-  wrote, `npm install`, `make` or `cargo test` can still send data out with no card
-  (`docs/dev/0.5.0/design.md` lines 222-224). `ARCHITECTURE.md` line 1244 narrows it to commands that
-  name a network program, an address or a Windows share, or that can hide what they run. Check that
-  the final text says the narrower thing, as the A2.1 sentence (design.md lines 250-253) does.
-- **Missing from the bullet.** `ARCHITECTURE.md` line 1241 also names protected applications, tools
-  marked destructive or always-ask, and commands that hide what they run. Check that the final text
-  names them, or says where the full list is.
+  wrote, `npm install`, `make` or `cargo test` can still send data out with no card (`docs/dev/0.5.0/design.md`
+  lines 222-224, under "### A2"). `ARCHITECTURE.md` line 1244 (section 13.3) narrows it to commands
+  that name a network program, an address or a Windows share, or that can hide what they run. Check
+  that the final text says the narrower thing, as the A2.1 sentence (design.md lines 250-253) does.
+- **Missing from the bullet.** `ARCHITECTURE.md` line 1241 (section 13.3) also names protected
+  applications, tools marked destructive or always-ask, and commands that hide what they run. Check
+  that the final text names them, or says where the full list is.
 - **What does not ask.** Check that the text says overwriting a file with other content, moving and
   renaming do not ask, and that in Allow all a terminal command is not shown before it runs
-  (`ARCHITECTURE.md` line 1248).
+  (`ARCHITECTURE.md` line 1248, "Limits to state plainly").
 - **The guard wording.** The text keeps the words "a guard built on the command parser, not a
-  sandbox" (SECURITY.md line 109).
+  sandbox" (SECURITY.md, "Allow all and Full access", line 109).
 - **Scripts.** A reader would not take a script the model wrote as checked. `ARCHITECTURE.md` line
-  1248 and `CHANGELOG.md` line 513 say Allow all cannot see what a script file or a program does once
-  it runs. Check that the final text says so in plain words.
+  1248 ("Limits to state plainly") and `CHANGELOG.md` line 513 (0.0.4 "Known limits") say Allow all
+  cannot see what a script file or a program does once it runs. Check that the final text says so in
+  plain words.
 - **The list in the app.** The list shown before you switch on Allow all does not yet name coding
-  assistants (`CHANGELOG.md` line 435). Check that the text does not say that list is complete.
+  assistants (`CHANGELOG.md`, 0.0.6 "Known limits", line 435). Check that the text does not say that
+  list is complete.
 
 **Your answer (approved / changes):**
 
