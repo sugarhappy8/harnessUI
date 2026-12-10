@@ -933,7 +933,7 @@ describe("what a screen reader hears of the chat (0.5.0 A5)", () => {
   afterEach(() => {
     cleanup();
     realMessages.on = false;
-    useApp.setState({ generation: null, runningTurn: null, chats: [], modelOptions: [] });
+    useApp.setState({ generation: null, runningTurn: null, carrying: null, stoppedTurns: {}, error: null, chats: [], modelOptions: [] });
   });
 
   /** The reply of chat `chatId` being written. */
@@ -982,6 +982,12 @@ describe("what a screen reader hears of the chat (0.5.0 A5)", () => {
     code: "unauthorized",
     message: "The key was refused.",
     nextStep: "Check the API key in Settings → Endpoints, then regenerate.",
+    details: "",
+  };
+  const summaryFailed: ErrorInfo = {
+    code: "summary_failed",
+    message: "Could not summarise this chat.",
+    nextStep: "Start a new chat instead.",
     details: "",
   };
 
@@ -1085,11 +1091,81 @@ describe("what a screen reader hears of the chat (0.5.0 A5)", () => {
     seen.disconnect();
   });
 
-  it("says the same when a reply the app writes, which this window did not start, ends", () => {
-    open();
-    act(() => useApp.setState({ runningTurn: 1 }));
-    expect(status().textContent).toBe("");
-    act(() => useApp.setState({ runningTurn: null }));
+  it("says nothing when a reply this window did not start ends", () => {
+    // The app went on writing a reply while the window reloaded: the window hears no event of it, and
+    // reads the chat again only after the app says the turn is over. The chat in hand is then the one
+    // from before the reply's end was stored, whose newest reply is an older one, so the words would
+    // be that older reply's ("finished" for a reply that stopped or failed is untrue). The chat says
+    // "The reply is still being written" until it is read again, and shows the end then.
+    const [old, asked] = [message(2, "assistant", "hello"), message(3, "user", "go")];
+    for (const [name, end] of [
+      ["stopped", { ...message(4, "assistant", "It is the"), status: "stopped" } as MessageDto],
+      ["failed", message(4, "assistant", "", refused)],
+    ] as const) {
+      open([message(1, "user", "hi"), old, asked]);
+      act(() => useApp.setState({ runningTurn: 1 }));
+      expect(status().textContent, `${name}: while it is written`).toBe("");
+      act(() => useApp.setState({ runningTurn: null }));
+      expect(status().textContent, `${name}: the turn is over, the chat is not read again yet`).toBe("");
+      // Read again: the end of the reply is in the chat now. Still nothing said.
+      act(() => useApp.setState({ detail: chatOf(1, [message(1, "user", "hi"), old, asked, end]) }));
+      expect(status().textContent, `${name}: read again`).toBe("");
+      cleanup();
+    }
+  });
+
+  it("says nothing when 'Summarise and continue in a new chat' ends or fails", () => {
+    // The button holds the app's one turn for the chat while the summary is written, so the chat is
+    // "running" with no reply of its own being written. The newest reply is the one that was too long
+    // (that is where the button is), or an older one: neither is a reply that has just ended.
+    const tooLongReply = [message(1, "user", "a"), message(2, "assistant", "", tooLong)];
+    for (const [name, messages] of [
+      ["the newest reply failed", tooLongReply],
+      ["the newest reply finished", talk],
+    ] as const) {
+      // It worked: the app gives the turn back, then the new chat opens.
+      open(messages);
+      act(() => useApp.setState({ carrying: 1, runningTurn: 1 }));
+      expect(status().textContent, `${name}: while it is written`).toBe("");
+      act(() => useApp.setState({ runningTurn: null }));
+      expect(status().textContent, `${name}: the turn is given back`).toBe("");
+      act(() => useApp.setState({ carrying: null, activeChatId: 2, detail: chatOf(2, [message(1, "user", "Summary of chat 1")]) }));
+      expect(status().textContent, `${name}: the new chat opens`).toBe("");
+      cleanup();
+      // It failed: the old chat stays, with the alert that says why.
+      open(messages);
+      act(() => useApp.setState({ carrying: 1, runningTurn: 1 }));
+      act(() => useApp.setState({ runningTurn: null }));
+      act(() => useApp.setState({ carrying: null, error: summaryFailed }));
+      expect(status().textContent, `${name}: it failed`).toBe("");
+      expect(screen.getAllByRole("alert").map((a) => a.textContent).join(" ")).toContain(summaryFailed.message);
+      cleanup();
+      useApp.setState({ error: null });
+    }
+  });
+
+  it("says nothing beside the notice of a turn that stopped for a reason of its own", () => {
+    // A turn that ends at the step limit, on too many invalid tool calls or on a repeated one leaves
+    // its last reply complete and a notice under the chat that says why it stopped (the notice is a
+    // status, the other two an alert). "Reply finished." beside it would say the opposite of the
+    // notice, as it would beside an error line.
+    const stops: [string, string][] = [
+      ["stepCap", "The model reached the step limit for one turn."],
+      ["mistakes", "The model made too many invalid tool calls in a row."],
+      ["loop", "The model kept repeating the same tool call."],
+    ];
+    for (const [code, said] of stops) {
+      open(talk, true);
+      act(() => useApp.setState({ stoppedTurns: { 1: { code, message: said, nextStep: "Ask the model to continue.", details: "" } } }));
+      act(() => useApp.setState({ generation: null }));
+      expect(status().textContent, code).toBe("");
+      expect(screen.getByText(said), `${code}: the notice is there`).toBeTruthy();
+      cleanup();
+      useApp.setState({ stoppedTurns: {} });
+    }
+    // The next reply that ends without one says how it ended, as before.
+    open(talk, true);
+    ends();
     expect(status().textContent).toBe("Reply finished.");
   });
 

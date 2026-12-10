@@ -544,21 +544,32 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
   const dividerAfter = summary ? summaryDividerAfter(messages, summary.lastMessageId) : null;
 
   // [0.5.0 A5] The hidden status line (`data-chat-status`) says once how this chat's own reply
-  // ended: busy here a moment ago, not now, and still the same chat. `seen` is what the last render
-  // knew, so a change is caught as it happens (state set while rendering, the way React's guide
-  // writes "adjusting state when a prop changes", not a second render after an effect). Another
-  // chat opening, or a new reply starting, empties the line: nothing is said for those, and the
-  // next end is a change a screen reader hears, also when its words are the same. A reply that
-  // ends in a chat that is not open is not said here, and nothing is said when the end comes with
-  // a new error line (the app refused the message, or the reply broke off before its end was
-  // stored: nothing was written, the alert says why, and "finished" would be untrue).
-  const [seen, setSeen] = useState({ chatId: chatKey, busy: busyHere, error });
+  // ended: the reply this window sent here (`live`) was being written a moment ago, is not now, and
+  // the chat is still the same one. The store clears `live` only after it has read the chat again,
+  // so the newest reply is the one that ended. It is not `busyHere`: that is also true while the app
+  // writes a reply this window did not start (the window reloaded while it ran, and reads the chat
+  // again only after the reply ends, so the newest reply is still an older one) and while
+  // "Summarise and continue in a new chat" holds the turn (the newest reply is the one that was too
+  // long). Neither is a reply that just ended, so neither says anything: the chat says the first is
+  // still being written, and the second has its own button and error line. `seen` is what the last
+  // render knew, so a change is caught as it happens (state set while rendering, the way React's
+  // guide writes "adjusting state when a prop changes", not a second render after an effect).
+  // Another chat opening, or a new reply starting, empties the line: nothing is said for those, and
+  // the next end is a change a screen reader hears, also when its words are the same. A reply that
+  // ends in a chat that is not open is not said here. Nothing is said either when something else
+  // says how the turn ended: a new error line (the app refused the message, or the reply broke off
+  // before its end was stored: nothing was written, the alert says why, and "finished" would be
+  // untrue), or the notice of a turn that stopped for a reason of its own (`stopped`: the step limit,
+  // too many invalid tool calls, a repeated call).
+  const writing = live !== null;
+  const [seen, setSeen] = useState({ chatId: chatKey, writing, error });
   const [chatStatus, setChatStatus] = useState("");
-  const moved = seen.chatId !== chatKey || seen.busy !== busyHere;
+  const moved = seen.chatId !== chatKey || seen.writing !== writing;
   if (moved || seen.error !== error) {
-    setSeen({ chatId: chatKey, busy: busyHere, error });
+    setSeen({ chatId: chatKey, writing, error });
     if (moved) {
-      const ended = seen.chatId === chatKey && seen.busy && !busyHere && (error === null || error === seen.error);
+      const ended =
+        seen.chatId === chatKey && seen.writing && !writing && (error === null || error === seen.error) && stopped === null;
       setChatStatus(ended ? replyEndWords(lastAssistant) : "");
     }
   }
@@ -963,7 +974,9 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
           title.
           [0.5.0 A5] The messages are not a live region (a screen reader read a whole chat aloud
           each time another was opened, and parts of a reply twice while it was written), so this
-          line and the next are the chat's only live regions. */}
+          line and the next are the only live regions of the messages and the reply. The message
+          box's notices (`data-composer-notices`), and the notice and error lines under the chat,
+          are live by their own `aria-live` or `role`. */}
       <p data-approval-status aria-live="polite" aria-atomic="true" className="sr-only">
         {newestApproval ? CHAT_WORDS.approvalsWaiting(chatApprovals.length, newestApproval.summary) : ""}
       </p>
