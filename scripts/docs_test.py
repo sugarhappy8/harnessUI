@@ -20,7 +20,9 @@ and on Talk say. A failure names the sentence to correct. The owner's try-out no
 words-and-sounds row that the triage reads; only that structure is checked, never the answers.
 README.md's Signing table names every Apple secret that `.github/workflows/release.yml` reads
 (0.5.0 F4.2). README.md's macOS line says that Intel Macs are not tested on real hardware, and the
-0.5.0 CHANGELOG entry carries that as a Known limit (0.5.0 F7.3).
+0.5.0 CHANGELOG entry carries that as a Known limit (0.5.0 F7.3). SECURITY.md, ARCHITECTURE.md,
+README.md and the 0.5.0 CHANGELOG entry say what Allow all asks after outside content and that it
+does not see what a script or a build does once it runs (0.5.0 A2.1).
 
     python3 -I scripts/docs_test.py
 
@@ -1961,6 +1963,25 @@ class AllowAllStatesItsLimits(unittest.TestCase):
         self.assertIn(self.KEY, limits)
         self.assertIn(self.GAP, limits)
         self.assertIn(self.STILL_ASKS, limits)
+        # The rule 8 row is `cargo test --workspace`; the list of what asks is not the whole list.
+        self.assertIn("`cargo test --workspace`", limits)
+        self.assertIn("the terminal commands that also ask include", limits)
+        # The three outcomes of Allow all: the second one is about the `network` fact, not
+        # about every action that can send data out (a script run can, and gets no card).
+        self.assertNotIn("an action that can send data out", flat(read("ARCHITECTURE.md")))
+        outcomes = paragraph(architecture(), "- an action its describer marks as able to reach the network")
+        self.assertIn("(D9)", outcomes)
+
+    def test_security_d9_paragraph_is_about_ask_first(self):
+        text = flat(read("SECURITY.md"))
+        start = text.index("**It can use permissions you already granted.**")
+        d9 = text[start : text.index("## Approvals", start)]
+        self.assertIn("In Ask first, once a turn has read untrusted content, every outbound action asks again", d9)
+        self.assertIn("What Allow all asks is in", d9)
+
+    def test_security_says_when_a_turn_ends(self):
+        bullet = spec_bullet("SECURITY.md", "- **Allow all** (0.0.4)")
+        self.assertIn("a turn lasts until you send your next message", bullet)
 
     def test_readme_does_not_promise_more(self):
         line = paragraph(read("README.md").splitlines(), "- **Allow all (0.0.4).**")
@@ -1975,6 +1996,9 @@ class AllowAllStatesItsLimits(unittest.TestCase):
         known = entry.split("### Known limits", 1)[1]
         self.assertIn("**Allow all does not see what a script or a build does once it runs.**", known)
         self.assertIn(self.GAP, known)
+        # Neither old sentence said "always"; the entry says how the limit is known.
+        self.assertNotIn("always asks", known)
+        self.assertIn("nobody has run it in the app yet", known)
 
 
 if __name__ == "__main__":
