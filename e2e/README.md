@@ -57,6 +57,13 @@ Writing scenarios: `click_button(label)` clicks the first visible button whose t
 the label. A model's name is on the menu's own button and on the welcome screen as well as
 in the menu, so pick a model with `click_menu_item(name)`.
 
+## Hand checks
+
+Some things no test can see: the Mac window, Talk with a real microphone, computer use with
+real clicks, and the Windows-only checks. They are listed, one checkbox per line, in
+[HAND-CHECKS.md](HAND-CHECKS.md). Work through it by hand before each release, and put the
+result in the release pull request.
+
 ## Scenarios
 
 | Script | Covers |

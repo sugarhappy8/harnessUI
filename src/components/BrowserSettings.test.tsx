@@ -239,3 +239,200 @@ describe("BrowserSettings: the agent's own browser", () => {
     expect(new XMLSerializer().serializeToString(document.body)).not.toContain("\u202E");
   });
 });
+
+// [0.5.0 E8.3] The downloaded browser is older than the one this app comes with.
+describe("BrowserSettings: an out-of-date downloaded browser", () => {
+  const OLD_LINE = "The agent's browser is out of date (version 150.0.0.0; this app comes with 157.0.8103.50).";
+  const UPDATE = "Download the new version";
+  const READY = "The new browser is ready.";
+
+  function installed(version: string, over: Partial<OwnBrowserStatus> = {}): BrowserStatus {
+    return status({
+      found: `/data/agent-browser/${version}/chrome`,
+      kind: "The agent's own browser (Chrome for Testing)",
+      unavailable: null,
+      own: own({ state: "installed", version, inUse: true, ...over }),
+    });
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    statusNow = installed("150.0.0.0");
+    ipcMock.browserStatus.mockImplementation(async () => statusNow);
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("says the downloaded browser is old and offers one download", async () => {
+    await show();
+    expect(screen.getByText("Installed (version 150.0.0.0).")).toBeTruthy();
+    expect(screen.getByText(OLD_LINE)).toBeTruthy();
+    // One button, and nothing that tells the person to remove the browser and start again.
+    expect(screen.getAllByRole("button", { name: UPDATE })).toHaveLength(1);
+    expect(screen.queryByText(/remove this\s+one and download again/)).toBeNull();
+    expect(screen.queryByText(READY)).toBeNull();
+    expect(ipcMock.downloadAgentBrowser).not.toHaveBeenCalled();
+    // The line is in the same text size as the page's other lines, not a small note.
+    expect(screen.getByText(OLD_LINE).className).not.toMatch(/text-xs/);
+    // The download is the one command the page already had.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: UPDATE }));
+    });
+    expect(ipcMock.downloadAgentBrowser).toHaveBeenCalledTimes(1);
+    expect(ipcMock.removeAgentBrowser).not.toHaveBeenCalled();
+  });
+
+  it("says nothing when the downloaded browser is the pinned one", async () => {
+    statusNow = installed("157.0.8103.50");
+    await show();
+    expect(screen.getByText("Installed (version 157.0.8103.50).")).toBeTruthy();
+    expect(screen.queryByText(/out of date/)).toBeNull();
+    expect(screen.queryByRole("button", { name: UPDATE })).toBeNull();
+    expect(screen.queryByText(READY)).toBeNull();
+    // What is always there stays.
+    expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
+  });
+
+  it("compares the versions as numbers, so a newer build is never called old", async () => {
+    const cases: [string, boolean][] = [
+      ["99.0.1.2", true], // as text "99" sorts after "157"
+      ["157.0.8103.9", true], // as text "9" sorts after "50"
+      ["156.99.99999.999", true],
+      ["157.0.8103.50", false],
+      ["157.0.8103.100", false], // newer, though the text differs
+      ["158.0.0.0", false],
+      ["200.1", false],
+    ];
+    for (const [version, old] of cases) {
+      statusNow = installed(version);
+      await show();
+      expect(screen.queryAllByRole("button", { name: UPDATE }).length, version).toBe(old ? 1 : 0);
+      expect(screen.queryByText(/out of date/) !== null, version).toBe(old);
+      cleanup();
+    }
+  });
+
+  it("offers nothing where the backend does not offer the download", async () => {
+    statusNow = installed("150.0.0.0", { offered: false, downloadBytes: 0 });
+    await show();
+    expect(screen.getByText("Installed (version 150.0.0.0).")).toBeTruthy();
+    expect(screen.queryByText(/out of date/)).toBeNull();
+    expect(screen.queryByRole("button", { name: UPDATE })).toBeNull();
+  });
+
+  it("says so while another browser is used and the downloaded one is old", async () => {
+    statusNow = {
+      ...installed("150.0.0.0", { inUse: false }),
+      found: "/Applications/Google Chrome.app",
+      kind: "Google Chrome",
+    };
+    await show();
+    expect(screen.getByText("Not in use: Google Chrome is used instead.")).toBeTruthy();
+    expect(screen.getByText(OLD_LINE)).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: UPDATE })).toHaveLength(1);
+  });
+
+  it("shows the download going, then says the new browser is ready", async () => {
+    await show();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: UPDATE }));
+    });
+    // At once: the button is the "Downloading…" state and cannot be pressed twice.
+    const busy = screen.getByRole("button", { name: "Downloading…" });
+    expect(busy.hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByRole("button", { name: UPDATE })).toBeNull();
+    // The old build stays installed (and in use) while the new one downloads.
+    expect(screen.getByText(OLD_LINE)).toBeTruthy();
+    // A browser that is running cannot be removed from under the download.
+    expect(screen.getByRole("button", { name: "Remove" }).hasAttribute("disabled")).toBe(true);
+    await act(async () => {
+      onProgress({ done: 98291851, total: 196583703, unpacking: false, finished: false, error: null });
+    });
+    expect(screen.getByRole("progressbar", { name: "Browser download" }).getAttribute("aria-valuenow")).toBe("50");
+    expect(screen.getByText("98 MB of 197 MB")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    await act(async () => {
+      onProgress({ done: 196583703, total: 196583703, unpacking: true, finished: false, error: null });
+    });
+    expect(screen.getByText("Checking and unpacking…")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    // Finished: the page asks again and finds the pinned build.
+    statusNow = installed("157.0.8103.50");
+    await act(async () => {
+      onProgress({ done: 0, total: 196583703, unpacking: false, finished: true, error: null });
+    });
+    expect(screen.getByText("Installed (version 157.0.8103.50).")).toBeTruthy();
+    expect(screen.getByText(READY)).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(READY);
+    expect(screen.queryByText(/out of date/)).toBeNull();
+    expect(screen.queryByRole("button", { name: UPDATE })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Downloading…" })).toBeNull();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("goes back to the button when the download is stopped", async () => {
+    await show();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: UPDATE }));
+    });
+    await act(async () => {
+      onProgress({ done: 98291851, total: 196583703, unpacking: false, finished: false, error: null });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    });
+    expect(ipcMock.cancelAgentBrowserDownload).toHaveBeenCalledTimes(1);
+    // A stop ends the download without an error and the old build is still the one installed.
+    await act(async () => {
+      onProgress({ done: 0, total: 196583703, unpacking: false, finished: true, error: null });
+    });
+    expect(screen.getByText(OLD_LINE)).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: UPDATE })).toHaveLength(1);
+    expect(screen.queryByText(READY)).toBeNull();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("shows why the download failed and offers it again", async () => {
+    await show();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: UPDATE }));
+    });
+    await act(async () => {
+      onProgress({
+        done: 0,
+        total: 196583703,
+        unpacking: false,
+        finished: true,
+        error: {
+          code: "network",
+          message: "The browser download was interrupted.",
+          nextStep: "Check your connection and try again; it continues where it stopped.",
+          details: "",
+        },
+      });
+    });
+    expect(screen.getByText(/The browser download was interrupted/)).toBeTruthy();
+    expect(screen.getByText(OLD_LINE)).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: UPDATE })).toHaveLength(1);
+    expect(screen.queryByText(READY)).toBeNull();
+  });
+
+  it("shows why the download could not start and offers it again", async () => {
+    ipcMock.downloadAgentBrowser.mockRejectedValueOnce({
+      code: "bad_request",
+      message: "A browser download is not offered on this computer.",
+      nextStep: "",
+      details: "",
+    });
+    await show();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: UPDATE }));
+    });
+    expect(screen.getByText(/A browser download is not offered on this computer/)).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: UPDATE })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Downloading…" })).toBeNull();
+  });
+});

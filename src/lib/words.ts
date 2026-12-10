@@ -4051,6 +4051,18 @@ export const NOTIFY_WORDS = {
   help: "While harnessUI is behind other windows, a small notice says when a picture, a video or a download is ready, and when something is waiting for your approval. The notice never shows your chats, prompts or file names. Nothing is sent anywhere.",
 } as const;
 
+// 0.5.0 (E8.3): Settings -> Browser, when the browser downloaded for the agent is older than the one
+// this app comes with (a Mac only: that is where the download is offered). The line gives both
+// version numbers; one button downloads the new one, the old one is removed once that has finished
+// and no browser is running.
+export const OLD_BROWSER = {
+  line: (installed: string, pinned: string) =>
+    `The agent's browser is out of date (version ${installed}; this app comes with ${pinned}).`,
+  download: "Download the new version",
+  downloading: "Downloading…",
+  done: "The new browser is ready.",
+} as const;
+
 /** The terminal card's button that ends one command (0.4.0 A6). */
 export const COMMAND_WORDS = {
   kill: "Stop this command",

@@ -1662,6 +1662,76 @@ for (const size of TALK_SIZES) {
   });
 }
 
+// [0.5.0 E8.3] Settings -> Browser, the browser downloaded for the agent, at the three sizes. The mock
+// installs an older build than the app comes with (`?browser=old`, the default: 150.0.0.0 against
+// 157.0.8103.50), so the page says it is out of date and offers *Download the new version*:
+// - e83-browser-old: the line and the button, as the page opens;
+// - e83-browser-downloading: after a press, with the download held at 40% (`&browserdownload=hold`):
+//   the button reads "Downloading…" and the bar has Stop;
+// - e83-browser-done: after a press, once the download has finished: the new version is installed and
+//   the page says the new browser is ready;
+// - e83-browser-current: the build the app comes with is installed (`?browser=current`): no line.
+// The page is scrolled so that the card "A browser for the agent" is at the top. A build without the
+// button (the "before" run) shows its own line, or nothing, in it.
+// `--only 'e83-*'` takes all twelve. Settings is not Studio's own screen: no body-share rule.
+const E83_SCREENS = [
+  {
+    id: "e83-browser-old",
+    query: "",
+    run: async () => {},
+  },
+  {
+    id: "e83-browser-downloading",
+    query: "browserdownload=hold",
+    run: async (page) => {
+      await page.getByRole("button", { name: "Download the new version" }).click();
+      await page.getByRole("progressbar", { name: "Browser download" }).waitFor({ timeout: 5000 });
+      await settle(page, 400);
+    },
+  },
+  {
+    id: "e83-browser-done",
+    query: "",
+    run: async (page) => {
+      await page.getByRole("button", { name: "Download the new version" }).click();
+      await page.getByText("The new browser is ready.").waitFor({ timeout: 10000 });
+      await settle(page, 400);
+    },
+  },
+  {
+    id: "e83-browser-current",
+    query: "browser=current",
+    run: async () => {},
+  },
+];
+for (const size of TALK_SIZES) {
+  for (const screen of E83_SCREENS) {
+    SCREENS.push({
+      id: `${screen.id}-${size.tag}`,
+      name: `${screen.id}-${size.tag}`,
+      viewport: size.viewport,
+      run: async (page) => {
+        await open(page, screen.query);
+        await openAppSettings(page);
+        await settle(page, 500);
+        await page.getByRole("tab", { name: "Browser", exact: true }).click();
+        await settle(page, 700);
+        await screen.run(page);
+        await page.locator("section[aria-labelledby='own-browser-title']").evaluate((el) => {
+          el.scrollIntoView({ block: "start" });
+          // A little of what is above the card, so that its edge is not at the very edge, but only
+          // where the page can still scroll.
+          let box = el.parentElement;
+          while (box && box.scrollHeight <= box.clientHeight) box = box.parentElement;
+          if (box && box.scrollTop + box.clientHeight < box.scrollHeight - 2) box.scrollTop -= 16;
+        });
+        await settle(page, 300);
+      },
+    });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("e83-")) NOT_STUDIO.add(screen.id);
+
 /** Sideways scroll and body share, read in the page. */
 const measure = (page) =>
   page.evaluate(() => {
