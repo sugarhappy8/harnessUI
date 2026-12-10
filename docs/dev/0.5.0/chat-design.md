@@ -1515,3 +1515,396 @@ Open questions: none for the owner. Hand checks only the owner can do: the real 
 and on the Mac (Unload from the Model menu, press Load it, the card goes; another model loaded,
 Use … instead switches without loading), a long file name in the chip and the card at 720x480,
 VoiceOver and NVDA on the card, the quiet header and the chip (Risks 6), and the Linux probes.
+
+---
+
+## B2. A calmer header: fewer controls that all look the same
+
+Sub-tasks in 0.5.0: B2.1 the wide layout through More, B2.2 "Tools" without "(0)", B2.3 Load as a
+bordered button, B2.4 the usage line at 12 px. B2 builds after B1.1 (HeaderMoreMenu, the header
+store, `HEADER`, `useWide`, the preview's header check) and, for B2.1 and B2.3, after B3.1 (the
+quiet not-loaded line). Line numbers were read on `claude/0.5.0` on 2026-12-10, before B1.1 and
+B3.1 landed; B1.1 leaves the wide JSX as it is, so the wide lines below still point at the right
+code, a few lines lower.
+
+### Problem
+
+In a wide window (the header at 56rem or more: 1200x800 with the chat list shown, and wider) the
+chat header shows Thinking, "Tools (0)", the folder chip, the approval chip, a System prompt icon
+and a Panel icon in one row, all the same height and the same grey, so nothing says which matter.
+"Tools (0)" reads like an error when no tool is on. "Load", in the not-loaded line, looks like a
+word, not a button. The usage line under the model's name is 11 px, the smallest text in the
+header.
+
+### Today
+
+- The wide header is one wrapping flex box (`src/components/ChatView.tsx:635`). The model's group
+  (`data-header-model`, `:651-713`) holds the model line (`data-model-line`, `:655-662`:
+  ModelPicker, CloudMark, RuntimeIndicator at `:659-661`), then `data-model-below` (`:665`) with the
+  UsageLine (`:666-668`) and `data-model-status` (`:669-711`).
+- **Thinking sits in the model's group, not with the chat's buttons.** `data-model-status` shows
+  when `used !== null || live?.tokensPerSecond != null || thinkingSwitch` (`:669`) and holds the
+  meter (`:674`), the speed (`:675-682`) and the Thinking button (`:683-709`). Thinking's class is
+  `${THINKING_BUTTON} @max-2xl:h-6` (`:702`; `THINKING_BUTTON` at `:131`), lower on the usage
+  line's row under @2xl. `thinkingSwitch` and `offWord` are computed at `:522` and `:524`.
+- The chat's buttons, `data-header-controls` (`:714-752`, the div at `:719`, only with a chat open):
+  ToolsPanel keyed by chat id (`:722-728`), FolderChip (`:729`), ApprovalModeMenu (`:730`), System
+  prompt (`:731-740`, `PROMPT_BUTTON` at `:133`, words from @5xl) and Panel (`:741-750`,
+  `aria-pressed={workbench.open}`, `HEADER_PANEL_BUTTON` at `:136`, title "Artifacts, task, sources
+  and context beside the chat"). The System prompt dialog is `open={promptOpen}` (`:1002`), set at
+  `:733` (state at `:276`).
+- Tools: the trigger reads `` `Tools (${enabled.length})` `` (`src/components/ToolsPanel.tsx:362`),
+  `enabled` counted at `:220`, so a chat whose list is not read yet, or with nothing on, says
+  "Tools (0)". An unsupported model reads "Tools (unavailable)", or "No tools" under `@max-md`
+  (`:350-359`). The trigger's `title` is "Tools for this chat" (`:347`).
+- Load: in RuntimeIndicator's not-loaded branch the line is a `span` with `title={stateWords}`
+  (`src/components/RuntimeIndicator.tsx:602`, words at `:591-595`), the Model menu when another
+  model is ready (`:603-627`), "·", Open Voice for a voice file (`:632-639`), then one button that
+  is Load, or Choose another model for a file this version cannot open
+  (`:642-648`, `className="underline hover:text-fg"`). With a change waiting, a wrapper puts the
+  waiting line under it (`:657-660`, `@min-[22.25rem]:pt-1` so the 24 px line's centre is on the
+  chip's).
+- **The not-loaded line has no `data-header-state`.** Only the waiting-for-Studio (`:296`),
+  loading (`:320`), ready (`:380`) and failed (`:529`) boxes carry one. The probe finds the
+  not-loaded line by its title: `h.querySelector('[title="Not loaded"]')`
+  (`e2e/scripted_agent.py:6754`) and `want = '[title="Not loaded"]'` (`:7059`).
+- The usage line: the waiting placeholder `h-[15px]` (`src/components/UsageLine.tsx:145`), the
+  button `h-[15px] ... text-[11px] leading-[15px]` (`:157`), icons `size={11}` (`:174`). Its form
+  follows the header's width: wide from @5xl, medium from @3xl, small from @xl, icons below
+  (`:159-170`). The owner asked for it always visible in 0.0.6 (`docs/dev/0.0.6/item6-spec.md:203-206`).
+  `src/components/UsageLine.test.tsx:113` asserts `text-[11px]`.
+- The probe `p_header_layout` (`e2e/scripted_agent.py:6833`, Linux only) allows 112 px for a header
+  with the Panel closed and no note or failed load (`:6949`), checks the usage line is not cut
+  (`u["cut"]`, `:6956`, measured at `:6791`), wants "System prompt" in words from a 1024 px content
+  width (`:6972-6974`, read at `:6797`), and opens the Panel by `button[aria-label="Panel"]` in its
+  `panel()` helper (`:6889-6895`). Three other probes press the same Panel button:
+  `settings_over_header` (`:529`, `:542-546`), the pinned-instructions probe (`:2559-2561`) and the
+  task-tab probe (`:2766-2768`).
+- Already right: Thinking shows only for a model that can think (`ChatView.tsx:522`, the button
+  only when `thinkingSwitch`, `:683`), and the System prompt and Panel icons have names and
+  tooltips (`:734-736`, `:743-746`). The Panel has its own close button
+  (`src/components/Workbench.tsx:95`, "Close the panel").
+- The preview mock answers `list_chat_tools` and `list_approved_folders` with nothing
+  (`e2e/preview/mock/ipc.ts:1288-1292`), and its runtime can think (`e2e/preview/mock/data.ts:1145`):
+  a mock chat on the loaded model shows Thinking, "Tools (0)" and "No folder · Choose", the state of
+  the source photo `chat/empty-1200-dark`.
+
+### Design
+
+#### What the person sees
+
+At 56rem of header and wider (B1.1's compact header is below that and is not changed by B2.1):
+
+```
+1200x800, list shown, Ask first, local model ready, no tool on, no folder:
+[● Qwen3-8B-Q4_K_M ▾]  Remembers about 24,000 words  ▬▬ 12%     [No folder · Choose] [Thinking on] [🛡 Ask first] [Tools] [… ]
+Graphics card 4% · 5.2/8 GB · Processor 7% · Memory 13.2/32 GB
+
+1200x800, Full access, three tools on:
+[● Qwen3-8B-Q4_K_M ▾]  Remembers about 24,000 words  ▬▬ 12%     [▣ Whole computer] [Thinking on] [⚠ Full access] [Tools (3)] [… ]
+Graphics card 4% · 5.2/8 GB · Processor 7% · Memory 13.2/32 GB
+```
+
+- **On the left**: the model chip, the Cloud mark, the model's state (RuntimeIndicator), then the
+  meter and the speed; the usage line under them. As today, minus Thinking.
+- **On the right**, in this order: the folder chip, Thinking (only for a model that can think),
+  the approval chip, Tools, More ("…", `aria-label` "More for this chat"). Thinking keeps its box
+  and its words ("Thinking on", "Thinking off", "Thinking low"), now full height (32 px) at every
+  width.
+- **More in the wide header** holds System prompt… and Panel beside the chat (a checkbox item,
+  ticked while the Panel is open), then any items other tasks add (C2.2's Export chat…, C14.5's
+  Repeat…). No Tools, folder or Thinking items (they are in the row) and no usage line (it is in
+  the header).
+- **Tools** says "Tools" when no tool is on and "Tools (3)" when three are; the unsupported labels
+  stay ("Tools (unavailable)", "No tools" under `@max-md`). In both layouts (B2.2 changes the chip;
+  B1.1's More item already uses the same words).
+- **Load** in the not-loaded line is a button with a border and a surface, the header's 32 px
+  control height, and the same word, "Load". Choose another model (the same button, for a file
+  this version cannot open) gets the same look. Open Voice stays an underlined link beside it.
+- **The usage line** is 12 px (`text-xs`, 16 px line), always visible, never cut.
+- Rule 8 is kept: Allow all and Full access in words and colour, Whole computer, and the Cloud
+  mark all stay in the row. Nothing safety-related moves into More.
+
+Height at 1200x800 with the Panel closed: 8 px padding, the 32 px model row (the buttons on it),
+the 16 px usage line, 8 px padding and the 1 px border: 65 px, at most 72 px. Width: Thinking
+(about 105 px) leaves the model's group and joins the buttons, and System prompt and Panel (two
+28 px icons) become one More (28 px), so the buttons' group grows by about 75 px and the model's
+group shrinks by about as much: the row still fits beside the model at 944 px of header (1200
+window, list shown). States with a line under the first (a note, a failed load, the waiting line,
+Studio's wait) may exceed 72 px, as today's probe already allows for notes and failed loads;
+the e2e limit for a wide header drops from 112 to 80 px.
+
+#### How it works
+
+- **B2.1, HeaderMoreMenu (`src/components/HeaderMoreMenu.tsx`, made by B1.1)** gets one prop:
+  ```ts
+  export type HeaderMoreItem = "tools" | "folder" | "thinking" | "systemPrompt" | "panel" | "usage";
+  /** The B1 items drawn, in this fixed order; default all six (the compact header). [0.5.0 B2] */
+  items?: readonly HeaderMoreItem[];
+  ```
+  The menu draws only the listed items, always in B1's order, and the usage line's separator and
+  label only when `"usage"` is listed. `children` (other tasks' items) are drawn in both layouts,
+  after Panel beside the chat. The compact header passes no `items` (all six, B1.1 unchanged). The
+  wide header passes `items={["systemPrompt", "panel"]}` and the same other props as the compact
+  call (`chatId`, `toolsUnsupported`, `fullAccess`, `thinking`, `onSystemPrompt`, `panelOpen`,
+  `onPanel`). If the owner answers OD-10 question 2 with "Tools into More", the wide list becomes
+  `["tools", "systemPrompt", "panel"]` and the wide row drops its ToolsPanel trigger for B1.1's
+  compact anchor; that is not built (see Owner decisions).
+  - The sixth value, `"usage"`, is not in the planning notes' five: the wide header draws its own
+    usage line, so More must be able to leave it out, and an item in the list is the plain way.
+  - B1's design said B2 would add its entries through `children`; B2 adds none. `children` stays
+    for C2.2 and C14.5.
+- **B2.1, the wide branch of ChatView** (`ChatView.tsx:635-753` today; B1.1 keeps it as the
+  `wide` branch):
+  - `data-model-status`'s condition loses `thinkingSwitch` (`used !== null ||
+    live?.tokensPerSecond != null`), and the Thinking button leaves it.
+  - `data-header-controls` becomes, in order: `<FolderChip>`, Thinking (when `thinkingSwitch`),
+    `<ApprovalModeMenu>`, `<ToolsPanel key={detail.chat.id} ...>` (same props, moved after the
+    approval chip), `<HeaderMoreMenu items={["systemPrompt", "panel"]} ... />`. The System prompt
+    and Panel buttons go, and so do `PROMPT_BUTTON` and `HEADER_PANEL_BUTTON` (no other user:
+    `grep -n` in `src` before removing).
+  - Thinking's button keeps its `aria-pressed`, name, title and words, its class becomes
+    `THINKING_BUTTON` alone (no `@max-2xl:h-6`: it is never on the usage line's row now), and its
+    click calls B1.1's `setThinking(detail.chat.id, !detail.chat.thinking)`
+    (`src/components/chatThinking.ts`), the same function More's Thinking item calls.
+  - The header's long comment (`:603-634`) and the controls' comment (`:715-718`) are rewritten
+    for the new layout: the meter and the speed stay with the model; Thinking, Tools and More sit
+    with the chat's buttons; System prompt and Panel are in More.
+  - `ToolsPanel` keeps its trigger in the wide header and the store-driven `open` from B1.1, so
+    FolderChip's "Open in Tools panel", MemoryErrorActions' Choose tools and a dropped program
+    still open it (through `openToolsPanel()`), anchored to the visible Tools chip.
+- **B2.2, the Tools label**: `ToolsPanel.tsx:362` becomes `HEADER.tools(enabled.length)` (B1.1's
+  words: "Tools" for 0, "Tools (n)" otherwise). The unsupported branch (`:350-359`) is unchanged.
+- **B2.3, Load** (after B3.1, which owns the quiet form):
+  - The one button at `RuntimeIndicator.tsx:642-648` (Load, or Choose another model) takes
+    `className={LOAD_BUTTON}` with
+    ```ts
+    /** [0.5.0 B2] The not-loaded line's one step, Load (or Choose another model): a real button
+     *  in the header's control height, with a border and the surface, as Thinking's box. */
+    const LOAD_BUTTON = `${HEADER_CONTROL} border border-border bg-surface px-2.5`;
+    ```
+    Its click handler and words do not change. Open Voice (`:632-639`) stays an underlined link.
+  - The line's `span` keeps `title={stateWords}` (the probe's `[title="Not loaded"]`) and its
+    classes; with the 32 px button in it the line is 32 px high instead of 24. The waiting
+    wrapper's `@min-[22.25rem]:pt-1` (`:658`), which centres a 24 px line on the chip, is kept only
+    for B3.1's quiet line (24 px: the Model menu's dots or nothing visible); a line with the
+    button needs no offset. No `data-header-state` is added: the line never had one.
+  - B3.1 agreement (recorded in B3's block too): B3.1 owns the quiet form. B2.3's bordered Load
+    applies only to the not-quiet line: Load while a switch to this chat's model waits for a reply
+    to end, Choose another model for a file this version cannot open, D3.2b's idle unload later,
+    and every RuntimeIndicator render without `quiet`. In the quiet form B2.3 draws nothing and
+    changes nothing (no Load, the Model menu's `MORE_BUTTON` as B3.1 leaves it). In B1.1's compact
+    header the same not-quiet line is drawn inside the status chip's popover, so the popover's
+    Load is the bordered one too.
+- **B2.4, the usage line**: `UsageLine.tsx:145` becomes `h-4`; `:157` becomes `h-4 ... text-xs
+  leading-4` (the other classes stay); the icons (`:174`) become `size={12}` to match the words.
+  B1.1's `UsageText` in the compact More is a menu label and keeps the menu's size.
+
+#### Offline, no account, no telemetry
+
+Nothing here talks to the network or stores anything. No new Tauri command, no schema step, no new
+dependency, no new setting. The usage line reads the same local `usage_now` as today.
+
+### Words
+
+No new words in `src/lib/words.ts`. B2 uses B1.1's `HEADER` block: `HEADER.tools(n)` for the
+Tools chip, `HEADER.more`, `HEADER.systemPrompt` and `HEADER.panel` in the wide More. Thinking's
+words and titles and "Load" are unchanged. Removed from the screen: the Panel button's tooltip
+("Artifacts, task, sources and context beside the chat"); More's item reads "Panel beside the
+chat".
+
+CHANGELOG.md, 0.5.0 (written by the steps below, not by this design):
+- Changed: "**A calmer chat header in a wide window.** The model and what it is doing sit on the
+  left; the folder, Thinking, the approval mode, Tools and a More menu sit on the right, and
+  System prompt and the Panel are in More. Tools shows a number only when a tool is on, Load looks
+  like a button, and the computer's usage line is larger. Allow all, Full access, Whole computer
+  and the Cloud mark stay in sight."
+- Known limits: "The header check on Linux (`p_header_layout`) and the other probes that open the
+  Panel were updated but not run: they run on Linux only." (one line, merged with B1.1's if it is
+  there).
+
+### Screens
+
+What changes, light and dark:
+- **1200x800** (header about 944 px with the list shown: wide): the new row; Tools without a
+  count; Thinking with the chat's buttons; More in place of System prompt and Panel; the usage
+  line at 12 px; at most 72 px high.
+- **1024x768** (header about 768 px with the list shown) and **720x480**: B1.1's compact header.
+  B2 changes only what it shares with it: "Tools" in More (already B1.1's words), the bordered Load
+  inside the status chip's popover, and the welcome screen's usage line at 12 px.
+- With the Panel open at any of the three sizes the header is compact (B1.1): unchanged by B2.
+- Wider windows (1366, 1440) get the same wide row; only the probe and the owner's eyes see them.
+
+New preview screens in `e2e/preview/shoot.mjs`, pushed for every size in `TALK_SIZES` (ids end in
+the size tag), opened with B1.1's `openChatAt(page, "Refactor the download queue")`:
+- `b2-wide`: the chat in Ask first (the mock gives no tools and no folder: "Tools", "No folder ·
+  Choose", Thinking). Its 1200 dark shot is the re-take of the source photo `chat/empty-1200-dark`.
+- `b2-wide-more`: `?approval=fullAccess`, the same chat with More open (`[data-header-more]`
+  clicked): at 1200 the two wide items; at 1024 and 720 B1.1's full compact list.
+
+Both go into `NOT_STUDIO` by one `startsWith("b2-wide")` line. Not `startsWith("b2-")` alone:
+Studio already has a screen `b2` (`shoot.mjs:137`, "b2-after-switching-model"), which must keep
+the body-share rule. `--only 'b2-wide*'` takes the six; `--only b2` still means the Studio screen.
+
+Header checks (B1.1-7's `header: { max, see }`):
+- `b2-wide` and `b2-wide-more`: `max` 72 px at 1200, 50 px at 1024 and 720. `see`: at 1200
+  `["more", "usageWhole"]` (`b2-wide`) and `["approval", "whole", "more", "usageWhole"]`
+  (`b2-wide-more`); at 1024 and 720 the same without `usageWhole` (a compact header with a chat
+  has no usage line).
+- Two small additions to the check, made by B2.1-4: `see` may be an object keyed by the size tag,
+  as `max` is (a plain list still means every size); and a mark `usageWhole`: the header's
+  `button[aria-label="Computer usage"]` is there, shown, and not cut (`scrollWidth <= clientWidth
+  + 0.5` and its shown form's right edge inside the button), the probe's own test of `u["cut"]`
+  (`e2e/scripted_agent.py:6791`). It is the only check of the 12 px line's "never cut" that runs on
+  the Mac and Windows.
+- The 1200 limits of the earlier chat screens drop from 112 to 80 px, as the probe's: B1's
+  `b1-compact`, `-more`, `-new`, `-full` and `-welcome`, and B3's `b3-notloaded`, `b3-other`,
+  `b3-cut` and `b3-toolong`. `b1-compact-status` (a failed load, two or three lines) keeps 112 at
+  1200, as the probe exempts failed loads. `b1-compact-full-1200` (Full access on a cloud model,
+  wide at 1200, `see` approval, whole and cloud) is the wide header's Cloud-mark proof.
+
+`e2e/preview/README.md` lists the two screens, the keyed `see` and the `usageWhole` mark.
+
+### Tests
+
+Written first, seen failing, then the code.
+
+- `src/components/ChatView.header.test.tsx` (B1.1's file; header stubbed at 1000 px, wide):
+  - `it("B2: a wide header has the folder, Thinking, the approval chip, Tools and More on the right, and no System prompt or Panel button")`:
+    `[data-header-controls]`'s children in order are the folder chip, the Thinking button, the
+    approval chip, the Tools trigger (title "Tools for this chat") and `[data-header-more]`; no
+    button named "System prompt" or "Panel" anywhere in the header; `[data-model-status]` holds the
+    meter and no Thinking.
+  - `it("B2: More in a wide header opens System prompt and toggles the Panel")`: More's items are
+    exactly "System prompt…" and "Panel beside the chat" (a `menuitemcheckbox`); no Tools, folder or
+    Thinking item and no usage label; "System prompt…" opens the dialog; the Panel item sets
+    `workbench.open` and shows ticked when More opens again.
+  - `it("B2: a wide header keeps Allow all, Full access, Whole computer and the Cloud mark in the row")`:
+    Allow all and Full access by name with their words, the folder chip's "Whole computer" in Full
+    access, and `[data-cloud-mark]` for a chat on a cloud endpoint, none of them inside a menu.
+- `src/components/ToolsPanel.test.tsx`:
+  - `it("B2: says Tools with no count when no tool is on")`: trigger text " Tools", no "(0)".
+  - `it("B2: says Tools (3) when three tools are on")`.
+  - "Tools (unavailable)" and "No tools" keep their existing test (`:884`), unchanged.
+- `src/components/RuntimeIndicator.test.tsx`, rendered without `quiet`, another model ready:
+  - `it("B2: Load in the not-loaded line is a bordered button")`: the button named "Load" has every
+    class of `HEADER_CONTROL` and `border`, `border-border`, `bg-surface`, `px-2.5`, no
+    `underline`; its line is inside `[title="Not loaded"]`; clicking it still calls
+    `pickModel("local:<chat's path>")`.
+  - `it("B2: Choose another model for a file this version can't open is the same bordered button, and Open Voice stays a link")`.
+- `src/components/UsageLine.test.tsx`: `it("B2: the usage line is 12 px or larger")`: the button has
+  `text-xs`, `leading-4` and `h-4`, and no `text-[11px]`, `leading-[15px]` or `h-[15px]`; the
+  waiting placeholder (no reading yet) has `h-4`.
+- Existing tests that encode the old wide layout or the old words change with the code (each
+  keeps its other assertions; none is deleted or skipped):
+  - `ChatView.test.tsx:243` "keeps the model and its lines in one group ...": Thinking is in
+    `controls`, not `model` (`:264`); More is in `controls` in place of System prompt and Panel
+    (`:267-268`); the System prompt `@5xl` span check (`:269-272`) goes with the button.
+  - `ChatView.test.tsx:281` "draws Thinking, System prompt and Panel in the header's one ghost
+    look ...": becomes "draws Thinking and More in the header's one ghost look, only Thinking
+    boxed, pressed in the accent"; More is checked for `HEADER_CONTROL`, `w-7` and no border, ground
+    or `aria-pressed`; the controls' last button is More (`:317`); the Panel's pressed state moves
+    to the B2 More test above.
+  - `ChatView.test.tsx:358` "places the model's parts by the header's width only ...": `status`
+    holds the meter and the speed and no Thinking (`:414`); Thinking is in `[data-header-controls]`.
+  - `ChatView.test.tsx:888` "leaves room for the chat's buttons ...": assertions unchanged; its
+    comment's list of buttons is updated.
+  - B1.1's `it("B1: at 56rem and wider the header is as before")` becomes "B1: at 56rem and wider
+    the header is the wide one: the Tools trigger and More, no status chip".
+  - `ToolsPanel.test.tsx:464`, `:899`, `:1043`, `:1081`: "Tools (0)" becomes "Tools" (the exact text
+    is still asserted: `" Tools"` where the test used `toBe`).
+  - `UsageLine.test.tsx:113`: `text-[11px]` becomes `text-xs`.
+- E2e (Linux only, not run on the Mac or Windows): `p_header_layout` and the three other Panel
+  probes, as in step B2.1-3.
+- Preview: `b2-wide-*`, `b2-wide-more-*` and the re-taken 1200 shots, light and dark, `--strict`.
+
+### Steps
+
+Each step is one agent run. The plan's tasks are B2.1 (B2.1-1 to -4), B2.2, B2.3 and B2.4 (one
+step each), and the CHANGELOG step closes the item.
+
+| # | Step | Tier | Effort | Done when |
+|---|---|---|---|---|
+| B2.1-1 | Tests first: the three B2 tests in `ChatView.header.test.tsx`; the retargeted `ChatView.test.tsx` cases (`:243`, `:281`, `:358`, comment at `:888`) and B1.1's "as before" case | T2 | S | The new and retargeted tests fail for the expected reason (System prompt and Panel buttons still there, Thinking in the model group) |
+| B2.1-2 | `items` on HeaderMoreMenu (with `"usage"`); the wide branch: Thinking moved after the folder chip on `THINKING_BUTTON` and `setThinking`, ToolsPanel after the approval chip, More last, System prompt and Panel buttons and their two constants gone; comments rewritten. OD-10 question 2 in the PR text | T2 | M | The tests of B2.1-1 pass; every other ChatView, ChatView.cloud and ChatView.unloaded test green unchanged; the whole vitest suite green; the compact header's tests unchanged and green |
+| B2.1-3 | Probes: `p_header_layout` wide limit 80 px (112 to 80; note and failed states stay exempt, as today, `:6946`; B1.1-6's 50 px compact limit unchanged); the System prompt words check becomes "no System prompt button, a More button" at every width plus one More-items check at 1200 (contains "System prompt…" then "Panel beside the chat", no Tools, folder or Thinking item); one helper `panel_via_more(s, on)` (More, then the "Panel beside the chat" item, reading `aria-checked`) used by `p_header_layout`'s `panel()`, `settings_over_header`'s `panel()` and the pinned-instructions and task-tab probes; the two RuntimeIndicator comments that name the limit (`:186-196`, `:381-390`) say 80 | T2 | S | `python3 -m py_compile e2e/scripted_agent.py` passes; no probe clicks a header button named Panel any more; the PR says the probes were not run (Linux only) |
+| B2.1-4 | Preview: `see` keyed by size, the `usageWhole` mark, `b2-wide` and `b2-wide-more`, the `startsWith("b2-wide")` NOT_STUDIO line, the 1200 limits of the B1 and B3 screens to 80 (not `b1-compact-status`), README | T2 | S | 12 new shots (2 x 3 sizes x 2 themes) and the re-taken 1200 shots with `--strict`, exit 0, looked at: the row as designed at 1200, at most 72 px, usage line whole, Full access and Whole computer visible in `b2-wide-more` at every size; a deliberately wrong `usageWhole` (tried locally, not committed) makes `--strict` exit 1 |
+| B2.2-1 | `HEADER.tools(enabled.length)` at `ToolsPanel.tsx:362`; the two B2 tests; the four "Tools (0)" assertions | T1 | S | The ToolsPanel tests pass; `grep -rn "Tools (0)" src e2e` finds nothing; the unsupported test unchanged and green |
+| B2.3-1 | `LOAD_BUTTON` on the not-quiet Load / Choose another model button; the waiting wrapper's offset only for the quiet line; the two B2 tests | T1 | S | The two tests pass; every existing RuntimeIndicator test green unchanged, B3.1's quiet tests included |
+| B2.4-1 | `h-4`, `text-xs leading-4`, icons `size={12}` in UsageLine; the B2 test; `:113` retargeted | T1 | S | The UsageLine tests pass; `grep -n "11px\|15px" src/components/UsageLine.tsx` finds only the menu's privacy line (`:113`, not the usage line) |
+| B2-5 | CHANGELOG (the Changed entry and the Known limits line above), `e2e/preview/README.md` if B2.1-4 did not list the screens | T1 | S | `python3 -I scripts/docs_test.py` green |
+
+Tiers: T1 x4, T2 x4, T3 x0, T4 x0. B2.1 and B2.3 need B1.1 and B3.1 merged; B2.2 and B2.4 need
+B1.1 (B2.2 the `HEADER` words; B2.4 B1.1's compact welcome row, which shows the same line). E1.2's
+px-font check (`docs/dev/0.5.0/plan.md:352`) lands after B2.4.
+
+### Owner decisions
+
+**OD-10** (the usage line; Tools in More). Options: (a) keep the usage line always visible, only
+larger (at least 12 px), and keep Tools a visible chip; (b) fold the usage line's numbers behind a
+click, and/or move Tools into More. Safe default built: **(a)**. The usage line stays in the
+header at 12 px, never cut; Tools stays a chip, because it counts what the model may do, which is
+close to a safety control; the wide More holds System prompt… and Panel beside the chat only. B2.1's
+PR asks question 2 (Tools into More) and B2.4's PR asks question 1 (fold the usage line). If the
+owner later picks (b) for Tools, the change is the `items` list and the ToolsPanel's compact anchor
+in the wide row (Design), with one test changed. B2 bends no app rule.
+
+### Risks and open questions
+
+Places where the planning notes and today's code differ, with the fix used above:
+
+1. **The not-loaded line has no `data-header-state` to keep.** The notes say Load keeps it and the
+   e2e reads it. Only four other boxes carry one (`RuntimeIndicator.tsx:296`, `:320`, `:380`,
+   `:529`); the probe finds this line by `[title="Not loaded"]` (`e2e/scripted_agent.py:6754`,
+   `:7059`). Fix: B2.3 keeps the line's `title` (which B3.1 also keeps in the quiet form) and adds
+   no attribute.
+2. **Thinking is in the model's group** (`ChatView.tsx:669-711`, the button at `:683-709`), not
+   among the chat's buttons. Moving it right means changing `data-model-status`'s condition, its
+   class (`@max-2xl:h-6` goes) and three existing ChatView tests (Tests).
+3. **Line numbers moved.** The wide controls are `ChatView.tsx:714-752` (notes: `:709-742`); Load is
+   `RuntimeIndicator.tsx:642-648`; the probe's 112 is at `:6949` and `u["cut"]` at `:6956` (notes:
+   `:6946`, and `:6948` in the task's list). The usage line's `:145` and `:157` and ToolsPanel's
+   `:362` are where the notes say.
+4. **Removing the wide Panel button breaks more probes than `p_header_layout`.**
+   `settings_over_header` (`e2e/scripted_agent.py:529`, `:542-546`) would silently skip the Panel
+   and measure without it; the pinned-instructions (`:2559`) and task-tab (`:2766`) probes wait 10 s
+   for a Panel button and fail. Fix: one `panel_via_more` helper for all four (B2.1-3). It also
+   covers `settings_over_header`'s 720x800 case, compact after B1.1, which B1's steps do not list.
+5. **Existing tests encode the old wide layout and "Tools (0)".** Four ChatView cases, B1.1's
+   "as before" case, four ToolsPanel assertions and one UsageLine assertion change with the code,
+   each listed under Tests. They assert the new layout and words exactly; nothing is loosened.
+6. **The 12 px usage line may be cut at 1200.** At 944 px of header the line shows its medium form
+   (from @3xl, `UsageLine.tsx:162`), about 68 characters, about 430 px at 12 px, in a model group of
+   about 450 px (about 435 px in Full access). Estimated, not measured: B1.1 is not built. The
+   `usageWhole` mark proves it in the preview. If it fails, B2.4 moves the medium form's start
+   from `@3xl` to `@[60rem]`, so a 944 px header shows the small form (the whole line stays in its
+   tooltip and menu), and says so in its PR. It never cuts and never folds (OD-10 (a)).
+7. **The bordered Load is 32 px in a 24 px line.** The not-quiet not-loaded line grows by 8 px.
+   With a waiting line under it at 1200 that is about 81 px, over the new 80 px limit; the probe
+   has no waiting state (its states: remote, ready, loading, elsewhere, note, notools, failed), so
+   nothing measures it. After B3.1 this line shows only while a switch waits or for a file this
+   version cannot open, both rare. Fix: none in code; listed as a hand check, and the probe keeps
+   the waiting state out of its 80 px check by not testing it, as today.
+8. **More's `items` has six values, not five, and B2 adds no `children`.** The wide header draws
+   its own usage line, so More must leave it out; and B1's block expected B2 to use `children`,
+   which now stays for C2.2's Export chat… and C14.5's Repeat… (both shown in both layouts).
+9. **B3's agreement sentence names "Choose another model and Open Voice".** Both are on the not-quiet
+   line. B2.3 gives the bordered look to the one button that is Load or Choose another model (one
+   element, `:642-648`) and keeps Open Voice a link, so a line never has two bordered buttons.
+10. **C18.1b later turns Thinking into a menu button "Thinking: <level>"** in this same place
+    (`docs/dev/0.5.0/added/automation.md:1527-1531`, depends on B2.1). Its longer words must keep
+    the 72 px, two-row rule at 1200; C18.1b re-takes `b2-wide-1200`.
+11. **A preview screen called `b2` exists** (`shoot.mjs:137`, Studio). Hence `startsWith("b2-wide")`.
+12. **`chat/empty-1200-dark` is the source photo, not a preview id.** The mock's chat already has no
+    tools and no folder (`mock/ipc.ts:1288-1292`), so `b2-wide-1200` dark is its re-take.
+13. **Only 1200 and wider show the wide row.** At 1024x768 with the list shown the header is about
+    768 px, under 56rem, so compact (B1.1). The 72 px and "buttons on the model's row" claims are
+    proven at 1200 by the preview; 1366 and 1440 only by the Linux probe and the owner.
+14. **The Panel now takes two clicks to open in a wide window** (More, then Panel beside the chat);
+    it still closes in one with its own button (`Workbench.tsx:95`). Accepted for a calmer row.
+
+Open questions: none beyond OD-10. Hand checks only the owner can do: at 1200x800 on Windows and on
+the Mac, a chat with no tools ("Tools"), one tool on ("Tools (1)"), the model unloaded by another
+chat's load ("Load" as a button, and with a change waiting, the header's height), the usage line
+easy to read and whole, keyboard through More (System prompt…, Panel beside the chat), VoiceOver or
+NVDA names of More and its checkbox item, widths 1366 and 1440, and the Linux probes.
