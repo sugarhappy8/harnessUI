@@ -37,6 +37,22 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("ModelGate", () => {
+  // [0.5.0 E1.1] In a window made short by a zoom (480 px high at 150% is 320), the gate's rows, each
+  // one or two lines long, left the message box no room: its Send button was under the window's
+  // edge. Under 28rem high (no window at 100% is) the sentence that the message box says again
+  // leaves the picture (a screen reader still has it), and the gate takes at most 35% of the
+  // window's height and scrolls inside that; its padding leaves room for a button's focus ring,
+  // which a scroller would cut.
+  it("in a short window drops its sentence from the picture and takes at most 35% of the height", () => {
+    gate();
+    const classes = screen.getByRole("group", { name: "Model for this chat" }).className.split(/\s+/);
+    expect(classes).toContain("max-h-[35vh]");
+    expect(classes).toContain("overflow-y-auto");
+    expect(classes).toContain("p-0.5");
+    expect(classes).toContain("-m-0.5");
+    expect(screen.getByText("b.gguf is not loaded.").className.split(/\s+/)).toContain("[@media(max-height:28rem)]:sr-only");
+  });
+
   it("offers Load and Continue when another model is ready", () => {
     gate();
     expect(screen.getByRole("group", { name: "Model for this chat" })).toBeTruthy();

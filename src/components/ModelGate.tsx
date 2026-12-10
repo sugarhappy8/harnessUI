@@ -44,9 +44,9 @@ export function ModelGate(props: { modelRef: string | null; cantOpen: boolean; s
         role="group"
         aria-label={g.group}
         data-model-gate
-        className="flex flex-wrap items-center gap-2 text-sm text-fg-muted"
+        className="-m-0.5 flex max-h-[35vh] flex-wrap items-center gap-2 overflow-y-auto p-0.5 text-sm text-fg-muted"
       >
-        <span>{g.notLoaded(name)}</span>
+        <span className="[@media(max-height:28rem)]:sr-only">{g.notLoaded(name)}</span>
         <button type="button" title={g.loadHint(name)} onClick={() => void pickModel(modelRef)} className={PANEL_BUTTON}>
           {g.load(name)}
         </button>
