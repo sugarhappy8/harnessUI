@@ -19,7 +19,8 @@ and on Talk say. A failure names the sentence to correct. The owner's try-out no
 (docs/dev/0.4.1/owner-tryout.md, 0.5.0 F1.1) keep every section, check id, grid cell and
 words-and-sounds row that the triage reads; only that structure is checked, never the answers.
 README.md's Signing table names every Apple secret that `.github/workflows/release.yml` reads
-(0.5.0 F4.2).
+(0.5.0 F4.2). README.md's macOS line says that Intel Macs are not tested on real hardware, and the
+0.5.0 CHANGELOG entry carries that as a Known limit (0.5.0 F7.3).
 
     python3 -I scripts/docs_test.py
 
@@ -1911,6 +1912,26 @@ class SigningDocs(unittest.TestCase):
         for name in sorted(read_by_workflow):
             with self.subTest(name):
                 self.assertIn(name, named, f"README.md's Signing table must name {name}, which {self.WORKFLOW} reads")
+
+
+class IntelKnownLimit(unittest.TestCase):
+    """0.5.0 F7.3: OD-34 is unanswered, so the Intel half of the Mac build is kept and its Known
+    limit stands. README.md's macOS line says Intel Macs are not tested on real hardware, and the
+    0.5.0 CHANGELOG entry carries the same limit under its Known limits."""
+
+    def test_the_readme_says_intel_is_untested(self):
+        line = paragraph(read("README.md").splitlines(), "- **macOS:** macOS 13.3")
+        self.assertIn("Intel", line)
+        self.assertIn("not tested", line)
+
+    def test_the_0_5_0_changelog_carries_the_intel_known_limit(self):
+        heading = [line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.5.0 (")]
+        self.assertEqual(len(heading), 1, "CHANGELOG.md: one entry for 0.5.0")
+        entry = doc_section("CHANGELOG.md", heading[0])
+        self.assertIn("### Known limits", entry)
+        known = entry.split("### Known limits", 1)[1]
+        self.assertIn("**Intel Macs are not tested on real hardware.**", known)
+        self.assertIn("an Intel Mac without AVX2 cannot run the bundled engine.", known)
 
 
 if __name__ == "__main__":
