@@ -530,7 +530,8 @@ class TheSequence(Folder):
 
     def test_a_lower_sequence_is_refused_and_nothing_is_written(self):
         self.put_result("alpha-4b.q4.windows.json", passing("alpha-4b.q4"))
-        self.assert_refused("--sequence", "4", naming=["sequence", "4", "5"])
+        err = self.assert_refused("--sequence", "4", naming=["sequence", "4", "5"])
+        self.assertIn("not an increment", err, "the message says what to give instead")
 
     def test_the_same_sequence_changes_nothing_about_it(self):
         self.put_result("alpha-4b.q4.windows.json", passing("alpha-4b.q4"))

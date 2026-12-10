@@ -315,7 +315,11 @@ def apply(text: str, results: list[Result], sequence: int | None) -> tuple[str, 
         if not isinstance(current, int) or isinstance(current, bool):
             raise ApplyError("sequence", 'the catalog has no whole number under "sequence" to raise')
         if sequence < current:
-            raise ApplyError("sequence", f"{sequence} is lower than the catalog's {current}: the sequence only goes up")
+            raise ApplyError(
+                "sequence",
+                f"{sequence} is lower than the catalog's {current}: the sequence only goes up. "
+                f"Give the new number (for example {current + 1}), not an increment",
+            )
         notes.append(f"sequence: {current} -> {sequence}" if sequence != current else f"sequence: stays {current}")
     new_text = edit(text, marks, sequence, current)
     check_edit(doc, new_text, marks, sequence)
