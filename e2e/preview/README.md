@@ -199,7 +199,8 @@ the box's place. The page has no microphone, so only "needs" is driven through t
 `?dictate=none&voice=none` and the Talk button list the speech model and a voice model, each with
 Download. The phases after it are set in the store as Talk would set them, with nothing listening:
 `__preview.showTalk(phase)` (`listening`, `hearing`, `turning`, `thinking`, `speaking`,
-`waiting`, `paused`, `failed` for a pause with a reason, or `checking`); End ends it.
+`waiting`, `paused`, `failed` for a pause with a reason, `checking`, or `notCaught` for listening
+with "I didn't catch that" in place of the line, 0.5.0 A8.1); End ends it.
 `__preview.useTalk` is the store. The `t-*` screens of `shoot.mjs` take the button and each phase
 at 1200x800, 1024x768 and 720x480, with motion on (the circle at its size for the level), and
 `t-hearing-still-*` with reduced motion (colour only): `--only 't-*'`.

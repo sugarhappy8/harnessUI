@@ -91,6 +91,18 @@ describe("TalkPanel", () => {
     expect(said()).toBe(TALK.listening);
   });
 
+  it("shows the not-caught notice in place of the line, without speaking it", () => {
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    act(() => useTalk.setState({ notice: TALK.notCaught }));
+    expect(screen.getByText(TALK.notCaught, { selector: "[data-talk-line]" })).toBeTruthy();
+    expect(screen.queryByText(TALK.listening, { selector: "[data-talk-line]" })).toBeNull();
+    // Shown, not said: the live region keeps what it was told (A8.1).
+    expect(said()).toBe(TALK.listening);
+    act(() => useTalk.setState({ notice: null }));
+    expect(screen.getByText(TALK.listening, { selector: "[data-talk-line]" })).toBeTruthy();
+  });
+
   it("puts the keyboard on the circle when it opens", () => {
     show("listening", TALK.listening);
     render(<TalkPanel />);

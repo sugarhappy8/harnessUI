@@ -686,6 +686,18 @@ const TALK_STATES = [
     },
   })),
   {
+    // [0.5.0 A8.1] Talk heard a short "Okay" and dropped it as made up: the notice shows in place
+    // of the line for 2.5 s, on screen only.
+    id: "t-notcaught",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.evaluate(() => window.__preview.showTalk("notCaught"));
+      await settle(page, 900);
+    },
+  },
+  {
     id: "t-hearing-still",
     still: true,
     run: async (page) => {
