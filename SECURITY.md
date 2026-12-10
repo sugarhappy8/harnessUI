@@ -886,3 +886,6 @@ keeps no audio and no transcript.
   and for 300 ms after, Talk needs a louder and longer sound to start hearing, and drops a short
   sound (under 0.8 s, fewer than two words) heard then, so the reply rarely sends itself as a
   message. Headphones avoid this. Talk has not yet been tried with a real microphone.
+- **The pause setting.** *How long a pause ends my turn* (Settings → Voice, since 0.5.0) is stored
+  on this computer with Voice's other settings and holds no audio: it only sets how long Talk
+  waits in quiet before it sends what you said.

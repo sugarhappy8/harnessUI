@@ -23,7 +23,9 @@
 //   every start has that already). It holds the 300 ms before the first speech frame (so the
 //   first word is not cut), the speech, and at most 200 ms after the speech's last frame over the
 //   continue bar (a frame in a run of at least 60 ms over it: a lone frame is the room, not a
-//   word).
+//   word). (900 of 1000 ms is Normal, the default. Settings → Voice → *How long a pause ends my
+//   turn* can make the wait Short, 600 ms of the last 700, or Long, 1400 ms of the last 1500:
+//   `talkPauseVad`, below, gives them as the options to start the detector with.)
 // - `cancel`: nothing to transcribe; Talk goes back to listening. Either a start that went quiet
 //   before enough speech was heard (only with a `minSpeechMs` over the start's), or a "start"
 //   that is a noise, not a voice: for 3 s on end, the quietest frame of the last 1.2..1.6 s was
@@ -67,6 +69,8 @@
 //
 // Pure and deterministic: no timers, no clock (time is counted in samples), and nothing allocated
 // per frame but the events themselves; the audio handed over is a copy.
+
+import type { TalkPausePref } from "../../components/voice/types";
 
 export interface VadOptions {
   /** Samples per second of the sound pushed. */
@@ -155,6 +159,21 @@ export const VAD_DEFAULTS: Readonly<VadOptions> = Object.freeze({
   steadyRatio: 0.35,
   roomQuantile: 0.95,
 });
+
+/** The end timings of each pause *How long a pause ends my turn* offers (0.5.0 A8.2): how much of
+ *  the last `endWindowMs` must be quiet before the turn is over. Normal is the detector's own
+ *  (`VAD_DEFAULTS`: 900 of 1000 ms), so it changes nothing. */
+const PAUSE_TIMINGS: Readonly<Record<TalkPausePref, Readonly<Partial<VadOptions>>>> = {
+  short: { endMs: 600, endWindowMs: 700 },
+  normal: {},
+  long: { endMs: 1400, endWindowMs: 1500 },
+};
+
+/** The detector's options for the pause chosen in Settings → Voice, to pass as `createVad`'s (or
+ *  the listener's `vad`). A new object each time. A word it does not know is Normal. */
+export function talkPauseVad(pause: TalkPausePref): Partial<VadOptions> {
+  return { ...PAUSE_TIMINGS[pause] };
+}
 
 export type VadEvent =
   | { type: "level"; level: number }

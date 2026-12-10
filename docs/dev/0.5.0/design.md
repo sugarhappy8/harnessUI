@@ -454,10 +454,10 @@ speakers is the most likely first-day problem, and nothing says headphones help.
   written notes (word list, `SHORT_UTTERANCE_MS`, the drone limit, synthetic test cases), then the
   build. No recording is kept (OD-8).
 
-**Words.** `TALK.notCaught` "I didn't catch that"; `VOICE_SETTINGS` pause: label "How long a pause
-ends my turn", choices "Short", "Normal", "Long", help "How long Talk waits after you stop talking
-before it sends what you said."; `TALK.headphonesTip` "Headphones work best. With speakers, speak
-up to interrupt."
+**Words.** `TALK.notCaught` "I didn't catch that"; `VOICE_SETTINGS` pause: a section heading
+"Talk", label "How long a pause ends my turn", choices "Short", "Normal", "Long", help "Short sends
+sooner; Long waits for you to think."; `TALK.headphonesTip` "Headphones work best. With speakers,
+speak up to interrupt."
 
 **Screens.** Talk states `t-notcaught` and the tip in `TALK_STATES` (shoot.mjs:656, with a case in
 `window.__preview.showTalk`, e2e/preview/main.tsx:53); Settings → Voice with the pause control.

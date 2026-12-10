@@ -3,7 +3,7 @@
 // with a way to remove it, and the new message keeps the rest.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { MentionRef, MessageDto } from "../lib/types";
+import type { ErrorInfo, MentionRef, MessageDto } from "../lib/types";
 import { LOCAL, MODELS } from "./studio/fixtures/models";
 import type { MediaModel, RefItem } from "./studio/types";
 import type { VoiceEngineStatus } from "./voice/types";
@@ -27,6 +27,7 @@ const voiceApi = await import("./voice/api");
 const { useStudio } = await import("../store/studio");
 const { useReadAloud } = await import("../store/readAloud");
 const { useVoice } = await import("../store/voice");
+const { INPUT_DELAY_MS } = await import("../lib/useInputDelay");
 
 const mention: MentionRef = {
   attachmentId: 7,
@@ -980,5 +981,133 @@ describe("who wrote my message (WW2 R2-23)", () => {
     expect(said.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(bubble.contains(said)).toBe(false);
     expect(bubble.textContent).toBe("مرحبا");
+  });
+});
+
+// [0.5.0 A3.2] A reply that broke after some text (code `cut_off`, A3.1) offers Continue under the
+// newest reply, while no reply runs, with Regenerate beside it. Every other error keeps the plain box.
+describe("a reply cut off part-way (0.5.0 A3.2)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  const cutOff: ErrorInfo = {
+    code: "cut_off",
+    message: "The reply was cut off: the model engine stopped.",
+    nextStep: "Choose Continue to pick up where it stopped, or regenerate to start again.",
+    details: "the stream ended: connection reset",
+  };
+
+  function reply(over: Partial<MessageDto> = {}): MessageDto {
+    return user({
+      id: 13,
+      parentId: 12,
+      role: "assistant",
+      text: "It is the missing comma, and the rest of the answer",
+      modelRef: "local:/models/Qwen3-8B-Q4_K_M.gguf",
+      status: "error",
+      error: cutOff,
+      tokensPerSecond: null,
+      siblingIds: [13],
+      imageIds: [],
+      documents: [],
+      mentions: [],
+      ...over,
+    });
+  }
+
+  function shown(
+    m: MessageDto,
+    over: { isLastAssistant?: boolean; busy?: boolean; onContinue?: () => void; onRegenerate?: (id: number) => void } = {},
+  ) {
+    act(() => {
+      render(
+        <MessageItem
+          message={m}
+          isLastAssistant={over.isLastAssistant ?? true}
+          busy={over.busy ?? false}
+          onRegenerate={over.onRegenerate ?? (() => undefined)}
+          onEditResend={async () => true}
+          onSwitchBranch={() => undefined}
+          onContinue={over.onContinue}
+        />,
+      );
+    });
+  }
+
+  it("offers Continue under the newest cut-off reply", () => {
+    vi.useFakeTimers();
+    const onContinue = vi.fn();
+    shown(reply(), { onContinue });
+    // A notice, not an alert: the words say why the reply stopped, and the text that arrived stays.
+    const notice = screen.getByRole("status");
+    expect(notice.textContent).toContain("The reply was cut off: the model engine stopped.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("It is the missing comma, and the rest of the answer")).toBeTruthy();
+    // Continue ignores a click for a moment after it appears, as the other Continue buttons do.
+    const cont = screen.getByRole("button", { name: "Continue" });
+    fireEvent.click(cont);
+    expect(onContinue).not.toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(INPUT_DELAY_MS + 10);
+    });
+    fireEvent.click(cont);
+    expect(onContinue).toHaveBeenCalledTimes(1);
+    // Regenerate is beside it in the box, and only once: the reply's own row does not repeat it.
+    const again = screen.getByRole("button", { name: "Regenerate" });
+    expect(notice.contains(again)).toBe(true);
+    expect(screen.getAllByRole("button", { name: "Regenerate" })).toHaveLength(1);
+  });
+
+  it("offers no Continue while a reply is running or under an older reply", () => {
+    // A reply is running: the newest reply's box is the plain one, with no Continue or Regenerate.
+    shown(reply(), { busy: true, onContinue: vi.fn() });
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Regenerate" })).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("The reply was cut off");
+    cleanup();
+    // A newer message came after it: it is no longer the newest reply.
+    shown(reply(), { isLastAssistant: false, onContinue: vi.fn() });
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Regenerate" })).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("The reply was cut off");
+  });
+
+  it("keeps the plain error box for other errors", () => {
+    const refused: ErrorInfo = {
+      code: "unauthorized",
+      message: "The key was refused.",
+      nextStep: "Check the API key in Settings → Endpoints, then regenerate.",
+      details: "",
+    };
+    // With no text: the plain box, and Regenerate where it always was, once, under the reply.
+    shown(reply({ text: "", error: refused }), { onContinue: vi.fn() });
+    expect(screen.getByRole("alert").textContent).toContain("The key was refused.");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Regenerate" })).toHaveLength(1);
+    cleanup();
+    // With some text as well: still the plain box, with no Continue.
+    shown(reply({ error: refused }), { onContinue: vi.fn() });
+    expect(screen.getByRole("alert").textContent).toContain("The key was refused.");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+  });
+
+  it("starts the reply again from the box's Regenerate", () => {
+    const onRegenerate = vi.fn();
+    shown(reply(), { onContinue: vi.fn(), onRegenerate });
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+    expect(onRegenerate).toHaveBeenCalledWith(13);
+  });
+
+  it("offers no Continue when nothing can ask for the rest, and keeps Regenerate under the reply", () => {
+    // Without onContinue there is nothing for a Continue to do: the box stays plain, and the
+    // reply's own row keeps its Regenerate.
+    shown(reply());
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("The reply was cut off");
+    expect(screen.getAllByRole("button", { name: "Regenerate" })).toHaveLength(1);
   });
 });
