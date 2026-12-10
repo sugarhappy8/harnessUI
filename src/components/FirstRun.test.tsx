@@ -173,6 +173,22 @@ describe("FirstRun rows", () => {
     screen.getByText("Voice reads your text aloud and makes voices.");
     screen.getByText(/Chat models are in the Models button in the sidebar/);
   });
+
+  // [0.5.0 E1.1] A card taller than the window (the smallest window, or any one at 150%) scrolls from
+  // its top. Centred by the scroller's `items-center`, its top lay above the scroller's start, where
+  // nothing scrolls to: the heading and the first rows were cut off. Auto margins on the card centre
+  // it where it fits and start it at the top where it does not.
+  it("centres the card with auto margins, so a card taller than the window scrolls from its top", async () => {
+    info = base(null, [suggestion("a", false)]);
+    await show();
+    const card = screen.getByRole("heading", { level: 1 }).closest("div.enter") as HTMLElement;
+    const scroller = card.parentElement as HTMLElement;
+    const classes = (el: HTMLElement) => el.className.split(/\s+/);
+    expect(classes(scroller)).toContain("overflow-y-auto");
+    expect(classes(scroller)).not.toContain("items-center");
+    expect(classes(scroller)).not.toContain("justify-center");
+    expect(classes(card)).toContain("m-auto");
+  });
 });
 
 describe("FirstRun hardware line", () => {

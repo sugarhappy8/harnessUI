@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { CircleAlert, Info, X } from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ErrorInfo } from "../lib/types";
@@ -22,6 +22,10 @@ export function ErrorBanner(props: {
   action?: { label: string; onClick: () => void; delayMs?: number };
   /** A second thing to do, beside the first in a quieter button (Task WW1). */
   also?: { label: string; onClick: () => void };
+  /** [0.5.0 B3] Buttons of the caller's own, drawn first in the row, ahead of the action, the
+   *  second action and Copy details: a too-long chat's choices (MemoryErrorActions), which need
+   *  what `action` cannot carry (off while a summary is written, a hint, a busy mark). */
+  children?: ReactNode;
 }) {
   const notice = props.tone === "notice";
   const [copied, setCopied] = useState(false);
@@ -53,8 +57,9 @@ export function ErrorBanner(props: {
       <div className="min-w-0 flex-1 pt-1.5">
         <p className="font-medium break-words">{props.error.message}</p>
         {props.error.nextStep && <p className="break-words text-fg-muted">{props.error.nextStep}</p>}
-        {(props.action || props.also || props.error.details) && (
+        {(props.children || props.action || props.also || props.error.details) && (
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            {props.children}
             {props.action &&
               (props.action.delayMs === undefined ? (
                 // No focus ring of its own: `.btn-primary`'s shadow would cover it, so it keeps

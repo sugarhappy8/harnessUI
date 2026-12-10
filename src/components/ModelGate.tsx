@@ -38,16 +38,24 @@ export function ModelGate(props: { modelRef: string | null; cantOpen: boolean; s
   const keep =
     otherModel && (runtime.state === "ready" || runtime.state === "starting") ? runtime.modelPath : null;
   const g = CHAT_WORDS.modelGate;
+  // [0.5.0 E1.1] In a short window (under 28rem high: a small window at a big zoom) the two buttons
+  // share one row, each cut with an ellipsis where its name is too long for half of it, instead of
+  // standing one above the other, which left the messages next to no room at 150% in the smallest
+  // window. A button is `inline-flex`, which has no ellipsis: there it is a block that can shrink
+  // below its words. Not stretched: one button on its own keeps the width of its words, and its
+  // tooltip and its words for a screen reader still say the whole name.
+  const short = "[@media(max-height:28rem)]";
+  const button = `${PANEL_BUTTON} ${short}:block ${short}:min-w-0 ${short}:truncate`;
   return (
     <div className="mx-auto w-full max-w-4xl px-4 pb-1">
       <div
         role="group"
         aria-label={g.group}
         data-model-gate
-        className="flex flex-wrap items-center gap-2 text-sm text-fg-muted"
+        className="-m-0.5 flex max-h-[35vh] flex-wrap items-center gap-2 overflow-y-auto p-0.5 text-sm text-fg-muted [@media(max-height:28rem)]:flex-nowrap"
       >
-        <span>{g.notLoaded(name)}</span>
-        <button type="button" title={g.loadHint(name)} onClick={() => void pickModel(modelRef)} className={PANEL_BUTTON}>
+        <span className="[@media(max-height:28rem)]:sr-only">{g.notLoaded(name)}</span>
+        <button type="button" title={g.loadHint(name)} onClick={() => void pickModel(modelRef)} className={button}>
           {g.load(name)}
         </button>
         {keep && (
@@ -55,7 +63,7 @@ export function ModelGate(props: { modelRef: string | null; cantOpen: boolean; s
             type="button"
             title={g.continueHint(modelLabel(keep, options))}
             onClick={() => void pickModel(`local:${keep}`)}
-            className={PANEL_BUTTON}
+            className={button}
           >
             {g.continueWith(modelLabel(keep, options))}
           </button>
