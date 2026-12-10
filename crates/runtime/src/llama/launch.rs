@@ -395,6 +395,40 @@ pub const MAX_CTX_CHECKPOINTS: u32 = 8;
 /// Longest alias passed to `-a`.
 const MAX_ALIAS_LEN: usize = 64;
 
+/// Every flag [`build_args`] can emit. The test `every_flag_is_in_the_help_text` checks each one
+/// against the pinned build's `--help` (`tests/fixtures/llama_server_help.txt`).
+pub const LLAMA_FLAGS: &[&str] = &[
+    "--host",
+    "--port",
+    "--no-webui",
+    "--no-slots",
+    "--offline",
+    "--jinja",
+    "--cors-origins",
+    "--no-context-shift",
+    "--video-ffmpeg-dir",
+    "-a",
+    "-m",
+    "--mmproj",
+    "-c",
+    "-np",
+    "--ctx-checkpoints",
+    "--device",
+    "-ngl",
+    "--fit",
+    "-fitt",
+    "--cpu-moe",
+    "--n-cpu-moe",
+    "-nkvo",
+    "-t",
+    "-fa",
+    "-ctk",
+    "-ctv",
+    "-lm",
+    "--cache-ram",
+    "--reasoning-budget",
+];
+
 /// The exact argument list for `cfg`:
 ///
 /// ```text
@@ -622,6 +656,7 @@ pub fn free_loopback_port() -> io::Result<u16> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::ffi::OsString;
 
     use super::*;
@@ -1054,6 +1089,225 @@ mod tests {
             }
         }
         assert_eq!(seen, 3 * 2 * 2 * 3 * 2 * 2);
+    }
+
+    /// The configurations the flag test runs [`build_args`] on: every combination of
+    /// `args_are_exact_for_every_combination`, then each Fine control choice with each card
+    /// use (on the device, where the choice has its words). A branch none of them reaches is
+    /// not checked by that test.
+    fn configs_reaching_every_branch() -> Vec<LaunchConfig> {
+        let mut configs = Vec::new();
+        for gpu in [GpuUse::All, GpuUse::Fit, GpuUse::Off] {
+            for save_memory in [false, true] {
+                for keep_in_memory in [false, true] {
+                    for device in [Some("Vulkan0"), None, Some("")] {
+                        for mmproj in [false, true] {
+                            for budget in [None, Some(0)] {
+                                configs.push(LaunchConfig {
+                                    gpu,
+                                    save_memory,
+                                    keep_in_memory,
+                                    device: device.map(str::to_owned),
+                                    mmproj: mmproj.then(|| PathBuf::from("/models/p.gguf")),
+                                    reasoning_budget: budget,
+                                    ..config()
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let choices = [
+            FineLaunch {
+                flash_attn: FlashAttn::On,
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                flash_attn: FlashAttn::Off,
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                threads: Some(4),
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                kv_in_computer_memory: true,
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                fit_margin_mib: Some(1024),
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                experts_on_cpu: ExpertsOnCpu::All,
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                experts_on_cpu: ExpertsOnCpu::FirstLayers(3),
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                gpu_layers: Some(20),
+                ..FineLaunch::default()
+            },
+        ];
+        for gpu in [GpuUse::All, GpuUse::Fit] {
+            for fine in &choices {
+                configs.push(LaunchConfig {
+                    gpu,
+                    fine: fine.clone(),
+                    ..config()
+                });
+            }
+        }
+        configs
+    }
+
+    /// One entry of `llama-server --help`: its option names (`-h`, `--help`, `--usage`) and its
+    /// text, the entry's first line and the indented lines after it.
+    struct HelpEntry<'a> {
+        names: Vec<&'a str>,
+        text: String,
+    }
+
+    /// The entries of the help text. An entry starts with a dash in the first column and runs
+    /// on through the indented lines after it; a blank line or another unindented line ends it.
+    /// The section headers (`----- common params -----`) are entries with no name a flag has.
+    fn help_entries(help: &str) -> Vec<HelpEntry<'_>> {
+        let mut entries: Vec<HelpEntry<'_>> = Vec::new();
+        let mut open = false;
+        for line in help.lines() {
+            if line.starts_with('-') {
+                entries.push(HelpEntry {
+                    names: option_names(line),
+                    text: line.to_owned(),
+                });
+                open = true;
+            } else if open && line.starts_with(char::is_whitespace) && !line.trim().is_empty() {
+                if let Some(entry) = entries.last_mut() {
+                    entry.text.push(' ');
+                    entry.text.push_str(line.trim());
+                }
+            } else {
+                open = false;
+            }
+        }
+        entries
+    }
+
+    /// The names at the start of an entry's first line: `-h,    --help, --usage` names `-h`,
+    /// `--help` and `--usage`. The list ends at the first word that is not a name, or that no
+    /// comma follows, so a value (`N`) and the description are never names.
+    fn option_names(line: &str) -> Vec<&str> {
+        let mut names = Vec::new();
+        for word in line.split_whitespace() {
+            if !word.starts_with('-') {
+                break;
+            }
+            names.push(word.trim_end_matches(','));
+            if !word.ends_with(',') {
+                break;
+            }
+        }
+        names
+    }
+
+    /// The option names the help offers: the names of every entry whose text does not say its
+    /// argument "has been removed". The pinned engine refuses such a flag at start-up, so a flag
+    /// that is only named on such an entry is not in the help.
+    fn live_options(help: &str) -> BTreeSet<&str> {
+        help_entries(help)
+            .into_iter()
+            .filter(|entry| !entry.text.contains("has been removed"))
+            .flat_map(|entry| entry.names)
+            .collect()
+    }
+
+    /// `build_args` emits only the flags of [`LLAMA_FLAGS`], and each one is an option the
+    /// pinned build's `--help` offers (the fixture, whose first line names the build). An
+    /// option is read from its own entry, so a description that mentions a flag does not offer
+    /// it, and an entry that says the argument "has been removed" offers nothing (the engine
+    /// refuses such a flag at start-up). The configurations are those of
+    /// [`configs_reaching_every_branch`]: a flag added to `build_args` on a branch they reach
+    /// fails here until it is in the list, and a listed flag they never emit fails too. A value
+    /// is never a flag: a flag is a dash and then a letter (`-np`, `--host`), so `-1` or a path
+    /// is not one.
+    #[test]
+    fn every_flag_is_in_the_help_text() {
+        let help = include_str!("../../tests/fixtures/llama_server_help.txt");
+        assert!(
+            help.starts_with("# llama-server --help, build b12774 (171527522)"),
+            "the fixture names the pinned build on its first line"
+        );
+        let offered = live_options(help);
+        let mut emitted = BTreeSet::new();
+        for cfg in configs_reaching_every_branch() {
+            for arg in build_args(&cfg) {
+                if arg.starts_with('-')
+                    && arg
+                        .trim_start_matches('-')
+                        .starts_with(|c: char| c.is_ascii_alphabetic())
+                {
+                    emitted.insert(arg);
+                }
+            }
+        }
+        for flag in &emitted {
+            assert!(
+                offered.contains(flag.as_str()),
+                "{flag} is in build_args but the pinned --help does not offer it (no entry names \
+                 it, or its entry says it was removed)"
+            );
+        }
+        let listed: BTreeSet<String> = LLAMA_FLAGS.iter().map(|f| (*f).to_owned()).collect();
+        assert_eq!(listed.len(), LLAMA_FLAGS.len(), "a flag is listed twice");
+        assert_eq!(
+            emitted, listed,
+            "LLAMA_FLAGS is exactly the flags build_args emits"
+        );
+    }
+
+    /// The help check reads option names from entries, not from words: a flag only described
+    /// (`--ghost`), a flag only on a withdrawn entry's indented line (`--spec-ngram-mod-n-max`)
+    /// and a withdrawn flag (`--draft-max`) are not offered; every name on an entry's first line
+    /// is (`-h`, `--help` and `--usage` all are).
+    #[test]
+    fn the_help_check_reads_option_names_and_withdrawn_entries_whole() {
+        let help = r#"# llama-server --help, build test
+----- common params -----
+
+-h,    --help, --usage                  print usage and exit
+--mmproj FILE                           path to a projector (see --ghost)
+--mmproj-auto, --no-mmproj-auto         use a projector (default: on)
+--draft-max N                           the argument has been removed. use --spec-draft-n-max or
+                                        --spec-ngram-mod-n-max
+--spec-draft-n-max N                    tokens to draft (default: 3)
+--fit [on|off]                          fit the model (default: on)
+"#;
+        let offered = live_options(help);
+        for flag in [
+            "-h",
+            "--help",
+            "--usage",
+            "--mmproj",
+            "--mmproj-auto",
+            "--no-mmproj-auto",
+            "--spec-draft-n-max",
+            "--fit",
+        ] {
+            assert!(offered.contains(flag), "{flag} is not offered: {offered:?}");
+        }
+        for word in [
+            "--ghost",
+            "--draft-max",
+            "--spec-ngram-mod-n-max",
+            "FILE",
+            "N",
+            "print",
+        ] {
+            assert!(!offered.contains(word), "{word} is offered: {offered:?}");
+        }
     }
 
     /// Fine control (item 6, section 3.1): every row of the table, as the exact words

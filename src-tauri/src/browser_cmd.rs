@@ -2,7 +2,7 @@
 //! approval cards for held navigations, start-up registration and shutdown, and the
 //! one-click download of the agent's own browser on a Mac that has none.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
@@ -308,8 +308,31 @@ fn tools_changed(app: &AppHandle) {
     let _ = app.emit_to(crate::MAIN_WINDOW, "mcp-changed", "browser");
 }
 
+/// After a download has installed `keep`: removes the older builds of the agent's browser that
+/// it replaces, unless a browser is running now (`browser::own::remove_older` does nothing
+/// then, and leaves them for the next update or *Remove*). Best effort: a build that cannot be
+/// removed never fails the download.
+async fn remove_older_builds(app: &AppHandle, root: &Path, keep: &str) {
+    let running = match app.try_state::<BrowserHandle>() {
+        Some(handle) => handle.0.is_running().await,
+        None => false,
+    };
+    let (root, keep) = (root.to_path_buf(), keep.to_string());
+    let removed = tauri::async_runtime::spawn_blocking(move || {
+        browser::own::remove_older(&root, &keep, running)
+    })
+    .await
+    .unwrap_or(0);
+    if removed > 0 {
+        tracing::info!(removed, "older builds of the agent's browser were removed");
+    }
+}
+
 /// Starts the download of the agent's own browser (macOS only). Returns at once; progress
-/// arrives as `agent-browser-progress` events. A second call while one runs does nothing.
+/// arrives as `agent-browser-progress` events. A second call while one runs does nothing. It
+/// also downloads the build this app comes with when an older one is installed (Settings →
+/// Browser, *Download the new version*); once that build is installed, the older ones are
+/// removed unless a browser is running.
 #[tauri::command]
 pub async fn download_agent_browser(app: AppHandle) -> AppResult<()> {
     let Some(build) = browser::own::offered_build() else {
@@ -348,6 +371,10 @@ pub async fn download_agent_browser(app: AppHandle) -> AppResult<()> {
         };
         let result =
             browser::own::install(browser::own::embedded(), build, &root, &token, &progress).await;
+        // The slot stays taken while the older builds go, so Remove cannot run beside it.
+        if let Ok(found) = &result {
+            remove_older_builds(&app, &root, &found.version).await;
+        }
         if let Ok(mut slot) = DOWNLOAD.lock() {
             *slot = None;
         }
@@ -568,6 +595,22 @@ mod tests {
         ] {
             assert!(v.get(key).is_some(), "{key} missing from {v}");
         }
+    }
+
+    /// The page relies on this: while a newer build downloads over an older one, the status
+    /// still says "installed" with the older version (the download's progress comes as events),
+    /// so the line about the old browser stays up and its button turns into "Downloading…".
+    #[test]
+    fn an_older_build_stays_installed_while_the_new_one_downloads() {
+        let b = build();
+        let s = own_status(Some(&b), "157.0.8103.50", &installed(), true, true);
+        assert_eq!(s.state, "installed");
+        assert_eq!(s.version.as_deref(), Some("1.2.3.4"));
+        assert_eq!(s.pinned_version, "157.0.8103.50");
+        assert!(
+            s.offered,
+            "the download is still on offer for the page's button"
+        );
     }
 
     #[test]
