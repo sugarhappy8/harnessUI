@@ -2750,10 +2750,11 @@ Written first, seen failing, then the code. Cases are named "B4.n: ...", as B2's
     `voice/Composer.test.tsx`): nothing in Voice's composer has `@container/box`.
 - `src/components/MicButton.test.tsx`: the seven name queries (`:116, 122, 124, 135, 141, 151,
   192`) move to `DICTATE.button.name` (idle), `.nameStop` and `.nameWorking`; the two title
-  expectations (`:136`, `:142`) keep `DICTATE.button.speak` as the tooltip. New: `it("B4.1: keeps the word Dictate, and a name that begins with it, in every
-  phase")`: idle, recording and working each have the `span` "Dictate", the matching name, the title
-  they had (idle: "Speak instead of typing (Hold Ctrl Shift Space to speak)"; recording and working:
-  the tooltip's own words), and the same width classes; only `text-danger` differs while recording.
+  expectations (`:136`, `:142`) keep `DICTATE.button.speak` as the tooltip. New: `it("B4.1: keeps
+  the word Dictate, and a name that begins with it, in every phase")`: idle, recording and working
+  each have the `span` "Dictate", the matching name, the title they had (idle: "Speak instead of
+  typing (Hold Ctrl Shift Space to speak)"; recording and working: the tooltip's own words), and
+  the same width classes; only `text-danger` differs while recording.
 - `src/components/talk/TalkButton.test.tsx`: `it("B4.1: shows the word Talk beside the icon and
   keeps its name and tooltip")`; the existing case's "no native title" assertions stay.
 - `src/components/Composer.talk.test.tsx`: `:59` queries `DICTATE.button.name`; the class-equality
@@ -2862,12 +2863,13 @@ Tiers: T1 x5, T2 x3, T3 x0, T4 x0. B4.1-2 first; B4.2-1 and B4.3-1 follow it (th
 `BOX_CHIP` and the same files: `Composer.tsx`, `Composer.test.tsx`, `words.ts`, `chatStyles.ts`,
 `MicButton.tsx`), and B4.2-2 and B4.3-2 follow B4.1-3 (they extend its `box` check in
 `shoot.mjs`). B4.2 and B4.3 can run side by side: their hunks are apart, and each merges the
-other's branch before its final checks. The plan lists B4.3 as needing only this design; it can run first
-only if B4.3-1 also adds `@container/box` to `Composer.tsx:502` (the same class, so the merge is
-clean), since its classes name `/box` and do nothing without it. The tip needs B4.1 (the Dictate
-button it points at and the `BOX_CHIP` look); B4-5 comes last. B4.2-1 is the largest T1 step
-(a component, a setup file, a `ref` prop and eleven tests), kept at the plan's T1 because every
-class, key and test is written out above; two failures move it to T2 by the escalation rule.
+other's branch before its final checks. The plan lists B4.3 as needing only this design; it can
+run first only if B4.3-1 also adds `@container/box` to `Composer.tsx:502` (the same class, so the
+merge is clean), since its classes name `/box` and do nothing without it. The tip needs B4.1 (the
+Dictate button it points at and the `BOX_CHIP` look); B4-5 comes last. B4.2-1 is the largest T1
+step (a component, a setup file, a `ref` prop and eleven tests), kept at the plan's T1 because
+every class, key and test is written out above; two failures move it to T2 by the escalation
+rule.
 
 ### Owner decisions
 
@@ -2902,11 +2904,12 @@ Places where the planning notes and today's code differ, with the fix used above
    `truncate` on the Enter part, `shrink-0 pl-1` on the end part); the kit's wording alone, with no
    centring and no `pl-1`, gave 13, 88 and 10 px, and with centring only 7, 44 and 5. Every set
    breaks the kit's own "never cut". Fix used: the one-line classes apply from 36rem of box width
-   and the 0.3.0 wrap stays under it (Design 6). The cost: under 36rem Allow all and Full access take two lines, where the kit's
-   rule gives one line with the Enter part cut or squeezed away. Ask first loses nothing: it stays
-   on one line down to 31.4rem (502 px), which includes the Panel open at 1024 (521 px). If the
-   owner would rather keep the kit's single rule, the change is removing the `@min-[36rem]/box:`
-   prefixes, and Allow all and Full access are then cut in the narrow boxes.
+   and the 0.3.0 wrap stays under it (Design 6). The cost: under 36rem Allow all and Full access
+   take two lines, where the kit's rule gives one line with the Enter part cut or squeezed away.
+   Ask first loses nothing: it stays on one line down to 31.4rem (502 px), which includes the
+   Panel open at 1024 (521 px). If the owner would rather keep the kit's single rule, the change
+   is removing the `@min-[36rem]/box:` prefixes, and Allow all and Full access are then cut in
+   the narrow boxes.
 4. **`ApprovalHint` returns a bare fragment outside Full access** (`AllowAllButton.tsx:67-71`), so
    `shrink-0` cannot go on it. Fix: Composer draws the span (`data-approval-hint`). The Composer
    tests mock `ApprovalHint` to nothing (`Composer.test.tsx:13`, `Composer.talk.test.tsx:8`, and the
@@ -3038,8 +3041,9 @@ the app is restarted, and not showing while Talk is on; Windows Voice Access and
 Control saying "Click Dictate", "Click Talk" and "Click Attach"; NVDA and VoiceOver reading the
 three names, the recording and working names and the tip (Risks 14); the keyboard after Got it,
 on Windows and on the Mac (type a letter: it should land in the box; WebKit does not focus a
-button that is pressed, Risks 19); Allow all on one line at 720x480 with the list folded, with
-about 5 px to spare on each side, so the Enter part is not cut where it was not here (Risks 16);
+button that is pressed, Risks 19); Allow all on one line at 720x480 with the list folded, which
+has only about 5 px to spare on each side here: the end part must be whole, and the Enter part
+may lose its last letters to an ellipsis (Risks 16);
 the smallest window at 150%: icons, the hint on two lines or left out while the box says it cannot
 send, and, on a first start, the tip inside the window (Risks 18); and the mention picker over the
 header at 720x480 on the Mac (Risks 12).
