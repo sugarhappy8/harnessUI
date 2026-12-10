@@ -14,6 +14,8 @@ All notable changes, by milestone. Dates are UTC.
 
 - **Refresh catalog says when a catalog is for a newer harnessUI.** A downloaded model catalog can now name the oldest harnessUI it is for. When it names a newer one than yours, *Settings → General → Model catalog → Refresh catalog* says "This catalog needs a newer harnessUI." and keeps the catalog you have. A catalog kept by an earlier refresh is set aside the same way after going back to an older version.
 
+- **The MCP guide explains how to use servers that need a sign-in.** A hosted server that asks you to sign in to your account still can't be signed in to from harnessUI, which does not support that sign-in yet. Its message now says so and points to the guide, which shows how to run such a server through the `mcp-remote` bridge on this computer (Node.js needed). The guide warns that the bridge keeps its sign-in in a folder in your home folder, not in the keychain, and that a server which takes a token needs no bridge.
+
 ### Fixed
 - **The Mac app can now ask for the microphone.** The owner found, trying 0.4.1 on a MacBook: "the talking to the ai thing doesnt work cuz mac doesnt give it permission the app needs to ask but it doesnt". The 0.4.1 Mac app is signed with macOS's stricter protections on (the hardened runtime) but without declaring the microphone, and under the hardened runtime macOS refuses the microphone, without asking, to an app that has not declared it. The microphone button opens the microphone the same way Talk does, so it should have failed too, though nobody tried it on a Mac. The Mac app now declares the microphone, and nothing else. The first time you press the microphone button or start Talk, macOS should ask: choose *Allow*.
 - **The Mac shows ⌘ in every shortcut hint.** The hints on *Models*, *Settings*, *New chat*, *Studio*, *Voice*, the chat search box and *Show chats* said Ctrl on a Mac, though the keys worked as ⌘. They now say ⌘ (for example "New chat (⌘N)"), the same as the shortcut list. Windows and Linux still say Ctrl.
@@ -40,6 +42,7 @@ All notable changes, by milestone. Dates are UTC.
 - **A copy is made only when an update changes the chat file.** An update that leaves the chat file as it is makes no copy, so finding no `app.db.before-<version>` file after one is normal. The copy was checked by tests on made-up old chat files, not by a real update.
 - **A copy needs free space of twice the size of `app.db` and its `-wal` file together.** The copy is made only when the disk has at least that much free. With less room the copy is skipped, the log says so, and the update goes ahead without it.
 - **The start-up box has not been shown in a real window on any computer yet (Windows or Mac).** Its words and buttons are checked by tests in the code. The check in a real window is the owner's to do on Windows: what the box looks like, Explorer after *Open logs folder*, and Task Manager after *Quit*.
+- **The bridge steps in the MCP guide were not tried on a real hosted server.** The guide's steps follow the app's screens, but nobody has signed in to a hosted server through `mcp-remote` yet, and the folder it keeps its sign-in in (`.mcp-auth`) has not been checked on a real computer. harnessUI itself still can't sign in to such a server.
 
 ## 0.4.1 (2026-12-09)
 
