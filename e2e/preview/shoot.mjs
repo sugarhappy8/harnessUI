@@ -946,7 +946,8 @@ for (const screen of SCREENS) if (screen.id.startsWith("f3-")) NOT_STUDIO.add(sc
 // open the dialogs that are taller than a small zoomed window (the System prompt, the question
 // before Undo file changes with a long list, Make this video?, and Reverse engineering's download
 // question) and note that their title and both buttons are on screen. At the end of every state,
-// each open dialog is wholly inside the window. `--only 'e1-*'`.
+// each open dialog is wholly inside the window and none scrolls with nothing in it to scroll to
+// (`slideover`, Studio's settings panel with Advanced open, is where that shows). `--only 'e1-*'`.
 const ZOOM_150 = 1.5;
 
 /** Notes, for the table, what is wrong with the screen. */
@@ -970,7 +971,11 @@ async function insideWindow(page, locator, what) {
 }
 
 /** Each dialog that is open (its own box: not a popover, which is not `fixed`) is wholly inside the
- *  window, whatever it is: a dialog taller than the window was cut off at both edges. */
+ *  window, whatever it is: a dialog taller than the window was cut off at both edges. And none
+ *  scrolls with nothing in it to scroll to: a dialog that is a scroll container, and all of whose
+ *  children end inside its box, yet has room to scroll (the `sr-only` labels in a column's body,
+ *  placed against the dialog, reached past its bottom and made the Studio settings panel scroll by
+ *  178 px, its header sliding away, beside the scrollbar of its body). */
 async function dialogsInsideWindow(page) {
   const open = await page.evaluate(() =>
     [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')]
@@ -979,7 +984,10 @@ async function dialogsInsideWindow(page) {
         const r = d.getBoundingClientRect();
         const label = d.getAttribute("aria-labelledby");
         const name = (label && document.getElementById(label)?.textContent) || d.getAttribute("aria-label") || "a dialog";
-        return { name, x: r.x, y: r.y, width: r.width, height: r.height };
+        const scrolls = ["auto", "scroll"].includes(getComputedStyle(d).overflowY);
+        const lowest = Math.max(0, ...[...d.children].map((k) => k.getBoundingClientRect().bottom));
+        const idle = scrolls && d.scrollHeight > d.clientHeight + 1 && lowest <= r.bottom + 1 ? d.scrollHeight - d.clientHeight : 0;
+        return { name, x: r.x, y: r.y, width: r.width, height: r.height, idle };
       }),
   );
   const { width, height } = page.viewportSize();
@@ -990,6 +998,7 @@ async function dialogsInsideWindow(page) {
         `the dialog "${d.name}" is cut off: ${Math.round(d.x)},${Math.round(d.y)} ${Math.round(d.width)}x${Math.round(d.height)} in a window of ${width}x${height}`,
       );
     }
+    if (d.idle) note(page, `the dialog "${d.name}" scrolls ${d.idle} px with nothing in it to scroll to`);
   }
 }
 
@@ -1226,6 +1235,26 @@ const ZOOM_STATES = [
       const reopen = () => page.getByRole("button", { name: "Create", exact: true }).click();
       await reopen();
       await keepsItsEnds(page, { role: "alertdialog", title: "Make this video?", buttons: ["Cancel", "Make video"], close: "Cancel", reopen });
+    },
+  },
+  {
+    // Studio's settings panel (a SlideOver: a column as tall as the window, its body scrolls), with
+    // Advanced opened (its long list of controls, which the `sr-only` descriptions are among): its
+    // title and Close are in the window, and it does not scroll as a whole (the check at the end of
+    // each state notes a dialog that does).
+    id: "slideover",
+    run: async (page) => {
+      await open(page);
+      await settle(page, 500);
+      const reopen = async () => {
+        await openSettings(page);
+        // (Advanced stays open once opened: it is a saved preference, and a second press closes it.)
+        const advanced = page.getByRole("button", { name: /^Advanced/ });
+        if ((await advanced.getAttribute("aria-expanded")) !== "true") await advanced.click();
+        await settle(page, 400);
+      };
+      await reopen();
+      await keepsItsEnds(page, { title: "Settings", buttons: ["Close"], close: "Close", reopen });
     },
   },
   {

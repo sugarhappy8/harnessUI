@@ -265,7 +265,8 @@ too narrow for it has folded it), `studio`, `voice`, `models`, `settings`, `shor
 three zoom rows), `sysprompt` (the chat's System prompt), `undo` (the question before *Undo file
 changes* over a reply that changed twelve files, `?changes=12`), `confirmrun` (Studio's *Make this
 video?*), `reverse` (Settings → Reverse engineering → Download, `reverse_status` in the mock: nothing
-installed) and `firstrun` (`?firstrun=models`): `--only 'e1-*'`, or `'e1-zoom150-chat-*'`.
+installed), `slideover` (Studio's settings panel with Advanced open) and `firstrun`
+(`?firstrun=models`): `--only 'e1-*'`, or `'e1-zoom150-chat-*'`.
 Each run notes what a person needs and cannot reach, and the table fails for it under `--strict`
 while the picture is still taken: the close button of every dialog (which is then pressed, and the
 dialog opened again for the picture), the chat header's three marks, the message box and its
@@ -273,7 +274,10 @@ Send, the gate's Load and Continue (and a line of room for the messages above th
 and Create in Studio and Voice, the Panel's Close, the first run's heading and its last button.
 The four dialogs of `sysprompt`, `undo`, `confirmrun` and `reverse` are taller than a small
 zoomed window, so each also notes that its title and its buttons are on screen; at the end of
-every state each open dialog is wholly inside the window, whichever it is. Where the Panel
+every state each open dialog is wholly inside the window, whichever it is, and none scrolls with
+nothing in it to scroll to (a dialog that is a scroll container whose children all end inside its
+box, yet has room to scroll: what the `sr-only` labels in the settings panel's body did to the
+base-layer rule before it left the columns alone; `slideover` is where it shows). Where the Panel
 covers the chat (a page 680 px wide or less, `panel` at 720x480) the run presses Tab and
 Shift+Tab and notes a stop in the chat under it, and that the chat is `visibility: hidden`.
 A window under 616 px for the page starts without the chat list (Show chats shows it), so the
