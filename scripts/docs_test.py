@@ -18,6 +18,8 @@ the speech model, undo) may say only what SECURITY.md's sections on speaking ins
 and on Talk say. A failure names the sentence to correct. The owner's try-out notes
 (docs/dev/0.4.1/owner-tryout.md, 0.5.0 F1.1) keep every section, check id, grid cell and
 words-and-sounds row that the triage reads; only that structure is checked, never the answers.
+README.md's Signing table names every Apple secret that `.github/workflows/release.yml` reads
+(0.5.0 F4.2).
 
     python3 -I scripts/docs_test.py
 
@@ -1877,6 +1879,38 @@ class OwnerTryout(unittest.TestCase):
         for check in ("M5", "M10"):
             with self.subTest(check):
                 self.assertIn(command, self.row(checks, check), f"{check} must run: {command}")
+
+
+class SigningDocs(unittest.TestCase):
+    """0.5.0 F4.2: README.md's Signing table, where the owner reads which secrets to add, names
+    every Apple secret that the release workflow reads (it exports them when they are set). A
+    secret added to the workflow without a row, or a name dropped or renamed in the table,
+    fails here, and the failure names the secret."""
+
+    WORKFLOW = ".github/workflows/release.yml"
+    APPLE_SECRET = r"APPLE_[A-Z_]+"
+
+    @staticmethod
+    def signing_table() -> str:
+        """The rows of the table in README.md's `## Signing` section: its lines that start with `|`."""
+        lines = read("README.md").splitlines()
+        if lines.count("## Signing") != 1:
+            raise AssertionError(f"README.md: expected one heading '## Signing', found {lines.count('## Signing')}")
+        start = lines.index("## Signing") + 1
+        end = next((i for i in range(start, len(lines)) if lines[i].startswith("## ")), len(lines))
+        return "\n".join(line for line in lines[start:end] if line.startswith("|"))
+
+    def test_readme_names_every_apple_secret_the_workflow_reads(self):
+        read_by_workflow = set(re.findall(self.APPLE_SECRET, read(self.WORKFLOW)))
+        # A workflow that no longer names a secret this way would pass for nothing.
+        self.assertTrue(read_by_workflow, f"{self.WORKFLOW} names no APPLE_* secret, so this check would prove nothing")
+        table = self.signing_table()
+        self.assertTrue(table, "README.md's Signing section needs the table of secrets")
+        # Whole names: APPLE_CERTIFICATE is not named by a row that has only APPLE_CERTIFICATE_PASSWORD.
+        named = set(re.findall(self.APPLE_SECRET, table))
+        for name in sorted(read_by_workflow):
+            with self.subTest(name):
+                self.assertIn(name, named, f"README.md's Signing table must name {name}, which {self.WORKFLOW} reads")
 
 
 if __name__ == "__main__":
