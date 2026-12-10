@@ -2476,24 +2476,24 @@ mod tests {
     #[test]
     fn a_cut_off_reply_keeps_the_original_message_in_the_details() {
         let original = "Could not reach the model server: connection reset by peer";
-        let local = failed_turn_error("network", original, false, true);
-        assert_eq!(local.code, "cut_off");
+        let engine = failed_turn_error("network", original, false, true);
+        assert_eq!(engine.code, "cut_off");
         assert_eq!(
-            local.message,
+            engine.message,
             "The reply was cut off: the model engine stopped."
         );
-        assert_eq!(local.next_step, failure_next_step("cut_off", true));
-        assert_eq!(local.details, original);
+        assert_eq!(engine.next_step, failure_next_step("cut_off", true));
+        assert_eq!(engine.details, original);
 
         let unreadable = "The server sent a response this app could not read.";
-        let remote = failed_turn_error("decode", unreadable, false, false);
-        assert_eq!(remote.code, "cut_off");
+        let server = failed_turn_error("decode", unreadable, false, false);
+        assert_eq!(server.code, "cut_off");
         assert_eq!(
-            remote.message,
+            server.message,
             "The reply was cut off: the connection to the server was lost."
         );
-        assert_eq!(remote.next_step, failure_next_step("cut_off", false));
-        assert_eq!(remote.details, unreadable);
+        assert_eq!(server.next_step, failure_next_step("cut_off", false));
+        assert_eq!(server.details, unreadable);
 
         // No text: unchanged, for the same two failures.
         for (code, message, local) in [("network", original, true), ("decode", unreadable, false)] {
