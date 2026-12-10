@@ -270,7 +270,9 @@ The `e1-zoom150-*` screens set their own zoom and take the app at 150% in the th
 plan, as a Windows computer: `chat` (the widest header: *Whole computer*, *Full access* and the
 Cloud mark, with `?approval=fullAccess&cloud=1`), `gate` (a chat on another model than the loaded
 one: Load and Continue above the message box), `tools` (the same with a long model name, and the
-tool cards), `panel`, `welcome`, `list` (the chat list shown with *Show chats*, where a window
+tool cards), `toolsrefused` (a chat on a model whose server turned the tools down,
+`?toolsrefused=1`: the line above the message box, which is one row with *Try tools again* in a
+short window), `panel`, `welcome`, `list` (the chat list shown with *Show chats*, where a window
 too narrow for it has folded it), `studio`, `studiogrid`, `voice`, `models`, `settings`,
 `shortcuts` (with its three zoom rows), `sysprompt` (the chat's System prompt), `undo` (the
 question before *Undo file changes* over a reply that changed twelve files, `?changes=12`),
@@ -280,8 +282,10 @@ installed), `slideover` (Studio's settings panel with Advanced open) and `firstr
 Each run notes what a person needs and cannot reach, and the table fails for it under `--strict`
 while the picture is still taken: the close button of every dialog (which is then pressed, and the
 dialog opened again for the picture), the chat header's three marks, the message box and its
-Send, the gate's Load and Continue (and a line of room for the messages above them), Get models
-and Create in Studio and Voice, the Panel's Close, the first run's heading and its last button.
+Send, the gate's Load and Continue and the tools line's *Try tools again* (each with a line of
+room, 32 px, for the messages above it; for the tools line also the message box with its hint
+under it, wholly in the window), Get models and Create in Studio and Voice, the Panel's Close,
+the first run's heading and its last button.
 The four dialogs of `sysprompt`, `undo`, `confirmrun` and `reverse` are taller than a small
 zoomed window, so each also notes that its title and its buttons are on screen; at the end of
 every state each open dialog is wholly inside the window, whichever it is, and none scrolls with
@@ -358,7 +362,11 @@ in the header, cut off at a side or not above the message box, is set under 14 p
 is not *Try tools again*; an `a7-toolsagain` screen fails when the line stays after the button or the
 keyboard is not in the message box. Without `--strict` they are shot as they are, so the same screens
 can be taken from a build that has none of this (a "before" run: the chat is on the local model there,
-with its own header, and no line).
+with its own header, and no line). The line is meant to stand until *Try tools again*, so it must
+not take the window from the messages: in a short window (under 28rem high for the page: the
+smallest window at 150%, 480x320) its sentence is cut with an ellipsis and shares one row with the
+button, as the gate's buttons do, and the `toolsrefused` state of the `e1-zoom150-*` screens above
+fails when the messages are left under 32 px or the message box is cut off at the window's edge.
 
 ## Run it
 

@@ -974,13 +974,16 @@ for (const screen of SCREENS) if (screen.id.startsWith("f3-")) NOT_STUDIO.add(sc
 // opened again for the picture), the chat header's Whole computer, Full access and Cloud mark, the
 // message box and its Send, Studio's and Voice's Get models and Create, the Panel's Close (and,
 // where it covers the chat, the keyboard on its tab and back on the Panel button after Close), the
-// room Studio's pictures and Voice's clips have, a tile's box in Select mode, and the first run's
-// heading and last button. The states `sysprompt`, `undo`, `confirmrun` and `reverse`
-// open the dialogs that are taller than a small zoomed window (the System prompt, the question
-// before Undo file changes with a long list, Make this video?, and Reverse engineering's download
-// question) and note that their title and both buttons are on screen. At the end of every state,
-// each open dialog is wholly inside the window and none scrolls with nothing in it to scroll to
-// (`slideover`, Studio's settings panel with Advanced open, is where that shows). `--only 'e1-*'`.
+// room Studio's pictures and Voice's clips have, a tile's box in Select mode, the room the messages
+// keep above the gate's Load and Continue and above the line that says a model's server turned the
+// tools down (`toolsrefused`, A7.2: the message box with its hint under it, Send and Try tools
+// again are in the window too), and the first run's heading and last button. The states
+// `sysprompt`, `undo`, `confirmrun` and `reverse` open the dialogs that are taller than a small
+// zoomed window (the System prompt, the question before Undo file changes with a long list, Make
+// this video?, and Reverse engineering's download question) and note that their title and both
+// buttons are on screen. At the end of every state, each open dialog is wholly inside the window
+// and none scrolls with nothing in it to scroll to (`slideover`, Studio's settings panel with
+// Advanced open, is where that shows). `--only 'e1-*'`.
 const ZOOM_150 = 1.5;
 
 /** Notes, for the table, what is wrong with the screen. */
@@ -1112,6 +1115,25 @@ const ZOOM_STATES = [
       await insideWindow(page, page.getByRole("button", { name: /^Continue with / }), "Continue");
       const room = await page.locator("[data-chat-scroller]").evaluate((el) => el.getBoundingClientRect().height);
       if (room < 32) note(page, `the messages have ${Math.round(room)} px of room above the gate, under a line (32 px)`);
+    },
+  },
+  {
+    // [0.5.0 A7.2] A chat on a model whose server turned the tools of connected servers down
+    // (`?toolsrefused=1`): the line above the message box stays until Try tools again. In a short
+    // window (28rem high or less for the page) the sentence and its button are one row, and the
+    // messages above keep a line or two of room, as for the gate.
+    id: "toolsrefused",
+    run: async (page) => {
+      await open(page, "toolsrefused=1");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 800);
+      await insideWindow(page, page.locator("#composer"), "the message box");
+      // The box with what is under it (its hint): the line must not push it past the window.
+      await insideWindow(page, page.locator("main [data-composer]"), "the message box with the line under it");
+      await insideWindow(page, page.getByRole("button", { name: "Send", exact: true }), "Send");
+      await insideWindow(page, page.getByRole("button", { name: "Try tools again", exact: true }), "Try tools again");
+      const room = await page.locator("[data-chat-scroller]").evaluate((el) => el.getBoundingClientRect().height);
+      if (room < 32) note(page, `the messages have ${Math.round(room)} px of room above the tools line, under a line (32 px)`);
     },
   },
   {
@@ -1633,7 +1655,8 @@ for (const screen of SCREENS) if (screen.id.startsWith("b3-")) NOT_STUDIO.add(sc
 // button, the keyboard not in the message box): that is a failed screen (r.error). Without it the
 // screens are shot as they are, so the same ones can be taken on a build from before the change
 // (the "before" run: the chat is on the local model there, with no line). At the three sizes;
-// `--only 'a7-*'` takes all six.
+// `--only 'a7-*'` takes all six. The line at 150% (one row with its button in a short window, and the
+// room the messages keep above it) is the `toolsrefused` state of the `e1-zoom150-*` screens above.
 for (const size of TALK_SIZES) {
   SCREENS.push({
     id: `a7-toolsoff-${size.tag}`,

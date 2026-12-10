@@ -1418,4 +1418,34 @@ describe("the line about tools a model's server turned down (0.5.0 A7)", () => {
       window.removeEventListener("app:focus-input", focus);
     }
   });
+
+  // [0.5.0 A7.2, review] The line stays until Try tools again, so in a window made short by a zoom
+  // (480 px high at 150% is 320, with next to 70 px for the messages) it must not stand as two lines
+  // and a button above the message box: that left the messages no room and pushed the box under the
+  // window's edge. Under 28rem high (no window at 100% is) the sentence and the button share one
+  // row; the sentence is cut with an ellipsis where it is too long for what the button leaves (its
+  // tooltip and its words for a screen reader keep the whole sentence), and the button, which is
+  // never cut, is a little lower. Where the row has room for it all, as in every window at 100%,
+  // nothing changes. (jsdom draws no media query: the classes are what is asserted here, and the
+  // 150% pictures of the preview page, `e1-zoom150-toolsrefused-*`, what they draw.)
+  it("in a short window puts the sentence and Try tools again on one row, the sentence cut with an ellipsis", () => {
+    useApp.setState({ toolsRefused: [REF] });
+    show(detail(REF, null, talk()));
+    const short = "[@media(max-height:28rem)]";
+    expect(row()!.className.split(/\s+/)).toContain(`${short}:flex-nowrap`);
+    const sentence = screen.getByText(TOOLS_REFUSED.line);
+    const classes = sentence.className.split(/\s+/);
+    // It shrinks below its words (a flex item does not by itself) and draws the ellipsis.
+    expect(classes).toContain(`${short}:min-w-0`);
+    expect(classes).toContain(`${short}:truncate`);
+    // The whole sentence is still there for the pointer and for a screen reader.
+    expect(sentence.getAttribute("title")).toBe(TOOLS_REFUSED.line);
+    expect(sentence.textContent).toBe(TOOLS_REFUSED.line);
+    // The button keeps its words whole, and takes a little less height.
+    const button = screen.getByRole("button", { name: "Try tools again" }).className.split(/\s+/);
+    expect(button).toContain(`${short}:shrink-0`);
+    expect(button).toContain(`${short}:py-0.5`);
+    // Nothing is stretched or hidden: the sentence is not left out of the picture, as the gate's is.
+    expect(classes).not.toContain(`${short}:sr-only`);
+  });
 });
