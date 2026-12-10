@@ -1519,6 +1519,24 @@ describe("Talk's button and panel (0.4.1 T5)", () => {
       expect(text).not.toMatch(/dictat|worklet|VAD|ASR|—/);
     }
   });
+
+  it("[A10] warns in the modes' own names, as the line under the box does, and offers Ask first", async () => {
+    const { TALK } = await import("./words");
+    const { APPROVAL_HINTS, modeLabel } = await import("../components/AllowAllButton");
+    // The same opening as the line under the box, so a mode is never named two ways.
+    expect(TALK.fullAccessWarning.startsWith(`${modeLabel("fullAccess")} is on:`)).toBe(true);
+    expect(APPROVAL_HINTS.fullAccess.startsWith(`${modeLabel("fullAccess")} is on:`)).toBe(true);
+    expect(TALK.allowAllWarning.startsWith(`${modeLabel("allowAll")} is on:`)).toBe(true);
+    expect(APPROVAL_HINTS.allowAll.startsWith(`${modeLabel("allowAll")} is on:`)).toBe(true);
+    expect(TALK.askFirstHere).toBe(`${modeLabel("ask")} for this chat`);
+    // Each says what happens to what Talk hears, and that nothing (or little) asks first.
+    expect(TALK.fullAccessWarning).toMatch(/what Talk hears can run commands without asking\.$/);
+    expect(TALK.allowAllWarning).toMatch(/what Talk hears can change files and run most commands without asking\.$/);
+    for (const text of [TALK.fullAccessWarning, TALK.allowAllWarning, TALK.askFirstHere]) {
+      plain(text);
+      expect(text).not.toMatch(/Ctrl|—/);
+    }
+  });
 });
 
 describe("Voice's words (0.3.0)", () => {

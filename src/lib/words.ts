@@ -4136,4 +4136,11 @@ export const TALK = {
   load: "Load",
   chooseOrLoad: "Choose or load a model",
   openVoice: "Open Voice",
+  /** [0.5.0 A10] Under the Talk panel's line while the chat is in Full access: Talk sends what it
+   *  hears without a check, and nothing asks before a command runs. */
+  fullAccessWarning: "Full access is on: what Talk hears can run commands without asking.",
+  /** [0.5.0 A10] Under the Talk panel's line while the chat is in Allow all. */
+  allowAllWarning: "Allow all is on: what Talk hears can change files and run most commands without asking.",
+  /** [0.5.0 A10] The button beside either warning: puts this chat back in Ask first. */
+  askFirstHere: "Ask first for this chat",
 } as const;
