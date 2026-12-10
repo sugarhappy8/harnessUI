@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import sidebar from "../components/Sidebar.tsx?raw";
 import workbench from "../components/Workbench.tsx?raw";
-import { CHAT_LIST_WIDTH, listFitsBesidePanel, MIN_CHAT_COLUMN, panelWidth } from "./layout";
+import { CHAT_LIST_WIDTH, listFitsAlone, listFitsBesidePanel, MIN_CHAT_COLUMN, PANEL_COVERS_BELOW, panelWidth } from "./layout";
 
 describe("the chat's column beside the chat list and the Panel", () => {
   it("has room for a 360 px column in a 1200 px window, and not in a 720 px one (about 130 px)", () => {
@@ -22,6 +22,46 @@ describe("the chat's column beside the chat list and the Panel", () => {
   it("follows the classes that size the chat list and the Panel", () => {
     expect(sidebar).toMatch(/<aside\s+className="flex w-64 shrink-0/);
     expect(CHAT_LIST_WIDTH).toBe(64 * 4);
+    expect(workbench).toContain("w-[min(46vw,44rem)] min-w-80");
+  });
+});
+
+// [0.5.0 E1.1] The window's width, in the page's own pixels, shrinks as the page is zoomed: a 720
+// px window at 150% is 480 px wide. Where the chat list leaves the chat's column under 360 px, the
+// list folds (App.tsx), as it does beside the Panel.
+describe("the chat list alone, in a window made narrow by a zoom (E1.1)", () => {
+  it("fits from 616 px: the list and a 360 px column", () => {
+    expect(CHAT_LIST_WIDTH + MIN_CHAT_COLUMN).toBe(616);
+    expect(listFitsAlone(616)).toBe(true);
+    expect(listFitsAlone(615)).toBe(false);
+    // The smallest window at 100% (720 px), at 110% (655 px), 125% (576), 150% (480) and 200% (360).
+    expect(listFitsAlone(720)).toBe(true);
+    expect(listFitsAlone(720 / 1.1)).toBe(true);
+    expect(listFitsAlone(720 / 1.25)).toBe(false);
+    expect(listFitsAlone(720 / 1.5)).toBe(false);
+    expect(listFitsAlone(720 / 2)).toBe(false);
+    // A 1024 px window at 150% (683 px) still holds it, and a 1200 px one at 150% (800 px).
+    expect(listFitsAlone(1024 / 1.5)).toBe(true);
+    expect(listFitsAlone(1200 / 1.5)).toBe(true);
+  });
+
+  it("fits alone wherever it fits beside the Panel", () => {
+    for (let width = 300; width <= 2600; width += 7) {
+      if (listFitsBesidePanel(width)) expect(listFitsAlone(width), `${width}`).toBe(true);
+    }
+  });
+});
+
+describe("the Panel in a window too narrow for it and a 360 px column (E1.1)", () => {
+  it("covers the chat from under 680 px, where its 20rem and the column no longer fit side by side", () => {
+    expect(PANEL_COVERS_BELOW).toBe(680);
+    expect(panelWidth(PANEL_COVERS_BELOW)).toBe(320);
+    expect(PANEL_COVERS_BELOW - panelWidth(PANEL_COVERS_BELOW)).toBe(MIN_CHAT_COLUMN);
+    // The same number as the class says it, in rem (a media query's rem is 16 px, whatever the
+    // root's size): 42.5rem.
+    expect(PANEL_COVERS_BELOW / 16).toBe(42.5);
+    expect(workbench).toContain("max-[42.5rem]:absolute max-[42.5rem]:inset-0 max-[42.5rem]:w-auto max-[42.5rem]:min-w-0");
+    // Beside the chat everywhere else: the size the classes above still say.
     expect(workbench).toContain("w-[min(46vw,44rem)] min-w-80");
   });
 });

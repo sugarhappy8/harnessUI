@@ -62,8 +62,11 @@ export function Workbench() {
     // page whether the page is the chat's or Studio's grey. Above the chat's header (`z-10`, and
     // later in the page): in the smallest window the header's model chip is wider than the
     // chat's column, and must go under the panel, not over its tabs.
+    // [0.5.0 E1.1] Under 42.5rem (680 px: its own 20rem and a 360 px column, PANEL_COVERS_BELOW in
+    // lib/layout.ts) there is no room beside the chat: it covers the chat, and Close shows the chat
+    // again. That is a small window at a big zoom (720 px at 150% is 480), never one at 100%.
     <aside
-      className="@container enter-fade relative z-10 flex w-[min(46vw,44rem)] min-w-80 shrink-0 flex-col border-l border-border bg-surface"
+      className="@container enter-fade relative z-10 flex w-[min(46vw,44rem)] min-w-80 shrink-0 flex-col border-l border-border bg-surface max-[42.5rem]:absolute max-[42.5rem]:inset-0 max-[42.5rem]:w-auto max-[42.5rem]:min-w-0"
       aria-label="Workbench"
     >
       <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2 @max-md:px-2">
