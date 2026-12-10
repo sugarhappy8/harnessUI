@@ -307,13 +307,20 @@ New files whose names start with `spawn`, so `check-spawn.sh` allows them:
   rule on a path holds for that path only, so renaming a folder above it moved the protected file
   out from under its rule. Every folder above a never-write path, up to the root (not included),
   gets a `P` parameter and the rule in 3.5. It refuses making the folder, removing it, renaming or
-  swapping it away (`renamex_np` with `RENAME_SWAP` included), renaming or swapping another folder
-  onto it, and mounting or unmounting a file system there; measured on macOS 26.6, a rename is
-  checked as an unlink of its source and a create of its target (and an unlink of a target that
-  exists). The folder's times and mode stay writable, so `touch`, `cp -a`, `tar -x` and
-  `rsync -a` into a project folder that holds a protected folder work; they cannot move anything.
-  Without the rule, the rename and the swap put a planted folder under the protected name; the
-  tests' controls show it.
+  swapping it away (`renamex_np` with `RENAME_SWAP` included), and renaming or swapping another
+  folder onto it; measured on macOS 26.6, a rename is checked as an unlink of its source and a
+  create of its target (and an unlink of a target that exists). The folder's times and mode stay
+  writable, so `touch`, `cp -a`, `tar -x` and `rsync -a` into a project folder that holds a
+  protected folder work; they cannot move anything. Without the rule, the rename and the swap (one
+  way round or the other) put a planted folder under the protected name; the tests' controls show
+  it.
+- Mounting a file system on a path, or unmounting one, is closed twice. Deny by default closes it
+  on every path, never-write paths included: no rule allows `file-mount` or `file-unmount`, and
+  `file-write*` does not include them (measured on macOS 26.6 by asking the sandbox with
+  `sandbox_check`, so nothing was mounted). The rule on the folders above names them again, so
+  those stay closed even under a later rule that allowed mounting. It uses `file-mount` and
+  `file-unmount`, the names Apple's own profiles use and `sandbox_check` knows; `file-write-mount`
+  and `file-write-unmount` are aliases that only the profile compiler accepts.
 - The profile's text depends only on how many folders there are, never on their names: folders
   reach it only as parameters (`(param "W0")`), so a folder name with a quote, a bracket or a new
   line cannot change it. A test checks exactly that.
@@ -362,7 +369,7 @@ which tool needed it):
        (literal "/dev/null") (literal "/dev/tty") (literal "/dev/zero") (regex #"^/dev/fd/"))
 (allow file-write* (subpath (param "W0")) (subpath (param "W1")) ...)   ; one per write folder
 (deny file-write* (subpath (param "N0")) (subpath (param "N1")) ...)    ; after the allows: wins
-(deny file-write-create file-write-unlink file-write-mount file-write-unmount
+(deny file-write-create file-write-unlink file-mount file-unmount
       (literal (param "P0")) (literal (param "P1")) ...)  ; folders above them (3.4), on one line
 ```
 
@@ -620,7 +627,7 @@ constant (E3.4), and a test in `scripts/docs_test.py` that the constant equals
 | A command plants persistence inside an approved folder: shell start-up files, ssh or gpg keys, git settings, the coding apps' settings, login items | The home folder itself can never be approved (`permissions.rs:189-197`), but `~/.config`, `~/.ssh`, `~/.claude` or `~/Library/LaunchAgents` can; the protected places are never-write outside Full access, even inside an approved folder: `protected_home_places_stay_closed_even_inside_an_approved_folder`, `a_never_write_file_cannot_be_replaced_by_a_rename`, `every_home_level_always_ask_place_is_protected`. In Full access and with the switch on, commands can change them (`full_access_can_change_protected_places`); SECURITY.md says so (E3.7) |
 | A command changes the app's database, settings or logs (to turn the switch on, or approve itself), also through a project folder that holds the app folder, a link, or a path in other letter case | Never-write rules after the allows: `a_never_write_folder_inside_a_write_folder_stays_closed`, `a_link_out_of_the_folder_does_not_let_a_write_through`, `a_differently_cased_path_to_a_never_write_folder_is_refused`; terminal `a_confined_command_cannot_write_the_app_data_folder` |
 | A command plants a skill that is loaded later | Skill roots are never-write: `a_confined_command_cannot_write_a_skill_root` |
-| A command moves a protected path out from under its rule: it renames, removes, replaces or swaps a folder above it, mounts a file system on one, or points a link on the way somewhere else (E3.2a) | The folders above a never-write path are closed against those, and links on the way that lie in a write folder are never-write (3.4): `renaming_a_folder_above_a_never_write_path_is_refused`, `swapping_a_folder_above_a_never_write_path_is_refused`, `replacing_an_empty_folder_above_a_never_write_path_is_refused`, `a_link_on_the_way_to_a_never_write_path_cannot_be_pointed_elsewhere`; their times and mode stay writable: `a_folder_above_a_never_write_path_can_still_be_touched_and_copied_into`. Mounting is closed by the rule but has no test: it would mean mounting a file system on the build Mac |
+| A command moves a protected path out from under its rule: it renames, removes, replaces or swaps a folder above it, mounts a file system on one, or points a link on the way somewhere else (E3.2a) | The folders above a never-write path are closed against those, and links on the way that lie in a write folder are never-write (3.4): `renaming_a_folder_above_a_never_write_path_is_refused`, `swapping_a_folder_above_a_never_write_path_is_refused`, `replacing_an_empty_folder_above_a_never_write_path_is_refused`, `a_link_on_the_way_to_a_never_write_path_cannot_be_pointed_elsewhere`; their times and mode stay writable: `a_folder_above_a_never_write_path_can_still_be_touched_and_copied_into`. Mounting and unmounting are closed on every path by deny by default, and on the folders above again by the rule: `a_file_system_cannot_be_mounted_or_unmounted`, which asks the sandbox with `sandbox_check`, so nothing is mounted |
 | Escape through another process: Apple events to Terminal, `open`, login items, launchd jobs | Deny by default closes the Apple events, LaunchServices and login-items services and job loading: `an_apple_event_cannot_leave_a_confined_command`, `launch_services_cannot_be_reached_from_a_confined_command`, `the_login_items_list_cannot_be_changed_from_a_confined_command`, `launchctl_bootstrap_of_a_plist_in_the_project_is_refused`. Each is safe if the door is open: nothing is launched, no event is sent, no prompt appears, and the inert plist is removed by a guard. An in-process `osascript -e 'return 1'` still runs (measured); it reaches no other program |
 | Data carried out without the internet: DNS through mDNSResponder, Docker's or ssh-agent's socket, a local proxy on 127.0.0.1 | Network Off closes all of them: `confined_dns_lookup_fails_when_off`, `confined_unix_socket_is_refused_when_off`, `confined_connection_to_loopback_is_refused_when_off` |
 | A confined command reads a secret from the keychain or the clipboard | Their services are closed: `the_keychain_and_the_clipboard_are_out_of_reach` |
@@ -678,6 +685,7 @@ constant (E3.4), and a test in `scripts/docs_test.py` that the constant equals
   `swapping_a_folder_above_a_never_write_path_is_refused`,
   `replacing_an_empty_folder_above_a_never_write_path_is_refused`,
   `a_folder_above_a_never_write_path_can_still_be_touched_and_copied_into`,
+  `a_file_system_cannot_be_mounted_or_unmounted`,
   `a_hard_link_to_a_never_write_file_cannot_be_made`, `a_never_write_path_not_made_yet_cannot_be_made`,
   `a_never_write_link_is_closed_at_both_ends`, `a_never_write_link_to_a_path_not_made_yet_stays_closed`,
   `a_link_on_the_way_to_a_never_write_path_cannot_be_pointed_elsewhere`,
