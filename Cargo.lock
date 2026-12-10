@@ -3674,6 +3674,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "net"
+version = "0.4.1"
+dependencies = [
+ "http",
+ "hyper-util",
+ "reqwest",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
 name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
