@@ -230,6 +230,17 @@ refuses it. Left out, Refresh catalog answers that the catalog is up to date. Th
 `f3-catalog-newer-app-*` screens of `shoot.mjs` take the notice at 1200x800, 1024x768 and
 720x480: `--only 'f3-catalog-*'`.
 
+## Talk's pause setting (0.5.0)
+
+*Settings → Voice → Talk → How long a pause ends my turn* (Short, Normal, Long; Normal until it is
+chosen) is saved through `voice_set_prefs`, which the mock answers by merging the change into the
+prefs, so a click on Long shows Long chosen. The prefs start from `PREFS` in
+`src/components/voice/testing/fixtures.ts`. The `a8-pause-*` screens of `shoot.mjs` take the page
+scrolled so that the Talk section is at the top, as it opens (`a8-pause-1200`, `-1024`, `-720`)
+and after a click on Long (`a8-pause-long-1200`, `-1024`, `-720`), at 1200x800, 1024x768 and
+720x480: `--only 'a8-pause-*'`. A build without the Talk section (a "before" run) is scrolled to
+its Voice engine section instead, which the Talk section sits above.
+
 ## Run it
 
 From the repo, with `node_modules` installed:
