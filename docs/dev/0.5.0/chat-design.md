@@ -2139,7 +2139,7 @@ Sub-tasks in 0.5.0: B4.1 the labelled chips, B4.2 the first-use tip, B4.3 the hi
 B4.1 and B4.3 need only this design; B4.2 builds after B4.1. B4.4 (the model chip and Thinking in
 the box) is not in this block: it has its own design (`docs/dev/0.5.0/added/chat-ui.md`, section
 8) and waits for the owner's yes; Risks 15 says what this block leaves ready for it. Line numbers
-were read on `claude/0.5.0` at 6dac153 on 2026-12-10, before B1.2, B4.1 and B12 landed. The
+were read on `claude/0.5.0` at f5d55d5 on 2026-12-10, before B1.2, B4.1 and B12 landed. The
 preview's files (`e2e/preview/shoot.mjs`, `e2e/preview/mock/ipc.ts`) change often: find their
 lines by the names given, not by number.
 
@@ -2160,7 +2160,7 @@ the box grows by a line where there is least room.
   flex-col gap-2 rounded-2xl p-2.5`) and the hint (`:794-803`). It is not a container: the chat
   header is one (`ChatView.tsx:681`, `glass @container z-10`) and so is Voice's composer
   (`voice/Composer.tsx:224`, `composer @container`), both unnamed, so a container named `box` is
-  new. The chat's Composer is mounted once, at `ChatView.tsx:1047`.
+  new. The chat's Composer is mounted once, at `ChatView.tsx:1051`.
 - **The three buttons** share one row (`Composer.tsx:716`): Attach (`:717-725`, `aria-label="Attach
   files"`, title `DICTATE.file.attachTitle`, a 16 px `Paperclip`), the hidden file input
   (`:726-736`), `MicButton` (`:737`) and `TalkButton` (`:738`); Stop or Send follow on the right.
@@ -2219,8 +2219,8 @@ the box grows by a line where there is least room.
 | `voice/Composer.test.tsx:113-115` | "Speak instead of typing", "Stop and turn into text" | the new names |
 | `TalkButton.test.tsx:36`, `e2e/preview/shoot.mjs:663`, `:673` | `TALK.button`, "Talk with the model" | unchanged |
 | `docs/dev/0.4.1/owner-tryout.md:33` (M1), `docs/dev/0.5.0/f4-signing-checklist.md:80` | "Speak instead of typing" as the button's name | reworded by B4.1-3 |
-| `scripts/docs_test.py:1775` and the `button: "Talk with the model",` pin | the two lines in `words.ts` | unchanged: the keys stay |
-| README.md `:41`, `:77`, CHANGELOG.md `:60` | "the microphone button", "its tooltip says *Talk with the model*" | still true |
+| `scripts/docs_test.py:1777-1778` | the pins `speak: "Speak instead of typing",` and `button: "Talk with the model",` | unchanged: the keys stay |
+| README.md `:41`, `:77`, CHANGELOG.md `:63` | "the microphone button", "its tooltip says *Talk with the model*" | still true |
 
 ### Design
 
@@ -2525,7 +2525,7 @@ export const COMPOSER_TIP = {
 } as const;
 ```
 
-Unchanged: `DICTATE.button.speak`, `.stop` and `.working` (the tooltips; `scripts/docs_test.py:1775`
+Unchanged: `DICTATE.button.speak`, `.stop` and `.working` (the tooltips; `scripts/docs_test.py:1777`
 pins the `speak` line), `TALK.button` (the name and the tooltip), the literal `aria-label="Attach
 files"` (`Composer.tsx:719`) and `DICTATE.file.attachTitle`. `DICTATE.card.title` ("Speak instead
 of typing", `words.ts:3979`, the speech model's card in Voice) and the comment at
@@ -2555,7 +2555,7 @@ Docs touched, by the steps below:
   B4.1 that is its tooltip; its name is "Dictate: speak instead of typing" and, in a wide window,
   it shows the word Dictate. B4.1-3 rewords both lines; the first is not among the parts
   `scripts/docs_test.py` pins (sections, check ids, grid cells, words-and-sounds rows).
-- `README.md` `:41` and `:77` and `CHANGELOG.md` `:60` stay true (checked).
+- `README.md` `:41` and `:77` and `CHANGELOG.md` `:63` stay true (checked).
 
 ### Screens
 
@@ -2586,7 +2586,7 @@ presses `Control+b` only when `nav[aria-label='Chat history']` is there and shou
 missing and should be (`App.tsx:288-295` takes Ctrl or Cmd; a folded list is not drawn at all,
 `App.tsx:389`), then waits 400 ms. It works before and after B1.2. The tip screens open no chat on
 purpose: a click on a chat row is a press outside the card and would close it, and the welcome
-screen's box is the same Composer (`ChatView.tsx:1047`) and the place the tip really shows first.
+screen's box is the same Composer (`ChatView.tsx:1051`) and the place the tip really shows first.
 
 `NOT_STUDIO` gets one `startsWith("b4-")` line (no Studio screen has an id starting with `b4-`;
 Studio's are `b`, `b2` and `b21-...`). `--only 'b4-*'` takes the nine screens, 18 shots.
@@ -2771,8 +2771,8 @@ Places where the planning notes and today's code differ, with the fix used above
    words misses) and the two owner docs. On their lists but needing no edit:
    `voice/DictateCard.tsx:38` (a comment on the card's title), `TalkButton.test.tsx:36` (it uses
    `TALK.button`, unchanged) and `shoot.mjs:663` and `:673` (they name Talk).
-   `scripts/docs_test.py:1775` pins `speak: "Speak instead of typing",` and a `button: "Talk with
-   the model",` line in `words.ts`: the keys stay and the new keys are added beside them.
+   `scripts/docs_test.py:1777-1778` pins `speak: "Speak instead of typing",` and `button: "Talk with
+   the model",` in `words.ts`: the keys stay and the new keys are added beside them.
 6. **The kit's sketch ends the hint with "Ask first".** The code's words are "the model asks before
    it changes anything" (`APPROVAL_HINTS`). The sketch is a picture; the strings stay.
 7. **Two tip texts.** `design.md` (B4, Words) has one string, `COMPOSER_TIP.text`: "Dictate types
