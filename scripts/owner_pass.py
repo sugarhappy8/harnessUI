@@ -13,12 +13,13 @@ to fill in by hand.
   section of the same checklist with the same first word takes its first two words instead
   (010-local-1 and 010-local-real-1); if that is taken too, a number is added. `n` counts the
   rows of the section from 1.
-- Item: the item's first line without its number and without bold marks, cut to 90
+- Item: the item's first line without its number and without bold or italic marks, cut to 90
   characters with "..." added when it was cut. A `|` in it is written `\\|`.
 
-A table that has anything in a row's Windows, Mac, Date or Note cell is never overwritten:
-the script says so and exits 2, changing nothing. The same goes for a file that is not plain
-UTF-8 text. Other failures exit 1. Usage errors exit 2, as argparse does.
+A table that has anything in the Windows, Mac, Date or Note cell of a row is never overwritten,
+whatever the row's id, so a row the owner added counts too. The same goes for a file that is
+not plain UTF-8 text. The script says so and exits 2, changing nothing. Other failures exit 1.
+Usage errors exit 2, as argparse does.
 
 Standard library only.
 """
@@ -53,6 +54,7 @@ HEADING = re.compile(r"^## (.+)$")
 ITEM = re.compile(r"^(?:(\d+)\. |- \[[ xX]\] )(.+)$")
 ROW_ID = re.compile(r"^\d+-")
 UNESCAPED_BAR = re.compile(r"(?<!\\)\|")
+SEPARATOR_CELL = re.compile(r":?-+:?")
 
 
 @dataclass(frozen=True)
@@ -78,8 +80,10 @@ def section_slug(heading: str, used: set[str]) -> str:
 
 
 def item_text(body: str) -> str:
-    """The item's first line without bold marks, cut to TEXT_LIMIT characters."""
-    plain = " ".join(body.replace("**", "").split())
+    """The item's first line without bold or italic marks, cut to TEXT_LIMIT characters.
+
+    The checklists use a single `*` only for italics, never in a code span, so every `*` goes."""
+    plain = " ".join(body.replace("**", "").replace("*", "").split())
     if len(plain) > TEXT_LIMIT:
         return plain[:TEXT_LIMIT].rstrip() + "..."
     return plain
@@ -107,19 +111,32 @@ def checklist_rows(version: str, text: str) -> list[Row]:
 
 
 def cells(line: str) -> list[str]:
-    """The cells of a table row. A `\\|` inside a cell is part of the cell."""
-    return [part.strip() for part in UNESCAPED_BAR.split(line)[1:-1]]
+    """The cells of a table row. The outer bars are optional; a `\\|` inside a cell is part of it."""
+    body = line.strip()
+    if body.startswith("|"):
+        body = body[1:]
+    if body.endswith("|") and not body.endswith("\\|"):
+        body = body[:-1]
+    return [part.strip() for part in UNESCAPED_BAR.split(body)]
+
+
+def is_separator(parts: list[str]) -> bool:
+    """True for the `|---|---|` row under the column names."""
+    return all(SEPARATOR_CELL.fullmatch(part) for part in parts)
 
 
 def has_answer(table: str) -> bool:
-    """True when a row of the table has anything in its Windows, Mac, Date or Note cell."""
-    for line in table.splitlines():
-        if not line.startswith("|"):
-            continue
-        parts = cells(line)
-        if parts and ROW_ID.match(parts[0]) and any(parts[2:]):
-            return True
-    return False
+    """True when a row of the table has anything in a cell from Windows on, whatever its id.
+
+    Only the rows after the column names count, so the words above the table (a header with its
+    own small table, say PASS and FAIL) are never taken for an answer. A file without the column
+    names has no table this script wrote, so there only the rows with a generated id count."""
+    rows = [cells(line) for line in table.splitlines() if line.lstrip().startswith("|")]
+    rows = [row for row in rows if not is_separator(row)]
+    names = [index for index, row in enumerate(rows) if row[:2] == ["Id", "Item"]]
+    if not names:
+        return any(ROW_ID.match(row[0]) and any(row[2:]) for row in rows)
+    return any(any(row[2:]) for row in rows[names[0] + 1:])
 
 
 def render(rows: list[Row]) -> str:
