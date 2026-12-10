@@ -60,9 +60,9 @@ in the menu, so pick a model with `click_menu_item(name)`.
 ## Hand checks
 
 Some things no test can see: the Mac window, Talk with a real microphone, computer use with
-real clicks, and the Windows-only checks. They are listed, one
-checkbox per line, in [HAND-CHECKS.md](HAND-CHECKS.md). Work through it by hand before each
-release, and put the result in the release pull request.
+real clicks, and the Windows-only checks. They are listed, one checkbox per line, in
+[HAND-CHECKS.md](HAND-CHECKS.md). Work through it by hand before each release, and put the
+result in the release pull request.
 
 ## Scenarios
 
