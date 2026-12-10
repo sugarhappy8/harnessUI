@@ -425,7 +425,7 @@ describe("what Talk says when it drops words (A8.1)", () => {
     await utter("Okay.", 0.9);
     expect(send).not.toHaveBeenCalled();
     expect(useTalk.getState()).toMatchObject({ phase: "listening", line: TALK.listening, notice: TALK.notCaught });
-    vi.advanceTimersByTime(NOTICE_MS - 1);
+    vi.advanceTimersByTime(2_499);
     expect(useTalk.getState().notice).toBe(TALK.notCaught);
     vi.advanceTimersByTime(1);
     expect(useTalk.getState()).toMatchObject({ phase: "listening", line: TALK.listening, notice: null });
@@ -472,6 +472,24 @@ describe("what Talk says when it drops words (A8.1)", () => {
     expect(useTalk.getState()).toMatchObject({ phase: "off", notice: null });
     vi.advanceTimersByTime(NOTICE_MS);
     expect(useTalk.getState().notice).toBeNull();
+  });
+
+  it("a card that comes while the words are turned into text: waiting with its line, no notice, then listening with none", async () => {
+    await talk();
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(0.9) });
+    await flush();
+    useApp.getState().addApproval(approval("a1", 1));
+    expect(phase()).toBe("turning");
+    asked[0]!.answer("Okay.");
+    await flush();
+    // The words are dropped as made up, but the card has taken Talk to waiting: its line stays.
+    expect(useTalk.getState()).toMatchObject({ phase: "waiting", line: TALK.waiting, notice: null });
+    vi.advanceTimersByTime(NOTICE_MS);
+    expect(useTalk.getState().notice).toBeNull();
+    useApp.getState().removeApproval("a1");
+    expect(useTalk.getState()).toMatchObject({ phase: "listening", line: TALK.listening, notice: null });
+    expect(send).not.toHaveBeenCalled();
   });
 });
 

@@ -638,6 +638,8 @@ export const useTalk = create<TalkState>()((set, get) => {
       approvalsChanged();
       // Words the engine made up from a short sound are said on screen, not sent (A8.1). An echo
       // drop shows nothing: the app heard its own reply, and nobody said anything to answer.
+      // The phase check: a card that came meanwhile has just taken Talk to waiting (above), and
+      // the notice must not take the card's line.
       if (drop === "made-up" && get().phase === "listening") showNotice(TALK.notCaught);
       return;
     }
