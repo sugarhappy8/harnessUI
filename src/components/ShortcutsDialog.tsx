@@ -3,7 +3,7 @@ import { Dialog } from "radix-ui";
 import { X } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { isMac, shortcutKeys } from "../lib/shortcut";
-import { DICTATE, SHORTCUT_WORDS, STUDIO_NAV, STUDIO_VIEWER_KEYS, VOICE_NAV } from "../lib/words";
+import { DICTATE, SHORTCUT_WORDS, STUDIO_NAV, STUDIO_VIEWER_KEYS, TEXT_SIZE, VOICE_NAV } from "../lib/words";
 
 /** [0.5.0 B20.3] One group of the sheet: a heading and the table under it. A row is its keys,
  *  written as `shortcutKeys` reads them ("Mod+B", "Enter"), and what they do. */
@@ -23,6 +23,11 @@ const GROUPS: readonly Group[] = [
       ["Mod+J", VOICE_NAV.name],
       ["Mod+,", "Settings"],
       ["Mod+/", "This list"],
+      // [0.5.0 E1.1] Tauri's zoom keys for the main window (`zoomHotkeysEnabled`), not the app's
+      // own: "Mod++" is Mod and the plus key. The mouse wheel with Ctrl zooms too.
+      ["Mod++", TEXT_SIZE.keys.bigger],
+      ["Mod+-", TEXT_SIZE.keys.smaller],
+      ["Mod+0", TEXT_SIZE.keys.normal],
     ],
     stopHotkey: true,
   },

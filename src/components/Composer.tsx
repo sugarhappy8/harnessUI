@@ -791,8 +791,15 @@ export function Composer(props: {
             </div>
           </div>
         </div>
-        {/* [0.3.0 P1] Wraps in a narrow window, its lines even, instead of being cut short. */}
-        <p className="mt-1.5 px-3 text-center text-balance text-meta">
+        {/* [0.3.0 P1] Wraps in a narrow window, its lines even, instead of being cut short.
+            [0.5.0 E1.1] Left out of a short window while a reason blocks sending (the box says it,
+            Enter does nothing): at 150% in the smallest window the page is 320 px high and this
+            line, under the header and the "not loaded" buttons, was cut at the window's edge. */}
+        <p
+          className={`mt-1.5 px-3 text-center text-balance text-meta${
+            props.disabledReason ? " [@media(max-height:28rem)]:hidden" : ""
+          }`}
+        >
           {talking ? (
             hint
           ) : (

@@ -760,6 +760,35 @@ describe("StudioView", () => {
     }
   });
 
+  // [0.5.0 E1.1, review] In a short window (under 28rem: the smallest window at 150%) the results
+  // and the composer scroll as one column, and `main` does not scroll: the stream opens at its
+  // newest card, and the grid at its top, in that column. jsdom has no media queries, so the
+  // column says it scrolls as its class does there.
+  it("in a short window, the column with the composer is what opens at the newest card and at the grid's top", async () => {
+    vi.mocked(api.studioOutputBytes).mockReturnValue(new Promise(() => {}));
+    const main = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight");
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => 1000 });
+    const style = window.getComputedStyle;
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+      const real = style(el, pseudo);
+      if (!(el instanceof HTMLElement) || !el.hasAttribute("data-results")) return real;
+      return new Proxy(real, { get: (t, k) => (k === "overflowY" ? "auto" : Reflect.get(t, k)) });
+    });
+    try {
+      await show({ runs: [RUN] });
+      const column = document.querySelector<HTMLElement>("[data-results]")!;
+      expect(column.className).toContain("[@media(max-height:28rem)]:overflow-y-auto");
+      expect(document.querySelector("main")!.className).toContain("[@media(max-height:28rem)]:overflow-y-visible");
+      expect(column.scrollTop).toBe(1000);
+      await click(screen.getByRole("button", { name: "Grid" }));
+      expect(column.scrollTop).toBe(0);
+    } finally {
+      vi.mocked(window.getComputedStyle).mockRestore();
+      if (main) Object.defineProperty(HTMLElement.prototype, "scrollHeight", main);
+      else delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
+    }
+  });
+
   it("a press accepted from Studio brings its new card into view", async () => {
     const shownCards: Element[] = [];
     Element.prototype.scrollIntoView = vi.fn(function (this: Element) {

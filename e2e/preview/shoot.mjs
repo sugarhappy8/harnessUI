@@ -2,7 +2,7 @@
 // measures each screen.
 //
 //   node e2e/preview/shoot.mjs [--out DIR] [--base URL] [--only a,b2,t-*,...] [--themes light,dark]
-//                              [--scale 2] [--strict]
+//                              [--scale 2] [--zoom 1.5] [--strict]
 //
 // The preview dev server must be running (`npm run preview:serve`, see README.md). Each screen
 // starts from a fresh page, so one screen's clicks never leak into the next. Every screen is
@@ -13,6 +13,16 @@
 // sideways, and the body share (the share of visible text characters set at 14 px or more), and
 // prints them as a table. With --strict it exits 1 on an unanswered command, any sideways
 // scroll, or a body share under 0.5 on a Studio screen (all but i, i2 and x1-x4): design 10.4.
+//
+// --zoom 1.5 shoots every selected screen as the app looks at 150%: the zoom keys (Ctrl or Cmd
+// with + - 0), or a person's text size, as a webview draws page zoom. The page is laid out in a
+// window `zoom` times smaller and drawn `zoom` times larger, so a screen's size (its viewport, or
+// 1280x800) is still the window's, as the picture is, and the page sees what it sees there:
+// `innerWidth`, the media queries and `vw` and `vh` follow the smaller window, and rem and px are
+// bigger on the picture. (A `zoom` style on the root element is not the same: Chromium scales
+// `vw` and `vh` with it, so a box of `92vh` is taller than the window and every dialog looks cut
+// off.) Pictures taken so get "-zoom150" at the end of their name; the E1 screens below set their
+// own zoom and are named for it.
 import path from "node:path";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -41,6 +51,8 @@ const BASE = opt("base", `http://127.0.0.1:${process.env.PREVIEW_PORT || 5199}/e
 const ONLY = opt("only", "") ? opt("only", "").split(",") : null;
 const THEMES = opt("themes", "light,dark").split(",");
 const SCALE = Number(opt("scale", "2"));
+const ZOOM = Number(opt("zoom", "1"));
+if (!(ZOOM >= 0.25 && ZOOM <= 5)) throw new Error(`--zoom ${opt("zoom", "")}: a factor from 0.25 to 5, as 1.5 for 150%`);
 const PROMPT = "A paper boat on a rain puddle, macro photo, shallow depth of field";
 /** Screens that are not Studio's own (Settings, the chat screen): no body-share rule. */
 const NOT_STUDIO = new Set(["i", "i2", "x1", "x2", "x3"]);
@@ -51,14 +63,29 @@ const settle = (page, ms = 700) => page.waitForTimeout(ms);
 
 async function open(page, query = "view=studio") {
   await page.goto(`${BASE}?${query}`, { waitUntil: "networkidle" });
-  await page.waitForSelector("[data-studio-view], nav[aria-label='Chat history']");
+  // [0.5.0 E1.1] The chat list may be folded: a window narrower than 616 px for the page (a small
+  // window at a big zoom) starts without it, and Show chats is on the chat's top bar.
+  // (`attached`: the chat is mounted, hidden, under Studio, and its Show chats comes first.)
+  await page.waitForSelector("[data-studio-view], nav[aria-label='Chat history'], button[aria-label^='Show chats']", { state: "attached" });
   // Tiles read their pictures once near the screen; the pictures are drawn on a canvas.
   await settle(page, 1200);
+}
+
+/** [0.5.0 E1.1] The chat list, shown with the button a person presses when a window too narrow for
+ *  it (a zoomed one) has folded it: Show chats on the chat's top bar, the list button of Studio's
+ *  and Voice's. Nothing happens where the list is shown. */
+async function showList(page) {
+  if (await page.locator("nav[aria-label='Chat history']").count()) return;
+  // (`:visible`: under Studio the chat is mounted, hidden, with its own Show chats.)
+  await page.locator("button[aria-label^='Show chats']:visible, button[aria-label='Show or hide the chat list']:visible").first().click();
+  await page.waitForSelector("nav[aria-label='Chat history']");
+  await settle(page, 400);
 }
 
 /** Opens a chat from the chat list. A chat's row is its own button; its Rename and Delete
  *  buttons are named after the chat too, so the row is found by its `data-chat-row`. */
 async function openChat(page, title) {
+  await showList(page);
   await page.locator("[data-chat-row]", { hasText: title }).click();
 }
 
@@ -92,7 +119,23 @@ async function openSettings(page) {
 
 /** The app's Settings, from the sidebar's gear: the first "Settings" button on the page (the
  *  composer's own Settings, which opens Studio's side panel, comes after it since Task U3). */
-const openAppSettings = (page) => page.getByRole("button", { name: "Settings", exact: true }).first().click();
+async function openAppSettings(page) {
+  // [0.5.0 E1.1] Where a zoomed window has folded the chat list there is no gear to press: the key.
+  if (!(await page.locator("nav[aria-label='Chat history']").count())) {
+    await page.keyboard.press("Control+,");
+    return;
+  }
+  await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+}
+
+/** The Models dialog, from the list's button, or by its key where a zoomed window folded the list. */
+async function openModelsDialog(page) {
+  if (!(await page.locator("nav[aria-label='Chat history']").count())) {
+    await page.keyboard.press("Control+m");
+    return;
+  }
+  await page.getByRole("button", { name: "Models" }).click();
+}
 
 /** Hugging Face searched from Get models' field, at the top of the view (Task U5). */
 async function search(page, words) {
@@ -637,7 +680,7 @@ const SCREENS = [
       await open(page, "");
       await openChat(page, "Refactor the download queue");
       await settle(page, 600);
-      await page.getByRole("button", { name: "Models" }).click();
+      await openModelsDialog(page);
       await settle(page, 900);
     },
   },
@@ -766,12 +809,14 @@ for (const size of TALK_SIZES) {
       await open(page, "");
       await openChat(page, "Refactor the download queue");
       await settle(page, 600);
-      await page.getByRole("button", { name: "Models" }).click();
+      await openModelsDialog(page);
       await settle(page, 900);
       const box = await page.getByRole("button", { name: "Close models" }).boundingBox();
       if (!box) throw new Error("Close models is not visible");
-      if (box.y < 0 || box.y + box.height > size.viewport.height) {
-        throw new Error(`Close models is off-screen: top ${Math.round(box.y)}, bottom ${Math.round(box.y + box.height)}, window ${size.viewport.height} px high`);
+      // The page's own window: the screen's size, unless the run is zoomed (--zoom).
+      const high = page.viewportSize().height;
+      if (box.y < 0 || box.y + box.height > high) {
+        throw new Error(`Close models is off-screen: top ${Math.round(box.y)}, bottom ${Math.round(box.y + box.height)}, window ${high} px high`);
       }
     },
   });
@@ -919,6 +964,477 @@ for (const size of TALK_SIZES) {
   });
 }
 for (const screen of SCREENS) if (screen.id.startsWith("f3-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 E1.1] The app at 150%, as the zoom keys (Ctrl or Cmd with + - 0) and the text size draw
+// it: the page is laid out in a window 1.5 times smaller (the smallest window, 720x480, is 480x320
+// for the page) and drawn 1.5 times larger (--zoom at the top). Each state is taken at the three
+// sizes of the plan, as `e1-zoom150-<state>-<size>`, as a Windows computer (the keys are Ctrl).
+// A run notes what a person needs and cannot reach, and the table fails for it under --strict
+// (the picture is still taken): the close button of a dialog (which is then pressed, and the dialog
+// opened again for the picture), the chat header's Whole computer, Full access and Cloud mark, the
+// message box and its Send, Studio's and Voice's Get models and Create, the Panel's Close (and,
+// where it covers the chat, the keyboard on its tab and back on the Panel button after Close), the
+// room Studio's pictures and Voice's clips have, a tile's box in Select mode, and the first run's
+// heading and last button. The states `sysprompt`, `undo`, `confirmrun` and `reverse`
+// open the dialogs that are taller than a small zoomed window (the System prompt, the question
+// before Undo file changes with a long list, Make this video?, and Reverse engineering's download
+// question) and note that their title and both buttons are on screen. At the end of every state,
+// each open dialog is wholly inside the window and none scrolls with nothing in it to scroll to
+// (`slideover`, Studio's settings panel with Advanced open, is where that shows). `--only 'e1-*'`.
+const ZOOM_150 = 1.5;
+
+/** Notes, for the table, what is wrong with the screen. */
+const note = (page, text) => (page.notes ??= []).push(text);
+
+/** Notes, for the table, that `locator` is not wholly inside the page's own window: what a person
+ *  needs, cut off by the edge of a zoomed one. */
+async function insideWindow(page, locator, what) {
+  const box = await locator.boundingBox();
+  if (!box) {
+    note(page, `${what} is not on screen`);
+    return;
+  }
+  const { width, height } = page.viewportSize();
+  if (box.x < -0.5 || box.y < -0.5 || box.x + box.width > width + 0.5 || box.y + box.height > height + 0.5) {
+    note(
+      page,
+      `${what} is cut off: ${Math.round(box.x)},${Math.round(box.y)} ${Math.round(box.width)}x${Math.round(box.height)} in a window of ${width}x${height}`,
+    );
+  }
+}
+
+/** Notes, for the table, that Studio's pictures have under 160 px of the window's height when
+ *  scrolled to: what scrolls them (their own scroller, or in a short window the column with the
+ *  composer) is measured, so a layout change cannot shrink it unseen. With the composer held
+ *  under them they had 31 px at 150% in the smallest window. */
+async function picturesRoom(page) {
+  const room = await page.evaluate(() => {
+    const column = document.querySelector("[data-results]");
+    if (!column) return null;
+    const box = getComputedStyle(column).overflowY !== "visible" ? column : column.querySelector("main");
+    return box ? box.clientHeight : null;
+  });
+  if (room === null) note(page, "Studio's results are not on screen");
+  else if (room < 160) note(page, `Studio's pictures have ${Math.round(room)} px of the window's height, under 160 px`);
+}
+
+/** Each dialog that is open (its own box: not a popover, which is not `fixed`) is wholly inside the
+ *  window, whatever it is: a dialog taller than the window was cut off at both edges. And none
+ *  scrolls with nothing in it to scroll to: a dialog that is a scroll container, and all of whose
+ *  children end inside its box, yet has room to scroll (the `sr-only` labels in a column's body,
+ *  placed against the dialog, reached past its bottom and made the Studio settings panel scroll by
+ *  178 px, its header sliding away, beside the scrollbar of its body). */
+async function dialogsInsideWindow(page) {
+  const open = await page.evaluate(() =>
+    [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')]
+      .filter((d) => d.getAttribute("data-state") !== "closed" && getComputedStyle(d).position === "fixed")
+      .map((d) => {
+        const r = d.getBoundingClientRect();
+        const label = d.getAttribute("aria-labelledby");
+        const name = (label && document.getElementById(label)?.textContent) || d.getAttribute("aria-label") || "a dialog";
+        const scrolls = ["auto", "scroll"].includes(getComputedStyle(d).overflowY);
+        const lowest = Math.max(0, ...[...d.children].map((k) => k.getBoundingClientRect().bottom));
+        const idle = scrolls && d.scrollHeight > d.clientHeight + 1 && lowest <= r.bottom + 1 ? d.scrollHeight - d.clientHeight : 0;
+        return { name, x: r.x, y: r.y, width: r.width, height: r.height, idle };
+      }),
+  );
+  const { width, height } = page.viewportSize();
+  for (const d of open) {
+    if (d.x < -0.5 || d.y < -0.5 || d.x + d.width > width + 0.5 || d.y + d.height > height + 0.5) {
+      note(
+        page,
+        `the dialog "${d.name}" is cut off: ${Math.round(d.x)},${Math.round(d.y)} ${Math.round(d.width)}x${Math.round(d.height)} in a window of ${width}x${height}`,
+      );
+    }
+    if (d.idle) note(page, `the dialog "${d.name}" scrolls ${d.idle} px with nothing in it to scroll to`);
+  }
+}
+
+/** A dialog's close button (or Cancel) is in the window, and pressing it closes the dialog; the
+ *  dialog is then opened again (`reopen`) for the picture. `role` is "alertdialog" for a question. */
+async function closesAndReopens(page, { close, dialog, reopen, role = "dialog" }) {
+  const button = page.getByRole("button", { name: close, exact: true });
+  await insideWindow(page, button, close);
+  try {
+    await button.click({ timeout: 3000 });
+  } catch {
+    // A person cannot press a button that is outside the window either (it is noted above): Esc
+    // closes the dialog, so the picture of what is left can still be taken.
+    note(page, `${close} could not be pressed`);
+    await page.keyboard.press("Escape");
+  }
+  await page.getByRole(role, { name: dialog }).waitFor({ state: "hidden" });
+  await reopen();
+  await page.getByRole(role, { name: dialog }).waitFor();
+  await settle(page, 600);
+}
+
+/** A dialog taller than a small zoomed window: its title and the buttons it names are on screen
+ *  (they are what a person reads and presses, the words between them may scroll), and its Cancel
+ *  (`close`) closes it; it is then opened again for the picture. */
+async function keepsItsEnds(page, { role = "dialog", title, buttons, close, reopen }) {
+  const dialog = page.getByRole(role, { name: title });
+  await dialog.waitFor();
+  await settle(page, 500);
+  await insideWindow(page, dialog.getByText(title, { exact: true }).first(), `the title "${title}"`);
+  for (const name of buttons) {
+    await insideWindow(page, dialog.getByRole("button", { name, exact: true }), `"${name}" of "${title}"`);
+  }
+  await closesAndReopens(page, { close, dialog: title, reopen, role });
+}
+
+const ZOOM_STATES = [
+  {
+    id: "chat",
+    run: async (page) => {
+      // The widest header there is: Whole computer, Full access and the Cloud mark.
+      await open(page, "approval=fullAccess&cloud=1");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 800);
+      await insideWindow(page, page.getByText("Whole computer", { exact: true }).first(), "Whole computer");
+      await insideWindow(page, page.getByText("Full access", { exact: true }).first(), "Full access");
+      await insideWindow(page, page.locator("[data-cloud-mark]"), "the Cloud mark");
+      await insideWindow(page, page.getByRole("button", { name: "Send", exact: true }), "Send");
+    },
+  },
+  {
+    // A chat whose model is not the one loaded: the gate above the message box. In a short window
+    // (28rem high or less for the page) Load and Continue are one row, and the messages above keep a
+    // line or two of room.
+    id: "gate",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Lisbon in March");
+      await settle(page, 800);
+      await insideWindow(page, page.locator("#composer"), "the message box");
+      await insideWindow(page, page.getByRole("button", { name: "Send", exact: true }), "Send");
+      await insideWindow(page, page.getByRole("button", { name: /^Load / }), "Load");
+      await insideWindow(page, page.getByRole("button", { name: /^Continue with / }), "Continue");
+      const room = await page.locator("[data-chat-scroller]").evaluate((el) => el.getBoundingClientRect().height);
+      if (room < 32) note(page, `the messages have ${Math.round(room)} px of room above the gate, under a line (32 px)`);
+    },
+  },
+  {
+    id: "tools",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Vulkan or ROCm");
+      await settle(page, 800);
+      await insideWindow(page, page.locator("#composer"), "the message box");
+      await insideWindow(page, page.getByRole("button", { name: "Send", exact: true }), "Send");
+      await insideWindow(page, page.getByRole("button", { name: /^Load / }), "Load");
+      await insideWindow(page, page.getByRole("button", { name: /^Continue with / }), "Continue");
+    },
+  },
+  {
+    id: "panel",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.getByRole("button", { name: "Panel", exact: true }).click();
+      await settle(page, 900);
+      await insideWindow(page, page.getByRole("button", { name: "Close the panel" }), "Close the panel");
+      // Where the Panel covers the chat (a page under 680 px wide), the chat under it is off the
+      // page for the keys and for a screen reader: Tab and Shift+Tab never land in it. Opening the
+      // Panel puts the keyboard on its selected tab, and Close gives it back to the Panel button,
+      // never the page, with Reduce motion on as here (the harness's default).
+      if (page.viewportSize().width < 680) {
+        const tabName = await page.evaluate(() =>
+          document.activeElement?.getAttribute("role") === "tab" ? document.activeElement.textContent : null,
+        );
+        if (!tabName) note(page, "opening the Panel over the chat left the keyboard off its tabs");
+        const inert = await page.locator("#composer").evaluate((el) => el.closest("[inert]") !== null);
+        if (!inert) note(page, "the chat under the Panel is not inert");
+        const inChat = () =>
+          page.evaluate(() => {
+            const at = document.activeElement;
+            return at?.closest("[data-composer], [data-chat-scroller]") ? (at.id || at.getAttribute("aria-label") || at.tagName) : null;
+          });
+        for (const key of ["Tab", "Shift+Tab"]) {
+          for (let i = 0; i < 14; i++) {
+            await page.keyboard.press(key);
+            const where = await inChat();
+            if (where) note(page, `${key} reached "${where}" in the chat under the Panel`);
+          }
+        }
+        await page.getByRole("button", { name: "Close the panel" }).focus();
+        await page.keyboard.press("Enter");
+        const back = await page.evaluate(() => {
+          const at = document.activeElement;
+          return at && at !== document.body ? at.getAttribute("aria-label") || at.textContent?.trim() || at.tagName : "the page";
+        });
+        if (back !== "Panel") note(page, `Close gave the keyboard to ${back}, not the Panel button`);
+        // Opened again for the picture.
+        await page.getByRole("button", { name: "Panel", exact: true }).click();
+        await settle(page, 900);
+        await page.evaluate(() => document.activeElement?.blur?.());
+      }
+    },
+  },
+  {
+    id: "welcome",
+    run: async (page) => {
+      await open(page, "");
+      await settle(page, 600);
+      await insideWindow(page, page.getByRole("button", { name: "Send", exact: true }), "Send");
+    },
+  },
+  {
+    // The list a person shows with Show chats where the window folded it.
+    id: "list",
+    run: async (page) => {
+      await open(page, "");
+      await showList(page);
+      await settle(page, 600);
+      await insideWindow(page, page.getByRole("button", { name: "Models" }), "Models");
+      await insideWindow(page, page.getByRole("button", { name: "Settings", exact: true }).first(), "Settings");
+    },
+  },
+  {
+    id: "studio",
+    run: async (page) => {
+      await open(page);
+      await settle(page, 500);
+      await insideWindow(page, page.getByRole("button", { name: "Get models" }), "Get models");
+      await insideWindow(page, page.getByRole("button", { name: "Create", exact: true }), "Create");
+      await picturesRoom(page);
+      // The newest card, scrolled to, shows at least 120 px of itself; then back to where it opened.
+      const seen = await page.evaluate(() => {
+        const cards = document.querySelectorAll("[data-run-card]");
+        const card = cards[cards.length - 1];
+        if (!card) return null;
+        // What scrolls the cards (as picturesRoom), scrolled so the card starts at its top.
+        const column = document.querySelector("[data-results]");
+        const box = getComputedStyle(column).overflowY !== "visible" ? column : column.querySelector("main");
+        const was = box.scrollTop;
+        const top = box.getBoundingClientRect().top;
+        box.scrollTop += card.getBoundingClientRect().top - top;
+        const r = card.getBoundingClientRect();
+        const shown = Math.min(r.bottom, window.innerHeight, box.getBoundingClientRect().bottom) - Math.max(r.top, top);
+        box.scrollTop = was;
+        return shown;
+      });
+      if (seen !== null && seen < 120) note(page, `the newest card shows ${Math.round(seen)} px of itself when scrolled to, under 120 px`);
+    },
+  },
+  {
+    // The grid in Select mode: the pictures have room, and a tile's box can be clicked (the bar of
+    // actions held at the top covered the strip of tiles that showed at 150% in the smallest window).
+    id: "studiogrid",
+    run: async (page) => {
+      await open(page);
+      await page.getByRole("button", { name: "Grid" }).click();
+      await settle(page, 600);
+      await picturesRoom(page);
+      await page.getByRole("button", { name: "Select", exact: true }).click();
+      await settle(page, 400);
+      for (const id of ["coast-o2", "coast-o3"]) {
+        try {
+          await page.locator(`[data-output-tile="${id}"] [role=checkbox]`).click({ timeout: 3000 });
+        } catch {
+          note(page, `the box of the tile ${id} cannot be clicked in Select mode`);
+        }
+        await settle(page, 200);
+      }
+      // In a short window the bar scrolls with the tiles: it is reached by scrolling back to it.
+      const bar = page.getByRole("toolbar", { name: "Selection" });
+      await bar.scrollIntoViewIfNeeded();
+      await settle(page, 300);
+      await insideWindow(page, bar, "the Selection bar");
+    },
+  },
+  {
+    id: "voice",
+    run: async (page) => {
+      await open(page, "");
+      await page.keyboard.press("Control+j");
+      await page.getByRole("heading", { name: "Voice", level: 1 }).waitFor();
+      await settle(page, 1000);
+      await insideWindow(page, page.getByRole("button", { name: "Get models" }), "Get models");
+      await insideWindow(page, page.getByRole("button", { name: "Create", exact: true }), "Create");
+      // The clips keep the room they have at 150% in the smallest window, 75 px (a known limit:
+      // the composer stays on screen under them, and they scroll in what is left), so a layout
+      // change cannot shrink it unseen.
+      const room = await page.locator("[data-voice-view] main").evaluate((el) => el.clientHeight);
+      if (room < 64) note(page, `Voice's clips have ${Math.round(room)} px of the window's height, under 64 px`);
+    },
+  },
+  {
+    id: "models",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      const keys = () => page.keyboard.press("Control+m");
+      await keys();
+      await page.getByRole("dialog", { name: "Models" }).waitFor();
+      await closesAndReopens(page, { close: "Close models", dialog: "Models", reopen: keys });
+    },
+  },
+  {
+    id: "settings",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      const keys = () => page.keyboard.press("Control+,");
+      await keys();
+      await page.getByRole("dialog", { name: "Settings" }).waitFor();
+      await closesAndReopens(page, { close: "Close settings", dialog: "Settings", reopen: keys });
+    },
+  },
+  {
+    id: "shortcuts",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      const keys = () => page.keyboard.press("Control+/");
+      await keys();
+      const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+      await dialog.waitFor();
+      // The three zoom rows are in the sheet (it scrolls; the picture shows its top).
+      for (const row of ["Make text bigger", "Make text smaller", "Normal text size"]) {
+        await dialog.getByText(row, { exact: true }).waitFor({ state: "attached" });
+      }
+      await closesAndReopens(page, { close: "Close", dialog: "Keyboard shortcuts", reopen: keys });
+    },
+  },
+  {
+    // The chat's System prompt: a title, a text box and two buttons; the text box gives way.
+    id: "sysprompt",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      const reopen = () => page.getByRole("button", { name: "System prompt", exact: true }).click();
+      await reopen();
+      await keepsItsEnds(page, { title: "System prompt for this chat", buttons: ["Close", "Cancel", "Save"], close: "Cancel", reopen });
+    },
+  },
+  {
+    // *Undo file changes* on a reply that changed twelve files (`?changes=12`): the question and its
+    // list; the list scrolls, the title and both buttons stay.
+    id: "undo",
+    run: async (page) => {
+      await open(page, "changes=12");
+      await openChat(page, "Vulkan or ROCm");
+      await settle(page, 800);
+      // The chat opens at its bottom, and the reply that changed the files is above the newest one
+      // (A3.2's Continue notice takes room under it): the button is scrolled to, as a person does.
+      // (It shows on hover: then pressed where it is.)
+      const reopen = async () => {
+        const undo = page.getByRole("button", { name: /Undo file changes/ });
+        await undo.scrollIntoViewIfNeeded();
+        await settle(page, 400); // (the chat scrolls smoothly: the press is where the button ends up)
+        await undo.click({ force: true });
+      };
+      await reopen();
+      await keepsItsEnds(page, {
+        role: "alertdialog",
+        title: "Undo this reply's file changes?",
+        buttons: ["Keep changes", "Undo changes"],
+        close: "Keep changes",
+        reopen,
+      });
+    },
+  },
+  {
+    // Studio's question before a cloud video: about ten lines of words and a tick box.
+    id: "confirmrun",
+    run: async (page) => {
+      await open(page);
+      await page.getByRole("tab", { name: /Video/ }).click();
+      await settle(page, 500);
+      await openSheet(page);
+      await sheetRow(page, /Veo 3.1/).click();
+      await settle(page, 500);
+      await typePrompt(page);
+      await settle(page, 400);
+      const reopen = () => page.getByRole("button", { name: "Create", exact: true }).click();
+      await reopen();
+      await keepsItsEnds(page, { role: "alertdialog", title: "Make this video?", buttons: ["Cancel", "Make video"], close: "Cancel", reopen });
+    },
+  },
+  {
+    // Studio's settings panel (a SlideOver: a column as tall as the window, its body scrolls), with
+    // Advanced opened (its long list of controls, which the `sr-only` descriptions are among): its
+    // title and Close are in the window, and it does not scroll as a whole (the check at the end of
+    // each state notes a dialog that does).
+    id: "slideover",
+    run: async (page) => {
+      await open(page);
+      await settle(page, 500);
+      const reopen = async () => {
+        await openSettings(page);
+        // (Advanced stays open once opened: it is a saved preference, and a second press closes it.)
+        const advanced = page.getByRole("button", { name: /^Advanced/ });
+        if ((await advanced.getAttribute("aria-expanded")) !== "true") await advanced.click();
+        await settle(page, 400);
+      };
+      await reopen();
+      await keepsItsEnds(page, { title: "Settings", buttons: ["Close"], close: "Close", reopen });
+    },
+  },
+  {
+    // Settings → Reverse engineering → Download: the longest of the questions (terms and four licence
+    // links), over the Settings dialog.
+    id: "reverse",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.keyboard.press("Control+,");
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await settings.waitFor();
+      await settings.getByRole("tab", { name: "Reverse engineering" }).click();
+      await settle(page, 700);
+      const reopen = () => settings.locator("li").filter({ hasText: "Ghidra" }).first().getByRole("button", { name: /Download/ }).click();
+      await reopen();
+      await keepsItsEnds(page, {
+        role: "alertdialog",
+        title: "Download rea and Ghidra?",
+        buttons: ["Cancel", "Accept and download"],
+        close: "Cancel",
+        reopen,
+      });
+    },
+  },
+  {
+    // First run is a card taller than a zoomed window: it starts at the top and scrolls.
+    id: "firstrun",
+    run: async (page) => {
+      await page.goto(`${BASE}?firstrun=models`, { waitUntil: "networkidle" });
+      await page.getByRole("heading", { level: 1 }).waitFor();
+      await settle(page, 900);
+      await insideWindow(page, page.getByRole("heading", { level: 1 }), "the first run's heading");
+      const last = page.getByRole("button", { name: "Use Ollama, LM Studio or another server" });
+      await last.scrollIntoViewIfNeeded();
+      await insideWindow(page, last, "the first run's last button");
+      await page.locator(".app-backdrop").evaluate((el) => {
+        el.scrollTop = 0;
+      });
+      await settle(page, 300);
+    },
+  },
+];
+for (const state of ZOOM_STATES) {
+  for (const size of TALK_SIZES) {
+    SCREENS.push({
+      id: `e1-zoom150-${state.id}-${size.tag}`,
+      name: `e1-zoom150-${state.id}-${size.tag}`,
+      viewport: size.viewport,
+      zoom: ZOOM_150,
+      platform: "Win32",
+      run: async (page) => {
+        await state.run(page);
+        await dialogsInsideWindow(page);
+      },
+    });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("e1-")) NOT_STUDIO.add(screen.id);
 
 // [0.5.0 A8.2] Settings -> Voice -> Talk -> *How long a pause ends my turn*, at the three sizes: as
 // the page opens (Normal chosen), and after a click on Long (the mock answers voice_set_prefs). The
@@ -1157,9 +1673,13 @@ const measure = (page) =>
     for (const screen of SCREENS) {
       // An id ending in "*" takes every screen whose id starts with what comes before it.
       if (ONLY && !ONLY.some((o) => (o.endsWith("*") ? screen.id.startsWith(o.slice(0, -1)) : o === screen.id))) continue;
+      // [0.5.0 E1.1] A page zoomed to `zoom` in a window of `size`: laid out in a window `zoom`
+      // times smaller, drawn `zoom` times larger (see --zoom at the top).
+      const zoom = screen.zoom ?? ZOOM;
+      const size = screen.viewport ?? { width: 1280, height: 800 };
       const context = await browser.newContext({
-        viewport: screen.viewport ?? { width: 1280, height: 800 },
-        deviceScaleFactor: SCALE,
+        viewport: { width: Math.round(size.width / zoom), height: Math.round(size.height / zoom) },
+        deviceScaleFactor: SCALE * zoom,
         colorScheme: theme,
         reducedMotion: screen.motion ? "no-preference" : "reduce",
       });
@@ -1174,7 +1694,8 @@ const measure = (page) =>
       const row = { id: screen.id, theme, unhandled: [], sideways: false, share: NaN, error: null };
       try {
         await screen.run(page);
-        const file = path.join(OUT, `${screen.name}-${theme}.png`);
+        const zoomed = screen.zoom === undefined && ZOOM !== 1 ? `-zoom${Math.round(ZOOM * 100)}` : "";
+        const file = path.join(OUT, `${screen.name}${zoomed}-${theme}.png`);
         if (screen.element) await page.locator(screen.element).screenshot({ path: file });
         else await page.screenshot({ path: file });
         written.push(file);
@@ -1183,6 +1704,11 @@ const measure = (page) =>
         row.sideways = m.sideways;
         row.share = m.share;
         if (row.unhandled.length) problems.push(`${screen.name} (${theme}): unhandled ${row.unhandled.join(", ")}`);
+        // [0.5.0 E1.1] What the run found wrong (note): the picture is taken, the table fails.
+        if (page.notes?.length) {
+          row.error = page.notes.join("; ");
+          problems.push(`${screen.name} (${theme}): ${row.error}`);
+        }
       } catch (e) {
         row.error = e.message.split("\n")[0];
         problems.push(`${screen.name} (${theme}): ${row.error}`);
