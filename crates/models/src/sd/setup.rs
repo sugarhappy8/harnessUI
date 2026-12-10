@@ -3336,6 +3336,59 @@ mod tests {
         );
     }
 
+    /// The weights in the other format, in the folders a diffusers-style repository keeps its two
+    /// transformers in (`transformer/` and `unconditional_transformer/`), are offered as GGUF ones
+    /// are: the offer does not hold on to one format or to a quantisation label.
+    #[test]
+    fn safetensors_files_in_folders_beside_each_other_are_offered_too() {
+        let main = Main {
+            facts: ideogram_file(BARE, FileFormat::Safetensors),
+            ..lone(
+                SdVersion::Ideogram4,
+                "transformer/diffusion_pytorch_model.safetensors",
+            )
+        };
+        let second = rf(
+            "unconditional_transformer/diffusion_pytorch_model.safetensors",
+            GB5,
+        );
+        let listing = [main.file.clone(), second.clone()];
+        let plan = |header: FileFacts| {
+            plan_given(
+                &main,
+                "ideogram4",
+                With {
+                    listing: &listing,
+                    listing_facts: BTreeMap::from([(second.path.clone(), header)]),
+                    ..With::default()
+                },
+            )
+        };
+        assert_eq!(
+            offered(&plan(ideogram_file(BARE, FileFormat::Safetensors))),
+            Some(second.path.as_str())
+        );
+        // A GGUF file does not go with them.
+        assert_eq!(offered(&plan(ideogram_file(BARE, FileFormat::Gguf))), None);
+    }
+
+    #[test]
+    fn folders_are_counted_in_steps_through_the_repository() {
+        for (a, b, steps) in [
+            ("a.gguf", "b.gguf", 0),
+            ("x/a.gguf", "x/b.gguf", 0),
+            ("a.gguf", "x/a.gguf", 1),
+            ("x/y/a.gguf", "x/a.gguf", 1),
+            ("diffusion/cond/a.gguf", "diffusion/uncond/a.gguf", 2),
+            ("transformer/a.gguf", "unconditional_transformer/a.gguf", 2),
+            ("x/y/a.gguf", "z/a.gguf", 3),
+            ("a/b/c/d.gguf", "a/e/f/g.gguf", 4),
+        ] {
+            assert_eq!(folder_distance(a, b), steps, "{a} {b}");
+            assert_eq!(folder_distance(b, a), steps, "{b} {a}");
+        }
+    }
+
     #[test]
     fn a_file_that_is_the_second_file_itself_or_was_replaced_has_no_pair_to_offer() {
         let others = [("diffusion/uncond/ideogram4-Q8_0.gguf", GB5, Some(BARE))];
