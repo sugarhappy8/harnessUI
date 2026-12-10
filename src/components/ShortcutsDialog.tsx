@@ -2,31 +2,84 @@ import { useEffect, useId, useState } from "react";
 import { Dialog } from "radix-ui";
 import { X } from "lucide-react";
 import * as ipc from "../lib/ipc";
-import { isMac } from "../lib/shortcut";
-import { DICTATE, STUDIO_NAV, STUDIO_VIEWER_KEYS, VOICE_NAV } from "../lib/words";
+import { isMac, shortcutKeys } from "../lib/shortcut";
+import { DICTATE, SHORTCUT_WORDS, STUDIO_NAV, STUDIO_VIEWER_KEYS, VOICE_NAV } from "../lib/words";
 
-const MOD = isMac ? "⌘" : "Ctrl";
+/** [0.5.0 B20.3] One group of the sheet: a heading and the table under it. A row is its keys,
+ *  written as `shortcutKeys` reads them ("Mod+B", "Enter"), and what they do. */
+interface Group {
+  title: string;
+  rows: readonly (readonly [spec: string, what: string])[];
+  /** The stop hotkey's row follows the rows: its keys are the ones set in Settings. */
+  stopHotkey?: true;
+}
 
-const ROWS: [string, string][] = [
-  [`${MOD} N`, "New chat"],
-  [`${MOD} K`, "Search chats"],
-  [`${MOD} L`, "Focus the message box"],
-  [`${MOD} M`, "Models"],
-  [`${MOD} G`, STUDIO_NAV.name],
-  [`${MOD} J`, VOICE_NAV.name],
-  [`${MOD} B`, "Show or hide the chat list"],
-  [`${MOD} ,`, "Settings"],
-  [`${MOD} /`, "This list"],
-  ["Enter", "Send (Shift+Enter: new line)"],
-  // [0.4.0 B2] Held while the message box (or Voice's box) has the keyboard.
-  [`${MOD} Shift Space`, DICTATE.shortcutRow],
-  ["Esc", "Stop the reply and any running tool"],
+const GROUPS: readonly Group[] = [
+  {
+    title: SHORTCUT_WORDS.groups.anywhere,
+    rows: [
+      ["Mod+M", "Models"],
+      ["Mod+G", STUDIO_NAV.name],
+      ["Mod+J", VOICE_NAV.name],
+      ["Mod+,", "Settings"],
+      ["Mod+/", "This list"],
+    ],
+    stopHotkey: true,
+  },
+  {
+    title: SHORTCUT_WORDS.groups.chat,
+    rows: [
+      ["Mod+N", "New chat"],
+      ["Mod+K", "Search chats"],
+      ["Mod+L", "Focus the message box"],
+      ["Mod+B", "Show or hide the chat list"],
+      ["Enter", "Send (Shift+Enter: new line)"],
+      // [0.4.0 B2] Held while the message box (or Voice's box) has the keyboard.
+      ["Mod+Shift+Space", DICTATE.shortcutRow],
+      ["Esc", "Stop the reply and any running tool"],
+    ],
+  },
+  { title: SHORTCUT_WORDS.groups.studio, rows: [["Enter", SHORTCUT_WORDS.studioCreate]] },
+  {
+    title: SHORTCUT_WORDS.groups.voice,
+    rows: [
+      ["Mod+Enter", SHORTCUT_WORDS.voiceClip],
+      ["Esc", SHORTCUT_WORDS.talkEnd],
+    ],
+  },
+  { title: STUDIO_VIEWER_KEYS.title, rows: STUDIO_VIEWER_KEYS.rows },
 ];
 
-/** The keyboard shortcut sheet. */
+/** A shortcut's keys as key caps, joined by "+". Each "+" belongs to the cap after it, so a chord
+ *  too long for its column (the stop hotkey is whatever the person set) breaks before a "+". */
+function Keys(props: { keys: readonly string[] }) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-y-1">
+      {props.keys.map((key, i) => (
+        <span key={i} className="inline-flex items-center">
+          {i > 0 && <span className="px-1 text-fg-muted">+</span>}
+          <kbd className="rounded border border-border bg-bg-muted px-1.5 py-0.5 font-mono text-[11px]">{key}</kbd>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function Row(props: { keys: readonly string[] | null; what: string }) {
+  return (
+    <tr className="border-b border-border last:border-0">
+      <td className="py-1.5 pr-4 align-top">
+        {props.keys ? <Keys keys={props.keys} /> : <span className="text-xs text-fg-muted">not set</span>}
+      </td>
+      <td className="py-1.5 align-top">{props.what}</td>
+    </tr>
+  );
+}
+
+/** The keyboard shortcut sheet: the keys in groups, each under its heading. */
 export function ShortcutsDialog(props: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const [hotkey, setHotkey] = useState<string | null>(null);
-  const viewerKeys = useId();
+  const headings = useId();
   useEffect(() => {
     if (props.open && ipc.isTauri())
       void ipc
@@ -38,9 +91,9 @@ export function ShortcutsDialog(props: { open: boolean; onOpenChange: (open: boo
     <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
-        {/* The list is taller than a small window (it gained Voice's row in 0.3.0): it scrolls
-            inside the dialog, so its title, Close and last rows can always be reached. */}
-        <Dialog.Content className="fixed top-1/2 left-1/2 max-h-[92vh] w-[28rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-border bg-surface p-5 shadow-pop">
+        {/* The list is taller than a small window (Voice's row in 0.3.0, the groups in 0.5.0): it
+            scrolls inside the dialog, so its title, Close and last rows can always be reached. */}
+        <Dialog.Content className="fixed top-1/2 left-1/2 max-h-[92vh] w-[34rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-border bg-surface p-5 shadow-pop">
           <div className="mb-3 flex items-center justify-between">
             <Dialog.Title className="font-semibold">Keyboard shortcuts</Dialog.Title>
             <Dialog.Close aria-label="Close" className="text-fg-muted hover:text-fg">
@@ -48,35 +101,34 @@ export function ShortcutsDialog(props: { open: boolean; onOpenChange: (open: boo
             </Dialog.Close>
           </div>
           <Dialog.Description className="sr-only">Keyboard shortcuts in this app</Dialog.Description>
-          <table className="w-full text-sm">
-            <tbody>
-              {ROWS.map(([k, what]) => (
-                <tr key={k} className="border-b border-border last:border-0">
-                  <td className="py-1.5 pr-4 font-mono text-xs whitespace-nowrap">{k}</td>
-                  <td className="py-1.5">{what}</td>
-                </tr>
-              ))}
-              <tr>
-                <td className="py-1.5 pr-4 font-mono text-xs whitespace-nowrap">
-                  {hotkey ? hotkey.replace(/\+/g, " ") : "not set"}
-                </td>
-                <td className="py-1.5">Stop from anywhere, even when another app is in front (change it in Settings)</td>
-              </tr>
-            </tbody>
-          </table>
-          <h3 id={viewerKeys} className="mt-4 mb-1 text-sm font-semibold">
-            {STUDIO_VIEWER_KEYS.title}
-          </h3>
-          <table aria-labelledby={viewerKeys} className="w-full text-sm">
-            <tbody>
-              {STUDIO_VIEWER_KEYS.rows.map(([k, what]) => (
-                <tr key={k} className="border-b border-border last:border-0">
-                  <td className="py-1.5 pr-4 font-mono text-xs whitespace-nowrap">{k}</td>
-                  <td className="py-1.5">{what}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="space-y-4">
+            {GROUPS.map((group, g) => (
+              <section key={group.title}>
+                <h3 id={`${headings}-${g}`} className="mb-1 text-sm font-semibold">
+                  {group.title}
+                </h3>
+                {/* One width for the keys in every group, so what they do lines up down the sheet; it
+                    holds the stop hotkey's default, Control+Alt+Backspace, on one line. */}
+                <table aria-labelledby={`${headings}-${g}`} className="w-full table-fixed text-sm">
+                  <colgroup>
+                    <col className="w-56" />
+                    <col />
+                  </colgroup>
+                  <tbody>
+                    {group.rows.map(([spec, what], i) => (
+                      <Row key={i} keys={shortcutKeys(spec, isMac)} what={what} />
+                    ))}
+                    {group.stopHotkey && (
+                      <Row
+                        keys={hotkey ? hotkey.split("+") : null}
+                        what="Stop from anywhere, even when another app is in front (change it in Settings)"
+                      />
+                    )}
+                  </tbody>
+                </table>
+              </section>
+            ))}
+          </div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
