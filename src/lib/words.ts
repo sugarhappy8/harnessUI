@@ -565,8 +565,14 @@ export const HELP = {
   saveMemory: "Lets the model remember more in the same memory. Answers may be slightly less accurate.",
   keepInMemory:
     "Stops the computer from moving the model out of memory, so replies don't pause after a break. Other programs get less memory. Not recommended with 16 GB or less.",
+  // [0.5.0 D1.1] Faster replies (n-gram speculation), the row after Keep the model in memory.
+  fasterReplies:
+    "Guesses the next words from text already in the chat. It can speed up rewriting a file and uses almost no extra memory. Changing it reloads the model.",
   thinking: "Longer thinking can give better answers but takes more time.",
 } as const;
+
+// [0.5.0 D1.1] Faster replies: the row's label in Settings for this model (help line: HELP.fasterReplies).
+export const FASTER_REPLIES_LABEL = "Faster replies";
 
 /** The label of the graphics setting; Macs say "Use Apple graphics" (D4). */
 export function gpuLabel(apple: boolean): string {

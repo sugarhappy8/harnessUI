@@ -23,6 +23,7 @@ import {
   customPlacementWords,
   CUSTOM_PLACEMENT_HELP,
   deviceLabel,
+  FASTER_REPLIES_LABEL,
   FIT_WORDS,
   gpuHelp,
   gpuLabel,
@@ -170,6 +171,7 @@ const ALL_DEFAULT: ModelLoadSettings = {
   keepInMemory: "default",
   device: "default",
   thinkingLimit: "default",
+  fasterReplies: "default",
 };
 
 /** Whether the defaults for all models say Automatic for this model. */
@@ -717,6 +719,15 @@ function Controls(props: {
         disabled={disabled}
         onChange={(v) => onChange({ keepInMemory: v as Toggle })}
         help={<p>{HELP.keepInMemory}</p>}
+      />
+      <Field
+        id="model-faster-replies"
+        label={FASTER_REPLIES_LABEL}
+        value={draft.fasterReplies}
+        options={toggle(d.fasterReplies)}
+        disabled={disabled}
+        onChange={(v) => onChange({ fasterReplies: v as Toggle })}
+        help={<p>{HELP.fasterReplies}</p>}
       />
       {picture && (
         <OffloadPicture

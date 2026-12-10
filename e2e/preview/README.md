@@ -23,6 +23,7 @@ never committed: they go to `.cache/preview/` (ignored).
 | `mock/data.ts` | The records, built from `src/components/studio/fixtures/models.ts`: its cloud models, installed models (a generic SDXL model, an untested one, one that needs set-up) and a LoRA; plus an SDXL inpainting model, a second and a third LoRA (one of an unknown model type), Hugging Face hits and repositories (a supported one, an OpenRAIL one, a Lumina 2 one that cannot run, a Wan 2.2 A14B one with 15 quantisations, a LoRA one), set-up plans, finished runs, one local run in progress, chats and a loaded chat model. |
 | `mock/pictures.ts` | Sample pictures, drawn on a canvas per output id (PNG full size, JPEG thumbnails). |
 | `mock/chats.ts` | The chats, one per state of the chat screen (0.3.0), and the reply that is written piece by piece when a message is sent. |
+| `mock/modelSettings.ts` | The facts of Settings for this model (0.5.0 D1.1), answered with `?modelsettings=1`: one model file's choices, what they come to at launch, the fit marks and the picture of where it goes; Save keeps the choices and Reset to defaults forgets them. |
 | `shoot.mjs` | The Playwright script: each screen from a fresh page, driven by clicks and typing; measures each screen. |
 | `pairs.mjs` | One HTML page with each screen's before and after, side by side, in both themes: first the five pairs design 10.5 names for the owner (main view `a`, model sheet `b`, Get models `c`, a result's detail panel `d2`, grid `g`), then every screen. |
 
@@ -63,6 +64,12 @@ goes into the message box with a note to turn the group on, and a second one get
 shows *Whole computer* and *Full access* in words, its widest buttons. `?cloud=1` (0.5.0) makes
 every chat go to a server on the internet, so the header shows the Cloud mark beside the model's
 name: the two together are the widest header there is.
+`?modelsettings=1` (0.5.0 D1.1) gives Settings for this model its facts (`mock/modelSettings.ts`): the
+chat's *Model for this chat* menu then opens the panel, from the settings button of a model, with its
+*Faster replies* row right under *Keep the model in memory*; Save and Reset to defaults keep and
+forget the choices, and a change the loaded model has to restart for turns *Apply and restart* on.
+Left out, the mock answers nothing for the panel, as it always did, so no other screen changes.
+`shoot.mjs --only 'd11-*'` shoots it at the three sizes: as it opens, and with Faster replies On.
 `?real=1` answers Get models with real backend answers captured from Hugging Face
 (`src/components/studio/fixtures/real/`: the search for "qwen image uncensored" and the
 repositories saved there), and `&crash=detail` with it takes the parts out of their plans, so a

@@ -979,6 +979,7 @@ fn diagnostic_load(backend: &str, device: Option<String>) -> load::ResolvedLoad 
         device,
         mmproj: None,
         fine: runtime::FineLaunch::default(),
+        speculation: runtime::Speculation::None,
     }
 }
 

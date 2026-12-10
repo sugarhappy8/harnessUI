@@ -429,6 +429,15 @@ fn validate(launch: &LaunchConfig) -> Result<(), StartError> {
             "the projector path is not valid Unicode".into(),
         ));
     }
+    if launch
+        .speculation
+        .file()
+        .is_some_and(|p| p.to_str().is_none())
+    {
+        return Err(StartError::InvalidConfig(
+            "the speed-up file path is not valid Unicode".into(),
+        ));
+    }
     if launch.port == 0 {
         return Err(StartError::InvalidConfig(
             "the port must be chosen by the app, not 0".into(),
@@ -867,6 +876,40 @@ mod tests {
             }),
             Err(StartError::InvalidConfig(_))
         ));
+    }
+
+    /// 0.5.0 D1: the speed-up file's path (`-md`) is converted lossily like the model's and
+    /// the projector's, so one that is not valid Unicode is refused before anything starts.
+    #[cfg(unix)]
+    #[test]
+    fn a_speedup_file_path_that_is_not_unicode_is_refused() {
+        use std::os::unix::ffi::OsStrExt;
+
+        use crate::Speculation;
+        let bad = PathBuf::from(std::ffi::OsStr::from_bytes(b"/models/mtp-\xff.gguf"));
+        assert!(matches!(
+            validate(&LaunchConfig {
+                speculation: Speculation::Mtp { file: Some(bad) },
+                ..launch()
+            }),
+            Err(StartError::InvalidConfig(_))
+        ));
+        for fine in [
+            Speculation::None,
+            Speculation::Ngram,
+            Speculation::Mtp { file: None },
+            Speculation::Mtp {
+                file: Some(PathBuf::from("/models/mtp-m.gguf")),
+            },
+        ] {
+            assert!(
+                validate(&LaunchConfig {
+                    speculation: fine,
+                    ..launch()
+                })
+                .is_ok()
+            );
+        }
     }
 
     #[test]
