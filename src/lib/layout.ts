@@ -30,6 +30,10 @@ export function listFitsBesidePanel(width: number): boolean {
  *  cut off at the Panel's edge. Like `listFitsAlone`, only a zoomed window is ever this narrow. */
 export const PANEL_COVERS_BELOW = 320 + MIN_CHAT_COLUMN;
 
+/** [0.5.0 E1.1] The media query of the Panel's `max-[42.5rem]` classes, for the page to read
+ *  (usePanelCovers): the chat under a covering Panel is made inert from the same width. */
+export const PANEL_COVERS_QUERY = `(width < ${PANEL_COVERS_BELOW / 16}rem)`;
+
 /** [0.5.0 E1.1] Whether a window `width` wide keeps the chat's column at least `MIN_CHAT_COLUMN`
  *  wide beside the chat list alone: from 616 px. `width` is the page's own (`window.innerWidth`),
  *  which a zoom shrinks: the smallest window, 720 px, is 480 px at 150%, and 576 px at 125%. At

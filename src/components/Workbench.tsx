@@ -9,6 +9,7 @@ import { ContextTab } from "./workbench/ContextTab";
 import { PanelBoundary } from "./CrashNotice";
 import { ICON_BUTTON } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
+import { usePanelCovers } from "../lib/usePanelCovers";
 
 /** The tabs, in order. Each tab is one file in `workbench/`, owned by its feature. */
 const TABS: {
@@ -43,18 +44,26 @@ export function Workbench() {
   // [WW2 R2-19] What had the focus as the panel opened (its Panel button, an artifact's or a
   // pin's button): Close gives the focus back to it, else to the message box, never the page.
   const opener = useRef<HTMLElement | null>(null);
+  // [0.5.0 E1.1] Opened over the chat (a page under 680 px, where the chat goes inert under it:
+  // App.tsx), what had the focus is covered and the focus would fall to the page: it goes to the
+  // selected tab. Beside the chat it stays where it was.
+  const covers = usePanelCovers();
+  const selectedTab = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
     if (!workbench.open) return;
     const now = document.activeElement;
     opener.current = now instanceof HTMLElement && now !== document.body ? now : null;
+    if (covers) selectedTab.current?.focus();
+    // Only as the panel opens: a window that narrows later does not move the keyboard.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workbench.open]);
   if (!workbench.open || chatId === null) return null;
   const close = () => {
     const back = opener.current;
     opener.current = null;
-    // [0.5.0 E1.1] Under 680 px the chat is hidden while the panel covers it (App.tsx), and a hidden
-    // element takes no focus: the panel comes off the page, and the chat is drawn, before the focus
-    // goes back to the button in it that opened the panel (or to the message box).
+    // [0.5.0 E1.1] Under 680 px the chat is inert while the panel covers it (App.tsx), and an inert
+    // element takes no focus: the panel comes off the page, and the chat is no longer inert, before
+    // the focus goes back to the button in it that opened the panel (or to the message box).
     flushSync(closeWorkbench);
     if (back?.isConnected) back.focus();
     else window.dispatchEvent(new Event("app:focus-input"));
@@ -88,6 +97,7 @@ export function Workbench() {
               type="button"
               role="tab"
               aria-selected={t.id === current.id}
+              ref={t.id === current.id ? selectedTab : undefined}
               onClick={() => openWorkbench(t.id)}
               className={TAB}
             >

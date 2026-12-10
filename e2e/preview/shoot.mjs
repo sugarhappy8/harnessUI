@@ -1087,11 +1087,17 @@ const ZOOM_STATES = [
       await page.getByRole("button", { name: "Panel", exact: true }).click();
       await settle(page, 900);
       await insideWindow(page, page.getByRole("button", { name: "Close the panel" }), "Close the panel");
-      // Where the Panel covers the chat (a page 680 px wide or less), the chat under it is off the
-      // page for the keys and for a screen reader: Tab and Shift+Tab never land in it.
-      if (page.viewportSize().width <= 680) {
-        const seen = await page.locator("#composer").evaluate((el) => getComputedStyle(el).visibility);
-        if (seen !== "hidden") note(page, `the chat under the Panel is not hidden (its message box is ${seen})`);
+      // Where the Panel covers the chat (a page under 680 px wide), the chat under it is off the
+      // page for the keys and for a screen reader: Tab and Shift+Tab never land in it. Opening the
+      // Panel puts the keyboard on its selected tab, and Close gives it back to the Panel button,
+      // never the page, with Reduce motion on as here (the harness's default).
+      if (page.viewportSize().width < 680) {
+        const tabName = await page.evaluate(() =>
+          document.activeElement?.getAttribute("role") === "tab" ? document.activeElement.textContent : null,
+        );
+        if (!tabName) note(page, "opening the Panel over the chat left the keyboard off its tabs");
+        const inert = await page.locator("#composer").evaluate((el) => el.closest("[inert]") !== null);
+        if (!inert) note(page, "the chat under the Panel is not inert");
         const inChat = () =>
           page.evaluate(() => {
             const at = document.activeElement;
@@ -1104,6 +1110,16 @@ const ZOOM_STATES = [
             if (where) note(page, `${key} reached "${where}" in the chat under the Panel`);
           }
         }
+        await page.getByRole("button", { name: "Close the panel" }).focus();
+        await page.keyboard.press("Enter");
+        const back = await page.evaluate(() => {
+          const at = document.activeElement;
+          return at && at !== document.body ? at.getAttribute("aria-label") || at.textContent?.trim() || at.tagName : "the page";
+        });
+        if (back !== "Panel") note(page, `Close gave the keyboard to ${back}, not the Panel button`);
+        // Opened again for the picture.
+        await page.getByRole("button", { name: "Panel", exact: true }).click();
+        await settle(page, 900);
         await page.evaluate(() => document.activeElement?.blur?.());
       }
     },

@@ -972,29 +972,70 @@ describe("Studio", () => {
   });
 
   // [0.5.0 E1.1, review] Under 680 px the Panel covers the chat (Workbench.tsx). The chat under it is
-  // hidden then (`invisible`: out of the tab order, and not read by a screen reader), or Shift+Tab
-  // from the Panel's first control lands in a message box nobody can see. jsdom has no media
-  // queries, so this pins the class the media query is in; the preview pictures at 150%
-  // (e1-zoom150-panel-720) check the computed visibility in a real layout.
+  // inert then (out of the tab order, and not read by a screen reader), or Shift+Tab from the
+  // Panel's first control lands in a message box nobody can see. Not hidden by a class: under
+  // Reduce motion every element has a 0.01 ms transition (styles.css), a `visibility` coming back
+  // through it is still hidden when Close gives the focus back, and the focus fell to the page.
+  // `inert` comes off at once. jsdom has no media queries: `matchMedia` answers for the width here;
+  // the preview pictures at 150% (e1-zoom150-panel-720) press Close in a real layout.
   describe("the chat under a Panel that covers it (E1.1)", () => {
-    afterEach(() => useApp.setState({ activeChatId: null, workbench: { open: false, tab: "artifacts" } }));
+    afterEach(() => {
+      useApp.setState({ activeChatId: null, workbench: { open: false, tab: "artifacts" } });
+      vi.unstubAllGlobals();
+    });
     const chatPane = () => screen.getByTestId("chat-view").parentElement as HTMLElement;
-    const hiddenWhenCovered = "max-[42.5rem]:invisible";
+    /** A page `narrow` (under 42.5rem) or not, as the Panel's media query reads it. */
+    const page = (narrow: boolean) => {
+      const listeners = new Set<() => void>();
+      const list = {
+        matches: narrow,
+        addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+        removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+      };
+      vi.stubGlobal(
+        "matchMedia",
+        vi.fn((query: string) => (query === "(width < 42.5rem)" ? list : { ...list, matches: false })),
+      );
+      return (now: boolean) => {
+        list.matches = now;
+        for (const fn of listeners) fn();
+      };
+    };
 
-    it("is invisible below 680 px while the Panel is open on a chat, and plain otherwise", async () => {
+    it("is inert below 680 px while the Panel is open on a chat, and not otherwise", async () => {
+      page(true);
       useApp.setState({ activeChatId: 1, workbench: { open: true, tab: "artifacts" } });
       await renderApp();
-      expect(chatPane().className.split(/\s+/)).toContain(hiddenWhenCovered);
+      expect(chatPane().hasAttribute("inert")).toBe(true);
       act(() => useApp.getState().closeWorkbench());
-      expect(chatPane().className).not.toContain(hiddenWhenCovered);
+      expect(chatPane().hasAttribute("inert")).toBe(false);
       act(() => useApp.getState().openWorkbench("artifacts"));
-      expect(chatPane().className.split(/\s+/)).toContain(hiddenWhenCovered);
+      expect(chatPane().hasAttribute("inert")).toBe(true);
     });
 
-    it("is not hidden for a Panel with no chat to show (it draws nothing then)", async () => {
+    it("is not inert where the Panel is beside it, and follows the window as it narrows or widens", async () => {
+      const set = page(false);
+      useApp.setState({ activeChatId: 1, workbench: { open: true, tab: "artifacts" } });
+      await renderApp();
+      expect(chatPane().hasAttribute("inert")).toBe(false);
+      act(() => set(true));
+      expect(chatPane().hasAttribute("inert")).toBe(true);
+      act(() => set(false));
+      expect(chatPane().hasAttribute("inert")).toBe(false);
+    });
+
+    it("is not inert for a Panel with no chat to show (it draws nothing then)", async () => {
+      page(true);
       useApp.setState({ activeChatId: null, workbench: { open: true, tab: "artifacts" } });
       await renderApp();
-      expect(chatPane().className).not.toContain(hiddenWhenCovered);
+      expect(chatPane().hasAttribute("inert")).toBe(false);
+    });
+
+    it("is never hidden by a class that a transition could hold back", async () => {
+      page(true);
+      useApp.setState({ activeChatId: 1, workbench: { open: true, tab: "artifacts" } });
+      await renderApp();
+      expect(chatPane().className).not.toMatch(/invisible|hidden/);
     });
 
     it("keeps the chat itself in the page: the wrapper takes no box, so the column is as it was", async () => {

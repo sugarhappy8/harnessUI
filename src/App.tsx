@@ -21,6 +21,7 @@ import { followStudio, useStudio } from "./store/studio";
 import { followVoice, useVoice } from "./store/voice";
 import * as ipc from "./lib/ipc";
 import { listFitsBesidePanel, RESIZE_SETTLE_MS, tooNarrowForList } from "./lib/layout";
+import { usePanelCovers } from "./lib/usePanelCovers";
 import { listenInEffect } from "./lib/listen";
 
 /** Puts the cursor in Studio's prompt once Studio is shown (the next frame): the chat's message
@@ -102,6 +103,9 @@ export default function App() {
   // where the window can no longer hold all three, that Panel gives way instead (WW6, below).
   const panelOpen = useApp((s) => s.workbench.open && s.activeChatId !== null);
   const panelShown = panelOpen && chatShown;
+  // [0.5.0 E1.1] The chat under a Panel that covers it (a page under 680 px) is inert (below).
+  const panelCovers = usePanelCovers();
+  const chatCovered = panelOpen && panelCovers;
   const [panelWas, setPanelWas] = useState(panelShown);
   const [foldedForPanel, setFoldedForPanel] = useState(false);
   const [movedBesidePanel, setMovedBesidePanel] = useState(false);
@@ -451,13 +455,16 @@ export default function App() {
               {/* Each pane has its own error boundary: one that fails to draw shows a notice with
                   Try again in its place, and the sidebar and the other panes keep working.
                   [0.5.0 E1.1] Under 42.5rem (680 px: PANEL_COVERS_BELOW in lib/layout.ts) the Panel
-                  covers the chat (Workbench.tsx), and the chat is hidden while it does: out of the
+                  covers the chat (Workbench.tsx), and the chat is inert while it does: out of the
                   tab order and not read by a screen reader, where Shift+Tab from the Panel's first
-                  control landed in a message box nobody could see. The wrapper has no box of its
-                  own (`contents`), so the chat's column is as it was; `visibility` is inherited
-                  through it. The Panel and the "video is ready" notice are its siblings, not in it.
-                  Workbench's Close takes the Panel off the page before it gives the focus back. */}
-              <div className={`contents${panelOpen ? " max-[42.5rem]:invisible" : ""}`}>
+                  control landed in a message box nobody could see. Not `invisible`: under Reduce
+                  motion every element has a 0.01 ms transition (styles.css), so a `visibility`
+                  coming back was still hidden when Close gave the focus back, and the focus fell
+                  to the page; `inert` comes off at once. The wrapper has no box of its own
+                  (`contents`), so the chat's column is as it was. The Panel and the "video is
+                  ready" notice are its siblings, not in it. Workbench's Close takes the Panel off
+                  the page before it gives the focus back. */}
+              <div className="contents" inert={chatCovered}>
                 <PanelBoundary where="chat" fill resetKeys={[activeChatId]}>
                   <ChatView chatListFolded={!sidebarOpen} onShowChatList={showList} />
                 </PanelBoundary>

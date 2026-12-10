@@ -10,6 +10,7 @@ import {
   listFitsBesidePanel,
   MIN_CHAT_COLUMN,
   PANEL_COVERS_BELOW,
+  PANEL_COVERS_QUERY,
   panelWidth,
   tooNarrowForList,
 } from "./layout";
@@ -74,9 +75,14 @@ describe("the Panel in a window too narrow for it and a 360 px column (E1.1)", (
     expect(workbench).toContain("w-[min(46vw,44rem)] min-w-80");
   });
 
-  // The chat under it is hidden in the same media query, so the two change together.
-  it("hides the chat under it from the same width: the class is in App.tsx, and says 42.5rem too", () => {
-    expect(app).toContain("max-[42.5rem]:invisible");
+  // The chat under it is made inert by the same media query, read in the page (usePanelCovers), so
+  // the two change together. Not by a class that hides it: under Reduce motion every element has a
+  // 0.01 ms transition (styles.css), and a `visibility` that comes back through a transition is
+  // still hidden when Close gives the focus back, which then falls to the page.
+  it("makes the chat under it inert from the same width: the query says 42.5rem too", () => {
+    expect(PANEL_COVERS_QUERY).toBe("(width < 42.5rem)");
+    expect(app).toContain("inert={chatCovered}");
+    expect(app).not.toContain("max-[42.5rem]:invisible");
   });
 });
 
