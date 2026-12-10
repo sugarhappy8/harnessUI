@@ -1208,8 +1208,15 @@ const ZOOM_STATES = [
       await open(page, "changes=12");
       await openChat(page, "Vulkan or ROCm");
       await settle(page, 800);
-      // (The button shows on hover: pressed where it is.)
-      const reopen = () => page.getByRole("button", { name: /Undo file changes/ }).click({ force: true });
+      // The chat opens at its bottom, and the reply that changed the files is above the newest one
+      // (A3.2's Continue notice takes room under it): the button is scrolled to, as a person does.
+      // (It shows on hover: then pressed where it is.)
+      const reopen = async () => {
+        const undo = page.getByRole("button", { name: /Undo file changes/ });
+        await undo.scrollIntoViewIfNeeded();
+        await settle(page, 400); // (the chat scrolls smoothly: the press is where the button ends up)
+        await undo.click({ force: true });
+      };
       await reopen();
       await keepsItsEnds(page, {
         role: "alertdialog",
