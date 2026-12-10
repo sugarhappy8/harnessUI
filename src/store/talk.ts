@@ -547,6 +547,12 @@ export const useTalk = create<TalkState>()((set, get) => {
     talkFollow(true);
     const c = new AbortController();
     ctrl = c;
+    // [0.5.0 A8.2] Settings → Voice not read yet (the read made when the chat was drawn failed, or
+    // is still on its way): once more here, so a saved Short or Long is not forgotten. If it
+    // cannot be read, the pause is Normal and Talk listens all the same.
+    const voice = useVoice.getState();
+    if (voice.prefs === null) await voice.refreshPrefs().catch((e: unknown) => console.warn("Talk: Settings → Voice could not be read", e));
+    if (c.signal.aborted || epoch !== mine) return;
     let l: Listener;
     try {
       l = await makeListener((e) => onEvent(mine, e), {

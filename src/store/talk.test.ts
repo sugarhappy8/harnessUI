@@ -514,10 +514,53 @@ describe("the pause that ends a turn (A8.2)", () => {
     expect(fake().opts.vad).toEqual({});
   });
 
-  it("uses the normal pause while Settings → Voice has not been read", async () => {
+  it("reads Settings → Voice when they have not been read, so the saved choice is used", async () => {
+    // Voice's models were read, its settings were not (the read made when the chat was drawn
+    // failed): Talk reads them itself before it listens.
+    vi.mocked(voiceApi.voicePrefs).mockClear();
+    vi.mocked(voiceApi.voicePrefs).mockResolvedValue({ ...PREFS, talkPause: "long" });
     expect(useVoice.getState().prefs).toBeNull();
     await talk();
-    expect(fake().opts.vad).toEqual({});
+    expect(voiceApi.voicePrefs).toHaveBeenCalledTimes(1);
+    expect(useVoice.getState().prefs?.talkPause).toBe("long");
+    expect(fake().opts.vad).toEqual({ endMs: 1400, endWindowMs: 1500 });
+  });
+
+  it("does not read Settings → Voice again when they have been read", async () => {
+    useVoice.setState({ prefs: { ...PREFS, talkPause: "short" } });
+    vi.mocked(voiceApi.voicePrefs).mockClear();
+    await talk();
+    expect(voiceApi.voicePrefs).not.toHaveBeenCalled();
+    expect(fake().opts.vad).toEqual({ endMs: 600, endWindowMs: 700 });
+  });
+
+  it("uses the normal pause, and still listens, when Settings → Voice cannot be read", async () => {
+    vi.mocked(voiceApi.voicePrefs).mockClear();
+    vi.mocked(voiceApi.voicePrefs).mockRejectedValue(new Error("the settings could not be read"));
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      await talk();
+      expect(voiceApi.voicePrefs).toHaveBeenCalledTimes(1);
+      expect(useVoice.getState().prefs).toBeNull();
+      expect(fake().opts.vad).toEqual({});
+      expect(warned).toHaveBeenCalledTimes(1);
+    } finally {
+      warned.mockRestore();
+    }
+  });
+
+  it("opens no microphone for a Talk that ended while Settings → Voice was being read", async () => {
+    let answer!: (prefs: typeof PREFS) => void;
+    vi.mocked(voiceApi.voicePrefs).mockReturnValue(new Promise<typeof PREFS>((resolve) => (answer = resolve)));
+    const started = useTalk.getState().start();
+    await flush();
+    expect(phase()).toBe("checking");
+    useTalk.getState().end();
+    answer({ ...PREFS, talkPause: "long" });
+    await started;
+    await flush();
+    expect(phase()).toBe("off");
+    expect(fakes).toHaveLength(0);
   });
 
   it("uses the normal pause for saved settings that name none (an older build's)", async () => {
