@@ -33,7 +33,9 @@ export const PANEL_COVERS_BELOW = 320 + MIN_CHAT_COLUMN;
 /** [0.5.0 E1.1] Whether a window `width` wide keeps the chat's column at least `MIN_CHAT_COLUMN`
  *  wide beside the chat list alone: from 616 px. `width` is the page's own (`window.innerWidth`),
  *  which a zoom shrinks: the smallest window, 720 px, is 480 px at 150%, and 576 px at 125%. At
- *  100% the window is never narrower than 720 px, so this is only ever false in a zoomed window. */
+ *  100% the window is never narrower than 720 px, so this is only ever false in a zoomed window.
+ *  B1.2 (docs/dev/0.5.0/chat-design.md) folds the list under `LIST_FOLD_WIDTH` = 800 px, which
+ *  includes every width this one folds for. */
 export function listFitsAlone(width: number): boolean {
   return width - CHAT_LIST_WIDTH >= MIN_CHAT_COLUMN;
 }

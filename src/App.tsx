@@ -167,7 +167,9 @@ export default function App() {
   // the window was this narrow: that list stays until the window is wide enough and then narrow
   // again. The width is measured once the size has settled, as the Panel's is (above), and a resize
   // never shows the list: Show chats does. At 100% the window is never under 720 px, so none of this
-  // happens there.
+  // happens there. (B1.2, docs/dev/0.5.0/chat-design.md, plans the same fold for every window under
+  // 800 px, with its own states for the list the app folded and the list the person showed; when it
+  // is built it covers this one, and the width rule here can go.)
   const [narrow, setNarrow] = useState(() => !listFitsAlone(window.innerWidth));
   const [listAskedWhenNarrow, setListAskedWhenNarrow] = useState(false);
   if (!narrow && listAskedWhenNarrow) setListAskedWhenNarrow(false);
