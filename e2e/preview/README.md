@@ -261,10 +261,10 @@ plan, as a Windows computer: `chat` (the widest header: *Whole computer*, *Full 
 Cloud mark, with `?approval=fullAccess&cloud=1`), `gate` (a chat on another model than the loaded
 one: Load and Continue above the message box), `tools` (the same with a long model name, and the
 tool cards), `panel`, `welcome`, `list` (the chat list shown with *Show chats*, where a window
-too narrow for it has folded it), `studio`, `voice`, `models`, `settings`, `shortcuts` (with its
-three zoom rows), `sysprompt` (the chat's System prompt), `undo` (the question before *Undo file
-changes* over a reply that changed twelve files, `?changes=12`), `confirmrun` (Studio's *Make this
-video?*), `reverse` (Settings → Reverse engineering → Download, `reverse_status` in the mock: nothing
+too narrow for it has folded it), `studio`, `studiogrid`, `voice`, `models`, `settings`,
+`shortcuts` (with its three zoom rows), `sysprompt` (the chat's System prompt), `undo` (the
+question before *Undo file changes* over a reply that changed twelve files, `?changes=12`),
+`confirmrun` (Studio's *Make this video?*), `reverse` (Settings → Reverse engineering → Download, `reverse_status` in the mock: nothing
 installed), `slideover` (Studio's settings panel with Advanced open) and `firstrun`
 (`?firstrun=models`): `--only 'e1-*'`, or `'e1-zoom150-chat-*'`.
 Each run notes what a person needs and cannot reach, and the table fails for it under `--strict`
@@ -278,8 +278,14 @@ every state each open dialog is wholly inside the window, whichever it is, and n
 nothing in it to scroll to (a dialog that is a scroll container whose children all end inside its
 box, yet has room to scroll: what the `sr-only` labels in the settings panel's body did to the
 base-layer rule before it left the columns alone; `slideover` is where it shows). Where the Panel
-covers the chat (a page 680 px wide or less, `panel` at 720x480) the run presses Tab and
-Shift+Tab and notes a stop in the chat under it, and that the chat is `visibility: hidden`.
+covers the chat (a page under 680 px wide, `panel` at 720x480) the run notes that the keyboard is
+not on one of its tabs as it opens, that the chat under it is not `inert`, a stop of Tab or
+Shift+Tab in that chat, and, after Enter on *Close the panel*, that the keyboard is not back on
+the *Panel* button (the harness runs with Reduce motion on, where a transition held it back once).
+`studio` notes that Studio's pictures have under 160 px of the window's height in what scrolls
+them, and that its newest card shows under 120 px of itself when scrolled to; `studiogrid` (the
+grid in Select mode) notes the same room, a tile's box that cannot be clicked, and a Selection
+bar that cannot be scrolled into the window; `voice` notes that its clips have under 64 px.
 A window under 616 px for the page starts without the chat list (Show chats shows it), so the
 helpers of `shoot.mjs` show it themselves where a screen picks a chat from it (`showList`), and
 open Settings and Models by their keys where there is no list to press.

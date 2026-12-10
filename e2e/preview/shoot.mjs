@@ -941,8 +941,10 @@ for (const screen of SCREENS) if (screen.id.startsWith("f3-")) NOT_STUDIO.add(sc
 // A run notes what a person needs and cannot reach, and the table fails for it under --strict
 // (the picture is still taken): the close button of a dialog (which is then pressed, and the dialog
 // opened again for the picture), the chat header's Whole computer, Full access and Cloud mark, the
-// message box and its Send, Studio's and Voice's Get models and Create, the Panel's Close, and the
-// first run's heading and last button. The states `sysprompt`, `undo`, `confirmrun` and `reverse`
+// message box and its Send, Studio's and Voice's Get models and Create, the Panel's Close (and,
+// where it covers the chat, the keyboard on its tab and back on the Panel button after Close), the
+// room Studio's pictures and Voice's clips have, a tile's box in Select mode, and the first run's
+// heading and last button. The states `sysprompt`, `undo`, `confirmrun` and `reverse`
 // open the dialogs that are taller than a small zoomed window (the System prompt, the question
 // before Undo file changes with a long list, Make this video?, and Reverse engineering's download
 // question) and note that their title and both buttons are on screen. At the end of every state,
@@ -968,6 +970,21 @@ async function insideWindow(page, locator, what) {
       `${what} is cut off: ${Math.round(box.x)},${Math.round(box.y)} ${Math.round(box.width)}x${Math.round(box.height)} in a window of ${width}x${height}`,
     );
   }
+}
+
+/** Notes, for the table, that Studio's pictures have under 160 px of the window's height when
+ *  scrolled to: what scrolls them (their own scroller, or in a short window the column with the
+ *  composer) is measured, so a layout change cannot shrink it unseen. With the composer held
+ *  under them they had 31 px at 150% in the smallest window. */
+async function picturesRoom(page) {
+  const room = await page.evaluate(() => {
+    const column = document.querySelector("[data-results]");
+    if (!column) return null;
+    const box = getComputedStyle(column).overflowY !== "visible" ? column : column.querySelector("main");
+    return box ? box.clientHeight : null;
+  });
+  if (room === null) note(page, "Studio's results are not on screen");
+  else if (room < 160) note(page, `Studio's pictures have ${Math.round(room)} px of the window's height, under 160 px`);
 }
 
 /** Each dialog that is open (its own box: not a popover, which is not `fixed`) is wholly inside the
@@ -1150,6 +1167,50 @@ const ZOOM_STATES = [
       await settle(page, 500);
       await insideWindow(page, page.getByRole("button", { name: "Get models" }), "Get models");
       await insideWindow(page, page.getByRole("button", { name: "Create", exact: true }), "Create");
+      await picturesRoom(page);
+      // The newest card, scrolled to, shows at least 120 px of itself; then back to where it opened.
+      const seen = await page.evaluate(() => {
+        const cards = document.querySelectorAll("[data-run-card]");
+        const card = cards[cards.length - 1];
+        if (!card) return null;
+        // What scrolls the cards (as picturesRoom), scrolled so the card starts at its top.
+        const column = document.querySelector("[data-results]");
+        const box = getComputedStyle(column).overflowY !== "visible" ? column : column.querySelector("main");
+        const was = box.scrollTop;
+        const top = box.getBoundingClientRect().top;
+        box.scrollTop += card.getBoundingClientRect().top - top;
+        const r = card.getBoundingClientRect();
+        const shown = Math.min(r.bottom, window.innerHeight, box.getBoundingClientRect().bottom) - Math.max(r.top, top);
+        box.scrollTop = was;
+        return shown;
+      });
+      if (seen !== null && seen < 120) note(page, `the newest card shows ${Math.round(seen)} px of itself when scrolled to, under 120 px`);
+    },
+  },
+  {
+    // The grid in Select mode: the pictures have room, and a tile's box can be clicked (the bar of
+    // actions held at the top covered the strip of tiles that showed at 150% in the smallest window).
+    id: "studiogrid",
+    run: async (page) => {
+      await open(page);
+      await page.getByRole("button", { name: "Grid" }).click();
+      await settle(page, 600);
+      await picturesRoom(page);
+      await page.getByRole("button", { name: "Select", exact: true }).click();
+      await settle(page, 400);
+      for (const id of ["coast-o2", "coast-o3"]) {
+        try {
+          await page.locator(`[data-output-tile="${id}"] [role=checkbox]`).click({ timeout: 3000 });
+        } catch {
+          note(page, `the box of the tile ${id} cannot be clicked in Select mode`);
+        }
+        await settle(page, 200);
+      }
+      // In a short window the bar scrolls with the tiles: it is reached by scrolling back to it.
+      const bar = page.getByRole("toolbar", { name: "Selection" });
+      await bar.scrollIntoViewIfNeeded();
+      await settle(page, 300);
+      await insideWindow(page, bar, "the Selection bar");
     },
   },
   {
@@ -1161,6 +1222,11 @@ const ZOOM_STATES = [
       await settle(page, 1000);
       await insideWindow(page, page.getByRole("button", { name: "Get models" }), "Get models");
       await insideWindow(page, page.getByRole("button", { name: "Create", exact: true }), "Create");
+      // The clips keep the room they have at 150% in the smallest window, 75 px (a known limit:
+      // the composer stays on screen under them, and they scroll in what is left), so a layout
+      // change cannot shrink it unseen.
+      const room = await page.locator("[data-voice-view] main").evaluate((el) => el.clientHeight);
+      if (room < 64) note(page, `Voice's clips have ${Math.round(room)} px of the window's height, under 64 px`);
     },
   },
   {
