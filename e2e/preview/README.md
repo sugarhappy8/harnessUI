@@ -221,6 +221,14 @@ Chromium on a Mac says `MacIntel` by itself. No other screen sets it. The init s
 only what the page reads; the fonts and the window are the host's, so a Mac shot shows the Mac's
 words and keys, not how a real Mac draws them.
 
+## Refresh catalog refused (0.5.0)
+
+`?catalog=newer-app`: *Settings → General → Model catalog → Refresh catalog* finds a release whose
+catalog is made for a newer harnessUI, and the notice under the button says so, as the backend
+refuses it. Left out, Refresh catalog answers that the catalog is up to date. The
+`f3-catalog-newer-app-*` screens of `shoot.mjs` take the notice at 1200x800, 1024x768 and
+720x480: `--only 'f3-catalog-*'`.
+
 ## Run it
 
 From the repo, with `node_modules` installed:
