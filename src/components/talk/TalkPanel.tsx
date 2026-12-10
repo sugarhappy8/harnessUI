@@ -1,11 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AudioLines, Boxes, Download, Mic, type LucideIcon } from "lucide-react";
+import { useApprovalMode, type ApprovalModeName } from "../../lib/approvalMode";
 import { TALK } from "../../lib/words";
-import { useApp } from "../../store/app";
+import { toErrorInfo, useApp } from "../../store/app";
 import { useDictate } from "../../store/dictate";
 import { useDownloads } from "../../store/downloads";
 import { useTalk, type TalkNeed, type TalkNeedKind, type TalkPause, type TalkPhase } from "../../store/talk";
 import { useVoice } from "../../store/voice";
+import { MODE_LOOK } from "../AllowAllButton";
 import { DictateLine } from "../MicButton";
 import { progressWords } from "../studio/DownloadState";
 import { COMPOSER_CHIP } from "../studio/styles";
@@ -21,6 +23,14 @@ import { TalkCircle } from "./TalkCircle";
 // and why, what Talk needs), in one live region kept for the panel's whole life. The short-lived
 // phases ("Hearing you", "Turning your speech into text") are shown but not said: they come and
 // go with each word, and a voice saying them would be heard by the open microphone.
+//
+// [0.5.0 A10] Talk sends what it hears without a check, so in a chat set to Allow all or Full access
+// what is heard can run commands with no question. While the chat is in either, the panel says so
+// in a line of its own, in the mode's colour, with a button that puts the chat back in Ask first;
+// the first Listening says the line aloud once. The line under the box, where the mode shows, is
+// Talk's hint while Talk is on, so the panel has to carry it. Talk started on the first screen has
+// no chat until its first send makes one, in the mode every chat starts in: the line shows that
+// mode, without the button (there is no chat to put back in Ask first yet).
 
 /** The panel's buttons: the chat box's own chip (as its *Don't send*). */
 const BUTTON = `${COMPOSER_CHIP} px-3 font-medium`;
@@ -53,6 +63,37 @@ export function talkHint(phase: TalkPhase, pausedBy: TalkPause | null): string {
   return TALK.hint;
 }
 
+/** [0.5.0 A10] The line for a chat that asks less than Ask first; `null` in Ask first. */
+function modeWarning(mode: ApprovalModeName): string | null {
+  if (mode === "fullAccess") return TALK.fullAccessWarning;
+  if (mode === "allowAll") return TALK.allowAllWarning;
+  return null;
+}
+
+/** What a screen reader has been told by the panel's one live region. */
+interface Told {
+  /** The line it was told last. */
+  line: string;
+  /** The warning that went with that line, if one did. */
+  warning: string | null;
+  /** The warning it was last told, until none applies: a warning is told once, with the first
+   *  Listening it is on screen for, and again only if it comes back or turns into the other one. */
+  warned: string | null;
+}
+
+/** What the live region says now: the line, but only in the phases a screen reader is told about
+ *  (the others keep what it was told last), and the mode's warning with the first Listening that
+ *  has one (A10), then not again. When the chat is back in Ask first, nothing of the warning is
+ *  left to be read. Returns `was` itself when nothing changes. */
+function toldNow(was: Told, phase: TalkPhase, line: string, warning: string | null): Told {
+  // No warning applies: none is left in what was said, and one that comes back is said again.
+  const base = warning === null && (was.warning !== null || was.warned !== null) ? { ...was, warning: null, warned: null } : was;
+  if (!announced(phase)) return base;
+  const withWarning = phase === "listening" && warning !== null && warning !== base.warned;
+  if (line === base.line && !withWarning) return base;
+  return { line, warning: withWarning ? warning : null, warned: withWarning ? warning : base.warned };
+}
+
 /** Panels shown now (StrictMode mounts one twice): the last one gone ends Talk. */
 let shown = 0;
 
@@ -62,10 +103,20 @@ export function TalkPanel(props: { chatFix?: ChatFix }) {
   const notice = useTalk((s) => s.notice);
   const needs = useTalk((s) => s.needs);
   const pausedBy = useTalk((s) => s.pausedBy);
+  const chatId = useTalk((s) => s.chatId);
+  // [0.5.0 A10] The chat's mode as the window knows it, read exactly as the hint under the box
+  // (`ApprovalHint`) reads it, so the two never disagree: the mode every chat starts in stands for a
+  // chat whose own was not read yet, and for the chat Talk's first send is about to make (`chatId`
+  // is null until then), which starts in it.
+  const mode = useApprovalMode((s) => (chatId === null ? s.defaultMode : (s.modes[chatId] ?? s.defaultMode)));
+  const warning = modeWarning(mode);
   const panel = useRef<HTMLDivElement>(null);
-  // What the screen reader was told last: changed only in the phases it is told about.
-  const [said, setSaid] = useState(announced(phase) ? line : "");
-  if (announced(phase) && line !== said) setSaid(line);
+  // What the screen reader was told last: changed only in the phases it is told about, and with the
+  // mode's warning once (A10).
+  const [told, setTold] = useState(() => toldNow({ line: "", warning: null, warned: null }, phase, line, warning));
+  const toldAfter = toldNow(told, phase, line, warning);
+  if (toldAfter !== told) setTold(toldAfter);
+  const said = toldAfter.warning === null ? toldAfter.line : `${toldAfter.line} ${toldAfter.warning}`;
 
   // Esc ends Talk when nothing else took it: on the document, after the focused control's own
   // handler (one that takes Esc marks it taken), before the window's Esc (which would stop the
@@ -149,8 +200,71 @@ export function TalkPanel(props: { chatFix?: ChatFix }) {
           <div className="absolute top-0 right-0">{end}</div>
         </>
       )}
+      {warning !== null && <ModeWarning chatId={chatId} mode={mode} warning={warning} />}
     </div>
   );
+}
+
+/** [0.5.0 A10] While the chat is in Allow all or Full access: what that means for what Talk hears,
+ *  in the colour the header gives the mode, and the button that puts the chat back in Ask first
+ *  (the line goes away with it). With no chat yet (`chatId` null: Talk's first send makes it) the
+ *  line shows the mode every chat starts in, and there is no button. */
+function ModeWarning(props: { chatId: number | null; mode: ApprovalModeName; warning: string }) {
+  return (
+    <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 px-1">
+      <p data-talk-mode-warning className={`min-w-0 text-center text-sm leading-snug text-balance ${MODE_LOOK[props.mode].text}`}>
+        {props.warning}
+      </p>
+      {props.chatId !== null && <AskFirstButton chatId={props.chatId} />}
+    </div>
+  );
+}
+
+/** The button that puts the chat back in Ask first. The app refusing is shown as the header's menu
+ *  shows it. Its own part, so the keyboard's way home (`useKeepFocusHome`) lives as long as it does,
+ *  also when it comes after the line (the chat Talk's first send made). */
+function AskFirstButton(props: { chatId: number }) {
+  const keep = useKeepFocusHome();
+  return (
+    <button
+      ref={keep}
+      type="button"
+      onClick={() => {
+        void useApprovalMode
+          .getState()
+          .setMode(props.chatId, "ask")
+          .catch((e: unknown) => useApp.getState().showError(toErrorInfo(e)));
+      }}
+      className={BUTTON}
+    >
+      {TALK.askFirstHere}
+    </button>
+  );
+}
+
+/** The warning's button holds the keyboard when it is pressed, and goes away with the warning: the
+ *  keyboard goes to the circle (in the list of needs, to its first button or line), never to the
+ *  page. Not when it is somewhere else by then. */
+function useKeepFocusHome() {
+  const ref = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    return () => {
+      // Still in the page here, and still holding the keyboard if it had it.
+      if (!el || document.activeElement !== el) return;
+      const panel = el.closest<HTMLElement>("[data-talk-panel]");
+      queueMicrotask(() => {
+        const active = document.activeElement;
+        if (!panel || (active && active !== document.body && active !== el)) return;
+        const home =
+          panel.querySelector<HTMLElement>("[data-talk-circle]") ??
+          panel.querySelector<HTMLElement>("[data-need] button") ??
+          panel.querySelector<HTMLElement>("[data-need-line]");
+        home?.focus();
+      });
+    };
+  }, []);
+  return ref;
 }
 
 const NEED_ICON: Record<TalkNeedKind, LucideIcon> = { speech: Mic, voice: AudioLines, chat: Boxes };
