@@ -245,8 +245,17 @@ mod tests {
     /// database, a setting or a file, and the module that keeps it has no way to.
     #[test]
     fn refusals_are_memory_only() {
+        // Only the code above this test module counts: the declaration looked for here is
+        // written in this test too, so a look at the whole file would always find it.
+        let state = include_str!("state.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
         assert!(
-            include_str!("state.rs").contains("pub tools_refused: Arc<Mutex<HashSet<String>>>,")
+            state
+                .lines()
+                .any(|l| l.trim() == "pub tools_refused: Arc<Mutex<HashSet<String>>>,"),
+            "AppState::tools_refused is not a plain in-memory set"
         );
         let keeps = [
             "set_setting",
