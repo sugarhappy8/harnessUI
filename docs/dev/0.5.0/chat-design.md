@@ -537,7 +537,11 @@ the height. The limits:
 Studio's own and keeps the body-share rule. The existing chat screens at 720 (`t-*-720`,
 `y20-shortcuts-*-720`) will show the compact header and a folded list: expected, and listed in the
 PRs' before/after notes. `e2e/preview/README.md` lists the new screens, the header check and the
-`cloud=1` and `fresh=1` flags.
+`cloud=1` and `fresh=1` flags. (Added by B2's block, Risk 4: the `b21-artifacts-<size>` screens
+click the header's Panel button, `shoot.mjs:1019`, which the compact header at 1024 and 720 does
+not have. B1.1-8 adds `openPanel(page)`, which clicks the Panel button when there is one and
+otherwise More's "Panel beside the chat", uses it there and in `b1-compact-panel*`, and runs the
+three `b21-artifacts-*` screens with `--strict`. B2's Screens give the helper in full.)
 
 ### Tests
 
@@ -1609,6 +1613,10 @@ header.
   `click_button` (`e2e/webdriver.py:152-166`) waits 20 s for a visible `button`, `menuitem`,
   `menuitemradio`, `radio` or `option` whose text contains the label or whose `aria-label` equals
   it (`:162`); it does not look at `menuitemcheckbox`, the role of More's "Panel beside the chat".
+- The preview harness uses the same button: the `b21-artifacts-<size>` screens (B21.2, at 1200,
+  1024 and 720) open the Panel with `page.getByRole("button", { name: "Panel", exact: true })`
+  (`e2e/preview/shoot.mjs:1019`), right after `openChat` (`:1017`). Playwright waits for it, so a
+  header without that button fails the screen and `--strict`.
 - Already right: Thinking shows only for a model that can think (`ChatView.tsx:522`, the button
   only when `thinkingSwitch`, `:683`), and the System prompt and Panel icons have names and
   tooltips (`:734-736`, `:743-746`). The Panel has its own close button
@@ -1626,7 +1634,7 @@ At 56rem of header and wider (B1.1's compact header is below that and is not cha
 
 ```
 1200x800, list shown, Ask first, local model ready, no tool on, no folder:
-[● Qwen3-8B-Q4_K_M ▾]  Remembers about 24,000 words  ▬▬ 12%     [No folder · Choose] [Thinking on] [🛡 Ask first] [Tools] [… ]
+[● Qwen3-8B-Q4_K… ▾]  About 12,000 words  ▬▬ 12%     [No folder · Choose] [Thinking on] [🛡 Ask first] [Tools] [… ]
 Graphics card 4% · Processor 7% · Memory 41%
 
 1200x800, Full access, three tools on:
@@ -1634,10 +1642,11 @@ Graphics card 4% · Processor 7% · Memory 41%
 Graphics card 4% · Processor 7% · Memory 41%
 ```
 
-In the row's widest common case (Full access with tools on) the model's chip is squeezed to its 12
-characters and the ready line takes its short tier, as the review's emulation
-showed at 1200; the probe already allows 12 characters (`e2e/scripted_agent.py:6953-6954`), so this
-is the design, not a fault. The whole name stays in the chip's tooltip.
+At 1200 the model's chip is squeezed and the ready line takes its short tier in both sketches, as
+the review's emulation showed: about 14 characters in Ask first with no folder, its 12 in Full
+access with tools on. The probe already allows 12 characters (`e2e/scripted_agent.py:6953-6954`),
+so this is the design, not a fault, in `b2-wide-1200` as in the Full access shots. The whole name
+stays in the chip's tooltip; wider windows show more of it and the long ready line.
 
 - **On the left**: the model chip, the Cloud mark, the model's state (RuntimeIndicator), then the
   meter and the speed; the usage line under them. As today, minus Thinking.
@@ -1658,10 +1667,10 @@ is the design, not a fault. The whole name stays in the chip's tooltip.
 - **The usage line** is 12 px (`text-xs`, 16 px line), always visible, never cut. In a wide header
   with a chat open (the row with the chat's buttons) it picks a shorter form than today for each
   width, because at 12 px the medium form no longer fits beside the buttons at 1200:
-  - under 72rem (windows up to about 1,400 px with the list shown, 1200 and 1366 included): the
+  - under 72rem (windows under about 1,430 px with the list shown, 1200 and 1366 included): the
     small form, "Graphics card 4% · Processor 7% · Memory 41%";
   - from 72rem to 80rem: the medium form, "… 5.2/8 GB … 13.2/32 GB";
-  - from 80rem (about 1,540 px with the list shown): the wide form, "5.2 of 8 GB".
+  - from 80rem (about 1,560 px with the list shown): the wide form, "5.2 of 8 GB".
   The whole line stays in its tooltip and its menu, as today. The welcome screen (no chat, no
   buttons) keeps today's forms.
 - **The folder's name** in the wide row is shown up to 8rem (was 14rem), whole in the chip's name,
@@ -1900,6 +1909,15 @@ Header checks (B1.1-7's `header: { max, see }`):
   failed loads. `b1-compact-full-1200` (wide at 1200, `see` approval, whole and cloud) is the wide
   header's Cloud-mark proof.
 
+The existing `b21-artifacts-<size>` screens open the Panel through a helper, `openPanel(page)`,
+in place of the Panel button (`shoot.mjs:1019`). B1.1 adds it (B1's block carries a pointer to
+here): if the header has a button named "Panel" it clicks that (the wide header at 1200 before
+B2.1); else it clicks `header[data-chat-header] [data-header-more]` and then
+`page.getByRole("menuitemcheckbox", { name: "Panel beside the chat" })`; either way it waits for
+`aside[aria-label="Workbench"]` (`src/components/Workbench.tsx:67`). B2.1-4 drops the button
+branch, since after B2.1 no header has that button: the compact and the wide More both hold the
+checkbox item. The screens' shots do not change.
+
 `e2e/preview/README.md` lists the four screens, the three mock flags, the keyed `see` and the
 `usageWhole` mark.
 
@@ -1974,10 +1992,10 @@ step each), and the CHANGELOG step closes the item.
 | B2.1-1 | Tests first: the three B2 tests in `ChatView.header.test.tsx`; the retargeted `ChatView.test.tsx` cases (`:243`, `:281`, `:359`, comment at `:886-890`) and B1.1's "as before" case | T2 | S | The new and retargeted tests fail for the expected reason (System prompt and Panel buttons still there, Thinking in the model group) |
 | B2.1-2 | `items` on HeaderMoreMenu (with `"usage"`); the wide branch: Thinking moved after the folder chip on `THINKING_BUTTON` and `setThinking`, ToolsPanel after the approval chip, More last, System prompt and Panel buttons and their two constants gone; comments rewritten. OD-10 question 2 in the task report | T2 | M | The tests of B2.1-1 pass; every other ChatView, ChatView.cloud and ChatView.unloaded test green unchanged; the whole vitest suite green; the compact header's tests unchanged and green |
 | B2.1-3 | Probes. (1) One helper `panel_via_more(s, on)`: if the Panel's state (`aside[aria-label="Workbench"]` present) differs from `on`, click `main header [data-header-more]` (in the wide and in the compact header), then the `[role=menuitemcheckbox]` whose text is "Panel beside the chat" (by its own selector: `click_button` does not look at that role, `e2e/webdriver.py:162`), and wait 10 s for the aside to appear or go. (2) Use it at every place listed under Today: `settings_over_header`'s `panel()` (`:542-546`) and its wait (`:570`, which then waits for `[data-header-more]`), `panel_button` (`:529`) removed; `p_pinned` (`:2559`, `:2561`, `:2639`), `p_task_state` (`:2766`, `:2768`, `:2875`), `p_context_inspector` (`:3177`, `:3283`), each wait for the Panel button becoming a wait for More, each opener `panel_via_more(s, True)`, each closer `panel_via_more(s, False)` (or the Workbench's "Close the panel", `src/components/Workbench.tsx:95`); `p_header_layout`'s `panel()` (`:6889-6895`). (3) `p_header_layout`: the wide limit is 80 px at 1366 and 1440 and stays 112 px at 1200 (note and failed states exempt, as today, `:6946`; B1.1-6's 50 px compact limit unchanged); the System prompt words check becomes "no System prompt button, a More button" at every width plus one More-items check at 1200 (contains "System prompt…" then "Panel beside the chat", no Tools, folder or Thinking item); `notools-messages` also runs without the Panel at 1200, 1366 and 1440 (`:7195-7196`, the widths `(720, 900, 1024, 1200, 1366, 1440)`), so the longest Tools label is measured in a wide header: two rows allowed at 1200, one row (80 px) at 1366 and 1440. (4) The two RuntimeIndicator comments that name the limit (`:186-196`, `:381-390`) say 80 at 1366 and wider, 112 at 1200 | T2 | S | `python3 -m py_compile e2e/scripted_agent.py` passes; `grep -nF -e 'click_button("Panel")' -e 'aria-label=\"Panel\"' e2e/scripted_agent.py` prints nothing (today it prints 11 lines: the places listed under Today); the task report says the probes were not run (Linux only) |
-| B2.1-4 | Preview: the mock flags `?usage=busy`, `?tools=<n>`, `?folders=long`; `see` keyed by size, the `usageWhole` mark; `b2-wide`, `b2-wide-more`, `b2-wide-busy` and `b2-wide-folder`; the `startsWith("b2-wide")` NOT_STUDIO line; the 1200 limits of the Ask first B1 and B3 screens to 80 (not the Full access ones, not `b1-compact-status`); README | T2 | S | 28 new shots and the re-taken 1200 shots with `--strict`, exit 0, looked at: at 1200 `b2-wide` one row (at most 72 px) as designed; at every size of `b2-wide-busy` and `b2-wide-folder` the usage line whole in the form Screens expects; Full access and Whole computer visible in `b2-wide-more` at every size; the report gives each b2 shot's header height. A deliberately wrong `usageWhole` (tried locally, not committed) makes `--strict` exit 1. Run after B2.2 and B2.4 have landed, or re-taken once they have (the busy and folder screens prove their classes) |
+| B2.1-4 | Preview: the mock flags `?usage=busy`, `?tools=<n>`, `?folders=long`; `see` keyed by size, the `usageWhole` mark; `b2-wide`, `b2-wide-more`, `b2-wide-busy` and `b2-wide-folder`; the `startsWith("b2-wide")` NOT_STUDIO line; the 1200 limits of the Ask first B1 and B3 screens to 80 (not the Full access ones, not `b1-compact-status`); `openPanel(page)` keeps only its More branch (Screens; if B1.1 did not add the helper, B2.1-4 adds it More-only and uses it in `b21-artifacts-*` in place of `shoot.mjs:1019`); README | T2 | S | `grep -n 'name: "Panel"' e2e/preview/shoot.mjs` prints nothing; the three `b21-artifacts-*` screens pass with `--strict` and look as before; 28 new shots and the re-taken 1200 shots with `--strict`, exit 0, looked at: at 1200 `b2-wide` one row (at most 72 px) as designed; at every size of `b2-wide-busy` and `b2-wide-folder` the usage line whole in the form Screens expects; Full access and Whole computer visible in `b2-wide-more` at every size; the report gives each b2 shot's header height. A deliberately wrong `usageWhole` (tried locally, not committed) makes `--strict` exit 1. Run after B2.2 and B2.4 have landed, or re-taken once they have (the busy and folder screens prove their classes) |
 | B2.2-1 | `HEADER.tools(enabled.length)` at `ToolsPanel.tsx:362`; the two B2 tests; the four "Tools (0)" assertions | T1 | S | The ToolsPanel tests pass; `grep -rn "Tools (0)" src e2e` finds nothing; the unsupported test unchanged and green |
 | B2.3-1 | `LOAD_BUTTON` on the not-quiet Load / Choose another model button; the waiting wrapper's offset only for the quiet line; the two B2 tests | T1 | S | The two tests pass; every existing RuntimeIndicator test green unchanged, B3.1's quiet tests included |
-| B2.4-1 | `h-4`, `text-xs leading-4`, icons `size={12}` in UsageLine; the `crowded` prop and its classes, passed by the wide branch with a chat; FolderChip's name cap `@3xl:max-w-[8rem]`; the three B2 tests (UsageLine twice, FolderChip) and the ChatView.header crowded test; `:113` retargeted | T1 | S | The UsageLine, FolderChip and ChatView.header tests pass; `grep -n "11px\|15px" src/components/UsageLine.tsx` finds only the menu's privacy line (`:113`, not the usage line); the welcome screen's forms unchanged (the crowded test's second half) |
+| B2.4-1 | `h-4`, `text-xs leading-4`, icons `size={12}` in UsageLine; the `crowded` prop and its classes, passed by the wide branch with a chat; FolderChip's name cap `@3xl:max-w-[8rem]`; the three B2 tests (UsageLine twice, FolderChip) and the ChatView.header crowded test; `:113` retargeted. The largest T1 step (a prop with three container-query forms, two components, two test files), kept at the plan's T1 because every class and test is written out here; two failures move it to T2 by the escalation rule | T1 | S | The UsageLine, FolderChip and ChatView.header tests pass; `grep -n "11px\|15px" src/components/UsageLine.tsx` finds only the menu's privacy line (`:113`, not the usage line); the welcome screen's forms unchanged (the crowded test's second half) |
 | B2-5 | CHANGELOG (the Changed entry and the Known limits line above), `e2e/preview/README.md` if B2.1-4 did not list the screens | T1 | S | `python3 -I scripts/docs_test.py` green |
 
 Tiers: T1 x4, T2 x4, T3 x0, T4 x0. B2.1 and B2.3 need B1.1 and B3.1 merged; B2.2 and B2.4 need B1.1
@@ -1994,7 +2012,7 @@ click, and/or move Tools into More. Safe default built: **(a)**. The usage line 
 header at 12 px, never cut; Tools stays a chip, because it counts what the model may do, which is
 close to a safety control; the wide More holds System prompt… and Panel beside the chat only. To
 keep 12 px whole beside the chat's buttons, the line shows its small form (no graphics memory or GB
-figures) in windows up to about 1,400 px with the list shown; the figures stay in its tooltip and
+figures) in windows under about 1,430 px with the list shown; the figures stay in its tooltip and
 menu. B2.1-2's task report asks question 2 (Tools into More) and B2.4-1's task report asks question
 1 (fold the usage line, or prefer the GB figures in sight at 1200 over the 12 px size), both for the
 release PR's text. If the owner later picks (b) for Tools, the change is the `items` list and the
@@ -2025,10 +2043,18 @@ Places where the planning notes and today's code differ, with the fix used above
    with the Panel open is compact with only More (B1.1), every one of these waits and fails: the
    whole `p_context_inspector` and the last line of the two others. `click_button` cannot be
    pointed at More's item instead, since it does not look at `menuitemcheckbox`
-   (`e2e/webdriver.py:162`). Fix: one `panel_via_more` helper used at all eleven places, and a
-   grep as the step's Done when (B2.1-3). It also covers `settings_over_header`'s 720x800 case,
-   compact after B1.1, which B1's steps do not list. The probes run on Linux only, so the builder
-   cannot run them; the grep is the check, the Linux CI the proof.
+   (`e2e/webdriver.py:162`). Fix: one `panel_via_more` helper at every one of these places (the
+   grep in B2.1-3's Done when prints the eleven lines that name the button today), and that grep
+   as the step's Done when. It also covers `settings_over_header`'s 720x800 case, compact after
+   B1.1, which B1's steps do not list. The probes run on Linux only, so the builder cannot run
+   them; the grep is the check, the Linux CI the proof.
+   The preview harness is the fifth user: the `b21-artifacts-<size>` screens click the Panel
+   button (`e2e/preview/shoot.mjs:1019`) at 1200, 1024 and 720. After B1.1 the headers at 1024
+   and 720 are compact with no Panel button, and after B2.1 the one at 1200 has none either, so
+   the click times out and `--strict` fails, B1.1-8's and B2.1-4's runs included. Fix: B1.1 adds
+   `openPanel(page)` with both branches and uses it there (pointer in B1's block); B2.1-4 drops
+   the button branch, with `grep -n 'name: "Panel"' e2e/preview/shoot.mjs` printing nothing in its
+   Done when (Screens, Steps). The vitest users of the button are under Tests (item 5).
 5. **Existing tests encode the old wide layout and "Tools (0)".** Four ChatView cases, B1.1's
    "as before" case, four ToolsPanel assertions and one UsageLine assertion change with the code,
    each listed under Tests. They assert the new layout and words exactly; nothing is loosened.
@@ -2075,7 +2101,13 @@ Places where the planning notes and today's code differ, with the fix used above
     first with a two-digit Tools count (measured: about 101 px), by design and as today;
     `b2-wide-busy-1152` and `b2-wide-folder-1152/1200` show it, with a 112 px limit, so a builder
     who sees two rows there is looking at the design. The 65 px one-row case is proven at 1200 by
-    `b2-wide`, and at 1366 and 1440 by the Linux probe's new 80 px limit.
+    `b2-wide`, and at 1366 and 1440 by the Linux probe's new 80 px limit. One more flip, from
+    today's code: the status line's context meter also widens at 72rem (`ChatView.tsx:178-184`,
+    `data-meter="full"`, "1,432 / 32,768 tokens (4%)" in place of "4%"). In the worst state (Ask
+    first, "Tools (unavailable)", a long folder name with " + 1 more", a busy reading) the review's
+    emulation gave one row at a 1,431 px window, two rows from 1,432 to 1,438 and one row again
+    from 1,439 (1,440: 77 px to spare). So a window just under 1,440 px can be two rows in that
+    state; that is not a fault, and the usage line stays whole either way.
 14. **The Panel now takes two clicks to open in a wide window** (More, then Panel beside the chat);
     it still closes in one with its own button (`Workbench.tsx:95`). Accepted for a calmer row.
     Focus on close goes back to what had it when the Panel opened (`Workbench.tsx:42-56`); opened
