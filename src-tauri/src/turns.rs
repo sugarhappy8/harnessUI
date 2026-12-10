@@ -2099,7 +2099,7 @@ pub async fn run(
         Ending::Final(status) => {
             let error = match &outcome.status {
                 agent::turn::TurnStatus::Failed { code, message } => serde_json::to_value(
-                    failed_turn_error(code, message, partial_text.is_empty(), local_endpoint),
+                    failed_turn_error(code, message, &partial_text, local_endpoint),
                 )
                 .ok(),
                 _ => None,
@@ -2182,17 +2182,21 @@ pub async fn run(
 /// [`cut_off_error`]): what the text so far was cut off by, for the model on this computer
 /// (its engine, llama-server, stopped) and for a server (the connection to it was lost). They
 /// go to the webview inside the stored [`AppError`], as every turn error's words do; the
-/// advice under them is `failure_next_step("cut_off", local)`.
+/// advice under them is `failure_next_step("cut_off", local)`. One pair of sentences covers
+/// every `network` and `decode` failure after text, so they say "stopped" or "lost" and no more
+/// (an engine that is alive but silent, or a reply the app cannot read, is told the same way);
+/// the provider's own message is in the details.
 const CUT_OFF_LOCAL: &str = "The reply was cut off: the model engine stopped.";
 const CUT_OFF_REMOTE: &str = "The reply was cut off: the connection to the server was lost.";
 
-/// The error stored under a reply that ended `Failed` with the provider's `code` and `message`.
-/// [0.5.0 A3] After some text, a broken stream is stored as `cut_off`: its own words and
-/// advice, and the provider's message moved into the details, so the logs folder and a bug
-/// report still have it. Any other failure keeps its code and message, the plain advice and
-/// no details, as it always did.
-fn failed_turn_error(code: &str, message: &str, partial_is_empty: bool, local: bool) -> AppError {
-    match cut_off_error(code, partial_is_empty, local) {
+/// The error stored under a reply that ended `Failed` with the provider's `code` and `message`,
+/// after `partial_text` had streamed in. [0.5.0 A3] After some text, a broken stream is stored
+/// as `cut_off`: its own words and advice, and the provider's message moved into the details,
+/// so the logs folder and a bug report still have it. Blank text (only line breaks or spaces)
+/// is no text: the reply looks empty, so it keeps the plain error. Any other failure keeps its
+/// code and message, the plain advice and no details, as it always did.
+fn failed_turn_error(code: &str, message: &str, partial_text: &str, local: bool) -> AppError {
+    match cut_off_error(code, partial_text.trim().is_empty(), local) {
         Some((cut_off, words)) => {
             AppError::new(cut_off, words, failure_next_step(cut_off, local), message)
         }
@@ -2475,8 +2479,9 @@ mod tests {
     /// plain advice, and no details.
     #[test]
     fn a_cut_off_reply_keeps_the_original_message_in_the_details() {
+        let text = "The first part of an answer";
         let original = "Could not reach the model server: connection reset by peer";
-        let engine = failed_turn_error("network", original, false, true);
+        let engine = failed_turn_error("network", original, text, true);
         assert_eq!(engine.code, "cut_off");
         assert_eq!(
             engine.message,
@@ -2486,7 +2491,7 @@ mod tests {
         assert_eq!(engine.details, original);
 
         let unreadable = "The server sent a response this app could not read.";
-        let server = failed_turn_error("decode", unreadable, false, false);
+        let server = failed_turn_error("decode", unreadable, text, false);
         assert_eq!(server.code, "cut_off");
         assert_eq!(
             server.message,
@@ -2497,7 +2502,7 @@ mod tests {
 
         // No text: unchanged, for the same two failures.
         for (code, message, local) in [("network", original, true), ("decode", unreadable, false)] {
-            let plain = failed_turn_error(code, message, true, local);
+            let plain = failed_turn_error(code, message, "", local);
             assert_eq!(plain.code, code);
             assert_eq!(plain.message, message);
             assert_eq!(plain.next_step, failure_next_step(code, local));
@@ -2505,11 +2510,40 @@ mod tests {
         }
         // Text, but not a broken stream: unchanged.
         let key = "The server rejected the API key. Check the key in Settings.";
-        let rejected = failed_turn_error("unauthorized", key, false, false);
+        let rejected = failed_turn_error("unauthorized", key, text, false);
         assert_eq!(rejected.code, "unauthorized");
         assert_eq!(rejected.message, key);
         assert_eq!(rejected.next_step, failure_next_step("unauthorized", false));
         assert!(rejected.details.is_empty());
+    }
+
+    /// [0.5.0 A3] Blank text is no text. A stream that broke right after a line break or some
+    /// spaces shows an empty-looking reply: there is nothing to continue from and nothing the
+    /// person could call "cut off", so the plain error stays, as before. Blanks followed by
+    /// real text are text.
+    #[test]
+    fn blank_text_is_not_a_cut_off_reply() {
+        let original = "Could not reach the model server: connection reset by peer";
+        for blank in ["\n", " ", "\r\n", " \n\t \n"] {
+            for code in ["network", "decode"] {
+                for local in [true, false] {
+                    let plain = failed_turn_error(code, original, blank, local);
+                    assert_eq!(plain.code, code, "{blank:?} {local}");
+                    assert_eq!(plain.message, original, "{blank:?} {local}");
+                    assert_eq!(
+                        plain.next_step,
+                        failure_next_step(code, local),
+                        "{blank:?} {local}"
+                    );
+                    assert!(plain.details.is_empty(), "{blank:?} {local}");
+                }
+            }
+        }
+        for text in ["\nThe first part", "  Hello", "x"] {
+            let cut = failed_turn_error("network", original, text, false);
+            assert_eq!(cut.code, "cut_off", "{text:?}");
+            assert_eq!(cut.details, original, "{text:?}");
+        }
     }
 
     /// [0.0.6] The chat takes the "Summarising…" note away when the outcome arrives, and
