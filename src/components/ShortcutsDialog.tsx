@@ -2,9 +2,9 @@ import { useEffect, useId, useState } from "react";
 import { Dialog } from "radix-ui";
 import { X } from "lucide-react";
 import * as ipc from "../lib/ipc";
+import { isMac } from "../lib/shortcut";
 import { DICTATE, STUDIO_NAV, STUDIO_VIEWER_KEYS, VOICE_NAV } from "../lib/words";
 
-const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 const MOD = isMac ? "⌘" : "Ctrl";
 
 const ROWS: [string, string][] = [

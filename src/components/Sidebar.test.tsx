@@ -6,6 +6,17 @@ import { RUN } from "./studio/fixtures/models";
 
 vi.mock("../lib/ipc", () => ({ isTauri: () => false }));
 vi.mock("./studio/api");
+// [0.5.0 B20.3] The one Mac check, switched by a test (the sidebar hands it to the words as it is).
+const platform = vi.hoisted(() => ({ mac: false }));
+vi.mock("../lib/shortcut", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../lib/shortcut")>();
+  return {
+    ...real,
+    get isMac() {
+      return platform.mac;
+    },
+  };
+});
 
 const { Sidebar, SECTION_BUTTON } = await import("./Sidebar");
 const { ICON_BUTTON, SECONDARY_BUTTON } = await import("./studio/styles");
@@ -742,5 +753,59 @@ describe("the sidebar's look, as Studio's (0.3.0)", () => {
     }
     // Cancel first, then Delete, as before.
     expect(within(question).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cancel", "Delete"]);
+  });
+});
+
+// [0.5.0 B20.3] Every shortcut hint of the sidebar is written the way the computer writes keys:
+// Ctrl on Windows and Linux, ⌘ on a Mac (the tooltips of Models, Settings, New chat, Studio and
+// Voice, and the search box).
+describe("the sidebar's shortcut hints", () => {
+  afterEach(() => {
+    cleanup();
+    platform.mac = false;
+  });
+
+  function show() {
+    useStudio.setState({ view: "chat", live: {} });
+    useApp.setState({ runtime: null, chats: [], activeChatId: null, search: "", approvals: [], generation: null, runningTurn: null });
+    render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
+  }
+
+  const hints = () => ({
+    models: screen.getByRole("button", { name: "Models" }).title,
+    settings: screen.getByRole("button", { name: "Settings" }).title,
+    newChat: screen.getByRole("button", { name: "New chat" }).title,
+    studio: screen.getByRole("tab", { name: "Studio" }).title,
+    voice: screen.getByRole("tab", { name: "Voice" }).title,
+    search: screen.getByRole("textbox").getAttribute("placeholder"),
+  });
+
+  it("writes Ctrl on a Windows computer", () => {
+    show();
+    expect(hints()).toEqual({
+      models: "Models (Ctrl+M)",
+      settings: "Settings (Ctrl+,)",
+      newChat: "New chat (Ctrl+N)",
+      studio: "Studio (Ctrl+G)",
+      voice: "Voice (Ctrl+J)",
+      search: "Search chats (Ctrl+K)",
+    });
+  });
+
+  it("shows ⌘ in the tooltips on a Mac", () => {
+    platform.mac = true;
+    show();
+    expect(hints()).toEqual({
+      models: "Models (⌘M)",
+      settings: "Settings (⌘,)",
+      newChat: "New chat (⌘N)",
+      studio: "Studio (⌘G)",
+      voice: "Voice (⌘J)",
+      search: "Search chats (⌘K)",
+    });
+    // Nothing in the sidebar still says Ctrl.
+    for (const el of Array.from(document.querySelectorAll("[title], [placeholder]"))) {
+      expect(`${el.getAttribute("title") ?? ""}${el.getAttribute("placeholder") ?? ""}`).not.toContain("Ctrl");
+    }
   });
 });

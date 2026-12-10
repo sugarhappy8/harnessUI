@@ -4,6 +4,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import * as ipc from "../lib/ipc";
 import type { ComputerStatus, Convention, ErrorInfo } from "../lib/types";
 import { APP_NAME } from "../lib/app";
+import { isMacNow } from "../lib/shortcut";
 import { toErrorInfo, useApp } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
 
@@ -31,7 +32,8 @@ export function ComputerSettings() {
   // Bumped to read the status again (after a change, or "Check again").
   const [reads, setReads] = useState(0);
   const [error, setError] = useState<ErrorInfo | null>(null);
-  const isMac = /Mac/i.test(navigator.platform);
+  // Asked each time it is drawn, through the app's one Mac check (src/lib/shortcut.ts).
+  const mac = isMacNow();
 
   useEffect(() => {
     // An answer for a model the user has since moved away from is dropped.
@@ -92,7 +94,7 @@ export function ComputerSettings() {
           Computer use is not available on this system.
         </p>
       )}
-      {isMac && (
+      {mac && (
         <section className="space-y-2">
           <h3 className="font-medium">macOS permissions</h3>
           {[

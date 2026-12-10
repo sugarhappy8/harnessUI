@@ -1524,7 +1524,10 @@ describe("Talk's button and panel (0.4.1 T5)", () => {
 describe("Voice's words (0.3.0)", () => {
   it("names Voice in the sidebar and the shortcut sheet, and in its crash notice", async () => {
     const { VOICE_NAV, CRASH } = await import("./words");
-    expect(VOICE_NAV).toEqual({ name: "Voice", title: "Voice (Ctrl+J)" });
+    expect(VOICE_NAV.name).toBe("Voice");
+    // [0.5.0 B20.3] The tooltip is a function of the computer: Ctrl+J, or ⌘J on a Mac.
+    expect(VOICE_NAV.titleFor(false)).toBe("Voice (Ctrl+J)");
+    expect(VOICE_NAV.titleFor(true)).toBe("Voice (⌘J)");
     expect(CRASH.where.voice).toBe("Voice");
     expect(CRASH.panel(CRASH.where.voice)).toBe("Voice couldn't be shown.");
     expect(CRASH.backToVoice).toBe("Back to Voice");
@@ -2027,11 +2030,16 @@ describe("the chat's words (WW2)", () => {
 
   it("name the button that shows the folded chat list, with its shortcut (Task WW5, Q-1)", async () => {
     const { CHAT_WORDS, STUDIO_NAV, VOICE_NAV } = await import("./words");
-    expect(CHAT_WORDS.showChats).toBe("Show chats (Ctrl+B)");
+    // [0.5.0 B20.3] Each is a function of the computer: Ctrl+B, or ⌘B on a Mac.
+    expect(CHAT_WORDS.showChatsFor(false)).toBe("Show chats (Ctrl+B)");
+    expect(CHAT_WORDS.showChatsFor(true)).toBe("Show chats (⌘B)");
     // The shortcut is written as the app's other buttons write theirs.
-    expect(STUDIO_NAV.title).toBe("Studio (Ctrl+G)");
-    expect(VOICE_NAV.title).toBe("Voice (Ctrl+J)");
-    plain(CHAT_WORDS.showChats);
+    expect(STUDIO_NAV.titleFor(false)).toBe("Studio (Ctrl+G)");
+    expect(VOICE_NAV.titleFor(false)).toBe("Voice (Ctrl+J)");
+    expect(STUDIO_NAV.titleFor(true)).toBe("Studio (⌘G)");
+    expect(VOICE_NAV.titleFor(true)).toBe("Voice (⌘J)");
+    plain(CHAT_WORDS.showChatsFor(false));
+    plain(CHAT_WORDS.showChatsFor(true));
   });
 });
 
@@ -2208,5 +2216,47 @@ describe("[0.4.0 B1] undoing a reply's file changes", () => {
       UNDO.summary(2),
     ];
     for (const t of texts) expect(t).not.toMatch(/checkpoint|manifest|blob|snapshot|\bsha\b|hash/i);
+  });
+});
+
+// [0.5.0 B20.3] The words that hold a key are functions of the computer, written with
+// shortcut() (src/lib/shortcut.ts): none holds a literal "Ctrl".
+describe("[0.5.0 B20.3] the shortcut words", () => {
+  it("writes the sidebar's hints with the computer's own keys", async () => {
+    const { SIDEBAR_WORDS } = await import("./words");
+    expect(SIDEBAR_WORDS.newChat(false)).toBe("New chat (Ctrl+N)");
+    expect(SIDEBAR_WORDS.models(false)).toBe("Models (Ctrl+M)");
+    expect(SIDEBAR_WORDS.settings(false)).toBe("Settings (Ctrl+,)");
+    expect(SIDEBAR_WORDS.searchFor(false)).toBe("Search chats (Ctrl+K)");
+    expect(SIDEBAR_WORDS.newChat(true)).toBe("New chat (⌘N)");
+    expect(SIDEBAR_WORDS.models(true)).toBe("Models (⌘M)");
+    expect(SIDEBAR_WORDS.settings(true)).toBe("Settings (⌘,)");
+    expect(SIDEBAR_WORDS.searchFor(true)).toBe("Search chats (⌘K)");
+  });
+
+  it("names the sheet's groups and its three new rows, with no key in them", async () => {
+    const { SHORTCUT_WORDS } = await import("./words");
+    expect(SHORTCUT_WORDS.groups).toEqual({ anywhere: "Anywhere", chat: "Chat", studio: "Studio", voice: "Voice and Talk" });
+    expect(SHORTCUT_WORDS.studioCreate).toBe("Create a picture or video");
+    expect(SHORTCUT_WORDS.voiceClip).toBe("Make the clip");
+    expect(SHORTCUT_WORDS.talkEnd).toBe("End Talk");
+    const all = [...Object.values(SHORTCUT_WORDS.groups), SHORTCUT_WORDS.studioCreate, SHORTCUT_WORDS.voiceClip, SHORTCUT_WORDS.talkEnd];
+    for (const text of all) {
+      plain(text);
+      expect(text).not.toMatch(/ctrl|⌘|cmd/i);
+    }
+  });
+
+  it("asks the computer: isAppleComputer follows the platform it is asked on", async () => {
+    const { isAppleComputer } = await import("./words");
+    Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+    try {
+      expect(isAppleComputer()).toBe(true);
+      Object.defineProperty(navigator, "platform", { value: "Win32", configurable: true });
+      expect(isAppleComputer()).toBe(false);
+    } finally {
+      // The own property shadows jsdom's getter; removing it brings that back.
+      delete (navigator as { platform?: string }).platform;
+    }
   });
 });

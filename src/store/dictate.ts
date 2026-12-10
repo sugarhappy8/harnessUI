@@ -28,6 +28,7 @@ import { createRecorder, type Recorder, RecorderError, type RecorderFactory } fr
 import type { DownloadGroup } from "../lib/types";
 import type { DictateKind, DictateStatus, DictateText } from "../lib/dictate/types";
 import { formatBytes } from "../lib/format";
+import { isMac } from "../lib/shortcut";
 import { DICTATE } from "../lib/words";
 import { toErrorInfo } from "./app";
 import { followDownloads, useDownloads } from "./downloads";
@@ -106,8 +107,6 @@ let micTaken: () => boolean = () => false;
 export function setMicTaken(taken: (() => boolean) | null): void {
   micTaken = taken ?? (() => false);
 }
-
-const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 
 /** What a recording on its way holds. */
 let recorder: Recorder | null = null;

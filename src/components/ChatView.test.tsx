@@ -6,6 +6,17 @@ import { HEADER_CONTROL } from "./ui/styles";
 
 // The header's own components talk to the backend; the chat's layout is what is tested here.
 vi.mock("../lib/ipc", () => ({ isTauri: () => false }));
+// [0.5.0 B20.3] The one Mac check (src/lib/shortcut.ts), switched by a test.
+const platform = vi.hoisted(() => ({ mac: false }));
+vi.mock("../lib/shortcut", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../lib/shortcut")>();
+  return {
+    ...real,
+    get isMac() {
+      return platform.mac;
+    },
+  };
+});
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 vi.mock("./RuntimeIndicator", () => ({ RuntimeIndicator: () => null }));
@@ -819,7 +830,10 @@ describe("who wrote a reply (0.3.0 C2)", () => {
 // Task WW5 (Q-1): once the chat list was folded (Ctrl/⌘ B, or by the Panel in a narrow window)
 // nothing on screen brought it back, so a person who uses only the mouse lost their chats.
 describe("Show chats, while the chat list is folded (Task WW5, Q-1)", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    platform.mac = false;
+  });
   const NAME = "Show chats (Ctrl+B)";
   const view = (folded: boolean, onShow: () => void) => (
     <UiProviders>
@@ -856,6 +870,17 @@ describe("Show chats, while the chat list is folded (Task WW5, Q-1)", () => {
     useApp.setState({ activeChatId: null, detail: null, generation: null, turnNotes: null, error: null, approvals: [] });
     render(view(true, () => undefined));
     expect(screen.getByRole("button", { name: NAME })).toBeTruthy();
+  });
+
+  // [0.5.0 B20.3] Its name and tooltip carry the key as the computer writes it: ⌘B on a Mac.
+  it("says ⌘B on a Mac, in its name and in its tooltip", async () => {
+    platform.mac = true;
+    useApp.setState({ activeChatId: null, detail: null, generation: null, turnNotes: null, error: null, approvals: [] });
+    render(view(true, () => undefined));
+    const button = screen.getByRole("button", { name: "Show chats (⌘B)" });
+    expect(screen.queryByRole("button", { name: NAME })).toBeNull();
+    act(() => button.focus());
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Show chats (⌘B)");
   });
 
   // Task WW6 (R-2): at 720 px with the list folded, Show chats (28 px and its gap) pushed the

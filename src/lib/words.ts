@@ -23,6 +23,7 @@ import type { CantRunReason, ProcessorNote, VoicePair } from "../components/voic
 import { goodAtWords, joinWords, licenseWords } from "./abilities";
 import { APP_NAME } from "./app";
 import { formatBytes, formatCount, formatEta } from "./format";
+import { isMacNow, shortcut } from "./shortcut";
 import type {
   BackendKind,
   CantOpenWhy,
@@ -568,9 +569,10 @@ export function gpuHelp(apple: boolean): string {
     : "The graphics card is much faster than the processor. As much as fits puts the rest on the processor, which is slower.";
 }
 
-/** Whether this computer is a Mac (the label "Use Apple graphics"). */
+/** Whether this computer is a Mac (the label "Use Apple graphics"). Asked each time, through the
+ *  app's one Mac check (src/lib/shortcut.ts). */
 export function isAppleComputer(): boolean {
-  return typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+  return isMacNow();
 }
 
 const GIB = 1024 * 1024 * 1024;
@@ -1191,7 +1193,9 @@ export const USAGE_MENU = {
 /** Studio's place in the app: the sidebar button and the shortcut sheet. */
 export const STUDIO_NAV = {
   name: "Studio",
-  title: "Studio (Ctrl+G)",
+  /** [0.5.0 B20.3] The tab's tooltip, with its key as this computer writes it: "Studio (Ctrl+G)",
+   *  or "Studio (⌘G)" on a Mac. */
+  titleFor: (mac: boolean) => `Studio (${shortcut("Mod+G", mac)})`,
 } as const;
 
 /** The sidebar's section tabs: Chat, Studio and Voice, switched like tabs. Studio's and Voice's
@@ -1200,6 +1204,16 @@ export const SECTION_TABS = {
   label: "Sections",
   chat: "Chat",
   chatTitle: "Chat (open the chat you were in)",
+} as const;
+
+/** [0.5.0 B20.3] The sidebar's other tooltips and the search box's hint, each with its key as this
+ *  computer writes it ("New chat (Ctrl+N)", "New chat (⌘N)" on a Mac). */
+export const SIDEBAR_WORDS = {
+  newChat: (mac: boolean) => `New chat (${shortcut("Mod+N", mac)})`,
+  models: (mac: boolean) => `Models (${shortcut("Mod+M", mac)})`,
+  settings: (mac: boolean) => `Settings (${shortcut("Mod+,", mac)})`,
+  /** The search box's placeholder. A6 replaces it with one that counts the chats. */
+  searchFor: (mac: boolean) => `Search chats (${shortcut("Mod+K", mac)})`,
 } as const;
 
 /** The sidebar button's name, with how many runs are working ("Studio (2 working)"). */
@@ -1982,8 +1996,9 @@ export const CHAT_WORDS = {
   /** An approval card's action as the app will run it. */
   action: "The action in full",
   /** [WW5 Q-1] The button at the start of the chat's top bar while the chat list is folded: its
-   *  name and tooltip, with the shortcut that does the same (written as the sidebar's are). */
-  showChats: "Show chats (Ctrl+B)",
+   *  name and tooltip, with the shortcut that does the same (written as the sidebar's are).
+   *  [0.5.0 B20.3] A function of the computer: "Show chats (Ctrl+B)", "Show chats (⌘B)" on a Mac. */
+  showChatsFor: (mac: boolean) => `Show chats (${shortcut("Mod+B", mac)})`,
   /** [0.4.0 A3] Above the message box when the chat's model is not the one loaded. */
   modelGate: {
     group: "Model for this chat",
@@ -2382,6 +2397,17 @@ export const STUDIO_VIEWER_KEYS = {
     ["Space", "Play or pause a video"],
     ["Esc", "Close the viewer (never stops a Studio job)"],
   ] as const satisfies readonly (readonly [string, string])[],
+} as const;
+
+/** [0.5.0 B20.3] The shortcut sheet's group headings (the fifth, In Studio's viewer, is
+ *  STUDIO_VIEWER_KEYS.title) and the rows the sheet gained: what Enter does in Studio's box,
+ *  what Ctrl or ⌘ with Enter does in Voice's, and what Esc does in Talk. The keys themselves are
+ *  written by shortcutKeys() (src/lib/shortcut.ts), so no word here holds one. */
+export const SHORTCUT_WORDS = {
+  groups: { anywhere: "Anywhere", chat: "Chat", studio: "Studio", voice: "Voice and Talk" },
+  studioCreate: "Create a picture or video",
+  voiceClip: "Make the clip",
+  talkEnd: "End Talk",
 } as const;
 
 /** Settings → Studio (Task B10): the local block first, then the gallery, cloud spending and
@@ -3238,7 +3264,9 @@ export function abilitiesWords(media: { image: boolean; video: boolean } | undef
 /** Voice's place in the app: the sidebar button and the shortcut sheet. */
 export const VOICE_NAV = {
   name: "Voice",
-  title: "Voice (Ctrl+J)",
+  /** [0.5.0 B20.3] The tab's tooltip, with its key as this computer writes it: "Voice (Ctrl+J)",
+   *  or "Voice (⌘J)" on a Mac. */
+  titleFor: (mac: boolean) => `Voice (${shortcut("Mod+J", mac)})`,
 } as const;
 
 /** Models → Browse (0.4.0): what it leads with, and what a search row says about a model it has

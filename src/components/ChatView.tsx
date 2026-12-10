@@ -1,6 +1,7 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Brain, ChevronRight, FileText, PanelLeft, PanelRight } from "lucide-react";
 import * as ipc from "../lib/ipc";
+import { isMac } from "../lib/shortcut";
 import { aboutWords, CANT_OPEN, CHAT_WORDS, COMPOSER_WORDS, retryCanWork, switchWaitingReason } from "../lib/words";
 import { NO_REPLY, useApp, toErrorInfo, turnChatId } from "../store/app";
 import { followReplies } from "../store/readAloud";
@@ -626,11 +627,11 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
         {/* [WW5 Q-1] While the chat list is folded, the one way back to it on screen (Ctrl/⌘ B
             does the same): with the Panel open too, as the person asks for it. */}
         {props.chatListFolded && (
-          <Tip content={CHAT_WORDS.showChats} side="bottom">
+          <Tip content={CHAT_WORDS.showChatsFor(isMac)} side="bottom">
             <button
               type="button"
               data-show-chats
-              aria-label={CHAT_WORDS.showChats}
+              aria-label={CHAT_WORDS.showChatsFor(isMac)}
               onClick={props.onShowChatList}
               className={SHOW_CHATS_BUTTON}
             >

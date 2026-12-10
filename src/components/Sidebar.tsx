@@ -5,7 +5,8 @@ import { toErrorInfo, turnChatId, useApp } from "../store/app";
 import { runningCount, useStudio } from "../store/studio";
 import { APP_NAME } from "../lib/app";
 import { dayGroup } from "../lib/format";
-import { SECTION_TABS, STUDIO_NAV, VOICE_NAV, backendWords, studioButtonLabel } from "../lib/words";
+import { isMac } from "../lib/shortcut";
+import { SECTION_TABS, SIDEBAR_WORDS, STUDIO_NAV, VOICE_NAV, backendWords, studioButtonLabel } from "../lib/words";
 import { localModelName, runtimeModelText } from "../lib/modelName";
 import { BrandMark } from "./Brand";
 import { visiblePath } from "./FolderChip";
@@ -219,7 +220,7 @@ export function Sidebar(props: {
             type="button"
             className={SECTION_BUTTON}
             aria-label="Models"
-            title="Models (Ctrl+M)"
+            title={SIDEBAR_WORDS.models(isMac)}
             onClick={props.onOpenModels}
           >
             <Boxes size={16} aria-hidden />
@@ -228,7 +229,7 @@ export function Sidebar(props: {
             type="button"
             className={SECTION_BUTTON}
             aria-label="Settings"
-            title="Settings (Ctrl+,)"
+            title={SIDEBAR_WORDS.settings(isMac)}
             onClick={props.onOpenSettings}
           >
             <Settings size={16} aria-hidden />
@@ -259,7 +260,7 @@ export function Sidebar(props: {
           tabIndex={studioShown ? 0 : -1}
           className={SECTION_TAB}
           aria-label={studioButtonLabel(working)}
-          title={STUDIO_NAV.title}
+          title={STUDIO_NAV.titleFor(isMac)}
           onClick={() => showStudio()}
         >
           {STUDIO_NAV.name}
@@ -278,7 +279,7 @@ export function Sidebar(props: {
           aria-selected={voiceShown}
           tabIndex={voiceShown ? 0 : -1}
           className={SECTION_TAB}
-          title={VOICE_NAV.title}
+          title={VOICE_NAV.titleFor(isMac)}
           onClick={() => showVoice()}
         >
           {VOICE_NAV.name}
@@ -297,7 +298,7 @@ export function Sidebar(props: {
           className={`flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium ${
             studioShown || voiceShown ? "border border-border bg-surface text-fg shadow-soft hover:border-border-strong hover:bg-bg-muted" : "btn-primary"
           }`}
-          title="New chat (Ctrl+N)"
+          title={SIDEBAR_WORDS.newChat(isMac)}
         >
           <Plus size={16} aria-hidden />
           New chat
@@ -309,7 +310,7 @@ export function Sidebar(props: {
             ref={searchRef}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search chats (Ctrl+K)"
+            placeholder={SIDEBAR_WORDS.searchFor(isMac)}
             className="w-full bg-transparent text-sm outline-none"
           />
         </label>
