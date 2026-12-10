@@ -2394,9 +2394,14 @@ mod tests {
             refused_refresh(refused, 6).unwrap_err().code,
             "catalog_needs_newer_app"
         );
-        // The button the next step names is the one the message shows under.
+        // The button the next step names is the one the message shows under (its label, read
+        // with the file's line breaks and indents as single spaces).
         const DIALOG: &str = include_str!("../../src/components/SettingsDialog.tsx");
-        assert!(DIALOG.contains("> Refresh catalog\n"));
+        let dialog = DIALOG.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            dialog.contains("/> Refresh catalog </button>"),
+            "SettingsDialog.tsx: the button the next step names is no longer \"Refresh catalog\""
+        );
         // Any other refusal is still "rejected"; an unreadable minAppVersion among them.
         for other in [
             CatalogError::BadSignature,
