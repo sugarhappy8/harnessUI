@@ -281,17 +281,19 @@ e2e/scripted_agent.py:917-918.
 
 **Design.**
 - A3.1: a pure `cut_off_error(code, partial_is_empty, local)` next to `ending()` (turns.rs:1165)
-  says "cut off" only for a broken stream (`network` or `decode`) with some text already shown.
-  Then the stored error is code `cut_off`, its own words, a next step naming Continue, and the
-  original message moved into `details`. A failure with no text is unchanged.
+  says "cut off" only for a broken stream (`network` or `decode`) with some text already shown
+  (blank text, only line breaks or spaces, is none). Then the stored error is code `cut_off`, its
+  own words, a next step naming Continue, and the original message moved into `details`. A failure
+  with no text is unchanged.
 - A3.2: under the newest reply with code `cut_off`, while no reply runs, the error box uses the
   notice tone and offers *Continue* (the existing `continueTurn`) with *Regenerate* beside it.
   Older replies and other errors keep the plain box.
 
 **Words.** Backend: "The reply was cut off: the model engine stopped." (local) and "The reply was
-cut off: the connection to the model server was lost." (remote). Next step: "Press Continue to
-pick up where it stopped." (local), "Check the server in Settings → Endpoints, then press
-Continue." (remote). Webview: `CHAT_WORDS.continue` "Continue" (replacing the literal).
+cut off: the connection to the server was lost." (remote). Next step: "Choose Continue to pick up
+where it stopped, or regenerate to start again." (local), the same followed by "If it keeps
+happening, check the server in Settings → Endpoints." (remote). Webview: `CHAT_WORDS.continue`
+"Continue" (replacing the literal).
 
 **Screens.** A cut-off reply (added to the preview's mock chat data if missing).
 
