@@ -332,7 +332,7 @@ Automated: `e2e/scripted_agent.py` check `subagent` (fresh context, the helper's
 
 **Known issues:**
 - Nothing in this milestone has run on a real Windows PC or Mac: computer use with real models, the browser download through the Mac UI, the Intel build's window, and Brave or Vivaldi being driven are all untested.
-- The downloaded browser does not update itself; a newer one comes with a newer app version (remove and download again). Installing Chrome or Edge avoids this.
+- The downloaded browser does not update itself; a newer one comes with a newer app version. Since 0.5.0, *Settings → Browser* says when the downloaded browser is older than the one the app comes with and has *Download the new version*, which downloads the newer build when it is pressed and then deletes the older ones (not while a browser is running). Installing Chrome or Edge avoids this.
 - A helper uses the same model, one request at a time; on the local server its requests replace the cached prompt, so the main chat's next request is slower.
 - An Intel Mac patched to run macOS 13 without AVX2 cannot run the bundled llama.cpp.
 
