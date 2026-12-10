@@ -1934,12 +1934,27 @@ const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub(crate) async fn current_catalog(app: &AppHandle) -> Catalog {
     let state = app.state::<AppState>();
-    let bundled = Catalog::bundled();
-    match state.store.get_setting::<String>(SETTING_CATALOG).await {
-        Ok(Some(json)) => match Catalog::parse(&json) {
-            Ok(c) if c.sequence > bundled.sequence => c,
-            _ => bundled,
-        },
+    let stored = state
+        .store
+        .get_setting::<String>(SETTING_CATALOG)
+        .await
+        .ok()
+        .flatten();
+    pick_catalog(stored.as_deref(), Catalog::bundled(), APP_VERSION)
+}
+
+/// The catalog to use: the one a Refresh stored (`stored`) while it reads, is newer than the
+/// bundled one and is made for an app of version `app_version` or an older one, else the
+/// bundled one. 0.5.0: the last rule keeps a stored copy that Refresh would now refuse from
+/// being used, as after going back to an older build, or when a build from before 0.5.0
+/// (which ignores `minAppVersion`) stored it.
+fn pick_catalog(stored: Option<&str>, bundled: Catalog, app_version: &str) -> Catalog {
+    match stored.map(Catalog::parse) {
+        Some(Ok(c))
+            if c.sequence > bundled.sequence && c.check_app_version(app_version).is_ok() =>
+        {
+            c
+        }
         _ => bundled,
     }
 }
@@ -2395,6 +2410,58 @@ mod tests {
             assert_eq!(e.details, what);
         }
         assert_eq!(refused_refresh(CatalogError::NotNewer, 6).unwrap(), 6);
+    }
+
+    /// A catalog kept from an earlier Refresh is used only while it is newer than the bundled
+    /// one and made for this app or an older one. After going back to an older build, or when
+    /// a build from before 0.5.0 (which ignores minAppVersion) kept it, the bundled catalog is
+    /// used instead: one that would be refused by Refresh is never used either.
+    #[test]
+    fn a_stored_catalog_made_for_a_newer_app_is_not_used() {
+        let bundled = Catalog::bundled().sequence;
+        let newer = bundled + 1;
+        let stored = |sequence: u64, min: Option<serde_json::Value>| {
+            let mut v: serde_json::Value = serde_json::from_str(models::catalog::BUNDLED).unwrap();
+            v["sequence"] = sequence.into();
+            if let Some(min) = min {
+                v["minAppVersion"] = min;
+            }
+            v.to_string()
+        };
+        let used = |json: Option<String>, app: &str| {
+            pick_catalog(json.as_deref(), Catalog::bundled(), app).sequence
+        };
+        // As before: the stored one only when it reads and is newer.
+        assert_eq!(used(None, "0.5.0"), bundled);
+        assert_eq!(used(Some("not a catalog".into()), "0.5.0"), bundled);
+        assert_eq!(used(Some(stored(bundled, None)), "0.5.0"), bundled);
+        assert_eq!(used(Some(stored(newer, None)), "0.5.0"), newer);
+        // Made for this app or an older one.
+        for min in ["0.5.0", "0.4.1", "0.0.1"] {
+            assert_eq!(
+                used(Some(stored(newer, Some(min.into()))), "0.5.0"),
+                newer,
+                "{min}"
+            );
+        }
+        assert_eq!(
+            used(Some(stored(newer, Some(APP_VERSION.into()))), APP_VERSION),
+            newer
+        );
+        // Made for a newer app, or naming something that is not a version: not used.
+        for min in [
+            serde_json::json!("0.5.1"),
+            serde_json::json!("0.10.0"),
+            serde_json::json!("99.0.0"),
+            serde_json::json!("banana"),
+            serde_json::json!(5),
+        ] {
+            assert_eq!(
+                used(Some(stored(newer, Some(min.clone()))), "0.5.0"),
+                bundled,
+                "{min}"
+            );
+        }
     }
 
     #[test]
