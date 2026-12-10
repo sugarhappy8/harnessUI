@@ -2139,7 +2139,7 @@ Sub-tasks in 0.5.0: B4.1 the labelled chips, B4.2 the first-use tip, B4.3 the hi
 B4.1 and B4.3 need only this design; B4.2 builds after B4.1. B4.4 (the model chip and Thinking in
 the box) is not in this block: it has its own design (`docs/dev/0.5.0/added/chat-ui.md`, section
 8) and waits for the owner's yes; Risks 15 says what this block leaves ready for it. Line numbers
-were read on `claude/0.5.0` at 782fa69 (E1.1 folded in) on 2026-12-11, before B1.1, B1.2, B4.1 to
+were read on `claude/0.5.0` at 7f2880a (E1.1 folded in) on 2026-12-11, before B1.1, B1.2, B4.1 to
 B4.3 and B12 landed. E1.1 changed the hint under the box, its tests and the preview runner; Today,
 Design 6, Screens and Risks 18 say how. The preview's files (`e2e/preview/shoot.mjs`,
 `e2e/preview/mock/ipc.ts`) change often: find their lines by the names given, not by number.
@@ -2176,7 +2176,7 @@ the box grows by a line where there is least room.
   `aria-busy` follow the phase. The icon is a 16 px Mic, a 13 px Square while recording and a
   16 px spinner while working (`:108-114`); the colour is `text-danger` while recording.
 - **TalkButton** (`src/components/talk/TalkButton.tsx:15-33`) is the same chip inside a tooltip
-  (`<Tip content={TALK.button}>`), named "Talk with the model" (`words.ts:4177`). It is off while
+  (`<Tip content={TALK.button}>`), named "Talk with the model" (`words.ts:4189`). It is off while
   a reply is written, while dictating and when the box says so. While Talk is on the box is hidden
   (`Composer.tsx:518`) and the talk panel takes its place, so neither button is drawn then.
 - **One test holds the two together**: `Composer.talk.test.tsx:57-65` asserts that Talk is the
@@ -2228,7 +2228,7 @@ the box grows by a line where there is least room.
 | `TalkButton.test.tsx:36`, `e2e/preview/shoot.mjs:706`, `:716` (the `t-button-*` screens) | `TALK.button`, "Talk with the model" | unchanged |
 | `docs/dev/0.4.1/owner-tryout.md:33` (M1) and `:42` (M10, twice), `docs/dev/0.5.0/f4-signing-checklist.md:80` | "Speak instead of typing" as the button's name | reworded by B4.1-3 |
 | `scripts/docs_test.py:1589`, `:1592`, `:1777-1778` | the pins `button: "Talk with the model",`, `*Talk with the model*` in the README, and `speak: "Speak instead of typing",` | unchanged: the keys and the README stay |
-| README.md `:41`, `:69`, `:77`; CHANGELOG.md `:70`, `:104`; `docs/dev/0.5.0/a9-website-wording.md:94` | "the microphone button", the feature's name "Speak instead of typing" (the card's title), "its tooltip says *Talk with the model*" | still true |
+| README.md `:41`, `:69`, `:77`; CHANGELOG.md `:74`, `:108`; `docs/dev/0.5.0/a9-website-wording.md:94` | "the microphone button", the feature's name "Speak instead of typing" (the card's title), "its tooltip says *Talk with the model*" | still true |
 
 ### Design
 
@@ -2658,7 +2658,7 @@ Docs touched, by the steps below:
   pins (sections, check ids, grid cells, words-and-sounds rows), which the step proves by running
   it.
 - Stay true, found by the search of Today and left alone: `README.md` `:41`, `:69`, `:73` and
-  `:77`, `CHANGELOG.md` `:70` and `:104`, and `docs/dev/0.5.0/a9-website-wording.md:94` (the
+  `:77`, `CHANGELOG.md` `:74` and `:108`, and `docs/dev/0.5.0/a9-website-wording.md:94` (the
   microphone button, the feature's name "Speak instead of typing", and Talk's tooltip).
 
 ### Screens
