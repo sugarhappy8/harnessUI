@@ -1355,7 +1355,7 @@ For every path a file tool, the terminal's working directory or a git tool recei
 
 ### 13.6 Network use
 
-Today each crate that sends requests builds its own HTTP clients, and so does the app crate (`src-tauri`): 10 builders in 9 files outside `crates/net`, not counting tests. `crates/net` exists, with the reasons and the list of contacts kept in memory, but no client has moved into it yet, and no check stops another client from being made. The reasons table below is the list of what the app contacts. The plan in `docs/dev/0.5.0/added/network-safety.md` is for every client to go into one module, with a reason on every request and a check against other clients.
+Today each crate that sends requests builds its own HTTP clients, and so does the app crate (`src-tauri`): 9 builders in 9 files outside `crates/net`, not counting tests, and one more in a helper that only tests use (`HfClient::for_test`). `crates/net` exists, with the reasons and the list of contacts kept in memory, but no client has moved into it yet, and no check stops another client from being made. The reasons table below is the list of what the app contacts. The plan in `docs/dev/0.5.0/added/network-safety.md` is for every client to go into one module, with a reason on every request and a check against other clients.
 
 | Reason | Trigger | Hosts |
 |---|---|---|

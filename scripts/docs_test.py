@@ -2302,44 +2302,129 @@ class MeasurementsSheet(unittest.TestCase):
                     self.assertIn("thinking off", cell.lower(), f"{measurement}: a row's Setting must say thinking off: {row}")
 
 
+COMMENT_OR_LITERAL = re.compile(r"//|/\*|[\"']")
+BLOCK_COMMENT_MARK = re.compile(r"/\*|\*/")
+RAW_STRING_HEAD = re.compile(r"(?:^|\W)[bc]?r(#*)\Z")
+
+
+def literal_end(text: str, start: int) -> int | None:
+    """Where the comment, string or char literal that opens at `start` ends, or None when the quote
+    there is a lifetime or a label, which is code."""
+    if text.startswith("//", start):
+        end = text.find("\n", start)
+        return len(text) if end < 0 else end
+    if text.startswith("/*", start):
+        depth = 0
+        for mark in BLOCK_COMMENT_MARK.finditer(text, start):
+            depth += 1 if mark.group() == "/*" else -1
+            if depth == 0:
+                return mark.end()
+        return len(text)
+    if text[start] == '"':
+        raw = RAW_STRING_HEAD.search(text[max(0, start - 12):start])
+        if raw:
+            closer = '"' + raw.group(1)
+            found = text.find(closer, start + 1)
+            return len(text) if found < 0 else found + len(closer)
+        pos = start + 1
+        while pos < len(text):
+            if text[pos] == "\\":
+                pos += 2
+            elif text[pos] == '"':
+                return pos + 1
+            else:
+                pos += 1
+        return len(text)
+    if text[start + 1:start + 2] == "\\":
+        close = text.find("'", start + 3, start + 14)
+        return None if close < 0 else close + 1
+    if text[start + 2:start + 3] == "'":
+        return start + 3
+    return None
+
+
+def code_lines(text: str) -> list[str]:
+    """The lines of one Rust file with the inside of every comment, string and char literal blanked
+    to spaces, so that a brace or a call written in one is not read as code. Line numbers stay."""
+    out: list[str] = []
+    pos = 0
+    while True:
+        found = COMMENT_OR_LITERAL.search(text, pos)
+        if found is None:
+            out.append(text[pos:])
+            return "".join(out).split("\n")
+        start = found.start()
+        out.append(text[pos:start])
+        end = literal_end(text, start)
+        if end is None:
+            out.append(text[start])
+            pos = start + 1
+        else:
+            out.append(re.sub(r"[^\n]", " ", text[start:end]))
+            pos = end
+
+
 def cfg_test_lines(lines: list[str]) -> set[int]:
     """The 1-based numbers of the lines inside each `#[cfg(test)] mod name { ... }` block, found by
-    counting braces. A `#[cfg(test)]` on one function or one other item does not count."""
+    counting the braces in the code (code_lines: a brace in a comment or a literal does not count).
+    A `#[cfg(test)]` on one function or one other item does not count."""
+    code = code_lines("\n".join(lines))
     inside: set[int] = set()
-    for start, line in enumerate(lines):
-        if start > 0 and lines[start - 1].strip() == "#[cfg(test)]" and re.match(r"mod \w+ \{", line.strip()):
+    for start, line in enumerate(code):
+        if start > 0 and code[start - 1].strip() == "#[cfg(test)]" and re.match(r"mod \w+ \{", line.strip()):
             depth = 0
-            for end in range(start, len(lines)):
-                depth += lines[end].count("{") - lines[end].count("}")
+            for end in range(start, len(code)):
+                depth += code[end].count("{") - code[end].count("}")
                 inside.add(end + 1)
                 if depth <= 0:
                     break
     return inside
 
 
-BUILDER_CALL = re.compile(r"reqwest::(?:blocking::)?Client::(?:builder|new)\(|reqwest::(?:blocking::)?ClientBuilder::new\(")
+BUILDER_CALL = re.compile(r"reqwest::(?:blocking::)?(?:Client::(?:builder|new|default)|ClientBuilder::(?:new|default)|get)\(")
+IMPORTED_BUILDER_CALL = re.compile(r"(?<![\w:])(?:Client::(?:builder|new|default)|ClientBuilder::(?:new|default))\(")
+
+
+def builder_lines(text: str) -> list[int]:
+    """The 1-based numbers of the lines of one Rust file that build a reqwest client, read from the
+    code (code_lines) and outside its `#[cfg(test)] mod` blocks. A call written as `Client::builder(`
+    counts when the file imports `reqwest::Client`; `reqwest::Client::builder(` always counts."""
+    code = code_lines(text)
+    in_tests = cfg_test_lines(code)
+    pattern = BUILDER_CALL
+    if re.search(r"use reqwest::[^;]*\b(?:Client|ClientBuilder)\b", "\n".join(code)):
+        pattern = re.compile(BUILDER_CALL.pattern + "|" + IMPORTED_BUILDER_CALL.pattern)
+    return [number for number, line in enumerate(code, 1) if number not in in_tests and pattern.search(line)]
 
 
 def client_builders_outside_net() -> list[str]:
     """`path:line` of each call that builds a reqwest client in the app's own code outside
     crates/net. Files under tests/ or named tests.rs, and `#[cfg(test)] mod` blocks, do not count:
-    they make no request the app sends. A call written as `Client::builder(` counts when the file
-    imports `reqwest::Client`."""
+    they make no request the app sends. A helper that only tests use, such as `HfClient::for_test`
+    (`#[cfg(any(test, feature = "test-support"))]` in the app's own source), does count: it is code
+    in the source, and the feature is switched on only for tests."""
     found: list[str] = []
     paths = sorted((ROOT / "crates").rglob("*.rs")) + sorted((ROOT / "src-tauri" / "src").rglob("*.rs"))
     for path in paths:
         rel = path.relative_to(ROOT).as_posix()
         if rel.startswith("crates/net/") or "/tests/" in f"/{rel}" or rel.endswith("/tests.rs"):
             continue
-        text = read(rel)
-        pattern = BUILDER_CALL
-        if re.search(r"use reqwest::[^;]*\b(?:Client|ClientBuilder)\b", text):
-            pattern = re.compile(BUILDER_CALL.pattern + r"|(?<![\w:])(?:Client::(?:builder|new)|ClientBuilder::new)\(")
-        in_tests = cfg_test_lines(text.splitlines())
-        for number, line in enumerate(text.splitlines(), 1):
-            if number not in in_tests and pattern.search(line):
-                found.append(f"{rel}:{number}")
+        found.extend(f"{rel}:{number}" for number in builder_lines(read(rel)))
     return found
+
+
+DENIAL_OR_PLAN = re.compile(r"\b(?:not|no|nor|never|yet|plan|plans|planned|will)\b|n't\b", re.IGNORECASE)
+
+
+def claims_in(paragraph: str, pattern: re.Pattern[str]) -> list[str]:
+    """The sentences of `paragraph` that match `pattern` and are not a denial or a plan. A sentence
+    that also says not, no, nor, never, yet, will or plan is read as one of those, so a claim that
+    must be caught does not use such a word in the same sentence."""
+    return [
+        sentence
+        for sentence in re.split(r"(?<=[.!?])\s+", paragraph)
+        if pattern.search(sentence) and not DENIAL_OR_PLAN.search(sentence)
+    ]
 
 
 class NetworkSectionClaims(unittest.TestCase):
@@ -2348,19 +2433,90 @@ class NetworkSectionClaims(unittest.TestCase):
     The module is crates/net, and no client builder may be left outside it; the lint is
     scripts/check-net.sh. A plan is written as a plan, so the paragraph says what is true today."""
 
-    MODULE_CLAIM = re.compile(r"\bthrough (?:one|a single|the one) module\b", re.IGNORECASE)
-    LINT_CLAIM = re.compile(r"\ba (?:lint|check) (?:forbids|blocks|stops|bans|rejects)\b", re.IGNORECASE)
+    MODULE_CLAIM = re.compile(
+        r"\b(?:through|via|by) (?:one|a single|the one|the) module\b|\b(?:through|via) `?crates/net\b|\bone door\b",
+        re.IGNORECASE,
+    )
+    LINT_CLAIM = re.compile(
+        r"\ba (?:lint|check) (?:forbids|blocks|stops|bans|rejects|fails|refuses|catches)\b", re.IGNORECASE
+    )
 
     def test_network_section_claims_only_what_exists(self):
         first = next(line for line in section("### 13.6 Network use") if line.strip())
         with self.subTest("one module"):
-            if self.MODULE_CLAIM.search(first):
+            if claims_in(first, self.MODULE_CLAIM):
                 self.assertTrue((ROOT / "crates" / "net").is_dir(), "13.6 claims one network module, but crates/net does not exist")
                 outside = client_builders_outside_net()
                 self.assertEqual(outside, [], "13.6 claims one network module, but these build a client outside crates/net: " + ", ".join(outside))
         with self.subTest("a lint"):
-            if self.LINT_CLAIM.search(first):
+            if claims_in(first, self.LINT_CLAIM):
                 self.assertTrue((ROOT / "scripts" / "check-net.sh").is_file(), "13.6 claims a lint against other clients, but scripts/check-net.sh does not exist")
+
+    def test_a_denial_or_a_plan_is_not_a_claim(self):
+        for sentence in [
+            "Today each crate that sends requests builds its own HTTP clients, and so does the app crate (`src-tauri`): 9 builders in 9 files outside `crates/net`, not counting tests, and one more in a helper that only tests use (`HfClient::for_test`).",
+            "Not every outbound call goes through one module yet: each crate builds its own HTTP client, and no lint forbids another.",
+            "`crates/net` exists, but no client has moved into it yet, and no check stops another client from being made.",
+            "The plan in `docs/dev/0.5.0/added/network-safety.md` is for every client to go into one module, with a reason on every request and a check against other clients.",
+            "The plan is one module, and a check stops other clients once it is built.",
+        ]:
+            with self.subTest(sentence[:48]):
+                self.assertEqual(claims_in(sentence, self.MODULE_CLAIM), [])
+                self.assertEqual(claims_in(sentence, self.LINT_CLAIM), [])
+
+    def test_the_wordings_of_a_false_claim_are_caught(self):
+        for sentence, pattern in [
+            ("All outbound HTTP goes through `crates/net`.", self.MODULE_CLAIM),
+            ("Every request is made by one module.", self.MODULE_CLAIM),
+            ("One door sends every request.", self.MODULE_CLAIM),
+            ("A check fails on any other client.", self.LINT_CLAIM),
+            ("A check refuses any client made outside crates/net.", self.LINT_CLAIM),
+        ]:
+            with self.subTest(sentence):
+                self.assertEqual(len(claims_in(sentence, pattern)), 1)
+
+    def test_the_wording_that_was_wrong_is_still_caught(self):
+        old = (
+            "All outbound HTTP from the app goes through one module, and each request carries a reason "
+            "from this fixed list. A lint forbids creating an HTTP client anywhere else."
+        )
+        self.assertEqual(len(claims_in(old, self.MODULE_CLAIM)), 1)
+        self.assertEqual(len(claims_in(old, self.LINT_CLAIM)), 1)
+
+
+class ClientBuilderSearch(unittest.TestCase):
+    """0.5.0 E6.6: the search for the app's reqwest clients reads code only. A brace, or a call,
+    inside a comment or a literal is not code."""
+
+    def test_braces_inside_literals_and_comments_do_not_end_a_test_module(self):
+        rust = r'''fn prod() {}
+#[cfg(test)]
+mod tests {
+    fn a() { let s = "}"; let c = '{'; } // }
+    fn b() { let x = r#"}"#; let y = "\n}\n"; }
+    fn c<'a>(x: &'a str) -> char { if x.is_empty() { '}' } else { '{' } }
+}
+fn after() {}'''
+        self.assertEqual(cfg_test_lines(rust.splitlines()), {3, 4, 5, 6, 7})
+
+    def test_builder_calls_in_comments_and_strings_do_not_count(self):
+        rust = "\n".join([
+            "// let c = reqwest::Client::builder();",
+            'let note = "reqwest::Client::builder()";',
+            "/* reqwest::Client::builder(); */",
+            "let c = reqwest::Client::builder().build();",
+            'let d = reqwest::get("https://example.invalid");',
+            "let e = reqwest::Client::default();",
+            "#[cfg(test)]",
+            "mod tests {",
+            "    fn t() { let f = reqwest::Client::new(); }",
+            "}",
+        ])
+        self.assertEqual(builder_lines(rust), [4, 5, 6])
+
+    def test_an_imported_client_is_found_by_its_short_name(self):
+        rust = "use reqwest::Client;\nlet c = Client::builder().build();\n// Client::new()\n"
+        self.assertEqual(builder_lines(rust), [2])
 
 
 class McpSignInGuideDocs(unittest.TestCase):
