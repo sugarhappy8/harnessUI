@@ -81,11 +81,15 @@ pub struct MatchFacts {
     /// A name holds `img_emb`.
     pub has_img_emb: bool,
     /// A name starts with the prefix the engine gives Ideogram 4's second model file when it
-    /// loads it (`model.diffusion_model.uncond.`, [`slot_prefix`]): the file holds the
-    /// unconditional transformer (D9.2). A file that names its tensors bare does not say so:
-    /// the engine adds the prefix itself (`src/model_loader.cpp:405-411`), and such a file
-    /// reads the same as the main transformer's (D9.2a: whether real second files carry the
-    /// prefix is not yet checked against one).
+    /// loads it (`model.diffusion_model.uncond.`, [`slot_prefix`]): the file says by its tensors
+    /// that it holds the unconditional transformer (D9.2). A second file made the way the
+    /// engine documents does not carry it: the engine adds the prefix itself
+    /// (`src/model_loader.cpp:405-411`), the conversion it documents writes the source's names
+    /// unchanged, and the second transformer is built from the main one's configuration, so
+    /// that file names its tensors as the main file does and no header tells the two apart.
+    /// Only a file that already carries the prefix sets this; for any other the folder and the
+    /// name of the file are all there is (`names::looks_like_uncond`). No real second file's
+    /// header has been read to see which naming they have.
     #[serde(default, skip_serializing_if = "is_false")]
     pub has_uncond: bool,
 }
