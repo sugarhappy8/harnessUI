@@ -406,14 +406,43 @@ describe("how many chats the list holds", () => {
     expect(useApp.getState().error).toBeNull();
   });
 
-  it("goes back to the number it showed when the older chats cannot be read, so the row can be tried again", async () => {
+  it("keeps the number and the chats it showed when the older chats cannot be read, so the row can be tried again", async () => {
     const failure = { code: "storage", message: "The chats could not be read.", nextStep: "Try again.", details: "x" };
+    const shown = [chat(1), chat(2)];
+    useApp.setState({ chats: shown as never });
     vi.mocked(ipc.listChats).mockRejectedValue(failure);
     await expect(useApp.getState().loadOlderChats()).rejects.toEqual(failure);
     expect(useApp.getState().chatLimit).toBe(500);
+    expect(useApp.getState().chats).toEqual(shown);
   });
 
-  it("shows the newest answer when an older one arrives after it", async () => {
+  // The row at the list's end shows while the list is as long as the number it asks for. If that
+  // number rose the moment the row was pressed, the list (still the old, shorter one) would not be
+  // that long, and the row would leave the page until the answer came: a keyboard or screen-reader
+  // user would lose the place the focus was in. So the number rises with the chats it asked for.
+  it("raises the number only when the chats it asked for arrive", async () => {
+    let answer: (rows: unknown[]) => void = () => undefined;
+    vi.mocked(ipc.listChats).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve as (rows: unknown[]) => void;
+        }),
+    );
+    const shown = [chat(1), chat(2)];
+    useApp.setState({ chats: shown as never });
+    const pressed = useApp.getState().loadOlderChats();
+    await flush();
+    // It asks for 200 more, and the list and the number are as they were while it waits.
+    expect(ipc.listChats).toHaveBeenLastCalledWith(null, 700);
+    expect(useApp.getState().chatLimit).toBe(500);
+    expect(useApp.getState().chats).toEqual(shown);
+    answer([chat(1), chat(2), chat(3)]);
+    await pressed;
+    expect(useApp.getState().chatLimit).toBe(700);
+    expect(useApp.getState().chats.map((c) => c.id)).toEqual([1, 2, 3]);
+  });
+
+  it("shows the newest answer when an older one arrives after it, and both presses ask for the same 200 more", async () => {
     // Two presses close together: the answers may come back in either order.
     const answers: Array<(rows: unknown[]) => void> = [];
     vi.mocked(ipc.listChats).mockImplementation(
@@ -425,11 +454,39 @@ describe("how many chats the list holds", () => {
     const first = useApp.getState().loadOlderChats();
     const second = useApp.getState().loadOlderChats();
     await flush();
-    expect(useApp.getState().chatLimit).toBe(900);
+    // Neither has an answer yet, so the number is still 500, and both ask for 700: a double press
+    // is one more 200, not two.
+    expect(useApp.getState().chatLimit).toBe(500);
+    expect(vi.mocked(ipc.listChats).mock.calls).toEqual([
+      [null, 700],
+      [null, 700],
+    ]);
     answers[1]!([chat(1), chat(2), chat(3)]);
     await second;
+    expect(useApp.getState().chatLimit).toBe(700);
     answers[0]!([chat(1)]);
     await first;
     expect(useApp.getState().chats.map((c) => c.id)).toEqual([1, 2, 3]);
+    expect(useApp.getState().chatLimit).toBe(700);
+  });
+
+  it("leaves the number alone when a search is typed while the older chats load", async () => {
+    // The search is the newer read, so it takes the place of the press that came before it.
+    const answers: Array<(rows: unknown[]) => void> = [];
+    vi.mocked(ipc.listChats).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answers.push(resolve as (rows: unknown[]) => void);
+        }),
+    );
+    const pressed = useApp.getState().loadOlderChats();
+    useApp.getState().setSearch("ferry");
+    await flush();
+    answers[1]!([chat(9)]);
+    await vi.waitFor(() => expect(useApp.getState().chats.map((c) => c.id)).toEqual([9]));
+    answers[0]!([chat(1), chat(2)]);
+    await pressed;
+    expect(useApp.getState().chats.map((c) => c.id)).toEqual([9]);
+    expect(useApp.getState().chatLimit).toBe(500);
   });
 });
