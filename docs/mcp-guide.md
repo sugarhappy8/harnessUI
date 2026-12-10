@@ -111,16 +111,17 @@ through a small bridge, `mcp-remote`, which runs on this computer as a local ser
    }
    ```
 
-3. Press **Check**, tick the box under the warning about local servers, and press **Add server**.
-   The app starts the server, and your browser opens the service's sign-in page: sign in there.
-   The first start can take a minute while `npx` downloads the bridge (see
-   [Troubleshooting](#troubleshooting)).
+3. Press **Check**, tick the box next to the warning about local servers, and press **Add server**.
+   The app starts the server, and your browser opens the service's sign-in page: sign in there
+   as soon as it opens. The app waits about a minute for the server to start, so finish the
+   sign-in within that time. The first start is the slowest, because `npx` downloads the bridge
+   then (see [Troubleshooting](#troubleshooting)).
 4. Turn the server's tools on in a chat, as for any other server (see
    [Using its tools](#using-its-tools)).
 
 **Warning:** `mcp-remote` keeps your sign-in in a folder called `.mcp-auth` in your home folder,
 not in the keychain. Anyone who can read that folder can use your sign-in. To sign out, delete
-the folder.
+the folder. It is a hidden folder on a Mac: in Finder, press Command-Shift-period to show it.
 
 A server that takes a token instead, such as GitHub's hosted server, doesn't need the bridge. Add
 its address the usual way (see [Adding a server](#adding-a-server)), put the token in a header,
@@ -128,13 +129,14 @@ and harnessUI keeps the token in the keychain.
 
 ## Troubleshooting
 
-Each server shows **Starting**, **Ready**, **Failed** (with the reason) or **Stopped**,
+Each server shows **Starting**, **Running**, **Failed** (with the reason) or **Stopped**,
 and the last lines of its error output next to any start-up error.
 
 | What you see | What to do |
 |---|---|
 | "This server needs Node.js, which isn't installed" | Install Node.js from nodejs.org, then press Restart. The same message names uv/Python or Docker when those are missing. |
 | It stays on Starting for a while the first time | `npx -y` and `uvx` download the server on first use; the app waits up to 60 seconds. |
+| The server did not finish starting within 60 seconds | The app stops a server that has not started within a minute. Press **Restart**, and sign in again if your browser asks you to. The bridge is usually downloaded by then, so the second start is quicker. |
 | "uses the legacy SSE transport, which is not supported" | The server only speaks the old HTTP+SSE transport. Run it through the `mcp-remote` bridge as a local server instead; [Servers that need you to sign in](#servers-that-need-you-to-sign-in) has the steps. |
 | "this server requires signing in (OAuth), which this app does not support yet" | Run it through the `mcp-remote` bridge: see [Servers that need you to sign in](#servers-that-need-you-to-sign-in). A server that takes a token in a header needs no bridge. |
 | macOS asks to install developer tools | The app never runs Apple's `python3` or `git` stubs; install the Command Line Tools (`xcode-select --install`) or a real Python. |

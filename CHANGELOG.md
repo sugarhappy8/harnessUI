@@ -14,7 +14,7 @@ All notable changes, by milestone. Dates are UTC.
 
 - **Refresh catalog says when a catalog is for a newer harnessUI.** A downloaded model catalog can now name the oldest harnessUI it is for. When it names a newer one than yours, *Settings → General → Model catalog → Refresh catalog* says "This catalog needs a newer harnessUI." and keeps the catalog you have. A catalog kept by an earlier refresh is set aside the same way after going back to an older version.
 
-- **The MCP guide explains how to use servers that need a sign-in.** A hosted server that asks you to sign in to your account still can't be signed in to from harnessUI, which does not support that sign-in yet. Its message now says so and points to the guide, which shows how to run such a server through the `mcp-remote` bridge on this computer (Node.js needed). The guide warns that the bridge keeps its sign-in in a folder in your home folder, not in the keychain, and that a server which takes a token needs no bridge.
+- **The MCP guide explains how to use servers that need a sign-in.** A hosted server that asks you to sign in to your account still can't be signed in to from harnessUI, which does not support that sign-in yet. Its message now also points to the guide, which shows how to run such a server through the `mcp-remote` bridge on this computer (Node.js needed). The guide warns that the bridge keeps its sign-in in a folder in your home folder, not in the keychain, and that a server which takes a token needs no bridge.
 
 - **Backend downloads says which engine is usually faster.** Under *AMD ROCm (RX 9000 series)* in *Settings → Local models*, a line says that Vulkan is usually faster for replies on this card, and that ROCm mostly helps long prompts and Inkling 2. The line repeats other people's reports on this card, not measurements on your computer.
 
@@ -46,7 +46,7 @@ All notable changes, by milestone. Dates are UTC.
 - **A copy is made only when an update changes the chat file.** An update that leaves the chat file as it is makes no copy, so finding no `app.db.before-<version>` file after one is normal. The copy was checked by tests on made-up old chat files, not by a real update.
 - **A copy needs free space of twice the size of `app.db` and its `-wal` file together.** The copy is made only when the disk has at least that much free. With less room the copy is skipped, the log says so, and the update goes ahead without it.
 - **The start-up box has not been shown in a real window on any computer yet (Windows or Mac).** Its words and buttons are checked by tests in the code. The check in a real window is the owner's to do on Windows: what the box looks like, Explorer after *Open logs folder*, and Task Manager after *Quit*.
-- **The bridge steps in the MCP guide were not tried on a real hosted server.** The guide's steps follow the app's screens, but nobody has signed in to a hosted server through `mcp-remote` yet, and the folder it keeps its sign-in in (`.mcp-auth`) has not been checked on a real computer. harnessUI itself still can't sign in to such a server.
+- **The bridge steps in the MCP guide were not tried on a real hosted server.** The guide's steps follow the app's screens, but nobody has signed in to a hosted server through `mcp-remote` yet, so nobody has seen whether that sign-in finishes within the app's one-minute start limit. The folder it keeps its sign-in in (`.mcp-auth`) has not been checked on a real computer. harnessUI itself still can't sign in to such a server.
 
 ## 0.4.1 (2026-12-09)
 
