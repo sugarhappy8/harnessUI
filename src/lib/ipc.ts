@@ -267,6 +267,11 @@ export const testProvider = (id: number) => invoke<ModelOption[]>("test_provider
 export const toolsRefusedModels = () => invoke<string[]>("tools_refused_models");
 /** [0.5.0 A7] "Try tools again": the next reply for this model asks with the tools of connected servers once more. */
 export const toolsRefusalForget = (modelRef: string) => invoke<void>("tools_refusal_forget", { modelRef });
+/** [0.5.0 A7] Sent each time that list changes (a reply found a server turning the tools down,
+ *  *Try tools again*, an endpoint saved or deleted): the list as it is now, in order. */
+export function onToolsRefusalChanged(handler: (models: string[]) => void): Promise<UnlistenFn> {
+  return listen<string[]>("tools-refusal-changed", (e) => handler(e.payload));
+}
 
 // Settings
 export const getSetting = <T>(key: string) => invoke<T | null>("get_setting", { key });
