@@ -355,12 +355,20 @@ button:not(:disabled):active {
    that sets its own height (Models, Settings, Shortcuts, a form with a scroller of its own) wins with
    its utility, and a panel that fills the window's height sets `max-h-none` (SlideOver). Radix's
    popovers are `role="dialog"` too and the approval card is an `alertdialog` in the chat's flow:
-   neither is `fixed`, so neither is held to this. A dialog may do better than the scroll: a column
-   whose words or list give way, so its title and buttons stay (SystemPromptDialog, ReplyChanges). */
+   neither is `fixed`, so neither is held to this.
+   A dialog that is not a column scrolls as a whole. A column (`flex`) has a scroller of its own for
+   its body and keeps its header and its buttons where they are (SystemPromptDialog, ReplyChanges,
+   ConfirmRun, SlideOver, Models, Settings): it is not a scroll container too, because the `sr-only`
+   labels in its body are placed against the dialog and not against that scroller, and reached past
+   the dialog's bottom, so the whole dialog scrolled by their distance (the Studio settings panel did,
+   by 178 px: its header slid away, beside the body's own scrollbar). */
 @layer base {
   [role="dialog"].fixed,
   [role="alertdialog"].fixed {
     max-height: calc(100vh - 2rem);
+  }
+  [role="dialog"].fixed:not(.flex),
+  [role="alertdialog"].fixed:not(.flex) {
     overflow-y: auto;
   }
 }

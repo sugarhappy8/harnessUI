@@ -260,10 +260,23 @@ describe("a dialog is never taller than the window (0.5.0 E1.1)", () => {
     return found;
   }
 
-  it("is a window-sized height that scrolls, for every fixed dialog and alert dialog, in the base layer", () => {
+  it("is a window-sized height for every fixed dialog and alert dialog, in the base layer", () => {
     const rule = /\[role="dialog"\]\.fixed,\s*\[role="alertdialog"\]\.fixed\s*\{([^}]*)\}/.exec(baseLayers().join("\n"));
     expect(rule, 'a rule for [role="dialog"].fixed and [role="alertdialog"].fixed in an @layer base block').toBeTruthy();
     expect(rule![1]).toMatch(/max-height:\s*calc\(100vh - 2rem\);/);
+    // The height is all it sets for a dialog that is a column: the scroll is not (below).
+    expect(rule![1]).not.toMatch(/overflow/);
+  });
+
+  it("scrolls as a whole only a dialog that is not a column: a column has a scroller of its own", () => {
+    // A column (`flex`) keeps its header and footer and scrolls its body. Were it a scroll container
+    // too, the `sr-only` labels in that body, placed against the dialog and not the scroller, reached
+    // past its bottom and made the whole dialog scroll by their distance (the Studio settings panel
+    // did, by 178 px: the header slid away, beside the body's own scrollbar).
+    const rule = /\[role="dialog"\]\.fixed:not\(\.flex\),\s*\[role="alertdialog"\]\.fixed:not\(\.flex\)\s*\{([^}]*)\}/.exec(
+      baseLayers().join("\n"),
+    );
+    expect(rule, 'a rule for [role="dialog"].fixed:not(.flex) and [role="alertdialog"].fixed:not(.flex) in an @layer base block').toBeTruthy();
     expect(rule![1]).toMatch(/overflow-y:\s*auto;/);
   });
 
