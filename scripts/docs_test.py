@@ -1934,5 +1934,48 @@ class IntelKnownLimit(unittest.TestCase):
         self.assertIn("an Intel Mac without AVX2 cannot run the bundled engine.", known)
 
 
+class AllowAllStatesItsLimits(unittest.TestCase):
+    """0.5.0 A2.1: after outside content in the turn, Allow all asks only for a command line
+    that shows the network (rule 8 in crates/policy/src/allow_all.rs); a script the model
+    wrote, a package install or a build runs without a card
+    (`rule8_plain_local_commands_are_allowed_also_after_untrusted_content`). SECURITY.md,
+    ARCHITECTURE.md and README.md say so instead of promising that sending data out asks."""
+
+    KEY = "It does not see what a script or a build does once it runs"
+    GAP = "a script the model wrote, `npm install`, `make` or `cargo test` can still send data out without a card"
+    STILL_ASKS = "a command that names a network program, a web address or a share"
+    OVERPROMISE = "and so does sending data out"
+
+    def test_allow_all_states_its_limits(self):
+        bullet = spec_bullet("SECURITY.md", "- **Allow all** (0.0.4)")
+        self.assertIn(self.KEY, bullet)
+        self.assertIn(self.GAP, bullet)
+        self.assertIn(self.STILL_ASKS, bullet)
+        self.assertIn("not a sandbox", bullet)
+        # The summary no longer says, without limits, that sending data out asks.
+        self.assertNotIn("sending data out", bullet)
+        self.assertNotIn(self.OVERPROMISE, flat(read("SECURITY.md")))
+
+    def test_architecture_limits_say_the_same(self):
+        limits = paragraph(architecture(), "Limits to state plainly (1.4):")
+        self.assertIn(self.KEY, limits)
+        self.assertIn(self.GAP, limits)
+        self.assertIn(self.STILL_ASKS, limits)
+
+    def test_readme_does_not_promise_more(self):
+        line = paragraph(read("README.md").splitlines(), "- **Allow all (0.0.4).**")
+        self.assertNotIn(self.OVERPROMISE, line)
+        self.assertIn(self.GAP, line)
+
+    def test_the_0_5_0_changelog_states_the_gap(self):
+        heading = [line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.5.0 (")]
+        self.assertEqual(len(heading), 1, "CHANGELOG.md: one entry for 0.5.0")
+        entry = doc_section("CHANGELOG.md", heading[0])
+        self.assertIn("### Known limits", entry)
+        known = entry.split("### Known limits", 1)[1]
+        self.assertIn("**Allow all does not see what a script or a build does once it runs.**", known)
+        self.assertIn(self.GAP, known)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -103,8 +103,12 @@ chat starts in, to one of two other modes. Only you can: the switch is in the ch
 and in *Settings → Permissions*, and no tool or model output can reach it.
 
 - **Allow all** (0.0.4) answers most cards for you. Deleting, throwing away work, system
-  commands, sensitive places, paying and publishing still ask, and so does sending data
-  out after the model has read outside content in the same turn. Since 0.0.6, starting
+  commands, sensitive places, paying and publishing still ask. After the model has read
+  outside content in the same turn (a web page, an attachment, a tool result), going to
+  another site in the browser, typing into a web page, tools from added servers and a
+  command that names a network program, a web address or a share still ask. It does not
+  see what a script or a build does once it runs: a script the model wrote, `npm install`,
+  `make` or `cargo test` can still send data out without a card. Since 0.0.6, starting
   Claude Code, Codex or a similar coding assistant asks too, from the terminal or with the
   Coding apps tools. It is a guard built on the command parser, not a sandbox.
 - **Full access** (0.0.5) asks for nothing. The model can run any command, read, change,
