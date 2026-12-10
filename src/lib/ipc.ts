@@ -261,6 +261,12 @@ export const saveProvider = (p: {
 }) => invoke<Provider>("save_provider", { provider: p });
 export const deleteProvider = (id: number) => invoke<void>("delete_provider", { id });
 export const testProvider = (id: number) => invoke<ModelOption[]>("test_provider", { id });
+/** [0.5.0 A7] The models (as model references) whose server turned down the tools of connected servers
+ *  since the app started. The app keeps the list in memory only, and sends `tools-refusal-changed`
+ *  with the list as it is now whenever it changes. */
+export const toolsRefusedModels = () => invoke<string[]>("tools_refused_models");
+/** [0.5.0 A7] "Try tools again": the next reply for this model asks with the tools of connected servers once more. */
+export const toolsRefusalForget = (modelRef: string) => invoke<void>("tools_refusal_forget", { modelRef });
 
 // Settings
 export const getSetting = <T>(key: string) => invoke<T | null>("get_setting", { key });

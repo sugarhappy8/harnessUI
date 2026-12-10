@@ -11,6 +11,8 @@ import {
   modelLoadInfo,
   previewModelLoadSettings,
   reloadLocalModel,
+  toolsRefusalForget,
+  toolsRefusedModels,
   undoReplyChanges,
   unloadModel,
 } from "./ipc";
@@ -133,5 +135,23 @@ describe("the chat list's size", () => {
     core.invoke.mockResolvedValue(734);
     await expect(countChats()).resolves.toBe(734);
     expect(core.invoke).toHaveBeenLastCalledWith("count_chats");
+  });
+});
+
+// [0.5.0 A7] A model server that turned the tools of connected servers down is not asked again
+// until the person says so (the list is the app's, in memory).
+describe("models whose server turned the tools down", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  it("toolsRefusedModels calls tools_refused_models and gives the model references", async () => {
+    core.invoke.mockResolvedValue(["remote:3:llama3.2", "remote:4:qwen3"]);
+    await expect(toolsRefusedModels()).resolves.toEqual(["remote:3:llama3.2", "remote:4:qwen3"]);
+    expect(core.invoke).toHaveBeenLastCalledWith("tools_refused_models");
+  });
+
+  it("toolsRefusalForget calls tools_refusal_forget with the model's reference", async () => {
+    core.invoke.mockResolvedValue(null);
+    await toolsRefusalForget("remote:3:llama3.2");
+    expect(core.invoke).toHaveBeenLastCalledWith("tools_refusal_forget", { modelRef: "remote:3:llama3.2" });
   });
 });
