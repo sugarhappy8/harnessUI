@@ -72,20 +72,24 @@ function modeWarning(mode: ApprovalModeName): string | null {
 interface Told {
   /** The line it was told last. */
   line: string;
-  /** The mode's warning, when it was told with that line. */
+  /** The warning that went with that line, if one did. */
   warning: string | null;
-  /** Whether it has been told the warning: it is told once, with the first Listening that has one. */
-  warned: boolean;
+  /** The warning it was last told, until none applies: a warning is told once, with the first
+   *  Listening it is on screen for, and again only if it comes back or turns into the other one. */
+  warned: string | null;
 }
 
 /** What the live region says now: the line, but only in the phases a screen reader is told about
  *  (the others keep what it was told last), and the mode's warning with the first Listening that
- *  has one (A10), then never again. Returns `was` itself when nothing changes. */
+ *  has one (A10), then not again. When the chat is back in Ask first, nothing of the warning is
+ *  left to be read. Returns `was` itself when nothing changes. */
 function toldNow(was: Told, phase: TalkPhase, line: string, warning: string | null): Told {
-  if (!announced(phase)) return was;
-  const withWarning = phase === "listening" && warning !== null && !was.warned;
-  if (line === was.line && !withWarning) return was;
-  return { line, warning: withWarning ? warning : null, warned: was.warned || withWarning };
+  // No warning applies: none is left in what was said, and one that comes back is said again.
+  const base = warning === null && (was.warning !== null || was.warned !== null) ? { ...was, warning: null, warned: null } : was;
+  if (!announced(phase)) return base;
+  const withWarning = phase === "listening" && warning !== null && warning !== base.warned;
+  if (line === base.line && !withWarning) return base;
+  return { line, warning: withWarning ? warning : null, warned: withWarning ? warning : base.warned };
 }
 
 /** Panels shown now (StrictMode mounts one twice): the last one gone ends Talk. */
@@ -104,8 +108,9 @@ export function TalkPanel(props: { chatFix?: ChatFix }) {
   const mode = useApprovalMode((s) => (chatId === null ? "ask" : (s.modes[chatId] ?? s.defaultMode)));
   const warning = modeWarning(mode);
   const panel = useRef<HTMLDivElement>(null);
-  // What the screen reader was told last: changed only in the phases it is told about.
-  const [told, setTold] = useState(() => toldNow({ line: "", warning: null, warned: false }, phase, line, warning));
+  // What the screen reader was told last: changed only in the phases it is told about, and with the
+  // mode's warning once (A10).
+  const [told, setTold] = useState(() => toldNow({ line: "", warning: null, warned: null }, phase, line, warning));
   const toldAfter = toldNow(told, phase, line, warning);
   if (toldAfter !== told) setTold(toldAfter);
   const said = toldAfter.warning === null ? toldAfter.line : `${toldAfter.line} ${toldAfter.warning}`;

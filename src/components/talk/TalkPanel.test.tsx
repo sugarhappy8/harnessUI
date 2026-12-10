@@ -521,12 +521,29 @@ describe("TalkPanel: the chat's approval mode (0.5.0 A10)", () => {
     act(() => useApprovalMode.setState({ modes: { [CHAT_ID]: "fullAccess" } }));
     expect(warning()?.textContent).toBe(TALK.fullAccessWarning);
     expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
-    // Not again: not when the chat goes to Allow all, not with a later Listening.
-    act(() => useApprovalMode.setState({ modes: { [CHAT_ID]: "allowAll" } }));
-    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+    // Not again with a later Listening.
     show("waiting", TALK.waiting);
     show("listening", TALK.listening);
     expect(said()).toBe(TALK.listening);
+  });
+
+  it("takes the warning out of what it said once the chat is back in Ask first, and says it again if one comes back", () => {
+    talkIn(CHAT_ID, "fullAccess");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+    // Nothing is left to be read that says Full access is on.
+    act(() => useApprovalMode.setState({ modes: { [CHAT_ID]: "ask" } }));
+    expect(said()).toBe(TALK.listening);
+    // A warning that comes back is said again, with the Listening it comes to; a different one too.
+    act(() => useApprovalMode.setState({ modes: { [CHAT_ID]: "allowAll" } }));
+    expect(said()).toBe(`${TALK.listening} ${TALK.allowAllWarning}`);
+    act(() => useApprovalMode.setState({ modes: { [CHAT_ID]: "fullAccess" } }));
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+    // The same one is not said twice.
+    show("hearing", TALK.hearing);
+    show("listening", TALK.listening);
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
   });
 
   it("says it with the next Listening when the chat is switched while Talk is not listening", () => {
