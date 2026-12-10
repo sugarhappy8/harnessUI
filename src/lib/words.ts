@@ -3300,6 +3300,18 @@ export const INSTALLED_STUDIO_LINE = {
   manage: "Manage in Studio",
 } as const;
 
+/** [0.5.0 B18] Models → Installed: a row is titled by the model's name, with what it can do beside
+ *  its size, and the file's own facts (file name, repository, quantization, exact token count)
+ *  under a *Details* fold. `addFile` is the import button's label, which B18.2 puts in place of
+ *  "Import a GGUF file…". */
+export const INSTALLED_WORDS = {
+  addFile: "Add a model file…",
+  details: "Details",
+  /** The badge beside the size: how much the model can keep in mind, in words ("remembers about
+   *  6,000 words"). The exact count is under Details. */
+  remembers: (tokens: number) => `remembers about ${count(aboutWords(tokens))} words`,
+} as const;
+
 /** What an endpoint card says it can do (Settings → Endpoints, 0.1.0): "Chat · Pictures ·
  *  Video" for OpenRouter, "Chat · Pictures" for OpenAI, "Chat" for the others. */
 export function abilitiesWords(media: { image: boolean; video: boolean } | undefined): string {
