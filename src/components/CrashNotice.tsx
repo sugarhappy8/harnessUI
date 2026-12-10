@@ -2,22 +2,58 @@
 // window's notice (AppCrash, around the app in main.tsx), and a panel's smaller one
 // (PanelBoundary, around Studio, Voice, the chat, the workbench, a model's page in Get models,
 // the model sheet and each page of Settings), which keeps the sidebar and the rest working.
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { RotateCcw, TriangleAlert } from "lucide-react";
 import clsx from "clsx";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { ErrorBoundary, type FallbackProps, type ResetCause } from "./ErrorBoundary";
 import { crashSummary } from "../lib/crash";
-import { CRASH } from "../lib/words";
+import { isTauri } from "../lib/ipc";
+import { APP_NAME } from "../lib/app";
+import { COPY_DETAILS, CRASH } from "../lib/words";
 import { FOCUS_RING } from "./ui/styles";
 
 const SECONDARY =
   "inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm hover:border-border-strong hover:bg-bg-muted " +
   FOCUS_RING;
 const PRIMARY = "btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium " + FOCUS_RING;
+// Full-strength text: the Details around it are muted, and a muted button looks switched off.
+const COPY_BUTTON =
+  "mt-2 inline-flex w-fit items-center rounded-lg border border-border bg-surface px-2.5 py-1 text-sm text-fg hover:border-border-strong hover:bg-bg-muted " +
+  FOCUS_RING;
 
-/** The collapsed *Details*: the error's name and its cleaned message (no path, no key). */
-function Details(props: { error: Error }) {
+/** Copy details under the Details: the text goes to the clipboard the way the error banner's does
+ *  (Tauri's when isTauri() is true, which the preview fakes too, else the browser's), and says
+ *  Copied for 1.5 seconds. */
+function CopyDetails(props: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  // The timer that ends "Copied": a second press starts the 1.5 seconds again, and leaving the box ends it.
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  async function copy() {
+    try {
+      if (isTauri()) await writeText(props.text);
+      else await navigator.clipboard.writeText(props.text);
+      window.clearTimeout(timer.current);
+      setCopied(true);
+      timer.current = window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      window.clearTimeout(timer.current);
+      setCopied(false);
+    }
+  }
+  return (
+    <button type="button" className={COPY_BUTTON} onClick={() => void copy()}>
+      {copied ? COPY_DETAILS.done : COPY_DETAILS.label}
+    </button>
+  );
+}
+
+/** The collapsed *Details*: the error's name and its cleaned message (no path, no key), and Copy
+ *  details, which copies the panel's name (`place`) above them. */
+function Details(props: { error: Error; place: string }) {
   const { name, message } = crashSummary(props.error);
+  const text = message ? `${name}: ${message}` : name;
   return (
     <details className="group text-xs text-fg-muted">
       <summary className={clsx("w-fit cursor-pointer rounded select-none hover:text-fg", FOCUS_RING)}>
@@ -27,8 +63,9 @@ function Details(props: { error: Error }) {
         data-crash-details
         className="mt-2 rounded-lg border border-border bg-bg-subtle px-3 py-2 font-mono break-words whitespace-pre-wrap text-fg"
       >
-        {message ? `${name}: ${message}` : name}
+        {text}
       </p>
+      <CopyDetails text={`${props.place}\n${text}`} />
     </details>
   );
 }
@@ -73,7 +110,7 @@ export function AppCrash(props: NoticeProps) {
             {CRASH.reload}
           </button>
         </div>
-        <Details error={props.error} />
+        <Details error={props.error} place={APP_NAME} />
       </div>
     </div>
   );
@@ -143,7 +180,7 @@ export function PanelCrash(props: NoticeProps & { where: CrashWhere; fill?: bool
           )}
         </div>
         <div className="pl-6.5">
-          <Details error={props.error} />
+          <Details error={props.error} place={CRASH.where[props.where]} />
         </div>
       </div>
     </div>
