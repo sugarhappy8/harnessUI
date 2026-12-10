@@ -493,6 +493,59 @@ describe("what Talk says when it drops words (A8.1)", () => {
   });
 });
 
+// [0.5.0 A8.2] *How long a pause ends my turn* (Settings → Voice) is read when Talk opens the
+// microphone: the detector is made with the pause's end timings (`talkPauseVad`).
+describe("the pause that ends a turn (A8.2)", () => {
+  it("starts listening with the chosen pause", async () => {
+    useVoice.setState({ prefs: { ...PREFS, talkPause: "long" } });
+    await talk();
+    expect(fakes).toHaveLength(1);
+    expect(fake().opts.vad).toEqual({ endMs: 1400, endWindowMs: 1500 });
+  });
+
+  it("gives Short its own timings, and Normal none, so the detector's own stay", async () => {
+    useVoice.setState({ prefs: { ...PREFS, talkPause: "short" } });
+    await talk();
+    expect(fake().opts.vad).toEqual({ endMs: 600, endWindowMs: 700 });
+    useTalk.getState().end();
+    useVoice.setState({ prefs: { ...PREFS, talkPause: "normal" } });
+    await talk();
+    expect(fakes).toHaveLength(2);
+    expect(fake().opts.vad).toEqual({});
+  });
+
+  it("uses the normal pause while Settings → Voice has not been read", async () => {
+    expect(useVoice.getState().prefs).toBeNull();
+    await talk();
+    expect(fake().opts.vad).toEqual({});
+  });
+
+  it("uses the normal pause for saved settings that name none (an older build's)", async () => {
+    const { talkPause, ...old } = PREFS;
+    void talkPause;
+    useVoice.setState({ prefs: old as typeof PREFS });
+    await talk();
+    expect(fake().opts.vad).toEqual({});
+  });
+
+  it("uses a choice made since the next time it starts listening, not before", async () => {
+    useVoice.setState({ prefs: { ...PREFS, talkPause: "short" } });
+    await talk();
+    useVoice.setState({ prefs: { ...PREFS, talkPause: "long" } });
+    // The listener Talk has is the one it made: nothing is made again by the change.
+    expect(fakes).toHaveLength(1);
+    expect(fake().opts.vad).toEqual({ endMs: 600, endWindowMs: 700 });
+    // Paused for 60 s of silence, then started again from the circle.
+    vi.advanceTimersByTime(IDLE_MS);
+    expect(phase()).toBe("paused");
+    useTalk.getState().tap();
+    await flush();
+    expect(phase()).toBe("listening");
+    expect(fakes).toHaveLength(2);
+    expect(fake().opts.vad).toEqual({ endMs: 1400, endWindowMs: 1500 });
+  });
+});
+
 describe("interrupting the reply", () => {
   it("by voice: the reading and the reply stop, the bar is lowered, and what is said is heard and sent", async () => {
     await untilSpeaking();

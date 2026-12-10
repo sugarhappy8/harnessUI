@@ -44,7 +44,7 @@
 import { create } from "zustand";
 import { RecorderError } from "../lib/dictate/recorder";
 import { makeListener, type Listener } from "../lib/talk/listener";
-import type { VadEvent } from "../lib/talk/vad";
+import { talkPauseVad, type VadEvent } from "../lib/talk/vad";
 import type { ErrorInfo } from "../lib/types";
 import { formatBytes } from "../lib/format";
 import { DICTATE, TALK } from "../lib/words";
@@ -550,6 +550,9 @@ export const useTalk = create<TalkState>()((set, get) => {
     let l: Listener;
     try {
       l = await makeListener((e) => onEvent(mine, e), {
+        // [0.5.0 A8.2] *How long a pause ends my turn*, as Settings → Voice has it now: read each
+        // time Talk starts listening, so a change is used the next time and never mid-listening.
+        vad: talkPauseVad(useVoice.getState().prefs?.talkPause ?? "normal"),
         signal: c.signal,
         onLost: (err) => {
           if (epoch === mine) pause(TALK.micFailed(micWords(err)));
