@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::files::{RepoFile, quant_label};
+use crate::files::{RepoFile, bits_per_weight, quant_label};
 use crate::sd::FileFacts;
 use crate::sd::companions::{Companion, CompanionTable};
 use crate::sd::detect::SdVersion;
@@ -98,6 +98,11 @@ pub struct PlannedPart {
     pub source: PartSource,
     /// `None` for `Embedded` and `Missing`.
     pub file: Option<PlannedFile>,
+    /// For a `Missing` second model file (Ideogram 4's `uncond_diffusion_model`), the file of
+    /// the main file's repository the plan offers for it. Never a fill: the slot stays
+    /// `Missing`, and the plan cannot run, until the person takes the offer (their choice of
+    /// that file) or picks a file of their own.
+    pub offer: Option<RepoFile>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -233,6 +238,7 @@ pub fn plan_setup(input: &SetupInput<'_>) -> SetupPlan {
                 required,
                 source,
                 file,
+                offer: None,
             },
         );
     };
@@ -356,13 +362,20 @@ pub fn plan_setup(input: &SetupInput<'_>) -> SetupPlan {
         }
     }
 
+    let mut parts: Vec<PlannedPart> = planner
+        .order()
+        .into_iter()
+        .filter_map(|s| parts.remove(&s))
+        .collect();
+    // What the main file's repository offers for a slot nothing fills (D9.2).
+    for part in &mut parts {
+        if part.source == PartSource::Missing {
+            part.offer = planner.offer(part.slot);
+        }
+    }
     SetupPlan {
         recipe_id: recipe.id.clone(),
-        parts: planner
-            .order()
-            .into_iter()
-            .filter_map(|s| parts.remove(&s))
-            .collect(),
+        parts,
         untested: input.untested,
     }
 }
@@ -788,6 +801,68 @@ impl Planner<'_, '_> {
             .min_by_key(|f| (f.size, quant_label(&f.path) != main_quant, &f.path))
     }
 
+    /// What the main file's repository offers for the missing `slot` (D9.2): for Ideogram 4's
+    /// second model file, a listed file beside the main one (its folder, in one repository),
+    /// of the same kind and type (a model of a version the recipe runs, in the main file's
+    /// format), pinned by a SHA-256, not a shard, whose header says it holds that file's
+    /// tensors ([`MatchFacts::has_uncond`]; a file whose header was not read says nothing).
+    /// Of those the one whose precision is nearest the main file's: its quantisation label
+    /// when it is the same, else the nearest bits per weight (the better one when two are as
+    /// near), else, where a label gives none, the nearest size. An offer is never a fill: the
+    /// slot stays missing until the person takes it.
+    ///
+    /// [`MatchFacts::has_uncond`]: crate::sd::inspect::MatchFacts::has_uncond
+    fn offer(&self, slot: SlotId) -> Option<RepoFile> {
+        if slot != SlotId::UncondDiffusionModel {
+            return None;
+        }
+        let MainFile::Hub { file: main, .. } = self.input.main else {
+            return None;
+        };
+        let folder = |path: &str| path.rsplit_once('/').map_or("", |(dir, _)| dir).to_owned();
+        let runs =
+            |version: &SdVersion| recipes_for(*version).contains(&self.input.recipe.id.as_str());
+        let main_label = quant_label(&main.path);
+        let main_bits = main_label.as_deref().and_then(bits_per_weight);
+        let hundredths = |bits: f32| (bits * 100.0).round() as i64;
+        self.input
+            .listing
+            .iter()
+            .filter(|f| {
+                f.path != main.path
+                    && f.sha256.is_some()
+                    && folder(&f.path) == folder(&main.path)
+                    && is_weights(&f.path)
+                    && !is_shard(&f.path)
+                    && !looks_like_lora(&f.path)
+                    && self.input.listing_facts.get(&f.path).is_some_and(|facts| {
+                        facts.facts.has_uncond
+                            && facts.format == self.input.facts.format
+                            && matches!(&facts.kind, FileKind::Model { version, .. } if runs(version))
+                    })
+            })
+            .min_by_key(|f| {
+                let label = quant_label(&f.path);
+                // How far its bits per weight are from the main file's, and its own (the
+                // better one wins a tie): both unknown where a label gives none.
+                let (away, better) = match (main_bits, label.as_deref().and_then(bits_per_weight)) {
+                    (Some(main), Some(own)) => (
+                        (hundredths(own) - hundredths(main)).abs(),
+                        std::cmp::Reverse(hundredths(own)),
+                    ),
+                    _ => (i64::MAX, std::cmp::Reverse(0)),
+                };
+                (
+                    label != main_label,
+                    away,
+                    better,
+                    f.size.abs_diff(main.size),
+                    &f.path,
+                )
+            })
+            .cloned()
+    }
+
     /// Rule 5: the file a choice gives; `None` for `Empty` and for a Hub file without a
     /// SHA-256, which cannot be pinned.
     fn chosen(&self, slot: SlotId, choice: &SlotChoice) -> Option<PlannedFile> {
@@ -850,7 +925,7 @@ mod tests {
     use crate::sd::matching::{Match, match_recipe};
     use crate::sd::names::diffusers_folder;
     use crate::sd::recipes::recipe;
-    use crate::sd::testing::{fixture, fixture_source};
+    use crate::sd::testing::{fixture, fixture_source, index_of};
 
     const REV: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -2685,6 +2760,356 @@ mod tests {
         // Its text encoder and decoder do come from the table.
         assert_eq!(source(&p, SlotId::Llm), PartSource::Companion);
         assert_eq!(source(&p, SlotId::Vae), PartSource::Companion);
+    }
+
+    /// What the header of an Ideogram 4 transformer file in `format` gives: the second
+    /// (unconditional) transformer's tensors under the prefix the engine gives that file when
+    /// `second` (D9.2), else the main transformer's.
+    fn ideogram_file(second: bool, format: FileFormat) -> FileFacts {
+        let prefix = if second {
+            "model.diffusion_model.uncond."
+        } else {
+            ""
+        };
+        let names = [
+            format!("{prefix}embed_image_indicator.weight"),
+            format!("{prefix}layers.0.attention.o.weight"),
+        ];
+        let names: Vec<(&str, &[u64])> = names
+            .iter()
+            .map(|n| (n.as_str(), &[3072_u64, 3072][..]))
+            .collect();
+        inspect(&index_of(format, &names))
+    }
+
+    const GB5: u64 = 5_000_000_000;
+
+    /// The plan of the lone Ideogram 4 file `main` in a repository that also lists `others`:
+    /// each with its size and, for a file whose header was read, whether that holds the
+    /// second transformer's tensors.
+    fn plan_ideogram(main: &str, others: &[(&str, u64, Option<bool>)]) -> SetupPlan {
+        let main = lone(SdVersion::Ideogram4, main);
+        let mut listing = vec![main.file.clone()];
+        let mut listing_facts = BTreeMap::new();
+        for (path, size, second) in others {
+            listing.push(rf(path, *size));
+            if let Some(second) = second {
+                listing_facts.insert((*path).to_owned(), ideogram_file(*second, FileFormat::Gguf));
+            }
+        }
+        plan_given(
+            &main,
+            "ideogram4",
+            With {
+                listing: &listing,
+                listing_facts,
+                ..With::default()
+            },
+        )
+    }
+
+    /// The path the plan offers for Ideogram 4's second model file.
+    fn offered(p: &SetupPlan) -> Option<&str> {
+        slot(p, SlotId::UncondDiffusionModel)?
+            .offer
+            .as_ref()
+            .map(|f| f.path.as_str())
+    }
+
+    #[test]
+    fn a_missing_uncond_slot_is_offered_from_the_same_repository() {
+        let p = plan_ideogram(
+            "ideogram4-Q4_0.gguf",
+            &[("ideogram4-uncond-Q4_0.gguf", GB5, Some(true))],
+        );
+        let part = slot(&p, SlotId::UncondDiffusionModel).unwrap();
+        assert_eq!(part.offer, Some(rf("ideogram4-uncond-Q4_0.gguf", GB5)));
+        // An offer is no file: nothing fills the slot until the person takes it.
+        assert_eq!(
+            (part.source, part.file.as_ref(), part.required),
+            (PartSource::Missing, None, true)
+        );
+        assert_eq!(p.missing(), [SlotId::UncondDiffusionModel]);
+        assert!(!p.can_run());
+
+        // A listing with no such file offers nothing, and the plan still cannot run.
+        let unsuitable = [
+            ("no other file", vec![]),
+            (
+                "another quantisation of the main file, whose tensors are the main one's",
+                vec![("ideogram4-Q8_0.gguf", GB5, Some(false))],
+            ),
+            (
+                "a file whose header was not read",
+                vec![("ideogram4-uncond-Q4_0.gguf", GB5, None)],
+            ),
+            (
+                "a file of another folder",
+                vec![("other/ideogram4-uncond-Q4_0.gguf", GB5, Some(true))],
+            ),
+            (
+                "a shard of a split file",
+                vec![("ideogram4-uncond-Q4_0-00001-of-00002.gguf", GB5, Some(true))],
+            ),
+        ];
+        for (what, others) in unsuitable {
+            let p = plan_ideogram("ideogram4-Q4_0.gguf", &others);
+            assert_eq!(offered(&p), None, "{what}");
+            assert_eq!(p.missing(), [SlotId::UncondDiffusionModel], "{what}");
+            assert!(!p.can_run(), "{what}");
+        }
+        // A repository's files in a folder: the main file's own folder is the one.
+        let p = plan_ideogram(
+            "gguf/ideogram4-Q4_0.gguf",
+            &[
+                ("gguf/ideogram4-uncond-Q4_0.gguf", GB5, Some(true)),
+                ("ideogram4-uncond-Q8_0.gguf", GB5, Some(true)),
+            ],
+        );
+        assert_eq!(offered(&p), Some("gguf/ideogram4-uncond-Q4_0.gguf"));
+    }
+
+    #[test]
+    fn a_second_file_of_another_kind_or_without_a_checksum_is_not_offered() {
+        let main = lone(SdVersion::Ideogram4, "ideogram4-Q4_0.gguf");
+        let plan_with_listing = |file: RepoFile, facts: FileFacts| {
+            let listing = [main.file.clone(), file.clone()];
+            let listing_facts = BTreeMap::from([(file.path, facts)]);
+            plan_given(
+                &main,
+                "ideogram4",
+                With {
+                    listing: &listing,
+                    listing_facts,
+                    ..With::default()
+                },
+            )
+        };
+        let name = "ideogram4-uncond-Q4_0.gguf";
+        let second = ideogram_file(true, FileFormat::Gguf);
+        assert_eq!(
+            offered(&plan_with_listing(rf(name, GB5), second.clone())),
+            Some(name)
+        );
+        // Weights in the other format: a GGUF file goes with a GGUF file.
+        let safetensors = ideogram_file(true, FileFormat::Safetensors);
+        assert_eq!(
+            offered(&plan_with_listing(rf(name, GB5), safetensors)),
+            None
+        );
+        // The tensors of another model.
+        let mut other = second.clone();
+        other.kind = FileKind::Model {
+            version: SdVersion::Flux,
+            layout: Layout::Checkpoint,
+            embeds: Vec::new(),
+        };
+        assert_eq!(offered(&plan_with_listing(rf(name, GB5), other)), None);
+        // No published SHA-256: it could not be pinned.
+        let unpinned = RepoFile {
+            sha256: None,
+            ..rf(name, GB5)
+        };
+        assert_eq!(offered(&plan_with_listing(unpinned, second)), None);
+    }
+
+    #[test]
+    fn taking_the_offer_or_choosing_a_file_lets_the_plan_run() {
+        let main = lone(SdVersion::Ideogram4, "ideogram4-Q4_0.gguf");
+        let file = rf("ideogram4-uncond-Q4_0.gguf", GB5);
+        let listing = [main.file.clone(), file.clone()];
+        let listing_facts =
+            || BTreeMap::from([(file.path.clone(), ideogram_file(true, FileFormat::Gguf))]);
+        let with = |choice: SlotChoice| {
+            plan_given(
+                &main,
+                "ideogram4",
+                With {
+                    listing: &listing,
+                    listing_facts: listing_facts(),
+                    overrides: vec![(SlotId::UncondDiffusionModel, choice)],
+                    ..With::default()
+                },
+            )
+        };
+        let asked = plan_given(
+            &main,
+            "ideogram4",
+            With {
+                listing: &listing,
+                listing_facts: listing_facts(),
+                ..With::default()
+            },
+        );
+        let offer = slot(&asked, SlotId::UncondDiffusionModel)
+            .unwrap()
+            .offer
+            .clone()
+            .unwrap();
+
+        // The offer taken is the Hub file the download path already fetches.
+        let taken = with(SlotChoice::Hub {
+            repo: main.repo.clone(),
+            revision: REV.into(),
+            file: offer,
+        });
+        assert!(taken.can_run());
+        assert_eq!(
+            source(&taken, SlotId::UncondDiffusionModel),
+            PartSource::Chosen
+        );
+        assert_eq!(hub_path(&taken, SlotId::UncondDiffusionModel), file.path);
+        assert_eq!(
+            slot(&taken, SlotId::UncondDiffusionModel).unwrap().offer,
+            None
+        );
+        assert_eq!(
+            taken.to_fetch().len(),
+            4,
+            "the main file, the second one and two companions"
+        );
+
+        // A file of the person's own fills it too: nothing is fetched for it.
+        let own = with(SlotChoice::Local {
+            path: PathBuf::from("/models/second.gguf"),
+            size: GB5,
+            sha256: None,
+        });
+        assert!(own.can_run());
+        assert_eq!(
+            source(&own, SlotId::UncondDiffusionModel),
+            PartSource::Chosen
+        );
+        assert_eq!(
+            slot(&own, SlotId::UncondDiffusionModel).unwrap().offer,
+            None
+        );
+        assert_eq!(own.to_fetch().len(), 3);
+
+        // Clearing the slot makes it missing again, and the offer is there again.
+        let cleared = with(SlotChoice::Empty);
+        assert!(!cleared.can_run());
+        assert_eq!(offered(&cleared), Some(file.path.as_str()));
+    }
+
+    #[test]
+    fn the_offer_prefers_the_precision_closest_to_the_main_file() {
+        // `main` with the second files `seconds`, each 5 GB and holding the second
+        // transformer's tensors: the path the plan offers.
+        let pick = |main: &str, seconds: &[&str]| {
+            let others: Vec<(&str, u64, Option<bool>)> =
+                seconds.iter().map(|p| (*p, GB5, Some(true))).collect();
+            offered(&plan_ideogram(main, &others)).map(str::to_owned)
+        };
+        // The same quantisation, whatever the others are and wherever it is listed.
+        assert_eq!(
+            pick(
+                "ideogram4-Q4_0.gguf",
+                &[
+                    "ideogram4-uncond-Q8_0.gguf",
+                    "ideogram4-uncond-Q4_K_M.gguf",
+                    "ideogram4-uncond-BF16.gguf",
+                    "ideogram4-uncond-Q4_0.gguf",
+                ]
+            )
+            .as_deref(),
+            Some("ideogram4-uncond-Q4_0.gguf")
+        );
+        // Else the one with the nearest number of bits per weight, not the best one:
+        // Q4_K_M (4.85) is nearer to Q4_0 (4.5) than Q8_0 (8.5) is, and Q4_K_M (4.85)
+        // nearer to Q6_K (6.56) than Q8_0 (8.5) is.
+        assert_eq!(
+            pick(
+                "ideogram4-Q4_0.gguf",
+                &["ideogram4-uncond-Q8_0.gguf", "ideogram4-uncond-Q4_K_M.gguf"]
+            )
+            .as_deref(),
+            Some("ideogram4-uncond-Q4_K_M.gguf")
+        );
+        assert_eq!(
+            pick(
+                "ideogram4-Q6_K.gguf",
+                &["ideogram4-uncond-Q8_0.gguf", "ideogram4-uncond-Q4_K_M.gguf"]
+            )
+            .as_deref(),
+            Some("ideogram4-uncond-Q4_K_M.gguf")
+        );
+        // As far below as above: the better precision.
+        assert_eq!(
+            pick(
+                "ideogram4-Q4_0.gguf",
+                &["ideogram4-uncond-IQ3_M.gguf", "ideogram4-uncond-Q5_0.gguf"]
+            )
+            .as_deref(),
+            Some("ideogram4-uncond-Q5_0.gguf")
+        );
+        // A main file with no quantisation in its name is matched by a second file with
+        // none, else by the nearest size.
+        assert_eq!(
+            pick(
+                "ideogram4.gguf",
+                &["ideogram4-uncond-Q8_0.gguf", "ideogram4-uncond.gguf"]
+            )
+            .as_deref(),
+            Some("ideogram4-uncond.gguf")
+        );
+        let others = [
+            ("ideogram4-uncond-Q8_0.gguf", 9_000_000_000, Some(true)),
+            ("ideogram4-uncond-Q4_0.gguf", 5_200_000_000, Some(true)),
+        ];
+        assert_eq!(
+            offered(&plan_ideogram("ideogram4.gguf", &others)),
+            Some("ideogram4-uncond-Q4_0.gguf")
+        );
+    }
+
+    #[test]
+    fn only_the_second_model_file_has_an_offer() {
+        // The table has no text encoder for Ideogram 4 here, so the plan misses that part
+        // too: the repository's second transformer is offered for the first slot only.
+        let main = lone(SdVersion::Ideogram4, "ideogram4-Q4_0.gguf");
+        let second = rf("ideogram4-uncond-Q4_0.gguf", GB5);
+        let listing = [main.file.clone(), second.clone()];
+        let p = plan_given(
+            &main,
+            "ideogram4",
+            With {
+                listing: &listing,
+                listing_facts: BTreeMap::from([(
+                    second.path.clone(),
+                    ideogram_file(true, FileFormat::Gguf),
+                )]),
+                companions: Some(table_without(&[SdVersion::Ideogram4], &[SlotId::Llm])),
+                ..With::default()
+            },
+        );
+        assert_eq!(p.missing(), [SlotId::UncondDiffusionModel, SlotId::Llm]);
+        assert_eq!(slot(&p, SlotId::Llm).unwrap().offer, None);
+        assert_eq!(offered(&p), Some(second.path.as_str()));
+        // A file on this computer has no repository to offer from.
+        let facts = lone(SdVersion::Ideogram4, "ideogram4-Q4_0.gguf").facts;
+        let here = plan_setup(&SetupInput {
+            main: MainFile::Local {
+                path: Path::new("/models/ideogram4-Q4_0.gguf"),
+                size: GB5,
+                sha256: None,
+            },
+            facts: &facts,
+            recipe: recipe("ideogram4").unwrap(),
+            version: Some(SdVersion::Ideogram4),
+            part: None,
+            listing: &listing,
+            listing_facts: &BTreeMap::from([(
+                second.path.clone(),
+                ideogram_file(true, FileFormat::Gguf),
+            )]),
+            installed: &[],
+            companions: &table(),
+            overrides: &[],
+            untested: false,
+        });
+        assert_eq!(here.missing(), [SlotId::UncondDiffusionModel]);
+        assert_eq!(offered(&here), None);
     }
 
     #[test]

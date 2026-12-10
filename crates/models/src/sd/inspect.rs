@@ -17,7 +17,9 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::sd::detect::{FolderPart, LoadedFile, SdVersion, detect_folder, detect_version};
+use crate::sd::detect::{
+    FolderPart, LoadedFile, SdVersion, detect_folder, detect_version, slot_prefix,
+};
 use crate::sd::index::{FileFormat, IndexError, TensorIndex, engine_ne, read_local};
 use crate::sd::lora;
 use crate::sd::recipes::SlotId;
@@ -78,6 +80,20 @@ pub struct MatchFacts {
     pub img_emb_pos: bool,
     /// A name holds `img_emb`.
     pub has_img_emb: bool,
+    /// A name starts with the prefix the engine gives Ideogram 4's second model file when it
+    /// loads it (`model.diffusion_model.uncond.`, [`slot_prefix`]): the file holds the
+    /// unconditional transformer (D9.2). A file that names its tensors bare does not say so:
+    /// the engine adds the prefix itself (`src/model_loader.cpp:405-411`), and such a file
+    /// reads the same as the main transformer's (D9.2a: whether real second files carry the
+    /// prefix is not yet checked against one).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub has_uncond: bool,
+}
+
+/// `skip_serializing_if` for a flag that is told only when it is set, so the facts of every
+/// other file read as they always did.
+fn is_false(flag: &bool) -> bool {
+    !*flag
 }
 
 /// The four files of a diffusers folder, by the engine's names: part, directory, file
@@ -512,6 +528,7 @@ fn match_facts(index: &TensorIndex, layout: Layout) -> MatchFacts {
         }),
         img_emb_pos: names().any(|n| n.contains("img_emb.emb_pos")),
         has_img_emb: names().any(|n| n.contains("img_emb")),
+        has_uncond: names().any(|n| n.starts_with(slot_prefix(SlotId::UncondDiffusionModel))),
     }
 }
 
@@ -1483,5 +1500,59 @@ mod tests {
             ),
             FileKind::Lora { .. }
         ));
+    }
+
+    /// Ideogram 4's second model file (D9.2): a header whose tensors sit under the prefix the
+    /// engine gives that file says so, whatever else it holds. Names with no prefix, or under
+    /// the main transformer's, do not.
+    #[test]
+    fn a_header_with_the_second_transformers_tensors_says_so() {
+        let facts = |prefix: &str| {
+            let names = [
+                format!("{prefix}embed_image_indicator.weight"),
+                format!("{prefix}layers.0.attention.o.weight"),
+            ];
+            let names: Vec<(&str, &[u64])> = names
+                .iter()
+                .map(|n| (n.as_str(), &[3072_u64, 3072][..]))
+                .collect();
+            inspect(&index_of(FileFormat::Gguf, &names))
+        };
+        let second = facts("model.diffusion_model.uncond.");
+        assert!(second.facts.has_uncond);
+        assert!(matches!(
+            second.kind,
+            FileKind::Model {
+                version: SdVersion::Ideogram4,
+                ..
+            }
+        ));
+        for other in ["", "model.diffusion_model."] {
+            let main = facts(other);
+            assert!(!main.facts.has_uncond, "{other:?}");
+            assert!(matches!(
+                main.kind,
+                FileKind::Model {
+                    version: SdVersion::Ideogram4,
+                    ..
+                }
+            ));
+        }
+        // Told only when set: the facts of any other file serialize as they always did.
+        assert_eq!(
+            serde_json::to_value(&second.facts).unwrap()["hasUncond"],
+            json!(true)
+        );
+        assert!(
+            serde_json::to_value(facts("").facts)
+                .unwrap()
+                .get("hasUncond")
+                .is_none()
+        );
+        // Facts saved without the field read as false.
+        let old = json!({"sd3Blocks": null, "flux2Width": null, "zeroCond": false,
+            "imgEmbPos": false, "hasImgEmb": false});
+        let read: MatchFacts = serde_json::from_value(old).unwrap();
+        assert!(!read.has_uncond);
     }
 }
