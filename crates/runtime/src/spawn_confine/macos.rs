@@ -83,25 +83,34 @@ pub(crate) fn profile(shape: &Shape) -> String {
         text.push_str(NETWORK_ON);
     }
     // No rule at all without folders: an allow without a filter would allow every write.
-    push_rule(&mut text, "allow", "subpath", 'W', shape.write);
+    push_rule(&mut text, "allow file-write*", "subpath", 'W', shape.write);
     // Never-write paths, also inside a write folder.
-    push_rule(&mut text, "deny", "subpath", 'N', shape.never_write);
+    push_rule(&mut text, "deny file-write*", "subpath", 'N', shape.never_write);
     // Beyond section 3.5 (the plan's review, docs/dev/0.5.0/added/README.md section 9): a
     // rule on a path holds for that path only, so renaming a folder above it (`mv` of the
     // parent) let a command change the protected file under the new name and rename the
-    // folder back. Each folder above a never-write path is closed itself (`literal`: renamed,
-    // removed, replaced or its mode changed), while what is in it stays writable.
-    push_rule(&mut text, "deny", "literal", 'P', shape.parents);
+    // folder back. Each folder above a never-write path is closed itself (`literal`), while
+    // what is in it stays writable. Closed are the operations that change which folder the
+    // name stands for: making it (also by renaming or swapping another folder onto it),
+    // removing it (also by renaming or swapping it away), and mounting a file system on it or
+    // unmounting one. Its times and mode stay writable: `touch`, `cp -a`, `tar -x` and
+    // `rsync -a` set them on the folder they copy into, and they cannot move anything.
+    push_rule(&mut text, PARENT_RULE, "literal", 'P', shape.parents);
     text
 }
 
-fn push_rule(text: &mut String, action: &str, filter: &str, letter: char, count: usize) {
+/// The rule on the folders above the never-write paths (see [`profile`]).
+const PARENT_RULE: &str =
+    "deny file-write-create file-write-unlink file-write-mount file-write-unmount";
+
+/// One rule: `rule` (the action and its operations), then one `filter` per folder of the
+/// kind `letter`, each folder only as a parameter.
+fn push_rule(text: &mut String, rule: &str, filter: &str, letter: char, count: usize) {
     if count == 0 {
         return;
     }
     text.push('(');
-    text.push_str(action);
-    text.push_str(" file-write*");
+    text.push_str(rule);
     for index in 0..count {
         text.push_str(&format!(" ({filter} (param \"{letter}{index}\"))"));
     }
@@ -386,7 +395,7 @@ mod tests {
     use crate::spawn_confine::confinement_available;
 
     const PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
-    /// Set when the test binary is started again as a network probe ([`probe_mode`]).
+    /// Set when the test binary is started again as a probe ([`probe_mode`]).
     const PROBE: &str = "RUNTIME_CONFINE_PROBE";
     /// The probe's answers. Not 0, so a probe that did not run is never read as one that
     /// worked.
@@ -459,6 +468,15 @@ mod tests {
 
     fn writing(write: &[&Path]) -> Confinement {
         closing(write, &[])
+    }
+
+    /// The real profile without the rule on the folders above the never-write paths. The
+    /// controls run with it to show that an escape the rule stops gets through without it.
+    fn without_parent_rule(shape: &Shape) -> String {
+        profile(&Shape {
+            parents: 0,
+            ..*shape
+        })
     }
 
     /// A fresh folder holding a write folder `w` and a folder `outside` beside it, by real
@@ -617,16 +635,104 @@ mod tests {
         assert_eq!(read(&p.w.join("a").join("note2")), "x\n");
         // Without the rule on the folders above, the same commands get through: this test
         // would see the escape.
-        let without_parents = |shape: &Shape| {
-            profile(&Shape {
-                parents: 0,
-                ..*shape
-            })
-        };
-        let spec =
-            rewrite(&zsh(escape, &[&p.w], None), &confinement, &without_parents).expect("rewrite");
+        let spec = rewrite(&zsh(escape, &[&p.w], None), &confinement, &without_parent_rule)
+            .expect("rewrite");
         let ran = run(spec).await;
         assert_eq!(read(&secret.join("db")), "evil\n", "{ran:?}");
+    }
+
+    /// `renamex_np` with `RENAME_SWAP` trades two folders' places in one step: swapping a
+    /// folder above a never-write path with a folder the command filled would put the
+    /// command's files under the protected name.
+    #[tokio::test]
+    async fn swapping_a_folder_above_a_never_write_path_is_refused() {
+        let p = place();
+        let secret = p.w.join("a").join("b");
+        std::fs::create_dir_all(&secret).expect("mkdir");
+        std::fs::write(secret.join("db"), "orig\n").expect("write");
+        let planted = p.w.join("planted");
+        std::fs::create_dir_all(planted.join("b")).expect("mkdir");
+        std::fs::write(planted.join("b").join("db"), "evil\n").expect("write");
+        let confinement = closing(&[&p.w], &[&secret]);
+        // The folder above it, and the never-write folder itself.
+        for (from, to) in [
+            (p.w.join("a"), planted.clone()),
+            (secret.clone(), planted.join("b")),
+        ] {
+            let answer = probe(&swap(&from, &to), Some(confinement.clone())).await;
+            assert_eq!(answer, Some(REFUSED), "{from:?} with {to:?}");
+        }
+        assert_eq!(read(&secret.join("db")), "orig\n");
+        assert_eq!(
+            read(&planted.join("b").join("db")),
+            "evil\n",
+            "nothing moved"
+        );
+        // Without the rule on the folders above, the swap goes through and the planted file
+        // sits under the protected name: this test would see the escape.
+        let spec = rewrite(
+            &probe_spec(&swap(&p.w.join("a"), &planted)),
+            &confinement,
+            &without_parent_rule,
+        )
+        .expect("rewrite");
+        assert_eq!(run(spec).await.code, Some(WORKED));
+        assert_eq!(read(&secret.join("db")), "evil\n");
+    }
+
+    /// The folders above a never-write path keep their times and mode writable: copying a
+    /// tree into a project folder that holds a protected folder sets them on the project
+    /// folder (`cp -a`, `tar -x`), and `touch` and `chmod` work on them.
+    #[tokio::test]
+    async fn a_folder_above_a_never_write_path_can_still_be_touched_and_copied_into() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let p = place();
+        let skills = p.w.join(".claude").join("skills");
+        std::fs::create_dir_all(&skills).expect("mkdir");
+        std::fs::write(skills.join("skill.md"), "orig\n").expect("write");
+        let source = p.root.join("source");
+        std::fs::create_dir_all(source.join("sub")).expect("mkdir");
+        std::fs::write(source.join("a.txt"), "a\n").expect("write");
+        std::fs::write(source.join("sub").join("b.txt"), "b\n").expect("write");
+        let archive = p.root.join("tree.tar");
+        let made = run(zsh(
+            "cd \"$1\" && tar -cf \"$2\" .",
+            &[&source, &archive],
+            None,
+        ))
+        .await;
+        assert_eq!(made.code, Some(0), "{made:?}");
+        let confinement = closing(&[&p.w], &[&skills]);
+        let ran = run(zsh(
+            "touch \"$1\" \"$1/.claude\" && chmod 700 \"$1/.claude\" && chmod 755 \"$1/.claude\" \
+             && cp -a \"$2/.\" \"$1/\" && cd \"$1\" && tar -xf \"$3\"",
+            &[&p.w, &source, &archive],
+            Some(confinement.clone()),
+        ))
+        .await;
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+        assert_eq!(read(&p.w.join("a.txt")), "a\n");
+        assert_eq!(read(&p.w.join("sub").join("b.txt")), "b\n");
+        // The never-write folder itself stays closed, its times and mode included.
+        let mode = |path: &Path| {
+            std::fs::metadata(path)
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        let before = mode(&skills);
+        let ran = run(zsh(
+            "touch \"$1\"; chmod 700 \"$1\"; touch \"$1/skill.md\"",
+            &[&skills],
+            Some(confinement),
+        ))
+        .await;
+        assert!(ran.refused(), "{ran:?}");
+        assert_ne!(before, 0o700, "the chmod would be seen");
+        assert_eq!(mode(&skills), before);
+        assert_eq!(read(&skills.join("skill.md")), "orig\n");
     }
 
     #[tokio::test]
@@ -929,6 +1035,10 @@ mod tests {
             Some(("lookup", name)) => {
                 std::net::ToSocketAddrs::to_socket_addrs(&(name, 80)).map(drop)
             }
+            Some(("swap", paths)) => match paths.split_once('\n') {
+                Some((from, to)) => swap_places(Path::new(from), Path::new(to)),
+                None => Err(io::Error::other("a swap needs two paths")),
+            },
             _ => Err(io::Error::other("unknown probe")),
         };
         std::process::exit(match outcome {
@@ -938,17 +1048,42 @@ mod tests {
         });
     }
 
-    /// Runs [`probe_mode`] in a child, confined or not, and returns its answer.
-    async fn probe(what: &str, confinement: Option<Confinement>) -> Option<i32> {
+    /// Trades the places of `from` and `to` in one step (`renamex_np` with `RENAME_SWAP`).
+    fn swap_places(from: &Path, to: &Path) -> io::Result<()> {
+        use std::os::unix::ffi::OsStrExt;
+
+        let from = std::ffi::CString::new(from.as_os_str().as_bytes())?;
+        let to = std::ffi::CString::new(to.as_os_str().as_bytes())?;
+        // SAFETY: two NUL-terminated paths that outlive the call, and a flag the call knows.
+        let done = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) };
+        if done == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+
+    /// What [`probe_mode`] reads to swap `from` and `to`.
+    fn swap(from: &Path, to: &Path) -> String {
+        format!("swap:{}\n{}", from.display(), to.display())
+    }
+
+    /// The test binary started again to run only [`probe_mode`], trying `what`.
+    fn probe_spec(what: &str) -> SpawnSpec {
         let exe = std::env::current_exe().expect("the test binary");
-        let spec = SpawnSpec::new(exe, std::env::temp_dir())
+        SpawnSpec::new(exe, std::env::temp_dir())
             .args([
                 "--exact",
                 "spawn_confine::macos::tests::probe_mode",
                 "--test-threads=1",
                 "-q",
             ])
-            .env(EnvSpec::empty().set(PROBE, what));
+            .env(EnvSpec::empty().set(PROBE, what))
+    }
+
+    /// Runs [`probe_mode`] in a child, confined or not, and returns its answer.
+    async fn probe(what: &str, confinement: Option<Confinement>) -> Option<i32> {
+        let spec = probe_spec(what);
         let spec = match confinement {
             Some(confinement) => spec.confine(confinement),
             None => spec,

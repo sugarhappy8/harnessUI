@@ -150,8 +150,9 @@ pub(crate) struct Resolved {
     /// Without duplicates.
     pub never_write: Vec<PathBuf>,
     /// Every folder above a never-write path, up to but not including the root: none of them
-    /// may be renamed, removed or replaced, or the never-write path would move out from
-    /// under its rule with everything in it. Without duplicates.
+    /// may be made, renamed, removed, replaced, mounted on or unmounted, or the never-write
+    /// path would move out from under its rule with everything in it (their times and mode
+    /// stay writable). Without duplicates.
     pub parents: Vec<PathBuf>,
 }
 
@@ -596,9 +597,13 @@ mod tests {
             let never = text
                 .find("(deny file-write* (subpath (param \"N0\")) (subpath (param \"N1\")))")
                 .unwrap_or_else(|| panic!("{text}"));
+            // The folders above a never-write path cannot be made, removed, renamed, replaced,
+            // mounted on or unmounted; their times and mode stay writable (`touch`, `cp -a`,
+            // `tar -x` and `rsync -a` set them on the folder they copy into).
             let parents = text
                 .find(
-                    "(deny file-write* (literal (param \"P0\")) (literal (param \"P1\")) (literal (param \"P2\")))",
+                    "(deny file-write-create file-write-unlink file-write-mount file-write-unmount \
+                     (literal (param \"P0\")) (literal (param \"P1\")) (literal (param \"P2\")))",
                 )
                 .unwrap_or_else(|| panic!("{text}"));
             assert!(allow < never && never < parents, "{text}");
