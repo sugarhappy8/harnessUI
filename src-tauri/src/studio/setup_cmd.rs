@@ -222,6 +222,7 @@ fn unplaced_files(row: &store::GenModel) -> AppResult<ModelFilesDto> {
                     local: part.local.is_some(),
                 }),
                 why: None,
+                offer: None,
             }
         })
         .collect();
@@ -345,7 +346,7 @@ mod tests {
     use super::*;
     use crate::downloads::{DownloadManager, finish_gen_group, finish_gen_group_while};
     use crate::dto::LocalModelsDto;
-    use crate::dto::{SlotFile, SlotOverride};
+    use crate::dto::{OfferedFileDto, SlotFile, SlotOverride};
     use crate::error::AppError;
     use crate::studio::local_cmd::local_models;
     use crate::studio::local_cmd::tests::{
@@ -361,6 +362,7 @@ mod tests {
 
     const FLUX: &str = "hf:o/r:f.gguf";
     const MYSTERY: &str = "someone/mystery-model";
+    const IDEOGRAM: &str = "someone/ideogram4-GGUF";
 
     /// Get models asking a Hub on this computer that serves `repos`, with the bundled
     /// catalog, a models folder of its own and a download manager that records groups (never
@@ -1080,6 +1082,158 @@ mod tests {
         let f = t.model_files(&id).await.unwrap();
         assert!(f.untested && f.can_run);
         assert_eq!(f.recipes.len(), in_scope_recipes().len());
+    }
+
+    /// The start of a GGUF file holding an Ideogram 4 transformer: the main one's tensors, or
+    /// for `second` the second (unconditional) one's, under the prefix the engine gives that
+    /// file (D9.2).
+    fn ideogram_header(second: bool) -> Vec<u8> {
+        let prefix = if second {
+            "model.diffusion_model.uncond."
+        } else {
+            ""
+        };
+        let names = [
+            format!("{prefix}embed_image_indicator.weight"),
+            format!("{prefix}layers.0.attention.o.weight"),
+        ];
+        let names: Vec<(&str, &[u64])> = names
+            .iter()
+            .map(|n| (n.as_str(), &[3072_u64, 3072][..]))
+            .collect();
+        file_of(&models::sd::testing::index_of(
+            models::sd::index::FileFormat::Gguf,
+            &names,
+        ))
+    }
+
+    /// A repo of Ideogram 4 GGUF files: its main file and its second one, each in two
+    /// quantisations, and a README.
+    fn ideogram_repo() -> TestRepo {
+        TestRepo::new(IDEOGRAM)
+            .serving("ideogram4-Q4_0.gguf", 5_000_000_000, ideogram_header(false))
+            .serving("ideogram4-Q8_0.gguf", 9_000_000_000, ideogram_header(false))
+            .serving(
+                "ideogram4-uncond-Q4_0.gguf",
+                5_000_000_000,
+                ideogram_header(true),
+            )
+            .serving(
+                "ideogram4-uncond-Q8_0.gguf",
+                9_000_000_000,
+                ideogram_header(true),
+            )
+            .file("README.md", 2_000.0, None)
+    }
+
+    fn ideogram(file: &str) -> LocalSource {
+        LocalSource::Search {
+            repo: IDEOGRAM.into(),
+            commit: COMMIT.into(),
+            file: file.into(),
+        }
+    }
+
+    /// An Ideogram 4 file of a repository that also holds its second file: the plan misses
+    /// that file and offers the repository's, of the main file's precision (its header, read
+    /// like any other, has the second transformer's tensors). The plan cannot run until the
+    /// offer is taken; taken, it is an ordinary Hub file the download fetches.
+    #[tokio::test]
+    async fn a_searched_ideogram_4_file_is_offered_its_second_file_from_its_repository() {
+        let mut t = harness(vec![ideogram_repo()]).await;
+        let second = |plan: &SetupPlanDto| {
+            plan.slots
+                .iter()
+                .find(|s| s.role == GenRole::UncondDiffusion)
+                .cloned()
+                .unwrap()
+        };
+        let offer = |path: &str, size_bytes: u64| {
+            Some(OfferedFileDto {
+                repo: IDEOGRAM.into(),
+                commit: COMMIT.into(),
+                path: path.into(),
+                size_bytes,
+            })
+        };
+        for (main, offered, size) in [
+            (
+                "ideogram4-Q4_0.gguf",
+                "ideogram4-uncond-Q4_0.gguf",
+                5_000_000_000,
+            ),
+            (
+                "ideogram4-Q8_0.gguf",
+                "ideogram4-uncond-Q8_0.gguf",
+                9_000_000_000,
+            ),
+        ] {
+            let plan = t.setup_plan(ideogram(main), SetupChoice::default()).await;
+            let slot = second(&plan);
+            assert_eq!(
+                (slot.source, slot.required),
+                (PartSource::Missing, true),
+                "{main}"
+            );
+            assert!(slot.part.is_none(), "an offer is no file: {main}");
+            assert_eq!(slot.offer, offer(offered, size), "{main}");
+            assert!(!plan.can_download, "{main}");
+        }
+
+        // Taking the offer is choosing that file of the repository: the plan can run.
+        let take = SetupChoice {
+            recipe: None,
+            overrides: vec![SlotOverride {
+                role: GenRole::UncondDiffusion,
+                file: SlotFile::Hub {
+                    repo: IDEOGRAM.into(),
+                    commit: COMMIT.into(),
+                    path: "ideogram4-uncond-Q4_0.gguf".into(),
+                },
+            }],
+        };
+        let plan = t
+            .setup_plan(ideogram("ideogram4-Q4_0.gguf"), take.clone())
+            .await;
+        let slot = second(&plan);
+        assert_eq!(slot.source, PartSource::Chosen);
+        assert_eq!(slot.offer, None);
+        assert_eq!(slot.part.unwrap().path, "ideogram4-uncond-Q4_0.gguf");
+        assert!(plan.can_download);
+        let group = t.download(ideogram("ideogram4-Q4_0.gguf"), take).await;
+        let rows = t.deps.store.list_downloads(Some(group)).await.unwrap();
+        let mut files: Vec<&str> = rows.iter().map(|r| r.file.as_str()).collect();
+        files.sort_unstable();
+        assert!(
+            files.contains(&"ideogram4-Q4_0.gguf") && files.contains(&"ideogram4-uncond-Q4_0.gguf"),
+            "{files:?}"
+        );
+        assert!(!files.contains(&"ideogram4-uncond-Q8_0.gguf"), "{files:?}");
+    }
+
+    /// A repository with no file holding the second transformer's tensors offers nothing, and
+    /// a file whose header was not read is never offered: the person chooses the file.
+    #[tokio::test]
+    async fn an_ideogram_4_repository_without_a_second_file_offers_nothing() {
+        let alone = TestRepo::new(IDEOGRAM)
+            .serving("ideogram4-Q4_0.gguf", 5_000_000_000, ideogram_header(false))
+            .serving("ideogram4-Q8_0.gguf", 9_000_000_000, ideogram_header(false))
+            // Listed, its header not served: not read, so not known to be the second file.
+            .file("ideogram4-uncond-Q4_0.gguf", 5_000_000_000.0, None);
+        let mut t = harness(vec![alone]).await;
+        let plan = t
+            .setup_plan(ideogram("ideogram4-Q4_0.gguf"), SetupChoice::default())
+            .await;
+        let slot = plan
+            .slots
+            .iter()
+            .find(|s| s.role == GenRole::UncondDiffusion)
+            .unwrap();
+        assert_eq!(
+            (slot.source, slot.offer.as_ref()),
+            (PartSource::Missing, None)
+        );
+        assert!(!plan.can_download);
     }
 
     #[tokio::test]
