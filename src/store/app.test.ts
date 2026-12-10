@@ -22,6 +22,7 @@ const detail: ChatDetail = {
 vi.mock("../lib/ipc", () => ({
   getChat: vi.fn(async () => detail),
   listChats: vi.fn(async () => []),
+  countChats: vi.fn(async () => 734),
   sendMessage: vi.fn((_opts: unknown, onEvent: (e: TurnStreamEvent) => void) => {
     emit = onEvent;
     return new Promise<void>((resolve) => {
@@ -33,6 +34,7 @@ vi.mock("../lib/ipc", () => ({
   setChatModel: vi.fn(async () => undefined),
 }));
 
+const ipc = await import("../lib/ipc");
 const { useApp } = await import("./app");
 
 async function flush() {
@@ -336,5 +338,98 @@ describe("making room in a long chat", () => {
     await flush();
     expect(useApp.getState().turnNotes?.notes).toEqual([failed]);
     finishSend();
+  });
+});
+
+// [0.5.0 A6] The chat list asks for as many chats as it shows (the 500 most recent to start),
+// says how many there are in all, and loads 200 more when asked.
+describe("how many chats the list holds", () => {
+  const chat = (id: number) => ({ id, title: `Chat ${id}`, updatedAt: 0, snippet: null });
+
+  beforeEach(() => {
+    vi.mocked(ipc.listChats).mockReset();
+    vi.mocked(ipc.listChats).mockResolvedValue([]);
+    vi.mocked(ipc.countChats).mockReset();
+    vi.mocked(ipc.countChats).mockResolvedValue(734);
+    useApp.setState({ chats: [], search: "", chatLimit: 500, chatTotal: null, error: null });
+  });
+
+  it("starts with the 500 most recent chats, and asks how many there are in all", async () => {
+    expect(useApp.getState().chatLimit).toBe(500);
+    expect(useApp.getState().chatTotal).toBeNull();
+    await useApp.getState().refreshChats();
+    expect(ipc.listChats).toHaveBeenCalledWith(null, 500);
+    expect(ipc.countChats).toHaveBeenCalledTimes(1);
+    expect(useApp.getState().chatTotal).toBe(734);
+  });
+
+  it("loads 200 more chats when asked", async () => {
+    await useApp.getState().loadOlderChats();
+    expect(ipc.listChats).toHaveBeenLastCalledWith(null, 700);
+    expect(useApp.getState().chatLimit).toBe(700);
+    // Each press adds 200 more.
+    await useApp.getState().loadOlderChats();
+    expect(ipc.listChats).toHaveBeenLastCalledWith(null, 900);
+    expect(useApp.getState().chatLimit).toBe(900);
+  });
+
+  it("shows what came back, and counts the chats again each time it reads the list", async () => {
+    const some = [chat(1), chat(2)];
+    vi.mocked(ipc.listChats).mockResolvedValue(some as never);
+    await useApp.getState().loadOlderChats();
+    expect(useApp.getState().chats).toEqual(some);
+    vi.mocked(ipc.countChats).mockResolvedValue(735);
+    await useApp.getState().refreshChats();
+    expect(useApp.getState().chatTotal).toBe(735);
+  });
+
+  it("keeps the number it shows while a search is typed, and goes back to it when the search is cleared", async () => {
+    await useApp.getState().loadOlderChats();
+    useApp.getState().setSearch("ferry");
+    await flush();
+    // A search is asked with the text alone, as before: no limit rides with it.
+    expect(ipc.listChats).toHaveBeenLastCalledWith("ferry");
+    expect(useApp.getState().chatLimit).toBe(700);
+    useApp.getState().setSearch("");
+    await flush();
+    expect(ipc.listChats).toHaveBeenLastCalledWith(null, 700);
+    expect(useApp.getState().chatLimit).toBe(700);
+  });
+
+  it("still shows the chats when they cannot be counted, and says nothing of a total", async () => {
+    vi.mocked(ipc.listChats).mockResolvedValue([chat(1)] as never);
+    vi.mocked(ipc.countChats).mockRejectedValue({ code: "storage", message: "No.", nextStep: "", details: "" });
+    useApp.setState({ chatTotal: 734 });
+    await useApp.getState().refreshChats();
+    expect(useApp.getState().chats).toEqual([chat(1)]);
+    expect(useApp.getState().chatTotal).toBeNull();
+    expect(useApp.getState().error).toBeNull();
+  });
+
+  it("goes back to the number it showed when the older chats cannot be read, so the row can be tried again", async () => {
+    const failure = { code: "storage", message: "The chats could not be read.", nextStep: "Try again.", details: "x" };
+    vi.mocked(ipc.listChats).mockRejectedValue(failure);
+    await expect(useApp.getState().loadOlderChats()).rejects.toEqual(failure);
+    expect(useApp.getState().chatLimit).toBe(500);
+  });
+
+  it("shows the newest answer when an older one arrives after it", async () => {
+    // Two presses close together: the answers may come back in either order.
+    const answers: Array<(rows: unknown[]) => void> = [];
+    vi.mocked(ipc.listChats).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answers.push(resolve as (rows: unknown[]) => void);
+        }),
+    );
+    const first = useApp.getState().loadOlderChats();
+    const second = useApp.getState().loadOlderChats();
+    await flush();
+    expect(useApp.getState().chatLimit).toBe(900);
+    answers[1]!([chat(1), chat(2), chat(3)]);
+    await second;
+    answers[0]!([chat(1)]);
+    await first;
+    expect(useApp.getState().chats.map((c) => c.id)).toEqual([1, 2, 3]);
   });
 });

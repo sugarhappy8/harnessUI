@@ -74,6 +74,13 @@ const PROGRESS_LIMIT = 8000;
 
 interface AppState {
   chats: ChatSummary[];
+  /** [0.5.0 A6] How many chats the list asks for while no search is typed: the 500 most recent to
+   *  start, 200 more for each press of *Show older chats*. A search asks for its text alone, and
+   *  typing one does not change this. */
+  chatLimit: number;
+  /** [0.5.0 A6] How many chats there are in all (the archived ones left out), as the search box
+   *  says it. Null until it is known, and when it could not be read. */
+  chatTotal: number | null;
   search: string;
   activeChatId: number | null;
   detail: ChatDetail | null;
@@ -102,6 +109,9 @@ interface AppState {
 
   setSearch: (q: string) => void;
   refreshChats: () => Promise<void>;
+  /** [0.5.0 A6] Shows 200 more chats, the next older ones: the end of a full list offers it.
+   *  When they cannot be read the list stays as it was and this rejects. */
+  loadOlderChats: () => Promise<void>;
   openChat: (chatId: number | null) => Promise<void>;
   newChat: () => Promise<void>;
   renameChat: (chatId: number, title: string) => Promise<void>;
@@ -255,6 +265,26 @@ export type WorkbenchTab = "artifacts" | "task" | "sources" | "context";
 
 /** [0.0.6 item 8] Counts reads of the chat's model list, so an older answer never replaces a newer one. */
 let modelOptionsRead = 0;
+
+/** [0.5.0 A6] The same for the chat list: two presses of *Show older chats* in a row, or a search
+ *  typed quickly, can send reads that cross, and the older answer must not take the place of the
+ *  newer (it would leave the list shorter than the number it was asked for, and the row gone). */
+let chatsRead = 0;
+
+/** [0.5.0 A6] How many chats the list asks for to start with, and how many more each press of
+ *  *Show older chats* adds. */
+const CHATS_AT_FIRST = 500;
+const CHATS_MORE = 200;
+
+/** [0.5.0 A6] How many chats there are, for the search box. Null when that cannot be read: the
+ *  list itself still shows, and the box says "Search chats". Never rejects. */
+async function readChatTotal(): Promise<number | null> {
+  try {
+    return await ipc.countChats();
+  } catch {
+    return null;
+  }
+}
 
 /** A chat's pick that switches it to a model that must load (pickModel). */
 interface SwitchOf {
@@ -528,6 +558,8 @@ export const useApp = create<AppState>((set, get) => {
 
   return {
     chats: [],
+    chatLimit: CHATS_AT_FIRST,
+    chatTotal: null,
     search: "",
     activeChatId: null,
     detail: null,
@@ -554,8 +586,29 @@ export const useApp = create<AppState>((set, get) => {
 
     refreshChats: async () => {
       const q = get().search.trim();
-      const chats = await ipc.listChats(q.length > 0 ? q : null);
-      set({ chats });
+      const read = ++chatsRead;
+      // [0.5.0 A6] A search asks for its text alone (the app answers with at most 500 chats, as
+      // before). The plain list asks for as many chats as it shows. How many there are in all is
+      // read alongside, for the search box.
+      const [chats, chatTotal] = await Promise.all([
+        q.length > 0 ? ipc.listChats(q) : ipc.listChats(null, get().chatLimit),
+        readChatTotal(),
+      ]);
+      // Of two reads that cross, the newer one is kept.
+      if (read === chatsRead) set({ chats, chatTotal });
+    },
+
+    loadOlderChats: async () => {
+      const before = get().chatLimit;
+      set({ chatLimit: before + CHATS_MORE });
+      try {
+        await get().refreshChats();
+      } catch (err) {
+        // The list is as it was, so it asks for as many as it shows again, and the row that was
+        // pressed is still there to press again.
+        set({ chatLimit: before });
+        throw err;
+      }
     },
 
     openChat: async (chatId) => {

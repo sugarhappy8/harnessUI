@@ -143,9 +143,12 @@ export function Sidebar(props: {
 }) {
   const {
     chats,
+    chatLimit,
+    chatTotal,
     activeChatId,
     search,
     setSearch,
+    loadOlderChats,
     openChat,
     newChat,
     renameChat,
@@ -310,7 +313,7 @@ export function Sidebar(props: {
             ref={searchRef}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={SIDEBAR_WORDS.searchFor(isMac)}
+            placeholder={SIDEBAR_WORDS.search(chatTotal, isMac)}
             className="w-full bg-transparent text-sm outline-none"
           />
         </label>
@@ -465,6 +468,18 @@ export function Sidebar(props: {
             );
           })}
         </ul>
+        {/* [0.5.0 A6] The list asked for `chatLimit` chats and got that many: there may be older
+            ones. Not while searching (the list is then what the search found). */}
+        {!search && chats.length === chatLimit && (
+          <button
+            type="button"
+            data-show-older
+            onClick={() => loadOlderChats().catch(fail)}
+            className={`mt-1 w-full rounded-lg px-2.5 py-1.5 text-left text-sm text-fg-muted hover:bg-bg-muted/70 hover:text-fg ${FOCUS_RING}`}
+          >
+            {SIDEBAR_WORDS.showOlder}
+          </button>
+        )}
       </nav>
       <div className="border-t border-border p-2">
         <RuntimeChip onOpenModels={props.onOpenModels} />

@@ -809,3 +809,103 @@ describe("the sidebar's shortcut hints", () => {
     }
   });
 });
+
+// [0.5.0 A6] The list asks for 500 chats. When exactly that many come back there may be older
+// ones, and the row at the list's end loads 200 more; the search box says how many chats there
+// are in all.
+describe("older chats and the chat total", () => {
+  const realLoadOlder = useApp.getState().loadOlderChats;
+  const loadOlderChats = vi.fn(async () => undefined);
+  const many = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ id: i + 1, title: `Chat ${i + 1}`, updatedAt: 0, snippet: null }));
+
+  afterEach(() => {
+    cleanup();
+    platform.mac = false;
+    loadOlderChats.mockClear();
+    useApp.setState({ loadOlderChats: realLoadOlder, chatLimit: 500, chatTotal: null });
+  });
+
+  function show(patch: Partial<ReturnType<typeof useApp.getState>> = {}) {
+    useStudio.setState({ view: "chat", live: {} });
+    useApp.setState({
+      runtime: null,
+      chats: many(500) as never,
+      chatLimit: 500,
+      chatTotal: 734,
+      activeChatId: null,
+      search: "",
+      approvals: [],
+      generation: null,
+      runningTurn: null,
+      error: null,
+      loadOlderChats,
+      ...patch,
+    });
+    render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
+  }
+
+  const row = () => document.querySelector("[data-show-older]");
+
+  it("offers older chats when the list is full", () => {
+    show();
+    const button = screen.getByRole("button", { name: "Show older chats" });
+    expect(button).toBe(row());
+    // After the last chat, inside the list's own scrolling column.
+    const nav = screen.getByRole("navigation", { name: "Chat history" });
+    expect(nav.contains(button)).toBe(true);
+    const last = screen.getByRole("button", { name: "Chat 500" });
+    expect(last.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(button);
+    expect(loadOlderChats).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes on offering older chats while a page comes back full, and stops when one comes back short", () => {
+    show({ chats: many(700) as never, chatLimit: 700 });
+    expect(row()).not.toBeNull();
+    cleanup();
+    // Fewer came back than were asked for: those were all the chats there are.
+    show({ chats: many(734) as never, chatLimit: 900 });
+    expect(row()).toBeNull();
+  });
+
+  it("offers no older chats while searching or when the list is short", () => {
+    // Searching: the list is what the search found, as many as 500 of them.
+    show({ search: "ferry" });
+    expect(row()).toBeNull();
+    expect(screen.queryByText("Show older chats")).toBeNull();
+    cleanup();
+    // Short: fewer chats than were asked for.
+    show({ chats: many(3) as never });
+    expect(row()).toBeNull();
+    expect(screen.queryByText("Show older chats")).toBeNull();
+    cleanup();
+    // None at all.
+    show({ chats: [] });
+    expect(row()).toBeNull();
+  });
+
+  it("says what failed when the older chats cannot be read", async () => {
+    const failure = { code: "storage", message: "The chats could not be read.", nextStep: "Try again.", details: "x" };
+    show({ loadOlderChats: vi.fn(async () => Promise.reject(failure)) as never });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Show older chats" }));
+    });
+    expect(useApp.getState().error).toEqual(failure);
+    // The row stays, to try again.
+    expect(row()).not.toBeNull();
+  });
+
+  it("puts the number of chats in the search box", () => {
+    show();
+    expect(screen.getByRole("textbox").getAttribute("placeholder")).toBe("Search 734 chats (Ctrl+K)");
+    cleanup();
+    platform.mac = true;
+    show();
+    expect(screen.getByRole("textbox").getAttribute("placeholder")).toBe("Search 734 chats (⌘K)");
+    cleanup();
+    // Until it is known, the box does not guess.
+    show({ chatTotal: null });
+    expect(screen.getByRole("textbox").getAttribute("placeholder")).toBe("Search chats (⌘K)");
+  });
+});
