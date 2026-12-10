@@ -221,6 +221,12 @@ export function Sidebar(props: {
     }
     chatsDrawn.current = chats.length;
   });
+  // [0.5.0 A6] Whether the list ends with *Show older chats*: it asked for `chatLimit` chats and
+  // got that many, so there may be older ones, unless the total (read with the list) says it holds
+  // every chat. Not while searching (the list is then what the search found); a search of only
+  // spaces is none, as the store reads it.
+  const offerOlder =
+    !search.trim() && chats.length === chatLimit && (chatTotal === null || chatTotal > chats.length);
 
   useEffect(() => {
     function onFocusSearch() {
@@ -490,11 +496,7 @@ export function Sidebar(props: {
             );
           })}
         </ul>
-        {/* [0.5.0 A6] The list asked for `chatLimit` chats and got that many: there may be older
-            ones, unless the total (read with the list) says it holds every chat. Not while
-            searching (the list is then what the search found); a search of only spaces is none,
-            as the store reads it. */}
-        {!search.trim() && chats.length === chatLimit && (chatTotal === null || chatTotal > chats.length) && (
+        {offerOlder && (
           <button
             ref={olderRow}
             type="button"
