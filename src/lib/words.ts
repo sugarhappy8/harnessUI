@@ -2410,6 +2410,18 @@ export const SHORTCUT_WORDS = {
   talkEnd: "End Talk",
 } as const;
 
+// 0.5.0 (E1.2): Settings → General → Text size, and the zoom keys in the Shortcuts dialog. E1.1
+// wrote `keys`, the words of the sheet's three rows; E1.2 adds the Settings words to this block.
+// The sheet writes the keys themselves with shortcutKeys() (src/lib/shortcut.ts), so none of
+// these holds one.
+export const TEXT_SIZE = {
+  keys: {
+    bigger: "Make text bigger",
+    smaller: "Make text smaller",
+    normal: "Normal text size",
+  },
+} as const;
+
 /** Settings → Studio (Task B10): the local block first, then the gallery, cloud spending and
  *  the cloud model lists. */
 export const STUDIO_SETTINGS = {
