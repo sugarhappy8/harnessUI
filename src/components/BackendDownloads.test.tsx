@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { PackInfo, PackProgress } from "../lib/types";
 
 const ipcMock = vi.hoisted(() => ({
@@ -122,5 +122,36 @@ describe("a download from an older build of the app", () => {
     expect(screen.getByText(/older download from before the update still takes up 1\.0 GB/i)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Remove the old NVIDIA CUDA 13 download" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Remove NVIDIA CUDA 13" })).toBeTruthy();
+  });
+});
+
+/** The line under the ROCm row, word for word (PACKS.rocmVsVulkan in words.ts). */
+const ROCM_LINE = "Vulkan is usually faster for replies on this card; ROCm mostly helps long prompts and Inkling 2.";
+
+/** The ROCm pack as llama.lock.json lists it; offered unless the test says otherwise. */
+function rocm(patch: Partial<PackInfo> = {}): PackInfo {
+  return pack({
+    id: "rocm",
+    title: "AMD ROCm (RX 9000 series)",
+    backend: "rocm",
+    requirements: "AMD Radeon RX 9000 series (gfx1200/gfx1201) on Windows 11 25H2 with a current Adrenalin driver",
+    licenseName: "llama.cpp MIT; ROCm components MIT, BSD-2-Clause, Apache-2.0 with LLVM exception, NCSA",
+    licenseUrl: "https://rocm.docs.amd.com/en/latest/about/license.html",
+    downloadBytes: 697_776_569,
+    ...patch,
+  });
+}
+
+describe("the ROCm download", () => {
+  it("explains Vulkan and ROCm under the ROCm download", async () => {
+    // The line sits under the ROCm row in every state the pack can be in, and never under CUDA's row.
+    for (const state of ["notInstalled", "partial", "downloading", "installed"] as const) {
+      await show([pack(), rocm({ state })]);
+      const cudaRow = screen.getByText("NVIDIA CUDA 13").closest("li") as HTMLElement;
+      const rocmRow = screen.getByText("AMD ROCm (RX 9000 series)").closest("li") as HTMLElement;
+      expect(within(rocmRow).getByText(ROCM_LINE)).toBeTruthy();
+      expect(within(cudaRow).queryByText(ROCM_LINE)).toBeNull();
+      cleanup();
+    }
   });
 });

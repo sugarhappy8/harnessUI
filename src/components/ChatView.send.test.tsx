@@ -746,7 +746,10 @@ describe("a reply that waits for an approval (WW2 R2-18)", () => {
     expect(status()).not.toBeNull();
     expect(status()!.getAttribute("aria-live")).toBe("polite");
     expect(status()!.textContent).toBe("");
-    expect(document.querySelector("[aria-busy='true']")).not.toBeNull();
+    // [0.5.0 A5] The reply is being written (Stop is offered), and nothing marks the chat busy any
+    // more: the messages are not a live region, so there is none for the status to stand outside.
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(document.querySelector("[aria-busy='true']")).toBeNull();
     const typing = box();
     typing.focus();
     act(() => useApp.setState({ approvals: [approval("a1", 1)] }));
@@ -785,5 +788,86 @@ describe("a reply that waits for an approval (WW2 R2-18)", () => {
     expect(status()!.textContent).toBe(
       "The reply is waiting for your approval: “Run a command”. The question is at the end of the chat.",
     );
+  });
+});
+
+// [0.5.0 A5] The chat's hidden status line through a real send and a real Regenerate: the message
+// box, the store, and the chat as the app stores it. The store clears the reply it shows only after
+// it has read the chat again, so the line says how the reply that just ended did end, and never what
+// the chat held a moment before (its older reply, which "finished", for one that was stopped).
+describe("how a reply sent from this chat ended (0.5.0 A5)", () => {
+  const line = () => document.querySelector<HTMLElement>("[data-chat-status]")!;
+  const ASKED = [message(1, "user", "What is 2 + 2?"), message(2, "assistant", "4")];
+  const REFUSED: ErrorInfo = {
+    code: "unauthorized",
+    message: "The key was refused.",
+    nextStep: "Check the API key in Settings → Endpoints, then regenerate.",
+    details: "",
+  };
+  /** Everything the line said from now on, one entry for each change a screen reader would hear. */
+  function listen() {
+    const heard: string[] = [];
+    new MutationObserver(() => heard.push(line().textContent ?? "")).observe(line(), {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    return heard;
+  }
+  /** A reply is written for a moment; then the app has stored `chatAfter` and ends the turn as `status`. */
+  async function writing(chatAfter: ChatDetail, status: string, onEvent: OnEvent) {
+    onEvent({ type: "started", userMessageId: 3 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fixtures.details.set(1, chatAfter);
+    onEvent({ type: "finished", status, message: null });
+  }
+  const stopped: MessageDto = { ...message(4, "assistant", "It is the"), status: "stopped" };
+  const failed: MessageDto = { ...message(4, "assistant", ""), status: "error", error: REFUSED };
+
+  async function sendsAfter(reply: MessageDto, status: string) {
+    const after = chat(1, `local:${A}`, [...ASKED, message(3, "user", "And 3 + 3?"), reply]);
+    ipcMock.sendMessage.mockImplementation((_opts, onEvent) => writing(after, status, onEvent));
+    show(chat(1, `local:${A}`, ASKED));
+    const heard = listen();
+    type("And 3 + 3?");
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+    });
+    return heard;
+  }
+
+  it("says that it stopped, and not that it finished, though the chat held a finished reply before", async () => {
+    const heard = await sendsAfter(stopped, "stopped");
+    await waitFor(() => expect(line().textContent).toBe("Reply stopped."));
+    expect(heard).toEqual(["Reply stopped."]);
+  });
+
+  it("says its error, from the reply as the app stored it", async () => {
+    const heard = await sendsAfter(failed, "error");
+    await waitFor(() => expect(line().textContent).toBe("Error: The key was refused."));
+    expect(heard).toEqual(["Error: The key was refused."]);
+  });
+
+  it("says that it finished, once", async () => {
+    const heard = await sendsAfter(message(4, "assistant", "6"), "complete");
+    await waitFor(() => expect(line().textContent).toBe("Reply finished."));
+    expect(heard).toEqual(["Reply finished."]);
+    // Nothing else the chat does says it again.
+    await act(async () => {
+      await useApp.getState().refreshChats();
+    });
+    expect(heard).toEqual(["Reply finished."]);
+  });
+
+  it("says how a reply written again ended, from the chat as the app stored it", async () => {
+    const after = chat(1, `local:${A}`, [message(1, "user", "What is 2 + 2?"), { ...stopped, id: 2, parentId: 1 }]);
+    ipcMock.regenerate.mockImplementation((_chat, _message, onEvent) => writing(after, "stopped", onEvent));
+    show(chat(1, `local:${A}`, ASKED));
+    const heard = listen();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+    });
+    await waitFor(() => expect(line().textContent).toBe("Reply stopped."));
+    expect(heard).toEqual(["Reply stopped."]);
   });
 });

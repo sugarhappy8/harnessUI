@@ -728,6 +728,37 @@ const TALK_STATES = [
       await settle(page, 900);
     },
   })),
+  // [0.5.0 A10] Listening in a chat set to Full access, and to Allow all: the warning line and
+  // Ask first for this chat under the one line. The chat is put in the mode as the header's menu
+  // does it (`showTalk`'s second argument), so the header and the panel agree.
+  ...[
+    ["fullaccess", "fullAccess"],
+    ["allowall", "allowAll"],
+  ].map(([tag, mode]) => ({
+    id: `t-listening-${tag}`,
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.evaluate(([p, m]) => window.__preview.showTalk(p, m), ["listening", mode]);
+      await settle(page, 900);
+    },
+  })),
+  // [0.5.0 A10] Talk started on the first screen, before any chat is open: the first words will make
+  // the chat, in the mode every chat starts in (`?approval=`), so the line shows that mode, with no
+  // button (there is no chat to put back in Ask first yet).
+  ...[
+    ["fullaccess", "fullAccess"],
+    ["allowall", "allowAll"],
+  ].map(([tag, mode]) => ({
+    id: `t-listening-nochat-${tag}`,
+    run: async (page) => {
+      await open(page, `approval=${mode}`);
+      await settle(page, 600);
+      await page.evaluate(() => window.__preview.showTalk("listening"));
+      await settle(page, 900);
+    },
+  })),
   {
     // [0.5.0 A8.1] Talk heard a short "Okay" and dropped it as made up: the notice shows in place
     // of the line for 2.5 s, on screen only.
@@ -1487,6 +1518,78 @@ for (const size of TALK_SIZES) {
   }
 }
 for (const screen of SCREENS) if (/^e13-(chat|settings)-/.test(screen.id)) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 B21.2] The Panel's Artifacts tab remembers the open artifact. `?artifacts=1` gives the first
+// chat three documents (mock/artifacts.ts). The screen opens the Panel, opens the second artifact,
+// goes to the Task tab and back to Artifacts: the second one is still open. Before this change the
+// tab came back on the first. At the three sizes; `--only 'b21-*'` takes all three.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `b21-artifacts-${size.tag}`,
+    name: `b21-artifacts-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "artifacts=1");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.getByRole("button", { name: "Panel", exact: true }).click();
+      const artifacts = page.getByRole("list", { name: "Artifacts of this chat" });
+      await artifacts.waitFor();
+      await artifacts.getByRole("button", { name: /^Retry rules/ }).click();
+      // The artifact's own title (its document may repeat it as a heading of its own, below).
+      await page.getByRole("heading", { name: "Retry rules" }).first().waitFor();
+      await page.getByRole("tab", { name: "Task" }).click();
+      await settle(page, 300);
+      await page.getByRole("tab", { name: "Artifacts" }).click();
+      await artifacts.waitFor();
+      await settle(page, 600);
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("b21-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 D5.1] Settings → Local models → Backend downloads: the list with the CUDA and ROCm packs,
+// the ROCm line under its row, at the three sizes. The Settings dialog is opened from its sidebar
+// and its Local models tab is clicked, as a person would. `--only 'd51-*'`. Settings is not
+// Studio's own screen: no body-share rule.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `d51-downloads-${size.tag}`,
+    name: `d51-downloads-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page);
+      await openAppSettings(page);
+      await settle(page, 500);
+      await page.getByRole("tab", { name: "Local models", exact: true }).click();
+      await settle(page, 700);
+      // A build without the list (the "before" run on main) has no such heading: the tab is shot as it is.
+      const heading = page.getByRole("heading", { name: "Backend downloads", exact: true });
+      if ((await heading.count()) > 0) await heading.evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await settle(page, 400);
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("d51-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 E2.1] The delete question for a chat in the list, opened from that chat's Delete button, at
+// the three sizes: its words say what the audit log keeps. `--only 'e21-*'`. Not Studio's own
+// screen: no body-share rule.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `e21-delete-${size.tag}`,
+    name: `e21-delete-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "");
+      await settle(page, 400);
+      await page.getByRole("button", { name: "Delete Refactor the download queue" }).click();
+      await page.getByRole("alertdialog", { name: "Delete this chat?" }).waitFor();
+      await settle(page, 500);
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("e21-")) NOT_STUDIO.add(screen.id);
 
 /** Sideways scroll and body share, read in the page. */
 const measure = (page) =>
