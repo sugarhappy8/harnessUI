@@ -309,10 +309,11 @@ New files whose names start with `spawn`, so `check-spawn.sh` allows them:
   gets a `P` parameter and the rule in 3.5. It refuses making the folder, removing it, renaming or
   swapping it away (`renamex_np` with `RENAME_SWAP` included), renaming or swapping another folder
   onto it, and mounting or unmounting a file system there; measured on macOS 26.6, a rename is
-  checked as an unlink of its source and a create of its target. The folder's times and mode
-  stay writable, so `touch`, `cp -a`, `tar -x` and `rsync -a` into a project folder that holds a
-  protected folder work; they cannot move anything. Without the rule, the rename and the swap put
-  a planted folder under the protected name; the tests' controls show it.
+  checked as an unlink of its source and a create of its target (and an unlink of a target that
+  exists). The folder's times and mode stay writable, so `touch`, `cp -a`, `tar -x` and
+  `rsync -a` into a project folder that holds a protected folder work; they cannot move anything.
+  Without the rule, the rename and the swap put a planted folder under the protected name; the
+  tests' controls show it.
 - The profile's text depends only on how many folders there are, never on their names: folders
   reach it only as parameters (`(param "W0")`), so a folder name with a quote, a bracket or a new
   line cannot change it. A test checks exactly that.
