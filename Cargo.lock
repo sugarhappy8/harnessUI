@@ -38,6 +38,7 @@ dependencies = [
  "futures-util",
  "jsonschema",
  "mcp-host",
+ "net",
  "policy",
  "proptest",
  "reqwest",
@@ -158,6 +159,7 @@ dependencies = [
  "jiff 0.2.46",
  "mcp-host",
  "models",
+ "net",
  "objc2",
  "policy",
  "rand 0.9.5",
@@ -651,6 +653,7 @@ dependencies = [
  "image",
  "jiff 0.2.46",
  "mcp-host",
+ "net",
  "policy",
  "quick-xml 0.42.0",
  "runtime",
@@ -3457,6 +3460,7 @@ dependencies = [
  "http",
  "jsonschema",
  "libc",
+ "net",
  "policy",
  "process-wrap",
  "reqwest",
@@ -3576,6 +3580,7 @@ dependencies = [
  "futures-util",
  "libc",
  "minisign-verify 0.2.5",
+ "net",
  "regex",
  "reqwest",
  "serde",
@@ -3671,6 +3676,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
+]
+
+[[package]]
+name = "net"
+version = "0.4.1"
+dependencies = [
+ "http",
+ "hyper-util",
+ "reqwest",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
 ]
 
 [[package]]
@@ -5006,6 +5024,7 @@ dependencies = [
  "libc",
  "mcp-host",
  "models",
+ "net",
  "policy",
  "reqwest",
  "rmcp",
@@ -5140,6 +5159,7 @@ version = "0.4.1"
 dependencies = [
  "futures-util",
  "libc",
+ "net",
  "process-wrap",
  "rand 0.9.5",
  "reqwest",
@@ -5428,6 +5448,7 @@ dependencies = [
  "encoding_rs",
  "futures-util",
  "html5ever 0.39.0",
+ "net",
  "reqwest",
  "search",
  "serde",

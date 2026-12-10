@@ -12,7 +12,7 @@ import { ChipGroup } from "../ui/ChipGroup";
 import { SelectField } from "../ui/SelectField";
 import { SwitchField } from "../ui/SwitchField";
 import { modelDoes } from "../voice/ModelSheet";
-import type { Voice, VoiceChoice, VoiceModel, VoicePrefs, VoicePrefsPatch } from "../voice/types";
+import type { TalkPausePref, Voice, VoiceChoice, VoiceModel, VoicePrefs, VoicePrefsPatch } from "../voice/types";
 import { voiceWords } from "../voice/VoicePicker";
 import { VoicesList } from "../voice/VoicesList";
 
@@ -23,7 +23,9 @@ import { VoicesList } from "../voice/VoicesList";
 // the folder Voice keeps clips and voices in; and the person's voices, with *Manage voices* (Task
 // W3's list, here) and *Make a voice from your audio* (in Voice). Opening the page reads what is
 // saved (the store's `reread`) and sends nothing; each change sends one patch through
-// `voice_set_prefs`, and a refusal is said beside its control, which keeps what is saved.
+// `voice_set_prefs`, and a refusal is said beside its control, which keeps what is saved. Under
+// *Talk* (0.5.0 A8.2): *How long a pause ends my turn*, Short, Normal or Long, which Talk reads
+// each time it starts listening (store/talk.ts).
 
 const BUTTON = "rounded-md border border-border px-3 py-1 text-sm hover:bg-bg-muted disabled:opacity-60";
 const HEADING = "text-sm font-medium";
@@ -35,8 +37,15 @@ const SPEEDS = [0.75, 1, 1.25, 1.5] as const;
  *  app quits, offered last). */
 const KEEP_LOADED = [1, 5, 10, 15, 30, 60, 0] as const;
 
+/** The pauses *How long a pause ends my turn* offers (0.5.0 A8.2), in the order they are shown. */
+const TALK_PAUSES: readonly { value: TalkPausePref; label: string }[] = [
+  { value: "short", label: VOICE_SETTINGS.talkPauseShort },
+  { value: "normal", label: VOICE_SETTINGS.talkPauseNormal },
+  { value: "long", label: VOICE_SETTINGS.talkPauseLong },
+];
+
 /** The control a change came from, so its refusal is said beside it. */
-type Field = "model" | "voice" | "readAloud" | "speed" | "keepLoaded" | "runOn" | "folder";
+type Field = "model" | "voice" | "readAloud" | "speed" | "keepLoaded" | "runOn" | "folder" | "talkPause";
 
 /** A select row's value for a voice, as the voice picker has them: the model's default voice is
  *  its own row when it has a name, else the "Default voice" row. */
@@ -176,6 +185,16 @@ export function VoiceSettings() {
               <Refusal error={refusal("readAloud")} />
             </div>
             <Speed value={prefs.readSpeed} error={refusal("speed")} onChange={(v) => void change("speed", { readSpeed: v })} />
+          </section>
+          <section aria-labelledby="voice-talk" className="space-y-3">
+            <h3 id="voice-talk" className={HEADING}>
+              {VOICE_SETTINGS.talk}
+            </h3>
+            <TalkPauseField
+              value={prefs.talkPause}
+              error={refusal("talkPause")}
+              onChange={(talkPause) => void change("talkPause", { talkPause })}
+            />
           </section>
           <section aria-labelledby="voice-engine" className="space-y-3">
             <h3 id="voice-engine" className={HEADING}>
@@ -377,6 +396,30 @@ function Speed(props: { value: number; error: ErrorInfo | null; onChange: (v: nu
       <p className={`mt-1 ${HELP}`}>{VOICE_SETTINGS.speedHelp}</p>
       <Refusal error={props.error} />
     </div>
+  );
+}
+
+/** *How long a pause ends my turn* in Talk (0.5.0 A8.2): Short, Normal or Long, as radios, the
+ *  way *Run voice on* is. Talk reads it each time it starts listening, so a change is used the next
+ *  time, not by a Talk already listening. */
+function TalkPauseField(props: { value: TalkPausePref; error: ErrorInfo | null; onChange: (v: TalkPausePref) => void }) {
+  const hintId = useId();
+  return (
+    <fieldset aria-describedby={hintId}>
+      <legend className="mb-1 font-medium">{VOICE_SETTINGS.talkPause}</legend>
+      <div className="flex flex-wrap gap-x-5 gap-y-1.5">
+        {TALK_PAUSES.map(({ value, label }) => (
+          <label key={value} className="flex items-center gap-2">
+            <input type="radio" name="voice-talk-pause" checked={props.value === value} onChange={() => props.onChange(value)} />
+            {label}
+          </label>
+        ))}
+      </div>
+      <p id={hintId} className={`mt-1 ${HELP}`}>
+        {VOICE_SETTINGS.talkPauseHint}
+      </p>
+      <Refusal error={props.error} />
+    </fieldset>
   );
 }
 
