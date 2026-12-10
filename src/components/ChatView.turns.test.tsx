@@ -9,6 +9,8 @@ const fixtures = vi.hoisted(() => ({
   details: new Map<number, unknown>(),
   /** What the backend's turn does for each message sent: the events it sends. */
   events: [] as { chatId: number; text: string; send: TurnStreamEvent[] }[],
+  /** [0.5.0 A3.2] The `onContinue` each message was given, in the order the messages were drawn. */
+  continueSeen: [] as ((() => void) | undefined)[],
 }));
 
 const ipcMock = vi.hoisted(() => ({
@@ -44,27 +46,30 @@ vi.mock("./MessageItem", () => ({
     message: MessageDto;
     onEditResend: (m: MessageDto, text: string, attachmentIds: number[]) => void;
     onContinue?: () => void;
-  }) => (
-    <div data-message={p.message.id}>
-      {p.message.text}
-      {/* [0.5.0 A3.2] A reply cut off part-way has the box's Continue (MessageItem.test.tsx draws it). */}
-      {p.message.error?.code === "cut_off" && p.onContinue && (
-        <button type="button" onClick={p.onContinue}>
-          Continue
-        </button>
-      )}
-      {p.message.role === "user" && (
-        <>
-          <button type="button" onClick={() => p.onEditResend(p.message, "edited", [5, 7])}>
-            Resend {p.message.id} with its attachments
+  }) => {
+    fixtures.continueSeen.push(p.onContinue);
+    return (
+      <div data-message={p.message.id}>
+        {p.message.text}
+        {/* [0.5.0 A3.2] A reply cut off part-way has the box's Continue (MessageItem.test.tsx draws it). */}
+        {p.message.error?.code === "cut_off" && p.onContinue && (
+          <button type="button" onClick={p.onContinue}>
+            Continue
           </button>
-          <button type="button" onClick={() => p.onEditResend(p.message, "edited", [])}>
-            Resend {p.message.id} without attachments
-          </button>
-        </>
-      )}
-    </div>
-  ),
+        )}
+        {p.message.role === "user" && (
+          <>
+            <button type="button" onClick={() => p.onEditResend(p.message, "edited", [5, 7])}>
+              Resend {p.message.id} with its attachments
+            </button>
+            <button type="button" onClick={() => p.onEditResend(p.message, "edited", [])}>
+              Resend {p.message.id} without attachments
+            </button>
+          </>
+        )}
+      </div>
+    );
+  },
 }));
 // The message box: what the chat tells it (Stop, or why it cannot send).
 vi.mock("./Composer", () => ({
@@ -292,6 +297,24 @@ describe("a reply cut off part-way (0.5.0 A3.2)", () => {
     const last = ipcMock.sendMessage.mock.calls.at(-1)![0];
     expect(last.chatId).toBe(1);
     expect(last.text).toBe(CONTINUE_MESSAGE);
+  });
+
+  it("gives the messages the same Continue on every draw, so a message is not drawn again for nothing", async () => {
+    // MessageItem is memoised: a new Continue on each draw would draw every message again.
+    const cut: MessageDto = {
+      ...message(2, "assistant", "The first part of the answer"),
+      status: "error",
+      error: { code: "cut_off", message: "The reply was cut off.", nextStep: "Choose Continue.", details: "" },
+    };
+    start(chat(1, "Install the toolchain", [message(1, "user", "Install the toolchain"), cut]));
+    const first = fixtures.continueSeen.at(-1);
+    expect(first).toBeTypeOf("function");
+    fixtures.continueSeen.length = 0;
+    await act(async () => {
+      useApp.setState({ chats: [summary(1, INSTALL.chat.title), summary(2, OTHER.chat.title)] });
+    });
+    expect(fixtures.continueSeen.length).toBeGreaterThan(0);
+    for (const seen of fixtures.continueSeen) expect(seen).toBe(first);
   });
 });
 

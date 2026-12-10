@@ -588,6 +588,11 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
     [regenerate, askAgain, messages],
   );
   const onSwitchBranch = useCallback((id: number) => void switchBranch(id), [switchBranch]);
+  // [0.5.0 A3.2] Continue under the newest reply cut off part-way asks this chat for the rest. A
+  // stable callback, as the ones above: MessageItem is memoised and must not redraw per render.
+  const continueHere = useCallback(() => {
+    if (chatKey !== null) void continueTurn(chatKey);
+  }, [chatKey, continueTurn]);
 
   return (
     <main className="studio-page flex min-w-0 flex-1 flex-col">
@@ -791,8 +796,7 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
                   onRegenerate={onRegenerate}
                   onEditResend={editResend}
                   onSwitchBranch={onSwitchBranch}
-                  // [0.5.0 A3.2] Continue under the newest reply cut off part-way asks for the rest.
-                  onContinue={() => void (detail ? continueTurn(detail.chat.id) : undefined)}
+                  onContinue={continueHere}
                 />
               )}
               {m.toolCalls.map((c) => {
