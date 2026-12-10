@@ -834,8 +834,8 @@ mod tests {
         );
     }
 
-    /// The start of the text counts before the pictures: a short text is never cut to make
-    /// room for one, and a long one keeps its first 128 tokens.
+    /// [0.5.0 E10.5] The start of the text counts before the pictures: a short text is never
+    /// cut to make room for one, and a long one keeps its first 128 tokens.
     #[test]
     fn a_short_text_is_counted_before_the_pictures() {
         // Two pictures and four tokens of text do not fit 2,048: the second picture goes,

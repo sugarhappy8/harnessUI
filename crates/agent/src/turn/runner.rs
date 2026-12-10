@@ -2045,7 +2045,12 @@ impl<'a> Turn<'a> {
         let mut full_text = None;
         let mut ui = None;
         if let Some(output) = output {
-            let shaped = shape_output(&output, cap, cpt, is_external(&action));
+            let shaped = shape_output(
+                &output,
+                cap,
+                cpt,
+                counts_pictures(&action, self.input.caps.vision),
+            );
             result.text = shaped.text;
             result.images = shaped.images;
             full_text = shaped.full_text;
@@ -2174,16 +2179,28 @@ fn is_external(action: &policy::Action) -> bool {
     )
 }
 
+/// [0.5.0 E10.5] Whether the pictures of a tool's output count against the per-result cap:
+/// when the call was to a connected server's tool (the app's own tools size their results
+/// themselves), and the model is sent the pictures as pictures. A model without vision gets
+/// a short line of text for each instead (`prompt::image_part`, about 70 tokens), which the cap
+/// does not count; counting the pictures for it would cut its text and drop pictures for
+/// nothing.
+fn counts_pictures(action: &policy::Action, vision: bool) -> bool {
+    vision && is_external(action)
+}
+
 /// Holds one tool output to the per-result cap of `cap` tokens.
 ///
-/// [0.5.0 E10.5] With `count_pictures` (a connected server's tool: it cannot know the cap,
-/// and a result may carry any number of pictures, up to the 1 MiB it is allowed) each picture
-/// counts as [`crate::context::IMAGE_TOKENS_ESTIMATE`] tokens of the cap. They are counted in
-/// order, after the first tokens of the text ([`picture_room`]); the ones that do not fit are
-/// left out, and one line at the end of the text says so. The text is cut to what the pictures
-/// and the note leave. The note goes after the cut text, and after the card's whole copy of
-/// it. The app's own tools size their text to the cap themselves and send their one or two
-/// pictures whole, so they are cut as they always were.
+/// [0.5.0 E10.5] With `count_pictures` ([`counts_pictures`]: a connected server's tool, which
+/// cannot know the cap and may send any number of pictures, up to the 1 MiB it is allowed, and
+/// a model that is sent them as pictures) each picture counts as
+/// [`crate::context::IMAGE_TOKENS_ESTIMATE`] tokens of the cap. They are counted in order,
+/// after the first tokens of the text ([`picture_room`]); the ones that do not fit are left
+/// out, and one line at the end of the text says so. The text is cut to what the pictures and
+/// the note leave. The note goes after the cut text, and after the card's whole copy of it.
+/// The app's own tools size their text to the cap themselves and send their one or two
+/// pictures whole, and a model that cannot see pictures is sent a line of text for each, so
+/// for both the text is cut as it always was and every picture stays.
 fn shape_output(
     output: &mcp_host::ToolOutput,
     cap: u32,
@@ -2457,8 +2474,9 @@ mod tests {
         assert_eq!(shape_output(&many, cap, 3.0, true).images.len(), 3);
     }
 
-    /// The pictures are counted first, so the text is cut to what they leave, and the note is
-    /// written after the cut, so the cut cannot take it. The card still gets the whole text.
+    /// [0.5.0 E10.5] The pictures are counted first, so the text is cut to what they leave, and
+    /// the note is written after the cut, so the cut cannot take it. The card still gets the
+    /// whole text.
     #[test]
     fn the_text_is_cut_to_what_the_pictures_leave() {
         let cap = 1_582;
@@ -2491,8 +2509,8 @@ mod tests {
         assert_eq!(without_picture.full_text.as_deref(), Some(long.as_str()));
     }
 
-    /// What the model is sent, the text, the note and the kept pictures, stays within the cap
-    /// for the window sizes people use, whatever the tool sent.
+    /// [0.5.0 E10.5] What the model is sent, the text, the note and the kept pictures, stays
+    /// within the cap for the window sizes people use, whatever the tool sent.
     #[test]
     fn a_result_with_pictures_stays_within_the_cap() {
         for window in [4_096, 8_192, 16_384, 32_768, 65_536, 131_072] {
@@ -2523,7 +2541,8 @@ mod tests {
         }
     }
 
-    /// A cap under one picture keeps none, and a result of pictures only is just the note.
+    /// [0.5.0 E10.5] A cap under one picture keeps none, and a result of pictures only is just
+    /// the note.
     #[test]
     fn a_result_of_pictures_alone_can_be_only_the_note() {
         let out = output(vec![picture("a"), picture("b")]);
@@ -2533,8 +2552,8 @@ mod tests {
         assert!(shaped.text.starts_with("[2 images were left out"));
     }
 
-    /// The app's own tools size their text to the cap themselves and send their pictures
-    /// whole (one screenshot, two for a captured site): they are not counted.
+    /// [0.5.0 E10.5] The app's own tools size their text to the cap themselves and send their
+    /// pictures whole (one screenshot, two for a captured site): they are not counted.
     #[test]
     fn the_apps_own_tools_keep_their_pictures_and_their_text() {
         let long = "y".repeat(10_000);
@@ -2547,6 +2566,26 @@ mod tests {
         assert_eq!(shaped.full_text.as_deref(), Some(long.as_str()));
     }
 
+    /// [0.5.0 E10.5] Pictures count against the cap for a connected server's tool, and only
+    /// when the model is sent them as pictures. A model without vision gets a short line of
+    /// text for each instead (`prompt::image_part`), which the cap does not count: counting
+    /// the pictures would cut its text and drop pictures for nothing.
+    #[test]
+    fn pictures_count_only_for_a_connected_tool_and_a_model_that_sees_them() {
+        let connected = action(policy::Scope::ExternalAny {
+            server: "s".into(),
+            tool: "s__t".into(),
+        });
+        let own = action(policy::Scope::Screenshots);
+        assert!(counts_pictures(&connected, true));
+        assert!(!counts_pictures(&connected, false));
+        // The app's own tools size their results themselves, whatever the model.
+        assert!(!counts_pictures(&own, true));
+        assert!(!counts_pictures(&own, false));
+    }
+
+    /// [0.5.0 E10.5] Only a connected server's tools are external; the app's own tools
+    /// (screenshots, files, its data, skills, sites) are not.
     #[test]
     fn only_a_connected_servers_tools_are_external() {
         assert!(is_external(&action(policy::Scope::ExternalExact {
