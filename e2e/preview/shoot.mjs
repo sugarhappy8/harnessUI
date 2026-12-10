@@ -925,7 +925,8 @@ for (const size of TALK_SIZES) {
       const artifacts = page.getByRole("list", { name: "Artifacts of this chat" });
       await artifacts.waitFor();
       await artifacts.getByRole("button", { name: /^Retry rules/ }).click();
-      await page.getByRole("heading", { name: "Retry rules" }).waitFor();
+      // The artifact's own title (its document may repeat it as a heading of its own, below).
+      await page.getByRole("heading", { name: "Retry rules" }).first().waitFor();
       await page.getByRole("tab", { name: "Task" }).click();
       await settle(page, 300);
       await page.getByRole("tab", { name: "Artifacts" }).click();
