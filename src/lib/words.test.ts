@@ -1519,6 +1519,24 @@ describe("Talk's button and panel (0.4.1 T5)", () => {
       expect(text).not.toMatch(/dictat|worklet|VAD|ASR|—/);
     }
   });
+
+  it("[A10] warns in the modes' own names, as the line under the box does, and offers Ask first", async () => {
+    const { TALK } = await import("./words");
+    const { APPROVAL_HINTS, modeLabel } = await import("../components/AllowAllButton");
+    // The same opening as the line under the box, so a mode is never named two ways.
+    expect(TALK.fullAccessWarning.startsWith(`${modeLabel("fullAccess")} is on:`)).toBe(true);
+    expect(APPROVAL_HINTS.fullAccess.startsWith(`${modeLabel("fullAccess")} is on:`)).toBe(true);
+    expect(TALK.allowAllWarning.startsWith(`${modeLabel("allowAll")} is on:`)).toBe(true);
+    expect(APPROVAL_HINTS.allowAll.startsWith(`${modeLabel("allowAll")} is on:`)).toBe(true);
+    expect(TALK.askFirstHere).toBe(`${modeLabel("ask")} for this chat`);
+    // Each says what happens to what Talk hears, and that nothing (or little) asks first.
+    expect(TALK.fullAccessWarning).toMatch(/what Talk hears can run commands without asking\.$/);
+    expect(TALK.allowAllWarning).toMatch(/what Talk hears can change files and run most commands without asking\.$/);
+    for (const text of [TALK.fullAccessWarning, TALK.allowAllWarning, TALK.askFirstHere]) {
+      plain(text);
+      expect(text).not.toMatch(/Ctrl|—/);
+    }
+  });
 });
 
 describe("Voice's words (0.3.0)", () => {
@@ -2028,6 +2046,24 @@ describe("the chat's words (WW2)", () => {
     for (const n of [1, 2]) plain(CHAT_WORDS.approvalsWaiting(n, "Run a command"));
   });
 
+  // [0.5.0 A5] The hidden status line says how this chat's reply ended, once: the words are said
+  // aloud by a screen reader, so they are pinned and plain.
+  it("say how a reply ended, for a screen reader (0.5.0 A5)", async () => {
+    const { CHAT_WORDS } = await import("./words");
+    expect(CHAT_WORDS.statusFinished).toBe("Reply finished.");
+    expect(CHAT_WORDS.statusStopped).toBe("Reply stopped.");
+    expect(CHAT_WORDS.statusCutOff).toBe("Reply cut off.");
+    // The error's own words follow, as the chat's error line writes them.
+    expect(CHAT_WORDS.statusError("The key was refused.")).toBe("Error: The key was refused.");
+    for (const words of [
+      CHAT_WORDS.statusFinished,
+      CHAT_WORDS.statusStopped,
+      CHAT_WORDS.statusCutOff,
+      CHAT_WORDS.statusError("The key was refused."),
+    ])
+      plain(words);
+  });
+
   it("name the button that shows the folded chat list, with its shortcut (Task WW5, Q-1)", async () => {
     const { CHAT_WORDS, STUDIO_NAV, VOICE_NAV } = await import("./words");
     // [0.5.0 B20.3] Each is a function of the computer: Ctrl+B, or ⌘B on a Mac.
@@ -2087,6 +2123,18 @@ describe("Read aloud's and Settings → Voice's words (0.3.0 W4)", () => {
       typeof w === "string" ? [w] : typeof w === "function" ? [w(2)] : Object.values(w),
     );
     for (const text of all) plain(text);
+  });
+
+  it("names the Talk pause's control, its choices and what they do (0.5.0 A8.2)", async () => {
+    const { VOICE_SETTINGS: v } = await import("./words");
+    expect(v.talk).toBe("Talk");
+    expect(v.talkPause).toBe("How long a pause ends my turn");
+    expect(v.talkPauseHint).toBe("Short sends sooner; Long waits for you to think.");
+    expect([v.talkPauseShort, v.talkPauseNormal, v.talkPauseLong]).toEqual(["Short", "Normal", "Long"]);
+    for (const text of [v.talk, v.talkPause, v.talkPauseHint, v.talkPauseShort, v.talkPauseNormal, v.talkPauseLong]) {
+      plain(text);
+      expect(text).not.toMatch(/Ctrl\+/);
+    }
   });
 });
 
@@ -2278,5 +2326,15 @@ describe("[0.5.0 B20.3] the shortcut words", () => {
       // The own property shadows jsdom's getter; removing it brings that back.
       delete (navigator as { platform?: string }).platform;
     }
+  });
+});
+
+describe("Backend downloads' words (0.5.0 D5.1)", () => {
+  it("says which engine is usually faster, in plain words", async () => {
+    const { PACKS } = await import("./words");
+    expect(PACKS.rocmVsVulkan).toBe(
+      "Vulkan is usually faster for replies on this card; ROCm mostly helps long prompts and Inkling 2.",
+    );
+    plain(PACKS.rocmVsVulkan);
   });
 });

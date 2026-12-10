@@ -10,6 +10,7 @@ import { Markdown } from "./Markdown";
 import { useCitations } from "./sources/useCitations";
 import { ErrorBanner } from "./ErrorBanner";
 import { getAttachment, isTauri } from "../lib/ipc";
+import { INPUT_DELAY_MS } from "../lib/useInputDelay";
 import { PinMessageButton } from "./context/PinMessageButton";
 import { ReadAloudButton, ReadAloudNote } from "./ReadAloudButton";
 import { BOX, ICON_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
@@ -111,6 +112,9 @@ interface Props {
    *  Answers whether the app took the new message: the edit box stays open until it has. */
   onEditResend: (message: MessageDto, newText: string, attachmentIds: number[]) => Promise<boolean>;
   onSwitchBranch: (messageId: number) => void;
+  /** [0.5.0 A3.2] Continue under the newest reply that was cut off part-way: asks the model for
+   *  the rest (ChatView passes `continueTurn`). */
+  onContinue?: () => void;
 }
 
 function BranchSwitcher(props: { message: MessageDto; onSwitch: (id: number) => void; busy: boolean }) {
@@ -327,8 +331,9 @@ export const MessageItem = memo(function MessageItem(props: Props) {
         ) : (
           <div className="flex max-w-[80%] min-w-0 flex-col items-end gap-2">
             {/* [WW2 R2-23] Who wrote it, read first: outside the text, whose own first letters
-                set its direction. */}
-            <span className="sr-only">{CHAT_WORDS.you}</span>
+                set its direction. [0.5.0 A5] A level-2 heading (ChatView's reply author is the
+                other), so the heading keys of a screen reader jump from message to message. */}
+            <h2 className="sr-only">{CHAT_WORDS.you}</h2>
             {(m.imageIds ?? []).length > 0 && (
               <div className="flex flex-wrap justify-end gap-2">
                 {m.imageIds.map((id, i) => (
@@ -420,6 +425,9 @@ export const MessageItem = memo(function MessageItem(props: Props) {
 
   if (m.role !== "assistant") return null;
   const canRegenerate = props.isLastAssistant && !props.busy;
+  // [0.5.0 A3.2] The newest reply, cut off part-way, with no reply running and a way to continue
+  // it: its box offers Continue and Regenerate, so the reply's own row does not repeat Regenerate.
+  const offersContinue = canRegenerate && m.error?.code === "cut_off" && props.onContinue !== undefined;
   // [0.3.0 W4] A finished reply with words can be read aloud.
   const canRead = m.text !== "" && m.status !== "streaming";
 
@@ -442,14 +450,24 @@ export const MessageItem = memo(function MessageItem(props: Props) {
         {m.text ? (
           <Markdown text={m.text} citations={citations} />
         ) : m.status === "streaming" ? (
-          <span className="text-fg-muted" aria-live="polite">
-            …
-          </span>
+          // [0.5.0 A5] Not a live region: how a reply ended is said once, by ChatView's status line.
+          <span className="text-fg-muted">…</span>
         ) : null}
       </div>
       {m.error && (
         <div className="mt-2">
-          <ErrorBanner error={m.error} />
+          {offersContinue ? (
+            // [0.5.0 A3.2] Its words say why it stopped, in a notice; Continue picks it up where it
+            // stopped, and Regenerate starts it again beside it.
+            <ErrorBanner
+              error={m.error}
+              tone="notice"
+              action={{ label: CHAT_WORDS.continue, onClick: () => props.onContinue?.(), delayMs: INPUT_DELAY_MS }}
+              also={{ label: CHAT_WORDS.regenerate, onClick: () => props.onRegenerate(m.id) }}
+            />
+          ) : (
+            <ErrorBanner error={m.error} />
+          )}
         </div>
       )}
       <div className="mt-1 flex items-center gap-2 text-meta">
@@ -478,7 +496,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
               </button>
             )}
             {canRead && <ReadAloudButton messageId={m.id} text={m.text} className={ACTION} />}
-            {canRegenerate && (
+            {canRegenerate && !offersContinue && (
               <button
                 type="button"
                 aria-label="Regenerate"

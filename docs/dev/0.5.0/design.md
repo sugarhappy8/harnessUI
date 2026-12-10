@@ -454,10 +454,10 @@ speakers is the most likely first-day problem, and nothing says headphones help.
   written notes (word list, `SHORT_UTTERANCE_MS`, the drone limit, synthetic test cases), then the
   build. No recording is kept (OD-8).
 
-**Words.** `TALK.notCaught` "I didn't catch that"; `VOICE_SETTINGS` pause: label "How long a pause
-ends my turn", choices "Short", "Normal", "Long", help "How long Talk waits after you stop talking
-before it sends what you said."; `TALK.headphonesTip` "Headphones work best. With speakers, speak
-up to interrupt."
+**Words.** `TALK.notCaught` "I didn't catch that"; `VOICE_SETTINGS` pause: a section heading
+"Talk", label "How long a pause ends my turn", choices "Short", "Normal", "Long", help "Short sends
+sooner; Long waits for you to think."; `TALK.headphonesTip` "Headphones work best. With speakers,
+speak up to interrupt."
 
 **Screens.** Talk states `t-notcaught` and the tip in `TALK_STATES` (shoot.mjs:656, with a case in
 `window.__preview.showTalk`, e2e/preview/main.tsx:53); Settings → Voice with the pause control.
@@ -482,24 +482,32 @@ question; in Allow all, most commands. The Talk panel does not say so.
 "ask". SECURITY.md:852-855 says Talk sends without a check.
 
 **Design.** While Talk is on in a chat set to Allow all or Full access, the panel shows one line
-`[data-talk-mode-warning]` (danger colour for Full access, the muted warning colour for Allow all,
-as `ApprovalHint` does) and a small secondary button *Ask first for this chat* that sets the chat
-to Ask first; the line goes away. The first time Talk enters Listening in this session with one of
-those modes, the screen reader hears "Listening" followed by the warning, once. Nothing shows while
-the Talk chat id is null. The mode is read with the same fallback as `ApprovalHint` (the default
-mode), not "ask", so the panel and the hint never disagree (Risks). Talk still starts in Full
-access.
+`[data-talk-mode-warning]` (danger colour for Full access, the warning colour for Allow all, as the
+header's mode chip has them: `MODE_LOOK`) and a small secondary button *Ask first for this chat*
+that sets the chat to Ask first; the line goes away. The first time Talk enters Listening in this
+session with one of those modes, the screen reader hears "Listening" followed by the warning, once.
+The mode is read exactly as `ApprovalHint` reads it, with the default mode as the fallback (not
+"ask") and as the mode while the Talk chat id is null, so the panel and the hint never disagree
+(Risks). Talk started on the first screen has no chat id until its first send makes the chat, in
+the mode every chat starts in; Talk's hint replaces `ApprovalHint` while Talk is on and the header's
+chip needs an open chat, so the line shows that default mode there and nothing else would say it.
+The button shows only with a chat id: there is no chat to switch yet, and the default is a setting
+for every chat, not for this one. Talk still starts in Full access.
 
-**Words.** `TALK.fullAccessWarning` "Full access: what Talk hears can run any command without
-asking."; `TALK.allowAllWarning` "Allow all: what Talk hears can run most commands without
-asking."; `TALK.askFirstHere` "Ask first for this chat". Mode names come from `APPROVAL_MODES`.
+**Words.** `TALK.fullAccessWarning` "Full access is on: what Talk hears can run commands without
+asking."; `TALK.allowAllWarning` "Allow all is on: what Talk hears can change files and run most
+commands without asking."; `TALK.askFirstHere` "Ask first for this chat". Each opens with the
+mode's name from `APPROVAL_MODES` and "is on:", as the line under the box does
+(`APPROVAL_HINTS`); a test in `words.test.ts` pins that.
 
 **Screens.** `t-listening-fullaccess`, `t-listening-allowall` (a mode parameter for
-`window.__preview.showTalk`).
+`window.__preview.showTalk`), and `t-listening-nochat-fullaccess`, `t-listening-nochat-allowall`
+(Talk on the first screen, the mode every chat starts in set by `?approval=`).
 
 **Tests.** TalkPanel.test.tsx: "warns in Full access and offers Ask first", "warns in Allow all
 with its own words", "shows no warning in Ask first", "says the warning once with the first
-Listening". SECURITY.md's Talk paragraph (:852-855) gains one sentence.
+Listening", and the first-screen cases (the line with no button while Talk has no chat id).
+SECURITY.md's Talk paragraph (:852-855) gains one sentence.
 
 **Owner decision.** OD-4: the warning line with *Ask first for this chat*; Talk still starts.
 
