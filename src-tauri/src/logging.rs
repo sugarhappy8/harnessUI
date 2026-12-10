@@ -65,6 +65,12 @@ pub fn init(app: &AppHandle) {
 /// in the file manager (ARCHITECTURE.md 12).
 #[tauri::command]
 pub async fn open_logs_folder(app: AppHandle) -> AppResult<()> {
+    open_logs_dir(&app)
+}
+
+/// 0.5.0 A1.2: the body of [`open_logs_folder`], also used by the start-up box
+/// (startup_failure.rs), which appears before any window exists.
+pub fn open_logs_dir(app: &AppHandle) -> AppResult<()> {
     use tauri_plugin_opener::OpenerExt;
     let dir = app
         .path()
