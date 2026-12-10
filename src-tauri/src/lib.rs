@@ -62,6 +62,8 @@ mod subagent;
 mod task;
 mod tool_catalog;
 mod tool_select;
+// 0.5.0 A7: the models whose server turned the tools of connected servers down.
+mod tools_refused;
 mod toolset;
 mod turns;
 mod updates;
@@ -229,6 +231,8 @@ pub fn run() {
             providers::save_provider,
             providers::delete_provider,
             providers::test_provider,
+            tools_refused::tools_refused_models,
+            tools_refused::tools_refusal_forget,
             search_cmd::get_search_settings,
             search_cmd::set_search_settings,
             search_cmd::set_search_key,
@@ -705,6 +709,7 @@ pub fn run() {
                 offload: Default::default(),
                 usage: Default::default(),
                 checkpoints,
+                tools_refused: Default::default(),
             });
             app.manage(turns::PendingApprovals::default());
             app.manage(attention::Attention::default());

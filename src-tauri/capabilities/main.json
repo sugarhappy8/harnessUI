@@ -55,6 +55,8 @@
     "allow-save-provider",
     "allow-delete-provider",
     "allow-test-provider",
+    "allow-tools-refused-models",
+    "allow-tools-refusal-forget",
     "allow-get-search-settings",
     "allow-set-search-settings",
     "allow-set-search-key",
