@@ -1850,6 +1850,11 @@ class OwnerTryout(unittest.TestCase):
         with self.subTest("the short words list"):
             self.assertIn("### Short words Talk dropped", talk)
 
+    @staticmethod
+    def bundle_id() -> str:
+        """The app's bundle id, as src-tauri/tauri.conf.json gives it."""
+        return json.loads(read("src-tauri/tauri.conf.json"))["identifier"]
+
     def test_the_mac_update_check_starts_from_the_previous_release(self):
         """M10 asks whether an update brings the microphone prompt back, so it needs an Allow that
         the previous release (0.4.0) gave: the row clears the answer first, then installs 0.4.0.
@@ -1858,11 +1863,20 @@ class OwnerTryout(unittest.TestCase):
         with self.subTest("the row exists"):
             self.assertTrue(m10, "## Microphone checks needs an M10 row")
         with self.subTest("the answer is cleared, then 0.4.0 is installed"):
-            cleared = m10.find("tccutil reset Microphone io.github.sugarhappy8.harnessui")
+            cleared = m10.find(f"tccutil reset Microphone {self.bundle_id()}")
             previous = m10.find("0.4.0")
             self.assertTrue(0 <= cleared < previous, "M10 must clear the microphone answer, then install 0.4.0")
         with self.subTest("the signing check stays named"):
             self.assertIn("(F4)", m10)
+
+    def test_the_tccutil_commands_name_the_app_bundle_id(self):
+        """M5 and M10 both run tccutil on the app's bundle id. A different id clears nothing for the
+        installed app, so both rows must name the id that src-tauri/tauri.conf.json gives."""
+        command = f"tccutil reset Microphone {self.bundle_id()}"
+        checks = self.sections(read(self.PATH)).get("## Microphone checks", [])
+        for check in ("M5", "M10"):
+            with self.subTest(check):
+                self.assertIn(command, self.row(checks, check), f"{check} must run: {command}")
 
 
 if __name__ == "__main__":
