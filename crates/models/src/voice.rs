@@ -13,7 +13,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::catalog::{Catalog, is_hex};
+use crate::catalog::{Catalog, Tested, is_hex};
 use crate::gen_catalog::{BUNDLED_LICENCE_TEXTS, GenLicence, Hidden, sha256_hex};
 use crate::gguf::GgufHeader;
 use crate::hf::{validate_repo_id, validate_repo_path};
@@ -301,6 +301,10 @@ pub struct VoiceEntry {
     pub backbone: VoicePart,
     pub mmproj: VoicePart,
     pub licence: GenLicence,
+    /// When and where it last passed a try-out on real hardware (0.5.0), in a chat model's
+    /// shape; `None` until a run marks it. Older builds ignore the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tested: Option<Tested>,
 }
 
 impl VoiceEntry {
@@ -370,6 +374,8 @@ struct VoiceEntryRaw {
     mmproj: VoicePart,
     #[serde(default)]
     licence: Option<GenLicence>,
+    #[serde(default)]
+    tested: Option<Tested>,
 }
 
 /// Reads the catalog's suggested voice models, in the catalog's order (`order`, then id).
@@ -428,6 +434,7 @@ fn read_entry(id: &str, raw: &Value) -> Result<(Option<u32>, VoiceEntry), String
         backbone: raw.backbone,
         mmproj: raw.mmproj,
         licence,
+        tested: raw.tested,
     };
     Ok((raw.order, entry))
 }
@@ -1200,6 +1207,55 @@ mod tests {
         assert!(cloner.clones);
         assert_eq!(cloner.languages, ["en", "fr"]);
         assert_eq!(cloner.licence.id, "mit");
+    }
+
+    /// 0.5.0 (F3): an entry may say when and where it passed a try-out on real hardware, in
+    /// the shape of a chat model's `tested`; the mark is read, and written back as it came.
+    #[test]
+    fn a_voice_entry_may_carry_a_tested_mark() {
+        let mark = json!({
+            "llamaBuild": "b12774",
+            "date": "2026-12-12",
+            "hardware": "Windows AMD64 Vulkan0"
+        });
+        let c = read_changed(|e| e["tested"] = mark.clone());
+        assert_eq!(c.hidden, []);
+        assert_eq!(ids(&c), ["sample-reader", "sample-cloner"]);
+        assert_eq!(
+            c.entries[0].tested,
+            Some(Tested {
+                llama_build: "b12774".into(),
+                date: "2026-12-12".into(),
+                hardware: Some("Windows AMD64 Vulkan0".into()),
+            })
+        );
+        assert_eq!(c.entries[1].tested, None, "only the entry that says so");
+        assert_eq!(serde_json::to_value(&c.entries[0]).unwrap()["tested"], mark);
+        // A mark without its build and date is not one: the entry is hidden, as it is for any
+        // other value of the wrong shape.
+        for odd in [json!("yes"), json!({ "date": "2026-12-12" })] {
+            let c = read_changed(|e| e["tested"] = odd.clone());
+            let why = reason(&c, "sample-reader").unwrap_or_default();
+            assert!(why.starts_with("not a valid entry"), "{odd}: {why}");
+            assert_eq!(ids(&c), ["sample-cloner"], "{odd}");
+        }
+    }
+
+    /// An entry without the mark (every entry before 0.5.0) reads as before, untested; `null`
+    /// (how the chat models write "not tested") is the same, and neither is written back.
+    #[test]
+    fn an_entry_without_tested_still_parses() {
+        let c = voice_catalog(&Catalog::parse(VOICES).unwrap());
+        assert_eq!(c.hidden, []);
+        assert_eq!(ids(&c), ["sample-reader", "sample-cloner"]);
+        assert!(c.entries.iter().all(|e| e.tested.is_none()));
+        let c = read_changed(|e| e["tested"] = Value::Null);
+        assert_eq!(c.hidden, []);
+        assert!(c.entries.iter().all(|e| e.tested.is_none()));
+        for e in &c.entries {
+            let written = serde_json::to_value(e).unwrap();
+            assert!(written.get("tested").is_none(), "{}", e.id);
+        }
     }
 
     /// The keys later code and the webview's `SuggestedVoiceModel` are made from.

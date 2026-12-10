@@ -110,6 +110,10 @@ const approval = new URLSearchParams(location.search).get("approval") ?? "ask";
  *  is put in the message box with a note to turn the group on, and a second one, outside the
  *  chat's folders, gets a note with *Add a folder…* (0.3.0 Task P1, item 9). */
 const dropped = new URLSearchParams(location.search).get("dropped") === "1";
+/** `?catalog=newer-app` (0.5.0 F3.3): Settings -> General -> Model catalog's Refresh catalog finds
+ *  a release whose catalog is made for a newer harnessUI, and refuses it as `hub.rs`
+ *  (`refused_refresh`) does. Left out, the release's catalog is the one the app has. */
+const catalogFlag = new URLSearchParams(location.search).get("catalog");
 const uninstalled = LOCAL_MODELS.recommended.map((e) => ({ ...e, installed: false }));
 
 const state = {
@@ -1163,6 +1167,17 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         ], catalogSequence: 1, refreshDisabledReason: null };
       }
       return { done: true, hardware: { target: "gpu", gpuName: "Radeon RX 7600", gpuFreeBytes: 7e9, ramTotalBytes: 34359738368, ramAvailableBytes: 2e10, usableBytes: 7e9, backend: "vulkan", intelMac: false }, pick: null, suggestions: [], catalogSequence: 1, refreshDisabledReason: null };
+    case "refresh_catalog":
+      if (catalogFlag === "newer-app") {
+        throw {
+          code: "catalog_needs_newer_app",
+          message: "This catalog needs a newer harnessUI.",
+          nextStep: "Update harnessUI, then try Refresh catalog again.",
+          details: "the catalog needs harnessUI 0.6.0 or newer",
+        };
+      }
+      // Up to date: the release's catalog is the one `first_run_info` reports.
+      return 1;
     case "import_model":
       // As studio/errors.rs `voice_model` says it (`hub.rs` refuses a voice model's file).
       throw { code: "voice_model", message: "This is a voice model.", nextStep: "Get it in Voice.", details: "" };

@@ -7,6 +7,8 @@ All notable changes, by milestone. Dates are UTC.
 ### Changed
 - **The keyboard shortcut list is in groups.** *Keyboard shortcuts* (Ctrl+/, ⌘/ on a Mac) now has headings (*Anywhere*, *Chat*, *Studio*, *Voice and Talk*, *In Studio's viewer*) and draws each key as a key cap. It lists three keys it left out: Enter makes the picture or video in Studio, Ctrl+Enter (⌘+Enter on a Mac) makes the clip in Voice, and Esc ends Talk. The key that stops a reply from anywhere sits under *Anywhere*.
 
+- **Refresh catalog says when a catalog is for a newer harnessUI.** A downloaded model catalog can now name the oldest harnessUI it is for. When it names a newer one than yours, *Settings → General → Model catalog → Refresh catalog* says "This catalog needs a newer harnessUI." and keeps the catalog you have. A catalog kept by an earlier refresh is set aside the same way after going back to an older version.
+
 ### Fixed
 - **The Mac app can now ask for the microphone.** The owner found, trying 0.4.1 on a MacBook: "the talking to the ai thing doesnt work cuz mac doesnt give it permission the app needs to ask but it doesnt". The 0.4.1 Mac app is signed with macOS's stricter protections on (the hardened runtime) but without declaring the microphone, and under the hardened runtime macOS refuses the microphone, without asking, to an app that has not declared it. The microphone button opens the microphone the same way Talk does, so it should have failed too, though nobody tried it on a Mac. The Mac app now declares the microphone, and nothing else. The first time you press the microphone button or start Talk, macOS should ask: choose *Allow*.
 - **The Mac shows ⌘ in every shortcut hint.** The hints on *Models*, *Settings*, *New chat*, *Studio*, *Voice*, the chat search box and *Show chats* said Ctrl on a Mac, though the keys worked as ⌘. They now say ⌘ (for example "New chat (⌘N)"), the same as the shortcut list. Windows and Linux still say Ctrl.
@@ -20,6 +22,7 @@ All notable changes, by milestone. Dates are UTC.
 - **The engines beside the Mac app declare the microphone too.** The Mac build signs `llama-server`, `llama-fit-params` and `sd-cli` the same way as the app, though none of them uses the microphone. macOS checks a program the app starts against the app's own microphone switch, so once you allow harnessUI the microphone, an engine taken over by a malicious model file could listen without macOS asking.
 - **The Mac app is still ad-hoc signed**, so its first open needs right-click → *Open*, and macOS may ask again for the microphone after each update.
 - **Intel Macs are not tested on real hardware.** The Intel half of the Mac app only runs a short test on a CI machine; an Intel Mac without AVX2 cannot run the bundled engine.
+- **Versions before 0.5.0 don't check which harnessUI a catalog is for.** harnessUI 0.4.1 and earlier still take a downloaded catalog that names a newer harnessUI; only 0.5.0 and later refuse it.
 
 ## 0.4.1 (2026-12-09)
 
