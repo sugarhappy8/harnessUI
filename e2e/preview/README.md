@@ -211,9 +211,18 @@ Download. The phases after it are set in the store as Talk would set them, with 
 `__preview.showTalk(phase)` (`listening`, `hearing`, `turning`, `thinking`, `speaking`,
 `waiting`, `paused`, `failed` for a pause with a reason, `checking`, or `notCaught` for listening
 with "I didn't catch that" in place of the line, 0.5.0 A8.1); End ends it.
+`__preview.showTalk(phase, mode)` with a second argument (`ask`, `allowAll` or `fullAccess`, 0.5.0
+A10) first puts the open chat in that approval mode, as the header's menu does (the mock keeps it),
+so the panel's warning line, its *Ask first for this chat* button and the header agree; without it
+the chat keeps the mode it has (`?approval=fullAccess` or `?approval=allowAll` starts every chat
+in one).
 `__preview.useTalk` is the store. The `t-*` screens of `shoot.mjs` take the button and each phase
 at 1200x800, 1024x768 and 720x480, with motion on (the circle at its size for the level), and
-`t-hearing-still-*` with reduced motion (colour only): `--only 't-*'`.
+`t-hearing-still-*` with reduced motion (colour only): `--only 't-*'`. `t-listening-fullaccess-*`
+and `t-listening-allowall-*` take listening in a chat set to Full access and to Allow all;
+`t-listening-nochat-fullaccess-*` and `t-listening-nochat-allowall-*` take Talk on the first
+screen, with no chat open, and the mode every chat starts in set by `?approval=` (the line shows
+it, with no button).
 
 ## The shortcut sheet (0.5.0)
 

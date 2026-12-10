@@ -60,6 +60,8 @@ unicode-normalization = { workspace = true }
 regex = { workspace = true }
 dunce = { workspace = true }
 reqwest = { workspace = true }
+# The one door for web requests (ARCHITECTURE.md 13.6); this crate's clients move to it in E6.2.
+net = { workspace = true }
 base64 = { workspace = true }
 sha2 = { workspace = true }
 # 0.0.6: WebP pictures become JPEG or PNG before they reach the model (attachments.rs, in a
