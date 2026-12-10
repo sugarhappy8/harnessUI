@@ -34,6 +34,38 @@ describe("ErrorBanner", () => {
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
+  // [0.5.0 B3] A too-long chat's notice holds its own buttons (MemoryErrorActions): they are drawn
+  // as the row's first part, ahead of the action, the second action and Copy details.
+  it("B3: children are drawn first in the buttons row", () => {
+    render(
+      <ErrorBanner
+        error={{ ...error, details: "the technical details" }}
+        tone="notice"
+        action={{ label: "Continue", onClick: () => undefined }}
+        also={{ label: "Regenerate", onClick: () => undefined }}
+      >
+        <button type="button">Mine</button>
+      </ErrorBanner>,
+    );
+    const row = screen.getByRole("button", { name: "Mine" }).parentElement as HTMLElement;
+    expect([...row.children].map((b) => b.textContent)).toEqual(["Mine", "Continue", "Regenerate", "Copy details"]);
+    // Inside the notice, under its two lines.
+    expect(screen.getByRole("status").contains(row)).toBe(true);
+    cleanup();
+    // The row shows for children alone, with no action and no details.
+    render(
+      <ErrorBanner error={error} tone="notice">
+        <button type="button">Mine</button>
+      </ErrorBanner>,
+    );
+    expect(screen.getByRole("button", { name: "Mine" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Copy details" })).toBeNull();
+    cleanup();
+    // And not for nothing: no children, no action, no details, no row.
+    render(<ErrorBanner error={error} tone="notice" />);
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+
   // [0.0.7] Continue appears as a step-capped turn ends, when the app may bring its window
   // back after stepping aside for computer use: a stray click must not set the agent going.
   it("with a delay, ignores clicks at first and again when the app brings its window back", () => {
