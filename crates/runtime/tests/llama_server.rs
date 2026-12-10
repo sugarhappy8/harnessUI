@@ -20,8 +20,8 @@ use runtime::llama::protocol::CHILD_STATE_PREFIX;
 use runtime::llama::server::loopback_client_builder;
 use runtime::{
     Backend, BackendKind, GpuUse, LaunchConfig, LoadFailure, LoadStage, MODEL_ALIAS, RuntimeLayout,
-    ServerEvent, ServerState, SpawnSpec, StartError, StartSpec, StdioMode, build_args, discover,
-    free_loopback_port, probe, process_alive, random_api_key, start,
+    ServerEvent, ServerState, SpawnSpec, Speculation, StartError, StartSpec, StdioMode, build_args,
+    discover, free_loopback_port, probe, process_alive, random_api_key, start,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -1280,6 +1280,88 @@ async fn fine_control_flags_start() {
         assert!(reply["choices"][0]["message"].is_object(), "{reply}");
         server.stop().await;
     }
+}
+
+/// A request whose reply repeats a paragraph of its own prompt, word for word: the kind of reply
+/// the n-gram guesses (Faster replies) come from.
+fn repeating_request(max_tokens: u32) -> Value {
+    json!({
+        "model": MODEL_ALIAS,
+        "messages": [{
+            "role": "user",
+            "content": "Repeat the following paragraph exactly, three times, with no other \
+                        words: The quick brown fox jumps over the lazy dog while the five \
+                        boxing wizards jump quickly and the old oak tree sways gently in the \
+                        cold morning wind beside the quiet river. /no_think",
+        }],
+        "max_tokens": max_tokens,
+        "temperature": 0,
+    })
+}
+
+/// The words the engine guessed for a reply and the ones it kept: `draft_n` and
+/// `draft_n_accepted` of the reply's `timings`, which the pinned build adds only when it drafted
+/// (a launch without speculation has neither).
+fn drafted(reply: &Value) -> (u64, u64) {
+    let timings = &reply["timings"];
+    (
+        timings["draft_n"].as_u64().unwrap_or(0),
+        timings["draft_n_accepted"].as_u64().unwrap_or(0),
+    )
+}
+
+/// 0.5.0 D1, Faster replies: `Speculation::Ngram` adds `--spec-type ngram-mod` to the launch and
+/// nothing else, the pinned build starts with it and answers, and it guesses: a reply that repeats
+/// the prompt carries `draft_n` above 0 in its timings, where the plain launch of 0.4.1 drafts
+/// nothing.
+///
+/// The build's `/props` cannot show this: b12774 fills `default_generation_settings.params` from
+/// the sampling settings alone (`get_res_props` in `server-context.cpp` copies `params.sampling`
+/// into a fresh `task_params`), so its `speculative.types` says `none` whatever was launched; the
+/// guesses themselves are the proof. (A tiny model proves the words start and draft; whether a
+/// reply gets faster is measured by `spec_speed.rs`.)
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_starts_with_ngram_speculation() {
+    let Some((bin, gguf)) = env_paths("the_server_starts_with_ngram_speculation") else {
+        return;
+    };
+    let plain = launch(gguf);
+    let faster = LaunchConfig {
+        speculation: Speculation::Ngram,
+        ..plain.clone()
+    };
+    // Only two words are new, and they come last.
+    let (plain_args, faster_args) = (build_args(&plain), build_args(&faster));
+    assert_eq!(faster_args[..plain_args.len()], plain_args[..]);
+    assert_eq!(
+        faster_args[plain_args.len()..],
+        ["--spec-type", "ngram-mod"]
+    );
+
+    // Without it nothing is guessed, as in 0.4.1.
+    let server = start_cpu(&bin, plain).await;
+    let reply = post(&server, "/v1/chat/completions", repeating_request(48)).await;
+    assert_eq!(drafted(&reply), (0, 0), "{reply}");
+    server.stop().await;
+
+    // With it the build starts, answers, and guesses ahead on a reply that repeats the prompt.
+    let server = start_cpu(&bin, faster).await;
+    assert_eq!(server.props().n_ctx, 2048);
+    let reply = post(&server, "/v1/chat/completions", repeating_request(160)).await;
+    let (guessed, kept) = drafted(&reply);
+    eprintln!("ngram-mod guessed {guessed} words and kept {kept}");
+    assert!(
+        reply["choices"][0]["message"]["content"]
+            .as_str()
+            .is_some_and(|text| text.contains("quick brown fox")),
+        "{reply}"
+    );
+    assert!(
+        guessed > 0,
+        "the reply repeated the prompt but nothing was guessed: {reply}"
+    );
+    assert!(kept <= guessed, "{reply}");
+    server.stop().await;
 }
 
 /// Where the model went (item 6, I6-7): the start path sends one memory report from the

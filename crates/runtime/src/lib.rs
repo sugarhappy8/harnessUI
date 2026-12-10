@@ -46,8 +46,8 @@ pub use llama::fit_params::{
     measurable, measure, parse_measure_output,
 };
 pub use llama::launch::{
-    ExpertsOnCpu, FineLaunch, FlashAttn, GpuUse, LaunchConfig, MODEL_ALIAS, build_args, build_env,
-    free_loopback_port, random_api_key,
+    ExpertsOnCpu, FineLaunch, FlashAttn, GpuUse, LaunchConfig, MODEL_ALIAS, Speculation,
+    build_args, build_env, free_loopback_port, random_api_key,
 };
 pub use llama::lock::{LlamaLock, PackFile, PackSpec};
 pub use llama::props::{Modalities, Props, TemplateCaps};
