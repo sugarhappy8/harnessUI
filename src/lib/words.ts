@@ -4056,6 +4056,13 @@ export const CRASH = {
   },
 } as const;
 
+// 0.5.0 (E10.1): Copy details, in the crash box's Details and in the error banner. "Copied" shows
+// for 1.5 seconds after the text is on the clipboard.
+export const COPY_DETAILS = {
+  label: "Copy details",
+  done: "Copied",
+} as const;
+
 // 0.4.0 (A5): Settings -> General -> Notifications. The system notices themselves are made in
 // Rust (src-tauri/src/attention.rs) and never reach the page.
 export const NOTIFY_WORDS = {

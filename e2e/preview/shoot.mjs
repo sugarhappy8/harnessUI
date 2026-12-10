@@ -1814,6 +1814,25 @@ for (const size of TALK_SIZES) {
 }
 for (const screen of SCREENS) if (screen.id.startsWith("y18-")) NOT_STUDIO.add(screen.id);
 
+// [0.5.0 E10.1] A panel's notice with its Details open, and Copy details under the text. The forced
+// error (`real=1&crash=detail`) makes a model's page throw while it is drawn; Details is opened as
+// a person opens it. At the three sizes, both themes. `--only 'e10-*'`, before and after the change.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `e10-crash-details-${size.tag}`,
+    name: `e10-crash-details-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "view=studio&real=1&crash=detail");
+      await openLocalModels(page);
+      await search(page, "qwen image uncensored");
+      await openResult(page, "ChrisColeTech/qwen-image-edit-uncensored-GGUF");
+      await page.getByRole("alert", { name: "This model's page couldn't be shown." }).locator("summary").click();
+      await settle(page, 600);
+    },
+  });
+}
+
 // [0.5.0 E8.3] Settings -> Browser, the browser downloaded for the agent, at the three sizes. The mock
 // installs an older build than the app comes with (`?browser=old`, the default: 150.0.0.0 against
 // 157.0.8103.50), so the page says it is out of date and offers *Download the new version*:
