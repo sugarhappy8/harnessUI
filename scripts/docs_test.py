@@ -18,6 +18,9 @@ the speech model, undo) may say only what SECURITY.md's sections on speaking ins
 and on Talk say. A failure names the sentence to correct. The owner's try-out notes
 (docs/dev/0.4.1/owner-tryout.md, 0.5.0 F1.1) keep every section, check id, grid cell and
 words-and-sounds row that the triage reads; only that structure is checked, never the answers.
+What ARCHITECTURE.md 11 says about a catalog's `minAppVersion` and tested voice and speech entries
+names the catalog's own sections and what the code has, and the 0.5.0 CHANGELOG entry says as a
+Known limit that versions before 0.5.0 ignore the key (0.5.0 F3.3).
 README.md's Signing table names every Apple secret that `.github/workflows/release.yml` reads
 (0.5.0 F4.2). README.md's macOS line says that Intel Macs are not tested on real hardware, and the
 0.5.0 CHANGELOG entry carries that as a Known limit (0.5.0 F7.3). The Mac build's entitlements
@@ -1886,6 +1889,65 @@ class OwnerTryout(unittest.TestCase):
         for check in ("M5", "M10"):
             with self.subTest(check):
                 self.assertIn(command, self.row(checks, check), f"{check} must run: {command}")
+
+
+class CatalogGuardDocs(unittest.TestCase):
+    """0.5.0 F3.3: what ARCHITECTURE.md 11 says about a catalog's `minAppVersion` and about tested
+    voice and speech entries is what the catalog and the code have. The line a person follows to
+    add a `tested` mark names catalog/models.json's own sections: the app ignores a key it does not
+    read, so a mark put under a wrong one would be dropped without a word. The functions and the
+    error code the `minAppVersion` line names are in the code, and the sentence it quotes is the one
+    the refusal shows. The 0.5.0 CHANGELOG entry says, under its Known limits, that versions before
+    0.5.0 take a catalog whatever it names, for the owner choosing the first one (OD-20)."""
+
+    SECTION = "## 11. Model manager and first run"
+    CODE = ("crates/models/src/catalog.rs", "src-tauri/src/hub.rs")
+
+    def bullet(self, start: str) -> str:
+        return paragraph(section(self.SECTION), start)
+
+    def test_the_tested_mark_line_names_the_catalogs_own_sections(self):
+        line = self.bullet("- *Tested voice and speech models (0.5.0).*")
+        named = re.search(r"A `([^`]+)` or `([^`]+)` entry", line)
+        self.assertIsNotNone(named, "ARCHITECTURE.md 11: the line names the two sections, as A `...` or `...` entry")
+        sections = list(json.loads(read("catalog/models.json")))
+        for key in named.groups():
+            with self.subTest(key):
+                self.assertIn(key, sections, f"ARCHITECTURE.md 11 names `{key}`, which is not a section of catalog/models.json")
+        self.assertEqual(sorted(named.groups()), ["dictation", "voices"], "ARCHITECTURE.md 11: the voice and the speech sections")
+        for rel in ("crates/models/src/voice.rs", "crates/models/src/dictate.rs"):
+            with self.subTest(rel):
+                self.assertIn("pub tested: Option<Tested>,", read(rel), f"{rel}: its entries carry the mark the line describes")
+
+    def test_the_min_app_version_line_names_what_the_code_has(self):
+        line = self.bullet("- *The oldest app a catalog is for (0.5.0).*")
+        code = "\n".join(read(rel) for rel in self.CODE)
+        names = [name for name in backticked(line) if re.fullmatch(r"[a-z]+(?:_[a-z]+)+", name)]
+        self.assertTrue(names, "ARCHITECTURE.md 11 names no function or code here, so this check would prove nothing")
+        for name in names:
+            with self.subTest(name):
+                self.assertRegex(
+                    code,
+                    rf'fn {re.escape(name)}\(|"{re.escape(name)}"',
+                    f"ARCHITECTURE.md 11 names `{name}`, which {' and '.join(self.CODE)} do not have",
+                )
+        quotes = re.findall(r'"([^"]+)"', line)
+        self.assertTrue(quotes, "ARCHITECTURE.md 11 quotes the sentence the refusal shows")
+        for quote in quotes:
+            with self.subTest(quote):
+                self.assertIn(f'"{quote}"', read("src-tauri/src/hub.rs"), f"ARCHITECTURE.md 11 quotes {quote!r}, which hub.rs does not say")
+        # The key as a catalog writes it: the signed catalog the Rust tests refuse names it so.
+        self.assertIn("`minAppVersion`", line)
+        self.assertIn('"minAppVersion"', read("crates/models/tests/fixtures/catalog/needs-newer-app.json"))
+
+    def test_the_0_5_0_changelog_says_versions_before_it_ignore_the_key(self):
+        heading = [line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.5.0 (")]
+        self.assertEqual(len(heading), 1, "CHANGELOG.md: one entry for 0.5.0")
+        entry = doc_section("CHANGELOG.md", heading[0])
+        self.assertIn("### Known limits", entry)
+        known = entry.split("### Known limits", 1)[1]
+        self.assertIn("**Versions before 0.5.0 don't check which harnessUI a catalog is for.**", known)
+        self.assertIn("harnessUI 0.4.1 and earlier still take a downloaded catalog that names a newer harnessUI", known)
 
 
 class SigningDocs(unittest.TestCase):
