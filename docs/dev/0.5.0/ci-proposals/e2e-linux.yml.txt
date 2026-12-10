@@ -1,0 +1,201 @@
+# =============================================================================================
+# PROPOSAL ONLY: THIS FILE IS TEXT, NOT A WORKFLOW. NOTHING IN IT RUNS.
+# harnessUI 0.5.0, task F5.2. Your decision: OD-45, click-through tests on a virtual screen.
+#
+# It sits in docs/dev/0.5.0/ci-proposals/, where GitHub does not look. Until you answer, the
+# answer is "no" and CI stays as it is. To answer, write "OD-45 e2e-linux: yes" (or "no", or
+# "later") in the 0.5.0 pull request. On "yes", E7.1 (the Linux job of section E7) turns this
+# text into .github/workflows/e2e.yml on a draft pull request of its own, a second reader
+# checks it, and you merge it: workflow files are yours. Nothing here has been run, not even
+# on a test branch. It was parsed as YAML, its shell steps were syntax-checked, and each
+# "uses:" line was compared with ci.yml as it stood on 2026-12-10 (copy the lines ci.yml has
+# on the day this is built).
+#
+# WHAT IT CHECKS
+#   That the real app still works when it is used. The app is started the way a person starts
+#   it, on Linux, inside a virtual screen (xvfb-run), and two of the scripts in e2e/ click
+#   through it (tauri-driver and WebKitWebDriver press the buttons):
+#     scripted_agent.py  45 scenarios against a fake model that answers as scripted: the agent
+#                        loop, approvals, tool cards, failed turns, every Settings page. It
+#                        needs no model.
+#     m1_chat.py         the first run, loading the tiny test model (Qwen3 0.6B), a streamed
+#                        reply, regenerate, edit and resend, Stop, search, rename, delete, and
+#                        an OpenAI-compatible endpoint.
+#   A failed scenario turns the run red, and its screenshots and logs are kept for a week.
+#   What it does not check: the Windows window, the Mac window, graphics cards, the
+#   microphone, installers. WebKitGTK is not the webview of Windows or of the Mac, so those
+#   stay hand checks (e2e/README.md says the same). The blank window of 0.2.1 (CHANGELOG.md)
+#   was reported on Windows and came from a security rule of that webview, so a Linux webview
+#   may not show a bug of that kind. m8_offline.py is not here: it has its own file,
+#   offline-check.yml.txt. The other scripts in e2e/ are left out on purpose (m2_models.py,
+#   for one, needs the real Hugging Face).
+#
+# WHAT IT COSTS IN MINUTES
+#   Linux minutes. Every figure here is a guess: none of these scripts has run on a GitHub
+#   runner, and nothing in the repository says how long they take. E7.1 runs them on a Linux
+#   machine first and writes the measured time in its pull request.
+#     first run, nothing cached:  about 35 to 60 minutes. The app and tauri-driver are built
+#                                 from nothing, and that is most of it.
+#     later runs, caches warm:    about 20 to 35 minutes: set-up, building what changed, then
+#                                 the two scripts, probably 10 to 25 between them.
+#   It starts again on every push to a pull request (an older run of the same branch is
+#   cancelled). To spend less: run only some scenarios on a pull request and all of them at
+#   night (scripted_agent.py takes PROBES=name,name), or start it only when src/, src-tauri/,
+#   crates/ or e2e/ change (a "paths:" filter).
+#   Section E7.1 asks for a time limit of 30 minutes. That is probably too short for the first
+#   run, and a run stopped by its limit may save no cache, so the next one would be just as
+#   cold. The text below starts at 60. Lower it once a warm run has been timed.
+#
+# WHAT IT NEEDS
+#   - A Linux runner (ubuntu-24.04), as the "checks" job of ci.yml uses. No secrets, and a
+#     read-only token (permissions: contents: read).
+#   - The Tauri build libraries the "checks" job installs, plus webkit2gtk-driver, xvfb and
+#     xdotool (the setup line of e2e/README.md).
+#   - tauri-driver, built with "cargo install --locked" and kept in a cache. No version of it
+#     is pinned anywhere in the repository; pin the one the first green run used.
+#   - The pinned Linux llama.cpp (scripts/fetch_llama.py linux) and the tiny test model, 640 MB
+#     (scripts/fetch_test_model.py). Both scripts exist and ci.yml already runs them.
+#   - Node 22 and the Vite dev server on port 1420: a debug build loads its pages from it.
+#   - Room in GitHub's cache, 10 GB for the whole repository: a debug build of the app
+#     (probably 1 to 3 GB, not measured) and the 640 MB test model a second time. The model
+#     has a key of its own on purpose: sharing the "checks" job's key could leave a half-filled
+#     entry there that nobody refills. (The speech model that F5.1 adds, about 1 GB, is cached
+#     elsewhere and counts against the same 10 GB.)
+#   - Before anything is added, E7.1's own first step: run both scripts on a Linux machine and
+#     fix what fails. They have never run on a GitHub runner, and m1_chat.py uses a real small
+#     model that sometimes answers in its own way (e2e/README.md says so), so a red run may
+#     be the model and not the app. Do not make it a required check until it has been green
+#     several times in a row.
+#   - Nothing from E6, E7.2, E7.3 or E8 has to exist first.
+#
+# YOUR ANSWER (OD-45, this file): yes / no / later
+# =============================================================================================
+
+name: Click-through tests (Linux)
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  e2e:
+    name: Click-through tests (Linux, virtual screen)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The same step as in the "checks" job of ci.yml (the long comment there says why it
+      # switches mirrors), with three packages added after the Tauri ones: webkit2gtk-driver
+      # (the driver that presses buttons in the webview), xvfb (the virtual screen) and
+      # xdotool (two other scripts use it).
+      - name: System libraries for Tauri
+        timeout-minutes: 30
+        run: |
+          apt_get() { sudo timeout --kill-after=10 "$1" apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o DPkg::Lock::Timeout=120 -o APT::Update::Error-Mode=any "${@:2}"; }
+          # An attempt killed by its timeout can leave dpkg half-configured ("dpkg was
+          # interrupted"), and every later apt-get then refuses to run: finish that first.
+          repair() { sudo timeout --kill-after=10 300 dpkg --configure -a || true; }
+          install() { repair && apt_get 150 update && apt_get 400 install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev webkit2gtk-driver xvfb xdotool; }
+          use_mirror() {
+            echo "The package install failed or timed out; switching apt to $1"
+            printf '%s\tpriority:1\n' "$1" | sudo tee /etc/apt/apt-mirrors.txt
+            for list in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
+              if [ -f "$list" ]; then sudo sed -i -E "s#https?://azure\.archive\.ubuntu\.com/ubuntu/?#$1#g" "$list"; fi
+            done
+          }
+          install && exit 0
+          use_mirror https://archive.ubuntu.com/ubuntu/
+          install && exit 0
+          use_mirror https://mirrors.edge.kernel.org/ubuntu/
+          install && exit 0
+          exit 1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      # shared-key lets offline-check.yml.txt use the same stored build, if both are added.
+      # cache-on-failure keeps the build when a script fails, so one red run is not followed
+      # by another build from nothing.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: app-debug-linux
+          cache-on-failure: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # tauri-driver is the program that lets a script press buttons in the app. It takes
+      # minutes to build, so it is built once and kept. Change the number in the key to make
+      # the next run build a newer one.
+      - name: Cache tauri-driver
+        id: tauri-driver
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/tauri-driver
+          key: tauri-driver-linux-1
+      - name: Build tauri-driver
+        if: steps.tauri-driver.outputs.cache-hit != 'true'
+        run: cargo install tauri-driver --locked
+      # The engine's download and the test model, as the Linux contract job of ci.yml keeps
+      # them, but under a key of this job's own (see "What it needs").
+      - name: Cache the Linux llama.cpp download and the test model
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/llama
+            .cache/models
+          key: e2e-linux-${{ hashFiles('llama.lock.json', 'scripts/fetch_llama.py', 'scripts/fetch_test_model.py') }}
+      - name: Fetch the Linux llama-server and the tiny test model
+        run: |
+          python3 scripts/fetch_llama.py linux
+          echo "APP_DEV_LLAMA_DIR=$PWD/.cache/llama-linux" >> "$GITHUB_ENV"
+          echo "TEST_GGUF=$(python3 scripts/fetch_test_model.py .cache/models)" >> "$GITHUB_ENV"
+      - name: Build the app (a debug build, as e2e/README.md says)
+        run: cargo build -p app
+      # Each script runs on its own, so one failing script does not hide the other. Each gets
+      # a results folder of its own, because a script wipes and refills the folders inside
+      # the one it is given.
+      - name: Click through the app under a virtual screen
+        env:
+          APP_BIN: ${{ github.workspace }}/target/debug/app
+        run: |
+          mkdir -p e2e-out
+          # A debug build loads its pages from the Vite dev server, so it must be up first.
+          npm run dev > e2e-out/vite.log 2>&1 &
+          dev=$!
+          trap 'kill "$dev" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            curl -sf http://localhost:1420/ > /dev/null && break
+            sleep 1
+          done
+          curl -sf http://localhost:1420/ > /dev/null || { echo "The dev server did not answer on port 1420:"; cat e2e-out/vite.log; exit 1; }
+          failed=""
+          for script in scripted_agent m1_chat; do
+            echo "::group::$script"
+            E2E_OUT="$PWD/e2e-out/$script" xvfb-run -a python3 -I "e2e/$script.py" || failed="$failed $script"
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then echo "These scripts failed:$failed"; exit 1; fi
+      # Only pictures and logs are kept (the results folders also hold the app's test data,
+      # which is nothing but fake keys and test chats, and can be large).
+      - name: Keep the screenshots and logs of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-linux-results
+          path: |
+            e2e-out/**/*.png
+            e2e-out/**/*.log
+          if-no-files-found: ignore
+          retention-days: 7
