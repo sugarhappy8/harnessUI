@@ -23,7 +23,10 @@ names the catalog's own sections and what the code has, and the 0.5.0 CHANGELOG 
 Known limit that versions before 0.5.0 ignore the key (0.5.0 F3.3).
 README.md's Signing table names every Apple secret that `.github/workflows/release.yml` reads
 (0.5.0 F4.2). README.md's macOS line says that Intel Macs are not tested on real hardware, and the
-0.5.0 CHANGELOG entry carries that as a Known limit (0.5.0 F7.3).
+0.5.0 CHANGELOG entry carries that as a Known limit (0.5.0 F7.3). The Mac build's entitlements
+(0.5.0 A11: the microphone and nothing else), the hardened runtime they are needed for and the
+Info.plist's microphone sentence are checked against the configs, and so is what ARCHITECTURE.md
+and README.md say about them.
 
     python3 -I scripts/docs_test.py
 
@@ -31,6 +34,7 @@ Standard library only.
 """
 
 import json
+import plistlib
 import re
 import unittest
 from pathlib import Path
@@ -1974,6 +1978,96 @@ class SigningDocs(unittest.TestCase):
         for name in sorted(read_by_workflow):
             with self.subTest(name):
                 self.assertIn(name, named, f"README.md's Signing table must name {name}, which {self.WORKFLOW} reads")
+
+
+class MacEntitlements(unittest.TestCase):
+    """0.5.0 A11 (F4.1, moved forward as a Talk fix): the Mac app runs with the hardened runtime
+    even while it is ad-hoc signed (Tauri's default), and under it macOS refuses the microphone,
+    without asking, to a program whose signature lacks the audio-input entitlement. So the Mac
+    build signs with src-tauri/entitlements.plist, which asks for the microphone and nothing
+    else; the Info.plist keeps the sentence macOS asks with; no config turns the hardened runtime
+    off; and ARCHITECTURE.md and README.md say so. ARCHITECTURE.md names the check of the built
+    bundle (scripts/fetch_llama.py), and SECURITY.md and the 0.5.0 CHANGELOG say that the engines
+    beside the app carry the entitlement too. Any other entitlement (a camera, say) is added on
+    purpose, with these tests."""
+
+    ENTITLEMENTS = "src-tauri/entitlements.plist"
+    MAC_CONFIG = "src-tauri/tauri.macos.conf.json"
+    MICROPHONE = "com.apple.security.device.audio-input"
+    SIDECARS = ("binaries/llama-server", "binaries/llama-fit-params", "binaries/sd-cli")
+
+    @staticmethod
+    def plist(rel: str) -> dict:
+        with (ROOT / rel).open("rb") as f:
+            return plistlib.load(f)
+
+    def test_the_entitlements_file_asks_for_the_microphone_only(self):
+        self.assertTrue((ROOT / self.ENTITLEMENTS).is_file(), f"{self.ENTITLEMENTS} is missing")
+        self.assertEqual(self.plist(self.ENTITLEMENTS), {self.MICROPHONE: True})
+
+    def test_the_mac_config_points_at_it(self):
+        bundle = json.loads(read(self.MAC_CONFIG)).get("bundle", {})
+        entitlements = bundle.get("macOS", {}).get("entitlements")
+        self.assertEqual(entitlements, "entitlements.plist", f"{self.MAC_CONFIG}: bundle.macOS.entitlements")
+        # Tauri runs the bundler in src-tauri, so the path is read from there.
+        self.assertTrue((ROOT / "src-tauri" / entitlements).is_file())
+        for sidecar in self.SIDECARS:
+            with self.subTest(sidecar):
+                self.assertIn(sidecar, bundle.get("externalBin", []), f"{self.MAC_CONFIG}: bundle.externalBin")
+
+    def test_no_config_turns_the_hardened_runtime_off(self):
+        configs = sorted((ROOT / "src-tauri").glob("tauri*.conf.json"))
+        self.assertIn(ROOT / self.MAC_CONFIG, configs)
+        for config in configs:
+            with self.subTest(config.name):
+                mac = json.loads(config.read_text(encoding="utf-8")).get("bundle", {}).get("macOS", {})
+                self.assertIs(mac.get("hardenedRuntime", True), True, f"{config.name}: bundle.macOS.hardenedRuntime")
+
+    def test_the_info_plist_keeps_the_sentence_macos_asks_with(self):
+        sentence = self.plist("src-tauri/Info.plist").get("NSMicrophoneUsageDescription", "")
+        self.assertTrue(sentence.strip(), "src-tauri/Info.plist: NSMicrophoneUsageDescription; without it macOS never asks")
+
+    def test_7_12_says_the_mac_build_needs_the_entitlement_today(self):
+        bullet = paragraph(section("### 7.12 Speaking instead of typing (0.4.0)"), "- **The microphone's permission**")
+        for words in (f"`{self.MICROPHONE}`", f"`{self.ENTITLEMENTS}`", "hardened runtime", "ad-hoc"):
+            with self.subTest(words):
+                self.assertIn(words, bullet)
+        self.assertNotIn("A later Developer ID build", bullet, "the ad-hoc build already needs the entitlement")
+
+    def test_the_readme_says_where_to_turn_the_microphone_on_on_a_mac(self):
+        identifier = json.loads(read("src-tauri/tauri.conf.json"))["identifier"]
+        text = doc_section("README.md", "## Speaking instead of typing")
+        for words in ("System Settings → Privacy & Security → Microphone", f"`tccutil reset Microphone {identifier}`"):
+            with self.subTest(words):
+                self.assertIn(words, text)
+
+    def engines(self) -> list[str]:
+        """The programs Tauri signs beside the app, by name: the Mac config's externalBin."""
+        return [Path(sidecar).name for sidecar in json.loads(read(self.MAC_CONFIG))["bundle"]["externalBin"]]
+
+    def test_7_12_names_the_check_of_the_built_bundle(self):
+        # The built app is checked, not only the config: a Tauri change that stopped signing an
+        # ad-hoc build with the entitlements would otherwise go unseen, as 0.4.1's lack did.
+        bullet = paragraph(section("### 7.12 Speaking instead of typing (0.4.0)"), "- **The microphone's permission**")
+        self.assertIn("`scripts/fetch_llama.py check-macos-app`", bullet)
+        check = read("scripts/fetch_llama.py").split("def check_macos_app(", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn("check_macos_entitlements(app)", check, "check_macos_app no longer checks the entitlements")
+
+    def test_security_says_the_engines_beside_the_mac_app_carry_it_too(self):
+        text = doc_section("SECURITY.md", DictationDocs.PARTS["SECURITY.md"])
+        for words in (f"`{self.MICROPHONE}`", "hardened runtime", "without macOS asking", *self.engines()):
+            with self.subTest(words):
+                self.assertIn(words, text)
+
+    def test_the_0_5_0_changelog_says_the_engines_carry_it_too(self):
+        heading = [line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.5.0 (")]
+        self.assertEqual(len(heading), 1, "CHANGELOG.md: one entry for 0.5.0")
+        known = doc_section("CHANGELOG.md", heading[0]).split("### Known limits", 1)[-1]
+        limit = [line for line in known.split("- **") if line.startswith("The engines beside the Mac app")]
+        self.assertEqual(len(limit), 1, "CHANGELOG.md 0.5.0: one Known limit about the engines beside the Mac app")
+        for engine in self.engines():
+            with self.subTest(engine):
+                self.assertIn(f"`{engine}`", limit[0])
 
 
 class IntelKnownLimit(unittest.TestCase):
