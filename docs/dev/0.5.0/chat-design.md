@@ -2158,7 +2158,7 @@ the box grows by a line where there is least room.
 
 - **The box.** `src/components/Composer.tsx:502` is `<div className="relative mx-auto w-full
   max-w-4xl">`. It holds the mention picker (first child), the card (`:515`, `composer flex
-  flex-col gap-2 rounded-2xl p-2.5`) and the hint (`:794-803`). It is not a container: the chat
+  flex-col gap-2 rounded-2xl p-2.5`) and the hint (`:794-810`). It is not a container: the chat
   header is one (`ChatView.tsx:681`, `glass @container z-10`) and so is Voice's composer
   (`voice/Composer.tsx:224`, `composer @container`), both unnamed, so a container named `box` is
   new. The chat's Composer is mounted once, at `ChatView.tsx:1051`.
