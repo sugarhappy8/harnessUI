@@ -1183,8 +1183,14 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       throw { code: "voice_model", message: "This is a voice model.", nextStep: "Get it in Voice.", details: "" };
     case "complete_first_run":
       return null;
-    case "list_chats":
-      return a.query ? CHATS.filter((c) => c.title.toLowerCase().includes(String(a.query).toLowerCase())) : CHATS;
+    case "list_chats": {
+      const found = a.query ? CHATS.filter((c) => c.title.toLowerCase().includes(String(a.query).toLowerCase())) : CHATS;
+      // [0.5.0 A6] As the app answers: the most recent `limit` chats, 500 when none is given.
+      return found.slice(0, typeof a.limit === "number" ? a.limit : 500);
+    }
+    case "count_chats":
+      // [0.5.0 A6] How many chats there are in all (`?chats=734` makes the list that long).
+      return CHATS.length;
     case "get_chat": {
       const id = Number(a.chatId ?? a.id);
       const detail = chatFor(id);

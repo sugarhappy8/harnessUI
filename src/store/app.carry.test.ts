@@ -18,9 +18,11 @@ const detailOf = (chat: Chat): ChatDetail => ({ chat, messages: [] });
 
 const continueInNewChat = vi.fn(async () => made);
 const listChats = vi.fn(async () => []);
+const countChats = vi.fn(async () => 0);
 vi.mock("../lib/ipc", () => ({
   getChat: vi.fn(async (id: number) => detailOf(id === 2 ? made : old)),
   listChats,
+  countChats,
   continueInNewChat,
 }));
 
