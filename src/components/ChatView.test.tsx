@@ -1,12 +1,14 @@
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ChatDetail, ErrorInfo, MessageDto, ModelOption, RuntimeStatus, ToolCallDto } from "../lib/types";
-import { CHAT_WORDS } from "../lib/words";
+import { CHAT_WORDS, TOOLS_REFUSED } from "../lib/words";
 import { HEADER_CONTROL } from "./ui/styles";
 
 // The header's own components talk to the backend; the chat's layout is what is tested here.
-vi.mock("../lib/ipc", () => ({ isTauri: () => false }));
+// [0.5.0 A7] The one command the chat itself sends: *Try tools again*.
+const forgetRefusal = vi.hoisted(() => vi.fn());
+vi.mock("../lib/ipc", () => ({ isTauri: () => false, toolsRefusalForget: forgetRefusal }));
 // [0.5.0 B20.3] The one Mac check (src/lib/shortcut.ts), switched by a test.
 const platform = vi.hoisted(() => ({ mac: false }));
 vi.mock("../lib/shortcut", async (importOriginal) => {
@@ -1290,5 +1292,91 @@ describe("what a screen reader hears of the chat (0.5.0 A5)", () => {
     // No other heading takes level 1 or 3 in the chat's own parts.
     expect(screen.queryAllByRole("heading", { level: 1 })).toHaveLength(0);
     expect(screen.queryAllByRole("heading", { level: 3 })).toHaveLength(0);
+  });
+});
+
+// [0.5.0 A7] A model server that turns the tools of connected servers down is asked once, not on
+// every reply. The app remembers the model until it quits and says so above the message box (with
+// the other notices, not in the header, which B1 reworks), with *Try tools again*, which forgets it.
+describe("the line about tools a model's server turned down (0.5.0 A7)", () => {
+  const REF = "remote:3:llama3.2";
+  const talk = () => [message(1, "user", "hi"), message(2, "assistant", "hello")];
+  const row = () => document.querySelector<HTMLElement>("[data-tools-refused]");
+  afterEach(() => {
+    cleanup();
+    forgetRefusal.mockReset();
+    useApp.setState({ toolsRefused: [], error: null });
+  });
+
+  it("says when tools from connected servers are off for this model", () => {
+    forgetRefusal.mockResolvedValue(undefined);
+    useApp.setState({ toolsRefused: [REF] });
+    show(detail(REF, null, talk()));
+    const line = row()!;
+    expect(line).toBeTruthy();
+    expect(line.textContent).toContain(TOOLS_REFUSED.line);
+    // With the chat's other notices above the message box, never in the header.
+    expect(line.closest("header")).toBeNull();
+    const scroller = document.querySelector("[data-chat-scroller]")!;
+    expect(scroller.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The button is the way out: it forgets this model's refusal, and nothing else.
+    fireEvent.click(within(line).getByRole("button", { name: "Try tools again" }));
+    expect(forgetRefusal).toHaveBeenCalledTimes(1);
+    expect(forgetRefusal).toHaveBeenCalledWith(REF);
+  });
+
+  it("shows no tools line for another model", () => {
+    useApp.setState({ toolsRefused: [REF] });
+    // The model that is remembered shows it (the control: the line can show at all)...
+    show(detail(REF, null, talk()));
+    expect(row()).toBeTruthy();
+    cleanup();
+    // ...and no other does: another model on the same endpoint, the same model on another
+    // endpoint, an endpoint whose number only starts the same way, a model on this computer.
+    for (const ref of ["remote:3:qwen3", "remote:4:llama3.2", "remote:33:llama3.2", "local:/models/llama3.2.gguf"]) {
+      show(detail(ref, null, talk()));
+      expect(row(), ref).toBeNull();
+      cleanup();
+    }
+    // A chat with no model yet.
+    const none = detail(REF, null, talk());
+    show({ ...none, chat: { ...none.chat, modelRef: null } });
+    expect(row()).toBeNull();
+    expect(forgetRefusal).not.toHaveBeenCalled();
+  });
+
+  it("comes and goes as the app says which models are remembered", () => {
+    show(detail(REF, null, talk()));
+    expect(row()).toBeNull();
+    // A reply found the server turning the tools down: the app says the model is remembered.
+    act(() => useApp.getState().setToolsRefused([REF]));
+    expect(row()).toBeTruthy();
+    // Try tools again (or saving the endpoint's settings) forgets it: the app says so, the line goes.
+    act(() => useApp.getState().setToolsRefused([]));
+    expect(row()).toBeNull();
+  });
+
+  it("goes as soon as the app has forgotten the model, and says why when it could not", async () => {
+    forgetRefusal.mockResolvedValueOnce(undefined);
+    useApp.setState({ toolsRefused: [REF, "remote:4:qwen3"] });
+    show(detail(REF, null, talk()));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Try tools again" }));
+    });
+    // Whether or not the app's own message about it has come yet, only this model's refusal went.
+    expect(useApp.getState().toolsRefused).toEqual(["remote:4:qwen3"]);
+    expect(row()).toBeNull();
+    cleanup();
+    // The app could not forget it: the line stays, and the chat shows the error.
+    const failed = { code: "unexpected", message: "Could not do that.", nextStep: "Try again.", details: "" };
+    forgetRefusal.mockRejectedValueOnce(failed);
+    useApp.setState({ toolsRefused: [REF] });
+    show(detail(REF, null, talk()));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Try tools again" }));
+    });
+    expect(useApp.getState().toolsRefused).toEqual([REF]);
+    expect(row()).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("Could not do that.");
   });
 });
