@@ -740,6 +740,29 @@ for (const { tag, platform } of SHEET_PLATFORMS) {
 }
 for (const screen of SCREENS) if (screen.id.startsWith("y20-")) NOT_STUDIO.add(screen.id);
 
+// [0.5.0 F3.3] Settings -> General -> Model catalog after Refresh catalog finds a release whose
+// catalog is made for a newer harnessUI (`?catalog=newer-app`), at the three sizes: the refusal's
+// two sentences in the notice under the button, scrolled into view. `--only 'f3-catalog-*'`.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `f3-catalog-newer-app-${size.tag}`,
+    name: `f3-catalog-newer-app-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "catalog=newer-app");
+      await openAppSettings(page);
+      await settle(page, 500);
+      const section = page.getByRole("region", { name: "Model catalog" });
+      await section.getByRole("button", { name: "Refresh catalog" }).click();
+      const notice = section.getByRole("alert");
+      await notice.waitFor({ timeout: 5000 });
+      await notice.scrollIntoViewIfNeeded();
+      await settle(page, 400);
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("f3-")) NOT_STUDIO.add(screen.id);
+
 /** Sideways scroll and body share, read in the page. */
 const measure = (page) =>
   page.evaluate(() => {
