@@ -79,7 +79,12 @@ export function isTauri(): boolean {
 export const appInfo = () => invoke<AppInfo>("app_info");
 
 // Chats
-export const listChats = (query: string | null) => invoke<ChatSummary[]>("list_chats", { query });
+/** The most recent chats, or the chats a search finds. [0.5.0 A6] `limit` is how many of them to
+ *  list (the app lists 500 when it is left out); a search is called without it. */
+export const listChats = (query: string | null, limit?: number) =>
+  invoke<ChatSummary[]>("list_chats", limit === undefined ? { query } : { query, limit });
+/** [0.5.0 A6] How many chats there are in all, the archived ones left out: the search box says it. */
+export const countChats = () => invoke<number>("count_chats");
 export const createChat = (modelRef: string | null) => invoke<Chat>("create_chat", { modelRef });
 export const getChat = (chatId: number) => invoke<ChatDetail>("get_chat", { chatId });
 export const renameChat = (chatId: number, title: string) =>
