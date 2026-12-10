@@ -11,8 +11,8 @@ words, and Allow all after reading a web page.
   is part of 0.5.0. The kit filed these under other releases; this plan replaces those entries in
   [design.md, Not in 0.5.0](../design.md#not-in-050).
 - Tasks: `.cache/added/network-safety.json` (20 entries, orders 1000-1180).
-- Kit text: `build-kit/sections/E-reliability-safety.md` (E2, E4, E6, E10),
-  `build-kit/sections/A-fixes.md` (A2), `build-kit/sections/F-owner.md` (F5, F7, decisions).
+- Kit text: the reliability-and-safety section (E2, E4, E6, E10),
+  the fixes section (A2), the owner section (F5, F7, decisions).
 
 ## 1. Summary and shared rules
 
@@ -1079,7 +1079,7 @@ Chains made only because two tasks edit the same file:
 - A1.1 before E2.2 and E2.4 (copy before an upgrade, `Migrations::first`, `OpenOptions`); E2.1
   before E2.5; E6.6 before E6.3; F5.2 and F5.3 before E6.7; F7.3 before E10.4 (all in
   `tasks-all.json`).
-- B15.3 (screens area, `build-kit/sections/B2-other-design.md`) before E6.4: the kit names B15 for
+- B15.3 (screens area, the kit's other-design section) before E6.4: the kit names B15 for
   this page, and the screens plan asks C5.3a, CN1.10, E6.4 and C1.7 to come after B15.3 so each new
   page goes into `sections.ts` and the counts line up.
 - E7.3-ci (CI and languages area: the namespace step in the draft e2e workflow) and E5.6

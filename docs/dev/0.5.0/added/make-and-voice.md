@@ -167,7 +167,7 @@ attacker on the Wi-Fi can do nothing new. (Design.)
     20 MB (`src-tauri/src/studio/actions.rs:224-236`, `:259`): `MediaRunCard.test.tsx`
     `it("Send to chat puts the picture in the message box")`.
 24. The Opus decoder cannot be built on the PC: the shipped decoder is pure Rust, so no CMake or C compiler
-    is needed (`build-kit/sections/BUILD-ENV.md:22`: the PC has none); if no pure-Rust decoder passes the
+    is needed (the kit's build-environment notes, section 0: the PC has none); if no pure-Rust decoder passes the
     test against libopus, C11.4 stops and asks (§12, question 6). (Design.)
 
 ## 5. C6. The chat makes pictures, clips and speech
@@ -552,7 +552,7 @@ and no decoder, but it fixes the binding choice that C11.3-memos, C11.6 and Stud
   needs CMake or a C compiler: the kit's first choice, libopus through the `opus` crate over
   `audiopus_sys`, builds libopus's C source with CMake on Windows (its build script tries pkg-config on
   Unix only, then a `LIBOPUS_LIB_DIR` or `OPUS_LIB_DIR` the developer sets, then CMake), the owner's PC has
-  no CMake (`build-kit/sections/BUILD-ENV.md:22`: nothing is compiled from C there), and no workflow
+  no CMake (the kit's build-environment notes, section 0: nothing is compiled from C there), and no workflow
   installs it. Order of choice:
   1. `opus-decoder` (MIT OR Apache-2.0; its authors say it has no unsafe code and no C, decodes raw
      packets, and passes the RFC 8251 test vectors), with Symphonia keeping the container part;

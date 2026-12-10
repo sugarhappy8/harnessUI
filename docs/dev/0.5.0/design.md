@@ -1235,8 +1235,8 @@ None of them stops work. The release review lists which defaults shipped.
   PR or flagged.
 - F8.1: a reply's speed is a tooltip on the gauge (MessageItem.tsx:458-466), in tokens per second;
   the load-time speed test generates 24 tokens (runtime_manager.rs:293-296).
-- CHANGELOG.md has no 0.5.0 heading (the newest is 0.4.1 at :5); the first task that writes one
-  creates it.
+- CHANGELOG.md had no 0.5.0 heading when this was written (the newest was 0.4.1, at :5); the first
+  task that writes one creates it.
 - Several planning sections give other releases than the overview (C2 step 2, C19 full, D5.3, B20
   lines) and four or five places for a new command; the overview and the project rules win.
 

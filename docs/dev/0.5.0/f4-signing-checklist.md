@@ -16,7 +16,7 @@ Without the guard, a second run cannot reuse the release that the first run publ
 
 ## Before you start
 
-- [ ] The version in `src-tauri/tauri.conf.json` on the branch has no release yet: the Releases page has no `v<version>` for it. The branch as written says 0.4.1, and `v0.4.1` is already published. Ask Claude Code which version to use before step 4.
+- [ ] The version in `src-tauri/tauri.conf.json` on the branch has no release yet: the Releases page has no `v<version>` for it. A version that already has a release will not do, and `v0.4.1` is one. If the branch says such a version, or you are not sure, ask Claude Code which version to use before step 4.
 - [ ] I have read "Read first". I accept that step 4 publishes a release, or the draft guard is in the workflow (Claude Code confirms which).
 - [ ] The branch has the microphone entitlements file: `src-tauri/entitlements.plist` exists, and `src-tauri/tauri.macos.conf.json` lists it under `bundle.macOS.entitlements`. It comes with task F4.1, which is part of A11. If the branch does not have it, stop and ask Claude Code.
 - [ ] The updater key secret `TAURI_SIGNING_PRIVATE_KEY` is set on GitHub (with its password, if you set one). The run stops at its first job when it is missing.

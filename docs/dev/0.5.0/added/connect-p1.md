@@ -1,7 +1,7 @@
 # Connect, part 1: pair two computers on the same WiFi and chat with the other computer's model
 
-Release 0.5.0, added plan. Items: **CONNECT P1** (build-kit/sections/CONNECT.md, section 8.1,
-sub-tasks CN1.0 to CN1.20), **C4** (build-kit/sections/C1-big-features.md, which only points to
+Release 0.5.0, added plan. Items: **CONNECT P1** (the kit's Connect section, section 8.1,
+sub-tasks CN1.0 to CN1.20), **C4** (in the kit's big-features section, which only points to
 CONNECT) and **CN1.17's CI step** (the workflow draft that F5 lists). Planned on 2026-12-10 by the
 T4 planner against claude/0.5.0 at 18d896e. Nothing was built, run or committed while planning.
 
@@ -10,10 +10,9 @@ differ, these notes win (section 9 lists every difference and why), and CN1.0's 
 (docs/dev/0.5.0/cn1.0-design.md) wins over both for exact crate versions and library names.
 The task entries are in .cache/added/connect-p1.json; section 10 has the same table.
 
-build-kit/ is excluded from git, so it is missing from every lane worktree. Wherever a task must
-read the kit, its scope gives the absolute path, ~/projects/harnessUI/build-kit/sections/CONNECT.md,
-with line numbers. That matters most for CN1.15, the T1 task that copies the kit's words block
-(lines 816 to 918) word for word: if the file can't be read, it stops and asks.
+The kit is not part of the repository, so it is missing from every lane worktree. That matters
+most for CN1.15, the T1 task that copies the kit's Connect words block (lines 816 to 918) word for
+word: if the kit can't be read, it stops and asks.
 
 ## 0. Status
 
@@ -618,7 +617,7 @@ src-tauri/src/voice/contract_tests.rs:26). CN1.9 adds all 17; the tasks after it
   header: "<name> is using this graphics card." with *Stop*; after *Stop*, the "sharing is off"
   line with *Switch on again*. "Used by <name>" under the model in the status corner, next to
   "Used by another app" (RuntimeIndicator.tsx:444 and :466).
-- **Words**: CN1.15 adds the CONNECT group of build-kit/sections/CONNECT.md (task CN1.15) word for
+- **Words**: CN1.15 adds the CONNECT group of the kit's Connect section (task CN1.15) word for
   word, plus `BUSY_QUESTIONS.pairedComputer`, with these changes and additions:
   - `unreachableNext` names the chat's real button: "Wake it or open harnessUI there, then choose
     Regenerate. Or pick a model on this computer." (the button is "Regenerate", words.ts:2015);
@@ -873,7 +872,7 @@ Each line names the test that answers it (task in brackets), or says why it is b
 ### 6.3 CONNECT's security checklist
 
 CN1.19 writes docs/dev/0.5.0/connect-security-checklist.md: each of the 18 lines of
-build-kit/sections/CONNECT.md 6.3, and each threat of section 5 here, with the test or file:line
+section 6.3 of the kit's Connect section, and each threat of section 5 here, with the test or file:line
 that proves it, adding any missing test first.
 
 ## 7. What this Mac cannot check
@@ -1019,8 +1018,8 @@ Where the kit is out of date or wrong, and what this plan does instead:
     it, so the CHANGELOG says it hasn't run yet (section 1). The unreleased 0.5.0 section of
     CHANGELOG.md already has a *Known limits* heading (CHANGELOG.md:13), which the new bullets
     join.
-18. **build-kit/ in the lanes**: build-kit/ is excluded from git, so it is not in the lane
-    worktrees. Scopes that need the kit give its absolute path and line numbers.
+18. **The kit in the lanes**: the kit is not part of the repository, so it is not in the lane
+    worktrees.
 
 ## 10. Tasks, estimates and the skip decision
 
@@ -1100,7 +1099,7 @@ shaved to fit and nothing padded.
 ## 11. C4
 
 C4 ("Use the PC's graphics card from the MacBook, over the home network") is replaced entirely by
-CONNECT; its entry in build-kit/sections/C1-big-features.md only points there. It has no tasks.
+CONNECT; its entry in the kit's big-features section only points there. It has no tasks.
 It is delivered by CONNECT P1, so it is skipped with it and waits for OD-11a.
 
 ## 12. CN1.17's CI step (draft PR from main)

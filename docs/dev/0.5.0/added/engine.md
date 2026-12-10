@@ -17,7 +17,7 @@ the Studio models that still cannot run.
   ([design.md, D1 step 1](../design.md#d1-step-1-faster-replies-with-n-gram-speculation-optional),
   [design.md, D5.1](../design.md#d51-one-line-about-vulkan-and-rocm)).
 - Tasks: `.cache/added/engine.json` (55 entries, orders 1000-1054; 28 are built now).
-- Kit text: `build-kit/sections/D-engine-speed.md`; `build-kit/sections/F-owner.md` (F8 and the
+- Kit text: the engine-speed section; the owner section (F8 and the
   decision rows OD-13a, OD-13b, OD-33, OD-35, OD-36, OD-37, OD-43, OD-44).
 - No task in this plan adds a schema step. Everything new that is stored is a field with
   `#[serde(default)]` on JSON the app already keeps, a settings row, or a file the app makes.
@@ -194,7 +194,7 @@ A spike and a design section, with one small code change only if D1.1 left a gap
   8. last, the list of catalog entry ids that get a speed-up file and the file each gets. D1.4d's
      test is pinned to this list.
 - Who builds it: `heavy-builder` at the kit's tier (T3). The overview lists "D1.3 (MTP design)"
-  under `designer` (`build-kit/00-OVERVIEW.md:73`), but this task also changes code (the `Mtp`
+  under `designer` (the kit's overview, section (b)), but this task also changes code (the `Mtp`
   argument test if D1.1 left a gap, the `mtp` mode of `spec_speed.rs`) and starts the engine for
   a smoke run, which the designer agent does not do.
 
@@ -1569,7 +1569,7 @@ The code wins in each case; the tasks follow the code.
 - The kit's D section table says split GGUF files go in "only if the new engine reads them";
   F-owner.md's OD-37 row leaves them out. This plan follows the F-owner.md row: D9.1a records
   whether the new engine reads them, and nothing is built.
-- The overview lists "D1.3 (MTP design)" under `designer` (`build-kit/00-OVERVIEW.md:73`) while
+- The overview lists "D1.3 (MTP design)" under `designer` (the kit's overview, section (b)) while
   the D1 table gives it T3; this plan gives it to `heavy-builder` because it changes code and runs
   the engine (section 2.3).
 - The idle-unload header words and the line under the message box are this plan's own wording

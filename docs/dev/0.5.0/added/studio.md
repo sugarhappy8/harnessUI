@@ -18,8 +18,8 @@ watching them form, and MP4 video.
   upscaler install from search (C9.4 split into C9.4, C9.4i, C9.4s and C9.7), whole-file
   previews, the Make bigger size check, the two Top picks on the Pictures tab, the MP4 export
   of several videos, an `ipc.test.ts` case for every new command, and section 9 (fold notes).
-- Kit text: `build-kit/sections/C2-more-features.md` (C7, C8, C9, C13),
-  `build-kit/sections/F-owner.md` (F3, OD-18, OD-19, OD-20, OD-21, OD-38).
+- Kit text: the more-features section (C7, C8, C9, C13),
+  the owner section (F3, OD-18, OD-19, OD-20, OD-21, OD-38).
 
 ## 1. Summary and shared rules
 

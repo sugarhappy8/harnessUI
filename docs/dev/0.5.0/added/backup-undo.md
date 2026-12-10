@@ -118,9 +118,9 @@ sends, a zip changed on purpose, or a file the model writes. The failures that m
 | OD | Question | Options | Safe default built | Tasks |
 |---|---|---|---|---|
 | OD-5 | How many copies of the chat database | the defaults, or other numbers | 2 newest copies before an upgrade (A1.1, already planned); 3 newest daily copies; no copy when free space is under twice app.db's size; copies made by a recovery or a restore (`app.db.damaged-*`, `app.db.before-restore-*`) are never removed by the app | A1.5a, A1.5b, C2.5e, A1.8 |
-| OD-32 | The backup's note; Studio's gallery in backups | the default wording or the owner's; gallery left out or included by default | the default note wording written in the kit's C2 table (Owner decision (1), build-kit/sections/C1-big-features.md), and the gallery left out unless the person ticks the box, which starts off every time | C2.5b, C2.6, C2.7 |
+| OD-32 | The backup's note; Studio's gallery in backups | the default wording or the owner's; gallery left out or included by default | the default note wording written in the kit's C2 table (Owner decision (1) of the big-features section), and the gallery left out unless the person ticks the box, which starts off every time | C2.5b, C2.6, C2.7 |
 
-New questions this design raises. They are not in build-kit/sections/F-owner.md, which numbers
+New questions this design raises. They are not in the kit's owner section, which numbers
 new questions when they are acted on, so they carry local labels here. None bends an app rule;
 each default is the safer choice and is what gets built.
 
@@ -399,7 +399,7 @@ Rust words in startup_failure.rs (A1.5b; the title stays A1.2's):
 - Buttons: `use_copy_button(date)` "Use the copy from <date>", `START_FRESH` "Start fresh", and
   A1.2's `OPEN_LOGS` and `QUIT`.
 
-The crash notice uses the kit's `CRASH_NOTICE` block word for word (build-kit/sections/A-fixes.md,
+The crash notice uses the kit's `CRASH_NOTICE` block word for word (the kit's fixes section,
 A1, Words: title, body, openLogs), added under `[0.5.0 A1.7]`. The kit has no words for the other
 notices, so A1.7 adds a second block, `START_NOTICE`, under the same comment:
 - `dismiss`: "Dismiss"
@@ -970,7 +970,7 @@ the window words: `backup_broken`, `backup_too_new`, `backup_busy`, `backup_toke
 - At 720x480 the dialogs scroll inside and their buttons stack.
 
 Words. The kit gives step 2's words inside its `EXPORT_WORDS` block
-(build-kit/sections/C1-big-features.md, C2, Words), which C2.2 creates with step 1's keys only.
+(the kit's big-features section, C2, Words), which C2.2 creates with step 1's keys only.
 C2.6 adds the step 2 keys to that block under a `// [0.5.0 C2.6]` comment:
 - Word for word from the kit, still true under this design: `backup`, `backupNote` (the OD-32
   default), `includeGallery`, `backingUp`, `backedUp`, `restore`, `restoreSummary`,
@@ -1264,7 +1264,7 @@ C2.7 1 = 17.5 h; item time 17.5 x 1.2 = **21.0 h**. Under 24 h: built.
 
 ### 5.6 Words
 
-The kit gives B8's words as new keys of the 0.4.0 `UNDO` block (build-kit/sections/B1-chat-design.md,
+The kit gives B8's words as new keys of the 0.4.0 `UNDO` block (the kit's chat-design section,
 B8, Words): `changed`, `undoneShort`, `redo`, `redoReport`, `changedSinceUndo`, `viewChanges`,
 `notText`. They are added word for word under a `// [0.5.0 B8.1]` comment (B8.1: `changed`,
 `undoneShort`; B8.3: `redo`, `redoReport`, `changedSinceUndo`; B8.4: `viewChanges`, `notText`).

@@ -13,8 +13,8 @@ computer-use clicks on a Retina screen.
   (00-OVERVIEW section (f), which wins over the item tables) files them under 0.8.0, and E3.5 under
   Later. The owner wants the whole kit in one release, so everything planned here is part of 0.5.0.
 - Tasks: `.cache/added/confinement.json` (24 entries, orders 1400-1423).
-- Kit text: `build-kit/sections/E-reliability-safety.md` (E3, E5, E9), `build-kit/sections/F-owner.md`
-  (OD-14a, OD-14b), `build-kit/00-OVERVIEW.md` (sections (e) and (f), Shared work, the Appendix).
+- Kit text: the reliability-and-safety section (E3, E5, E9), the owner section
+  (OD-14a, OD-14b), and the overview (sections (e) and (f), Shared work, the Appendix).
 - Probes for this design ran on this Mac in a throwaway folder under the session scratchpad: nothing
   in the repo, no app started, one DNS lookup of example.com. The plan's reviewer re-ran the profile
   of 3.5 and a few more checks; section 3.3 has both, marked.

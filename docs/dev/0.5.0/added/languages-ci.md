@@ -12,8 +12,8 @@
   0.5.0. These notes replace the E7.1-E7.3, E8.1-E8.2, F4.5, F5.4 and "F7's drop" entries of
   [design.md, Not in 0.5.0](../design.md#not-in-050).
 - Tasks: `.cache/added/languages-ci.json` (48 entries, orders 1000-1600).
-- Kit text: `build-kit/sections/C2-more-features.md` (C22), `build-kit/sections/E-reliability-safety.md`
-  (E7, E8), `build-kit/sections/F-owner.md` (F2, F4, F5, F7 and rows OD-1, OD-2, OD-29, OD-34,
+- Kit text: the more-features section (C22), the reliability-and-safety section
+  (E7, E8), the owner section (F2, F4, F5, F7 and rows OD-1, OD-2, OD-29, OD-34,
   OD-45).
 
 ## 1. Summary and shared rules

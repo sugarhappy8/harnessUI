@@ -1,7 +1,7 @@
 # Ask my folder: answers from your own documents (C1)
 
 Design notes for the 0.5.0 build, written in DESIGN ONLY mode: no product code. The kit item is
-`build-kit/sections/C1-big-features.md`, C1.1-C1.10. The kit's overview placed it in 0.7.0 (its
+C1, C1.1-C1.10, in the kit's big-features section. The kit's overview placed it in 0.7.0 (its
 section file said 0.6.0 for C1.1-C1.9 and 0.7.0 for the reranker). The owner ships the whole kit as
 one release, so every step here is part of 0.5.0.
 
@@ -154,7 +154,7 @@ Where this meets the rest of the release design (`docs/dev/0.5.0/design.md`):
   (`:651`), the `t-` prefix added at `:711`.
 - CI fetches only the chat and voice test models, and its cache key names those fetch scripts
   (`.github/workflows/ci.yml:104-125`), so a new embedding contract test skips there.
-- No environment variable moves the data folder (`build-kit/sections/BUILD-ENV.md:185`, section
+- No environment variable moves the data folder (the kit's build-environment notes, section
   2.4), and the dev app must never run against the installed app's live data
   (`docs/dev/0.5.0/plan.md:33`). Real-window checks are the owner's.
 - `docs/dev/0.5.0/plan.md:21` says 0.5.0 has no schema step (A1.1 first).
@@ -1278,7 +1278,7 @@ task moving to T4.
   18th row of 32 px does not fit the dialog at 1200x800. B15.1 makes the list and its tests and
   decides that the list scrolls; C1.7 waits for B15.3 and adds one row
   (the screens design's list "Other areas" asks the same of every page added in this release).
-- The kit says the workspace has no XML reader (`build-kit/sections/C1-big-features.md:82`):
+- The kit says the workspace has no XML reader (its big-features section, C1):
   `quick-xml` 0.42 is already a direct dependency of `crates/browser`
   (`crates/browser/Cargo.toml:49`), with its own line and no workspace entry. The kit's step 2 adds
   it to the workspace `Cargo.toml` too; instead the Word worker uses the same line in
