@@ -4,7 +4,7 @@ The design blocks of the chat items in 0.5.0, one per item, each written before 
 release's short version is in docs/dev/0.5.0/design.md ("Part 2 - the chat screen") and the build
 order in docs/dev/0.5.0/plan.md. Blocks are added in the plan's order: B1, B3, B2, B4, B5.
 
-Rule kept by every header change in this file (B1, B2): without opening anything, the person
+Rule kept by every header change in this file (B1, B2, B3): without opening anything, the person
 always sees Allow all or Full access (the approval chip in its warning or danger colour), Whole
 computer (the folder chip in Full access) and the Cloud mark. None of the three goes into a menu.
 
@@ -766,7 +766,9 @@ and the Linux probe.
 
 Sub-tasks in 0.5.0: B3.1 the not-loaded card, B3.2 middle-cut model names, B3.3 the too-long chat
 as a notice, B3.4 one main button in the chat column. B6 (what the model is doing while you wait)
-and B11 (the model menu) reuse ModelGate and the middle cut later; neither is designed here.
+and B11 (the model menu) reuse ModelGate and the middle cut later in this release (designed in
+`docs/dev/0.5.0/added/chat-ui.md`); neither is designed here. D3.2b (the idle unload,
+`docs/dev/0.5.0/added/engine.md` 4.4) builds after B3 and changes one branch of it (Risks 16).
 
 ### Problem
 
@@ -821,7 +823,7 @@ new chat), so the step that keeps the work going looks no different from the oth
   under `@max-xl` (`:596`); with another model ready they are the words of the Model menu's
   `MORE_BUTTON` (`:602-626`; the one item unloads that model); then "·" and Load, or Choose another
   model for a file this version can't open (`:630-648`). The line's wrapper carries `title=
-  {stateWords}` (`:601`), which the Linux probe finds as `[title="Not loaded"]`. With a change
+  {stateWords}` (`:602`), which the Linux probe finds as `[title="Not loaded"]`. With a change
   waiting, the waiting line and its Cancel go under it (`:651-662`). The branch is also reached
   with no ModelGate: for a can't-open file, and while a switch to this chat's model waits for a
   reply to end (`switching`, so the gate is hidden, but the loading line needs `!waitingLine`,
@@ -832,13 +834,17 @@ new chat), so the step that keeps the work going looks no different from the oth
 - **The chip's name** (`ModelPicker.tsx:140-142`): `<span data-model-name className="line-clamp-1
   break-all">`, cut at its end; the button's `aria-label` is "Model for this chat" (`:136`) and its
   `title` the whole name (`:137`). `ModelPicker.test.tsx:94-128` pins the classes and the whole
-  text for a 44-character name. The probe `p_header_layout` measures `[data-model-name]` and wants
-  at least 12 characters shown (`e2e/scripted_agent.py:6732-6733`, `:6778-6781`, `:6953-6954`).
+  text for a 44-character name. The probe `p_header_layout` reads `[data-model-name]`: its text by
+  `innerText` (`e2e/scripted_agent.py:6778`), which must equal the button's `title` (`:6952`), and
+  at least 12 characters shown (`:6732-6733`, `:6779-6781`, `:6953-6954`).
 - **The middle cut exists in Studio**: `useCutNames(container, mark, names, unmeasured)` and
   `CutName` (`src/components/studio/CutName.tsx:17-22`, `:32-76`): the line holds the drawn name
   (`aria-hidden` when cut) plus an `sr-only` copy of the whole name, a hidden sizer, and
   `title={full}`. `useRoom` (`src/components/studio/useRoom.ts:45-80`) uses `unmeasured`
-  characters where nothing is laid out (jsdom).
+  characters where nothing is laid out (jsdom). `title={full}` is fixed on CutName's root
+  (`CutName.tsx:47`); it takes no title of its own. The chip's own tooltip is not its name: for a
+  catalog model `shownName` is the catalog's name and `shownTitle` the file's
+  (`ModelPicker.tsx:86-87`, from `localModelName`'s `{ text, title }`).
 - **The too-long error**: MessageItem draws `<ErrorBanner error={m.error} />` with no tone and no
   action (`src/components/MessageItem.tsx:450-454`). MemoryErrorActions is **not** drawn by
   MessageItem: ChatView draws it after the message's tool cards and its "Undo file changes" row
@@ -870,7 +876,7 @@ new chat), so the step that keeps the work going looks no different from the oth
   loaded (`e2e/preview/mock/data.ts:1061`, `CHAT_MODEL`), so it already shows ModelGate with
   Continue. Chat 5 "Vulkan or ROCm on a 7600?" is on the long-named model
   (`Qwen3-Coder-Next-32B-Instruct-abliterated-uncensored-Q5_K_M.gguf`, `data.ts:1059`) and its
-  newest reply is a `context_full` error (`e2e/preview/mock/chats.ts:186-191`, `:258`), so it
+  newest reply is a `context_full` error (`TOO_LONG`, `e2e/preview/mock/chats.ts:187-192`, `:258`), so it
   shows ModelGate and the too-long error together. `runtime_status` answers the fixed `RUNTIME`
   (`e2e/preview/mock/ipc.ts:1229-1230`); no flag makes it "nothing loaded" or another model.
 - **Tests that pin today's words**: `ModelGate.test.tsx:40-130`; `ChatView.unloaded.test.tsx:153-161`,
@@ -880,6 +886,10 @@ new chat), so the step that keeps the work going looks no different from the oth
   4530-4543`: the placeholder after Unload, then `click_in_header("Load")`), `p_fine_control`
   (`:6372-6385`, `:6456-6463`: only when a header "Load" exists) and `p_header_layout`
   (`:6754`, `:6978-6983`, `:7059`).
+- **No idle unload yet**: `grep -rn "unload_reason\|unloadReason" src src-tauri crates` finds
+  nothing; a `stopped` status after Unload carries only `unloadedPath`. D3.2a adds
+  `unload_reason` (`User` or `Idle { minutes }`) and D3.2b, which depends on B3.1, B3.3 and B3.4,
+  draws the idle case.
 
 ### Design
 
@@ -913,7 +923,9 @@ bracketed Summarise above shows its shape, not its weight there.)
   the Model menu (three dots, no words) stays, so its memory can still be freed from here. A
   waiting change keeps its line and Cancel.
 - **The box says "Load a model to continue."** whenever the card shows: another model loaded,
-  loading or failed, unloaded to free memory, or nothing loaded since the app started.
+  loading or failed, unloaded to free memory by the person, or nothing loaded since the app
+  started. An unload because the model was not used (D3.2b, later in this release) is not one of
+  these: there the header keeps its Load and the box stays usable (Risks 16).
 - **Long names are cut in the middle** in the card (both names) and in the header chip, keeping the
   start and the quantisation and extension at the end. The whole name is the tooltip and is what a
   screen reader reads (the chip: as its description, see Risks 6).
@@ -946,6 +958,15 @@ bracketed Summarise above shows its shape, not its weight there.)
   switching)` once and uses it for the header's `quiet`, the placeholder and (B3.4) the main
   button. All hooks of ModelGate (the store reads, and B3.2's ref and `useCutNames`) are called
   above its early return; B6.2 later adds its `pressed` state there too.
+- **The rule for an unload.** The card, the quiet header and `loadToContinue` are for a manual
+  unload (Unload to free memory) and for a chat whose model was never loaded. An idle unload keeps
+  the header's Load and a usable box, and belongs to D3.2b. B3 cannot tell the two apart (no
+  `unload_reason` exists yet) and builds every `stopped` state as the manual one. When D3.2b
+  lands it adds one condition inside `gateShows`, which already gets `runtime`: false when
+  `runtime.unloadReason` is the idle one. ChatView's `gate` then turns the header back to its
+  not-quiet line (where D3.2b names the minutes), takes the placeholder off, and gives the main
+  button back to Summarise or Continue, with no other B3 code changed. D3.2b adds the test
+  `gateShows is false after an idle unload` beside B3.1's `gateShows` test.
 - **The card** (same component, same `role="group"`, `aria-label={g.group}`, `data-model-gate`):
   ```tsx
   <div className="mx-auto w-full max-w-4xl px-4 pb-2">
@@ -976,7 +997,7 @@ bracketed Summarise above shows its shape, not its weight there.)
     than 12rem, and before that the sentence takes the room left (B3.2 cuts the name into it).
     Until B3.2 the sentence wraps anywhere (`wrap-anywhere`), so a long name never pushes the
     buttons out.
-  - Load it's tooltip no longer claims that a loaded model is unloaded when none is
+  - The tooltip of Load it no longer claims that a loaded model is unloaded when none is
     (`loadHintFree`; Risks 13).
   - The `pb-1` of today's wrapper becomes `pb-2`, the gap the stopped-turn notice uses above the box
     (`ChatView.tsx:928`).
@@ -1040,7 +1061,10 @@ bracketed Summarise above shows its shape, not its weight there.)
     The waits on "Unloaded to free memory" / "Not loaded" in `header()` still pass through the
     `sr-only` words (`innerText` includes them), and keep a comment saying so.
   - `p_fine_control` (`:6372-6385`, `:6456-6463`) already skips when the header has no "Load";
-    its comment gains one line saying the card holds Load it while the header is quiet.
+    its comment gains one line saying the card holds Load it while the header is quiet. Since the
+    header is quiet in exactly the state that check needs, the check no longer runs at all: the
+    real-app coverage of that indicator is gone until the probe presses the card's Load it
+    instead. B3.1-4 says so in the CHANGELOG's 0.5.0 Known limits (Words).
 - **B2.3 agreement.** B3.1 owns the quiet form. B2.3's bordered Load applies to the line that is
   not quiet: Load while a switch waits, Choose another model and Open Voice for a can't-open file,
   and every RuntimeIndicator test that renders without `quiet`. B2.3 does not draw anything in the
@@ -1059,22 +1083,44 @@ bracketed Summarise above shows its shape, not its weight there.)
     `whitespace-pre` span (keeps its trailing space in the flex row), `<CutName mark="gate"
     full={name} shown={cut} className="font-medium" />`, and `after`.
   - The link: the same split of `g.useInstead`, with `<CutName mark="gate-other" full={keepName}
-    shown={keepCut} />` inside the button, and `min-w-0 max-w-64` on the button, so a long other
-    name is cut at 16rem rather than wrapping the card.
+    shown={keepCut} title={null} />` inside the button, and `min-w-0 max-w-64` on the button, so a
+    long other name is cut at 16rem rather than wrapping the card. `title={null}` leaves the
+    button's own tooltip (`continueHint`) as the one shown over the name.
   - The accessible name of the link is "Use <whole name> instead" (CutName's `sr-only` copy); the
-    sentence reads with the whole name.
+    sentence reads with the whole name. The sentence's CutName keeps its default title, the whole
+    name: nothing around it has a tooltip.
+- **CutName gets an optional `title` prop**, because the nearest `title` wins on hover and the
+  chip and the link carry their own:
+  ```ts
+  /** [0.5.0 B3] The line's tooltip: the whole name when left out (as before), this text when
+   *  given, none when null (an element around it has its own tooltip). */
+  title?: string | null;
+  ```
+  drawn as `title={title === undefined ? full : (title ?? undefined)}`. Every use in Studio and
+  Models leaves it out and is unchanged.
 - **The header chip** (`ModelPicker.tsx:140-142`): a ref on the button, `const [chipCut] =
   useCutNames(buttonRef, "chip", [shownName], 40)`, and the name span becomes `<CutName
-  mark="chip" full={shownName} shown={chipCut} data-model-name />`. Its line keeps `min-w-0`, so the
-  chip's `max-w-xs` and its `min-w-[9.75rem]` (12 characters and the ellipsis, as B1 relies on)
-  stay what decide the room. `aria-label="Model for this chat"` and `title={shownTitle}` stay.
+  mark="chip" full={shownName} shown={chipCut} title={shownTitle} data-model-name />`. Its line
+  keeps `min-w-0`, so the chip's `max-w-xs` and its `min-w-[9.75rem]` (12 characters and the
+  ellipsis, as B1 relies on) stay what decide the room. `aria-label="Model for this chat"` and the
+  button's `title={shownTitle}` stay. Passing `shownTitle` keeps the tooltip over the name what it
+  is today, the file's name, also for a catalog model whose shown name is the catalog's.
 - **Room in jsdom**: 40 characters, as the kit asked. A 44-character name is then cut in tests:
   `ModelPicker.test.tsx:94-128` is retargeted (below).
-- **The probe** `p_header_layout`: `whole` and `twelve` read the drawn part. With CutName the
-  `[data-model-name]` line never overflows itself (its inner span clips), so `ellipsis(name)` is
-  always false; the check becomes `ellipsis(name.firstElementChild)` for a whole name, and for a
-  cut one (`name.querySelector('[aria-hidden="true"]')` present) the width of the drawn part must
-  hold at least 12 characters, measured with `widthOf` on that part's text.
+- **The probe** `p_header_layout` (`e2e/scripted_agent.py`), all four places that read the name:
+  - In the JS, `const drawn = name && name.querySelector('[aria-hidden="true"]')` (present only
+    when the name is cut), and `picker` gains `cut: !!drawn` and `full: drawn ?
+    text(name.querySelector('.sr-only')) : ''`.
+  - `text` (`:6778`): `drawn ? text(drawn) : text(name)`. Today's `text(name)` would be the drawn
+    part plus CutName's `sr-only` whole name, since `innerText` includes it.
+  - `whole` (`:6779`): `!!name && !drawn && !ellipsis(name.firstElementChild)`. With CutName the
+    `[data-model-name]` line never overflows itself (its inner span clips), so `ellipsis(name)`
+    would always be false.
+  - `twelve` (`:6781`): `widthOf` on the first 12 characters of the new `text`, as now;
+    `width` (`:6780`) is the drawn part's width when cut.
+  - The tooltip check (`:6952`): for a whole name, `title == text` as now; for a cut name,
+    `title == full` (the whole name) and `"…" in text`. The 12-character check (`:6953-6954`) is
+    unchanged and reads the new values.
 
 #### B3.3 How it works: the too-long chat
 
@@ -1138,7 +1184,7 @@ In `src/lib/words.ts`, `CHAT_WORDS.modelGate` (each new entry marked `[0.5.0 B3]
     loadIt: "Load it",
     /** [0.5.0 B3] The card's link: switch this chat to the model that is loaded. */
     useInstead: (name: string) => `Use ${name} instead`,
-    /** [0.5.0 B3] Load it's tooltip when no other model is loaded or loading. */
+    /** [0.5.0 B3] The tooltip of Load it when no other model is loaded or loading. */
     loadHintFree: (name: string) => `Loads ${name} for this chat.`,
 ```
 `group`, `loadHint` and `continueHint` stay. In `CHAT_WORDS`:
@@ -1157,6 +1203,11 @@ the model the chat uses, with a Load it button and, when another model is loaded
 that one instead; the header and the box no longer repeat it. Long model names keep their start and
 their end. A chat that has grown too long shows a calm notice whose main button summarises it into
 a new chat."
+
+CHANGELOG.md, 0.5.0, Known limits (B3.1-4):
+"**One Linux check of the model line no longer runs.** The automatic Linux run checked the line
+beside the model's name by pressing Load there. That Load is now on the card above the message box,
+so the check skips until it is taught to press the card's Load it."
 
 ### Screens
 
@@ -1178,8 +1229,10 @@ landed when B3.3 runs; the list is then shown at every size), and added to `NOT_
 - `b3-notloaded` (B3.1): `?loaded=none`, "Lisbon in March: 4-day plan": the card with Load it only.
 - `b3-other` (B3.1): "Lisbon in March: 4-day plan" (Qwen3-8B loaded, as the mock is): the card with
   "Use Qwen3-8B-Q4_K_M.gguf instead"; the header's three dots.
-- `b3-cut` (B3.2): "Vulkan or ROCm on a 7600?" (Qwen3-8B loaded): the long name cut in the middle in
-  the card and in the header chip, the other model in the link; the too-long notice above.
+- `b3-cut` (B3.2): `?approval=fullAccess`, "Vulkan or ROCm on a 7600?" (Qwen3-8B loaded): the long
+  name cut in the middle in the card and in the header chip, the other model in the link; the
+  too-long notice above. Full access puts the header's widest buttons (Full access, Whole computer)
+  beside the quiet line and the cut chip, so this screen proves the file's header rule for B3.
 - `b3-toolong` (B3.3): `?loaded=long`, "Vulkan or ROCm on a 7600?": the chat's model is the loaded
   one, so no card; the amber notice with Summarise as the main button and the two links.
 
@@ -1187,12 +1240,20 @@ The mock flag, read in `e2e/preview/mock/ipc.ts`'s `runtime_status` case (`:1229
 `data.ts`: `?loaded=none` answers `RUNTIME` with `state: "stopped"`, `modelPath`, `modelName`,
 `nCtx` and `speedTps` null; `?loaded=long` answers it with `modelPath` the long-named model
 (`MODEL_OPTIONS[2]`'s path) and its file name as `modelName`. B3.1 adds `none`, B3.3 adds `long`;
-if both lanes run at once, the second merge keeps both values.
+if both lanes run at once, the second merge keeps both values. D3.2b later adds `?unloaded=idle`
+and `?unloaded=user` to the same `runtime_status` case (`docs/dev/0.5.0/added/engine.md` 4.4):
+each flag only changes the answer, a screen sets at most one of `loaded` and `unloaded`, and the
+D3.2b merge keeps B3's two values beside its own.
 
 Checks on these screens, using B1.1-7's `header: { max, see }` (B3.1 and later):
 - `header.max`: 50 px at 720 and 1024, 112 px at 1200 (B1's limits; B2.1 later lowers the wide one).
 - A new mark `gate` (B3.1, in the same mark table): `[data-model-gate]` wholly inside the viewport,
-  and the box's `textarea` visible. `see: ["gate"]` on `b3-notloaded`, `b3-other` and `b3-cut`.
+  and the box's `textarea` visible. `see: ["gate"]` on `b3-notloaded` and `b3-other`;
+  `see: ["gate", "approval", "whole"]` on `b3-cut` (at every size, 720x480 included).
+- The Cloud mark: a chat on a cloud model never shows the card or the quiet line, so B3's only
+  change beside the Cloud mark is the chip's CutName. B3.2-2 re-takes B1's `b1-compact-full` and
+  `b1-compact-panel-full` (Full access and a cloud model, `see` approval, whole and cloud) with
+  `--strict` after the chip change, rather than adding a B3 copy of them.
 - A new screen option `oneMain: true` (B3.4): after `run`, the page counts `main .btn-primary`
   that are not `[aria-label="Send"]` and not `[type="submit"]` inside a `form`; more than one is
   pushed to `problems`, so `--strict` exits 1. Set on all four `b3-*` screens. B3.4 re-takes
@@ -1258,14 +1319,22 @@ B3.1:
 
 B3.2:
 - `ModelGate.test.tsx`: `it("B3: cuts a long file name in its middle, keeps the whole name as its title and for a screen reader")`:
-  a 66-character name (the mock's long one) and the room of 40: the drawn part starts with
+  a 64-character name (the mock's long one) and the room of 40: the drawn part starts with
   "Qwen3-Co", ends with "Q5_K_M.gguf" and holds "…"; the `[data-cut="gate"]` line's `title` is the
   whole name; the `sr-only` copy is the whole name. Also the link with a long other name.
+- `ModelGate.test.tsx`: `it("B3: the tooltip over the other model's name in Use X instead is the link's own")`:
+  a long other name; `closest("[title]")` from its drawn part is the button, whose `title` is
+  `continueHint(<whole name>)`; the `[data-cut="gate-other"]` line has no `title`.
+- `src/components/studio/CutName.test.tsx` (new): `it("B3: the line's title is the whole name by
+  default, the given text when given, and none when null")`.
 - `src/components/ModelPicker.test.tsx`: `it("B3: the chip cuts a long name in its middle, whole in its tooltip")`.
   And "keeps room for about 12 characters ..." (`:94-128`) is retargeted: `min-w-[9.75rem]` and
   the `title` assertions stay; the text and `line-clamp-1 break-all` assertions become: the
   `[data-model-name]` line is `[data-cut="chip"]`, its drawn part starts with "Qwen3-Coder" and
   ends with ".gguf", and its `title` is the whole name.
+  `it("B3: over a catalog model's name, the tooltip is still the file's name")`: a model with a
+  catalog name; from the drawn name, `closest("[title]")` has the file's name as its `title` (the
+  button's own `title` is not enough: it reads the same before and after, `:248-252`).
   `ModelPicker.list.test.tsx:209` (a short name) stays green unchanged.
 
 B3.3:
@@ -1307,14 +1376,14 @@ B3.3 (B3.3-1, -2) and B3.4 (B3.4-1, -2).
 | B3.1-1 | `gateShows`; the card (NOTICE_CARD, tile, Load it, the link); `LINK_BUTTON`; the new words; the ModelGate and words tests (new and retargeted) | T2 | S | The ModelGate and words tests pass; `gateShows` is the only show test in ModelGate |
 | B3.1-2 | RuntimeIndicator `quiet` (wide, and compact with B1.1's chip); its three tests | T2 | S | The three tests pass; every existing RuntimeIndicator test green unchanged |
 | B3.1-3 | ChatView: `gate`, `quiet={gate}` in both headers, the placeholder's `gate` branch; the ChatView.unloaded, queue and send tests; remove the four old words after grep | T2 | S | The new and retargeted tests pass; `grep -rn "notLoadedBox\|continueWith" src` finds nothing; the whole vitest suite green |
-| B3.1-4 | Linux probes: `p_header_layout`'s elsewhere check, `p_model_settings`'s placeholder and Load it, `p_fine_control`'s comment | T2 | S | `python3 -m py_compile e2e/scripted_agent.py` passes; the PR says the probes were not run (Linux only) |
+| B3.1-4 | Linux probes: `p_header_layout`'s elsewhere check, `p_model_settings`'s placeholder and Load it, `p_fine_control`'s comment; the CHANGELOG Known limits entry on `p_fine_control` | T2 | S | `python3 -m py_compile e2e/scripted_agent.py` passes; the PR says the probes were not run (Linux only); `python3 -I scripts/docs_test.py` passes |
 | B3.1-5 | Preview: `?loaded=none`, the `gate` mark, `b3-notloaded` and `b3-other`, the `b3-` NOT_STUDIO line, README; CHANGELOG entry (card and placeholder sentences) | T2 | S | 12 shots (2 x 3 sizes x 2 themes) with `--strict`, exit 0, looked at: one card, no "Not loaded · Load", the placeholder, header within its limit |
-| B3.2-1 | CutName in the card (two marks) and the header chip; the ModelGate and ModelPicker tests (new and retargeted) | T2 | S | The tests pass; the chip keeps `min-w-[9.75rem]`, its `aria-label` and its `title` |
-| B3.2-2 | `p_header_layout`'s name check reads the drawn part; `b3-cut` screen; CHANGELOG sentence on names | T2 | S | `py_compile` passes; 6 shots with `--strict`, the name cut in the middle in card and chip at 720 and 1024 |
+| B3.2-1 | CutName's `title` prop; CutName in the card (two marks, the link's with `title={null}`) and the header chip (`title={shownTitle}`); the CutName, ModelGate and ModelPicker tests (new and retargeted) | T2 | S | The tests pass, the two tooltip tests included; the chip keeps `min-w-[9.75rem]`, its `aria-label` and its `title`; every existing Studio and Models CutName test green unchanged |
+| B3.2-2 | `p_header_layout`'s four name reads (`:6778-6781`) and its tooltip check (`:6952`) take the drawn part and the whole name; `b3-cut` screen (`?approval=fullAccess`, `see` gate, approval, whole); re-take `b1-compact-full` and `b1-compact-panel-full`; CHANGELOG sentence on names | T2 | S | `py_compile` passes; 6 `b3-cut` shots with `--strict`, exit 0, the name cut in the middle in card and chip at 720 and 1024, Full access and Whole computer visible at 720x480; the B1 `-full` shots re-taken with `--strict`, exit 0 |
 | B3.3-1 | ErrorBanner `children`; MessageItem `tone` and `errorActions`; MemoryErrorActions `main`, order and links; ChatView passes `errorActions`; the MessageItem, MemoryErrorActions, ErrorBanner tests and ChatView.test's mock | T2 | S | The new and retargeted tests pass; ChatView.test's memory-error tests green unchanged but for the mock |
 | B3.3-2 | Preview: `?loaded=long`, `b3-toolong` (and the `b3-` NOT_STUDIO line if B3.1-5 has not landed), README; CHANGELOG sentence on the notice | T2 | S | 6 shots with `--strict`, exit 0: amber notice, Summarise main, two links, Regenerate unchanged |
 | B3.4-1 | `main={!gate}`; ErrorBanner `action.secondary`; Continue's `secondary`; the ChatView and ErrorBanner tests | T1 | S | The two tests pass; the whole vitest suite green |
-| B3.4-2 | Preview: the `oneMain` option, set on every `b3-*` screen; re-take `b3-cut` and `b3-toolong` | T2 | S | `--strict` exit 0 with `oneMain` on; a deliberate second main button (tried locally, not committed) makes it exit 1 with the screen named |
+| B3.4-2 | Preview: the `oneMain` option, set on every `b3-*` screen; re-take `b3-cut` and `b3-toolong`. A T2 step inside plan task B3.4, which is T1 (`docs/dev/0.5.0/plan.md:300`), and beyond the kit's vitest-only check for B3.4: run by the T2 builder (a sub-task's tier wins), see Risks 17 | T2 | S | `--strict` exit 0 with `oneMain` on; a deliberate second main button (tried locally, not committed) makes it exit 1 with the screen named |
 
 Tiers: T1 x1, T2 x10, T3 x0, T4 x0. B3.1 needs B1.1 (the compact header and its preview helpers);
 B3.2 needs B3.1; B3.3 needs nothing but this design; B3.4 needs B3.1 and B3.3.
@@ -1350,7 +1419,15 @@ Places where the planning notes and today's code differ, with the fix used above
    name; the whole name reaches a screen reader as the button's description (its `title`). The
    kit's "what a screen reader reads" holds as a description for the chip and as the name in the
    card. Changing the chip's name is not worth 24 edits; VoiceOver and NVDA reading it is an owner
-   hand check.
+   hand check. For a catalog model the description is the file's name, so a long catalog name is
+   read whole by neither (rare: catalog names are short).
+   **Nested tooltips.** CutName puts `title={full}` on its own line (`CutName.tsx:47`), and the
+   nearest `title` wins on hover. Inside the chip (`title={shownTitle}`, `ModelPicker.tsx:137`)
+   that would change the tooltip over a catalog model's name from the file's name to the catalog
+   name; inside Use X instead (`title={continueHint}`) it would hide the link's hint over the name.
+   A test that reads the button's own `title` (`ModelPicker.test.tsx:248-252`) stays green either
+   way. Fix: CutName's optional `title` prop (B3.2), `shownTitle` in the chip and `null` in the
+   link, and two tests that read `closest("[title]")` from the drawn name.
 7. **More probes than `p_header_layout` read the not-loaded line**: `p_model_settings`
    (`e2e/scripted_agent.py:4530-4543`) and `p_fine_control` (`:6372-6385`, `:6456-6463`). B3.1-4
    covers all three.
@@ -1358,7 +1435,7 @@ Places where the planning notes and today's code differ, with the fix used above
    (`ModelPicker.tsx:88-105`), and the code removed a second dot beside the chip on purpose
    (`RuntimeIndicator.tsx:412-413`). Fix: no second dot; the chip's dot is the status dot, and the
    state words stay for a screen reader (`sr-only`) and in the `title`.
-9. **The mock already has a too-long message** (`chats.ts:186-191`, `:258`, chat 5), so B3.3 does
+9. **The mock already has a too-long message** (`TOO_LONG`, `chats.ts:187-192`, `:258`, chat 5), so B3.3 does
    not edit `chats.ts` (the backup-undo plan's note that B8.1 waits for B3.3's `chats.ts` edit is
    moot). Chat 5 is on the long-named model, not loaded by default, so it shows the card too: the
    screen with Summarise as the main button needs `?loaded=long`, and the same chat without it
@@ -1387,6 +1464,20 @@ Places where the planning notes and today's code differ, with the fix used above
     cantOpen, switching && !pressed)` inside ModelGate only; ChatView's `gate` (the header's
     quiet, the placeholder) keeps plain `switching`, so the header shows the load while the card
     shows its progress.
+16. **D3.2b draws an idle unload differently** (`docs/dev/0.5.0/added/engine.md:584-593`): after an
+    idle unload the header names the minutes and keeps its Load, and the box stays usable (Send
+    loads first); after a manual unload the box stays disabled. B3.1 makes every `stopped` state
+    quiet, with the card and `loadToContinue`, which is wrong for an idle unload. Fix: the rule in
+    B3.1 ("The rule for an unload"): B3 is for a manual unload and a never-loaded chat; D3.2b,
+    which depends on B3.1, B3.3 and B3.4 and so lands after them, adds the idle case as one
+    condition in `gateShows` on the runtime's `unload_reason`, and draws the not-quiet line
+    itself. B3 does not build the idle case: the field does not exist yet. D3.2b's `?unloaded=idle|user` share the `runtime_status`
+    mock case with B3's `?loaded=none|long` (Screens).
+17. **B3.4-2 is a T2 step in a T1 plan task** (`docs/dev/0.5.0/plan.md:300`: B3.4 is T1,
+    small-task). The plan's B3.4 asks only for the jsdom count; the preview's `oneMain` check is
+    added because the card sits outside the scroller and only real layout proves what shows. The
+    sub-task's tier wins: B3.4-1 runs on small-task, B3.4-2 on the builder. If the release runs
+    plan task B3.4 as one run, that run is the T2 builder's.
 
 Open questions: none for the owner. Hand checks only the owner can do: the real window on Windows
 and on the Mac (Unload from the Model menu, press Load it, the card goes; another model loaded,
