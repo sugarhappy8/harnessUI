@@ -12,8 +12,10 @@ keeps it, and CHANGELOG.md's 0.1.0 entry must say what Studio adds, local first.
 README.md, SECURITY.md and ARCHITECTURE.md say about Voice (0.3.0: the consent statement, the
 AI label, the loopback rule, what never leaves the computer, the files of its section) and the
 preview harness's Voice flags are checked against the code, and so is what they say about Talk
-(0.4.1: what it keeps, its limits, the files of its section, no new backend command). A failure
-names the sentence to correct.
+(0.4.1: what it keeps, its limits, the files of its section, no new backend command). The text
+written for the website in 0.5.0 (docs/dev/0.5.0/a9-website-wording.md: the microphone, Talk,
+the speech model, undo) may say only what SECURITY.md's sections on speaking instead of typing
+and on Talk say. A failure names the sentence to correct.
 
     python3 -I scripts/docs_test.py
 
@@ -968,6 +970,32 @@ def named_paths(text: str) -> list[str]:
     ]
 
 
+def quoted_blocks(rel: str) -> dict[str, list[str]]:
+    """The block quotes of a Markdown file, by the heading each sits under (the heading's words,
+    without its `#`s). Lines that start with `>` and follow one another are one block, made flat.
+    A file of wording meant for another place keeps the text to paste in block quotes and its
+    instructions outside them."""
+    found: dict[str, list[str]] = {}
+    heading = ""
+    block: list[str] = []
+
+    def close() -> None:
+        if block:
+            found.setdefault(heading, []).append(flat(" ".join(block)))
+            block.clear()
+
+    for line in read(rel).splitlines():
+        if line.startswith(">"):
+            block.append(line[1:])
+            continue
+        close()
+        title = re.match(r"#{1,6} +(.+)", line)
+        if title:
+            heading = title.group(1).strip()
+    close()
+    return found
+
+
 class VoiceDocs(unittest.TestCase):
     """What the docs say about Voice (0.3.0) is what its code does and names only what exists:
     the consent statement, the AI label and the loopback rule are read from the code; each of
@@ -1596,6 +1624,148 @@ class TalkDocs(unittest.TestCase):
         self.assertIn("### Known limits", entry)
         self.assertIn("not been tried with a real microphone", entry)
         self.assertIn("Headphones", entry)
+
+
+class WebsiteWording0_5_0Docs(unittest.TestCase):
+    """0.5.0 A9: the text for the website's privacy policy, terms and home page about the
+    microphone, Talk, the speech model and undo (docs/dev/0.5.0/a9-website-wording.md) says only
+    what the app does. Each claim is pinned to the words of SECURITY.md that back it, in its
+    sections on speaking instead of typing and on Talk, found by heading and sentence and not by
+    line number, so other edits to SECURITY.md do not move the pin; the names the text uses are
+    the app's own. Only the file's block quotes are text for the website; the rest is
+    instructions, and is not checked."""
+
+    WORDING = "docs/dev/0.5.0/a9-website-wording.md"
+    SPEAKING = "SECURITY.md, " + DictationDocs.PARTS["SECURITY.md"].lstrip("# ")
+    TALK = "SECURITY.md, " + TalkDocs.PARTS["SECURITY.md"].lstrip("# ")
+
+    def says(self, where: str, text: str, *phrases: str) -> None:
+        """`text` holds each of `phrases`; a failure names the one it lacks, not the whole text."""
+        for phrase in phrases:
+            if phrase not in text:
+                self.fail(f"{where} should say {phrase!r}")
+
+    def says_not(self, where: str, text: str, *phrases: str) -> None:
+        for phrase in phrases:
+            if phrase in text:
+                self.fail(f"{where} must not say {phrase!r}")
+
+    def paste(self, heading: str) -> str:
+        """The text to paste under the one heading of the wording file that starts with `heading`."""
+        self.assertTrue((ROOT / self.WORDING).is_file(), f"{self.WORDING} does not exist")
+        blocks = quoted_blocks(self.WORDING)
+        titles = [title for title in blocks if title.startswith(heading)]
+        self.assertEqual(
+            len(titles), 1, f"{self.WORDING}: expected one heading starting {heading!r} with a block quote, found {len(titles)}"
+        )
+        return " ".join(blocks[titles[0]])
+
+    def security(self, heading: str) -> str:
+        """A section of SECURITY.md, flat, without its bold marks."""
+        return doc_section("SECURITY.md", heading).replace("**", "")
+
+    def test_the_0_5_website_wording_matches_the_app(self):
+        speaking = self.security(DictationDocs.PARTS["SECURITY.md"])
+        talk = self.security(TalkDocs.PARTS["SECURITY.md"])
+        privacy = self.paste("The microphone and Talk")
+        model = self.paste("The speech model")
+        terms = self.paste("Talk sends what it heard")
+
+        with self.subTest("the microphone is open only while recording, or in Talk"):
+            self.says(
+                self.SPEAKING,
+                speaking,
+                "asked for only when you press the button or hold the keys, and let go as soon as the recording ends",
+            )
+            self.says(
+                self.TALK,
+                talk,
+                "open only while Talk is on and not paused (or while the mic button records; the two never use it at once)",
+            )
+            self.says(self.WORDING, privacy, "open only while you are recording", "microphone button or its keyboard shortcut", "while Talk is on")
+            # The button starts on one click and stops on the next; only the keys are held.
+            self.says("src/lib/words.ts", read("src/lib/words.ts"), 'listeningHint: "Click again, or let go of the keys, to finish.')
+            self.says_not(self.WORDING, privacy, "hold the microphone button")
+
+        with self.subTest("sound is kept in memory only: thrown away, never saved or sent"):
+            self.says(
+                self.SPEAKING,
+                speaking,
+                "Recordings are not kept.",
+                "Nothing is written to disk.",
+                "The sound is held in memory from the press until the words come back, then dropped.",
+                "No transcript is kept.",
+            )
+            self.says(
+                self.TALK,
+                talk,
+                "keeps no audio and no transcript",
+                "The sound is never written to disk or sent anywhere.",
+                "Each stretch of speech is held in memory until its words come back from the speech engine on 127.0.0.1, then dropped.",
+            )
+            self.says(self.WORDING, privacy, "turned into text on your computer", "the sound is thrown away", "never saved or sent anywhere")
+
+        with self.subTest("only the message is kept, and a cloud model gets it like typing"):
+            self.says(
+                self.TALK,
+                talk,
+                "The words are sent as a chat message and kept like anything you type; no transcript is kept anywhere else.",
+                "which is a cloud company if the chat uses one",
+            )
+            self.says(self.WORDING, privacy, "Only the message that results is kept", "like a message you typed", "cloud model", "as typing would")
+
+        with self.subTest("the speech model comes from Hugging Face, once, and then works offline"):
+            entry = next(iter(json.loads(read("catalog/models.json"))["dictation"].values()))
+            self.says(
+                self.SPEAKING,
+                speaking,
+                f"{entry['name']} is a one-time download in Voice → Get models",
+                "Recording and turning speech into text send nothing.",
+            )
+            # SECURITY.md points at ARCHITECTURE.md 13.6 for where the download goes.
+            row = paragraph(section("### 13.6 Network use"), "| Speaking instead of typing (0.4.0) |")
+            self.says("ARCHITECTURE.md 13.6, the speech model's row", row, "`huggingface.co`", "on a click", "loopback only")
+            self.assertEqual(rust_str("crates/models/src/hf.rs", "OFFICIAL_ENDPOINT"), "https://huggingface.co")
+            self.assertRegex(entry["repo"], r"^[\w.-]+/[\w.-]+$", "the speech model's catalog entry names a Hugging Face repository")
+            self.says(self.WORDING, model, "downloaded once from Hugging Face", "microphone or Talk", "then used offline")
+
+        with self.subTest("Talk sends what it heard without a check, and an approval takes a click"):
+            self.says(
+                self.TALK,
+                talk,
+                "sends what you said as a message when you stop talking",
+                "Words are sent without a check.",
+                "Unlike the mic button, which puts the words in the box for you to check, Talk sends what it heard.",
+                "Anything said near the computer while Talk listens can reach the chat's model",
+                "Approvals are never answered by voice.",
+                "Nothing Talk hears can answer a card",
+            )
+            self.says(self.SPEAKING, speaking, "The words go into the box for you to check; nothing is sent by itself.")
+            self.says(self.WORDING, terms, "Talk sends what it heard", "without showing it to you first", "Check what was sent", "only a click answers it")
+            # The two modes it names are the app's own labels.
+            for mode in ("Allow all", "Full access"):
+                self.says("src/components/AllowAllButton.tsx", read("src/components/AllowAllButton.tsx"), f'label: "{mode}"')
+                self.says(self.WORDING, terms, mode)
+
+    def test_the_0_5_website_wording_uses_the_apps_names_and_says_nothing_of_signing(self):
+        words = read("src/lib/words.ts")
+        home = self.paste("Undo, the microphone and Talk")
+        for line, app in (
+            ("Undo a reply's file changes.", 'button: "Undo file changes",'),
+            ("Speak instead of typing.", 'speak: "Speak instead of typing",'),
+            ("Talk back and forth with the model.", 'button: "Talk with the model",'),
+        ):
+            with self.subTest(line):
+                self.says(self.WORDING, home, line)
+                self.says(f"src/lib/words.ts (the home-page line {line!r} names the feature as the app does)", words, app)
+        # The three lines that called the app a 0.0.x test build say it is an early release, and
+        # say nothing of code signing: the website's own line about that is the owner's to change
+        # once it stops being true.
+        for heading in ("FAQ: early releases", "Download dialog: early releases", "Versions before 1.0"):
+            with self.subTest(heading):
+                line = self.paste(heading)
+                self.assertIn("early release", line.lower(), heading)
+                self.assertNotRegex(line, r"(?i)signed|notari[sz]|0\.0\.x|test build", heading)
 
 
 if __name__ == "__main__":
