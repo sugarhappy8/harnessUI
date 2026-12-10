@@ -389,6 +389,17 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// How many chats there are: the ones `list_chats` returns without a search (archived chats only
+/// when `include_archived`).
+fn count_chats(conn: &Connection, include_archived: bool) -> Result<u64, StoreError> {
+    let sql = if include_archived {
+        "SELECT count(*) FROM chats"
+    } else {
+        "SELECT count(*) FROM chats WHERE archived = 0"
+    };
+    Ok(conn.query_row(sql, [], |r| r.get(0))?)
+}
+
 /// Quotes user text as one FTS5 phrase, so operators and punctuation are literal.
 fn fts_phrase(query: &str) -> String {
     format!("\"{}\"", query.replace('"', "\"\""))
@@ -672,6 +683,12 @@ impl Store {
     /// (see [`ListChats::query`]).
     pub async fn list_chats(&self, req: ListChats) -> Result<Vec<ChatSummary>, StoreError> {
         self.call(move |c| list_chats(c, req)).await
+    }
+
+    /// How many chats there are: the ones [`Store::list_chats`] returns with no search (archived
+    /// chats are counted only when `include_archived`).
+    pub async fn count_chats(&self, include_archived: bool) -> Result<u64, StoreError> {
+        self.call(move |c| count_chats(c, include_archived)).await
     }
 
     /// Changes a chat's title.
@@ -1224,6 +1241,37 @@ mod tests {
             .expect("list all");
         assert_eq!(everything.len(), 3);
         assert!(everything.iter().any(|c| c.id == third));
+    }
+
+    /// [0.5.0 A6] The chat list says how many chats there are (the search box shows the number),
+    /// and the number is the list's own: archived chats are left out unless asked for.
+    #[tokio::test]
+    async fn count_chats_counts_unarchived_by_default() {
+        let store = Store::open_in_memory().expect("open");
+        assert_eq!(store.count_chats(false).await.expect("none yet"), 0);
+        assert_eq!(store.count_chats(true).await.expect("none yet, all"), 0);
+        let first = chat(&store, "first").await;
+        let second = chat(&store, "second").await;
+        chat(&store, "third").await;
+        store
+            .update_chat(
+                second,
+                ChatPatch {
+                    archived: Some(true),
+                    ..ChatPatch::default()
+                },
+            )
+            .await
+            .expect("archive");
+        assert_eq!(store.count_chats(false).await.expect("count"), 2);
+        assert_eq!(store.count_chats(true).await.expect("count all"), 3);
+        // The same chats the list shows.
+        let listed = store.list_chats(ListChats::default()).await.expect("list");
+        assert_eq!(listed.len(), 2);
+        // It follows a delete.
+        store.delete_chat(first).await.expect("delete");
+        assert_eq!(store.count_chats(false).await.expect("after delete"), 1);
+        assert_eq!(store.count_chats(true).await.expect("after delete, all"), 2);
     }
 
     #[tokio::test]
