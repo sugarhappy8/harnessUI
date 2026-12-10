@@ -2310,3 +2310,13 @@ describe("[0.5.0 B20.3] the shortcut words", () => {
     }
   });
 });
+
+describe("Backend downloads' words (0.5.0 D5.1)", () => {
+  it("says which engine is usually faster, in plain words", async () => {
+    const { PACKS } = await import("./words");
+    expect(PACKS.rocmVsVulkan).toBe(
+      "Vulkan is usually faster for replies on this card; ROCm mostly helps long prompts and Inkling 2.",
+    );
+    plain(PACKS.rocmVsVulkan);
+  });
+});
