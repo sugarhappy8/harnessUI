@@ -1017,14 +1017,17 @@ describe("a reply cut off part-way (0.5.0 A3.2)", () => {
     });
   }
 
-  function shown(m: MessageDto, over: { isLastAssistant?: boolean; busy?: boolean; onContinue?: () => void } = {}) {
+  function shown(
+    m: MessageDto,
+    over: { isLastAssistant?: boolean; busy?: boolean; onContinue?: () => void; onRegenerate?: (id: number) => void } = {},
+  ) {
     act(() => {
       render(
         <MessageItem
           message={m}
           isLastAssistant={over.isLastAssistant ?? true}
           busy={over.busy ?? false}
-          onRegenerate={() => undefined}
+          onRegenerate={over.onRegenerate ?? (() => undefined)}
           onEditResend={async () => true}
           onSwitchBranch={() => undefined}
           onContinue={over.onContinue}
@@ -1090,5 +1093,21 @@ describe("a reply cut off part-way (0.5.0 A3.2)", () => {
     expect(screen.getByRole("alert").textContent).toContain("The key was refused.");
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+  });
+
+  it("starts the reply again from the box's Regenerate", () => {
+    const onRegenerate = vi.fn();
+    shown(reply(), { onContinue: vi.fn(), onRegenerate });
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+    expect(onRegenerate).toHaveBeenCalledWith(13);
+  });
+
+  it("offers no Continue when nothing can ask for the rest, and keeps Regenerate under the reply", () => {
+    // Without onContinue there is nothing for a Continue to do: the box stays plain, and the
+    // reply's own row keeps its Regenerate.
+    shown(reply());
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("The reply was cut off");
+    expect(screen.getAllByRole("button", { name: "Regenerate" })).toHaveLength(1);
   });
 });

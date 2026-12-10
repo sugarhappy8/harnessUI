@@ -424,9 +424,9 @@ export const MessageItem = memo(function MessageItem(props: Props) {
 
   if (m.role !== "assistant") return null;
   const canRegenerate = props.isLastAssistant && !props.busy;
-  // [0.5.0 A3.2] The newest reply, cut off part-way, with no reply running: its box offers Continue
-  // and Regenerate, so the reply's own row does not repeat Regenerate.
-  const offersContinue = canRegenerate && m.error?.code === "cut_off";
+  // [0.5.0 A3.2] The newest reply, cut off part-way, with no reply running and a way to continue
+  // it: its box offers Continue and Regenerate, so the reply's own row does not repeat Regenerate.
+  const offersContinue = canRegenerate && m.error?.code === "cut_off" && props.onContinue !== undefined;
   // [0.3.0 W4] A finished reply with words can be read aloud.
   const canRead = m.text !== "" && m.status !== "streaming";
 

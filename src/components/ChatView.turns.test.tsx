@@ -316,6 +316,26 @@ describe("a reply cut off part-way (0.5.0 A3.2)", () => {
     expect(fixtures.continueSeen.length).toBeGreaterThan(0);
     for (const seen of fixtures.continueSeen) expect(seen).toBe(first);
   });
+
+  it("hands the keyboard to the message box when Continue is pressed, as Regenerate does", async () => {
+    // Continue removes its own button while the reply runs, so the focus must not fall to the page.
+    const cut: MessageDto = {
+      ...message(2, "assistant", "The first part of the answer"),
+      status: "error",
+      error: { code: "cut_off", message: "The reply was cut off.", nextStep: "Choose Continue.", details: "" },
+    };
+    start(chat(1, "Install the toolchain", [message(1, "user", "Install the toolchain"), cut]));
+    const focus = vi.fn();
+    window.addEventListener("app:focus-input", focus);
+    try {
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+      });
+      expect(focus).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("app:focus-input", focus);
+    }
+  });
 });
 
 describe("a reply running in another chat", () => {

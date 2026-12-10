@@ -2014,7 +2014,7 @@ export const CHAT_WORDS = {
   /** [0.4.0 A3] The visible word on the Regenerate button. */
   regenerate: "Regenerate",
   /** [0.5.0 A3.2] The visible word on the Continue button under the newest reply that was cut off
-   *  part-way (and on the chat's own stepped-limit notice): it asks the model for the rest. */
+   *  part-way (and on the chat's own step-limit notice): it asks the model for the rest. */
   continue: "Continue",
   /** [0.4.0 A3] What the memory errors offer besides Model settings. */
   tooLong: {
