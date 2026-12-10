@@ -915,6 +915,14 @@ def p_errors(c, notes):
         if label == "401":
             assert "API key" in last["error"]["nextStep"], last["error"]
         if label == "dropped":
+            # [0.5.0 A3] A stream that breaks after some text is "cut off", in its own words, with
+            # the advice naming Continue (the fake endpoint is a server, so the advice for a
+            # server) and the provider's own message kept in the details.
+            error = last["error"]
+            assert error["code"] == "cut_off", error
+            assert error["message"] == "The reply was cut off: the connection to the server was lost.", error
+            assert "Continue" in error["nextStep"], error
+            assert error["details"], f"the original message was not kept in the details: {error}"
             assert "partial reply" in (last.get("text") or ""), "the text streamed before the drop was lost"
         if label == "no-finish":
             assert last.get("status") == "complete" and "cut short" in s.page_text(), s.page_text()[-300:]

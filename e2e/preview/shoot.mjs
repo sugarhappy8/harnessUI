@@ -729,6 +729,18 @@ const TALK_STATES = [
     },
   })),
   {
+    // [0.5.0 A8.1] Talk heard a short "Okay" and dropped it as made up: the notice shows in place
+    // of the line for 2.5 s, on screen only.
+    id: "t-notcaught",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.evaluate(() => window.__preview.showTalk("notCaught"));
+      await settle(page, 900);
+    },
+  },
+  {
     id: "t-hearing-still",
     still: true,
     run: async (page) => {
@@ -1028,6 +1040,48 @@ for (const state of ZOOM_STATES) {
   }
 }
 for (const screen of SCREENS) if (screen.id.startsWith("e1-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 E1.3] The dark borders (--border, --border-strong): the chat, Settings and a card list
+// (Get models' catalog cards), at the three sizes, in both themes. `--only 'e13-*'`, before and
+// after the change, so the lines can be compared. The chat and Settings are not Studio's own.
+const E13_SCREENS = [
+  {
+    id: "e13-chat",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 1000);
+    },
+  },
+  {
+    id: "e13-settings",
+    run: async (page) => {
+      await open(page);
+      await openAppSettings(page);
+      await settle(page, 700);
+    },
+  },
+  {
+    id: "e13-cards",
+    run: async (page) => {
+      await open(page);
+      await openLocalModels(page);
+      await mainToTop(page);
+      await settle(page, 300);
+    },
+  },
+];
+for (const size of TALK_SIZES) {
+  for (const screen of E13_SCREENS) {
+    SCREENS.push({
+      id: `${screen.id}-${size.tag}`,
+      name: `${screen.id}-${size.tag}`,
+      viewport: size.viewport,
+      run: screen.run,
+    });
+  }
+}
+for (const screen of SCREENS) if (/^e13-(chat|settings)-/.test(screen.id)) NOT_STUDIO.add(screen.id);
 
 /** Sideways scroll and body share, read in the page. */
 const measure = (page) =>
