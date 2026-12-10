@@ -6,7 +6,7 @@ import { runningCount, useStudio } from "../store/studio";
 import { APP_NAME } from "../lib/app";
 import { dayGroup } from "../lib/format";
 import { isMac } from "../lib/shortcut";
-import { SECTION_TABS, SIDEBAR_WORDS, STUDIO_NAV, VOICE_NAV, backendWords, studioButtonLabel } from "../lib/words";
+import { DELETE_CHAT, SECTION_TABS, SIDEBAR_WORDS, STUDIO_NAV, VOICE_NAV, backendWords, studioButtonLabel } from "../lib/words";
 import { localModelName, runtimeModelText } from "../lib/modelName";
 import { BrandMark } from "./Brand";
 import { visiblePath } from "./FolderChip";
@@ -535,15 +535,14 @@ export function Sidebar(props: {
             }}
           >
             <AlertDialog.Title className="mb-2 text-base font-semibold">
-              Delete this chat?
+              {DELETE_CHAT.title}
             </AlertDialog.Title>
             <AlertDialog.Description className="mb-4 text-fg-muted">
-              Its messages are removed from this computer. This cannot be
-              undone.
+              {DELETE_CHAT.body}
             </AlertDialog.Description>
             <div className="flex justify-end gap-2">
               <AlertDialog.Cancel className={SECONDARY_BUTTON}>
-                Cancel
+                {DELETE_CHAT.cancel}
               </AlertDialog.Cancel>
               <AlertDialog.Action
                 className={`rounded-lg bg-danger px-3 py-1.5 text-sm font-medium text-danger-fg hover:bg-danger-hover ${FOCUS_RING}`}
@@ -554,7 +553,7 @@ export function Sidebar(props: {
                   deleteChat(confirmDelete).catch(fail);
                 }}
               >
-                Delete
+                {DELETE_CHAT.confirm}
               </AlertDialog.Action>
             </div>
           </AlertDialog.Content>

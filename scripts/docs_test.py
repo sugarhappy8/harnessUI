@@ -30,7 +30,11 @@ entitlements (0.5.0 A11: the microphone and nothing else), the hardened runtime 
 and the Info.plist's microphone sentence are checked against the configs, and so is what
 ARCHITECTURE.md and README.md say about them. SECURITY.md, ARCHITECTURE.md, README.md and the 0.5.0
 CHANGELOG entry say what Allow all asks after outside content and that it does not see what a
-script or a build does once it runs (0.5.0 A2.1).
+script or a build does once it runs (0.5.0 A2.1). docs/mcp-guide.md's "Servers that need you to
+sign in" section (0.5.0 C19.1) says that its sign-in folder is not in the keychain and how a Mac
+person finds it, its Troubleshooting table has the row for the 60-second start limit that
+crates/mcp-host sets, its state words are the ones Settings shows, and its links to its own
+headings resolve.
 
     python3 -I scripts/docs_test.py
 
@@ -2294,6 +2298,57 @@ class MeasurementsSheet(unittest.TestCase):
                 for row in rows:
                     cell = [part.strip() for part in row.strip().strip("|").split("|")][setting]
                     self.assertIn("thinking off", cell.lower(), f"{measurement}: a row's Setting must say thinking off: {row}")
+
+
+class McpSignInGuideDocs(unittest.TestCase):
+    """0.5.0 C19.1: docs/mcp-guide.md's "Servers that need you to sign in" section says that
+    mcp-remote keeps its sign-in in the `.mcp-auth` folder, not in the keychain, and how a Mac person
+    finds that hidden folder. The guide's Troubleshooting table has the row for the app's start
+    limit, which is the code's DEFAULT_START_TIMEOUT (60 seconds). Its state words are the ones
+    McpSettings.tsx shows, and every link to one of its own headings must resolve."""
+
+    GUIDE = "docs/mcp-guide.md"
+    SIGN_IN = "## Servers that need you to sign in"
+    TROUBLESHOOTING = "## Troubleshooting"
+
+    def test_the_sign_in_section_warns_about_the_folder(self):
+        text = doc_section(self.GUIDE, self.SIGN_IN)
+        self.assertIn("`.mcp-auth`", text, "the guide names the folder mcp-remote keeps its sign-in in")
+        self.assertIn("not in the keychain", text, "the guide says that sign-in is not in the keychain")
+        self.assertIn("hidden folder on a Mac", text, "a Mac person can find the folder the guide names")
+
+    def test_the_start_limit_has_a_troubleshooting_row_and_is_the_code_default(self):
+        self.assertIn(
+            "pub const DEFAULT_START_TIMEOUT: Duration = Duration::from_secs(60);",
+            read("crates/mcp-host/src/host.rs"),
+            "the 60 seconds the guide names are the code's start limit",
+        )
+        rows = [
+            line
+            for line in read(self.GUIDE).splitlines()
+            if line.startswith("|") and "did not finish starting within 60 seconds" in line
+        ]
+        self.assertEqual(len(rows), 1, "the Troubleshooting table has one row for the 60-second start limit")
+        self.assertIn("Restart", rows[0], "that row tells the person to press Restart")
+
+    def test_the_state_words_are_the_ones_settings_shows(self):
+        self.assertIn('text: "Running"', read("src/components/McpSettings.tsx"), "Settings shows Running")
+        intro = doc_section(self.GUIDE, self.TROUBLESHOOTING)
+        self.assertIn("**Running**", intro, "the guide names the state Settings shows as Running")
+        self.assertNotIn("**Ready**", intro, "Settings never shows Ready")
+
+    def test_every_link_to_the_guide_itself_resolves(self):
+        text = read(self.GUIDE)
+        anchors = {
+            re.sub(r"[^\w\- ]", "", line.lstrip("#").strip().lower()).replace(" ", "-")
+            for line in text.splitlines()
+            if line.startswith("#")
+        }
+        links = re.findall(r"\]\(#([^)]+)\)", text)
+        self.assertTrue(links, "the guide links to its own sections")
+        for link in links:
+            with self.subTest(link):
+                self.assertIn(link, anchors, f"{self.GUIDE} links to #{link}, which is no heading in the guide")
 
 
 if __name__ == "__main__":

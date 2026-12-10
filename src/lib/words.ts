@@ -1232,6 +1232,18 @@ export const SIDEBAR_WORDS = {
   showOlder: "Show older chats",
 } as const;
 
+// 0.5.0 (E2.1), changed in 0.6.0 (E2.5): the delete question in the chat list.
+export const DELETE_CHAT = {
+  title: "Delete this chat?",
+  /** What goes and what stays: the messages go, and the audit log keeps the record of each tool
+   *  the chat used, with what each tool was given. */
+  body:
+    "Its messages are removed from this computer. The audit log in Settings keeps a record of every tool this chat used, including what each tool was given. This cannot be undone.",
+  cancel: "Cancel",
+  /** Stays "Delete" in 0.5.0: the chat tests find the button by that name. */
+  confirm: "Delete",
+} as const;
+
 /** The sidebar button's name, with how many runs are working ("Studio (2 working)"). */
 export function studioButtonLabel(working: number): string {
   return working > 0 ? `${STUDIO_NAV.name} (${working} working)` : STUDIO_NAV.name;
@@ -2000,9 +2012,16 @@ export const CHAT_WORDS = {
       ? `The reply is waiting for your approval: ${what}. The question is at the end of the chat.`
       : `The reply is waiting for ${n} approvals. The newest is ${what}. The questions are at the end of the chat.`;
   },
-  /** [R2-23] Read before each message's text, for a screen reader: who wrote it. */
+  /** [R2-23] Read before each message's text, for a screen reader: who wrote it. [0.5.0 A5] Each
+   *  is a level-2 heading, so the heading keys of a screen reader jump from message to message. */
   you: "You",
   app: APP_NAME,
+  /** [0.5.0 A5] The hidden status line, said once, politely, when this chat's own reply ends: how
+   *  it ended, by the newest reply's own status and error. Opening another chat says nothing. */
+  statusFinished: "Reply finished.",
+  statusStopped: "Reply stopped.",
+  statusCutOff: "Reply cut off.",
+  statusError: (message: string) => `Error: ${message}`,
   /** [R2-21] The names of the blocks that scroll, which the keyboard can reach and scroll. */
   code: "Code",
   /** [WW4] A code block's name with its fence's language, as its head line shows it ("Code,
