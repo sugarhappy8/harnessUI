@@ -20,7 +20,7 @@ For the three runs keep the computer, model, setting, prompt and file the same, 
 
 **The machine block.** For each computer that a table has rows for, run `owner_facts.py`: on the PC, `python -I scripts\owner_facts.py`; on the MacBook, `python3 -I scripts/owner_facts.py`. It prints seven lines in a code block: OS, CPU, RAM, GPU, App, llama.cpp build and Studio engine build. Paste the block as it is printed, its code-block lines included, where its section asks for it. It never prints your name, a path under your home folder or a serial number.
 
-**The columns.** Every table has the same ones: Computer (PC or MacBook), Date, App version, Model (its name and quantization, as the Models screen shows them), Engine (Vulkan, ROCm or Metal for a graphics card; Processor only for the processor), Setting, Run 1, Run 2, Run 3, Median, Lowest and Highest. In Setting, write *memory* and the size chosen under *How much it can remember* (for example, memory 8,192), and any other setting the row changes. Write numbers, names and dates only, never your own texts, pictures or recordings, except the test prompt and seed that M-D asks you to write down.
+**The columns.** Every table has the same ones: Computer (PC or MacBook), Date, App version, Model (its name and quantization, as the Models screen shows them), Engine (Vulkan, ROCm or Metal for a graphics card; Processor only for the processor), Setting, Run 1, Run 2, Run 3, Median, Lowest and Highest. In Setting, write *memory* and the size chosen under *How much it can remember* (for example, memory 8,192), *thinking off* in every row that uses a chat (M-A, M-B, M-C and M-F), and any other setting the row changes. Write numbers, names and dates only, never your own texts, pictures or recordings, except the test prompt and seed that M-D asks you to write down.
 
 **App version** is the version the app itself shows. The App line of the machine block reads the version in the source folder's `src-tauri/tauri.conf.json`, so when the two differ, write the version the app shows.
 
@@ -38,9 +38,9 @@ Set up, the same for every run:
 
 | Computer | Date | App version | Model | Engine | Setting | Run 1 | Run 2 | Run 3 | Median | Lowest | Highest |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| PC | | | | Vulkan | speculative off, memory 8,192 | | | | | | |
-| PC | | | | ROCm | speculative off, memory 8,192 | | | | | | |
-| MacBook | | | | Metal | speculative off, memory 8,192 | | | | | | |
+| PC | | | | Vulkan | speculative off, memory 8,192, thinking off | | | | | | |
+| PC | | | | ROCm | speculative off, memory 8,192, thinking off | | | | | | |
+| MacBook | | | | Metal | speculative off, memory 8,192, thinking off | | | | | | |
 
 ## M-B Reading a long prompt
 
@@ -69,13 +69,13 @@ Unit: tokens per second, from the gauge's tooltip, as in M-A.
 Set up:
 - Attach a text file of 400 lines, each about 40 characters, the same file every run.
 - Ask for the same file back with one change, the same change every run, for example: "Give me the whole file back with the word cat changed to dog on line 12."
-- The same model, thinking and setting as M-A, except *How much it can remember*: choose 32,768 tokens for both computers and write 32,768 in the Setting column. The app gives an attached file a fifth of that memory, about 19,000 characters at this size, which holds the whole file. If the app says part of the file was left out, use 65,536 for both rows instead and write that in the Setting column.
+- The same model, with Thinking off, and the same setting as M-A, except *How much it can remember*: choose 32,768 tokens for both computers and write 32,768 in the Setting column. The app gives an attached file a fifth of that memory, about 19,000 characters at this size, which holds the whole file. If the app says "Only the first part of <file> was sent", use 65,536 for both rows instead and write that in the Setting column.
 - D1 expects n-gram speculation to help this row most.
 
 | Computer | Date | App version | Model | Engine | Setting | Run 1 | Run 2 | Run 3 | Median | Lowest | Highest |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| PC | | | | Vulkan | speculative off, memory 32,768 | | | | | | |
-| MacBook | | | | Metal | speculative off, memory 32,768 | | | | | | |
+| PC | | | | Vulkan | speculative off, memory 32,768, thinking off | | | | | | |
+| MacBook | | | | Metal | speculative off, memory 32,768, thinking off | | | | | | |
 
 ## M-D Studio picture
 
@@ -86,8 +86,9 @@ Unit: seconds, as the run card shows them once the run has finished ("took 42 s"
 Set up:
 - The smallest picture model in Studio's list, the same in every run.
 - One prompt and one seed, the same in every run. Set the seed and lock it, so that the next run keeps it.
+- Leave the picture's size and its Steps (in the Advanced drawer) at the model's defaults, the same in every run.
 - Measure on the MacBook (M5), once before and once after D2. The Studio engine build is in the machine block.
-- Write the prompt and the seed under the table.
+- Write the prompt, the seed, the size and the Steps under the table.
 
 | Computer | Date | App version | Model | Engine | Setting | Run 1 | Run 2 | Run 3 | Median | Lowest | Highest |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -97,6 +98,8 @@ Set up:
 Prompt used:
 
 Seed used:
+
+Size and Steps used:
 
 ## M-E Voice
 
@@ -130,6 +133,7 @@ Unit: seconds from the end of your sentence to the first spoken word (stopwatch)
 
 Set up:
 - Talk needs the speech model, a voice model and a chat model. The Talk panel lists what is missing, with a button for each. Set it up before you measure.
+- Thinking: off, with the Thinking switch in the chat header, as in M-A. Talk sends your words through the open chat, so the switch must be off in that chat.
 - Say "What is the capital of France?" to Talk: the same sentence in every run, three runs. Start the stopwatch when you stop speaking, and stop it when the first spoken word starts.
 - In Settings → Voice, set *Run voice on* to Processor only. Until D8 adds a thread setting, the voice engine uses at most 4 processor threads (half the cores, and at least 1). Write "processor, up to 4 threads" in the Setting column; once D8 adds the setting, write the limit you set.
 - In the Model column, write the three models Talk uses: the chat model, the voice model and the speech model, separated by slashes. In the Engine column, write the engine the chat model runs on: Vulkan or ROCm on the PC, Metal on the MacBook.
@@ -137,15 +141,15 @@ Set up:
 
 | Computer | Date | App version | Model | Engine | Setting | Run 1 | Run 2 | Run 3 | Median | Lowest | Highest |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| PC | | | | Vulkan | processor, up to 4 threads, speakers | | | | | | |
-| PC | | | | Vulkan | processor, up to 4 threads, headphones | | | | | | |
-| MacBook | | | | Metal | processor, up to 4 threads, speakers | | | | | | |
-| MacBook | | | | Metal | processor, up to 4 threads, headphones | | | | | | |
+| PC | | | | Vulkan | processor, up to 4 threads, thinking off, speakers | | | | | | |
+| PC | | | | Vulkan | processor, up to 4 threads, thinking off, headphones | | | | | | |
+| MacBook | | | | Metal | processor, up to 4 threads, thinking off, speakers | | | | | | |
+| MacBook | | | | Metal | processor, up to 4 threads, thinking off, headphones | | | | | | |
 
 ## Notes
 
 - The three runs of one row share the computer, the app version, the model, the engine, the setting, the prompt or text, and the file. The one part that changes from run to run is M-B's first line, as its set-up says.
 - Two rows are compared only when they differ in the one thing under test (a setting, an engine, or the app version or llama.cpp build), with the computer, model, prompt and file the same. A new app version or a new llama.cpp build is a new row.
 - How much it can remember is saved for each model. M-B and M-C set their own sizes, so choose 8,192 again before the next M-A run.
-- A run you stopped by mistake, or that the computer interrupted (it slept, or the model crashed), is not a run: take it again and write only the three good ones.
+- A run you stopped by mistake, or that the computer interrupted (it slept, or the model crashed), is not a run: take it again and write only the three good ones. In M-B, a retaken run needs a first line it has not had before, for example Run 2 again, or the model server serves its text from its prompt cache.
 - Numbers change with what else the computer is doing. That is why the first step is to close other apps, and why three runs are taken.

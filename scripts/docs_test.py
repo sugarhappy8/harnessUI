@@ -2085,6 +2085,30 @@ class MeasurementsSheet(unittest.TestCase):
             for word in ("gauge", "tooltip"):
                 self.assertIn(word, texts.get("M-A", ""), f"M-A must say where the speed is read: {word}")
 
+    CHAT_ROWS = ("M-A", "M-B", "M-C", "M-F")
+
+    def test_every_chat_row_says_thinking_is_off(self):
+        """A chat whose model can think has Thinking on, and Talk speaks through the open chat. So
+        each chat row (M-A, M-B, M-C, M-F) says in its set-up to turn Thinking off, and writes
+        thinking off in the Setting cell of every row. Otherwise a thinking model's hidden reasoning
+        is timed as speed (M-A, M-C) or as the wait for the first spoken word (M-F)."""
+        sections = self.sections(read(self.PATH))
+        for measurement in self.CHAT_ROWS:
+            with self.subTest(measurement):
+                heading = [h for h in sections if h.startswith(f"## {measurement} ")]
+                self.assertEqual(len(heading), 1, f"{self.PATH}: one heading '## {measurement} ...'")
+                lines = sections[heading[0]]
+                set_up = flat("\n".join(line for line in lines if not line.startswith("|")))
+                self.assertRegex(set_up.lower(), r"thinking:? off", f"{measurement}: the set-up must turn Thinking off")
+                header = next((line for line in lines if line.startswith("|") and self.RUNS[0] in line), "")
+                cells = [cell.strip() for cell in header.strip().strip("|").split("|")]
+                setting = cells.index("Setting")
+                rows = [line for line in lines if line.startswith("|") and "---" not in line and self.RUNS[0] not in line]
+                self.assertTrue(rows, f"{measurement}: the table has rows")
+                for row in rows:
+                    cell = [part.strip() for part in row.strip().strip("|").split("|")][setting]
+                    self.assertIn("thinking off", cell.lower(), f"{measurement}: a row's Setting must say thinking off: {row}")
+
 
 if __name__ == "__main__":
     unittest.main()
