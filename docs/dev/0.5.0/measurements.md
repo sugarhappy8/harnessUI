@@ -16,7 +16,7 @@ Do this the same way for every row, on each computer:
 
 For the three runs keep the computer, model, setting, prompt and file the same, and start a new chat for each run. A changed setting is a new row.
 
-**Where to read the speed (M-A and M-C).** Under each finished reply is a small gauge. Move the mouse over it, or Tab to it from the keyboard, and wait for its tooltip. The tooltip reads, for example, "Speed: about 30 words a second (40.6 tokens/s)". Write the tokens per second, the number in brackets, to one decimal place. The words figure is rounded from that number, so it is not recorded. The gauge shows only once the reply has finished. The app's own check after each load (a reply to "Say hello.", capped at 24 tokens) is a different number: do not record it.
+**Where to read the speed (M-A and M-C).** Under a finished reply, a small gauge shows the speed when the app knows it. Move the mouse over the gauge, or Tab to it from the keyboard, and wait for its tooltip. The tooltip reads, for example, "Speed: about 30 words a second (40.6 tokens/s)". Write the tokens per second, the number in brackets, to one decimal place. The words figure is rounded from that number, so it is not recorded. The app's own check after each load (a reply to "Say hello.", capped at 24 tokens) is a different number: do not record it.
 
 **The machine block.** For each computer that a table has rows for, paste the output of `owner_facts.py`: on the PC, `python -I scripts\owner_facts.py`; on the MacBook, `python3 -I scripts/owner_facts.py`. It prints seven lines in a code block: OS, CPU, RAM, GPU, App, llama.cpp build and Studio engine build. It never prints your name, a path under your home folder or a serial number.
 
