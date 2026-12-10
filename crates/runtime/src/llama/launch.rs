@@ -211,9 +211,9 @@ impl FineLaunch {
 }
 
 /// Faster replies (speculative decoding, 0.5.0 D1): whether the engine guesses a few words
-/// ahead and checks the guesses in one go. The words are the same either way; replies only come
-/// sooner when the guesses are right, which they often are when the reply repeats text that is
-/// already in the chat (rewriting a file, summing it up). Never a number: the pinned build's own
+/// ahead and checks the guesses in one go. A wrong guess is dropped; replies only come sooner
+/// when the guesses are right, which they can be when the reply repeats text that is already in
+/// the chat (rewriting a file, summing it up). Never a number: the pinned build's own
 /// defaults are what runs (`--spec-ngram-mod-n-min`, `-n-max` and `-n-match` are not passed), so
 /// what is measured is what ships. Changing it needs a new launch ([`build_args`]).
 ///
