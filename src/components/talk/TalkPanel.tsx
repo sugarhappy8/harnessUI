@@ -59,6 +59,7 @@ let shown = 0;
 export function TalkPanel(props: { chatFix?: ChatFix }) {
   const phase = useTalk((s) => s.phase);
   const line = useTalk((s) => s.line);
+  const notice = useTalk((s) => s.notice);
   const needs = useTalk((s) => s.needs);
   const pausedBy = useTalk((s) => s.pausedBy);
   const panel = useRef<HTMLDivElement>(null);
@@ -137,11 +138,12 @@ export function TalkPanel(props: { chatFix?: ChatFix }) {
         <>
           <div className="flex flex-1 flex-col items-center justify-center gap-4 pt-2.5">
             <TalkCircle />
+            {/* The notice (A8.1) takes the line's place on screen only; the live region above is not changed. */}
             <p
               data-talk-line
               className={`max-w-full px-2 text-center text-[15px] leading-snug text-balance break-words ${failed ? "text-danger" : "text-fg"}`}
             >
-              {line}
+              {notice ?? line}
             </p>
           </div>
           <div className="absolute top-0 right-0">{end}</div>

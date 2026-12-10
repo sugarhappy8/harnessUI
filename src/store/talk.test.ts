@@ -51,7 +51,7 @@ const { noticeText, setDictateApi, useDictate } = await import("./dictate");
 const { useStudio } = await import("./studio");
 const { useVoice } = await import("./voice");
 const { useReadAloud } = await import("./readAloud");
-const { cleanWords, HALLUCINATIONS, IDLE_MS, QUIET_WAIT_MS, STRICT_TAIL_MS, TURNING_TIMEOUT_MS, useTalk } = await import("./talk");
+const { cleanWords, HALLUCINATIONS, IDLE_MS, NOTICE_MS, QUIET_WAIT_MS, STRICT_TAIL_MS, TURNING_TIMEOUT_MS, useTalk } = await import("./talk");
 const { draftOf, editDraft, useDrafts } = await import("./drafts");
 
 const OFFER = {
@@ -416,6 +416,80 @@ describe("what a short sound makes up", () => {
     await talk();
     await utter("Yes", 0.5);
     expect(send).toHaveBeenCalledWith("Yes");
+  });
+});
+
+describe("what Talk says when it drops words (A8.1)", () => {
+  it("shows I didn't catch that when words are dropped", async () => {
+    await talk();
+    await utter("Okay.", 0.9);
+    expect(send).not.toHaveBeenCalled();
+    expect(useTalk.getState()).toMatchObject({ phase: "listening", line: TALK.listening, notice: TALK.notCaught });
+    vi.advanceTimersByTime(2_499);
+    expect(useTalk.getState().notice).toBe(TALK.notCaught);
+    vi.advanceTimersByTime(1);
+    expect(useTalk.getState()).toMatchObject({ phase: "listening", line: TALK.listening, notice: null });
+  });
+
+  it("shows nothing new for a sound with no words", async () => {
+    await talk();
+    await utter("", 2);
+    await utter("[BLANK_AUDIO]", 0.9);
+    expect(useTalk.getState().notice).toBeNull();
+    // The engine's "nothing heard" answer: back to listening, nothing shown, nothing sent.
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(0.6) });
+    await flush();
+    asked[asked.length - 1]!.refuse(NOTHING_HEARD);
+    await flush();
+    expect(useTalk.getState()).toMatchObject({ phase: "listening", notice: null });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("an echo drop (a short sound of one word over the reply) shows nothing new: the app heard itself", async () => {
+    await untilSpeaking();
+    useApp.setState({ generation: null });
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(0.5) });
+    await flush();
+    asked[1]!.answer("Right.");
+    await flush();
+    expect(phase()).toBe("listening");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(useTalk.getState().notice).toBeNull();
+  });
+
+  it("the notice gives way at once when someone speaks, and goes when Talk ends", async () => {
+    await talk();
+    await utter("Okay.", 0.9);
+    expect(useTalk.getState().notice).toBe(TALK.notCaught);
+    fake().emit({ type: "start" });
+    expect(useTalk.getState()).toMatchObject({ phase: "hearing", line: TALK.hearing, notice: null });
+    fake().emit({ type: "cancel" });
+    await utter("Okay.", 0.9);
+    expect(useTalk.getState().notice).toBe(TALK.notCaught);
+    useTalk.getState().end();
+    expect(useTalk.getState()).toMatchObject({ phase: "off", notice: null });
+    vi.advanceTimersByTime(NOTICE_MS);
+    expect(useTalk.getState().notice).toBeNull();
+  });
+
+  it("a card that comes while the words are turned into text: waiting with its line, no notice, then listening with none", async () => {
+    await talk();
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(0.9) });
+    await flush();
+    useApp.getState().addApproval(approval("a1", 1));
+    expect(phase()).toBe("turning");
+    asked[0]!.answer("Okay.");
+    await flush();
+    // The words are dropped as made up, but the card has taken Talk to waiting: its line stays.
+    expect(useTalk.getState()).toMatchObject({ phase: "waiting", line: TALK.waiting, notice: null });
+    vi.advanceTimersByTime(NOTICE_MS);
+    expect(useTalk.getState().notice).toBeNull();
+    useApp.getState().removeApproval("a1");
+    expect(useTalk.getState()).toMatchObject({ phase: "listening", line: TALK.listening, notice: null });
+    expect(send).not.toHaveBeenCalled();
   });
 });
 
