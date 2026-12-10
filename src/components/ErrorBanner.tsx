@@ -4,6 +4,7 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ErrorInfo } from "../lib/types";
 import { isTauri } from "../lib/ipc";
 import { useInputDelay } from "../lib/useInputDelay";
+import { COPY_DETAILS } from "../lib/words";
 import { CARD_BUTTON, ICON_BUTTON, PRIMARY_BUTTON } from "./studio/styles";
 
 /** A plain-language error with a next step and the technical details behind
@@ -76,7 +77,7 @@ export function ErrorBanner(props: {
             )}
             {props.error.details && (
               <button type="button" className={`${CARD_BUTTON} text-fg-muted`} onClick={() => void copy()}>
-                {copied ? "Copied" : "Copy details"}
+                {copied ? COPY_DETAILS.done : COPY_DETAILS.label}
               </button>
             )}
           </div>

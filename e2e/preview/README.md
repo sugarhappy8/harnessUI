@@ -341,6 +341,23 @@ chat. Without `--strict` it is shot as it is, so the same screen can be taken fr
 has none of this (a "before" run). While the chat list is still shown at every size (before 0.5.0
 B1.2 folds it), the notice at 720x480 wraps and its first line is under the header.
 
+## Models → Installed rows (0.5.0)
+
+Each row of *Models → Installed* is titled by its model's name (B18.1): a catalog model by its
+catalog name, any other by its file name. Beside the size sit only what the model can do (*tools*,
+*thinking*, *vision*, *remembers about N words*). The file name, repository, quantization, exact
+token count, *uses part of itself at a time* and *imported* are under a *Details* fold on the row,
+shut until it is pressed. `?cantopen=1` gives the first model its catalog name (*Qwen3 8B*) and
+adds a third row with a 75-letter file name; the second row keeps its file name as its title. The
+`y18-installed-*` screens of `shoot.mjs` open Models on Installed and press the first row's
+*Details* (`y18-installed-1200`, `-1024`, `-720`); the `y18-installed-long-*` screens press the
+third row's, whose file name must fit or wrap inside the row (`y18-installed-long-1200`, `-1024`,
+`-720`). At 1200x800, 1024x768 and 720x480: `--only 'y18-*'`. With `--strict` a screen fails when the
+first row is not titled *Qwen3 8B*, a quantization or file name sits beside a size, the pressed
+*Details* is not open (or another one is), it lacks the file name or the token count, or it is cut
+off at a side of the dialog. Without `--strict` a screen is shot as it is, so the same screens can be
+taken from a build from before the change (a "before" run, where no row has a *Details*).
+
 ## The browser downloaded for the agent (0.5.0)
 
 *Settings → Browser → A browser for the agent*, on a Mac. `?browser=old` (the default) has a build
@@ -420,7 +437,7 @@ sheet's foot, with the file read · `q` the model sheet at 900x650 (a full-heigh
 `z1`, `z2` first use (empty, the model sheet) · `z3` no model on this computer and none that fits
 (`?empty=1&fits=0`): *Get models* (Task U9) · `z4` first use's button, which opens the model that fits in
 its detail panel (Task U9) · `z5` the Video tab with picture models installed and no video model
-(`?empty=1&pictures=1`): "No video models on this computer yet" (U9 fix round 1) · `x1` chat, `x2` chat model menu, `x3` Models dialog (for comparison) · `x4-720` (file `x4-models-dialog-720`), `x4-1200` and `x4-1024`: the Models dialog at each size, its title and Close models on screen (A4), run with `--only 'x4-*'` · `e1-zoom150-<state>-<size>`, the app at 150% in each of the three sizes (E1.1), the states above, run with `--only 'e1-*'`.
+(`?empty=1&pictures=1`): "No video models on this computer yet" (U9 fix round 1) · `x1` chat, `x2` chat model menu, `x3` Models dialog (for comparison) · `x4-720` (file `x4-models-dialog-720`), `x4-1200` and `x4-1024`: the Models dialog at each size, its title and Close models on screen (A4), run with `--only 'x4-*'` · `e1-zoom150-<state>-<size>`, the app at 150% in each of the three sizes (E1.1), the states above, run with `--only 'e1-*'`. `e10-crash-details-1200`, `-1024` and `-720`: a model's page that cannot be drawn (`?real=1&crash=detail`), with its Details open and Copy details under the text (E10.1), run with `--only 'e10-*'`.
 
 ## Updating it for a redesign
 
