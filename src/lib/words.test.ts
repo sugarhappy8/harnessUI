@@ -2088,6 +2088,18 @@ describe("Read aloud's and Settings → Voice's words (0.3.0 W4)", () => {
     );
     for (const text of all) plain(text);
   });
+
+  it("names the Talk pause's control, its choices and what they do (0.5.0 A8.2)", async () => {
+    const { VOICE_SETTINGS: v } = await import("./words");
+    expect(v.talk).toBe("Talk");
+    expect(v.talkPause).toBe("How long a pause ends my turn");
+    expect(v.talkPauseHint).toBe("Short sends sooner; Long waits for you to think.");
+    expect([v.talkPauseShort, v.talkPauseNormal, v.talkPauseLong]).toEqual(["Short", "Normal", "Long"]);
+    for (const text of [v.talk, v.talkPause, v.talkPauseHint, v.talkPauseShort, v.talkPauseNormal, v.talkPauseLong]) {
+      plain(text);
+      expect(text).not.toMatch(/Ctrl\+/);
+    }
+  });
 });
 
 describe("Notifications words (0.4.0 A5)", () => {

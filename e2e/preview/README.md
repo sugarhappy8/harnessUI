@@ -76,7 +76,8 @@ download queue* a short exchange · *Lisbon in March* several turns, a long repl
 lists, a wide table and a small one with a column set to the right, a quote, a link, inline code
 and code blocks with and without a language, a reply by a model the list no longer holds and one
 stored without its model · *Vulkan or ROCm on a 7600?* tool calls (done and failed), a reply's
-thinking and a reply that failed · *Regex for nginx access logs* what must not break the column
+thinking, a reply that failed and then a reply cut off part-way (Continue, 0.5.0 A3.2) ·
+*Regex for nginx access logs* what must not break the column
 (a 128-character word, a wide table, a long line of code, right-to-left and mixed text) ·
 *Summarise the release notes* messages with a picture, a document and a mention, and one with two
 versions · *Sourdough schedule* no message yet. With no chat opened the page shows the welcome
@@ -247,6 +248,17 @@ says nothing has been made yet, as it always did. The `b21-artifacts-*` screens 
 the Panel, open the second artifact, go to the Task tab and back to Artifacts, and take the tab at
 1200x800, 1024x768 and 720x480: `--only 'b21-*'`. The tab remembers what was open, so the second
 artifact is still open (before 0.5.0 it came back on the first).
+
+## Talk's pause setting (0.5.0)
+
+*Settings → Voice → Talk → How long a pause ends my turn* (Short, Normal, Long; Normal until it is
+chosen) is saved through `voice_set_prefs`, which the mock answers by merging the change into the
+prefs, so a click on Long shows Long chosen. The prefs start from `PREFS` in
+`src/components/voice/testing/fixtures.ts`. The `a8-pause-*` screens of `shoot.mjs` take the page
+scrolled so that the Talk section is at the top, as it opens (`a8-pause-1200`, `-1024`, `-720`)
+and after a click on Long (`a8-pause-long-1200`, `-1024`, `-720`), at 1200x800, 1024x768 and
+720x480: `--only 'a8-pause-*'`. A build without the Talk section (a "before" run) is scrolled to
+its Voice engine section instead, which the Talk section sits above.
 
 ## Run it
 
