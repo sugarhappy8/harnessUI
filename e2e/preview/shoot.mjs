@@ -12,7 +12,7 @@
 // After each screen it records the commands the mock did not answer, whether the page scrolls
 // sideways, and the body share (the share of visible text characters set at 14 px or more), and
 // prints them as a table. With --strict it exits 1 on an unanswered command, any sideways
-// scroll, or a body share under 0.5 on a Studio screen (all but i, i2 and x1-x3): design 10.4.
+// scroll, or a body share under 0.5 on a Studio screen (all but i, i2 and x1-x4): design 10.4.
 import path from "node:path";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -709,6 +709,31 @@ for (const state of TALK_STATES) {
   }
 }
 for (const screen of SCREENS) if (screen.id.startsWith("t-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 A4] The Models dialog, opened as x3 opens it, at each of the three sizes. The dialog is
+// 38rem tall; in a 720x480 window it must shrink, so that its title and Close models stay on
+// screen. The run throws when Close models is off-screen: that is a failed screen (r.error), and
+// --strict exits 1 for it.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `x4-${size.tag}`,
+    name: `x4-models-dialog-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.getByRole("button", { name: "Models" }).click();
+      await settle(page, 900);
+      const box = await page.getByRole("button", { name: "Close models" }).boundingBox();
+      if (!box) throw new Error("Close models is not visible");
+      if (box.y < 0 || box.y + box.height > size.viewport.height) {
+        throw new Error(`Close models is off-screen: top ${Math.round(box.y)}, bottom ${Math.round(box.y + box.height)}, window ${size.viewport.height} px high`);
+      }
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("x4-")) NOT_STUDIO.add(screen.id);
 
 // [0.5.0 B20.3] The shortcut sheet, opened with Ctrl+/ as a person does, as a Windows computer and
 // as a Mac, at the three sizes. The app's one Mac check (src/lib/shortcut.ts) reads
