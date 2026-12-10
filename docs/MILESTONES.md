@@ -145,11 +145,11 @@ Also: a per-chat *Thinking on/off* switch in the header for local thinking model
 Ollama's documentation only: `reasoning_effort: "none"`, pinned by a test); replace the
 bounded echo look-back in the text-call parser with a linear scan.
 
-Done in 0.5.0: pictures in the results of MCP tools count against the per-result cap (1,024
-tokens each, left out with a note when they do not fit); Mistral's tool-call ids were checked
-against the chat template of the catalog's Mistral model, which has none, so nothing changed
-(an older template such as Mistral Nemo's wants exactly 9 characters, and the ids the app
-makes have 37).
+Done in 0.5.0: pictures in the results of MCP tools count against the per-result cap, for a
+model that can see them (1,024 tokens each, left out with a note when they do not fit);
+Mistral's tool-call ids were checked against the chat template of the catalog's Mistral
+model, which has none, so nothing changed (an older template such as Mistral Nemo's wants
+exactly 9 characters, and the ids the app makes have 37).
 
 **Dependencies:** none new in the workspace (rmcp, jsonschema, process-wrap, async-trait,
 sha2 were already listed in section 18 and are now used by `mcp-host` and `agent`).
