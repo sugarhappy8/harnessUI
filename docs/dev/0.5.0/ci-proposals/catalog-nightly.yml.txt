@@ -1,0 +1,240 @@
+# =============================================================================================
+# PROPOSAL ONLY: THIS FILE IS TEXT, NOT A WORKFLOW. NOTHING IN IT RUNS.
+# harnessUI 0.5.0, task F5.2. Your decision: OD-45, the catalog test and the nightly sweep.
+#
+# It sits in docs/dev/0.5.0/ci-proposals/, where GitHub does not look. Until you answer, the
+# answer is "no" and CI stays as it is. To answer, write "OD-45 catalog-nightly: yes" (or "no",
+# or "later") in the 0.5.0 pull request. This file holds TWO workflows, one after the other,
+# and they are two files when built. You may answer them apart ("OD-45 catalog-nightly part 1:
+# yes, part 2: later"). The decisions list suggests "yes" for the catalog test, which is
+# part 1, and says nothing of part 2. On "yes", E8.1 (part 1) or E8.2 (part 2) of section E8
+# builds it on a draft pull request of its own, a second reader checks it, and you merge it:
+# workflow files are yours. Nothing here has been run, not even on a test branch. It was parsed
+# as YAML, its shell steps were syntax-checked (the issue step was also tried against a stand-in
+# for the GitHub command), and each "uses:" line was compared with ci.yml as it stood on
+# 2026-12-10 (copy the lines ci.yml has on the day this is built).
+#
+# WHAT IT CHECKS
+#   PART 1, the catalog check (E8.1; later .github/workflows/catalog.yml). On a pull request
+#   that changes catalog/, that each of the 14 chat models in catalog/models.json still renders
+#   every message shape the agent can send, through the model's own chat template (the
+#   "template shapes" half of scripts/catalog_test.py). It does not download the models. It
+#   reads only the start of each model's file, the header, with a Range request (8 MB, or more
+#   when the header is longer), takes the chat template out of it, and has llama-server (started
+#   with the tiny test model and that template) render the shapes through /apply-template. The
+#   models are 2.2 to 22 GB each, about 160 GB together, which is why CI does not run
+#   catalog_test.py at all today. This proves that a template renders. It does not prove that
+#   the model answers well, and it does not run the tool round trip the full test does.
+#
+#   PART 2, the nightly sweep (E8.2; later .github/workflows/engine-coverage.yml). Once a night,
+#   among the most downloaded chat repositories on Hugging Face that have GGUF files (up to
+#   2,000), it counts two things: how many use a model kind that llama.cpp itself does not
+#   have yet, and how many use a kind that llama.cpp's newest code knows but the engine this app
+#   pins does not. The second number is the one that can be acted on, because a newer engine
+#   would open those models. It reads each repository's smallest .gguf header with Range
+#   requests, four at a time. When either number is larger than on the last good night, it
+#   opens, or updates, one issue titled "Engine coverage". When nothing grew it only writes the
+#   two numbers on the run's summary page. It runs on GitHub's computers and never in the app,
+#   so no rule of the app (offline, no account, no telemetry) is touched. For scale: a check by
+#   hand on 27 November found about 41 of about 1,800 chat repositories using kinds llama.cpp
+#   lacked (CHANGELOG.md, 0.2.2).
+#
+# WHAT IT COSTS IN MINUTES
+#   Linux minutes. Every figure here is a guess, because nothing has run.
+#   PART 1: about 4 to 8 minutes a run. It builds no Rust and installs no Node; it needs Python,
+#   the Linux llama.cpp download and the tiny model, all cached. The first run for a catalog
+#   reads 14 file headers (about 110 MB); later runs reuse them from a cache keyed by the
+#   catalog's hash, so any change to models.json reads them all again, as a catalog change
+#   needs. It starts only on pull requests that touch catalog/, scripts/catalog_test.py or
+#   scripts/gguf_header.py, a few in a release. A pull request that touches none of them does
+#   not start it and costs nothing.
+#   PART 2: about 15 to 45 minutes a night (roughly 4,000 to 6,000 requests to Hugging Face,
+#   four at a time, with pauses when it asks us to slow down), so about 450 to 1,350 minutes in
+#   a month. To spend less, run it once a week: the numbers move slowly.
+#
+# WHAT IT NEEDS
+#   PART 1
+#   - scripts/gguf_header.py and the "--shapes-only" and "--cache" options of
+#     scripts/catalog_test.py (E8.1). None of them exists yet; they are planned for 0.6.0. Run
+#     today, the last step would stop with "unrecognized arguments: --shapes-only".
+#   - The pinned Linux llama.cpp and the tiny test model. Both scripts exist, and the Linux
+#     contract job of ci.yml already runs them. No apt packages, no Rust, no Node.
+#   - huggingface.co reachable from the runner, with no account. Fourteen requests are unlikely
+#     to meet a limit. E8.1 also has to say how the script is told where the tiny model is
+#     (this text uses the TEST_GGUF variable, as the other jobs do).
+#   - Do not make it a required check. When a workflow with a "paths:" filter does not start,
+#     GitHub leaves a required check waiting for ever and the merge is blocked.
+#   PART 2
+#   - scripts/engine_coverage.py (E8.2, with its test) and scripts/gguf_header.py (E8.1). Neither
+#     exists yet; both are planned for 0.6.0. The two numbers are named as the plan names them
+#     (unknown_to_llama_cpp, known_to_master_not_pinned); E8.2 fixes the exact shape of the
+#     summary, and this text reads either a list of repositories or a plain count.
+#   - Permission for the job to write issues (issues: write) and to read last night's summary
+#     (actions: read), on that job only. The token is the workflow's own, and nothing else is
+#     needed to open the issue.
+#   - A schedule runs only from the default branch, so the first night is the night after the
+#     merge. "Run workflow" (workflow_dispatch) runs it at once.
+#   - huggingface.co reachable from the runner, with no account. Hugging Face limits requests
+#     from one address, and a runner's address is shared with other projects, so 2,000
+#     repositories may meet the limit. If so, the job fails with Hugging Face's message and the
+#     answer would be a read-only token kept as a repository secret. That is your decision and
+#     not part of this proposal.
+#   - Before it is added, E8.2's own step: run the script once on a PC and compare its numbers
+#     with the 27 November ones.
+#
+# YOUR ANSWER (OD-45, this file): yes / no / later  (or part 1: ..., part 2: ...)
+# =============================================================================================
+
+# ---------------------------------------------------------------------------------------------
+# PART 1 of 2: .github/workflows/catalog.yml
+# ---------------------------------------------------------------------------------------------
+
+name: Catalog checks
+
+on:
+  pull_request:
+    paths:
+      - "catalog/**"
+      - "scripts/catalog_test.py"
+      - "scripts/gguf_header.py"
+  workflow_dispatch:
+
+concurrency:
+  group: catalog-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  shapes:
+    name: Chat templates of the catalog's models
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Cache the Linux llama.cpp download and the tiny test model
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/llama
+            .cache/models
+          key: catalog-engine-${{ hashFiles('llama.lock.json', 'scripts/fetch_llama.py', 'scripts/fetch_test_model.py') }}
+      # The chat templates read from the models' headers, kept until the catalog changes.
+      - name: Cache the chat templates already read
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/catalog-templates
+          key: catalog-templates-${{ hashFiles('catalog/models.json') }}
+      - name: Fetch the Linux llama-server and the tiny test model
+        run: |
+          python3 scripts/fetch_llama.py linux
+          echo "LLAMA_SERVER=$PWD/.cache/llama-linux/llama-server" >> "$GITHUB_ENV"
+          echo "TEST_GGUF=$(python3 scripts/fetch_test_model.py .cache/models)" >> "$GITHUB_ENV"
+      - name: Check every chat model's template against the agent's message shapes
+        run: python3 -I scripts/catalog_test.py --shapes-only --server "$LLAMA_SERVER" --cache .cache/catalog-templates
+
+---
+# ---------------------------------------------------------------------------------------------
+# PART 2 of 2: .github/workflows/engine-coverage.yml
+# ---------------------------------------------------------------------------------------------
+
+name: Engine coverage (nightly)
+
+on:
+  schedule:
+    # A minute that is not on the hour, and not the minute reverse.yml uses (03:41).
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: engine-coverage
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sweep:
+    name: Which Hugging Face chat models the pinned engine cannot open
+    runs-on: ubuntu-24.04
+    # A first guess, like the minutes above.
+    timeout-minutes: 60
+    # Only this job may write issues. The rest of the workflow stays read-only.
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The option name is a placeholder: E8.2 fixes the script's options and the exact shape
+      # of its summary. Python and the standard library are all it needs.
+      - name: Count the models the engine cannot open
+        run: python3 -I scripts/engine_coverage.py --out engine-coverage.json
+      - name: Find the last good run, to compare with
+        id: last
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/engine-coverage.yml/runs?status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+      # The first night has nothing to compare with, so a missing summary is not an error.
+      - name: Download that run's summary
+        if: steps.last.outputs.id != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engine-coverage-summary
+          path: previous
+          run-id: ${{ steps.last.outputs.id }}
+          github-token: ${{ github.token }}
+      - name: Open or update the one "Engine coverage" issue when a number grew
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # A summary field may be a list of repositories or a plain count: take the count.
+          count() { jq -r --arg key "$2" '.[$key] | if type == "array" then length else . end' "$1"; }
+          unknown=$(count engine-coverage.json unknown_to_llama_cpp)
+          newer=$(count engine-coverage.json known_to_master_not_pinned)
+          {
+            echo "Unknown to llama.cpp itself: $unknown"
+            echo "Known to llama.cpp's newest code, not to the pinned engine: $newer"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ ! -f previous/engine-coverage.json ]; then
+            echo "No earlier summary to compare with. Nothing to report tonight."
+            exit 0
+          fi
+          old_unknown=$(count previous/engine-coverage.json unknown_to_llama_cpp)
+          old_newer=$(count previous/engine-coverage.json known_to_master_not_pinned)
+          if [ "$unknown" -le "$old_unknown" ] && [ "$newer" -le "$old_newer" ]; then
+            echo "Neither number grew. Nothing to report."
+            exit 0
+          fi
+          {
+            echo "The nightly count of Hugging Face chat models the pinned engine cannot open went up."
+            echo
+            echo "- Unknown to llama.cpp itself: $old_unknown, now $unknown."
+            echo "- Known to llama.cpp's newest code but not to the pinned engine: $old_newer, now $newer. A newer engine would open these."
+            echo
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } > issue.md
+          number=$(gh api -X GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f per_page=100 --jq '[.[] | select(.title == "Engine coverage" and (has("pull_request") | not))][0].number // empty')
+          if [ -n "$number" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$number" -F body=@issue.md > /dev/null
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues" -f title="Engine coverage" -F body=@issue.md > /dev/null
+          fi
+      # Kept so that tomorrow night can compare with tonight (the default of 90 days is more
+      # than that needs).
+      - name: Keep tonight's summary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-coverage-summary
+          path: engine-coverage.json
+          if-no-files-found: error
+          retention-days: 14
