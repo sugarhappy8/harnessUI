@@ -755,6 +755,19 @@ describe("the sidebar's look, as Studio's (0.3.0)", () => {
     // Cancel first, then Delete, as before.
     expect(within(question).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cancel", "Delete"]);
   });
+
+  // [0.5.0 E2.1] The question tells the whole truth: the messages go, and the audit log keeps a
+  // record of the tools the chat used, with what each tool was given (its words: DELETE_CHAT).
+  it("the delete question says the audit log keeps the tool record", () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Delete Holiday plans" }));
+    const question = screen.getByRole("alertdialog", { name: "Delete this chat?" });
+    expect(question.textContent).toContain("Its messages are removed from this computer.");
+    expect(question.textContent).toContain(
+      "The audit log in Settings keeps a record of every tool this chat used, including what each tool was given.",
+    );
+    expect(question.textContent).toContain("This cannot be undone.");
+  });
 });
 
 // [0.5.0 B20.3] Every shortcut hint of the sidebar is written the way the computer writes keys:
