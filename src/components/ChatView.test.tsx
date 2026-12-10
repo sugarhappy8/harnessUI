@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ChatDetail, ErrorInfo, MessageDto, ModelOption, RuntimeStatus, ToolCallDto } from "../lib/types";
@@ -24,14 +25,23 @@ vi.mock("./ToolsPanel", () => ({ ToolsPanel: () => null }));
 vi.mock("./AllowAllButton", () => ({ ApprovalModeMenu: () => null }));
 vi.mock("./Composer", () => ({ Composer: () => null }));
 vi.mock("./SystemPromptDialog", () => ({ SystemPromptDialog: () => null }));
-vi.mock("./MessageItem", () => ({
-  MessageItem: (p: { message: MessageDto }) => (
-    <div data-message={p.message.id}>
-      {p.message.text}
-      {p.message.error && <p>{p.message.error.message}</p>}
-    </div>
-  ),
-}));
+// The messages are stand-ins, except in the tests that read what a screen reader hears of them
+// (0.5.0 A5), which switch the real ones on.
+const realMessages = vi.hoisted(() => ({ on: false }));
+vi.mock("./MessageItem", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./MessageItem")>();
+  return {
+    MessageItem: (p: ComponentProps<typeof real.MessageItem>) =>
+      realMessages.on ? (
+        <real.MessageItem {...p} />
+      ) : (
+        <div data-message={p.message.id}>
+          {p.message.text}
+          {p.message.error && <p>{p.message.error.message}</p>}
+        </div>
+      ),
+  };
+});
 
 // jsdom does not scroll.
 Element.prototype.scrollTo = () => undefined;
@@ -907,5 +917,325 @@ describe("Show chats, while the chat list is folded (Task WW5, Q-1)", () => {
     expect(classes(controls)).toContain("gap-1");
     expect(classes(controls)).toContain("@3xl:gap-1.5");
     expect(classes(controls)).not.toContain("@md:gap-1.5");
+  });
+});
+
+// [0.5.0 A5] ChatView stays mounted when another chat is opened, so a message list that was a live
+// region made a screen reader read up to 80 messages aloud on every switch, and parts of a reply
+// twice while it was written. Now only two hidden status lines are live: the approval one (WW2
+// R2-18) and one that says, once, how this chat's own reply ended. Opening another chat says
+// nothing. Each message's author is a level-2 heading, so the heading keys of a screen reader move
+// from message to message.
+describe("what a screen reader hears of the chat (0.5.0 A5)", () => {
+  beforeEach(() => {
+    realMessages.on = true;
+  });
+  afterEach(() => {
+    cleanup();
+    realMessages.on = false;
+    useApp.setState({ generation: null, runningTurn: null, carrying: null, stoppedTurns: {}, error: null, chats: [], modelOptions: [] });
+  });
+
+  /** The reply of chat `chatId` being written. */
+  const writing = (chatId: number) => ({
+    chatId,
+    text: "It is",
+    reasoning: "",
+    tools: [],
+    notes: [] as string[],
+    step: 1,
+    tokensPerSecond: null,
+    promptTokens: null,
+    completionTokens: null,
+    contextUsed: null,
+    nCtx: null,
+  });
+  /** Chat `chatId` with these messages. */
+  function chatOf(chatId: number, messages: MessageDto[]): ChatDetail {
+    const d = detail("remote:1:m", null, messages);
+    return { ...d, chat: { ...d.chat, id: chatId, title: `Chat ${chatId}` } };
+  }
+  const talk = [message(1, "user", "hi"), message(2, "assistant", "hello")];
+  /** Shows chat 1, with a reply being written when `busy`. */
+  function open(messages: MessageDto[] = talk, busy = false) {
+    useApp.setState({
+      activeChatId: 1,
+      detail: chatOf(1, messages),
+      generation: busy ? writing(1) : null,
+      turnNotes: null,
+      error: null,
+      approvals: [],
+    });
+    return render(<ChatView />);
+  }
+  const status = () => document.querySelector<HTMLElement>("[data-chat-status]")!;
+  const ends = () => act(() => useApp.setState({ generation: null }));
+  const starts = (chatId = 1) => act(() => useApp.setState({ generation: writing(chatId) }));
+
+  const cutOff: ErrorInfo = {
+    code: "cut_off",
+    message: "The reply was cut off: the model engine stopped.",
+    nextStep: "Choose Continue to pick up where it stopped, or regenerate to start again.",
+    details: "",
+  };
+  const refused: ErrorInfo = {
+    code: "unauthorized",
+    message: "The key was refused.",
+    nextStep: "Check the API key in Settings → Endpoints, then regenerate.",
+    details: "",
+  };
+  const summaryFailed: ErrorInfo = {
+    code: "summary_failed",
+    message: "Could not summarise this chat.",
+    nextStep: "Start a new chat instead.",
+    details: "",
+  };
+
+  it("keeps the message list out of the live regions", () => {
+    // A chat with a reply being written, and a message of it still empty ("…"): the two places that
+    // were live regions of their own, beside the list itself.
+    open(
+      [
+        message(1, "user", "hi"),
+        message(2, "assistant", "hello"),
+        message(3, "user", "and now"),
+        { ...message(4, "assistant", ""), status: "streaming" },
+      ],
+      true,
+    );
+    expect(screen.getByText("…")).toBeTruthy();
+    expect(document.querySelector("[data-chat-scroller] .enter-fade")).toBeTruthy();
+    const live = [...document.querySelectorAll("[aria-live]")].filter((el) => el.getAttribute("aria-live") !== "off");
+    expect(live).toHaveLength(2);
+    for (const el of live) expect(el.matches("[data-chat-status], [data-approval-status]"), el.className).toBe(true);
+    // The scroller says neither that it is live nor that it is busy: busy hides what is in it from
+    // the heading keys of some screen readers while a reply is written.
+    const scroller = document.querySelector("[data-chat-scroller]")!;
+    expect(scroller.hasAttribute("aria-live")).toBe(false);
+    expect(scroller.hasAttribute("aria-busy")).toBe(false);
+    expect(document.querySelector("[aria-busy]")).toBeNull();
+    // The two lines are polite and atomic, out of sight, outside the list, and there before
+    // anything is said (so that what they say next is heard).
+    for (const line of [status(), document.querySelector<HTMLElement>("[data-approval-status]")!]) {
+      expect(line.getAttribute("aria-live")).toBe("polite");
+      expect(line.getAttribute("aria-atomic")).toBe("true");
+      expect(line.className.split(" ")).toContain("sr-only");
+      expect(line.closest("[data-chat-scroller]")).toBeNull();
+      expect(line.textContent).toBe("");
+    }
+    // The new one sits beside the approval line, which is as it was. Neither takes the `status` role:
+    // the chat's notices (a turn that stopped, a message kept) are the ones found by it.
+    expect(status().previousElementSibling).toBe(document.querySelector("[data-approval-status]"));
+    expect(status().hasAttribute("role")).toBe(false);
+  });
+
+  it("says nothing when you switch to another chat", () => {
+    // A listed chat 1, so the line that names the reply running elsewhere needs no lookup.
+    useApp.setState({ chats: [{ id: 1, title: "Chat 1", updatedAt: 0, snippet: null }] });
+    open();
+    starts();
+    ends();
+    // Its reply ended here and said so; chat 2 opens: the line is cleared, and says nothing.
+    expect(status().textContent).toBe("Reply finished.");
+    act(() => useApp.setState({ activeChatId: 2, detail: chatOf(2, talk) }));
+    expect(status().textContent).toBe("");
+    // Back in chat 1 (its reply ended before): still nothing.
+    act(() => useApp.setState({ activeChatId: 1, detail: chatOf(1, talk) }));
+    expect(status().textContent).toBe("");
+    // A reply is being written in chat 1 when chat 2 opens: it goes on there, and when it ends
+    // chat 2 hears nothing of it.
+    starts();
+    act(() => useApp.setState({ activeChatId: 2, detail: chatOf(2, talk) }));
+    expect(status().textContent).toBe("");
+    ends();
+    expect(status().textContent).toBe("");
+    // The same when the chat opened is the welcome screen, or a chat that is not there any more.
+    open();
+    cleanup();
+    open();
+    starts();
+    act(() => useApp.setState({ activeChatId: null, detail: null }));
+    ends();
+    expect(status().textContent).toBe("");
+  });
+
+  it("says Reply finished once when this chat's reply ends", () => {
+    open();
+    expect(status().textContent).toBe("");
+    // Every change of the line, as a screen reader would see it.
+    const seen = new MutationObserver(() => undefined);
+    seen.observe(status(), { childList: true, characterData: true, subtree: true });
+    const changes = () => seen.takeRecords().length;
+    starts();
+    // Nothing is said while the reply is written, not even by a new message of it being stored.
+    expect(status().textContent).toBe("");
+    act(() => useApp.setState({ detail: chatOf(1, [...talk, message(3, "user", "more"), message(4, "assistant", "yes")]) }));
+    expect(status().textContent).toBe("");
+    expect(changes()).toBe(0);
+    ends();
+    expect(status().textContent).toBe("Reply finished.");
+    expect(status().textContent).toBe(CHAT_WORDS.statusFinished);
+    // Once: one change, and nothing else the chat does says it again.
+    expect(changes()).toBe(1);
+    act(() => useApp.setState({ turnNotes: { chatId: 1, notes: ["The server reported a prompt of 50 tokens."] } }));
+    act(() => useApp.setState({ detail: chatOf(1, [...talk, message(3, "user", "more"), message(4, "assistant", "yes")]) }));
+    expect(status().textContent).toBe("Reply finished.");
+    expect(changes()).toBe(0);
+    // A new reply starts: the line is empty again, so the next end is heard as a change.
+    starts();
+    expect(status().textContent).toBe("");
+    expect(changes()).toBe(1);
+    ends();
+    expect(status().textContent).toBe("Reply finished.");
+    expect(changes()).toBe(1);
+    seen.disconnect();
+  });
+
+  it("says nothing when a reply this window did not start ends", () => {
+    // The app went on writing a reply while the window reloaded: the window hears no event of it, and
+    // reads the chat again only after the app says the turn is over. The chat in hand is then the one
+    // from before the reply's end was stored, whose newest reply is an older one, so the words would
+    // be that older reply's ("finished" for a reply that stopped or failed is untrue). The chat says
+    // "The reply is still being written" until it is read again, and shows the end then.
+    const [old, asked] = [message(2, "assistant", "hello"), message(3, "user", "go")];
+    for (const [name, end] of [
+      ["stopped", { ...message(4, "assistant", "It is the"), status: "stopped" } as MessageDto],
+      ["failed", message(4, "assistant", "", refused)],
+    ] as const) {
+      open([message(1, "user", "hi"), old, asked]);
+      act(() => useApp.setState({ runningTurn: 1 }));
+      expect(status().textContent, `${name}: while it is written`).toBe("");
+      act(() => useApp.setState({ runningTurn: null }));
+      expect(status().textContent, `${name}: the turn is over, the chat is not read again yet`).toBe("");
+      // Read again: the end of the reply is in the chat now. Still nothing said.
+      act(() => useApp.setState({ detail: chatOf(1, [message(1, "user", "hi"), old, asked, end]) }));
+      expect(status().textContent, `${name}: read again`).toBe("");
+      cleanup();
+    }
+  });
+
+  it("says nothing when 'Summarise and continue in a new chat' ends or fails", () => {
+    // The button holds the app's one turn for the chat while the summary is written, so the chat is
+    // "running" with no reply of its own being written. The newest reply is the one that was too long
+    // (that is where the button is), or an older one: neither is a reply that has just ended.
+    const tooLongReply = [message(1, "user", "a"), message(2, "assistant", "", tooLong)];
+    for (const [name, messages] of [
+      ["the newest reply failed", tooLongReply],
+      ["the newest reply finished", talk],
+    ] as const) {
+      // It worked: the app gives the turn back, then the new chat opens.
+      open(messages);
+      act(() => useApp.setState({ carrying: 1, runningTurn: 1 }));
+      expect(status().textContent, `${name}: while it is written`).toBe("");
+      act(() => useApp.setState({ runningTurn: null }));
+      expect(status().textContent, `${name}: the turn is given back`).toBe("");
+      act(() => useApp.setState({ carrying: null, activeChatId: 2, detail: chatOf(2, [message(1, "user", "Summary of chat 1")]) }));
+      expect(status().textContent, `${name}: the new chat opens`).toBe("");
+      cleanup();
+      // It failed: the old chat stays, with the alert that says why.
+      open(messages);
+      act(() => useApp.setState({ carrying: 1, runningTurn: 1 }));
+      act(() => useApp.setState({ runningTurn: null }));
+      act(() => useApp.setState({ carrying: null, error: summaryFailed }));
+      expect(status().textContent, `${name}: it failed`).toBe("");
+      expect(screen.getAllByRole("alert").map((a) => a.textContent).join(" ")).toContain(summaryFailed.message);
+      cleanup();
+      useApp.setState({ error: null });
+    }
+  });
+
+  it("says nothing beside the notice of a turn that stopped for a reason of its own", () => {
+    // A turn that ends at the step limit, on too many invalid tool calls or on a repeated one leaves
+    // its last reply complete and a notice under the chat that says why it stopped (the notice is a
+    // status, the other two an alert). "Reply finished." beside it would say the opposite of the
+    // notice, as it would beside an error line.
+    const stops: [string, string][] = [
+      ["stepCap", "The model reached the step limit for one turn."],
+      ["mistakes", "The model made too many invalid tool calls in a row."],
+      ["loop", "The model kept repeating the same tool call."],
+    ];
+    for (const [code, said] of stops) {
+      open(talk, true);
+      act(() => useApp.setState({ stoppedTurns: { 1: { code, message: said, nextStep: "Ask the model to continue.", details: "" } } }));
+      act(() => useApp.setState({ generation: null }));
+      expect(status().textContent, code).toBe("");
+      expect(screen.getByText(said), `${code}: the notice is there`).toBeTruthy();
+      cleanup();
+      useApp.setState({ stoppedTurns: {} });
+    }
+    // The next reply that ends without one says how it ended, as before.
+    open(talk, true);
+    ends();
+    expect(status().textContent).toBe("Reply finished.");
+  });
+
+  it("says Reply stopped / Reply cut off / the error", () => {
+    const cases: [string, MessageDto, string][] = [
+      ["stopped", { ...message(2, "assistant", "It is the"), status: "stopped" }, "Reply stopped."],
+      ["cut off", message(2, "assistant", "It is the missing comma, and", cutOff), "Reply cut off."],
+      ["another error", message(2, "assistant", "", refused), "Error: The key was refused."],
+    ];
+    for (const [name, newest, said] of cases) {
+      open([message(1, "user", "go"), newest], true);
+      expect(status().textContent, `${name}: while it is written`).toBe("");
+      ends();
+      expect(status().textContent, name).toBe(said);
+      cleanup();
+    }
+    expect(CHAT_WORDS.statusStopped).toBe("Reply stopped.");
+    expect(CHAT_WORDS.statusCutOff).toBe("Reply cut off.");
+    expect(CHAT_WORDS.statusError("The key was refused.")).toBe("Error: The key was refused.");
+  });
+
+  it("goes by the newest reply, and says nothing while that one is still being written", () => {
+    // The newest reply decides, not an older one that failed.
+    open([message(1, "user", "a"), message(2, "assistant", "", refused), message(3, "user", "b"), message(4, "assistant", "fine")], true);
+    ends();
+    expect(status().textContent).toBe("Reply finished.");
+    cleanup();
+    // A reply the chat still holds as being written (its end is not stored yet) is not said.
+    open([message(1, "user", "a"), { ...message(2, "assistant", "It is"), status: "streaming" }], true);
+    ends();
+    expect(status().textContent).toBe("");
+  });
+
+  it("does not say Reply finished when the app refused the reply: its error line says why", () => {
+    // A message the app refuses (or a reply that breaks off before its end is stored): the reply is
+    // cleared and the error line shown in one change. Nothing was written, so "finished" would be
+    // untrue beside the alert.
+    open(talk, true);
+    act(() => useApp.setState({ generation: null, error: refused }));
+    expect(status().textContent).toBe("");
+    // The same words are still said for a reply that ends beside an error line shown earlier (a Stop
+    // the app could not do leaves its error up while the reply goes on to its end).
+    starts();
+    act(() => useApp.setState({ error: cutOff }));
+    ends();
+    expect(status().textContent).toBe("Reply finished.");
+  });
+
+  it("makes each author a heading", () => {
+    useApp.setState({
+      modelOptions: [{ ref: "local:/models/Qwen3-8B-Q4_K_M.gguf", label: "Qwen3-8B-Q4_K_M.gguf", source: "local", contextLength: null }],
+    });
+    // Mine, a reply of the model with a name, and the reply being written.
+    const answer: MessageDto = { ...message(2, "assistant", "hello"), modelRef: "local:/models/Qwen3-8B-Q4_K_M.gguf" };
+    open([message(1, "user", "hi"), answer, message(3, "user", "again")], true);
+    const headings = screen.getAllByRole("heading", { level: 2 });
+    expect(headings.map((h) => h.textContent)).toEqual([
+      CHAT_WORDS.you,
+      `${CHAT_WORDS.app}, Qwen3-8B-Q4_K_M.gguf`,
+      CHAT_WORDS.you,
+      CHAT_WORDS.app,
+    ]);
+    expect(screen.getAllByRole("heading", { level: 2, name: "You" })).toHaveLength(2);
+    expect(screen.getByRole("heading", { level: 2, name: /^harnessUI,\s*Qwen3-8B-Q4_K_M\.gguf$/ })).toBeTruthy();
+    // The line above the reply being written is one too: the app's name, no model yet.
+    expect(screen.getByRole("heading", { level: 2, name: "harnessUI" }).closest("[data-chat-scroller] .enter-fade")).toBeTruthy();
+    // Out of sight: nothing about a heading draws, for the person who sees the chat.
+    for (const h of headings.filter((h) => h.textContent === CHAT_WORDS.you)) expect(h.className.split(" ")).toContain("sr-only");
+    // No other heading takes level 1 or 3 in the chat's own parts.
+    expect(screen.queryAllByRole("heading", { level: 1 })).toHaveLength(0);
+    expect(screen.queryAllByRole("heading", { level: 3 })).toHaveLength(0);
   });
 });

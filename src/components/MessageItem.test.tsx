@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ErrorInfo, MentionRef, MessageDto } from "../lib/types";
+import { CHAT_WORDS } from "../lib/words";
 import { LOCAL, MODELS } from "./studio/fixtures/models";
 import type { MediaModel, RefItem } from "./studio/types";
 import type { VoiceEngineStatus } from "./voice/types";
@@ -1109,5 +1110,53 @@ describe("a reply cut off part-way (0.5.0 A3.2)", () => {
     expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
     expect(screen.getByRole("alert").textContent).toContain("The reply was cut off");
     expect(screen.getAllByRole("button", { name: "Regenerate" })).toHaveLength(1);
+  });
+});
+
+// [0.5.0 A5] A message being written drew its "…" as a live region of its own, which said the
+// reply's progress aloud twice over (ChatView's own status line says how a reply ended), and the
+// person's name above a message was text, not a heading: a screen reader's heading keys had
+// nothing to jump between.
+describe("what a screen reader hears of a message (0.5.0 A5)", () => {
+  afterEach(cleanup);
+
+  const props = {
+    isLastAssistant: true,
+    busy: true,
+    onRegenerate: () => undefined,
+    onEditResend: async () => true,
+    onSwitchBranch: () => undefined,
+  };
+
+  it("has no live region in a message being written", () => {
+    const writing = user({
+      id: 13,
+      parentId: 12,
+      role: "assistant",
+      text: "",
+      status: "streaming",
+      siblingIds: [13],
+      imageIds: [],
+      documents: [],
+      mentions: [],
+    });
+    const { container } = render(<MessageItem message={writing} {...props} />);
+    // The "…" is still there for whoever sees the message...
+    expect(screen.getByText("…")).toBeTruthy();
+    // ...and nothing in it is a live region.
+    expect(container.querySelector("[aria-live]")).toBeNull();
+    expect(container.querySelector("[aria-busy]")).toBeNull();
+  });
+
+  it("makes You a level-2 heading, out of sight, before the message", () => {
+    render(<MessageItem message={user({ text: "Hello", imageIds: [], documents: [], mentions: [] })} {...props} busy={false} />);
+    const you = screen.getByRole("heading", { level: 2, name: "You" });
+    expect(you.tagName).toBe("H2");
+    expect(you.className.split(" ")).toContain("sr-only");
+    // The same words the rest of the app uses for it, said before the message's own words.
+    expect(you.textContent).toBe(CHAT_WORDS.you);
+    expect(you.compareDocumentPosition(screen.getByText("Hello")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The message's own text is no heading, and a reply's author is ChatView's (the reply has none).
+    expect(screen.getAllByRole("heading")).toHaveLength(1);
   });
 });
