@@ -2139,12 +2139,12 @@ Sub-tasks in 0.5.0: B4.1 the labelled chips, B4.2 the first-use tip, B4.3 the hi
 B4.1 and B4.3 need only this design; B4.2 builds after B4.1. B4.4 (the model chip and Thinking in
 the box) is not in this block: it has its own design (`docs/dev/0.5.0/added/chat-ui.md`, section
 8) and waits for the owner's yes; Risks 15 says what this block leaves ready for it. Line numbers
-were read on `claude/0.5.0` at 7f2880a (E1.1 folded in) on 2026-12-11 and read again at e3f8fb2
-(B18.1 and E10.1 folded in), where `src/lib/words.ts` and `CHANGELOG.md` moved the lines this block
-cites; B1.1, B1.2, B4.1 to B4.3 and B12 had not landed. E1.1 changed the hint under the box, its
-tests and the preview runner; Today, Design 6, Screens and Risks 18 say how. The preview's files
-(`e2e/preview/shoot.mjs`, `e2e/preview/mock/ipc.ts`) change often: find their lines by the names
-given, not by number.
+were read on `claude/0.5.0` at 7f2880a (E1.1 folded in) on 2026-12-11 and read again at 3f6b2b1
+(B18.1, E10.1 and A7.2 folded in), where `src/lib/words.ts`, `CHANGELOG.md`, `src/App.tsx` and
+`src/components/ChatView.tsx` moved the lines this block cites; B1.1, B1.2, B4.1 to B4.3 and B12 had
+not landed. E1.1 changed the hint under the box, its tests and the preview runner; Today, Design 6,
+Screens and Risks 18 say how. The preview's files (`e2e/preview/shoot.mjs`,
+`e2e/preview/mock/ipc.ts`) change often: find their lines by the names given, not by number.
 
 ### Problem
 
@@ -2161,9 +2161,9 @@ the box grows by a line where there is least room.
 - **The box.** `src/components/Composer.tsx:502` is `<div className="relative mx-auto w-full
   max-w-4xl">`. It holds the mention picker (first child), the card (`:515`, `composer flex
   flex-col gap-2 rounded-2xl p-2.5`) and the hint (`:794-810`). It is not a container: the chat
-  header is one (`ChatView.tsx:681`, `glass @container z-10`) and so is Voice's composer
+  header is one (`ChatView.tsx:682`, `glass @container z-10`) and so is Voice's composer
   (`voice/Composer.tsx:224`, `composer @container`), both unnamed, so a container named `box` is
-  new. The chat's Composer is mounted once, at `ChatView.tsx:1051`.
+  new. The chat's Composer is mounted once, at `ChatView.tsx:1055`.
 - **The three buttons** share one row (`Composer.tsx:716`): Attach (`:717-725`, `aria-label="Attach
   files"`, title `DICTATE.file.attachTitle`, a `Paperclip` of size 16), the hidden file input
   (`:726-736`), `MicButton` (`:737`) and `TalkButton` (`:738`); Stop or Send follow on the right.
@@ -2181,12 +2181,12 @@ the box grows by a line where there is least room.
 - **MicButton** (`src/components/MicButton.tsx`, also Voice's mic, `voice/Composer.tsx:264`) names
   itself by phase. `label` (`:85`) is "Stop and turn into text" while recording, "Turning your
   speech into text" while working and "Speak instead of typing" otherwise (`DICTATE.button`,
-  `words.ts:3945-3949`). `aria-label={label}` (`:97`); the title is `label` alone while recording
+  `words.ts:3953-3957`). `aria-label={label}` (`:97`); the title is `label` alone while recording
   or working and `label (Hold Ctrl Shift Space to speak)` otherwise (`:100`); `aria-pressed` and
   `aria-busy` follow the phase. The icon is a 16 px Mic, a 13 px Square while recording and a
   16 px spinner while working (`:108-114`); the colour is `text-danger` while recording.
 - **TalkButton** (`src/components/talk/TalkButton.tsx:15-33`) is the same chip inside a tooltip
-  (`<Tip content={TALK.button}>`), named "Talk with the model" (`words.ts:4208`). It is off while
+  (`<Tip content={TALK.button}>`), named "Talk with the model" (`words.ts:4216`). It is off while
   a reply is written, while dictating and when the box says so. While Talk is on the box is hidden
   (`Composer.tsx:518`) and the talk panel takes its place, so neither button is drawn then.
 - **One test holds the two together**: `Composer.talk.test.tsx:57-65` asserts that Talk is the
@@ -2239,7 +2239,7 @@ the box grows by a line where there is least room.
 | `docs/dev/0.4.1/owner-tryout.md:33` (M1) and `:42` (M10, its second mention: "Then install this build over it, and press "Speak instead of typing" once"), `docs/dev/0.5.0/f4-signing-checklist.md:80` | "Speak instead of typing" as the name of this build's button | reworded by B4.1-3 (three mentions) |
 | `docs/dev/0.4.1/owner-tryout.md:42` (M10, its first mention: "install the previous release, 0.4.0, press the microphone button ("Speak instead of typing") once") | the name of the 0.4.0 build's button | unchanged: that build still calls it so |
 | `scripts/docs_test.py:1589`, `:1592`, `:1777-1778` | the pins `button: "Talk with the model",`, `*Talk with the model*` in the README, and `speak: "Speak instead of typing",` | unchanged: the keys and the README stay |
-| README.md `:41`, `:69`, `:73`, `:77`; CHANGELOG.md `:79`, `:113`; `docs/dev/0.5.0/a9-website-wording.md:94` | "the microphone button", the feature's name "Speak instead of typing" (the card's title), "its tooltip says *Talk with the model*" | still true |
+| README.md `:41`, `:69`, `:73`, `:77`; CHANGELOG.md `:82`, `:116`; `docs/dev/0.5.0/a9-website-wording.md:94` | "the microphone button", the feature's name "Speak instead of typing" (the card's title), "its tooltip says *Talk with the model*" | still true |
 
 ### Design
 
@@ -2466,11 +2466,11 @@ useEffect(() => {
   good when `away` becomes true. That last one is set while rendering, not in an effect:
 
 ```tsx
-if (away && open) setOpen(false); // before the return, as ChatView.tsx:568-575 sets its own state
+if (away && open) setOpen(false); // before the return, as ChatView.tsx:569-576 sets its own state
 ```
 
-  This is the "adjusting state when a prop changes" pattern that `ChatView.tsx:546-575` follows
-  (its comment, at `:556`, names it) and `App.tsx:179-180` uses too. The usual
+  This is the "adjusting state when a prop changes" pattern that `ChatView.tsx:547-576` follows
+  (its comment, at `:557`, names it) and `App.tsx:179-180` uses too. The usual
   `useEffect(() => { if (away) setOpen(false); }, [away])` fails `npm run lint` here:
   `react-hooks/set-state-in-effect` is an error in this config, and no disable for it exists
   anywhere in `src`. The render-time line passes lint and `tsc` (checked in a scratch copy, as was
@@ -2528,7 +2528,7 @@ if (away && open) setOpen(false); // before the return, as ChatView.tsx:568-575 
     Radix would call it.
 - **Esc.** Radix handles Esc in the capture phase and prevents its default (checked: a `keydown`
   listener on the window sees `defaultPrevented` true for the Esc that closes the card and false
-  for the next one), and `App.tsx:330-333` already returns when a key was prevented, so the Esc
+  for the next one), and `App.tsx:337-340` already returns when a key was prevented, so the Esc
   that closes the tip never also stops a reply; the next Esc does, as before.
 
 **5. Keeping the tip out of tests and shots.** The chat's message box is drawn in dozens of
@@ -2663,7 +2663,7 @@ export const COMPOSER_TIP = {
 Unchanged: `DICTATE.button.speak`, `.stop` and `.working` (the tooltips; `scripts/docs_test.py:1777`
 pins the `speak` line), `TALK.button` (the name and the tooltip), the literal `aria-label="Attach
 files"` (`Composer.tsx:719`) and `DICTATE.file.attachTitle`. `DICTATE.card.title` ("Speak instead
-of typing", `words.ts:4003`, the speech model's card in Voice) and the comment at
+of typing", `words.ts:4011`, the speech model's card in Voice) and the comment at
 `voice/DictateCard.tsx:38` belong to the card, not the button: untouched.
 
 What the words tests care about: "Dictate" with a capital D, because `words.test.ts:1480` refuses
@@ -2697,7 +2697,7 @@ Docs touched, by the steps below:
   `scripts/docs_test.py` pins (sections, check ids, grid cells, words-and-sounds rows), which the
   step proves by running it.
 - Stay true, found by the search of Today and left alone: `README.md` `:41`, `:69`, `:73` and
-  `:77`, `CHANGELOG.md` `:79` and `:113`, and `docs/dev/0.5.0/a9-website-wording.md:94` (the
+  `:77`, `CHANGELOG.md` `:82` and `:116`, and `docs/dev/0.5.0/a9-website-wording.md:94` (the
   microphone button, the feature's name "Speak instead of typing", and Talk's tooltip).
 
 ### Screens
@@ -2740,7 +2740,7 @@ this design, so B1.1-7 may land after B4.1-3: then B4.1-3 adds `openChatAt` as B
 paragraph describes it, with that name and in that place, and B1.1-7, landing second, keeps one
 copy (as B3.3 does). The tip screens open no chat on purpose: a click on a chat row is a press
 outside the card and would close it, and the welcome screen's box is the same Composer
-(`ChatView.tsx:1051`) and the place the tip really shows first.
+(`ChatView.tsx:1055`) and the place the tip really shows first.
 
 `NOT_STUDIO` gets one `startsWith("b4-")` line (no screen has an id starting with `b4-` today:
 checked in `shoot.mjs`; Studio's are `b`, `b2` and `b21-...`, and the B3 line is `startsWith("b3-")`).
@@ -3021,7 +3021,7 @@ Places where the planning notes and today's code differ, with the fix used above
     body, and B1.1-7 keeps one copy.
 12. **A container might trap the mention picker in WebKit.** Measured in Chromium, it does not
     (Design 1). WKWebView could not be tried here. If the picker (`z-20`, up to 18rem high) draws
-    under the header (`z-10`, `ChatView.tsx:681`) at 720x480 on the Mac, add `z-20` to the
+    under the header (`z-10`, `ChatView.tsx:682`) at 720x480 on the Mac, add `z-20` to the
     container's classes. A hand check.
 13. **The tip's anchor must add no element, so MicButton takes a `ref`.**
     `Composer.talk.test.tsx:57-65` needs Talk to be the mic's next sibling and the two class lists
@@ -3079,7 +3079,7 @@ Places where the planning notes and today's code differ, with the fix used above
     a test that clicks Got it without focusing it first cannot see the difference (Tests, B4.2,
     case 3). (b) Closing for good when `away` turns true. A `useEffect` that calls `setOpen(false)`
     fails `npm run lint` here (`react-hooks/set-state-in-effect`, an error in this config, with no
-    disable anywhere in `src`), so it is set while rendering, as `ChatView.tsx:568-575` does
+    disable anywhere in `src`), so it is set while rendering, as `ChatView.tsx:569-576` does
     (Design 4).
 20. **The circle already has the padding the kit gives the word.** The kit has the chip give up
     `w-8` and take `px-2.5` when the word shows, as if the circle had no padding. Today's three
