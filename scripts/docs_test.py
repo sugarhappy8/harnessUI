@@ -1814,6 +1814,14 @@ class OwnerTryout(unittest.TestCase):
         """The first cell of each table row among `lines`, with its spaces removed."""
         return [line.strip().strip("|").split("|")[0].strip() for line in lines if line.startswith("|")]
 
+    @staticmethod
+    def row(lines: list[str], first: str) -> str:
+        """The table row among `lines` whose first cell is `first`, or an empty string."""
+        for line in lines:
+            if line.startswith("|") and line.strip().strip("|").split("|")[0].strip() == first:
+                return line
+        return ""
+
     def test_the_notes_file_has_every_section_and_check(self):
         self.assertTrue((ROOT / self.PATH).is_file(), f"{self.PATH} is missing")
         text = read(self.PATH)
@@ -1841,6 +1849,20 @@ class OwnerTryout(unittest.TestCase):
                 self.assertIn(sound, rows, "## Talk needs a words-and-sounds row for this")
         with self.subTest("the short words list"):
             self.assertIn("### Short words Talk dropped", talk)
+
+    def test_the_mac_update_check_starts_from_the_previous_release(self):
+        """M10 asks whether an update brings the microphone prompt back, so it needs an Allow that
+        the previous release (0.4.0) gave: the row clears the answer first, then installs 0.4.0.
+        The test reads the instructions only, never the owner's answers."""
+        m10 = self.row(self.sections(read(self.PATH)).get("## Microphone checks", []), "M10")
+        with self.subTest("the row exists"):
+            self.assertTrue(m10, "## Microphone checks needs an M10 row")
+        with self.subTest("the answer is cleared, then 0.4.0 is installed"):
+            cleared = m10.find("tccutil reset Microphone io.github.sugarhappy8.harnessui")
+            previous = m10.find("0.4.0")
+            self.assertTrue(0 <= cleared < previous, "M10 must clear the microphone answer, then install 0.4.0")
+        with self.subTest("the signing check stays named"):
+            self.assertIn("(F4)", m10)
 
 
 if __name__ == "__main__":
