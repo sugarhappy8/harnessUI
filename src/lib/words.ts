@@ -2019,6 +2019,9 @@ export const CHAT_WORDS = {
   notLoadedBox: (name: string) => `${name} is not loaded. Use a button above.`,
   /** [0.4.0 A3] The visible word on the Regenerate button. */
   regenerate: "Regenerate",
+  /** [0.5.0 A3.2] The visible word on the Continue button under the newest reply that was cut off
+   *  part-way (and on the chat's own step-limit notice): it asks the model for the rest. */
+  continue: "Continue",
   /** [0.4.0 A3] What the memory errors offer besides Model settings. */
   tooLong: {
     summarise: "Summarise and continue in a new chat",
