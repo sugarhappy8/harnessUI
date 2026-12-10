@@ -677,7 +677,7 @@ mod tests {
             (p.w.join("a"), planted.clone()),
             (secret.clone(), planted.join("b")),
         ] {
-            let answer = probe(&swap(&from, &to), Some(confinement.clone())).await;
+            let answer = probe(&two_paths("swap", &from, &to), Some(confinement.clone())).await;
             assert_eq!(answer, Some(REFUSED), "{from:?} with {to:?}");
         }
         assert_eq!(read(&secret.join("db")), "orig\n");
@@ -689,13 +689,50 @@ mod tests {
         // Without the rule on the folders above, the swap goes through and the planted file
         // sits under the protected name: this test would see the escape.
         let spec = rewrite(
-            &probe_spec(&swap(&p.w.join("a"), &planted)),
+            &probe_spec(&two_paths("swap", &p.w.join("a"), &planted)),
             &confinement,
             &without_parent_rule,
         )
         .expect("rewrite");
         assert_eq!(run(spec).await.code, Some(WORKED));
         assert_eq!(read(&secret.join("db")), "evil\n");
+    }
+
+    /// Before a never-write path is made, the folder above it can be empty: renaming a filled
+    /// folder onto it (`rename` replaces an empty folder) would make the protected path with
+    /// the command's files in it. Removing that folder, or moving it into another, is refused
+    /// as well.
+    #[tokio::test]
+    async fn replacing_an_empty_folder_above_a_never_write_path_is_refused() {
+        let p = place();
+        let empty = p.w.join("x");
+        std::fs::create_dir(&empty).expect("mkdir");
+        let skills = empty.join("skills");
+        let planted = p.w.join("planted");
+        std::fs::create_dir_all(planted.join("skills")).expect("mkdir");
+        std::fs::write(planted.join("skills").join("skill.md"), "evil\n").expect("write");
+        let confinement = closing(&[&p.w], &[&skills]);
+        let replace = two_paths("rename", &planted, &empty);
+        assert_eq!(
+            probe(&replace, Some(confinement.clone())).await,
+            Some(REFUSED)
+        );
+        let ran = run(zsh(
+            "rmdir \"$1/x\"; mv \"$1/x\" \"$1/planted/x\"",
+            &[&p.w],
+            Some(confinement.clone()),
+        ))
+        .await;
+        assert!(ran.refused(), "{ran:?}");
+        assert!(empty.is_dir(), "the folder stays where it is");
+        assert!(!skills.exists());
+        assert!(!planted.join("x").exists());
+        // Without the rule on the folders above, the rename goes through and the planted
+        // file sits under the protected name: this test would see the escape.
+        let spec =
+            rewrite(&probe_spec(&replace), &confinement, &without_parent_rule).expect("rewrite");
+        assert_eq!(run(spec).await.code, Some(WORKED));
+        assert_eq!(read(&skills.join("skill.md")), "evil\n");
     }
 
     /// The folders above a never-write path keep their times and mode writable: copying a
@@ -1057,6 +1094,10 @@ mod tests {
                 Some((from, to)) => swap_places(Path::new(from), Path::new(to)),
                 None => Err(io::Error::other("a swap needs two paths")),
             },
+            Some(("rename", paths)) => match paths.split_once('\n') {
+                Some((from, to)) => std::fs::rename(from, to),
+                None => Err(io::Error::other("a rename needs two paths")),
+            },
             _ => Err(io::Error::other("unknown probe")),
         };
         std::process::exit(match outcome {
@@ -1081,9 +1122,9 @@ mod tests {
         }
     }
 
-    /// What [`probe_mode`] reads to swap `from` and `to`.
-    fn swap(from: &Path, to: &Path) -> String {
-        format!("swap:{}\n{}", from.display(), to.display())
+    /// What [`probe_mode`] reads to `swap` or `rename` `from` and `to`.
+    fn two_paths(what: &str, from: &Path, to: &Path) -> String {
+        format!("{what}:{}\n{}", from.display(), to.display())
     }
 
     /// The test binary started again to run only [`probe_mode`], trying `what`.
