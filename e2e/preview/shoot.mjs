@@ -1003,6 +1003,35 @@ for (const size of TALK_SIZES) {
 }
 for (const screen of SCREENS) if (/^e13-(chat|settings)-/.test(screen.id)) NOT_STUDIO.add(screen.id);
 
+// [0.5.0 B21.2] The Panel's Artifacts tab remembers the open artifact. `?artifacts=1` gives the first
+// chat three documents (mock/artifacts.ts). The screen opens the Panel, opens the second artifact,
+// goes to the Task tab and back to Artifacts: the second one is still open. Before this change the
+// tab came back on the first. At the three sizes; `--only 'b21-*'` takes all three.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `b21-artifacts-${size.tag}`,
+    name: `b21-artifacts-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "artifacts=1");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.getByRole("button", { name: "Panel", exact: true }).click();
+      const artifacts = page.getByRole("list", { name: "Artifacts of this chat" });
+      await artifacts.waitFor();
+      await artifacts.getByRole("button", { name: /^Retry rules/ }).click();
+      // The artifact's own title (its document may repeat it as a heading of its own, below).
+      await page.getByRole("heading", { name: "Retry rules" }).first().waitFor();
+      await page.getByRole("tab", { name: "Task" }).click();
+      await settle(page, 300);
+      await page.getByRole("tab", { name: "Artifacts" }).click();
+      await artifacts.waitFor();
+      await settle(page, 600);
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("b21-")) NOT_STUDIO.add(screen.id);
+
 /** Sideways scroll and body share, read in the page. */
 const measure = (page) =>
   page.evaluate(() => {

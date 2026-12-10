@@ -22,6 +22,8 @@ policy = { workspace = true }
 mcp-host = { workspace = true }
 # The browser child is started through the one spawn module (ARCHITECTURE.md 4.1).
 runtime = { workspace = true }
+# The one door for web requests (ARCHITECTURE.md 13.6); this crate's clients move to it in E6.2.
+net = { workspace = true }
 async-trait = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
