@@ -31,6 +31,7 @@ const DEFAULTS: ModelLoadSettings = {
   keepInMemory: "default",
   device: "default",
   thinkingLimit: "default",
+  fasterReplies: "default",
 };
 
 /** The contract's `sample_info` (report-WP0-fix.md), for a model at `path`. */
@@ -52,6 +53,7 @@ function sample(path = "/models/model.gguf"): ModelLoadInfo {
       saveMemory: false,
       keepInMemory: false,
       thinkingLimit: "noLimit",
+      fasterReplies: false,
     },
     resolved: {
       ctx: 8192,
@@ -65,6 +67,7 @@ function sample(path = "/models/model.gguf"): ModelLoadInfo {
       device: null,
       mmproj: null,
       fine: FINE_LAUNCH_NONE,
+      speculation: { kind: "none" },
     },
     fit: "green",
     tooLarge: false,
@@ -202,6 +205,7 @@ describe("ModelSettings: one model's load settings in plain words", () => {
     ]);
     expect(optionTexts("Save memory")).toEqual(["Same as default (Off)", "On", "Off"]);
     expect(optionTexts("Keep the model in memory")).toEqual(["Same as default (Off)", "On", "Off"]);
+    expect(optionTexts("Faster replies")).toEqual(["Same as default (Off)", "On", "Off"]);
     expect(optionTexts("How long it may think")).toEqual(["Same as default (no limit)", "Default", "Short", "Medium", "Long"]);
     const text = document.body.textContent ?? "";
     expect(text).toContain(
@@ -210,6 +214,9 @@ describe("ModelSettings: one model's load settings in plain words", () => {
     expect(text).toContain("The graphics card is much faster than the processor.");
     expect(text).toContain("Lets the model remember more in the same memory.");
     expect(text).toContain("Not recommended with 16 GB or less.");
+    expect(text).toContain(
+      "Guesses the next words from text already in the chat. It can speed up rewriting a file and uses almost no extra memory. Changing it reloads the model.",
+    );
     expect(text).toContain("Longer thinking can give better answers but takes more time.");
     expect(text).toContain("The most this model can remember is 40,960 tokens, about 30,000 words.");
     // One graphics card: no "Which graphics card", and never a device id on screen.
@@ -233,6 +240,40 @@ describe("ModelSettings: one model's load settings in plain words", () => {
     });
     expect(screen.getByRole("status").textContent).toContain("Saved.");
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows Faster replies after Keep the model in memory and saves On", async () => {
+    await openPanel(sample());
+    // The row follows Keep the model in memory directly: no other choice between them.
+    const rows = [...document.querySelectorAll("select")];
+    expect(rows.indexOf(select("Faster replies"))).toBe(rows.indexOf(select("Keep the model in memory")) + 1);
+    expect(select("Faster replies").value).toBe("default");
+    expect(select("Faster replies").id).toBe("model-faster-replies");
+    // Nothing is changed by looking: Save waits for a change.
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    await choose("Faster replies", "on");
+    await click("Save");
+    expect(ipcMock.setModelLoadSettings).toHaveBeenCalledWith("/models/model.gguf", { ...DEFAULTS, fasterReplies: "on" });
+    expect(screen.getByRole("status").textContent).toContain("Saved.");
+    expect(select("Faster replies").value).toBe("on");
+    // Same as default again is saved as such, and Off is a choice of its own.
+    await choose("Faster replies", "off");
+    await click("Save");
+    expect(ipcMock.setModelLoadSettings).toHaveBeenLastCalledWith("/models/model.gguf", { ...DEFAULTS, fasterReplies: "off" });
+  });
+
+  it("Faster replies is a launch setting: changing it on the loaded model offers Apply and restart", async () => {
+    const info = sample();
+    info.loaded = true;
+    const onClose = await openPanel(info);
+    const apply = screen.getByRole("button", { name: "Apply and restart" }) as HTMLButtonElement;
+    expect(apply.disabled).toBe(true);
+    await choose("Faster replies", "on");
+    expect(apply.disabled).toBe(false);
+    await click("Apply and restart");
+    expect(ipcMock.setModelLoadSettings).toHaveBeenCalledWith("/models/model.gguf", { ...DEFAULTS, fasterReplies: "on" });
+    expect(ipcMock.reloadLocalModel).toHaveBeenCalledWith(false, true);
+    expect(onClose).toHaveBeenCalled();
   });
 
   it("says what it is doing while a slow command runs, with the buttons off", async () => {

@@ -122,6 +122,7 @@ const OVERRIDES: ModelLoadSettings = {
   keepInMemory: "default",
   device: "default",
   thinkingLimit: "default",
+  fasterReplies: "default",
 };
 
 function info(patch: Partial<ModelLoadInfo> = {}): ModelLoadInfo {
@@ -142,6 +143,7 @@ function info(patch: Partial<ModelLoadInfo> = {}): ModelLoadInfo {
       saveMemory: false,
       keepInMemory: false,
       thinkingLimit: "noLimit",
+      fasterReplies: false,
     },
     resolved: {
       ctx: 8192,
@@ -155,6 +157,7 @@ function info(patch: Partial<ModelLoadInfo> = {}): ModelLoadInfo {
       device: null,
       mmproj: null,
       fine: FINE_LAUNCH_NONE,
+      speculation: { kind: "none" },
     },
     fit: "green",
     tooLarge: false,

@@ -17,6 +17,7 @@ import {
   gpuHelp,
   gpuLabel,
   GPU_USE_WORDS,
+  FASTER_REPLIES_LABEL,
   HELP,
   IMAGE_FILE_WORDS,
   LOAD_FAILURE_WORDS,
@@ -332,6 +333,17 @@ describe("plain words", () => {
     expect(gpuLabel(false)).toBe("Use the graphics card");
     expect(gpuLabel(true)).toBe("Use Apple graphics");
     expect(gpuHelp(true)).not.toContain("graphics card");
+  });
+
+  // [0.5.0 D1.1] Faster replies: plain words, the row's label and its help line.
+  it("says Faster replies in plain words and says it reloads the model", () => {
+    expect(FASTER_REPLIES_LABEL).toBe("Faster replies");
+    expect(HELP.fasterReplies).toBe(
+      "Guesses the next words from text already in the chat. It can speed up rewriting a file and uses almost no extra memory. Changing it reloads the model.",
+    );
+    for (const line of [FASTER_REPLIES_LABEL, HELP.fasterReplies]) {
+      expect(line).not.toMatch(/speculat|n-gram|ngram|draft|token|mtp|Ctrl\+/i);
+    }
   });
 
   it("labels a graphics card by its own name and memory, never by its device id", () => {

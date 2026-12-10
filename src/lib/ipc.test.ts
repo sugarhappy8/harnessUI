@@ -70,6 +70,8 @@ describe("one model's settings", () => {
       keepInMemory: "default" as const,
       device: "default" as const,
       thinkingLimit: "default" as const,
+      // 0.5.0 D1: Faster replies goes to the backend with the rest, as typed.
+      fasterReplies: "on" as const,
     };
     await previewModelLoadSettings("/m/a.gguf", draft);
     expect(core.invoke).toHaveBeenLastCalledWith("model_load_info", { path: "/m/a.gguf", overrides: draft });
