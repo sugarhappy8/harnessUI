@@ -2,6 +2,17 @@
 
 All notable changes, by milestone. Dates are UTC.
 
+## 0.5.0 (unreleased)
+
+### Changed
+- **The keyboard shortcut list is in groups.** *Keyboard shortcuts* (Ctrl+/, ⌘/ on a Mac) now has headings (*Anywhere*, *Chat*, *Studio*, *Voice and Talk*, *In Studio's viewer*) and draws each key as a key cap. It lists three keys it left out: Enter makes the picture or video in Studio, Ctrl+Enter (⌘+Enter on a Mac) makes the clip in Voice, and Esc ends Talk. The key that stops a reply from anywhere sits under *Anywhere*.
+
+### Fixed
+- **The Mac shows ⌘ in every shortcut hint.** The hints on *Models*, *Settings*, *New chat*, *Studio*, *Voice*, the chat search box and *Show chats* said Ctrl on a Mac, though the keys worked as ⌘. They now say ⌘ (for example "New chat (⌘N)"), the same as the shortcut list. Windows and Linux still say Ctrl.
+
+### Known limits
+- **The ⌘ hints were checked with a pretend Mac.** Tests and the preview pages set the computer's name to a Mac's; nobody has looked at the hints in the app on a real Mac yet.
+
 ## 0.4.1 (2026-12-09)
 
 Talk with the model, and a fix for getting the speech model. The owner asked: "please i wanna talk back and forth with in chat if i download a voice model", and found a bug: after downloading Chatterbox Turbo and another voice from the chat's *Get the speech model*, the microphone still did not work. Voice models make the app speak; the microphone needs the speech model, which that page listed after the voices. This release fixes that and adds **Talk**, a spoken back-and-forth in the chat.
