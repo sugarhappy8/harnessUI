@@ -2356,6 +2356,7 @@ fn source_of(action: &policy::Action) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cloud::ParamFixes;
     use crate::context::IMAGE_TOKENS_ESTIMATE;
 
     fn words(text: &str) -> mcp_host::Content {
@@ -2521,5 +2522,41 @@ mod tests {
         ] {
             assert!(!is_external(&action(own)));
         }
+    }
+
+    /// [0.5.0 E10.5] Ollama is told to think off with `reasoning_effort: "none"`. Ollama's own
+    /// documentation of its OpenAI-compatible API (docs.ollama.com/api/openai-compatibility,
+    /// read 2026-12) lists `reasoning_effort` (and `reasoning.effort`) as request fields of
+    /// `/v1/chat/completions`, and says `"none"` asks a model that can switch thinking off
+    /// for none (a model that cannot, such as gpt-oss, uses its lowest level). `think` is the
+    /// field of Ollama's own `/api/chat`, and `chat_template_kwargs` is llama-server's.
+    #[test]
+    fn ollama_thinking_off_is_reasoning_effort_none() {
+        let sent = |kind: ProviderKind| {
+            let mut request = ChatRequest::new("qwen3:8b", vec![ChatMessage::user("hi")]);
+            disable_thinking(&mut request, kind);
+            let mut body = request.to_body(true);
+            if let Value::Object(map) = &mut body {
+                crate::cloud::shape_chat_body(kind, map, &ParamFixes::default(), None);
+            }
+            body
+        };
+        let body = sent(ProviderKind::Ollama);
+        assert_eq!(body["reasoning_effort"], Value::String("none".into()));
+        for other in [
+            "think",
+            "enable_thinking",
+            "chat_template_kwargs",
+            "reasoning",
+        ] {
+            assert!(body.get(other).is_none(), "{other} in {body}");
+        }
+        // llama-server keeps its own way, and is not sent Ollama's.
+        let body = sent(ProviderKind::LlamaServer);
+        assert_eq!(
+            body["chat_template_kwargs"]["enable_thinking"],
+            Value::Bool(false)
+        );
+        assert!(body.get("reasoning_effort").is_none());
     }
 }

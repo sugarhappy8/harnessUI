@@ -2995,6 +2995,45 @@ async fn the_apps_own_tools_keep_all_their_pictures() {
 }
 
 #[tokio::test]
+async fn ollama_is_told_reasoning_effort_none_when_thinking_goes_off() {
+    // [0.5.0 E10.5] An empty reply from a thinking model is asked again with thinking off. For
+    // Ollama the request says it with `reasoning_effort`, the field of its OpenAI-compatible
+    // API, and not with llama-server's `chat_template_kwargs` (shaped away for Ollama).
+    let h = Harness::with_kind(
+        vec![reply_text(sse::empty()), reply_text(sse::text("Hello!"))],
+        ProviderKind::Ollama,
+    )
+    .await;
+    let outcome = h.run(thinking_input("Hi")).await;
+    assert_eq!(
+        outcome.status,
+        TurnStatus::Completed,
+        "{:?}",
+        outcome.status
+    );
+    let chats = h.chats();
+    assert_eq!(chats.len(), 2);
+    assert!(chats[0].get("reasoning_effort").is_none(), "{}", chats[0]);
+    assert_eq!(chats[1]["reasoning_effort"], json!("none"));
+    for chat in &chats {
+        assert!(chat.get("chat_template_kwargs").is_none(), "{chat}");
+    }
+
+    // The chat's Thinking switch is off: every request says so, from the first.
+    let h = Harness::with_kind(vec![reply_text(sse::text("Hello!"))], ProviderKind::Ollama).await;
+    let mut input = thinking_input("Hi");
+    input.thinking = false;
+    let outcome = h.run(input).await;
+    assert_eq!(
+        outcome.status,
+        TurnStatus::Completed,
+        "{:?}",
+        outcome.status
+    );
+    assert_eq!(h.chats()[0]["reasoning_effort"], json!("none"));
+}
+
+#[tokio::test]
 async fn a_history_that_ends_with_an_answer_is_not_a_turn() {
     let h = Harness::new(vec![reply_text(sse::text("never sent"))]).await;
     let mut input = input("unused");
