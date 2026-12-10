@@ -2181,8 +2181,9 @@ fn is_external(action: &policy::Action) -> bool {
 /// counts as [`crate::context::IMAGE_TOKENS_ESTIMATE`] tokens of the cap. They are counted in
 /// order, after the first tokens of the text ([`picture_room`]); the ones that do not fit are
 /// left out, and one line at the end of the text says so. The text is cut to what the pictures
-/// leave. The app's own tools size their text to the cap themselves and send their one or two
-/// pictures whole, so they are cut as they always were.
+/// leave. The note goes after the cut text, and after the card's whole copy of it. The app's
+/// own tools size their text to the cap themselves and send their one or two pictures whole,
+/// so they are cut as they always were.
 fn shape_output(
     output: &mcp_host::ToolOutput,
     cap: u32,
@@ -2220,12 +2221,16 @@ fn shape_output(
         let original = std::mem::replace(&mut text, cut.text);
         full_text.get_or_insert(original);
     }
-    // After the cut, so that the cut cannot take it.
+    // After the cut, so that the cut cannot take it. The card shows the whole copy when there
+    // is one, so the note goes after that too.
     if left_out > 0 {
-        if !text.is_empty() {
-            text.push('\n');
+        let note = pictures_left_out_note(left_out, cap);
+        for shown in std::iter::once(&mut text).chain(full_text.as_mut()) {
+            if !shown.is_empty() {
+                shown.push('\n');
+            }
+            shown.push_str(&note);
         }
-        text.push_str(&pictures_left_out_note(left_out, cap));
     }
     Shaped {
         text,
@@ -2470,7 +2475,9 @@ mod tests {
         // What the model gets is cut harder than the cap alone would cut it.
         let without_picture = shape_output(&output(vec![words(&long)]), cap, 3.0, true);
         assert!(text_only.chars().count() < without_picture.text.chars().count());
-        assert_eq!(shaped.full_text.as_deref(), Some(long.as_str()));
+        // The card gets the tool's whole text, and the same note after it: it shows that copy
+        // when there is one, and the note must not be missing from it.
+        assert_eq!(shaped.full_text, Some(format!("{long}\n{note}")));
         assert_eq!(without_picture.full_text.as_deref(), Some(long.as_str()));
     }
 
