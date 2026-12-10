@@ -2551,12 +2551,14 @@ mod tests {
         }
     }
 
-    /// [0.5.0 E10.5] Ollama is told to think off with `reasoning_effort: "none"`. Ollama's own
+    /// [0.5.0 E10.5] Ollama is told to think off with `reasoning_effort: "none"`. Ollama's
     /// documentation of its OpenAI-compatible API (docs.ollama.com/api/openai-compatibility,
-    /// read 2026-12) lists `reasoning_effort` (and `reasoning.effort`) as request fields of
-    /// `/v1/chat/completions`, and says `"none"` asks a model that can switch thinking off
-    /// for none (a model that cannot, such as gpt-oss, uses its lowest level). `think` is the
-    /// field of Ollama's own `/api/chat`, and `chat_template_kwargs` is llama-server's.
+    /// read in 2026-12) says `/v1/chat/completions` takes `reasoning_effort` and
+    /// `reasoning.effort`; that for a model whose thinking is only on or off, `"none"` asks for
+    /// off; that gpt-oss cannot turn thinking off, so `"none"` gives it `"low"`; and that a
+    /// name a model does not list falls back to the model's default. It does not list `think`
+    /// for this endpoint (that is the field of Ollama's own `/api/chat`), and
+    /// `chat_template_kwargs` is llama-server's. Not tried on a running Ollama.
     #[test]
     fn ollama_thinking_off_is_reasoning_effort_none() {
         let sent = |kind: ProviderKind| {

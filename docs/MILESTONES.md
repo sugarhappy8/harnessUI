@@ -141,9 +141,15 @@ Also: a per-chat *Thinking on/off* switch in the header for local thinking model
 - MCP servers that need OAuth sign-in are not supported yet.
 - When a remote endpoint rejects a request that carries tools, the app retries once with built-in tools only (0.4.0); it does not remember the rejection or switch tools off for that model.
 
-**TODOs:** count image tokens against the per-result cap; verify Ollama's thinking-off
-field on a real Ollama; replace the bounded echo look-back in the text-call parser with a
-linear scan; check tool-call id formats against Mistral templates.
+**TODOs:** verify Ollama's thinking-off field on a real Ollama (0.5.0 checked it against
+Ollama's documentation only: `reasoning_effort: "none"`, pinned by a test); replace the
+bounded echo look-back in the text-call parser with a linear scan.
+
+Done in 0.5.0: pictures in the results of MCP tools count against the per-result cap (1,024
+tokens each, left out with a note when they do not fit); Mistral's tool-call ids were checked
+against the chat template of the catalog's Mistral model, which has none, so nothing changed
+(an older template such as Mistral Nemo's wants exactly 9 characters, and the ids the app
+makes have 37).
 
 **Dependencies:** none new in the workspace (rmcp, jsonschema, process-wrap, async-trait,
 sha2 were already listed in section 18 and are now used by `mcp-host` and `agent`).
