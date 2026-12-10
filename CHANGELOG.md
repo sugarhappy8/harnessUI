@@ -5,7 +5,10 @@ All notable changes, by milestone. Dates are UTC.
 ## 0.5.0 (unreleased)
 
 ### Changed
-- **The speech-to-text contract test now runs in CI.** It used to skip there, so the speech model was never checked on the pinned engine automatically. CI fetches the model (about 1.02 GB, cached with the other test models) and runs `crates/runtime/tests/llama_dictate.rs` on Linux, Windows and macOS.
+- **The speech-to-text contract test now runs in CI.** It used to skip there, so the speech model was never checked on the pinned engine automatically. CI fetches the model (about 1.02 GB, cached with the other test models) and runs `crates/runtime/tests/llama_dictate.rs` on Linux, on Windows and on Apple silicon Macs, and shows its output in the log.
+
+### Known limits
+- **The speech test listens to a tone, not to words.** On the pinned engine, tried on a Mac, the text for its two-second tone is empty. CI checks that the engine starts with the app's flags, hears audio, answers JSON with a `text`, and refuses a wrong key, another response format and missing audio. It does not check the words the model writes for speech, `clean_transcript` on them, or a 30-second piece, which the app sends; those stay checked by hand.
 
 ## 0.4.1 (2026-12-09)
 

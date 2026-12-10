@@ -134,6 +134,11 @@ jobs:
         # Every crate's tests run even when one crate fails, so one run shows everything
         # that is wrong. The step still fails.
         run: cargo test --workspace --no-fail-fast
+      # The speech-model contract test once more, with its output shown. cargo hides the output
+      # of a passing test, so this step's log is where "the server's text:" appears, and where
+      # "skipping ..." would if the speech model's variables were not set.
+      - name: The speech-model contract test, output shown
+        run: cargo test -p runtime --test llama_dictate -- --nocapture
       - name: cargo-deny
         uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
@@ -280,6 +285,11 @@ jobs:
         # Every crate's tests run even when one crate fails, so one run shows everything
         # that is wrong on this system. The step still fails.
         run: cargo test --workspace --no-fail-fast --target ${{ matrix.test-target }}
+      # The speech-model contract test once more, with its output shown (the Linux job above
+      # says why).
+      - name: The speech-model contract test, output shown (${{ matrix.name }})
+        shell: bash
+        run: cargo test -p runtime --test llama_dictate --target ${{ matrix.test-target }} -- --nocapture
       - name: Build the app
         run: npx tauri build ${{ matrix.args }}
       # Every program in the bundle (the app, the two llama.cpp sidecars and the Studio
