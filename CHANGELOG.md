@@ -15,6 +15,7 @@ All notable changes, by milestone. Dates are UTC.
 - **The ⌘ hints were checked with a pretend Mac.** Tests and the preview pages set the computer's name to a Mac's; nobody has looked at the hints in the app on a real Mac yet.
 - **The Mac microphone fix was checked on the built app, not by speaking.** Its builder built the Mac app and checked that it carries the microphone permission, the hardened runtime and the sentence macOS asks with, but did not open the app or speak into it. If macOS still does not ask, the README's *The microphone on a Mac* says what to do.
 - **The Mac app is still ad-hoc signed**, so its first open needs right-click → *Open*, and macOS may ask again for the microphone after each update.
+- **Intel Macs are not tested on real hardware.** The Intel half of the Mac app only runs a short test on a CI machine; an Intel Mac without AVX2 cannot run the bundled engine.
 
 ## 0.4.1 (2026-12-09)
 
