@@ -2116,19 +2116,34 @@ pub async fn refresh_catalog(app: AppHandle, state: State<'_, AppState>) -> AppR
     let catalog =
         match models::catalog::verify_refresh(&json, &sig, Some(&key), current, APP_VERSION) {
             Ok(c) => c,
-            // The release's catalog is the one this build already has: up to date, not an error.
-            Err(models::catalog::CatalogError::NotNewer) => return Ok(current),
-            Err(e) => {
-                return Err(AppError::new(
-                    "catalog_rejected",
-                    "The downloaded catalog was rejected.",
-                    "Nothing changed; the current catalog stays.",
-                    e.to_string(),
-                ));
-            }
+            Err(e) => return refused_refresh(e, current),
         };
     state.store.set_setting(SETTING_CATALOG, &json).await?;
     Ok(catalog.sequence)
+}
+
+/// What Refresh catalog answers when [`models::catalog::verify_refresh`] refuses a download
+/// (and nothing is stored): the current sequence when the release's catalog is the one this
+/// build has, else the error the Settings section shows.
+fn refused_refresh(e: models::catalog::CatalogError, current: u64) -> AppResult<u64> {
+    use models::catalog::CatalogError;
+    match e {
+        // The release's catalog is the one this build already has: up to date, not an error.
+        CatalogError::NotNewer => Ok(current),
+        // 0.5.0: its minAppVersion names a newer harnessUI than this one.
+        CatalogError::NeedsNewerApp(_) => Err(AppError::new(
+            "catalog_needs_newer_app",
+            "This catalog needs a newer harnessUI.",
+            "Update harnessUI, then try Refresh catalog again.",
+            e.to_string(),
+        )),
+        e => Err(AppError::new(
+            "catalog_rejected",
+            "The downloaded catalog was rejected.",
+            "Nothing changed; the current catalog stays.",
+            e.to_string(),
+        )),
+    }
 }
 
 // ---- Comparison (0.0.6 item 4, WP4a; the rules are in `compare`) ---------------------
@@ -2319,6 +2334,67 @@ mod tests {
         let v = serde_json::to_value(&dto).unwrap();
         assert!(v["goodAt"].is_array());
         assert!(v["summary"].is_string());
+    }
+
+    // ---- 0.5.0 (F3): a catalog made for a newer app ---------------------------------------
+
+    // The models crate's second test key and a catalog it signed, for harnessUI 99.0.0
+    // (crates/models/tests/fixtures/catalog/README.md).
+    const MIN_PUBKEY: &str =
+        include_str!("../../crates/models/tests/fixtures/catalog/min-app-version.pub");
+    const NEEDS_NEWER: &str =
+        include_str!("../../crates/models/tests/fixtures/catalog/needs-newer-app.json");
+    const NEEDS_NEWER_SIG: &str =
+        include_str!("../../crates/models/tests/fixtures/catalog/needs-newer-app.json.minisig");
+
+    /// Refresh catalog says so when the release's catalog is made for a newer harnessUI, apart
+    /// from a catalog refused for any other reason, and the catalog this build already has is
+    /// still "up to date", not an error. A refusal stores nothing: `refresh_catalog` returns it
+    /// before the store is written.
+    #[test]
+    fn refresh_catalog_reports_a_catalog_that_needs_a_newer_app() {
+        use models::catalog::{CatalogError, verify_refresh};
+        let refused = verify_refresh(NEEDS_NEWER, NEEDS_NEWER_SIG, Some(MIN_PUBKEY), 6, "0.5.0")
+            .expect_err("a catalog for harnessUI 99.0.0");
+        let e = refused_refresh(refused, 6).expect_err("an error to show");
+        assert_eq!(
+            (e.code.as_str(), e.message.as_str(), e.next_step.as_str()),
+            (
+                "catalog_needs_newer_app",
+                "This catalog needs a newer harnessUI.",
+                "Update harnessUI, then try Refresh catalog again."
+            )
+        );
+        assert!(e.details.contains("99.0.0"), "{}", e.details);
+        // This build refuses it too.
+        let refused = verify_refresh(
+            NEEDS_NEWER,
+            NEEDS_NEWER_SIG,
+            Some(MIN_PUBKEY),
+            6,
+            APP_VERSION,
+        )
+        .expect_err("a catalog for harnessUI 99.0.0");
+        assert_eq!(
+            refused_refresh(refused, 6).unwrap_err().code,
+            "catalog_needs_newer_app"
+        );
+        // The button the next step names is the one the message shows under.
+        const DIALOG: &str = include_str!("../../src/components/SettingsDialog.tsx");
+        assert!(DIALOG.contains("> Refresh catalog\n"));
+        // Any other refusal is still "rejected"; an unreadable minAppVersion among them.
+        for other in [
+            CatalogError::BadSignature,
+            CatalogError::NoKey,
+            CatalogError::Parse("expected value".into()),
+            CatalogError::Invalid("minAppVersion \"banana\" is not a version like 1.2.3".into()),
+        ] {
+            let what = other.to_string();
+            let e = refused_refresh(other, 6).unwrap_err();
+            assert_eq!(e.code, "catalog_rejected", "{what}");
+            assert_eq!(e.details, what);
+        }
+        assert_eq!(refused_refresh(CatalogError::NotNewer, 6).unwrap(), 6);
     }
 
     #[test]
