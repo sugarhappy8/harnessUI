@@ -1,7 +1,7 @@
 // Talk mode (0.4.1): voice-end detection on synthetic sound (nobody can speak into a microphone
 // on the build machine). All sound here is 16 kHz mono Int16, as the 0.4.0 recorder hands it.
 import { describe, expect, it } from "vitest";
-import { createVad, levelOf, VAD_DEFAULTS, type Vad, type VadEvent } from "./vad";
+import { createVad, levelOf, talkPauseVad, VAD_DEFAULTS, type Vad, type VadEvent } from "./vad";
 
 const RATE = 16_000;
 const FRAME = 320;
@@ -633,6 +633,87 @@ describe("calibration while someone is already talking", () => {
 
   it("from the first sample at 0.06", () => check(0, 0.06));
   it("from 200 ms at 0.04", () => check(200, 0.04));
+});
+
+// [0.5.0 A8.2] *How long a pause ends my turn* (Settings → Voice): Short, Normal and Long are three
+// end timings. Everything else about the detector is the same in each.
+describe("the pause that ends a turn", () => {
+  it("maps each pause choice to its end timings", () => {
+    expect(talkPauseVad("short")).toEqual({ endMs: 600, endWindowMs: 700 });
+    expect(talkPauseVad("normal")).toEqual({});
+    expect(talkPauseVad("long")).toEqual({ endMs: 1400, endWindowMs: 1500 });
+  });
+
+  it("gives a new object each time, so nothing a caller does to it reaches the next", () => {
+    const first = talkPauseVad("long");
+    first.endMs = 1;
+    expect(talkPauseVad("long")).toEqual({ endMs: 1400, endWindowMs: 1500 });
+    expect(talkPauseVad("normal")).not.toBe(talkPauseVad("normal"));
+  });
+
+  it("keeps the normal pause the detector's own: 900 ms of 1000 ms", () => {
+    expect({ ...VAD_DEFAULTS, ...talkPauseVad("normal") }).toEqual(VAD_DEFAULTS);
+    expect(VAD_DEFAULTS).toMatchObject({ endMs: 900, endWindowMs: 1000 });
+  });
+
+  it("reads a word it does not know as the normal pause", () => {
+    expect(talkPauseVad("sometimes" as never)).toEqual({});
+  });
+
+  // Words with a pause of the room between them, as the speech-like tests above: a pause under
+  // the choice's own is one utterance, and a pause at it splits the turn in two.
+  const bg = 0.003;
+  const room = (length: number, seed = 7) => noise(ms(length), bg, seed);
+  const CHOICES = [
+    { pause: "short", kept: [200, 500, 550], split: [600, 700] },
+    { pause: "normal", kept: [200, 600, 850], split: [900, 1000] },
+    { pause: "long", kept: [900, 1000, 1350], split: [1400, 1500] },
+  ] as const;
+
+  describe.each(CHOICES)("$pause", ({ pause, kept, split }) => {
+    it.each(kept)("keeps a %i ms pause inside one utterance", (gap) => {
+      const vad = createVad(talkPauseVad(pause));
+      vad.push(room(1000));
+      const events = vad.push(join(word(0.05), room(gap, 8), word(0.05, 3, bg, 2), room(2000, 9)));
+      expect(types(events)).toEqual(["start", "end"]);
+    });
+
+    it.each(split)("splits at a %i ms pause", (gap) => {
+      const vad = createVad(talkPauseVad(pause));
+      vad.push(room(1000));
+      const events = vad.push(join(word(0.05), room(gap, 8), word(0.05, 3, bg, 2), room(2000, 9)));
+      expect(types(events)).toEqual(["start", "end", "start", "end"]);
+    });
+  });
+
+  it("starts the turn and keeps its sound the same in each choice, only ending it sooner or later", () => {
+    // A 1 s burst: the 300 ms before it, the burst and 200 ms after it, whatever the pause.
+    const quiet = 0.002;
+    const burst = join(noise(ms(1010), quiet), tone(ms(1000), 0.1), noise(ms(2000), quiet, 2));
+    for (const pause of ["short", "normal", "long"] as const) {
+      const events = createVad(talkPauseVad(pause)).push(burst);
+      expect(types(events), pause).toEqual(["start", "end"]);
+      const audio = audioOf(notLevel(events)[1]);
+      expect(audio.length, pause).toBeGreaterThanOrEqual(ms(300 + 1000 + 200) - FRAME);
+      expect(audio.length, pause).toBeLessThanOrEqual(ms(300 + 1000 + 200) + FRAME);
+    }
+  });
+
+  it("ends a turn sooner with Short and later with Long than with Normal", () => {
+    const quiet = 0.002;
+    const burst = join(noise(ms(1010), quiet), tone(ms(1000), 0.1), noise(ms(2000), quiet, 2));
+    const endsAt = (pause: "short" | "normal" | "long") => {
+      const events = createVad(talkPauseVad(pause)).push(burst);
+      return levels(events.slice(0, events.findIndex((e) => e.type === "end"))).length * 20;
+    };
+    // The frames before the end event: 2010 ms of sound, then the pause (to a frame).
+    expect(endsAt("short")).toBeGreaterThanOrEqual(2010 + 600);
+    expect(endsAt("short")).toBeLessThanOrEqual(2010 + 600 + 40);
+    expect(endsAt("normal")).toBeGreaterThanOrEqual(2010 + 900);
+    expect(endsAt("normal")).toBeLessThanOrEqual(2010 + 900 + 40);
+    expect(endsAt("long")).toBeGreaterThanOrEqual(2010 + 1400);
+    expect(endsAt("long")).toBeLessThanOrEqual(2010 + 1400 + 40);
+  });
 });
 
 describe("options", () => {
