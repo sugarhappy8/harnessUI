@@ -2,7 +2,9 @@
 // reply that is written piece by piece when a message is sent.
 //
 // By chat (the sidebar's titles, mock/data.ts `CHATS`):
-//   7 "Refactor the download queue"   a short exchange (mock/data.ts `chatDetail`, as before)
+//   7 "Refactor the download queue"   a short exchange (mock/data.ts `chatDetail`, as before).
+//                                     `?toolsrefused=1`: it is on a model of an endpoint whose server
+//                                     turned the tools of connected servers down (0.5.0 A7.2)
 //   6 "Lisbon in March: 4-day plan"   several turns; a long reply with headings, lists, a wide
 //                                     table and a small one with a column set to the right, a
 //                                     quote, a link and inline code; code blocks with a language
@@ -316,6 +318,16 @@ const BUILDERS: Record<number, (endsAt: number) => MessageDto[]> = {
   2: () => [],
 };
 
+/** `?toolsrefused=1` (0.5.0 A7.2): *Refactor the download queue* is on `llama3.2`, a model of an
+ *  endpoint on this computer's network (endpoint 3, no Cloud mark), whose server turned the tools of
+ *  connected servers down. The app then remembers the model (`tools_refused_models` answers it), so
+ *  the chat says so above its message box, with *Try tools again*. Left out, the chat is on the
+ *  local model as before and no server has refused. */
+const TOOLS_REFUSED = new URLSearchParams(location.search).get("toolsrefused") === "1";
+const REFUSED_MODEL = "remote:3:llama3.2";
+/** The models the mocked app remembers as refused to start with (`tools_refused_models`). */
+export const REFUSED_MODELS: readonly string[] = TOOLS_REFUSED ? [REFUSED_MODEL] : [];
+
 /** The chats made so far, kept so a sent message stays in its chat. */
 const made = new Map<number, ChatDetail>();
 
@@ -328,6 +340,14 @@ function kept(id: number): ChatDetail {
     const summary = CHATS.find((c) => c.id === id);
     const messages = build && summary ? build(summary.updatedAt) : plain.messages;
     detail = { ...plain, chat: { ...plain.chat, leafMessageId: messages[messages.length - 1]?.id ?? null }, messages };
+    // [0.5.0 A7.2] The chat and each reply of it name the model of the endpoint.
+    if (TOOLS_REFUSED && id === 7) {
+      detail = {
+        ...detail,
+        chat: { ...detail.chat, modelRef: REFUSED_MODEL },
+        messages: detail.messages.map((m) => (m.modelRef ? { ...m, modelRef: REFUSED_MODEL } : m)),
+      };
+    }
     made.set(id, detail);
   }
   return detail;

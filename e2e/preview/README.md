@@ -288,6 +288,25 @@ chat. Without `--strict` it is shot as it is, so the same screen can be taken fr
 has none of this (a "before" run). While the chat list is still shown at every size (before 0.5.0
 B1.2 folds it), the notice at 720x480 wraps and its first line is under the header.
 
+## A model server that turned the tools down (0.5.0)
+
+`?toolsrefused=1` puts *Refactor the download queue* on `llama3.2`, a model of an endpoint on this
+computer's network (`remote:3:llama3.2`), and makes the app remember that this model's server
+turned the tools of connected servers down: `tools_refused_models` answers that model, so the chat
+shows a line above its message box, "This model's server turned down the tools from your connected
+servers, so they are off for this model until you quit or try again.", with *Try tools again*.
+`tools_refusal_forget` forgets the model and sends `tools-refusal-changed` with the list as it is
+then, as the app does, so pressing the button in the preview makes the line go and puts the keyboard
+in the message box. Left out, no server has refused and `tools_refused_models` answers an empty
+list. The `a7-toolsoff-*` screens of `shoot.mjs` take the chat with the line, and the `a7-toolsagain-*`
+screens press *Try tools again* and take the chat after it, at 1200x800, 1024x768 and 720x480:
+`--only 'a7-*'`. With `--strict` an `a7-toolsoff` screen fails when the chat has no line, the line is
+in the header, cut off at a side or not above the message box, is set under 14 px, or its one button
+is not *Try tools again*; an `a7-toolsagain` screen fails when the line stays after the button or the
+keyboard is not in the message box. Without `--strict` they are shot as they are, so the same screens
+can be taken from a build that has none of this (a "before" run: the chat is on the local model there,
+with its own header, and no line).
+
 ## Run it
 
 From the repo, with `node_modules` installed:
