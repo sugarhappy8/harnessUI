@@ -7,6 +7,8 @@ All notable changes, by milestone. Dates are UTC.
 ### Changed
 - **The keyboard shortcut list is in groups.** *Keyboard shortcuts* (Ctrl+/, ⌘/ on a Mac) now has headings (*Anywhere*, *Chat*, *Studio*, *Voice and Talk*, *In Studio's viewer*) and draws each key as a key cap. It lists three keys it left out: Enter makes the picture or video in Studio, Ctrl+Enter (⌘+Enter on a Mac) makes the clip in Voice, and Esc ends Talk. The key that stops a reply from anywhere sits under *Anywhere*.
 
+- **Refresh catalog says when a catalog is for a newer harnessUI.** A downloaded model catalog can now name the oldest harnessUI it is for. When it names a newer one than yours, *Settings → General → Model catalog → Refresh catalog* says "This catalog needs a newer harnessUI." and keeps the catalog you have. A catalog kept by an earlier refresh is set aside the same way after going back to an older version.
+
 ### Fixed
 - **The Mac shows ⌘ in every shortcut hint.** The hints on *Models*, *Settings*, *New chat*, *Studio*, *Voice*, the chat search box and *Show chats* said Ctrl on a Mac, though the keys worked as ⌘. They now say ⌘ (for example "New chat (⌘N)"), the same as the shortcut list. Windows and Linux still say Ctrl.
 
