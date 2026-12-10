@@ -119,6 +119,13 @@ const catalogFlag = new URLSearchParams(location.search).get("catalog");
  *  the download queue") has three, with versions to step through, and "Lisbon in March" has two
  *  (mock/artifacts.ts). Left out, the tab says nothing has been made yet, as it always did. */
 const artifacts = new URLSearchParams(location.search).get("artifacts") === "1";
+/** `?loaded=long` (0.5.0 B3.3): the model that is loaded is the one with the long file name, which
+ *  *Vulkan or ROCm on a 7600?* is on, so that chat's own model is the loaded one and no card asks
+ *  to load it. Left out, the loaded model is Qwen3-8B (`RUNTIME`). It only changes the answer of
+ *  `runtime_status`. */
+const loadedFlag = new URLSearchParams(location.search).get("loaded");
+const LONG_MODEL = MODEL_OPTIONS[2]!;
+const LOADED_LONG = { ...RUNTIME, modelPath: LONG_MODEL.ref.replace(/^local:/, ""), modelName: LONG_MODEL.label };
 const uninstalled = LOCAL_MODELS.recommended.map((e) => ({ ...e, installed: false }));
 
 const state = {
@@ -1272,7 +1279,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return `data:image/jpeg;base64,${btoa(binary)}`;
     }
     case "runtime_status":
-      return RUNTIME;
+      return loadedFlag === "long" ? LOADED_LONG : RUNTIME;
     case "list_model_options":
       // [0.4.0] `?cantopen=1`: the first model is a catalog model and has its catalog's name.
       return cantOpen ? MODEL_OPTIONS.map((o, i) => (i === 0 ? { ...o, friendlyName: "Qwen3 8B" } : o)) : MODEL_OPTIONS;
@@ -1322,6 +1329,12 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return [
         { id: 1, name: "OpenRouter", kind: "openrouter", baseUrl: "https://openrouter.ai/api/v1", hasApiKey: true, enabled: true, cloud: true },
       ];
+    // [0.5.0 A7] No server in the preview turns the tools down, so none is remembered; and
+    // forgetting one that is not remembered changes nothing, as in the app.
+    case "tools_refused_models":
+      return [];
+    case "tools_refusal_forget":
+      return null;
     case "list_backends":
       return [];
     // [0.5.0 D5.1] The downloads list under Settings → Local models (see PACK_OFFERS above).

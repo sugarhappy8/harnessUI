@@ -2118,6 +2118,191 @@ async fn a_400_that_is_not_about_tools_is_not_retried() {
     assert_eq!(h.chats().len(), 1);
 }
 
+// ---- 0.5.0 A7: a server that turned the tools down is not asked again -------------------
+
+/// A turn that starts without the connected server's tools, as the app starts one for a model
+/// whose server turned them down before.
+fn turn_without_external_tools() -> TurnInput {
+    let mut turn = input("Hi");
+    turn.tool_guide = Some(guide_with_the_server());
+    turn.start_without_external_tools = true;
+    turn
+}
+
+/// Whether the turn told the person that the model's server turned the tools down. (Not
+/// "said nothing at all": the fake server always reports a prompt of 100 tokens, which makes
+/// the loop note that the server reported a shorter prompt than the app sent, another matter.)
+fn said_the_server_turned_the_tools_down(h: &Harness) -> bool {
+    app_notes(h)
+        .iter()
+        .any(|note| note == agent::turn::TOOLS_REJECTED_NOTE)
+}
+
+#[tokio::test]
+async fn starting_without_external_tools_skips_the_first_request() {
+    // One reply only: a first request with the connected server's tools would be answered by
+    // nothing, and the turn would fail.
+    let mut h = Harness::new(vec![reply_text(sse::text("ok"))]).await;
+    h.tools = tools_with_a_server();
+    let outcome = h.run(turn_without_external_tools()).await;
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    let chats = h.chats();
+    assert_eq!(chats.len(), 1, "a failing first request was made");
+    assert_eq!(tool_names(&chats[0]), ["read_file", "write_file", "fetch"]);
+    // The system message's tool list and guide stop naming the server's tool too.
+    assert!(!system_of(&chats[0]).contains("docs__search"));
+    // No note: the person was told when the server first turned the tools down.
+    assert!(
+        !said_the_server_turned_the_tools_down(&h),
+        "{:?}",
+        app_notes(&h)
+    );
+    // Nothing was learned that the app did not know: no refusal to report.
+    assert!(!outcome.external_tools_rejected);
+    assert!(h.tools.executed().is_empty());
+}
+
+#[tokio::test]
+async fn outcome_reports_a_tools_refusal() {
+    let mut h = Harness::new(vec![rejects_tools(), reply_text(sse::text("ok"))]).await;
+    h.tools = tools_with_a_server();
+    let outcome = h.run(input("Hi")).await;
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    assert_eq!(h.chats().len(), 2);
+    assert!(app_notes(&h).contains(&agent::turn::TOOLS_REJECTED_NOTE.to_owned()));
+    assert!(outcome.external_tools_rejected);
+}
+
+/// The retry ran, so the refusal is reported, whatever the second answer was: the server
+/// turned down the request with the connected server's tools.
+#[tokio::test]
+async fn outcome_reports_a_tools_refusal_when_the_retry_fails_too() {
+    let mut h = Harness::new(vec![rejects_tools(), rejects_tools()]).await;
+    h.tools = tools_with_a_server();
+    let outcome = h.run(input("Hi")).await;
+    assert!(matches!(outcome.status, TurnStatus::Failed { .. }));
+    assert_eq!(h.chats().len(), 2);
+    assert!(outcome.external_tools_rejected);
+}
+
+#[tokio::test]
+async fn outcome_reports_no_refusal_when_nothing_was_turned_down() {
+    // Tools of a connected server, and a server that takes them: nothing to report.
+    let mut h = Harness::new(vec![reply_text(sse::text("ok"))]).await;
+    h.tools = tools_with_a_server();
+    let outcome = h.run(input("Hi")).await;
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    assert_eq!(h.chats().len(), 1);
+    assert!(!outcome.external_tools_rejected);
+    // A turn with no tools of a connected server cannot be retried, so it reports nothing
+    // either, even when the server turns the request down.
+    let h = Harness::new(vec![rejects_tools()]).await;
+    let outcome = h.run(input("Hi")).await;
+    assert!(matches!(outcome.status, TurnStatus::Failed { .. }));
+    assert!(!outcome.external_tools_rejected);
+}
+
+#[tokio::test]
+async fn local_model_never_starts_without_external_tools() {
+    let mut h = Harness::new(vec![reply_text(sse::text("ok"))]).await;
+    h.tools = tools_with_a_server();
+    let mut turn = turn_without_external_tools();
+    turn.caps.local = true;
+    let outcome = h.run(turn).await;
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    let chats = h.chats();
+    assert_eq!(chats.len(), 1);
+    // The flag is ignored: the tools and the system message are as they always are.
+    assert_eq!(
+        tool_names(&chats[0]),
+        ["read_file", "write_file", "fetch", "docs__search"]
+    );
+    assert!(system_of(&chats[0]).contains("docs__search"));
+    assert!(
+        !said_the_server_turned_the_tools_down(&h),
+        "{:?}",
+        app_notes(&h)
+    );
+    assert!(!outcome.external_tools_rejected);
+}
+
+/// Never every tool: with only the server's tools, or only the app's own, the flag changes
+/// nothing, as the retry never leaves a request with no tools.
+#[tokio::test]
+async fn starting_without_external_tools_never_leaves_no_tools() {
+    for builtin in [
+        &["read_file", "write_file", "fetch", "docs__search"][..],
+        &[][..],
+    ] {
+        let mut h = Harness::new(vec![reply_text(sse::text("ok"))]).await;
+        h.tools = tools_with_a_server().with_builtin(builtin);
+        let outcome = h.run(turn_without_external_tools()).await;
+        assert_eq!(
+            outcome.status,
+            TurnStatus::Completed,
+            "built in: {builtin:?}"
+        );
+        let chats = h.chats();
+        assert_eq!(chats.len(), 1, "built in: {builtin:?}");
+        assert_eq!(
+            tool_names(&chats[0]),
+            ["read_file", "write_file", "fetch", "docs__search"],
+            "built in: {builtin:?}"
+        );
+        assert!(
+            !said_the_server_turned_the_tools_down(&h),
+            "built in: {builtin:?}: {:?}",
+            app_notes(&h)
+        );
+    }
+}
+
+/// A server that turns tools down even without the connected server's: there is nothing
+/// left to leave out, so the request is made once and fails as it always did.
+#[tokio::test]
+async fn a_request_started_without_external_tools_is_not_retried() {
+    let mut h = Harness::new(vec![rejects_tools(), reply_text(sse::text("ok"))]).await;
+    h.tools = tools_with_a_server();
+    let outcome = h.run(turn_without_external_tools()).await;
+    assert!(
+        matches!(&outcome.status, TurnStatus::Failed { code, .. } if code == "http"),
+        "{:?}",
+        outcome.status
+    );
+    let chats = h.chats();
+    assert_eq!(chats.len(), 1);
+    assert_eq!(tool_names(&chats[0]), ["read_file", "write_file", "fetch"]);
+    assert!(app_notes(&h).is_empty(), "{:?}", app_notes(&h));
+    assert!(!outcome.external_tools_rejected);
+}
+
+/// The Context tab shows the request the next turn sends: for a model whose server turned
+/// the tools down, that is the request without them.
+#[tokio::test]
+async fn the_preview_leaves_out_the_tools_a_server_turned_down() {
+    let mut h = Harness::new(vec![reply_text(sse::text("ok"))]).await;
+    h.tools = tools_with_a_server();
+    let turn = turn_without_external_tools();
+    let preview = preview_of(&h, turn.clone()).await;
+    assert!(h.chats().is_empty(), "the preview sent a request");
+    assert_eq!(
+        tool_names(&serde_json::to_value(&preview.request).unwrap()),
+        ["read_file", "write_file", "fetch"]
+    );
+    let outcome = h.run(turn).await;
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    assert_eq!(
+        serde_json::to_value(&preview.request).unwrap(),
+        h.chats()[0]
+    );
+    // And without the flag it lists the server's tool, as before.
+    let preview = preview_of(&h, input("Hi")).await;
+    assert!(
+        tool_names(&serde_json::to_value(&preview.request).unwrap())
+            .contains(&"docs__search".to_owned())
+    );
+}
+
 /// Waits for the turn and checks it ended within one second of the cancel.
 async fn assert_stops_within_a_second(
     h: &Harness,

@@ -845,6 +845,18 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
                   onEditResend={editResend}
                   onSwitchBranch={onSwitchBranch}
                   onContinue={continueHere}
+                  // [0.5.0 B3] A chat that no longer fits the model's memory: its choices are in
+                  // the notice under the reply, the newest reply's with Summarise as the main step.
+                  errorActions={
+                    detail && m.error && MEMORY_ERRORS.has(m.error.code) ? (
+                      <MemoryErrorActions
+                        code={m.error.code}
+                        chatId={detail.chat.id}
+                        localPath={localPath}
+                        newest={m.id === lastAssistantId}
+                      />
+                    ) : undefined
+                  }
                 />
               )}
               {m.toolCalls.map((c) => {
@@ -865,14 +877,6 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
               })}
               {detail && !busyHere && m.role === "assistant" && shown[i + 1]?.role !== "assistant" && (
                 <ReplyChangesUnder chatId={detail.chat.id} steps={messages.slice(0, hidden + i + 1)} busy={busy} />
-              )}
-              {detail && m.error && MEMORY_ERRORS.has(m.error.code) && (
-                <MemoryErrorActions
-                  code={m.error.code}
-                  chatId={detail.chat.id}
-                  localPath={localPath}
-                  newest={m.id === lastAssistantId}
-                />
               )}
               {summary && dividerAfter === m.id && <SummaryDivider text={summary.text} />}
             </div>
