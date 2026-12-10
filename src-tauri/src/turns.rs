@@ -1179,6 +1179,27 @@ fn ending(
     }
 }
 
+/// [0.5.0 A3] Says whether a failed turn is a reply "cut off", and in what words: the stream
+/// broke (`network`: the connection or the engine went away, or the server went silent;
+/// `decode`: a response the app could not read) after some text had already arrived. Then the
+/// text is kept and the error is code `cut_off` with the words for where the model runs
+/// ([`CUT_OFF_LOCAL`]: the app's own engine; [`CUT_OFF_REMOTE`]: a server), so the chat can
+/// offer Continue. With no text there is nothing to continue from, and any other failure is a
+/// different problem: both stay the plain error (`None`).
+fn cut_off_error(
+    code: &str,
+    partial_is_empty: bool,
+    local: bool,
+) -> Option<(&'static str, &'static str)> {
+    if partial_is_empty || !matches!(code, "network" | "decode") {
+        return None;
+    }
+    Some((
+        "cut_off",
+        if local { CUT_OFF_LOCAL } else { CUT_OFF_REMOTE },
+    ))
+}
+
 fn decision_name(d: &CallDecision) -> (&'static str, store::AuditDecision, Option<String>) {
     match d {
         CallDecision::AllowedOnce => ("allowed once", store::AuditDecision::AllowOnce, None),
@@ -2077,15 +2098,10 @@ pub async fn run(
     ) {
         Ending::Final(status) => {
             let error = match &outcome.status {
-                agent::turn::TurnStatus::Failed { code, message } => {
-                    serde_json::to_value(AppError::new(
-                        code,
-                        message.clone(),
-                        failure_next_step(code, local_endpoint),
-                        String::new(),
-                    ))
-                    .ok()
-                }
+                agent::turn::TurnStatus::Failed { code, message } => serde_json::to_value(
+                    failed_turn_error(code, message, partial_text.is_empty(), local_endpoint),
+                )
+                .ok(),
                 _ => None,
             };
             let _ = sink.persist.send(Persist::Final {
@@ -2162,6 +2178,28 @@ pub async fn run(
     Ok(())
 }
 
+/// [0.5.0 A3] The words under a reply that broke after some text arrived (see
+/// [`cut_off_error`]): what the text so far was cut off by, for the model on this computer
+/// (its engine, llama-server, stopped) and for a server (the connection to it was lost). They
+/// go to the webview inside the stored [`AppError`], as every turn error's words do; the
+/// advice under them is `failure_next_step("cut_off", local)`.
+const CUT_OFF_LOCAL: &str = "The reply was cut off: the model engine stopped.";
+const CUT_OFF_REMOTE: &str = "The reply was cut off: the connection to the server was lost.";
+
+/// The error stored under a reply that ended `Failed` with the provider's `code` and `message`.
+/// [0.5.0 A3] After some text, a broken stream is stored as `cut_off`: its own words and
+/// advice, and the provider's message moved into the details, so the logs folder and a bug
+/// report still have it. Any other failure keeps its code and message, the plain advice and
+/// no details, as it always did.
+fn failed_turn_error(code: &str, message: &str, partial_is_empty: bool, local: bool) -> AppError {
+    match cut_off_error(code, partial_is_empty, local) {
+        Some((cut_off, words)) => {
+            AppError::new(cut_off, words, failure_next_step(cut_off, local), message)
+        }
+        None => AppError::new(code, message, failure_next_step(code, local), String::new()),
+    }
+}
+
 /// The advice shown under a failed turn. `local` is true for the app's own llama-server;
 /// the app does not run a remote endpoint or choose its context size.
 fn failure_next_step(code: &str, local: bool) -> &'static str {
@@ -2184,6 +2222,14 @@ fn failure_next_step(code: &str, local: bool) -> &'static str {
         ("output_limit", _) => "Ask for a shorter answer, or regenerate.",
         ("no_answer", _) => "Regenerate, or try a different model.",
         ("pinned_do_not_fit", _) => crate::pinned::next_step(local), // [0.0.4 pinned]
+        // [0.5.0 A3] A reply cut off after some text: Continue picks it up where it stopped.
+        // The advice for a server still names Settings → Endpoints.
+        ("cut_off", true) => {
+            "Choose Continue to pick up where it stopped, or regenerate to start again."
+        }
+        ("cut_off", false) => {
+            "Choose Continue to pick up where it stopped, or regenerate to start again. If it keeps happening, check the server in Settings → Endpoints."
+        }
         (_, true) => "Check that the model is still running, then regenerate.",
         (_, false) => {
             "Check that the server is running and its address in Settings → Endpoints is right, then regenerate."
@@ -2355,6 +2401,115 @@ mod tests {
             );
         }
         assert!(failure_next_step("no_answer", false).contains("Regenerate"));
+    }
+
+    /// [0.5.0 A3] A reply that broke after some text arrived is "cut off", in its own words,
+    /// so the chat can offer Continue. It takes both: a broken stream (`network`, or `decode`
+    /// for a response the app could not read) and some text already shown. With no text, or
+    /// for any other failure, the plain error stays.
+    #[test]
+    fn cut_off_needs_text_and_a_broken_stream() {
+        assert_eq!(
+            cut_off_error("network", false, true),
+            Some(("cut_off", CUT_OFF_LOCAL))
+        );
+        assert_eq!(
+            cut_off_error("decode", false, false),
+            Some(("cut_off", CUT_OFF_REMOTE))
+        );
+        // Either broken-stream code, in either place, says its own place's words.
+        assert_eq!(
+            cut_off_error("decode", false, true),
+            Some(("cut_off", CUT_OFF_LOCAL))
+        );
+        assert_eq!(
+            cut_off_error("network", false, false),
+            Some(("cut_off", CUT_OFF_REMOTE))
+        );
+        for local in [true, false] {
+            // Nothing arrived: nothing to continue from, so the plain error, as before.
+            for code in ["network", "decode"] {
+                assert_eq!(cut_off_error(code, true, local), None, "{code} {local}");
+            }
+            // Text arrived, but the stream did not break: another kind of failure.
+            for code in [
+                "unauthorized",
+                "http",
+                "context_overflow",
+                "context_full",
+                "model_output_unparseable",
+                "cancelled",
+                "invalid_request",
+                "refused",
+                "output_limit",
+                "no_answer",
+                "tools_do_not_fit",
+                "pinned_do_not_fit",
+            ] {
+                assert_eq!(cut_off_error(code, false, local), None, "{code} {local}");
+            }
+        }
+    }
+
+    /// [0.5.0 A3] Continue is the way on, so the advice names it; for a server it still sends
+    /// the person to Settings → Endpoints, and for the model on this computer it does not (the
+    /// app runs that engine itself, and the plain advice for it asks to check it is running).
+    #[test]
+    fn cut_off_next_step_names_continue() {
+        let local = failure_next_step("cut_off", true);
+        assert!(local.contains("Continue"), "{local}");
+        assert!(!local.contains("Settings → Endpoints"), "{local}");
+        let remote = failure_next_step("cut_off", false);
+        assert!(remote.contains("Continue"), "{remote}");
+        assert!(remote.contains("Settings → Endpoints"), "{remote}");
+        // Not the plain advice that a failure with no text gets.
+        assert_ne!(local, failure_next_step("network", true));
+        assert_ne!(remote, failure_next_step("network", false));
+        assert!(!local.contains("still running"), "{local}");
+    }
+
+    /// [0.5.0 A3] What is stored under a reply that ended `Failed`: after some text, a
+    /// broken stream is `cut_off` with its words, the advice naming Continue, and the
+    /// provider's own message kept in the details (the logs folder and a bug report still have
+    /// it). A failure with no text is stored as it always was: its own code and message, the
+    /// plain advice, and no details.
+    #[test]
+    fn a_cut_off_reply_keeps_the_original_message_in_the_details() {
+        let original = "Could not reach the model server: connection reset by peer";
+        let local = failed_turn_error("network", original, false, true);
+        assert_eq!(local.code, "cut_off");
+        assert_eq!(
+            local.message,
+            "The reply was cut off: the model engine stopped."
+        );
+        assert_eq!(local.next_step, failure_next_step("cut_off", true));
+        assert_eq!(local.details, original);
+
+        let unreadable = "The server sent a response this app could not read.";
+        let remote = failed_turn_error("decode", unreadable, false, false);
+        assert_eq!(remote.code, "cut_off");
+        assert_eq!(
+            remote.message,
+            "The reply was cut off: the connection to the server was lost."
+        );
+        assert_eq!(remote.next_step, failure_next_step("cut_off", false));
+        assert_eq!(remote.details, unreadable);
+
+        // No text: unchanged, for the same two failures.
+        for (code, message, local) in [("network", original, true), ("decode", unreadable, false)] {
+            let plain = failed_turn_error(code, message, true, local);
+            assert_eq!(plain.code, code);
+            assert_eq!(plain.message, message);
+            assert_eq!(plain.next_step, failure_next_step(code, local));
+            assert!(plain.details.is_empty(), "{code}: {}", plain.details);
+        }
+        // Text, but not a broken stream: unchanged.
+        let key = "The server rejected the API key. Check the key in Settings.";
+        let rejected = failed_turn_error("unauthorized", key, false, false);
+        assert_eq!(rejected.code, "unauthorized");
+        assert_eq!(rejected.message, key);
+        assert_eq!(rejected.next_step, failure_next_step("unauthorized", false));
+        assert!(rejected.details.is_empty());
     }
 
     /// [0.0.6] The chat takes the "Summarising…" note away when the outcome arrives, and
