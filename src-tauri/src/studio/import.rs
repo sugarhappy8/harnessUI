@@ -593,12 +593,13 @@ mod tests {
 
     use models::gen_catalog::GenRole;
     use models::sd::setup::PartSource;
-    use models::sd::testing::{file_of, fixture};
+    use models::sd::testing::{file_of, fixture, index_of};
     use serde_json::json;
     use store::GenSource;
 
     use super::*;
     use crate::downloads::{GroupMeta, finish_gen_group};
+    use crate::dto::{SlotFile, SlotOverride};
     use crate::studio::local_cmd::tests::{
         RepoHub, bundled_lacking, gpu, hub, repo_deps, with_catalog,
     };
@@ -1439,6 +1440,135 @@ mod tests {
             (Some("flux1-dev"), "unknown")
         );
         assert_eq!(part_in(row, "diffusion")["file"], src.display().to_string());
+    }
+
+    /// A GGUF file whose header holds an Ideogram 4 transformer's tensors, no tensor data: the
+    /// main one's, or for `second` the second (unconditional) one's, under the prefix the
+    /// engine gives that file.
+    fn ideogram_bytes(second: bool) -> Vec<u8> {
+        let prefix = if second {
+            "model.diffusion_model.uncond."
+        } else {
+            ""
+        };
+        let names = [
+            format!("{prefix}embed_image_indicator.weight"),
+            format!("{prefix}layers.0.attention.o.weight"),
+        ];
+        let names: Vec<(&str, &[u64])> = names
+            .iter()
+            .map(|n| (n.as_str(), &[3072_u64, 3072][..]))
+            .collect();
+        file_of(&index_of(models::sd::index::FileFormat::Gguf, &names))
+    }
+
+    /// Ideogram 4's second model file (D9.2): a file chosen for it on this computer must hold
+    /// the second transformer's tensors, else the import is refused before anything is read
+    /// through or copied; with such a file the plan can run and the import goes on.
+    #[tokio::test]
+    async fn a_chosen_second_file_must_have_the_uncond_tensors() {
+        let mut t = harness().await;
+        let main = t.outside_file("ideogram4-Q4_0.gguf", ideogram_bytes(false));
+        let choose = |path: &Path| SetupChoice {
+            recipe: None,
+            overrides: vec![SlotOverride {
+                role: GenRole::UncondDiffusion,
+                file: SlotFile::Disk {
+                    path: path.display().to_string(),
+                },
+            }],
+        };
+        // Alone, the plan misses its second file.
+        let e = t.import(&main, ImportMode::Copy, None).await.unwrap_err();
+        assert_eq!(
+            (e.code.as_str(), e.details.as_str()),
+            ("studio_setup_incomplete", "no file for: uncond-diffusion")
+        );
+
+        // A file that does not hold the second transformer's tensors is refused, whatever it
+        // is: another quantisation of the main file (its tensors are the main one's), another
+        // kind of model, a file whose header does not read.
+        let wrong = [
+            (
+                "another quantisation of the main file",
+                t.outside_file("ideogram4-Q8_0.gguf", ideogram_bytes(false)),
+            ),
+            (
+                "another kind of model",
+                t.outside_file("sd15.safetensors", fixture_bytes("sd15")),
+            ),
+            (
+                "a file that does not read",
+                t.outside_file("broken.gguf", b"not a model".to_vec()),
+            ),
+        ];
+        for (what, file) in &wrong {
+            let e = t
+                .import(&main, ImportMode::Copy, Some(choose(file)))
+                .await
+                .unwrap_err();
+            assert_eq!(e.code, "studio_not_second_file", "{what}");
+            assert_eq!(
+                e.message, "That file is not the second file Ideogram 4 needs.",
+                "{what}"
+            );
+            assert!(!e.next_step.is_empty(), "{what}");
+            assert!(
+                t.imported_files().is_empty() && t.events().is_empty(),
+                "{what}"
+            );
+            assert!(
+                t.store().list_gen_models().await.unwrap().is_empty(),
+                "{what}"
+            );
+        }
+        // The check is the same for the dialog's plan: a file for the slot that is no second
+        // file never gives a plan that can run.
+        let source = crate::studio::local_models::LocalSource::Disk {
+            path: main.display().to_string(),
+        };
+        t.refresh().await;
+        let e = crate::studio::setup_cmd::setup_plan(&t.deps, &source, &choose(&wrong[0].1))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, "studio_not_second_file");
+
+        // The second transformer's own file is taken: the plan can run, its file is used where
+        // it is, and only the parts the table has fetch.
+        let second = t.outside_file("ideogram4-uncond-Q4_0.gguf", ideogram_bytes(true));
+        let plan = crate::studio::setup_cmd::setup_plan(&t.deps, &source, &choose(&second))
+            .await
+            .unwrap();
+        assert!(plan.can_download, "{plan:?}");
+        let slot = plan
+            .slots
+            .iter()
+            .find(|s| s.role == GenRole::UncondDiffusion)
+            .unwrap();
+        assert_eq!(slot.source, PartSource::Chosen);
+        let part = slot.part.as_ref().unwrap();
+        assert!(part.local && part.already_here);
+        assert_eq!(part.path, second.display().to_string());
+        let r = t
+            .import(&main, ImportMode::InPlace, Some(choose(&second)))
+            .await
+            .unwrap();
+        let group = r.download_group.expect("its companions download");
+        assert!(
+            t.rows(&group)
+                .await
+                .iter()
+                .all(|row| !row.file.contains("uncond")),
+            "the second file is used where it is"
+        );
+        t.complete(&group).await;
+        let rows = t.store().list_gen_models().await.unwrap();
+        let row = rows.iter().find(|m| m.source == GenSource::Import).unwrap();
+        assert_eq!(row.recipe_id.as_deref(), Some("ideogram4"));
+        assert_eq!(
+            part_in(row, "uncond-diffusion")["file"],
+            second.display().to_string()
+        );
     }
 
     /// A file that is not the size it was when it was checked (still being written) is

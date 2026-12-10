@@ -29,7 +29,7 @@ use models::gen_search::{repo_licence, unread_licence};
 use models::hf::{Gated, HfClient, HfError, RepoDetail};
 use models::sd::candidates::candidates;
 use models::sd::companions::CompanionTable;
-use models::sd::detect::SdVersion;
+use models::sd::detect::{SdVersion, slot_prefix};
 use models::sd::index::{FileFormat, PICKLE_EXTENSIONS, READ_EXTENSIONS};
 use models::sd::inspect::{FileKind, MatchFacts, inspect_local};
 use models::sd::matching::{NoisePart, out_of_scope, recipes_for};
@@ -971,6 +971,9 @@ async fn slot_choices(
             }
             SlotFile::Disk { path } => {
                 let (path, size) = checked_disk_file(path)?;
+                if o.role.slot() == SlotId::UncondDiffusionModel {
+                    check_second_file(&path).await?;
+                }
                 SlotChoice::Local {
                     path,
                     size,
@@ -982,6 +985,27 @@ async fn slot_choices(
         choices.push((o.role.slot(), choice));
     }
     Ok(choices)
+}
+
+/// A file on this computer chosen for Ideogram 4's second model file (D9.2), already
+/// [`checked_disk_file`]: its header, read off the async runtime, must hold that file's tensors
+/// (`MatchFacts::has_uncond`), else it is `studio_not_second_file`. A header that does not read
+/// is refused the same way, with what the reader said.
+async fn check_second_file(path: &Path) -> AppResult<()> {
+    let read_from = path.to_path_buf();
+    let read = tokio::task::spawn_blocking(move || inspect_local(&read_from))
+        .await
+        .map_err(|e| AppError::internal(format!("reading a file's header: {e}")))?;
+    match read {
+        Ok(facts) if facts.facts.has_uncond => Ok(()),
+        Ok(_) => Err(errors::not_second_file(format!(
+            "no tensor name starts with {}",
+            slot_prefix(SlotId::UncondDiffusionModel)
+        ))),
+        Err(e) => Err(errors::not_second_file(format!(
+            "its header does not read: {e}"
+        ))),
+    }
 }
 
 /// A file on this computer the webview names (untrusted): made canonical, a regular file,
