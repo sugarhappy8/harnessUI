@@ -1425,7 +1425,7 @@ describe("the line about tools a model's server turned down (0.5.0 A7)", () => {
   // window's edge. Under 28rem high (no window at 100% is) the sentence and the button share one
   // row; the sentence is cut with an ellipsis where it is too long for what the button leaves (its
   // tooltip and its words for a screen reader keep the whole sentence), and the button, which is
-  // never cut, is a little lower. Where the row has room for it all, as in every window at 100%,
+  // never cut, is 8 px less tall. Where the row has room for it all, as in every window at 100%,
   // nothing changes. (jsdom draws no media query: the classes are what is asserted here, and the
   // 150% pictures of the preview page, `e1-zoom150-toolsrefused-*`, what they draw.)
   it("in a short window puts the sentence and Try tools again on one row, the sentence cut with an ellipsis", () => {

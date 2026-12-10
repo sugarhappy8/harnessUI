@@ -16,7 +16,7 @@ import { PANEL_BUTTON } from "./studio/styles";
  * [0.5.0 A7.2, review] It stands until *Try tools again*, so in a window made short by a zoom (under
  * 28rem high: the smallest window at 150%) its two lines and the button above them left the
  * messages no room and pushed the message box under the window's edge. There the sentence and the
- * button are one row, as the model gate's are (E1.1): the button keeps its words, a little lower,
+ * button are one row, as the model gate's are (E1.1): the button keeps its words, 8 px less tall,
  * and the sentence is cut with an ellipsis where it is too long for what is left; the tooltip and
  * a screen reader have it whole. At 100% no window is that short, and nothing changes. The class
  * names are written out in full: Tailwind finds them by reading the source.
