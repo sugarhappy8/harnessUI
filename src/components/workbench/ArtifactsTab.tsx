@@ -25,7 +25,7 @@ import { ArtifactFrame, type Settled } from "../artifacts/ArtifactFrame";
 import { ProblemList } from "../artifacts/ProblemList";
 import { SourceEditor } from "../artifacts/SourceEditor";
 import { inApp, runIsolationCheck } from "../artifacts/startup";
-import { reportKey, useArtifacts } from "../artifacts/state";
+import { reportKey, useArtifacts, type ArtifactSelection } from "../artifacts/state";
 import { runsScripts, useFrame } from "../artifacts/useFrame";
 import {
   EXTENSION,
@@ -46,12 +46,6 @@ const KIND_ICON: Record<ArtifactKind, ComponentType<{ size?: number; className?:
 };
 
 type Mode = "preview" | "source";
-
-/** The artifact and version the panel shows. `version: null` is the newest. */
-interface Selection {
-  id: number;
-  version: number | null;
-}
 
 const SMALL_BUTTON =
   "rounded-lg border border-border px-2.5 py-1 text-xs font-medium hover:border-border-strong hover:bg-bg-muted disabled:opacity-50";
@@ -171,13 +165,20 @@ export function ArtifactsTab(props: { chatId: number }) {
   const showError = useApp((s) => s.showError);
   const changes = useArtifacts((s) => s.changes[chatId] ?? 0);
   const focus = useArtifacts((s) => s.focus);
+  const seenFocus = useArtifacts((s) => s.focusSeen[chatId] ?? 0);
   const pending = useArtifacts((s) => s.pending);
   const isolation = useArtifacts((s) => s.isolation);
   const drafts = useArtifacts((s) => s.drafts);
   const setDraft = useArtifacts((s) => s.setDraft);
+  // What this chat had open is kept in the store, not here: the tab is drawn again from
+  // nothing after a look at another tab, another chat or Studio.
+  const remembered = useArtifacts((s) => s.opened[chatId] ?? null);
+  const setSelected = useCallback(
+    (sel: ArtifactSelection | null) => useArtifacts.getState().setOpened(chatId, sel),
+    [chatId],
+  );
 
   const [list, setList] = useState<ArtifactDto[] | null>(null);
-  const [selected, setSelected] = useState<Selection | null>(null);
   const [detail, setDetail] = useState<ArtifactDetail | null>(null);
   const [mode, setMode] = useState<Mode>("preview");
   const [problems, setProblems] = useState<{ key: string; list: Problem[] }>({ key: "", list: [] });
@@ -194,15 +195,21 @@ export function ArtifactsTab(props: { chatId: number }) {
   // A request to show an artifact (the model just saved it, or "Open artifact" on a tool
   // card). Unsaved edits are never pushed aside: with a draft open in the source view,
   // the panel stays where it is and the new version is shown out of sight for its report.
-  const [seenFocus, setSeenFocus] = useState(0);
-  if (focus && focus.chatId === chatId && focus.seq !== seenFocus) {
-    setSeenFocus(focus.seq);
-    const editing = mode === "source" && selected !== null && drafts[selected.id] !== undefined;
-    if (!editing) {
-      setSelected({ id: focus.id, version: focus.version });
-      setMode("preview");
-    }
-  }
+  // A request is dealt with once: the store keeps the newest one this chat's panel has dealt
+  // with, so that drawing the tab again does not open an old request over what the person
+  // chose since (the store never clears `focus`). The store is written after the draw, below;
+  // until then this draw already shows what the request asks for.
+  const asked = focus && focus.chatId === chatId && focus.seq !== seenFocus ? focus : null;
+  const editing = mode === "source" && remembered !== null && drafts[remembered.id] !== undefined;
+  const taken = asked !== null && !editing ? asked : null;
+  if (taken && mode !== "preview") setMode("preview");
+  useEffect(() => {
+    if (!asked) return;
+    const store = useArtifacts.getState();
+    store.markFocusSeen(chatId, asked.seq);
+    if (!editing) store.setOpened(chatId, { id: asked.id, version: asked.version });
+  }, [asked, editing, chatId]);
+  const selected: ArtifactSelection | null = taken ? { id: taken.id, version: taken.version } : remembered;
 
   useEffect(() => {
     let stale = false;
@@ -217,9 +224,19 @@ export function ArtifactsTab(props: { chatId: number }) {
     };
   }, [chatId, changes, edits, showError]);
 
+  // The artifact this chat had open may be gone since (deleted): once the list is read and
+  // does not hold it, forget it, and the first one shows. Only when the list is read, never
+  // when the choice changes: a request to show an artifact the model has just made comes
+  // before the list that holds it.
+  useEffect(() => {
+    if (list === null) return;
+    const open = useArtifacts.getState().opened[chatId];
+    if (open && !list.some((a) => a.id === open.id)) useArtifacts.getState().setOpened(chatId, null);
+  }, [list, chatId]);
+
   // Nothing chosen yet: the most recently changed one.
   const first = list?.[0];
-  const current: Selection | null = selected ?? (first ? { id: first.id, version: null } : null);
+  const current: ArtifactSelection | null = selected ?? (first ? { id: first.id, version: null } : null);
   const currentId = current?.id ?? null;
   const currentVersion = current?.version ?? null;
 
@@ -241,7 +258,7 @@ export function ArtifactsTab(props: { chatId: number }) {
     return () => {
       stale = true;
     };
-  }, [chatId, currentId, currentVersion, changes, edits, showError]);
+  }, [chatId, currentId, currentVersion, changes, edits, showError, setSelected]);
 
   const shown = detail && detail.artifact.id === currentId ? detail : null;
   const scripts = isolation.state === "proven";
