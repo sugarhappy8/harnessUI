@@ -81,6 +81,13 @@ describe("MemoryErrorActions", () => {
     cleanup();
     actions("context_full", { newest: false });
     expect(document.querySelectorAll(".btn-primary")).toHaveLength(0);
+    // With no button first, the first link's words line up with the notice's text (the row is pulled
+    // back by the link's padding); with Summarise first, the button's edge is what lines up.
+    const row = () => document.querySelector("[data-memory-actions]") as HTMLElement;
+    expect(row().classList.contains("-ml-2")).toBe(true);
+    cleanup();
+    actions("context_full");
+    expect(row().classList.contains("-ml-2")).toBe(false);
   });
 
   it("B3: with main off, Summarise is a secondary button and still works", () => {

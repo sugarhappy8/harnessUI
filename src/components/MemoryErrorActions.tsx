@@ -51,9 +51,12 @@ export function MemoryErrorActions(props: {
   const w = CHAT_WORDS.tooLong;
   const tooLong = code === "context_full" || code === "context_overflow";
   const summarising = carrying === chatId;
+  const offersSummary = tooLong && props.newest;
   return (
-    <div className="flex flex-wrap items-center gap-2" data-memory-actions>
-      {tooLong && props.newest && (
+    // With no button first, the links' own padding would set their words in from the notice's text:
+    // the row is pulled back by it, so the first link's words line up with the lines above.
+    <div className={"flex flex-wrap items-center gap-2" + (offersSummary ? "" : " -ml-2")} data-memory-actions>
+      {offersSummary && (
         <button
           type="button"
           title={w.summariseHint}
