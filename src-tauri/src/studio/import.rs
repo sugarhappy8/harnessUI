@@ -1442,15 +1442,19 @@ mod tests {
         assert_eq!(part_in(row, "diffusion")["file"], src.display().to_string());
     }
 
-    /// A GGUF file whose header holds an Ideogram 4 transformer's tensors, no tensor data: the
-    /// main one's, or for `second` the second (unconditional) one's, under the prefix the
-    /// engine gives that file.
-    fn ideogram_bytes(second: bool) -> Vec<u8> {
-        let prefix = if second {
-            "model.diffusion_model.uncond."
-        } else {
-            ""
-        };
+    /// The prefix of the tensor names in an Ideogram 4 file made the documented way, which is the
+    /// same for either of its two files: none. The engine's own conversion writes the source's
+    /// names unchanged, and gives the second file its prefix itself when it loads it
+    /// (`src/model_loader.cpp:405-411`).
+    const BARE: &str = "";
+
+    /// The prefix the engine gives the second file's tensors when it loads it: a file that
+    /// already carries it says it is the second file by its tensors alone.
+    const UNCOND: &str = "model.diffusion_model.uncond.";
+
+    /// A GGUF file whose header holds an Ideogram 4 transformer's tensors, no tensor data,
+    /// named under `prefix` ([`BARE`] or [`UNCOND`]).
+    fn ideogram_bytes(prefix: &str) -> Vec<u8> {
         let names = [
             format!("{prefix}embed_image_indicator.weight"),
             format!("{prefix}layers.0.attention.o.weight"),
@@ -1462,13 +1466,15 @@ mod tests {
         file_of(&index_of(models::sd::index::FileFormat::Gguf, &names))
     }
 
-    /// Ideogram 4's second model file (D9.2): a file chosen for it on this computer must hold
-    /// the second transformer's tensors, else the import is refused before anything is read
-    /// through or copied; with such a file the plan can run and the import goes on.
+    /// Ideogram 4's second model file (D9.2): a file chosen for it on this computer must read as
+    /// an Ideogram 4 transformer, which the second file is whether its tensors carry the prefix
+    /// the engine gives it or are named bare like the main file's (it is the same architecture),
+    /// and must not be the model's own file; else the import is refused before anything is read
+    /// through or copied. With such a file the plan can run and the import goes on.
     #[tokio::test]
     async fn a_chosen_second_file_must_have_the_uncond_tensors() {
         let mut t = harness().await;
-        let main = t.outside_file("ideogram4-Q4_0.gguf", ideogram_bytes(false));
+        let main = t.outside_file("ideogram4-Q4_0.gguf", ideogram_bytes(BARE));
         let choose = |path: &Path| SetupChoice {
             recipe: None,
             overrides: vec![SlotOverride {
@@ -1485,22 +1491,18 @@ mod tests {
             ("studio_setup_incomplete", "no file for: uncond-diffusion")
         );
 
-        // A file that does not hold the second transformer's tensors is refused, whatever it
-        // is: another quantisation of the main file (its tensors are the main one's), another
-        // kind of model, a file whose header does not read.
+        // A file that is not the second file is refused, whatever it is called: another kind of
+        // model, a file whose header does not read, the model's own file chosen again.
         let wrong = [
             (
-                "another quantisation of the main file",
-                t.outside_file("ideogram4-Q8_0.gguf", ideogram_bytes(false)),
-            ),
-            (
-                "another kind of model",
-                t.outside_file("sd15.safetensors", fixture_bytes("sd15")),
+                "another kind of model, named for the second file",
+                t.outside_file("ideogram4-uncond.safetensors", fixture_bytes("sd15")),
             ),
             (
                 "a file that does not read",
-                t.outside_file("broken.gguf", b"not a model".to_vec()),
+                t.outside_file("ideogram4-uncond.gguf", b"not a model".to_vec()),
             ),
+            ("the model's own file", main.clone()),
         ];
         for (what, file) in &wrong {
             let e = t
@@ -1528,14 +1530,38 @@ mod tests {
             path: main.display().to_string(),
         };
         t.refresh().await;
-        let e = crate::studio::setup_cmd::setup_plan(&t.deps, &source, &choose(&wrong[0].1))
-            .await
-            .unwrap_err();
-        assert_eq!(e.code, "studio_not_second_file");
+        for (what, file) in &wrong {
+            let e = crate::studio::setup_cmd::setup_plan(&t.deps, &source, &choose(file))
+                .await
+                .unwrap_err();
+            assert_eq!(e.code, "studio_not_second_file", "{what}");
+        }
 
-        // The second transformer's own file is taken: the plan can run, its file is used where
-        // it is, and only the parts the table has fetch.
-        let second = t.outside_file("ideogram4-uncond-Q4_0.gguf", ideogram_bytes(true));
+        // An Ideogram 4 transformer is taken in either naming: its tensors under the prefix, or
+        // bare (the way the documented conversion writes both files), whatever it is called.
+        // Nothing in a bare header says which of the two it is, so a bare file with no word of
+        // `uncond` in its name is taken on the person's word.
+        let second = t.outside_file("ideogram4-uncond-Q4_0.gguf", ideogram_bytes(BARE));
+        let taken = [
+            ("bare names, a name that says uncond", second.clone()),
+            (
+                "the second file's prefix",
+                t.outside_file("second-Q4_0.gguf", ideogram_bytes(UNCOND)),
+            ),
+            (
+                "bare names, a name that says nothing",
+                t.outside_file("ideogram4-Q8_0.gguf", ideogram_bytes(BARE)),
+            ),
+        ];
+        for (what, file) in &taken {
+            let plan = crate::studio::setup_cmd::setup_plan(&t.deps, &source, &choose(file))
+                .await
+                .unwrap();
+            assert!(plan.can_download, "{what}: {plan:?}");
+        }
+
+        // The second transformer's own file is used where it is: the plan can run, and only the
+        // parts the table has fetch.
         let plan = crate::studio::setup_cmd::setup_plan(&t.deps, &source, &choose(&second))
             .await
             .unwrap();

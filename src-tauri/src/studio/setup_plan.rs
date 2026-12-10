@@ -29,14 +29,14 @@ use models::gen_search::{repo_licence, unread_licence};
 use models::hf::{Gated, HfClient, HfError, RepoDetail};
 use models::sd::candidates::candidates;
 use models::sd::companions::CompanionTable;
-use models::sd::detect::{SdVersion, slot_prefix};
+use models::sd::detect::SdVersion;
 use models::sd::index::{FileFormat, PICKLE_EXTENSIONS, READ_EXTENSIONS};
 use models::sd::inspect::{FileKind, MatchFacts, inspect_local};
 use models::sd::matching::{NoisePart, out_of_scope, recipes_for};
 use models::sd::recipes::{SlotId, recipe};
 use models::sd::setup::{
     InstalledFile, LicenceRef, MainFile, PartSource, PlannedFile, PlannedPart, SetupInput,
-    SetupPlan, SlotChoice, plan_setup,
+    SetupPlan, SlotChoice, is_second_file_family, plan_setup,
 };
 use models::sd::{CannotRunReason, FileFacts, FileLabel, NotRead, label_for};
 
@@ -213,7 +213,7 @@ pub(crate) async fn plan_file(
         },
     };
     let mut others = OtherRepos::default();
-    let overrides = slot_choices(deps, Some(detail), &choice.overrides, &mut others).await?;
+    let overrides = slot_choices(deps, Some(detail), None, &choice.overrides, &mut others).await?;
     let quant = match &folder {
         Some(folder) => Some(if folder.fp16 { "fp16" } else { "fp32" }.to_owned()),
         None => quant_label(file),
@@ -278,6 +278,12 @@ fn unread_facts(file: &str) -> FileFacts {
 /// else its family column's: a recipe that version does not run is untested. A model with no
 /// recipe, and none chosen, is `studio_not_supported_yet`, as is one whose model file's header
 /// does not read.
+///
+/// Its main file is a file on this computer and no repository listing is read, so none of its
+/// slots carries an offer (D9.2a: a missing second model file of an Ideogram 4 model that was
+/// installed without one is chosen, not offered; a model set up from a searched file is offered
+/// its second file by the plan of that file, before it is installed). Its second file, when the
+/// person chooses one, is [`check_second_file`]d against the model's own file.
 pub(crate) async fn plan_installed(
     deps: &PlanDeps<'_>,
     row: &store::GenModel,
@@ -326,7 +332,8 @@ pub(crate) async fn plan_installed(
         })
         .collect();
     let mut others = OtherRepos::default();
-    overrides.extend(slot_choices(&deps, None, &choice.overrides, &mut others).await?);
+    overrides
+        .extend(slot_choices(&deps, None, Some(main_file), &choice.overrides, &mut others).await?);
     let no_facts = BTreeMap::new();
     let mut planned = plan_with(
         &deps,
@@ -483,7 +490,8 @@ pub(crate) async fn disk_setup(
         _ => return Err(errors::not_supported_yet(errors::NOT_A_RUNNABLE_FILE)),
     };
     let mut others = OtherRepos::default();
-    let overrides = slot_choices(deps, None, &choice.overrides, &mut others).await?;
+    let overrides =
+        slot_choices(deps, None, Some(&file.path), &choice.overrides, &mut others).await?;
     Ok(DiskSetup {
         version,
         recipe_id,
@@ -868,9 +876,10 @@ fn installed_files(installed: &InstalledFiles) -> Vec<InstalledFile> {
 
 /// What `overrides` give each slot: a Hub file (of the main repo `main`, else of its own
 /// repo at its commit, whose listing is read once into `others`); a file an installed model
-/// uses; a file on this computer ([`checked_disk_file`]); or none (`SlotChoice::Empty`, the
-/// only choice the planner leaves out). A Hub file is always pinned by its SHA-256, never
-/// handed over without one:
+/// uses; a file on this computer ([`checked_disk_file`], and for Ideogram 4's second model
+/// file [`check_second_file`], which needs the plan's main file `main_file` when that is on
+/// this computer); or none (`SlotChoice::Empty`, the only choice the planner leaves out). A
+/// Hub file is always pinned by its SHA-256, never handed over without one:
 /// - its listing read, the file is the listing's: `not_found` when it is not listed,
 ///   `studio_no_checksum` when it has no published SHA-256;
 /// - its listing not read, a companion row with that repo, revision and path pins it; with
@@ -878,6 +887,7 @@ fn installed_files(installed: &InstalledFiles) -> Vec<InstalledFile> {
 async fn slot_choices(
     deps: &PlanDeps<'_>,
     main: Option<&RepoDetail>,
+    main_file: Option<&Path>,
     overrides: &[SlotOverride],
     others: &mut OtherRepos,
 ) -> AppResult<Vec<(SlotId, SlotChoice)>> {
@@ -972,7 +982,7 @@ async fn slot_choices(
             SlotFile::Disk { path } => {
                 let (path, size) = checked_disk_file(path)?;
                 if o.role.slot() == SlotId::UncondDiffusionModel {
-                    check_second_file(&path).await?;
+                    check_second_file(&path, main_file).await?;
                 }
                 SlotChoice::Local {
                     path,
@@ -988,20 +998,34 @@ async fn slot_choices(
 }
 
 /// A file on this computer chosen for Ideogram 4's second model file (D9.2), already
-/// [`checked_disk_file`]: its header, read off the async runtime, must hold that file's tensors
-/// (`MatchFacts::has_uncond`), else it is `studio_not_second_file`. A header that does not read
-/// is refused the same way, with what the reader said.
-async fn check_second_file(path: &Path) -> AppResult<()> {
+/// [`checked_disk_file`]: it must not be the model's own file (`main`, when that is on this
+/// computer), and its header, read off the async runtime, must read as an Ideogram 4
+/// transformer ([`is_second_file_family`]); else it is `studio_not_second_file`, as is a header
+/// that does not read, with what the reader said.
+///
+/// That is all a header can say. The second file has the main file's architecture, so its
+/// tensors are named as the main file's (the engine gives them their prefix when it loads the
+/// file), or under that prefix when the file already carries it: either reads as a transformer
+/// of the family. A file of another family, a part of one (a text encoder, a decoder), a LoRA
+/// and an unreadable file are refused; a bare file that does not say it is the second one by
+/// its name is taken on the person's word, as every file was before. The offer, which has to
+/// pick among a repository's files, goes by their names and tensors both
+/// (`models::sd::names::looks_like_uncond`).
+async fn check_second_file(path: &Path, main: Option<&Path>) -> AppResult<()> {
+    if let Some(main) = main
+        && crate::model_options::same_file(&path.to_string_lossy(), &main.to_string_lossy())
+    {
+        return Err(errors::not_second_file("it is the model's own file"));
+    }
     let read_from = path.to_path_buf();
     let read = tokio::task::spawn_blocking(move || inspect_local(&read_from))
         .await
         .map_err(|e| AppError::internal(format!("reading a file's header: {e}")))?;
     match read {
-        Ok(facts) if facts.facts.has_uncond => Ok(()),
-        Ok(_) => Err(errors::not_second_file(format!(
-            "no tensor name starts with {}",
-            slot_prefix(SlotId::UncondDiffusionModel)
-        ))),
+        Ok(facts) if is_second_file_family(&facts) => Ok(()),
+        Ok(_) => Err(errors::not_second_file(
+            "its tensors are not those of an Ideogram 4 transformer",
+        )),
         Err(e) => Err(errors::not_second_file(format!(
             "its header does not read: {e}"
         ))),
