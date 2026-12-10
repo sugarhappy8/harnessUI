@@ -85,7 +85,13 @@ pub(crate) fn profile(shape: &Shape) -> String {
     // No rule at all without folders: an allow without a filter would allow every write.
     push_rule(&mut text, "allow file-write*", "subpath", 'W', shape.write);
     // Never-write paths, also inside a write folder.
-    push_rule(&mut text, "deny file-write*", "subpath", 'N', shape.never_write);
+    push_rule(
+        &mut text,
+        "deny file-write*",
+        "subpath",
+        'N',
+        shape.never_write,
+    );
     // Beyond section 3.5 (the plan's review, docs/dev/0.5.0/added/README.md section 9): a
     // rule on a path holds for that path only, so renaming a folder above it (`mv` of the
     // parent) let a command change the protected file under the new name and rename the
@@ -643,8 +649,12 @@ mod tests {
         assert_eq!(read(&p.w.join("a").join("note2")), "x\n");
         // Without the rule on the folders above, the same commands get through: this test
         // would see the escape.
-        let spec = rewrite(&zsh(escape, &[&p.w], None), &confinement, &without_parent_rule)
-            .expect("rewrite");
+        let spec = rewrite(
+            &zsh(escape, &[&p.w], None),
+            &confinement,
+            &without_parent_rule,
+        )
+        .expect("rewrite");
         let ran = run(spec).await;
         assert_eq!(read(&secret.join("db")), "evil\n", "{ran:?}");
     }
