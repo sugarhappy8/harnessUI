@@ -20,7 +20,9 @@ and on Talk say. A failure names the sentence to correct. The owner's try-out no
 words-and-sounds row that the triage reads; only that structure is checked, never the answers.
 README.md's Signing table names every Apple secret that `.github/workflows/release.yml` reads
 (0.5.0 F4.2). README.md's macOS line says that Intel Macs are not tested on real hardware, and the
-0.5.0 CHANGELOG entry carries that as a Known limit (0.5.0 F7.3).
+0.5.0 CHANGELOG entry carries that as a Known limit (0.5.0 F7.3). docs/dev/0.5.0/measurements.md
+(0.5.0 F8.1) has the How to measure steps and a table per measurement, M-A to M-F, with the same
+run columns, and says where M-A's speed is read: the gauge's tooltip under a reply.
 
     python3 -I scripts/docs_test.py
 
@@ -1932,6 +1934,62 @@ class IntelKnownLimit(unittest.TestCase):
         known = entry.split("### Known limits", 1)[1]
         self.assertIn("**Intel Macs are not tested on real hardware.**", known)
         self.assertIn("an Intel Mac without AVX2 cannot run the bundled engine.", known)
+
+
+class MeasurementsSheet(unittest.TestCase):
+    """0.5.0 F8.1: the measurements sheet (docs/dev/0.5.0/measurements.md) has the How to measure
+    steps and one table per measurement, M-A to M-F. Each table has the run columns (Run 1, Run 2,
+    Run 3, Median), the lowest and highest, the app version, the model and the setting, and each
+    section names the machine block that scripts/owner_facts.py prints. M-A reads the speed from
+    the gauge's tooltip under a reply. Structure only: the numbers the owner writes are never
+    read."""
+
+    PATH = "docs/dev/0.5.0/measurements.md"
+    MEASUREMENTS = ("M-A", "M-B", "M-C", "M-D", "M-E", "M-F")
+    RUNS = ("Run 1", "Run 2", "Run 3", "Median")
+    COLUMNS = ("App version", "Model", "Setting", "Lowest", "Highest")
+    STEPS = ("close other apps", "plug the laptop in", "load fully", "warm-up run", "three runs")
+
+    @staticmethod
+    def sections(text: str) -> dict[str, list[str]]:
+        """Each `## ` heading with the lines under it, up to the next `## ` heading."""
+        found: dict[str, list[str]] = {}
+        heading = None
+        for line in text.splitlines():
+            if line.startswith("## "):
+                heading = line
+                found[heading] = []
+            elif heading is not None:
+                found[heading].append(line)
+        return found
+
+    def test_the_sheet_has_every_measurement(self):
+        self.assertTrue((ROOT / self.PATH).is_file(), f"{self.PATH} is missing")
+        sections = self.sections(read(self.PATH))
+        with self.subTest("How to measure"):
+            heading = [h for h in sections if h == "## How to measure"]
+            self.assertEqual(len(heading), 1, f"{self.PATH}: one heading '## How to measure'")
+            steps = flat("\n".join(sections[heading[0]])).lower()
+            for step in self.STEPS:
+                self.assertIn(step, steps, f"How to measure must say to: {step}")
+        texts: dict[str, str] = {}
+        for measurement in self.MEASUREMENTS:
+            with self.subTest(measurement):
+                heading = [h for h in sections if h.startswith(f"## {measurement} ")]
+                self.assertEqual(len(heading), 1, f"{self.PATH}: one heading '## {measurement} ...'")
+                lines = sections[heading[0]]
+                texts[measurement] = flat("\n".join(lines))
+                header = next((line for line in lines if line.startswith("|") and self.RUNS[0] in line), "")
+                cells = [cell.strip() for cell in header.strip().strip("|").split("|")]
+                start = cells.index(self.RUNS[0]) if self.RUNS[0] in cells else -1
+                found = cells[start : start + len(self.RUNS)] if start >= 0 else []
+                self.assertEqual(found, list(self.RUNS), f"{measurement}: the table's columns must be {self.RUNS}")
+                for column in self.COLUMNS:
+                    self.assertIn(column, cells, f"{measurement}: the table needs a {column} column")
+                self.assertIn("owner_facts.py", texts[measurement], f"{measurement}: name the machine block")
+        with self.subTest("M-A reads the speed from the gauge's tooltip"):
+            for word in ("gauge", "tooltip"):
+                self.assertIn(word, texts.get("M-A", ""), f"M-A must say where the speed is read: {word}")
 
 
 if __name__ == "__main__":
