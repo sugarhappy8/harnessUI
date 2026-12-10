@@ -1271,11 +1271,22 @@ on D2.2 exists only because both edit the voice engine file; drop it if D2 is no
 
 ### 10.3 Design
 
-- **D9.2a**: a missing model slot can carry an offer, filled from the repository listing: files in
-  the same repository and folder, of the same file type, whose header (read remotely through
-  `crates/models/src/sd/remote.rs`, as Studio already reads headers, with its size limits) has the
-  `uncond` tensors; the precision closest to the main file wins. The existing download path takes
-  it. A chosen local file must have the prefix, else a refusal.
+- **D9.2a**: a missing model slot can carry an offer, filled from the repository listing: any file
+  of the repository (it keeps the two files in one folder or in folders beside each other, as in
+  `diffusion/cond/` and `diffusion/uncond/`), of the same file type as the main file, that reads as
+  an Ideogram 4 transformer (its header is read remotely through `crates/models/src/sd/remote.rs`,
+  as Studio already reads headers, with its size limits) and is named as the second file: its
+  tensors start with `model.diffusion_model.uncond.`, or `uncond` is in its folder or file name.
+  The engine adds that prefix itself when it loads the second file and the conversion it documents
+  keeps the names (`layers.N...`), so a real second file very probably names its tensors bare, as
+  the main file does, and no header tells the two apart: the folder and the file name decide. The
+  folder nearest the main file's wins, then the precision closest to the main file. There is no
+  offer where the main file is itself named as the second one or the person replaced it, and none
+  for an installed model (its plan reads no repository listing; the offer is on the plan of a
+  searched file, before it is installed, and D9.2b puts its row there). The existing download path
+  takes it. A chosen local file must read as an Ideogram 4 transformer in either naming and must
+  not be the model's own file, else a refusal; a bare file whose name does not say `uncond` is
+  taken on the person's word, as a header cannot say.
 - **D9.2b**: a row for the second file in the model's files section with Download and a file
   chooser; preview `?ideogram=1` with a mock repository.
 - **The D9 table, in three tasks** (all on the D2.3 build, all writing documents only). Checking a
@@ -1331,6 +1342,8 @@ on D2.2 exists only because both edit the voice engine file; drop it if D2 is no
   app's data folder, and the large files of D9.1c are never downloaded here.
 - Tests: `sd::setup::tests::a_missing_uncond_slot_is_offered_from_the_same_repository`,
   `the_offer_prefers_the_precision_closest_to_the_main_file`,
+  `the_offer_follows_the_layout_of_a_public_repository`,
+  `the_offer_prefers_the_nearest_folder_then_the_nearest_precision`,
   `studio::import::tests::a_chosen_second_file_must_have_the_uncond_tensors`, the existing
   `a_slot_nothing_can_fill_is_missing_and_the_plan_cannot_run`; ModelFilesSection test; per-family
   "no longer refused" and "the plan can run" tests; the docs test for the bump step.
