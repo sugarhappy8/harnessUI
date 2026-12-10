@@ -55,6 +55,8 @@ mod settings;
 mod share;
 mod skills_cmd;
 mod state;
+// 0.5.0 A1.2: the system box when the chat database can't be opened at start-up.
+mod startup_failure;
 mod studio;
 mod subagent;
 mod task;
@@ -159,6 +161,11 @@ pub fn run() {
                     let _ = window.show();
                     let _ = window.set_focus();
                 }
+                // 0.5.0 A1.2: the start-up box is open (the database could not be opened);
+                // it has no window to bring forward, and ending the app would close it.
+                None if app
+                    .try_state::<startup_failure::StartupFailed>()
+                    .is_some() => {}
                 // A copy without its main window is on its way out; make sure it goes, so
                 // the next start is a fresh one.
                 None => app.exit(0),
@@ -503,11 +510,19 @@ pub fn run() {
                     app.package_info().version.to_string(),
                 ),
             };
-            let store = tauri::async_runtime::block_on(store::Store::open_with(&db_path, options))
-                .map_err(|e| {
-                    tracing::error!("could not open the database: {e}");
-                    Box::new(e) as Box<dyn std::error::Error>
-                })?;
+            // 0.5.0 A1.2: when the database can't be opened, a system box says so instead of
+            // the app vanishing. No window is made and nothing more is managed; the box's
+            // buttons restart or end the app (startup_failure.rs).
+            let store =
+                match tauri::async_runtime::block_on(store::Store::open_with(&db_path, options)) {
+                    Ok(store) => store,
+                    Err(e) => {
+                        tracing::error!("could not open the database: {e}");
+                        app.manage(startup_failure::StartupFailed);
+                        startup_failure::show(app.handle(), startup_failure::classify(&e));
+                        return Ok(());
+                    }
+                };
             let secrets: Arc<dyn store::secrets::SecretStore> =
                 Arc::from(store::secrets::platform_default(&app.config().identifier));
             let runtime = Arc::new(runtime_manager::RuntimeManager::new(
