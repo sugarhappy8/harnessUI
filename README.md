@@ -70,7 +70,7 @@ Press the microphone button in the chat's message box or in Voice's box, or hold
 
 - **The speech model** is Qwen3-ASR 0.6B (about 1 GB, 30 languages, free for any use, including commercial): a one-time download in Voice → *Get models*. After that it works with no internet.
 - **Speed and memory.** It runs in its own copy of llama.cpp's `llama-server`, on the graphics card only when it fits beside the chat model, otherwise on the processor. It stops 5 minutes after it was last used.
-- **The microphone on a Mac.** The first time you press the microphone or start Talk, macOS asks whether harnessUI may use the microphone: choose **Allow**. If the microphone or Talk still hears nothing, open **System Settings → Privacy & Security → Microphone** and turn harnessUI on. If harnessUI is not in that list and macOS never asked, run `tccutil reset Microphone io.github.sugarhappy8.harnessui` in Terminal, open harnessUI again and press the microphone. The Mac app is ad-hoc signed (see [Opening unsigned builds](#opening-unsigned-builds)), so macOS may ask again after each update.
+- **The microphone on a Mac.** The first time you press the microphone button or start Talk, macOS asks whether harnessUI may use the microphone: choose **Allow**. If the microphone or Talk still hears nothing, open **System Settings → Privacy & Security → Microphone** and turn harnessUI on. If harnessUI is not in that list and macOS never asked, run `tccutil reset Microphone io.github.sugarhappy8.harnessui` in Terminal, then quit harnessUI, open it again and press the microphone button. The Mac app is ad-hoc signed (see [Opening unsigned builds](#opening-unsigned-builds)), so macOS may ask again after each update.
 
 ## Talk: a spoken conversation
 
