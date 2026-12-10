@@ -806,8 +806,17 @@ words go into the box for you to check; nothing is sent by itself. Recordings ar
 - **The microphone** is asked for only when you press the button or hold the keys, and let go
   as soon as the recording ends (at most 5 minutes). The app allows it only for its own main
   window's page and refuses it to anything else; your system's own switch still applies
-  (Windows: Settings > Privacy & security > Microphone; macOS asks once, with the app's
-  reason). A chat model cannot start the microphone: there is no tool for it.
+  (Windows: Settings > Privacy & security > Microphone; macOS asks, with the app's reason).
+  A chat model cannot start the microphone: there is no tool for it.
+- **On a Mac.** The app runs with macOS's hardened runtime, under which macOS refuses the
+  microphone, without asking, to a program whose signature does not declare it. The app's
+  signature declares one entitlement, the microphone (`com.apple.security.device.audio-input`),
+  and nothing else; 0.4.1 declared none, and the owner found that macOS never asked. The build
+  signs the three engines beside the app (llama-server, llama-fit-params and sd-cli) the same
+  way, though none of them uses the microphone, and macOS checks a program the app starts
+  against the app's own microphone switch: once you allow harnessUI, an engine taken over by a
+  malicious model file could listen without macOS asking. While the Mac app is ad-hoc signed,
+  macOS may ask again after each update.
 - **Nothing is written to disk.** The sound is held in memory from the press until the words
   come back, then dropped. No transcript is kept. The words stay on this computer until you
   send them as part of a message, like anything you type.

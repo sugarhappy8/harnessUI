@@ -15,7 +15,9 @@ Usage:
                                                   # macOS: every program in a built app bundle (with
                                                   # llama.cpp's sidecars and the Studio engine's
                                                   # sd-cli) has both processor parts and links
-                                                  # system libraries only
+                                                  # system libraries only, and the app is signed
+                                                  # with the entitlements of
+                                                  # src-tauri/entitlements.plist
   python3 scripts/fetch_llama.py verify-packs     # check every pack URL of llama.lock.json and
                                                   # sd.lock.json answers with the pinned size
   python3 scripts/fetch_llama.py linux            # Linux (development only): unpack the CPU build
@@ -32,6 +34,7 @@ import hashlib
 import json
 import os
 import platform
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -419,11 +422,37 @@ def macos() -> None:
     log(f"macOS runtime ready in {out_dir}")
 
 
+def macos_entitlements(path: Path) -> dict:
+    """The entitlements in the code signature of `path` (for an app bundle, its own program), as
+    `codesign` prints them in XML. A program signed without any prints nothing: none."""
+    out = tool_output(["codesign", "-d", "--entitlements", "-", "--xml", str(path)])
+    return plistlib.loads(out.encode("utf-8")) if out.strip() else {}
+
+
+def check_macos_entitlements(app: Path) -> None:
+    """The app's own program must be signed with exactly the entitlements of
+    src-tauri/entitlements.plist (ARCHITECTURE.md 7.12). Tauri signs the ad-hoc build with the
+    hardened runtime too, and under it macOS refuses the microphone, without asking, to a program
+    whose signature lacks com.apple.security.device.audio-input. The 0.4.1 Mac app was signed
+    with no entitlements, which the owner found by trying Talk. Checking the built bundle, not
+    only the config, also catches a Tauri change that stops applying them."""
+    source = "src-tauri/entitlements.plist"
+    expected = plistlib.loads((ROOT / source).read_bytes())
+    found = macos_entitlements(app)
+    missing = sorted(key for key, value in expected.items() if found.get(key) != value)
+    extra = sorted(key for key in found if key not in expected)
+    if missing or extra:
+        problems = [f"{word} {', '.join(keys)}" for word, keys in (("missing", missing), ("extra", extra)) if keys]
+        raise SystemExit(f"{app.name} is not signed with the entitlements of {source}: {'; '.join(problems)}")
+    log(f"{app.name}: signed with the entitlements of {source} ({', '.join(sorted(expected))})")
+
+
 def check_macos_app(app: Path) -> None:
     """Every program in a built universal app bundle (the app itself, the llama.cpp
     sidecars and the Studio engine's sd-cli) must have both processor parts and link only
     system libraries: libgit2's OpenSSL must be built in, never loaded from Homebrew
-    (ARCHITECTURE.md 9.3)."""
+    (ARCHITECTURE.md 9.3). The app's own program must carry the entitlements the Mac build
+    signs with, so that macOS may ask for the microphone (ARCHITECTURE.md 7.12)."""
     programs = sorted(p for p in (app / "Contents" / "MacOS").iterdir() if p.is_file())
     names = [p.name for p in programs]
     for lock in (LOCK, SD_LOCK):
@@ -435,6 +464,7 @@ def check_macos_app(app: Path) -> None:
     for program in programs:
         minimum = check_macos_linkage(program, MACOS_ARCHS)
         log(f"{program.name}: {' '.join(MACOS_ARCHS)}, system libraries only, minimum macOS {minimum}")
+    check_macos_entitlements(app)
 
 
 def linux() -> None:

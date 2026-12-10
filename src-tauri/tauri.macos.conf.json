@@ -1,5 +1,8 @@
 {
   "bundle": {
-    "externalBin": ["binaries/llama-server", "binaries/llama-fit-params", "binaries/sd-cli"]
+    "externalBin": ["binaries/llama-server", "binaries/llama-fit-params", "binaries/sd-cli"],
+    "macOS": {
+      "entitlements": "entitlements.plist"
+    }
   }
 }
