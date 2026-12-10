@@ -1441,6 +1441,21 @@ pub fn no_published_checksum() -> AppError {
 /// The next step for a file Studio can't check: Hugging Face publishes no SHA-256 for it.
 const CHOOSE_ANOTHER_FILE: &str = "Choose another file for this part.";
 
+/// The code of [`not_second_file`].
+pub const NOT_SECOND_FILE: &str = "studio_not_second_file";
+
+/// A file on this computer chosen for Ideogram 4's second model file whose header does not hold
+/// that file's tensors (D9.2; `details`: why, for a header that could not be read). Words from
+/// the design of 0.5.0 (`docs/dev/0.5.0/added/engine.md`, section 10.4).
+pub fn not_second_file(details: impl Into<String>) -> AppError {
+    AppError::new(
+        NOT_SECOND_FILE,
+        "That file is not the second file Ideogram 4 needs.",
+        CHOOSE_ANOTHER_FILE,
+        details,
+    )
+}
+
 /// The code of [`import_is_lora`]: the webview adds such a file as a LoRA instead.
 pub const IMPORT_IS_LORA: &str = "studio_import_is_lora";
 
@@ -2212,6 +2227,8 @@ mod tests {
             cannot_read_file(".ckpt"),
             not_a_model_format(),
             no_published_checksum(),
+            not_second_file(String::new()),
+            not_second_file("the header does not read"),
             setup_incomplete(&[SlotId::T5xxl, SlotId::Vae]),
             cannot_run(CannotRunReason::Lumina2),
             cannot_run(CannotRunReason::NoSha),
