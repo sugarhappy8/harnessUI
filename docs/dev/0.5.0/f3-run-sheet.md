@@ -114,7 +114,7 @@ cmd /c "python scripts\catalog_test.py --entry granite-4.2-3b-q4km --server src-
 
 The command starts with `cmd /c` on purpose. Windows PowerShell 5.1, the one that comes with Windows 11, writes a file made with `>` as UTF-16 text, which a plain-text reader such as the helper cannot parse; Command Prompt's `>` writes plain text. (PowerShell 7 writes plain text either way, and the command works the same there.)
 
-When it ends, check three things: the last line on the screen is `PASS`; the file `D:\catalog-results\granite-4.2-3b-q4km.windows.json` is not empty and its `hardware` line reads `Windows AMD64 Vulkan0`; and `D:\catalog-test\server.log` (the engine's own messages from the latest run) names `Vulkan0` and says that all the layers were offloaded to the GPU. If the run reached `template shapes` or `tool-call round trip`, the setup works, whatever the verdict was.
+When it ends, check three things: the last line on the screen is `PASS`; the file `D:\catalog-results\granite-4.2-3b-q4km.windows.json` is not empty and its `hardware` line reads `Windows AMD64 Vulkan0`; and `D:\catalog-test\server.log` (the engine's own messages from the latest run) has a line like `offloaded 33/33 layers to GPU`, the two numbers equal (the number differs from model to model). If the run reached `template shapes` or `tool-call round trip`, the setup works, whatever the verdict was.
 
 5. Run the other seven of part 1:
 
@@ -174,7 +174,7 @@ python3 -c "import platform; print(platform.machine())"
 mkdir -p ~/catalog-test ~/catalog-results
 ```
 
-4. Run the first model of part 1 alone, then check as on the PC: `PASS`, a file that is not empty with `hardware` reading `Darwin arm64 MTL0`, and `~/catalog-test/server.log` saying that all the layers were offloaded to the GPU.
+4. Run the first model of part 1 alone, then check as on the PC: `PASS`, a file that is not empty with `hardware` reading `Darwin arm64 MTL0`, and `~/catalog-test/server.log` with a line like `offloaded 33/33 layers to GPU`, the two numbers equal.
 
 ```bash
 python3 scripts/catalog_test.py --entry granite-4.2-3b-q4km --server /Applications/harnessUI.app/Contents/MacOS/llama-server --device MTL0 --ctx 8192 --models-dir ~/catalog-test > ~/catalog-results/granite-4.2-3b-q4km.mac.json
