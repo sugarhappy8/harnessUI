@@ -2352,3 +2352,19 @@ describe("Backend downloads' words (0.5.0 D5.1)", () => {
     plain(PACKS.rocmVsVulkan);
   });
 });
+
+describe("Models → Installed's words (0.5.0 B18)", () => {
+  it("says how much a model remembers in words, and names the fold Details", async () => {
+    const { INSTALLED_WORDS } = await import("./words");
+    expect(INSTALLED_WORDS.details).toBe("Details");
+    expect(INSTALLED_WORDS.addFile).toBe("Add a model file…");
+    expect(INSTALLED_WORDS.remembers(8192)).toBe("remembers about 6,000 words");
+    expect(INSTALLED_WORDS.remembers(40_960)).toBe("remembers about 30,000 words");
+    expect(INSTALLED_WORDS.remembers(1_048_576)).toBe("remembers about 786,000 words");
+    expect(INSTALLED_WORDS.remembers(512)).toBe("remembers about 300 words");
+    for (const text of [INSTALLED_WORDS.addFile, INSTALLED_WORDS.details, INSTALLED_WORDS.remembers(8192)]) {
+      plain(text);
+      expect(text).not.toMatch(/Ctrl\+|GGUF|token|context/i);
+    }
+  });
+});
