@@ -2130,3 +2130,992 @@ the Mac, and at 1152x800 and 1024x768 with the list folded (the narrowest wide h
 with no tools ("Tools"), one tool on ("Tools (1)"), the model unloaded by another chat's load ("Load" as a button, and with a change waiting, the header's height), the usage line
 easy to read and whole, keyboard through More (System prompt…, Panel beside the chat), VoiceOver or
 NVDA names of More and its checkbox item, widths 1366 and 1440, and the Linux probes.
+
+---
+
+## B4. Message box: three look-alike round buttons; Talk has no word
+
+Sub-tasks in 0.5.0: B4.1 the labelled chips, B4.2 the first-use tip, B4.3 the hint on one line.
+B4.1 and B4.3 need only this design; B4.2 builds after B4.1. B4.4 (the model chip and Thinking in
+the box) is not in this block: it has its own design (`docs/dev/0.5.0/added/chat-ui.md`, section
+8) and waits for the owner's yes; Risks 15 says what this block leaves ready for it. Line numbers
+were read on `claude/0.5.0` at 7f2880a (E1.1 folded in) on 2026-12-11 and read again at 3f6b2b1
+(B18.1, E10.1 and A7.2 folded in), where `src/lib/words.ts`, `CHANGELOG.md`, `src/App.tsx` and
+`src/components/ChatView.tsx` moved the lines this block cites; B1.1, B1.2, B4.1 to B4.3 and B12 had
+not landed. E1.1 changed the hint under the box, its tests and the preview runner; Today, Design 6,
+Screens and Risks 18 say how. The preview's files (`e2e/preview/shoot.mjs`,
+`e2e/preview/mock/ipc.ts`) change often: find their lines by the names given, not by number.
+
+### Problem
+
+The message box has three round buttons in a row, all 32 px and all the same grey: a paperclip, a
+microphone and a waveform. Only a tooltip says what the last two do, and a tooltip needs a pointer
+resting on the button: a keyboard, a touch screen and a person using the app for the first time
+never see it. The microphone writes what you say into the box; the waveform starts a spoken
+conversation with the model, and the word Talk is nowhere on the screen. Under the box, the
+sentence about Enter and the approval mode is 12 px and wraps to two lines in a small window, so
+the box grows by a line where there is least room.
+
+### Today
+
+- **The box.** `src/components/Composer.tsx:502` is `<div className="relative mx-auto w-full
+  max-w-4xl">`. It holds the mention picker (first child), the card (`:515`, `composer flex
+  flex-col gap-2 rounded-2xl p-2.5`) and the hint (`:794-810`). It is not a container: the chat
+  header is one (`ChatView.tsx:682`, `glass @container z-10`) and so is Voice's composer
+  (`voice/Composer.tsx:224`, `composer @container`), both unnamed, so a container named `box` is
+  new. The chat's Composer is mounted once, at `ChatView.tsx:1055`.
+- **The three buttons** share one row (`Composer.tsx:716`): Attach (`:717-725`, `aria-label="Attach
+  files"`, title `DICTATE.file.attachTitle`, a `Paperclip` of size 16), the hidden file input
+  (`:726-736`), `MicButton` (`:737`) and `TalkButton` (`:738`); Stop or Send follow on the right.
+  Each is `COMPOSER_CHIP` (`src/components/studio/styles.ts:67-70`: `h-8 ... rounded-full
+  bg-bg-muted/70 px-2.5 text-sm`) plus `w-8 justify-center px-0 text-fg-muted hover:text-fg`: a
+  32 px circle with an icon and no word.
+- **The `px-0` does nothing, and the circles' icons are 12 px.** In the compiled sheet (this repo's
+  Tailwind, 4.3.5, with `src/styles.css`) `.px-0` comes before `.px-2.5`, so the chip's own `px-2.5`
+  wins. Measured on the three real buttons in the preview, at 1200x800, 1024x768 and 720x480: 10 px
+  of padding on each side, so the circle has a 12 px content box, and each icon (an `svg` flex item
+  of that box, 16 px high) is squeezed to 12 px wide: the glyph is drawn about 12 px across, not
+  16. It is the same on all three at every size, and Voice's microphone, the same component with
+  the same classes, is drawn so too. Design 2 keeps it so: under 44rem the circles are today's
+  circles, and nothing asks for a different icon size.
+- **MicButton** (`src/components/MicButton.tsx`, also Voice's mic, `voice/Composer.tsx:264`) names
+  itself by phase. `label` (`:85`) is "Stop and turn into text" while recording, "Turning your
+  speech into text" while working and "Speak instead of typing" otherwise (`DICTATE.button`,
+  `words.ts:3953-3957`). `aria-label={label}` (`:97`); the title is `label` alone while recording
+  or working and `label (Hold Ctrl Shift Space to speak)` otherwise (`:100`); `aria-pressed` and
+  `aria-busy` follow the phase. The icon is a 16 px Mic, a 13 px Square while recording and a
+  16 px spinner while working (`:108-114`); the colour is `text-danger` while recording.
+- **TalkButton** (`src/components/talk/TalkButton.tsx:15-33`) is the same chip inside a tooltip
+  (`<Tip content={TALK.button}>`), named "Talk with the model" (`words.ts:4216`). It is off while
+  a reply is written, while dictating and when the box says so. While Talk is on the box is hidden
+  (`Composer.tsx:518`) and the talk panel takes its place, so neither button is drawn then.
+- **One test holds the two together**: `Composer.talk.test.tsx:57-65` asserts that Talk is the
+  mic's next sibling and that their class lists are identical.
+- **The hint** (`Composer.tsx:794-810`, a comment and a `<p>`). Its classes are `mt-1.5 px-3
+  text-center text-balance text-meta` and, since E1.1, ` [@media(max-height:28rem)]:hidden` while
+  a reason blocks sending (`props.disabledReason`, `:798-802`): in a page under 28rem (448 px)
+  high it is `display: none`, because at 150% in the smallest window (a 480x320 page) it was cut
+  at the window's edge. While Talk is on it shows `hint` (`:277`, `talkHint(phase, pausedBy)`,
+  `talk/TalkPanel.tsx:57-64`);
+  otherwise "Enter to send · Shift+Enter for a new line · " and `ApprovalHint`
+  (`AllowAllButton.tsx:55-72`). `ApprovalHint` renders `<span className="text-danger">` in Full
+  access and a bare fragment in the other two modes, with `APPROVAL_HINTS` (`:45-49`): "the model
+  asks before it changes anything", "Allow all is on: the model asks only before deleting and a few
+  other things", "Full access is on: the model does everything without asking". It wraps on
+  purpose: the comment above it (0.3.0 P1) says so, and `Composer.test.tsx:842-857` asserts the
+  opposite of B4.3: none of `truncate`, `overflow-hidden`, `whitespace-nowrap`, `text-ellipsis`,
+  `line-clamp-1`, and both `text-balance` and `text-center`. E1.1's two cases
+  (`Composer.test.tsx:859-884`) find the `<p>` by its sentence,
+  `screen.getByText(/Enter to send · Shift\+Enter for a new line/)`, which finds it only while
+  that text is a direct child of the `<p>`: B4.3's markup puts it in a span (Design 6, Risks 18).
+- **Measured in the preview** (Mac Chromium; the app's font stack, "Segoe UI Variable Text", "Segoe
+  UI", system-ui, ..., resolves to the system font here; Windows' Segoe UI is narrower, by an
+  estimated 5% that was not measured, so Windows has a little more room). The box is 896 px wide at
+  1200x800, 736 at 1024x768 and 432 at 720x480 with the chat list shown; with the list folded, 896,
+  896 and 688. With the Panel open it is about 360 at 1200 (computed from `src/lib/layout.ts`; the
+  list stays), 521 at 1024 and 357 at 720 (the Panel is 46% of the window, from 20rem to 44rem; the
+  list folds when it does not fit). The hint is 12 px (`text-meta`, 16 px line) with 24 px of
+  padding. Its Enter part is 228 px wide, the three approval parts 239, 415 and 336 px, so the whole
+  line is 478, 653 and 574 px (Ask first, Allow all, Full access). Today, at 432 px, all three modes
+  are two lines; at 688 px all three are one.
+- **The chips with words** would be about 84 px (Attach), 88 px (Dictate) and 68 px (Talk) wide:
+  10 px of padding each side, the 16 px icon, a 6 px gap and the word at 14 px (42, 46 and 26 px),
+  252 px with the two gaps. They fit at every size the app has. The word at rest is `fg-muted` on
+  the chip: about 5.6:1 in light and 6:1 in dark (4.5:1 is the limit for 14 px text).
+- **No word "Dictate" exists on screen** and none of `COMPOSER_TIP`, "Got it" or an `attachWord`
+  in `words.ts`. The only browser storage used is `theme` (`src/lib/theme.ts`, in a try/catch)
+  and `settings/OtherApps.tsx`. Nothing shows a first-use tip anywhere in the chat.
+- **Who names the buttons today** (what B4.1 has to change). Found by searching the whole tree
+  (not `node_modules`, `target`, `.git`, `.cache`) for each of the three names and for the
+  constants `DICTATE.button.*` and `TALK.button`:
+
+| Where | Says | After B4 |
+|---|---|---|
+| `Composer.test.tsx:949` | `name: "Speak instead of typing"` | `"Dictate: speak instead of typing"` |
+| `Composer.talk.test.tsx:59` | `DICTATE.button.speak` as the name | `DICTATE.button.name` |
+| `MicButton.test.tsx:116, 122, 124, 135, 141, 151, 192` (seven name queries) | `DICTATE.button.speak` and `.stop` as names | the new names; the two title expectations (`:136`, `:142`, the text after the query in the title tests) keep `DICTATE.button.speak`, which stays the tooltip |
+| `voice/Composer.test.tsx:113-115` | "Speak instead of typing", "Stop and turn into text" | the new names |
+| `TalkButton.test.tsx:36`, `e2e/preview/shoot.mjs:706`, `:716` (the `t-button-*` screens) | `TALK.button`, "Talk with the model" | unchanged |
+| `docs/dev/0.4.1/owner-tryout.md:33` (M1) and `:42` (M10, its second mention: "Then install this build over it, and press "Speak instead of typing" once"), `docs/dev/0.5.0/f4-signing-checklist.md:80` | "Speak instead of typing" as the name of this build's button | reworded by B4.1-3 (three mentions) |
+| `docs/dev/0.4.1/owner-tryout.md:42` (M10, its first mention: "install the previous release, 0.4.0, press the microphone button ("Speak instead of typing") once") | the name of the 0.4.0 build's button | unchanged: that build still calls it so |
+| `scripts/docs_test.py:1589`, `:1592`, `:1777-1778` | the pins `button: "Talk with the model",`, `*Talk with the model*` in the README, and `speak: "Speak instead of typing",` | unchanged: the keys and the README stay |
+| README.md `:41`, `:69`, `:73`, `:77`; CHANGELOG.md `:82`, `:116`; `docs/dev/0.5.0/a9-website-wording.md:94` | "the microphone button", the feature's name "Speak instead of typing" (the card's title), "its tooltip says *Talk with the model*" | still true |
+
+### Design
+
+#### What the person sees
+
+From 44rem of box width (704 px: 1200x800 and 1024x768 with the chat list shown, and any wider
+window) the three buttons carry their words, in the same soft pills:
+
+```
+[📎 Attach] [🎙 Dictate] [≋ Talk]                                                   [↑]
+        Enter to send · Shift+Enter for a new line · the model asks before it changes anything
+```
+
+Narrower (720x480 with the list folded or shown, and any window with the Panel open) they are the
+32 px circles of today, with the same names for a screen reader and for voice control:
+
+```
+[📎] [🎙] [≋]                                                                       [↑]
+        Enter to send · Shift+Enter for a new line · the model asks before it changes anything
+```
+
+(≋ is the waveform icon; [↑] is Send.) What shows in each state:
+
+| Window | Box | The three buttons | The hint |
+|---|---|---|---|
+| 1200x800, list shown | 896 px (720 once B12 lands) | words | one line, all three modes |
+| 1024x768, list shown | 736 px (720) | words | one line, all three modes |
+| 720x480, list folded (B1.2) | 688 px | icons | one line, all three modes |
+| 720x480, list shown | 432 px | icons | two lines, as today |
+| 720x480 at 150% (E1.1: a 480x320 page, the list folds itself) | 448 px (measured on the welcome screen) | icons | two lines, as today; left out while a reason blocks sending, the page being under 28rem high (E1.1) |
+| the Panel open at 1200 / 1024 / 720 | about 360 / 521 / 357 px | icons | two lines (one in Ask first at 521) |
+
+- **The words.** Attach, Dictate and Talk, after the icon, from 44rem of the box's own width, not
+  the window's (the box is narrower with the Panel open or the list shown). 14 px, grey at rest
+  and `fg` on hover, as the icon is. Under 44rem only the icon is drawn, as today.
+- **The names.** Each accessible name starts with the word on screen, so "Click Dictate" (Windows
+  Voice Access, macOS Voice Control) and a screen reader agree with what is drawn: "Attach files",
+  "Dictate: speak instead of typing", "Talk with the model". The tooltips keep their words
+  (Attach: "Attach images, PDFs, text files or audio"; Dictate: "Speak instead of typing (Hold
+  Ctrl Shift Space to speak)", with the Mac's keys on a Mac; Talk: "Talk with the model"). Name
+  and tooltip differ, so a screen reader reads the tooltip too, as the button's description.
+- **Dictate keeps its word and its width in every phase.** While it records, the square and the
+  word turn red (today's colour); while the speech is turned into text, the spinner and the word
+  dim (the button is off, as today). The name follows the phase ("Dictate: stop and turn into
+  text", "Dictate: turning your speech into text"). The reason is under How it works, 3.
+- **A first-use tip.** The first time the box is drawn empty on this computer, a small card opens
+  above the Dictate button and says what Dictate and Talk do:
+
+```
+        ┌─────────────────────────────────────────────────┐
+        │ 🎙  Dictate turns your speech into text you can  │
+        │     edit before sending.                         │
+        │ ≋   Talk is a spoken conversation: you speak,   │
+        │     the model answers aloud.                     │
+        │                                      [ Got it ]  │
+        └─────────────────────────────────────────────────┘
+[📎 Attach] [🎙 Dictate] [≋ Talk]                                                   [↑]
+```
+
+  It closes with Got it, with Esc, with a click or the keyboard going anywhere else, when Talk or
+  a recording starts, and when the person types or attaches something; it never comes back. The
+  card never takes the keyboard from the message box, and when it is closed from inside (Got it,
+  or Esc with the keyboard on the card) it gives the keyboard back to the box; a click or the
+  keyboard going elsewhere leaves it where the person put it. It is not shown at all where the
+  computer's storage cannot keep the "seen" mark, since nothing would stop it coming back every
+  time.
+- **The hint is one line from 36rem of box width** (576 px), in every mode: the Enter part is cut
+  with "…" when the line is too long and keeps its whole words in a tooltip (the page has the
+  whole text for a screen reader); the part about the approval mode is never cut or shrunk, since
+  it is what says that Allow all or Full access (in red) is on. Under 36rem (the Panel open, or
+  720x480 with the list shown) the hint wraps onto two even, centred lines as it has since 0.3.0
+  (P1 item 6): nothing is cut there either. The Talk panel's own line ("Esc to end", ...) is a
+  part of the same kind. E1.1's rule stays over all of it: while a reason blocks sending, a page
+  under 28rem high (a zoomed small window) leaves the hint out, at any box width.
+
+#### How it works
+
+**1. The box is a container (B4.1).** `Composer.tsx:502` becomes `@container/box relative mx-auto
+w-full max-w-4xl`. B12 changes `max-w-4xl` to `CHAT_COLUMN` on the same line: whichever lands
+second keeps both edits. Tailwind compiles `@container/box` to `container-type: inline-size;
+container-name: box` and `@min-[44rem]/box:` to `@container box (width >= 44rem)`; the repo
+already names a container (`@container/ready`, `RuntimeIndicator.tsx`). The container and every
+`@min-[...]/box:` class named in this block were compiled with the repo's Tailwind (4.3.5) and
+produce the rules written here, inside `@container box (width >= 44rem)` or `(width >= 36rem)`.
+The name matters: a query that names `box` ignores the unnamed containers (the chat header, Voice's
+composer) and, in Voice, which has no `box`, never matches, so Voice's microphone stays a circle
+without a change. The hint is inside the same div, so one container serves the buttons and the
+hint.
+
+What a container does to the box: inline-size containment (its width cannot depend on what is
+in it; it is `w-full`, so nothing changes) and nothing else that shows. No child of the box is
+`fixed` or `sticky`. The mention picker (`MentionPicker.tsx:109`, `absolute ... z-20`) is placed
+against the same `relative` div. In Chromium, which is what Windows' WebView2 and the preview run,
+`container-type: inline-size` does not make a stacking context: measured with a z-20 child under
+a z-10 sibling, where `contain: layout` does trap it. WebKit (the Mac app's WKWebView) could not
+be measured on this Mac: a hand check, with a one-class fix ready (Risks 12).
+
+**2. The buttons (B4.1).** Three constants in `src/components/chatStyles.ts` (beside B12's
+`CHAT_COLUMN` if it landed: add, do not reorder):
+
+```ts
+/** [0.5.0 B4.1] A button in the message box's bottom row: a 2rem circle with its icon and, from
+ *  44rem of box width, a pill with its word (the box is `@container/box`, Composer.tsx). Each
+ *  button adds its own colours. The chip's own `px-2.5` stays in both: the `px-0` that the three
+ *  buttons added never took effect. */
+export const BOX_CHIP = `${COMPOSER_CHIP} w-8 justify-center @min-[44rem]/box:w-auto`;
+/** Its word, drawn from the same 44rem. Hidden, it takes no room and leaves no gap. */
+export const BOX_CHIP_WORD = "hidden @min-[44rem]/box:inline";
+/** Dictate's icon slot: no box in the circle (the icon is the chip's own child, as on Attach and
+ *  Talk); from 44rem a 16 px box, so the 13 px Square holds the width of the 16 px Mic. */
+export const BOX_CHIP_ICON =
+  "contents @min-[44rem]/box:grid @min-[44rem]/box:size-4 @min-[44rem]/box:shrink-0 " +
+  "@min-[44rem]/box:place-items-center";
+```
+
+`chatStyles.ts` imports `COMPOSER_CHIP` from `./studio/styles` (no cycle: that file imports only
+`ui/styles`). `MicButton.tsx` and `TalkButton.tsx` import `BOX_CHIP` from `chatStyles` in place
+of `COMPOSER_CHIP`, and `MicButton.tsx` also `BOX_CHIP_ICON`; `Composer.tsx` keeps `COMPOSER_CHIP`
+for the queued button (`:763`). The three buttons then read:
+
+```tsx
+// Attach, Composer.tsx:717-725
+className={`${BOX_CHIP} text-fg-muted hover:text-fg`}
+<Paperclip size={16} aria-hidden /><span className={BOX_CHIP_WORD}>{COMPOSER_WORDS.attachWord}</span>
+// Dictate, MicButton.tsx:104-115
+className={`${BOX_CHIP} disabled:opacity-60 ${recording ? "text-danger" : "text-fg-muted hover:text-fg"}`}
+<span className={BOX_CHIP_ICON}>{icon}</span>
+<span className={BOX_CHIP_WORD}>{DICTATE.button.word}</span>
+// Talk, TalkButton.tsx:27-30
+className={`${BOX_CHIP} text-fg-muted hover:text-fg disabled:opacity-60`}
+<AudioLines size={16} aria-hidden /><span className={BOX_CHIP_WORD}>{TALK.word}</span>
+```
+
+(`icon` is today's Mic, Square or spinner, each with its own `aria-hidden`, so the slot has none.)
+Dictate and Talk have the same classes at rest, so `Composer.talk.test.tsx:57-65` (equal class
+lists, Talk right after the mic) keeps passing as it is written. Attach's `aria-label` ("Attach
+files") and Talk's (`TALK.button`) are unchanged, and so is Talk's tooltip wrapper.
+
+**The circle is today's circle.** `BOX_CHIP` leaves out the `px-0` of today's three buttons, and
+the `@min-[44rem]/box:px-2.5` that would have gone with it: that is the chip's own padding, and
+`px-0` never took effect (Today). Under 44rem each button keeps its 10 px of padding and its icon
+squeezed to 12 px wide, as now. With a word the chip is as wide as its content (10 px, the 16 px
+icon, a 6 px gap, the word, 10 px) and the icons are the 16 px they ask for. Measured on the real
+buttons in the preview (a throwaway edit of the components, reverted): 84.1, 88.3 and 67.7 px wide
+with the words (box 896 and 736 px), and 32 px circles with the words hidden (box 432 and 688 px).
+
+**Dictate's icon slot.** The Mic and the spinner are 16 px and the Square 13, so with a word the
+chip would be 3 px narrower while it records (85.3 px against 88.3) and Talk would slide left under
+the pointer: from 44rem the icon sits in a 16 px box. In the circle there must be no box. One that
+does not shrink (`grid size-4 shrink-0`) draws Dictate's mic 16 px wide between two 12 px icons, and
+Voice's microphone, which never has a word, 16 px against today's 12 (measured on the real buttons,
+at 720x480 with the list shown or folded, and in Voice). `BOX_CHIP_ICON` is `display: contents`
+until the word shows, so in the circle the icon is the chip's own child, as on Attach and Talk: all
+three are 12 px, Voice's microphone keeps its 12, and whatever an engine draws for today's circle
+it draws still (WebKit's way with a squeezed `svg` was not measured, and need not be). With the
+words all three are 16 px, and the chip is 88.3 px in each of the three phases (idle, recording,
+working), measured on a scratch page with the repo's compiled Tailwind and the real icons, which
+also gave the 85.3 px.
+
+**3. Dictate's names and why its word stays (B4.1).** In `MicButton.tsx`, `label` stays what it
+is (the tooltip's words); beside it `name` is chosen by the same three phases and goes into
+`aria-label`:
+
+```tsx
+const label = recording ? DICTATE.button.stop : working ? DICTATE.button.working : DICTATE.button.speak;
+const name = recording ? DICTATE.button.nameStop : working ? DICTATE.button.nameWorking : DICTATE.button.name;
+// aria-label={name}; title={recording || working ? label : `${label} (${DICTATE.shortcut(isMac)})`}
+```
+
+All three names start with "Dictate: ", so the name always contains the word on screen (the label
+in name rule, WCAG 2.5.3). Voice's microphone is the same component and gets the same names; it
+draws no word, which the rule allows. The word is drawn in every phase for a reason a click
+finds: a chip that lost its word while recording would shrink by about 56 px, Talk would slide
+left under the pointer, and the line under the box tells the person "Click again, or let go of
+the keys, to finish" (`DICTATE.listeningHint`): the second click would land on Talk.
+
+**4. The tip (B4.2).** One new file, `src/components/ComposerTip.tsx`, and one line in
+`Composer.tsx` that mounts it (`<ComposerTip target={micRef} box={ref} quiet={boxHasSomething} />`,
+last child of the box's container; `ref` is the message box's own, `Composer.tsx:215`, which
+MicButton already takes as its `box`). It draws nothing in the buttons' row.
+
+- **The mark.** `export const COMPOSER_TIP_KEY = "harnessui.composerTipSeen"`, value `"1"`. One
+  function takes the tip: it reads the key, writes it, reads it back, all in one try/catch (as
+  `src/lib/theme.ts` does), and answers yes only if the key was not set and now is:
+
+```tsx
+function takeTip(): boolean {
+  try {
+    if (window.localStorage.getItem(COMPOSER_TIP_KEY) === "1") return false;
+    window.localStorage.setItem(COMPOSER_TIP_KEY, "1");
+    return window.localStorage.getItem(COMPOSER_TIP_KEY) === "1";
+  } catch {
+    return false; // storage that cannot say, or keep, the mark: never show
+  }
+}
+```
+
+  The mark is written the moment the tip opens, so a closed window, a crash or a chat switch
+  cannot bring it back. Where the kit's A8.3 shows its own tip when storage fails, this one does
+  the opposite on purpose (design.md, B4: "if storage throws, never show"); the two tips and
+  keys are separate (Risks 9).
+- **When it opens.** Once, in a mount effect, if the box is drawn with nothing in it and neither
+  Talk nor a recording is on: `away = quiet || talking || dictating` is read at the first draw
+  through a `useRef`, so later changes do not reopen it:
+
+```tsx
+const awayAtFirstDraw = useRef(away);
+useEffect(() => {
+  if (!awayAtFirstDraw.current && takeTip()) setOpen(true);
+}, []);
+```
+
+  Written so, the effect needs no lint exception: `npm run lint` with this repo's config is clean
+  for it (checked in a scratch copy). It also opens once under `<StrictMode>`, which `main.tsx`
+  uses: the effect's second run finds the mark set and does nothing, and `open` stays true.
+  `quiet` is `text !== "" || images.length + documents.length + audios.length > 0` (what
+  `Composer.tsx` already holds, `:208`). `talking` is `useTalk((s) => s.phase !== "off")` and
+  `dictating` is `useDictate((s) => s.phase !== "idle")` (read so at `Composer.tsx:237` and
+  `TalkButton.tsx:17`).
+  A box restored with a draft in it does not open the tip, and does not use up the mark: the next
+  empty draw does.
+- **When it closes.** Got it; Esc; a pointer press or focus outside it (Radix's defaults, which
+  also close it when the person clicks Dictate or Talk, the click still going through); and for
+  good when `away` becomes true. That last one is set while rendering, not in an effect:
+
+```tsx
+if (away && open) setOpen(false); // before the return, as ChatView.tsx:569-576 sets its own state
+```
+
+  This is the "adjusting state when a prop changes" pattern that `ChatView.tsx:547-576` follows
+  (its comment, at `:557`, names it) and `App.tsx:179-180` uses too. The usual
+  `useEffect(() => { if (away) setOpen(false); }, [away])` fails `npm run lint` here:
+  `react-hooks/set-state-in-effect` is an error in this config, and no disable for it exists
+  anywhere in `src`. The render-time line passes lint and `tsc` (checked in a scratch copy, as was
+  the effect above), so no disable is needed. Closing sets only `open`; the mark was written
+  already.
+- **A switch to Studio or Voice.** The chat stays mounted under them, hidden (`App.tsx` draws it
+  with `hidden`), and the card is in a portal, so hiding the chat would not hide the card. What
+  closes it is the switch itself: a press on whatever switches the view is a press outside, and
+  the keys and events that open Studio or Voice send the keyboard to Studio's prompt or Voice's
+  text box on the next frame (`focusStudioPrompt`, `focusVoiceText`), which is a focus outside.
+  The chat is also the view at every start (`useStudio`'s `view` begins as `"chat"` and nothing
+  saves it), so the card opens on a chat that is on screen. Read in `App.tsx` and
+  `store/studio.ts`, not run: the hand checks at the end of this block include it.
+- **Where.** `Popover.Root` with `open` and `onOpenChange={setOpen}` (Esc, and a press or focus
+  elsewhere, close the card only through it), a `Popover.Anchor virtualRef={target}` (no element
+  is added to the row; `target` is the Dictate button, passed with a `ref` prop: MicButton takes
+  `ref` as a prop, React 19, and passes it to its `<button>`), and a `Popover.Portal` with a
+  `Popover.Content`: `side="top" align="start" sideOffset={8} collisionPadding={12}`,
+  `aria-label={COMPOSER_TIP.label}`, `onOpenAutoFocus={(e) => e.preventDefault()}` (focus never
+  moves into the card), `onEscapeKeyDown={() => box.current?.focus()}` (the next bullet), and the
+  classes `enter z-50 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-surface p-3
+  text-sm shadow-pop`, the surface `ToolsPanel` uses (`ToolsPanel.tsx:367-370`). It has no
+  `fixed` class, so E1.1's base rule for dialogs (`styles.css`, `[role="dialog"].fixed`) does not
+  apply to it. Import `Popover` from `"radix-ui"` as `ToolsPanel.tsx:2` does. Inside: a list of two
+  rows (a 16 px `Mic` or `AudioLines`, then the sentence), and a `SECONDARY_BUTTON`
+  (`studio/styles.ts:22`) "Got it" at the right: not the primary button, so the box has no second
+  main button.
+- **Focus: the card returns it itself.** The card never takes the keyboard, and gives it back to
+  the message box when it is closed from inside. Radix does not do that for this card: a
+  non-modal Popover gives focus back on close only to its Trigger (`PopoverContentNonModal`'s
+  `onCloseAutoFocus` in `@radix-ui/react-popover`: `context.triggerRef.current?.focus()`), and
+  this card has none. With the Got it button focused, as a pointer press focuses it, the keyboard
+  would fall to the page when the card closes and the person could not type on. So Got it's click
+  handler calls `box.current?.focus()` before `setOpen(false)`, as Send's does
+  (`Composer.tsx:770-773`, `ref.current?.focus()` first), and `onEscapeKeyDown` calls it too (Esc
+  with the keyboard on the card). `box` is the textarea's ref, passed as a prop. A press or focus
+  elsewhere gets no such call: the keyboard stays where the person put it. No `onCloseAutoFocus`
+  is needed, since Radix's own handler has nothing to focus. (WebKit, the Mac app's engine, does
+  not focus a button that is pressed, and the box may lose the keyboard to the press itself: the
+  same call covers it; not tried here, a hand check.)
+- **Checked in throwaway jsdom tests on this branch (not kept; radix-ui 1.8.1, jsdom 31, React
+  19.3).**
+  - With `onOpenAutoFocus` prevented, the keyboard stays in the box when the card opens. The
+    test's box is `autoFocus`: a `focus()` on the box after the card is open is a focus outside
+    it, which closes it.
+  - Without the two `focus()` calls the keyboard is lost: with the Got it button focused first, as
+    a press does, `document.activeElement` is `BODY` once the card has closed. A bare
+    `fireEvent.click(gotIt)` moves no focus, leaves the box focused and hides this: a test of
+    "the textarea has focus after Got it" written that way passes with nothing in the card that
+    does it.
+  - With the two calls: the box has the keyboard after Got it and after Esc pressed with the
+    keyboard on the card; Esc pressed on the box closes the card and the box keeps the keyboard;
+    a press on another button closes the card and leaves the keyboard on that button.
+  - Radix arms its outside-press listener one timer tick after the card mounts, and the Popover
+    defers a left-button press to the `click` that follows it (`deferPointerDownOutside: true` in
+    `@radix-ui/react-popover` 1.3.1, handled in `react-dismissable-layer` 1.2.1). A press in a
+    test is `pointerDown`, `focus()` on the target, then `click`, after a tick (`await act(async
+    () => { await new Promise((r) => setTimeout(r, 0)); })`): a `pointerDown` alone closes
+    nothing, and a `focus()` on another element closes it at once (focus outside).
+  - `typeof ResizeObserver` is `"undefined"` in this jsdom, and the card (it has no
+    `Popover.Arrow`) still rendered, found its dialog and closed. It needs no stub here; the test
+    file stubs it as `ToolsPanel.test.tsx:7-11` does, as a precaution, since an Arrow or another
+    Radix would call it.
+- **Esc.** Radix handles Esc in the capture phase and prevents its default (checked: a `keydown`
+  listener on the window sees `defaultPrevented` true for the Esc that closes the card and false
+  for the next one), and `App.tsx:337-340` already returns when a key was prevented, so the Esc
+  that closes the tip never also stops a reply; the next Esc does, as before.
+
+**5. Keeping the tip out of tests and shots.** The chat's message box is drawn in dozens of
+vitest files (Composer, ChatView, App, useDroppedPrograms ...), and every preview screen starts
+with empty storage, so as written the tip would open in all of them. (The kit's "never in
+`?empty=1` screens" holds by itself: `?empty=1` is Studio's flag and Studio draws no chat box; the
+hazard is the opposite one.) So: `src/lib/testing/composerTipSetup.ts`, a vitest setup file
+listed in `vite.config.ts`'s `setupFiles` after `asyncWaitSetup.ts`, whose one `beforeEach` sets
+the key to `"1"` in a try/catch; `ComposerTip.test.tsx` removes it in its own `beforeEach`. In
+the preview runner (`shoot.mjs`), a list `SEEN_KEYS = ["harnessui.composerTipSeen"]` is written
+to `localStorage` for every screen by `context.addInitScript`, except a screen that says
+`tip: true` (the `b4-tip-*` ones). The main loop makes one browser context per screen and theme,
+so each starts with empty storage, and it already seeds `screen.platform` the same way (E1.1's
+`e1-zoom150-*` screens are in the list too, and get the seeding). A8.3 adds its own key to the
+list when it lands. What each of the existing test files would do with an open card was not
+tried: the setup file is the precaution, and Risks 8 says what is and is not claimed.
+
+**6. The hint (B4.3).** E1.1 (0.5.0, in the release branch this block was read on) already put a
+class on the hint's `<p>`: ` [@media(max-height:28rem)]:hidden` while a reason blocks sending.
+B4.3 keeps it. Three constants in `chatStyles.ts`, and the `<p>`'s class is `BOX_HINT` followed by
+that conditional (the code below):
+
+```ts
+/** [0.5.0 B4.3] The hint under the box: one line from 36rem of box width; under it, the 0.3.0
+ *  wrap (centred, even lines). */
+export const BOX_HINT =
+  "mt-1.5 px-3 text-center text-balance text-meta @min-[36rem]/box:flex " +
+  "@min-[36rem]/box:justify-center @min-[36rem]/box:whitespace-nowrap";
+/** Its first part (Enter ..., or the Talk panel's line): cut with an ellipsis when it must. */
+export const BOX_HINT_START = "min-w-0 @min-[36rem]/box:truncate";
+/** Its end (what the approval mode means): never shrunk. */
+export const BOX_HINT_END = "@min-[36rem]/box:shrink-0 @min-[36rem]/box:pl-1";
+```
+
+and `Composer.tsx:794-810` (the comment and the `<p>`, with E1.1's class kept) becomes:
+
+```tsx
+{/* [0.5.0 B4.3] One line from 36rem of box width; under it, wrapped as in 0.3.0 P1. Where a
+    reason blocks sending, a page under 28rem high leaves it out (0.5.0 E1.1). */}
+<p
+  data-composer-hint
+  className={`${BOX_HINT}${props.disabledReason ? " [@media(max-height:28rem)]:hidden" : ""}`}
+>
+  {talking ? (
+    <span title={hint} className={BOX_HINT_START}>{hint}</span>
+  ) : (
+    <>
+      <span title={COMPOSER_WORDS.sendHint} className={BOX_HINT_START}>{COMPOSER_WORDS.sendHint}</span>{" "}
+      <span data-approval-hint className={BOX_HINT_END}>· <ApprovalHint /></span>
+    </>
+  )}
+</p>
+```
+
+The text is what it was: "Enter to send · Shift+Enter for a new line", a space, "· ", then
+`ApprovalHint`. In the flex layout the space between the two spans is dropped, and `pl-1` (4 px)
+stands in for it. `ApprovalHint` returns a fragment outside Full access, so the part that must
+not shrink is a span Composer draws itself (`data-approval-hint`), not `ApprovalHint`'s own; the
+Composer tests mock `ApprovalHint` to nothing (`Composer.test.tsx:13`, `Composer.talk.test.tsx:8`
+and others) and still find the span.
+
+E1.1's hide and B4.3's `flex` meet on the same element, and the hide must win. It does, by
+order: both are the same strength (one class each), the compiled stylesheet has the
+`@container box (width >= 36rem)` rule before the `@media (max-height:28rem)` one (compiled with
+the repo's Tailwind; the container rule is the earlier), and in Chromium a 1000x400 page with a
+600 px box gave `display: none`, 1000x600 gave `flex`, 1000x400 with a 500 px box `none`, 1000x600
+with a 500 px box `block`. So a short window still leaves the hint out while a reason blocks
+sending, at any box width. B4.3-2 keeps a screen for it (Screens, `b4-hint-short`). E1.1's own
+two cases find the `<p>` by its sentence with `getByText`, which under this markup finds the
+inner span, so B4.3 retargets them to `[data-composer-hint]` (`document.querySelector`), same
+assertions (Tests).
+
+Why 36rem (all measured with the preview's font, on the Mac; Windows' Segoe UI is narrower, by an
+estimated 5%, so it has more room):
+
+- Allow all's end part with its "· " and its 4 px gap is 425 px, the longest (Full access 347,
+  Ask first 250). With the box's 24 px of padding it needs 449 px (28.1rem) to be on a line alone.
+  To leave an Enter part worth reading ("Enter to send…" is 85 px) it needs 534 px (33.4rem).
+  36rem (576 px) leaves 42 px of margin.
+- From 42.3rem (677 px) all three modes are whole. Between 36rem and that, Ask first is whole
+  (it needs 31.4rem) and Full access is whole down to 37.4rem; Allow all's Enter part shows 167 of
+  228 px at 616 px and 128 px at 577 px, Full access's 206 px at 577 px. The approval part is
+  whole at every width tried, 357 to 720 px, in all three modes. The tightest wide case a person
+  meets is the smallest window with the list folded: the box is 688 px, Allow all's two parts are
+  228 and 425 px of the 664 px inside the box's padding, so 10 px are left over, about 5 px on
+  each side (Risks 16, and a hand check).
+- Why one line is not used at every width. The classes of this design, put on the real DOM at
+  every width instead of from 36rem (flex, centred, no wrap, `truncate` on the Enter part,
+  `shrink-0 pl-1` on the end), squeeze the Enter part to nothing at 432 px in Allow all (720 wide,
+  list shown), and the end part runs 9 px (8.7) past the box's text edge there; at 357 px (the
+  Panel open at 720) it runs 46 px (46.2) past in Allow all and the line overflows its box, and 7
+  px (6.9) past in Full access. (The kit's own wording, which has no centring and no `pl-1`, gave
+  13, 88 and 10 px at the same three; with centring only, 7, 44 and 5.) Every set breaks the
+  kit's "never cut" under 36rem, which is why the one-line layout starts at 36rem and the 0.3.0
+  wrap stays under it. Measured in the preview's Chromium on this Mac.
+
+**7. Words and tests that move with it.** See Words and Tests.
+
+#### Offline, no account, no telemetry
+
+B4 adds no command, no network call, no file and no setting. The one thing it keeps is a single
+key in the webview's own storage, `harnessui.composerTipSeen` = `"1"`, beside the theme, on this
+computer. Nothing is sent: no account, and the tip's being shown or closed is not counted. The
+tip asks for nothing: the microphone permission is still asked only when Dictate or Talk is
+used. No Tauri command is added, so none of the places in the commands checklist is touched.
+
+### Words
+
+All in `src/lib/words.ts`, each addition in a comment block naming the release and the item (for
+example `[0.5.0 B4.1]`), beside the object it extends:
+
+```ts
+// DICTATE.button, [0.5.0 B4.1]
+word: "Dictate",
+name: "Dictate: speak instead of typing",
+nameStop: "Dictate: stop and turn into text",
+nameWorking: "Dictate: turning your speech into text",
+// TALK, [0.5.0 B4.1]
+word: "Talk",
+// COMPOSER_WORDS, [0.5.0 B4.1] and [0.5.0 B4.3]
+attachWord: "Attach",
+sendHint: "Enter to send · Shift+Enter for a new line",
+// a new object after COMPOSER_WORDS, [0.5.0 B4.2]
+export const COMPOSER_TIP = {
+  label: "What Dictate and Talk do",
+  dictate: "Dictate turns your speech into text you can edit before sending.",
+  talk: "Talk is a spoken conversation: you speak, the model answers aloud.",
+  ok: "Got it",
+} as const;
+```
+
+Unchanged: `DICTATE.button.speak`, `.stop` and `.working` (the tooltips; `scripts/docs_test.py:1777`
+pins the `speak` line), `TALK.button` (the name and the tooltip), the literal `aria-label="Attach
+files"` (`Composer.tsx:719`) and `DICTATE.file.attachTitle`. `DICTATE.card.title` ("Speak instead
+of typing", `words.ts:4011`, the speech model's card in Voice) and the comment at
+`voice/DictateCard.tsx:38` belong to the card, not the button: untouched.
+
+What the words tests care about: "Dictate" with a capital D, because `words.test.ts:1480` refuses
+a lower-case `dictat` anywhere inside `DICTATE` (the code word); no `!`, no `_` and no em dash
+(`plain()`, `words.test.ts:140-146`); no "Ctrl+" in a new word (none here). The two extra names
+(`nameStop`, `nameWorking`) are this design's, not the kit's: Risks 1. So is `COMPOSER_TIP.label`,
+the card's accessible name.
+
+Docs touched, by the steps below:
+- `CHANGELOG.md`, 0.5.0 (written by the last step, not by this design). Changed: "**The message
+  box's buttons say what they do.** In a wide window Attach, Dictate and Talk carry their words
+  beside their icons; in a narrow one they stay round icons, with the same names for a screen
+  reader and for voice control. The first time the box is shown, a small tip says what Dictate and
+  Talk do. The line under the box stays on one line in a small window, with the part about what
+  the model may do always whole; where the box is too narrow for that it wraps, as before."
+  Known limits: "The message box's labelled buttons, its first-use tip and its one-line hint were
+  checked in the preview in Chromium at three window sizes in both themes. They were not tried in
+  the real app on Windows or the Mac, nor with a screen reader or voice control." (merged with the
+  release's other "not tried" lines if there is one.)
+- `e2e/preview/README.md`: a section "The message box's buttons, tip and hint (0.5.0)" naming the
+  `b4-*` screens, `SEEN_KEYS`, the `tip: true` option and the `box` check.
+- `docs/dev/0.4.1/owner-tryout.md` M1 (`:33`) and M10 (`:42`) and
+  `docs/dev/0.5.0/f4-signing-checklist.md:80` (the owner's hand sheets) say the microphone
+  button's name is "Speak instead of typing". After B4.1 that is its tooltip; in this build its
+  name is "Dictate: speak instead of typing" and, in a wide window, it shows the word Dictate.
+  B4.1-3 rewords the three mentions that name this build's button: M1's, f4's and M10's second
+  ("Then install this build over it, and press "Speak instead of typing" once"). M10's first
+  ("install the previous release, 0.4.0, press the microphone button ("Speak instead of typing")
+  once") describes the 0.4.0 build, where that still is the button's name: it stays as it is, and
+  the step reads M10 whole instead of grepping for the name. None of the lines is among the parts
+  `scripts/docs_test.py` pins (sections, check ids, grid cells, words-and-sounds rows), which the
+  step proves by running it.
+- Stay true, found by the search of Today and left alone: `README.md` `:41`, `:69`, `:73` and
+  `:77`, `CHANGELOG.md` `:82` and `:116`, and `docs/dev/0.5.0/a9-website-wording.md:94` (the
+  microphone button, the feature's name "Speak instead of typing", and Talk's tooltip).
+
+### Screens
+
+What changes, light and dark:
+- **1200x800 and 1024x768** (box 896 and 736 px with the list shown): the three buttons with
+  their words, Send on the right, the hint on one line in every mode.
+- **720x480** with the list folded (box 688 px): the three buttons as circles, the hint on one
+  line in every mode. With the list shown (432 px): circles, the hint on two lines as today.
+- **The Panel open at any size**: circles, the hint on two lines (the box is 357 to 521 px). Not
+  shot: it is B4's smallest case, and `b4-hint-narrow-720` shows the same layout.
+- **The smallest window at 150%** (E1.1's zoom: a 480x320 page, the list folded, the box 448 px):
+  circles, the hint on two lines, or left out while a reason blocks sending. Not a standing `b4-*`
+  screen: E1.1's own `e1-zoom150-*` screens take the chat there, and they get the tip's mark like
+  every other screen. By hand, `--zoom 1.5` with `--only 'b4-*'` shows each screen at that size
+  (the `box` check does not run under it).
+- The header is not changed by B4 (Allow all, Full access, Whole computer and the Cloud mark stay
+  where B1 and B2 put them); the hint's end part keeps Full access in red, whole, at every size.
+
+New screens in `e2e/preview/shoot.mjs`, one per size of `TALK_SIZES` where the id says so (ids end
+in the size tag), all with the first-use tip marked seen except `b4-tip-*`:
+
+| Id | Opens | Expected |
+|---|---|---|
+| `b4-box-1200`, `-1024`, `-720` | `open(page, "")`, then `openChatAt(page, "Refactor the download queue")`: Ask first, nothing typed; the list is folded at 720 | 1200 and 1024: words Attach, Dictate, Talk, hint one line; 720: icons only, hint one line |
+| `b4-hint-allow-720`, `b4-hint-full-720` | the same at 720 with `open(page, "approval=allowAll")` and `"approval=fullAccess"` (existing mock flags) | icons, hint one line, its end part whole (Full access in red) |
+| `b4-hint-narrow-720` | at 720 with the list shown (`openChat`), `approval=allowAll` | icons, hint two lines, its end part whole |
+| `b4-hint-short` | a screen of its own size, 1000x400 (`viewport`), `open(page, "")`, `openChat(page, "Lisbon in March")`: the model is not loaded, so a reason blocks sending | the hint is `display: none`: the box is 712 px (wide enough for B4.3's `flex`) and the page is under 28rem high, and E1.1's hide must win; the picture shows the box with no hint under it |
+| `b4-tip-1200`, `-1024`, `-720` | `open(page, "")`, no chat opened, the mark not set | the card open above Dictate and fully inside the window; words at 1200 and 1024, icons at 720 |
+
+B4 invents no helper; it uses the runner's own, as E1.1 left them. `open(page, query)` waits for
+Studio's view, the chat list or the chat's Show chats button (`attached`), so it works with the
+list folded or shown, before and after B1.2. `openChat(page, title)` calls `showList` first
+(nothing happens where the list is shown) and clicks the row, so the list is shown after it: that
+is what `b4-hint-narrow-720` and `b4-hint-short` want. Where the list must be folded (the 720
+screens, box 688 px), `openChatAt(page, title)` of B1.1-7 does it: it opens the chat as `openChat`
+does and, in a viewport under 800 px, folds the list again with `app:toggle-sidebar`; at 1200 and
+1024 it leaves the list shown, so one call serves the three `b4-box-*` screens. B4.1 needs only
+this design, so B1.1-7 may land after B4.1-3: then B4.1-3 adds `openChatAt` as B1's Screens
+paragraph describes it, with that name and in that place, and B1.1-7, landing second, keeps one
+copy (as B3.3 does). The tip screens open no chat on purpose: a click on a chat row is a press
+outside the card and would close it, and the welcome screen's box is the same Composer
+(`ChatView.tsx:1055`) and the place the tip really shows first.
+
+`NOT_STUDIO` gets one `startsWith("b4-")` line (no screen has an id starting with `b4-` today:
+checked in `shoot.mjs`; Studio's are `b`, `b2` and `b21-...`, and the B3 line is `startsWith("b3-")`).
+`--only 'b4-*'` takes the ten screens, 20 shots. `chat/short-720` of the kit is a source photo,
+not a preview id: `b4-box-720` re-takes it.
+
+The check, added to the runner by B4.1-3 and extended by B4.2 and B4.3. A screen carries a
+`box: {...}` option; the main loop reads it right after `screen.run`, before the picture, and
+reports a mismatch with E1.1's `note(page, text)`: the picture is still taken, the row's error is
+the note, and `--strict` exits 1 (E1.1's own path, the same as for an unanswered command). It is
+not run under `--zoom` (a zoomed page has other sizes: at 150% the smallest window's box is 448
+px, and the expectations below are the 100% window's).
+- `words`: the text of the three buttons in order, read as
+  `page.getByRole("button", { name }).innerText()` for "Attach files", "Dictate: speak instead of
+  typing" and "Talk with the model" (a `display: none` span reads as empty): `["Attach",
+  "Dictate", "Talk"]` or `["", "", ""]`.
+- `icons` (`icons: true`, on `b4-box-*`): the width of the first `svg` in each of the three
+  buttons, read as `page.getByRole("button", { name }).locator("svg").first().evaluate((el) =>
+  el.getBoundingClientRect().width)`: the three are equal, within 0.5 px. Today's circles draw 12
+  px and the buttons with words 16 (Design 2); the check names no number, so changing the circles'
+  icon size later is a change in the code only. It is what fails when Dictate's slot keeps its
+  16 px in the circle.
+- `hint`: for `[data-composer-hint]`, its line count (`height / 16`, rounded), expected 1 or 2,
+  and the end part whole: `[data-approval-hint]`'s right edge is not past the hint's content edge
+  (by more than 0.5 px) and the hint does not overflow (`scrollWidth <= clientWidth + 0.5`); or,
+  for `b4-hint-short`, `hint: "hidden"`: its computed `display` is `none`.
+- `tip` (the `b4-tip-*` screens): the dialog named "What Dictate and Talk do" is visible and
+  inside the page (`insideWindow(page, dialog, "the tip")`, E1.1's), and its bottom edge is above
+  the Dictate button's top edge.
+
+By eye, in every shot: clipped or overlapping text; the word level with the icon; the three
+icons the same size, and in the circles as in the before shots from `main`; sideways scroll; the
+tip clear of the header; the hint readable (12 px, as today); light and dark. The
+header-change rule (Allow all, Full access, Whole computer, the Cloud mark in sight) applies only
+to a screen where the header shows: it does, unchanged, in all of them.
+
+### Tests
+
+Written first, seen failing, then the code. Cases are named "B4.n: ...", as B2's are.
+
+**B4.1** (written by B4.1-1):
+- `src/components/Composer.test.tsx`, a new `describe("the message box's buttons (0.5.0 B4)")`:
+  - `it("B4.1: the box is a container named box")`: `[data-composer] > div` has `@container/box`,
+    `relative`, `mx-auto` and `w-full`.
+  - `it("B4.1: Attach, Dictate and Talk each have a word, drawn from 44rem, and keep their names")`:
+    each of the buttons named "Attach files", "Dictate: speak instead of typing" and "Talk with
+    the model" ends in a `span` whose text is "Attach", "Dictate" or "Talk" and whose classes are
+    exactly `hidden` and `@min-[44rem]/box:inline`; the button has `w-8`, `justify-center` and
+    `@min-[44rem]/box:w-auto`; its accessible name contains its word.
+  - the order case (`:794-815`, Attach files before Send) gains Dictate and Talk between them
+    ("Attach files", then the Dictate button, then Talk, then Send).
+  - `it("B4.1: Voice's microphone has no container to draw its word in")` (in
+    `voice/Composer.test.tsx`): nothing in Voice's composer has `@container/box`.
+- `src/components/MicButton.test.tsx`: the seven name queries (`:116, 122, 124, 135, 141, 151,
+  192`) move to `DICTATE.button.name` (idle), `.nameStop` and `.nameWorking`; the two title
+  expectations (`:136`, `:142`) keep `DICTATE.button.speak` as the tooltip. New: `it("B4.1: keeps
+  the word Dictate, and a name that begins with it, in every phase")`: idle, recording and working
+  each have the `span` "Dictate", the matching name, the title they had (idle: "Speak instead of
+  typing (Hold Ctrl Shift Space to speak)"; recording and working: the tooltip's own words), the
+  same width classes, and its icon in a `span` with `BOX_CHIP_ICON`'s classes (`contents`,
+  `@min-[44rem]/box:grid`, `@min-[44rem]/box:size-4`, `@min-[44rem]/box:shrink-0` and
+  `@min-[44rem]/box:place-items-center`), the same in the three; only `text-danger` differs while
+  recording.
+- `src/components/talk/TalkButton.test.tsx`: `it("B4.1: shows the word Talk beside the icon and
+  keeps its name and tooltip")`; the existing case's "no native title" assertions stay.
+- `src/components/Composer.talk.test.tsx`: `:59` queries `DICTATE.button.name`; the class-equality
+  assertion is unchanged.
+- `src/components/voice/Composer.test.tsx:113-115` and `Composer.test.tsx:949` use the new names.
+- `src/lib/words.test.ts`: `it("B4.1: the box's words are plain, and each name contains its word")`:
+  the three Dictate names start with `DICTATE.button.word + ": "`; "Attach files" contains
+  `COMPOSER_WORDS.attachWord`; `TALK.button` contains `TALK.word`; `plain()` on each; the existing
+  DICTATE and TALK plain tests (`words.test.ts:1469` and `:1515`) still pass.
+
+**B4.2** (written first by B4.2-1):
+- `src/components/ComposerTip.test.tsx` (new; its `beforeEach` removes the key; it stubs
+  `ResizeObserver` as `ToolsPanel.test.tsx:7-11` does, as a precaution: in this repo's jsdom the
+  card rendered and closed without it; Talk and dictation are set through the stores as
+  `Composer.talk.test.tsx` and `TalkButton.test.tsx` do; the textarea is `autoFocus`, or focused
+  before the card opens, since a `focus()` on it afterwards is a focus outside the card and
+  closes it):
+  1. `it("B4.2: opens once above the Dictate button, and not on the next mount")`: the dialog is
+     there after the first render; the key reads "1"; unmounted and rendered again, no dialog.
+  2. `it("B4.2: says what Dictate and Talk do, and offers Got it")`: the dialog's name is
+     `COMPOSER_TIP.label`; both sentences and a "Got it" button are in it.
+  3. Closing it, three cases, each seen failing for the expected reason:
+     - `it("B4.2: Got it closes it and gives the keyboard back to the box")`: the Got it button is
+       focused first (`gotIt.focus()`, as a press focuses it; a bare `fireEvent.click` moves no
+       focus, leaves the textarea focused and passes with no focus call in the card), then
+       clicked: no dialog, and `document.activeElement` is the textarea. Without the card's own
+       `box.current?.focus()` it is `BODY`.
+     - `it("B4.2: Esc closes it, and the box has the keyboard")`: Esc on the textarea closes it
+       and the textarea keeps the keyboard; Esc with the keyboard on Got it closes it and the
+       textarea has the keyboard.
+     - `it("B4.2: a press elsewhere closes it and leaves the keyboard where it went")`: after one
+       timer tick (Radix arms its outside listener then), another button is pressed as a person
+       presses it: `pointerDown`, `focus()` on it, `click`. No dialog, and that button, not the
+       textarea, has the keyboard. (`pointerDown` alone closes nothing in this Radix, which waits
+       for the `click`; the `focus()` alone closes it at once.)
+  4. `it("B4.2: is not shown when storage cannot be read, or cannot keep the mark")`: `getItem`
+     throws; `setItem` throws; `setItem` does nothing (a read back gives null): no dialog each time.
+  5. `it("B4.2: is not shown while Talk is on or a recording runs, and closes for good if one
+     starts")`.
+  6. `it("B4.2: is not shown over a box with text in it, and closes for good when text is typed")`:
+     with a draft, no dialog and the key still unset; with an empty box open, typing closes it,
+     and clearing the text does not bring it back.
+- `src/components/Composer.talk.test.tsx`: `it("B4.2: with the tip open, Talk is still the mic's
+  next sibling")`: the key removed, the card present (in `document.body`, outside
+  `[data-composer]`), `mic.nextElementSibling` is Talk and the two class lists are equal.
+- `src/lib/testing/composerTipSetup.test.ts` (new): `it("marks the tip seen before each test")`:
+  `localStorage.getItem("harnessui.composerTipSeen")` is "1" at the start of a plain test.
+- `src/lib/words.test.ts`: `it("B4.2: the tip's words are plain, and name both buttons")`: `plain()`
+  on all four strings; `dictate` contains "Dictate", `talk` contains "Talk", `ok` is "Got it".
+
+**B4.3** (written first by B4.3-1; replaces `Composer.test.tsx:842-857`, whose name and comment say
+the hint wraps and which asserts the old classes, and retargets E1.1's two cases):
+- `src/components/Composer.test.tsx`, `describe("the hint under the box (0.5.0 B4.3)")`:
+  - `it("B4.3: is one line from 36rem of box and wraps below it, as in 0.3.0 P1")`: the
+    `[data-composer-hint]` element has `text-center`, `text-balance`, `@min-[36rem]/box:flex`,
+    `@min-[36rem]/box:justify-center` and `@min-[36rem]/box:whitespace-nowrap`, and none of
+    `whitespace-nowrap`, `truncate`, `overflow-hidden`, `text-ellipsis` and `line-clamp-1`
+    without a `@min` prefix. This keeps the old test's goal (never cut short) and states the new
+    rule.
+  - `it("B4.3: the Enter part is cut with an ellipsis and whole in its tooltip")`: the span with
+    the text "Enter to send · Shift+Enter for a new line" has `min-w-0` and
+    `@min-[36rem]/box:truncate`, and its `title` is that text.
+  - `it("B4.3: the approval part is never cut")`: `[data-approval-hint]` has
+    `@min-[36rem]/box:shrink-0` and none of `truncate`, `overflow-hidden`, `text-ellipsis` and
+    `line-clamp-1`; the Composer test's mocked `ApprovalHint` renders nothing and the span is still
+    there.
+  - `it("B4.3: reads as before")`: the hint's `textContent` is `"Enter to send · Shift+Enter for
+    a new line · "` with the mocked `ApprovalHint`.
+- `src/components/Composer.test.tsx`, E1.1's `describe("the hint under a box that cannot send, in a
+  short window (0.5.0 E1.1)")` (`:859-884`): the two cases keep their names, their comment and
+  their assertions (the class `[@media(max-height:28rem)]:hidden` is on the hint while
+  `disabledReason` is set, and no `max-height` class is on it where sending works). Only how they
+  find the hint changes: `screen.getByText(/Enter to send · Shift\+Enter for a new line/)` finds
+  the sentence's own element, which under B4.3's markup is the inner span, so they look for
+  `document.querySelector("[data-composer-hint]")` instead (a `toBeTruthy()` first, so a missing
+  attribute fails with its own message). Retargeted first, they fail for the expected reason (no
+  `data-composer-hint` yet), then pass; B4.3's `${BOX_HINT}${props.disabledReason ? ... : ""}`
+  keeps them passing.
+- `src/components/Composer.talk.test.tsx`: `it("B4.3: the Talk panel's line is the same kind of
+  part")`: with Talk listening, the hint holds one span with class `min-w-0
+  @min-[36rem]/box:truncate`, text `TALK.hint` and the same `title`, and no `[data-approval-hint]`.
+- `src/lib/words.test.ts`: `COMPOSER_WORDS.sendHint` is "Enter to send · Shift+Enter for a new
+  line" and passes `plain()`.
+
+**The preview** is the real proof of the three layouts (jsdom has no container queries, so the
+vitest cases pin the classes and the preview's `box` check measures what they do): Screens.
+
+### Steps
+
+Each step is one agent run. The plan's tasks are B4.1 (B4.1-1 to -3), B4.2 (B4.2-1, -2) and B4.3
+(B4.3-1, -2); the CHANGELOG step closes the item (numbered 5, so that it is not mistaken for
+B4.4, the later model-chip task).
+
+| # | Step | Tier | Effort | Done when |
+|---|---|---|---|---|
+| B4.1-1 | Tests first: the B4.1 cases of Tests (`Composer.test.tsx`, `MicButton.test.tsx`, `TalkButton.test.tsx`, `voice/Composer.test.tsx`, `words.test.ts`) and the retargeted name queries (`Composer.test.tsx:949` and the order case, `Composer.talk.test.tsx:59`, the seven in `MicButton.test.tsx`, `voice/Composer.test.tsx:113-115`) | T2 | S | `npx vitest run` on those files fails, and only in the new and retargeted cases, for the expected reason: no `@container/box`, no word span, the names still "Speak instead of typing" |
+| B4.1-2 | `words.ts` (the B4.1 keys); `BOX_CHIP`, `BOX_CHIP_WORD` and `BOX_CHIP_ICON` in `chatStyles.ts`; `@container/box` on `Composer.tsx:502`; the three buttons with their words (Attach; Dictate with its icon slot and three names; Talk); no tooltip changed; no `px-0` (Risks 20). Reads B12's final column width first (Risks 10) | T2 | M | The tests of B4.1-1 pass; the whole vitest suite passes; `grep -rn 'name: "Speak instead of typing"' src` prints nothing; `grep -n 'Speak instead of typing' src/lib/words.ts` prints two lines (the button's `speak`, the card's title) |
+| B4.1-3 | Preview: the `box` check (the `words` and `icons` parts), reported with E1.1's `note`, in the runner; `b4-box-*`, which open their chat with `openChatAt` (B1.1-7's; added here if it has not landed, Screens), the `startsWith("b4-")` line, the README section; the owner's hand sheets (`owner-tryout.md` M1 `:33` and M10's second mention in `:42`, `f4-signing-checklist.md:80`) | T2 | S | `--only 'b4-box-*' --strict` exits 0 and the six shots are looked at: words at 1200 and 1024, circles at 720 with the three icons the same size and as in the before shots from `main`, nothing clipped or overlapping, no sideways scroll, light and dark; the existing `t-button-*` screens pass `--strict` and show the words at 1200 and 1024; a deliberately wrong `words` expectation (tried locally, not committed) makes `--strict` exit 1, and so does Dictate's slot made `grid size-4 shrink-0 place-items-center` (the `icons` part); the three mentions that name this build's button are reworded and M10's 0.4.0 mention is left alone (read, not grepped: the old name may stay in a line as the tooltip's); `python3 -I scripts/docs_test.py` passes |
+| B4.2-1 | `COMPOSER_TIP` in `words.ts`; `composerTipSetup.ts` with its test and its line in `vite.config.ts`; the Tests of B4.2, seen failing; then `ComposerTip.tsx` (the `box` prop and its two `focus()` calls, the render-time close), MicButton's `ref` prop and the mount in `Composer.tsx` | T1 | S | The new tests fail first for the expected reason (no `ComposerTip`, no setup file), then pass; the whole vitest suite passes with no existing Composer, ChatView or App test edited; `grep -rn "harnessui.composerTipSeen" src` finds `ComposerTip.tsx`, the setup file and tests only |
+| B4.2-2 | Preview: `SEEN_KEYS` and the `addInitScript` seeding (every screen but `tip: true`), the `tip` check, `b4-tip-*`, the README lines | T1 | S | `--only 'b4-tip-*' --strict` exits 0 and the six shots are looked at (the card above Dictate, inside the window, readable, clear of the header); `--only 'b4-box-*,t-button-*,e1-*' --strict` shows no tip; once by hand, `--only 'b4-tip-720' --zoom 1.5` (E1.1) and a look at the picture: the card inside the 480x320 page, said in the report (not a standing screen) |
+| B4.3-1 | `COMPOSER_WORDS.sendHint`; the Tests of B4.3, seen failing (they replace `Composer.test.tsx:842-857` and retarget E1.1's two cases at `:859-884`); then `BOX_HINT`, `BOX_HINT_START`, `BOX_HINT_END` and the hint's markup with `data-composer-hint` and `data-approval-hint`, E1.1's conditional class kept | T1 | S | The new cases and the two retargeted ones fail first for the expected reason (no `@min-[36rem]/box:` classes, no `[data-approval-hint]`, no `[data-composer-hint]`), then pass; the whole vitest suite passes; `grep -n "wraps in a narrow window" src/components/Composer.test.tsx` prints nothing; `grep -n "max-height:28rem" src/components/Composer.tsx` still finds the conditional |
+| B4.3-2 | Preview: the `hint` check, `b4-hint-*` (four screens, `b4-hint-short` among them), the hint expectation on `b4-box-*`, the README lines | T1 | S | `--only 'b4-hint-*,b4-box-*' --strict` exits 0 and the 14 shots are looked at: one line at 720 (list folded) in Ask first, Allow all and Full access with the end part whole and Full access in red; two lines at `b4-hint-narrow-720` with nothing cut; no hint at `b4-hint-short`; a deliberately wrong `hint` expectation (tried locally, not committed) exits 1, and so does one that expects a visible hint at `b4-hint-short` |
+| B4-5 | CHANGELOG (the Changed entry and the Known limits line above) | T1 | S | `python3 -I scripts/docs_test.py` passes |
+
+Tiers: T1 x5, T2 x3, T3 x0, T4 x0. B4.1-2 first; B4.2-1 and B4.3-1 follow it (the container,
+`BOX_CHIP` and the same files: `Composer.tsx`, `Composer.test.tsx`, `words.ts`, `chatStyles.ts`,
+`MicButton.tsx`), and B4.2-2 and B4.3-2 follow B4.1-3 (they extend its `box` check in
+`shoot.mjs`). B4.2 and B4.3 can run side by side: their hunks are apart, and each merges the
+other's branch before its final checks. The plan lists B4.3 as needing only this design; it can
+run first only if B4.3-1 also adds `@container/box` to `Composer.tsx:502` (the same class, so the
+merge is clean), since its classes name `/box` and do nothing without it. The tip needs B4.1 (the
+Dictate button it points at and the `BOX_CHIP` look); B4-5 comes last. B4.2-1 is the largest T1
+step (a component, a setup file, a `ref` prop and eleven tests), kept at the plan's T1 because
+every class, key and test is written out above; two failures move it to T2 by the escalation
+rule.
+
+### Owner decisions
+
+None. B4 changes no setting and bends no app rule: offline, no account, no telemetry, data stays
+on the computer, no secret and no recording. The one open choice, what the tip does where storage
+fails, is built as `design.md` says (it does not show).
+
+### Risks and open questions
+
+Places where the planning notes and today's code differ, with the fix used above:
+
+1. **MicButton has three names, and the notes change one.** `design.md` says "only MicButton's idle
+   name changes" (its labels switch by phase, `:85`, `:97`, `:100`). If only the idle name began
+   with "Dictate", a recording chip would be named "Stop and turn into text" under the word Dictate,
+   which breaks the label-in-name rule and "Click Dictate" while recording; and if the word were
+   dropped in those phases the chip would shrink by about 56 px, so Talk would slide under the
+   pointer between the two clicks the person is told to make. Fix: the word stays in every phase and
+   all three names begin with "Dictate: " (`nameStop` and `nameWorking` are added to the kit's
+   `name`); the titles are unchanged. Voice's microphone, the same component, gets the same names.
+   The tests under Today change with it.
+2. **The hint wraps on purpose, and a test says so.** 0.3.0 P1 item 6 made it wrap because "…the
+   model asks before it ch…" was cut at 720; `Composer.test.tsx:842-857` asserts none of the
+   cutting classes and both `text-balance` and `text-center`. B4.3 reverses it from 36rem and keeps
+   its goal under it. The old case is replaced, not loosened: the new cases assert the goal in a
+   stronger form (the end part is never cut, measured at 11 widths in three modes) and the same wrap
+   under 36rem. The Talk branch (`hint`, `:277`, drawn at `:803-805`) is the same kind of part.
+3. **The kit's one-line classes cut the approval part in a narrow box.** The one-line classes put
+   on the real DOM at every width, in the preview's Chromium: at 432 px (720x480, list shown) the
+   Enter part is squeezed to nothing and Allow all's end part runs 9 px (8.7) past the text edge;
+   at 357 px (the Panel open at 720) it runs 46 px (46.2) past and the line overflows its box, and
+   Full access runs 7 px (6.9) past. That is this design's class set (flex, centred, no wrap,
+   `truncate` on the Enter part, `shrink-0 pl-1` on the end part); the kit's wording alone, with no
+   centring and no `pl-1`, gave 13, 88 and 10 px, and with centring only 7, 44 and 5. Every set
+   breaks the kit's own "never cut". Fix used: the one-line classes apply from 36rem of box width
+   and the 0.3.0 wrap stays under it (Design 6). The cost: under 36rem Allow all and Full access
+   take two lines, where the kit's rule gives one line with the Enter part cut or squeezed away.
+   Ask first loses nothing: it stays on one line down to 31.4rem (502 px), which includes the
+   Panel open at 1024 (521 px). If the owner would rather keep the kit's single rule, the change
+   is removing the `@min-[36rem]/box:` prefixes, and Allow all and Full access are then cut in
+   the narrow boxes.
+4. **`ApprovalHint` returns a bare fragment outside Full access** (`AllowAllButton.tsx:67-71`), so
+   `shrink-0` cannot go on it. Fix: Composer draws the span (`data-approval-hint`). The Composer
+   tests mock `ApprovalHint` to nothing (`Composer.test.tsx:13`, `Composer.talk.test.tsx:8`, and the
+   queue, dropped-programs and ChatView tests), so the span, not `ApprovalHint`, is what they find.
+5. **The microphone's name is used in more places than the notes list.** The kit and `design.md`
+   name `Composer.test.tsx`, `voice/Composer.test.tsx`, `voice/DictateCard.tsx`,
+   `TalkButton.test.tsx` and `shoot.mjs`. A search of the whole tree for each of the three names and
+   for the constants found the table under Today. Not on their lists: `MicButton.test.tsx` and
+   `Composer.talk.test.tsx` (they use the constant `DICTATE.button.speak`, which a search for the
+   words misses) and the owner's hand sheets, three mentions in three lines of two files:
+   `owner-tryout.md` M1 (`:33`), M10's second mention (`:42`) and `f4-signing-checklist.md:80`.
+   M10's first mention, in the same line, names the 0.4.0 build's button ("install the previous
+   release, 0.4.0, press the microphone button ("Speak instead of typing") once"): that build still
+   calls it so, and it stays. On their lists but needing no edit: `voice/DictateCard.tsx:38` (a
+   comment on the card's title), `TalkButton.test.tsx:36` (it uses `TALK.button`, unchanged) and
+   `shoot.mjs:706` and `:716` (they name Talk).
+   `scripts/docs_test.py:1777-1778` pins `speak: "Speak instead of typing",` and `button: "Talk with
+   the model",` in `words.ts`: the keys stay and the new keys are added beside them.
+6. **The kit's sketch ends the hint with "Ask first".** The code's words are "the model asks before
+   it changes anything" (`APPROVAL_HINTS`). The sketch is a picture; the strings stay.
+7. **Two tip texts.** `design.md` (B4, Words) has one string, `COMPOSER_TIP.text`: "Dictate types
+   what you say into the box. Talk is a spoken back-and-forth with the model." The kit's section has
+   two sentences and a Got it. This block follows the kit's: one sentence per button, so each gets
+   an icon row, and its Dictate sentence says what the README says (the text lands in the box for
+   the person to check and change before sending). Read `design.md`'s Words line with that change.
+8. **`?empty=1` is not the preview's hazard; empty storage is.** The notes say never in `?empty=1`
+   screens. That flag is Studio's (`mock/ipc.ts`) and Studio draws no chat box, so it holds by
+   itself. What would break: every Playwright context starts with empty storage, so the tip would
+   open in every chat screenshot, and in every vitest file that draws the box (Composer, ChatView,
+   App, `useDroppedPrograms` and more), where an open card could change what a test finds (a
+   dialog in the page, a closing animation, focus moved or not) and would be a surprise in a file
+   that has nothing to do with it. (Not claimed: that it would throw. A Radix popover may call
+   `ResizeObserver`, which this repo's jsdom lacks, and `ToolsPanel.test.tsx:7-11` stubs it; the
+   tip card, which has no arrow, rendered and closed without the stub in a scratch test, so what
+   each existing file would do with an open card was not tried.)
+   Fix: the setup file and the runner's `SEEN_KEYS` (Design 5). "With a microphone" in the notes is
+   read as "whenever the Dictate button is drawn", which is always in the chat's box.
+9. **B4.2 and A8.3 differ on storage failure on purpose.** A8.3 (the headphones line inside the Talk
+   panel, key `harnessui.talkTipSeen`) shows its tip when storage fails. B4.2 does not, as
+   `design.md` says: a card over the box on every start is a worse fault than a missing tip. They
+   are two tips on two surfaces with two keys; Talk starting closes this card, so a person never has
+   both on screen.
+10. **B12's column and the 44rem threshold.** B12 caps the box at 45rem (720 px) on the same line as
+    `@container/box` (`Composer.tsx:502`, which holds `max-w-4xl` today). Words need a box of at
+    least 704 px, so a 720 px box passes with 16 px to spare: 1200 and 1024 show words, as designed.
+    If B12's own check (65 to 85 characters a line, `plan.md:371`) sends it to 42rem (672 px;
+    `design.md:733`), the words would never show at any window size. Fix: B4.1-2 reads B12's final
+    value and, if it is narrower than 45rem, changes `44rem` to `40rem` in both constants in the
+    same commit. Whichever of B4.1 and B12 lands second keeps both edits on that line; both also
+    edit `chatStyles.ts` (add, do not reorder). B14's design already uses 44rem
+    (`added/projects-prompts.md:121`).
+11. **The one-line hint at 720x480 needs the list folded (B1.2), and the preview opens chats from
+    the list.** Today the list is shown at 720, the box is 432 px and the hint is two lines. After
+    B1.2 the page starts folded. The runner already copes since E1.1: `open()` waits for the list
+    or for Show chats, and `openChat` shows the list first (`showList`). The `b4-*` screens use
+    those and B1.1-7's `openChatAt` (it folds the list again under 800 px); B4 adds no helper of
+    its own. Before E1.1, `open()` waited only for Studio's view or the chat list, so with the
+    list folded `open(page, "")` timed out; E1.1 widened the wait (it is in the release branch this
+    block was read on). If B1.1-7 lands after B4.1-3, B4.1-3 adds `openChatAt` with B1's name and
+    body, and B1.1-7 keeps one copy.
+12. **A container might trap the mention picker in WebKit.** Measured in Chromium, it does not
+    (Design 1). WKWebView could not be tried here. If the picker (`z-20`, up to 18rem high) draws
+    under the header (`z-10`, `ChatView.tsx:682`) at 720x480 on the Mac, add `z-20` to the
+    container's classes. A hand check.
+13. **The tip's anchor must add no element, so MicButton takes a `ref`.**
+    `Composer.talk.test.tsx:57-65` needs Talk to be the mic's next sibling and the two class lists
+    equal: a wrapper around Dictate or a different class set would break it. A `ref` prop (React 19)
+    with `Popover.Anchor virtualRef` adds nothing to the row, and the portal puts the card in
+    `body`.
+14. **The card sits over the text box, and a screen reader may not announce it.** Above the button
+    is also above the text box, so words being typed would be covered: hence `quiet` (typing or
+    attaching closes it for good). Focus never moves into the card, so a screen reader is not told
+    it appeared; the buttons' own names say the same in short. A hand check with NVDA and VoiceOver;
+    if it should be announced, `role="status"` on the content is the change (it overrides Radix's
+    `dialog`). The card is reached by a pointer in practice: it sits in a portal at the end of the
+    page, so a Tab from the box goes to Attach first, and that focus outside closes it (Radix's
+    rule), and Esc closes it from anywhere. It needs no keyboard route of its own, being a tip
+    that Esc or carrying on dismisses; the card's two `focus()` calls (Design 4, which is why the
+    box's ref is a prop) are for the pointer on Got it and for Esc with the keyboard on the card.
+15. **B10, B14 and B4.4 build on this.** B10's `below` slot sits inside this container under the
+    hint (`added/chat-ui.md:627-630`); the tip is a card in a portal, not a line, so nothing under
+    the hint moves when it shows. B14.2 replaces Attach with a "+" menu button and takes `BOX_CHIP`
+    and `BOX_CHIP_WORD` for its word, so every button changes at the same width
+    (`added/projects-prompts.md:121`); `COMPOSER_WORDS.attachWord` goes with the Attach button. B4.4
+    (planned, waits for the owner's yes; `design.md` says it is not in 0.5.0) puts the model chip
+    and Thinking at the start of the row and shortens them under 44rem; its `BOX_CHIPS` words
+    (`added/chat-ui.md`, section 8) are separate from the keys here. The tip is anchored to Dictate,
+    not to the row, so it follows Dictate if chips are added before it.
+16. **Everything was measured on the Mac only.** The numbers are Mac Chromium with the system font;
+    this Mac cannot run WebView2 or WKWebView. Windows' Segoe UI is narrower (an estimated 5%), so
+    the 36rem and 44rem thresholds have margin there; the real windows are hand checks. The
+    tightest margin is Allow all at 720x480 with the list folded: the box is 688 px and the line is
+    654 px (228 px for the Enter part and 425 for the end part, 653.6 together) in the 664 px
+    inside the box's padding, so 10 px are left over, about 5 on each side. A webview whose text
+    is a few percent wider would cut the last letters of the Enter part with an ellipsis, never
+    wrap the line, and never touch the end part. Still a hand check, in Allow all, on Windows and
+    on the Mac. Full access has 89 px to spare there and Ask first 186.
+17. **The tooltip of the cut Enter part is a `title`.** A pointer shows it; a keyboard does not. The
+    page text is whole, so a screen reader reads all of it, and the shortcut sheet lists the keys.
+    Accepted, as the notes ask for a tooltip.
+18. **E1.1 landed on the same hint, and B4.3 must keep what it did.** E1.1 (0.5.0) put
+    ` [@media(max-height:28rem)]:hidden` on the `<p>` while a reason blocks sending, with two cases
+    (`Composer.test.tsx:859-884`) that look the `<p>` up by its sentence. B4.3's markup puts the
+    sentence in a span, so those cases would find the span and fail: B4.3-1 retargets them to
+    `[data-composer-hint]`, same assertions (Tests). The two rules meet in CSS too: one class each
+    on one element, so the later one in the compiled sheet wins, and today that is E1.1's hide
+    (Design 6). The meeting is real: any page under 28rem high with a box of 36rem or more, for
+    instance a 1280x720 window at 175% (a 731x411 page, the list folded, a box of 699 px). If a
+    later Tailwind or a new variant flipped the order, the hint would come back in a short window
+    and be cut at its edge as E1.1 found; `b4-hint-short` (Screens) is the proof that fails first.
+    E1.1's other change that B4 meets is the zoomed window: at 150% in the smallest window the box
+    is 448 px (icons, the hint on two lines or left out), and `--zoom` is a way to look, not a
+    baseline: B4's `box` check is not run under it.
+19. **Two things that look like Radix's job, or an effect's, are neither.** (a) The keyboard after
+    Got it. Radix gives focus back on close to a non-modal Popover's trigger only, and this card
+    has none, so once a pressed Got it is gone the page has no focused element (`BODY`; seen in a
+    scratch jsdom test). The card focuses the message box itself, in Got it and in Esc (Design 4);
+    a test that clicks Got it without focusing it first cannot see the difference (Tests, B4.2,
+    case 3). (b) Closing for good when `away` turns true. A `useEffect` that calls `setOpen(false)`
+    fails `npm run lint` here (`react-hooks/set-state-in-effect`, an error in this config, with no
+    disable anywhere in `src`), so it is set while rendering, as `ChatView.tsx:569-576` does
+    (Design 4).
+20. **The circle already has the padding the kit gives the word.** The kit has the chip give up
+    `w-8` and take `px-2.5` when the word shows, as if the circle had no padding. Today's three
+    buttons add `px-0` to `COMPOSER_CHIP`, which has `px-2.5`, and in the compiled sheet `.px-0` is
+    the earlier rule, so `px-2.5` wins: measured on the real buttons, 10 px of padding in the 32 px
+    circle and each icon squeezed to 12 px wide (Today). Fix: `BOX_CHIP` has neither the `px-0` nor a
+    `@min-[44rem]/box:px-2.5` (two no-ops), and only `w-8` gives way to `w-auto` (Design 2). What
+    follows for Dictate: an icon box that keeps its 16 px in the circle (`size-4 shrink-0`) would
+    draw its mic larger than the paperclip and the waveform, and Voice's microphone too;
+    `BOX_CHIP_ICON` is a box only from 44rem, and the preview's `icons` check fails for the other
+    (Screens). If the owner wants the 16 px icons the code asks for in the circles, that is a change
+    to 0.4.1's look that nobody asked for: `px-0` would have to win, on the three buttons and
+    Voice's microphone together.
+
+Open questions: none for the owner. Hand checks only the owner can do, in the real window on Windows
+and on the Mac: the words at 1200x800 and 1024x768 and circles at 720x480 with the three icons the
+same size, as in 0.4.1 (Risks 20), nothing clipped; the hint on one line at 720x480 with the list
+folded, in Ask first, Allow all and Full access, and on two lines with the Panel open, the end part
+whole in both; Dictate keeping its place while recording (click it, then click it again without
+moving the pointer); the tip showing once on a fresh start, closing with Got it, with Esc and with a
+click, and staying closed after the app is restarted, and not showing while Talk is on; the card
+gone, with nothing left over Studio or Voice, when the person switches to either with it open, by
+key and by click; Windows Voice Access and macOS Voice Control saying "Click Dictate", "Click Talk"
+and "Click Attach"; NVDA and VoiceOver reading the three names, the recording and working names and
+the tip (Risks 14); the keyboard after Got it, on Windows and on the Mac (type a letter: it should
+land in the box; WebKit does not focus a button that is pressed, Risks 19); Allow all on one line at
+720x480 with the list folded, which has only about 5 px to spare on each side here: the end part
+must be whole, and the Enter part may lose its last letters to an ellipsis (Risks 16); the smallest
+window at 150%: icons, the hint on two lines or left out while the box says it cannot send, and, on
+a first start, the tip inside the window (Risks 18); and the mention picker over the header at
+720x480 on the Mac (Risks 12).
