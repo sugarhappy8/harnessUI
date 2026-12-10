@@ -331,8 +331,9 @@ export const MessageItem = memo(function MessageItem(props: Props) {
         ) : (
           <div className="flex max-w-[80%] min-w-0 flex-col items-end gap-2">
             {/* [WW2 R2-23] Who wrote it, read first: outside the text, whose own first letters
-                set its direction. */}
-            <span className="sr-only">{CHAT_WORDS.you}</span>
+                set its direction. [0.5.0 A5] A level-2 heading (ChatView's reply author is the
+                other), so the heading keys of a screen reader jump from message to message. */}
+            <h2 className="sr-only">{CHAT_WORDS.you}</h2>
             {(m.imageIds ?? []).length > 0 && (
               <div className="flex flex-wrap justify-end gap-2">
                 {m.imageIds.map((id, i) => (
@@ -449,9 +450,8 @@ export const MessageItem = memo(function MessageItem(props: Props) {
         {m.text ? (
           <Markdown text={m.text} citations={citations} />
         ) : m.status === "streaming" ? (
-          <span className="text-fg-muted" aria-live="polite">
-            …
-          </span>
+          // [0.5.0 A5] Not a live region: how a reply ended is said once, by ChatView's status line.
+          <span className="text-fg-muted">…</span>
         ) : null}
       </div>
       {m.error && (
