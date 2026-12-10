@@ -9,7 +9,8 @@
 //                                     and without; a reply by a model the list does not hold, and
 //                                     one stored before replies kept their model
 //   5 "Vulkan or ROCm on a 7600?"     tool calls (done, failed), a reply's thinking, a reply that
-//                                     failed (its error and Model settings)
+//                                     failed (its error and Model settings), then a reply cut off
+//                                     part-way (Continue and Regenerate, 0.5.0 A3.2)
 //   4 "Regex for nginx access logs"   what must not break the column: a very long word, a wide
 //                                     table, a long line of code, right-to-left and mixed text
 //   3 "Summarise the release notes"   the person's messages with a picture, a document and a
@@ -191,6 +192,20 @@ const TOO_LONG: ErrorInfo = {
   details: "",
 };
 
+/** [0.5.0 A3.2] A reply that broke after some text (A3.1 stores it as `cut_off`): the text that
+ *  arrived is kept, and the error says why it stopped and that Continue picks it up from there. */
+const CUT_OFF_ANSWER = `Run the benchmark with the Vulkan build first, then with the ROCm one, and keep both logs. The two numbers that matter are the last lines of each:
+
+- the speed of the prompt, in tokens a second,
+- the speed of the answer, in tokens a second, and the`;
+
+const CUT_OFF: ErrorInfo = {
+  code: "cut_off",
+  message: "The reply was cut off: the model engine stopped.",
+  nextStep: "Choose Continue to pick up where it stopped, or regenerate to start again.",
+  details: "the model stream ended before the reply was finished",
+};
+
 /** `?toolname=long`: the first tool of *Vulkan or ROCm on a 7600?* has a long name of one word,
  *  as a tool of an MCP server has, so its card's header must cut the name, not its status (WW2). */
 const NOTES_TOOL = new URLSearchParams(location.search).get("toolname") === "long" ? "github__list_pull_requests_for_repository" : "read_file";
@@ -256,6 +271,9 @@ const BUILDERS: Record<number, (endsAt: number) => MessageDto[]> = {
       },
       { id: 507, role: "user", text: "Now run the same benchmark with both and show me the full log." },
       { id: 508, role: "assistant", text: "", status: "error", error: TOO_LONG, tokensPerSecond: null },
+      // [0.5.0 A3.2] The newest reply broke after some text: its box offers Continue and Regenerate.
+      { id: 509, role: "user", text: "Just the last 40 lines of each log, then." },
+      { id: 510, role: "assistant", text: CUT_OFF_ANSWER, status: "error", error: CUT_OFF, tokensPerSecond: null },
     ]),
   4: (t) =>
     thread(t, [
