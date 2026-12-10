@@ -68,3 +68,32 @@ it("goes to the message box when what opened the panel is gone, or nothing had t
     window.removeEventListener("app:focus-input", asked);
   }
 });
+
+// [0.5.0 E1.1] Under 680 px the Panel covers the chat, and the chat is hidden (`invisible`: out of
+// the tab order, and not read) while it does. What opened the panel is in the chat, so it can take
+// the focus back only once the panel is off the page and the chat is drawn again: Close takes the
+// panel away first. jsdom draws nothing, so a button that is disabled while the panel is on the
+// page stands for the hidden chat's: the browser refuses `focus()` on both.
+it("takes the panel off the page before it gives the focus back to what is hidden under it", () => {
+  function Covered() {
+    const open = useApp((s) => s.workbench.open);
+    return (
+      <>
+        <button type="button" disabled={open} onClick={() => useApp.getState().openWorkbench("artifacts")}>
+          Open it
+        </button>
+        <Workbench />
+      </>
+    );
+  }
+  render(<Covered />);
+  const opener = screen.getByRole("button", { name: "Open it" });
+  opener.focus();
+  fireEvent.click(opener);
+  // The chat is hidden under the panel: what had the focus loses it.
+  (document.activeElement as HTMLElement | null)?.blur();
+  expect((screen.getByRole("button", { name: "Open it" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Close the panel" }));
+  expect(screen.queryByRole("complementary", { name: "Workbench" })).toBeNull();
+  expect(document.activeElement).toBe(opener);
+});

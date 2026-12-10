@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type ComponentType } from "react";
+import { flushSync } from "react-dom";
 import { BookOpen, Layers, ListChecks, PanelsTopLeft, X } from "lucide-react";
 import { useApp, type WorkbenchTab } from "../store/app";
 import { ArtifactsTab } from "./workbench/ArtifactsTab";
@@ -51,7 +52,10 @@ export function Workbench() {
   const close = () => {
     const back = opener.current;
     opener.current = null;
-    closeWorkbench();
+    // [0.5.0 E1.1] Under 680 px the chat is hidden while the panel covers it (App.tsx), and a hidden
+    // element takes no focus: the panel comes off the page, and the chat is drawn, before the focus
+    // goes back to the button in it that opened the panel (or to the message box).
+    flushSync(closeWorkbench);
     if (back?.isConnected) back.focus();
     else window.dispatchEvent(new Event("app:focus-input"));
   };

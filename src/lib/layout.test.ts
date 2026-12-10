@@ -2,8 +2,17 @@
 // classes of the two that the numbers follow.
 import { describe, expect, it } from "vitest";
 import sidebar from "../components/Sidebar.tsx?raw";
+import app from "../App.tsx?raw";
 import workbench from "../components/Workbench.tsx?raw";
-import { CHAT_LIST_WIDTH, listFitsAlone, listFitsBesidePanel, MIN_CHAT_COLUMN, PANEL_COVERS_BELOW, panelWidth } from "./layout";
+import {
+  CHAT_LIST_WIDTH,
+  listFitsAlone,
+  listFitsBesidePanel,
+  MIN_CHAT_COLUMN,
+  PANEL_COVERS_BELOW,
+  panelWidth,
+  tooNarrowForList,
+} from "./layout";
 
 describe("the chat's column beside the chat list and the Panel", () => {
   it("has room for a 360 px column in a 1200 px window, and not in a 720 px one (about 130 px)", () => {
@@ -63,5 +72,23 @@ describe("the Panel in a window too narrow for it and a 360 px column (E1.1)", (
     expect(workbench).toContain("max-[42.5rem]:absolute max-[42.5rem]:inset-0 max-[42.5rem]:w-auto max-[42.5rem]:min-w-0");
     // Beside the chat everywhere else: the size the classes above still say.
     expect(workbench).toContain("w-[min(46vw,44rem)] min-w-80");
+  });
+
+  // The chat under it is hidden in the same media query, so the two change together.
+  it("hides the chat under it from the same width: the class is in App.tsx, and says 42.5rem too", () => {
+    expect(app).toContain("max-[42.5rem]:invisible");
+  });
+});
+
+// [0.5.0 E1.1, review] The main window is created hidden; a webview that has not been laid out may
+// report no width (0) for its first frame. That is not a narrow window: the list would start folded
+// and a resize never shows it again. A real width decides.
+describe("whether the window is too narrow for the chat list (E1.1)", () => {
+  it("is false for a window that reports no width yet, true under 616 px, false from it", () => {
+    expect(tooNarrowForList(0)).toBe(false);
+    expect(tooNarrowForList(1)).toBe(true);
+    expect(tooNarrowForList(615)).toBe(true);
+    expect(tooNarrowForList(616)).toBe(false);
+    expect(tooNarrowForList(1200)).toBe(false);
   });
 });

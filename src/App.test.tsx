@@ -923,6 +923,18 @@ describe("Studio", () => {
       expect(listShown()).toBe(true);
     });
 
+    // [0.5.0 E1.1, review] The main window is made hidden, and a webview that has not been laid out
+    // reports a width of 0 for its first frame: not a window too narrow for the list, which would
+    // start folded and stay folded (a resize never shows it). A real width, once it is known, folds.
+    it("starts with the list where the window reports no width yet, and folds it for a real narrow width", async () => {
+      at(0);
+      await renderApp();
+      expect(listShown()).toBe(true);
+      resize(480);
+      wait(400);
+      expect(listShown()).toBe(false);
+    });
+
     it("folds the one list that Studio and Voice share, and their buttons show it", async () => {
       at(1200);
       await renderApp();
@@ -956,6 +968,39 @@ describe("Studio", () => {
       expect(listShown()).toBe(true);
       act(() => useApp.getState().closeWorkbench());
       expect(listShown()).toBe(true);
+    });
+  });
+
+  // [0.5.0 E1.1, review] Under 680 px the Panel covers the chat (Workbench.tsx). The chat under it is
+  // hidden then (`invisible`: out of the tab order, and not read by a screen reader), or Shift+Tab
+  // from the Panel's first control lands in a message box nobody can see. jsdom has no media
+  // queries, so this pins the class the media query is in; the preview pictures at 150%
+  // (e1-zoom150-panel-720) check the computed visibility in a real layout.
+  describe("the chat under a Panel that covers it (E1.1)", () => {
+    afterEach(() => useApp.setState({ activeChatId: null, workbench: { open: false, tab: "artifacts" } }));
+    const chatPane = () => screen.getByTestId("chat-view").parentElement as HTMLElement;
+    const hiddenWhenCovered = "max-[42.5rem]:invisible";
+
+    it("is invisible below 680 px while the Panel is open on a chat, and plain otherwise", async () => {
+      useApp.setState({ activeChatId: 1, workbench: { open: true, tab: "artifacts" } });
+      await renderApp();
+      expect(chatPane().className.split(/\s+/)).toContain(hiddenWhenCovered);
+      act(() => useApp.getState().closeWorkbench());
+      expect(chatPane().className).not.toContain(hiddenWhenCovered);
+      act(() => useApp.getState().openWorkbench("artifacts"));
+      expect(chatPane().className.split(/\s+/)).toContain(hiddenWhenCovered);
+    });
+
+    it("is not hidden for a Panel with no chat to show (it draws nothing then)", async () => {
+      useApp.setState({ activeChatId: null, workbench: { open: true, tab: "artifacts" } });
+      await renderApp();
+      expect(chatPane().className).not.toContain(hiddenWhenCovered);
+    });
+
+    it("keeps the chat itself in the page: the wrapper takes no box, so the column is as it was", async () => {
+      useApp.setState({ activeChatId: 1, workbench: { open: false, tab: "artifacts" } });
+      await renderApp();
+      expect(chatPane().className.split(/\s+/)).toContain("contents");
     });
   });
 

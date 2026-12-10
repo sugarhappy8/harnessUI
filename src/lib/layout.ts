@@ -39,3 +39,12 @@ export const PANEL_COVERS_BELOW = 320 + MIN_CHAT_COLUMN;
 export function listFitsAlone(width: number): boolean {
   return width - CHAT_LIST_WIDTH >= MIN_CHAT_COLUMN;
 }
+
+/** [0.5.0 E1.1] Whether a window `width` wide is too narrow for the chat list and a column beside
+ *  it, as the app measures it: `listFitsAlone` for a width it has, and not narrow for one it has not
+ *  (0). The main window is made hidden, and a webview that has not been laid out may report no width
+ *  for its first frame: the list then starts folded and, as a resize never shows it, stays folded.
+ *  A real width, which a resize delivers once there is one, decides. */
+export function tooNarrowForList(width: number): boolean {
+  return width > 0 && !listFitsAlone(width);
+}
