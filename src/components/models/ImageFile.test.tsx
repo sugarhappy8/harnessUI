@@ -99,6 +99,15 @@ async function send(g: DownloadGroup) {
 
 const AVAILABLE: ImageFileOffer = { kind: "available", file: "mmproj-Model-F16.gguf", sizeBytes: 850 * MB };
 
+// [0.5.0 B18.2] The one line under "Add picture reading" says what the button does.
+const LOOK_WHY = "Looks in the model's repository for the small file that lets it read pictures.";
+function expectLookWhyUnderButton() {
+  const button = screen.getByRole("button", { name: "Add picture reading" });
+  const why = screen.getByText(LOOK_WHY);
+  expect(button.contains(why)).toBe(false);
+  expect(button.compareDocumentPosition(why) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+}
+
 describe("Models → Installed: the image file", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -197,20 +206,23 @@ describe("Models → Installed: the image file", () => {
     await show(model());
     expect(ipcMock.imageFileOffer).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /Download/ })).toBeNull();
+    // [0.5.0 B18.2] The button is "Add picture reading", and one line under it says what it does.
+    expectLookWhyUnderButton();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Look for an image file" }));
+      fireEvent.click(screen.getByRole("button", { name: "Add picture reading" }));
     });
     expect(ipcMock.imageFileOffer).toHaveBeenCalledTimes(1);
     expect(ipcMock.imageFileOffer).toHaveBeenCalledWith("/models/someone/Model-GGUF/Model-Q4_K_M.gguf");
     expect(screen.getByRole("button", { name: "Download the image file (850 MB)" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Look for an image file" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add picture reading" })).toBeNull();
     cleanup();
 
     // Its repository has none: said once, after the click.
     ipcMock.imageFileOffer.mockResolvedValueOnce({ kind: "none" });
     await show(model({ imageFileOffer: undefined }));
+    expectLookWhyUnderButton();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Look for an image file" }));
+      fireEvent.click(screen.getByRole("button", { name: "Add picture reading" }));
     });
     expect(screen.getByText("Its repository has no image file.")).toBeTruthy();
     cleanup();
@@ -218,11 +230,33 @@ describe("Models → Installed: the image file", () => {
     // Offline: said, and the link stays to try again.
     ipcMock.imageFileOffer.mockRejectedValueOnce({ code: "network", message: "Hugging Face could not be reached." });
     await show(model({ imageFileOffer: null }));
+    expectLookWhyUnderButton();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Look for an image file" }));
+      fireEvent.click(screen.getByRole("button", { name: "Add picture reading" }));
     });
     expect(screen.getByRole("alert").textContent).toBe("Hugging Face could not be reached.");
-    expect(screen.getByRole("button", { name: "Look for an image file" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add picture reading" })).toBeTruthy();
+  });
+
+  it("says it is looking for picture reading while it looks, in the line the button and its explanation share (B18.2)", async () => {
+    let answer: ((o: ImageFileOffer) => void) | null = null;
+    ipcMock.imageFileOffer.mockImplementationOnce(
+      () =>
+        new Promise<ImageFileOffer>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    await show(model());
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Add picture reading" }));
+    });
+    expect(screen.getByRole("status").textContent).toBe("Looking for picture reading…");
+    expect(screen.queryByRole("button", { name: "Add picture reading" })).toBeNull();
+    expect(screen.queryByText(LOOK_WHY)).toBeNull();
+    await act(async () => {
+      answer?.({ kind: "none" });
+    });
+    expect(screen.getByText("Its repository has no image file.")).toBeTruthy();
   });
 
   it("says the image file couldn't be read, offers another one, and can try it again (P2 review M1)", async () => {
@@ -284,7 +318,7 @@ describe("Models → Installed: the image file", () => {
     cleanup();
     await show(m);
     expect(ipcMock.imageFileOffer).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: "Look for an image file" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add picture reading" })).toBeTruthy();
   });
 
   it("keeps the answer of the automatic lookup when the row is drawn again before it arrives (P2 verification N4)", async () => {
@@ -331,7 +365,7 @@ describe("Models → Installed: the image file", () => {
     expect(ipcMock.imageFileOffer).not.toHaveBeenCalled();
     expect(screen.getByText("The image file couldn't be read, so this model can't see images.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Try it again" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Look for an image file" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add picture reading" })).toBeNull();
   });
 
   it("says why when the download cannot start or stops, and offers it again", async () => {

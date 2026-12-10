@@ -208,9 +208,13 @@ export function ImageFileLine(props: { model: InstalledModel; onChanged: () => v
           {IMAGE_FILE_WORDS.looking}
         </span>
       ) : (
-        <button key="look" type="button" onClick={() => void look()} className={link}>
-          {IMAGE_FILE_WORDS.look}
-        </button>
+        // [0.5.0 B18.2] The button, and one line under it saying what it does.
+        <div key="look" className="flex flex-col items-start gap-0.5">
+          <button type="button" onClick={() => void look()} className={link}>
+            {IMAGE_FILE_WORDS.look}
+          </button>
+          <span>{IMAGE_FILE_WORDS.lookWhy}</span>
+        </div>
       ),
     );
   }
