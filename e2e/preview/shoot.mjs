@@ -1108,6 +1108,25 @@ for (const size of TALK_SIZES) {
 }
 for (const screen of SCREENS) if (screen.id.startsWith("b3-")) NOT_STUDIO.add(screen.id);
 
+// [0.5.0 E2.1] The delete question for a chat in the list, opened from that chat's Delete button, at
+// the three sizes: its words say what the audit log keeps. `--only 'e21-*'`. Not Studio's own
+// screen: no body-share rule.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `e21-delete-${size.tag}`,
+    name: `e21-delete-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "");
+      await settle(page, 400);
+      await page.getByRole("button", { name: "Delete Refactor the download queue" }).click();
+      await page.getByRole("alertdialog", { name: "Delete this chat?" }).waitFor();
+      await settle(page, 500);
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("e21-")) NOT_STUDIO.add(screen.id);
+
 /** Sideways scroll and body share, read in the page. */
 const measure = (page) =>
   page.evaluate(() => {
