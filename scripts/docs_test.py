@@ -23,10 +23,12 @@ names the catalog's own sections and what the code has, and the 0.5.0 CHANGELOG 
 Known limit that versions before 0.5.0 ignore the key (0.5.0 F3.3).
 README.md's Signing table names every Apple secret that `.github/workflows/release.yml` reads
 (0.5.0 F4.2). README.md's macOS line says that Intel Macs are not tested on real hardware, and the
-0.5.0 CHANGELOG entry carries that as a Known limit (0.5.0 F7.3). The Mac build's entitlements
-(0.5.0 A11: the microphone and nothing else), the hardened runtime they are needed for and the
-Info.plist's microphone sentence are checked against the configs, and so is what ARCHITECTURE.md
-and README.md say about them.
+0.5.0 CHANGELOG entry carries that as a Known limit (0.5.0 F7.3). docs/dev/0.5.0/measurements.md
+(0.5.0 F8.1) has the How to measure steps and a table per measurement, M-A to M-F, with the same
+run columns, and says where M-A's speed is read: the gauge's tooltip under a reply. The Mac build's
+entitlements (0.5.0 A11: the microphone and nothing else), the hardened runtime they are needed for
+and the Info.plist's microphone sentence are checked against the configs, and so is what
+ARCHITECTURE.md and README.md say about them.
 
     python3 -I scripts/docs_test.py
 
@@ -2088,6 +2090,86 @@ class IntelKnownLimit(unittest.TestCase):
         known = entry.split("### Known limits", 1)[1]
         self.assertIn("**Intel Macs are not tested on real hardware.**", known)
         self.assertIn("an Intel Mac without AVX2 cannot run the bundled engine.", known)
+
+
+class MeasurementsSheet(unittest.TestCase):
+    """0.5.0 F8.1: the measurements sheet (docs/dev/0.5.0/measurements.md) has the How to measure
+    steps and one table per measurement, M-A to M-F. Each table has the run columns (Run 1, Run 2,
+    Run 3, Median), the lowest and highest, the app version, the model and the setting, and each
+    section names the machine block that scripts/owner_facts.py prints. M-A reads the speed from
+    the gauge's tooltip under a reply. Structure only: the numbers the owner writes are never
+    read."""
+
+    PATH = "docs/dev/0.5.0/measurements.md"
+    MEASUREMENTS = ("M-A", "M-B", "M-C", "M-D", "M-E", "M-F")
+    RUNS = ("Run 1", "Run 2", "Run 3", "Median")
+    COLUMNS = ("App version", "Model", "Setting", "Lowest", "Highest")
+    STEPS = ("close other apps", "plug the laptop in", "load fully", "warm-up run", "three runs")
+
+    @staticmethod
+    def sections(text: str) -> dict[str, list[str]]:
+        """Each `## ` heading with the lines under it, up to the next `## ` heading."""
+        found: dict[str, list[str]] = {}
+        heading = None
+        for line in text.splitlines():
+            if line.startswith("## "):
+                heading = line
+                found[heading] = []
+            elif heading is not None:
+                found[heading].append(line)
+        return found
+
+    def test_the_sheet_has_every_measurement(self):
+        self.assertTrue((ROOT / self.PATH).is_file(), f"{self.PATH} is missing")
+        sections = self.sections(read(self.PATH))
+        with self.subTest("How to measure"):
+            heading = [h for h in sections if h == "## How to measure"]
+            self.assertEqual(len(heading), 1, f"{self.PATH}: one heading '## How to measure'")
+            steps = flat("\n".join(sections[heading[0]])).lower()
+            for step in self.STEPS:
+                self.assertIn(step, steps, f"How to measure must say to: {step}")
+        texts: dict[str, str] = {}
+        for measurement in self.MEASUREMENTS:
+            with self.subTest(measurement):
+                heading = [h for h in sections if h.startswith(f"## {measurement} ")]
+                self.assertEqual(len(heading), 1, f"{self.PATH}: one heading '## {measurement} ...'")
+                lines = sections[heading[0]]
+                texts[measurement] = flat("\n".join(lines))
+                header = next((line for line in lines if line.startswith("|") and self.RUNS[0] in line), "")
+                cells = [cell.strip() for cell in header.strip().strip("|").split("|")]
+                start = cells.index(self.RUNS[0]) if self.RUNS[0] in cells else -1
+                found = cells[start : start + len(self.RUNS)] if start >= 0 else []
+                self.assertEqual(found, list(self.RUNS), f"{measurement}: the table's columns must be {self.RUNS}")
+                for column in self.COLUMNS:
+                    self.assertIn(column, cells, f"{measurement}: the table needs a {column} column")
+                self.assertIn("owner_facts.py", texts[measurement], f"{measurement}: name the machine block")
+        with self.subTest("M-A reads the speed from the gauge's tooltip"):
+            for word in ("gauge", "tooltip"):
+                self.assertIn(word, texts.get("M-A", ""), f"M-A must say where the speed is read: {word}")
+
+    CHAT_ROWS = ("M-A", "M-B", "M-C", "M-F")
+
+    def test_every_chat_row_says_thinking_is_off(self):
+        """A chat whose model can think has Thinking on, and Talk speaks through the open chat. So
+        each chat row (M-A, M-B, M-C, M-F) says in its set-up to turn Thinking off, and writes
+        thinking off in the Setting cell of every row. Otherwise a thinking model's hidden reasoning
+        is timed as speed (M-A, M-C) or as the wait for the first spoken word (M-F)."""
+        sections = self.sections(read(self.PATH))
+        for measurement in self.CHAT_ROWS:
+            with self.subTest(measurement):
+                heading = [h for h in sections if h.startswith(f"## {measurement} ")]
+                self.assertEqual(len(heading), 1, f"{self.PATH}: one heading '## {measurement} ...'")
+                lines = sections[heading[0]]
+                set_up = flat("\n".join(line for line in lines if not line.startswith("|")))
+                self.assertRegex(set_up.lower(), r"thinking:? off", f"{measurement}: the set-up must turn Thinking off")
+                header = next((line for line in lines if line.startswith("|") and self.RUNS[0] in line), "")
+                cells = [cell.strip() for cell in header.strip().strip("|").split("|")]
+                setting = cells.index("Setting")
+                rows = [line for line in lines if line.startswith("|") and "---" not in line and self.RUNS[0] not in line]
+                self.assertTrue(rows, f"{measurement}: the table has rows")
+                for row in rows:
+                    cell = [part.strip() for part in row.strip().strip("|").split("|")][setting]
+                    self.assertIn("thinking off", cell.lower(), f"{measurement}: a row's Setting must say thinking off: {row}")
 
 
 if __name__ == "__main__":
