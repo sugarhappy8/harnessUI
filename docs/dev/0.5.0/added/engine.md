@@ -1282,11 +1282,13 @@ on D2.2 exists only because both edit the voice engine file; drop it if D2 is no
   the main file does, and no header tells the two apart: the folder and the file name decide. The
   folder nearest the main file's wins, then the precision closest to the main file. There is no
   offer where the main file is itself named as the second one or the person replaced it, and none
-  for an installed model (its plan reads no repository listing; the offer is on the plan of a
-  searched file, before it is installed, and D9.2b puts its row there). The existing download path
-  takes it. A chosen local file must read as an Ideogram 4 transformer in either naming and must
-  not be the model's own file, else a refusal; a bare file whose name does not say `uncond` is
-  taken on the person's word, as a header cannot say.
+  for an installed model: its plan reads no repository listing, so its slot carries no offer. The
+  offer is on the plan of a searched file (the model's page in Get models), before it is
+  installed; D9.2b draws its Download row from the slot's offer (`PlanParts`, which both pages
+  share), so the row shows there, and an installed model's files section keeps only the file
+  chooser. The existing download path takes the offer. A chosen local file must read as an Ideogram
+  4 transformer in either naming and must not be the model's own file, else a refusal; a bare file
+  whose name does not say `uncond` is taken on the person's word, as a header cannot say.
 - **D9.2b**: a row for the second file in the model's files section with Download and a file
   chooser; preview `?ideogram=1` with a mock repository.
 - **The D9 table, in three tasks** (all on the D2.3 build, all writing documents only). Checking a
