@@ -90,7 +90,7 @@ chat's own column is under 500 px wide. Studio's top bar wraps to two rows at th
   have their show-or-hide-list button (`studio/TopBar.tsx:76-83`, `voice/TopBar.tsx:18-26`).
   `STUDIO_BAR.starred` and `STUDIO_BAR.grid` already exist (`words.ts:1294-1295`).
 - Preview: chat screens at the three sizes follow the Talk pattern, `TALK_SIZES`
-  (`e2e/preview/shoot.mjs:651-655`), a push loop (`:700-710`) and `NOT_STUDIO` (`:46`, `:711`).
+  (`e2e/preview/shoot.mjs:651-655`), a push loop (`:712-722`) and `NOT_STUDIO` (`:46`, `:723`).
   The mock has `?approval=fullAccess` (`e2e/preview/mock/ipc.ts:105-107`) and `?load=arch`
   (`e2e/preview/mock/data.ts:1068-1097`), but no chat on an endpoint: every chat is on a local
   model (`data.ts:1137-1140`, `chatDetail`), so nothing shows the Cloud mark today.
@@ -363,7 +363,7 @@ when Allow all or Full access wraps. See Risks, item 1.
 - `src/lib/layout.ts`: `export const LIST_FOLD_WIDTH = 800;` and `export function
   listFitsWindow(width: number): boolean` (`width === 0 || width >= LIST_FOLD_WIDTH`). A width of
   0 counts as fitting, the rule `useWide` has: the main window is created hidden and shown after
-  setup (`src-tauri/src/lib.rs:845-848`), and whether WebView2 and WKWebView report
+  setup (`src-tauri/src/lib.rs:902-918`), and whether WebView2 and WKWebView report
   `innerWidth` before it shows is not verified. If it were 0, the list would otherwise start
   folded at 1200x800 and no resize event would bring it back.
 - `src/App.tsx`:
@@ -525,7 +525,7 @@ inside the viewport. The marks: `approval` (`header[data-chat-header] button[ari
 all"]` or `[aria-label="Full access"]`), `whole` (`[data-folder-chip]` whose text is "Whole
 computer"), `cloud` (`[data-cloud-mark]`), `more` (`[data-header-more]`) and `usage`
 (`[aria-label="Computer usage"]`). A failure is pushed to `problems`, so `--strict` exits 1 (the
-existing rule at `shoot.mjs:867-874` fails on any problem). The table gets a `header` column with
+existing rule at `shoot.mjs:921-928` fails on any problem). The table gets a `header` column with
 the height. The limits:
 - 50 px at 720 and 1024 for `b1-compact`, `-more`, `-status`, `-new`, `-full` and `-welcome`;
   112 px (today's wide limit, `e2e/scripted_agent.py:6941`) at 1200, where these headers are wide.
@@ -533,7 +533,7 @@ the height. The limits:
 - `see`: `more` on every `b1-compact*` with a chat; `approval`, `whole` and `cloud` on
   `b1-compact-full` and `b1-compact-panel-full`; `usage` on `b1-compact-welcome`.
 
-`b1-compact*`, `b1-list-*` go into `NOT_STUDIO` (as `:711` does for `t-`); `studio-main-*` is
+`b1-compact*`, `b1-list-*` go into `NOT_STUDIO` (as `:723` does for `t-`); `studio-main-*` is
 Studio's own and keeps the body-share rule. The existing chat screens at 720 (`t-*-720`,
 `y20-shortcuts-*-720`) will show the compact header and a folded list: expected, and listed in the
 PRs' before/after notes. `e2e/preview/README.md` lists the new screens, the header check and the
@@ -744,7 +744,7 @@ Places where the planning notes and today's code differ, with the fix used above
     720 after B1.2, hence `openChatAt`.
 13. **Nothing on the Mac or Windows measured the header's height.** jsdom lays nothing out,
     `p_header_layout` is Linux only, and `--strict` checked only sideways scroll, unanswered
-    commands and the body share (`shoot.mjs:791-810`, `:867-874`). Fix: the header check in
+    commands and the body share (`shoot.mjs:845-863`, `:921-928`). Fix: the header check in
     `shoot.mjs` (Screens, B1.1-7).
 14. **The real-app probe also sizes the window with the list shown at 720.** After B1.2 a resize
     to 720 folds a list the app placed, so the probe's "list shown at 720" rows measure a folded
@@ -756,6 +756,6 @@ Places where the planning notes and today's code differ, with the fix used above
 Open questions: none for the owner. Hand checks that only the owner can do: the real window at
 720x480 on Windows and on the Mac (half of a MacBook screen too), keyboard through More and the
 status chip, NVDA or VoiceOver names of the icon-only approval chip and the status chip, a fresh
-start at 1200x800 that shows the chat list (the window is created hidden, `src-tauri/src/lib.rs:848`;
+start at 1200x800 that shows the chat list (the window is created hidden, `src-tauri/src/lib.rs:905`;
 `listFitsWindow` treats a width of 0 as wide in case the page reads it before the window shows),
 and the Linux probe.
