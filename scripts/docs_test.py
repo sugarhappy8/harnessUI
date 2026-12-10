@@ -19,7 +19,8 @@ and on Talk say. A failure names the sentence to correct. The owner's try-out no
 (docs/dev/0.4.1/owner-tryout.md, 0.5.0 F1.1) keep every section, check id, grid cell and
 words-and-sounds row that the triage reads; only that structure is checked, never the answers.
 The Mac build's entitlements (0.5.0 A11: the microphone and nothing else), the hardened runtime
-they are needed for and the Info.plist's microphone sentence are checked against the configs.
+they are needed for and the Info.plist's microphone sentence are checked against the configs,
+and so is what ARCHITECTURE.md and README.md say about them.
 
     python3 -I scripts/docs_test.py
 
@@ -1874,7 +1875,7 @@ class MacEntitlements(unittest.TestCase):
     without asking, to a program whose signature lacks the audio-input entitlement. So the Mac
     build signs with src-tauri/entitlements.plist, which asks for the microphone and nothing
     else; the Info.plist keeps the sentence macOS asks with; no config turns the hardened runtime
-    off. CN1.14 (0.6.0) adds the camera on purpose."""
+    off; and ARCHITECTURE.md and README.md say so. CN1.14 (0.6.0) adds the camera on purpose."""
 
     ENTITLEMENTS = "src-tauri/entitlements.plist"
     MAC_CONFIG = "src-tauri/tauri.macos.conf.json"
@@ -1911,6 +1912,20 @@ class MacEntitlements(unittest.TestCase):
     def test_the_info_plist_keeps_the_sentence_macos_asks_with(self):
         sentence = self.plist("src-tauri/Info.plist").get("NSMicrophoneUsageDescription", "")
         self.assertTrue(sentence.strip(), "src-tauri/Info.plist: NSMicrophoneUsageDescription; without it macOS never asks")
+
+    def test_7_12_says_the_mac_build_needs_the_entitlement_today(self):
+        bullet = paragraph(section("### 7.12 Speaking instead of typing (0.4.0)"), "- **The microphone's permission**")
+        for words in (f"`{self.MICROPHONE}`", f"`{self.ENTITLEMENTS}`", "hardened runtime", "ad-hoc"):
+            with self.subTest(words):
+                self.assertIn(words, bullet)
+        self.assertNotIn("A later Developer ID build", bullet, "the ad-hoc build already needs the entitlement")
+
+    def test_the_readme_says_where_to_turn_the_microphone_on_on_a_mac(self):
+        identifier = json.loads(read("src-tauri/tauri.conf.json"))["identifier"]
+        text = doc_section("README.md", "## Speaking instead of typing")
+        for words in ("System Settings → Privacy & Security → Microphone", f"`tccutil reset Microphone {identifier}`"):
+            with self.subTest(words):
+                self.assertIn(words, text)
 
 
 if __name__ == "__main__":
