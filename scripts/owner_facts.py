@@ -6,13 +6,14 @@
 It prints seven lines: the operating system, the processor, the memory, the graphics card, the
 app's version (src-tauri/tauri.conf.json), the llama.cpp build (llama.lock.json) and the Studio
 engine build (sd.lock.json). The owner pastes the block into docs/dev/0.4.1/owner-tryout.md
-(F1.3); F2.1 and F8.1 use it too.
+(F1.3); F8.1 uses it too.
 
 It never prints the computer's name, the user's name, a serial number or a path under the home
 folder: the hardware lines are the model names the system reports, and the rest comes from the
 repository's pinned files. A tool that is missing, fails or takes over a minute shows "unknown";
 that is not an error. On Windows it asks wmic and, when wmic is gone (newer Windows 11), the
-PowerShell Get-CimInstance command. On the Mac it asks sysctl and system_profiler.
+PowerShell Get-CimInstance command; when both fail, the CPU line shows the processor family that
+Python reports, which has no name. On the Mac it asks sysctl and system_profiler.
 
 Standard library only.
 """
@@ -52,8 +53,10 @@ def decode(data: bytes) -> str:
 def run_command(args: list[str]) -> str:
     """One tool's standard output. Raises OSError when the tool is not installed, and
     subprocess.SubprocessError when it fails or takes over a minute. Its error text is never
-    shown: it can name a path."""
-    done = subprocess.run(args, capture_output=True, timeout=60, check=True)
+    shown: it can name a path. The tool gets no standard input, so one that waits for a key
+    cannot hang the script."""
+    done = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, timeout=60,
+                          check=True)
     return decode(done.stdout)
 
 
@@ -94,7 +97,11 @@ def first(values: list[str]) -> str:
 
 def cpu_name(system: str) -> str:
     if system == "Windows":
-        return first(windows_values(["cpu", "get", "name"], "Win32_Processor", "Name"))
+        # When wmic and PowerShell both fail, Python's description of the processor family is
+        # used: it has no name, but it beats unknown. (On the Mac it only says "arm", so there
+        # sysctl is the one source.)
+        names = windows_values(["cpu", "get", "name"], "Win32_Processor", "Name")
+        return first([*names, platform.processor()])
     if system == "Darwin":
         return first([command_text(["sysctl", "-n", "machdep.cpu.brand_string"])])
     return UNKNOWN
