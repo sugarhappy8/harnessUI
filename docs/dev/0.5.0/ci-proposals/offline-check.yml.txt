@@ -1,0 +1,181 @@
+# =============================================================================================
+# PROPOSAL ONLY: THIS FILE IS TEXT, NOT A WORKFLOW. NOTHING IN IT RUNS.
+# harnessUI 0.5.0, task F5.2. Your decision: OD-45, the offline check with the network off.
+#
+# It sits in docs/dev/0.5.0/ci-proposals/, where GitHub does not look. Until you answer, the
+# answer is "no" and CI stays as it is. To answer, write "OD-45 offline-check: yes" (or "no",
+# or "later") in the 0.5.0 pull request. The decisions list suggests "yes". On "yes", E7.3 (the
+# offline step of section E7) turns this text into part of .github/workflows/e2e.yml on a
+# draft pull request of its own, a second reader checks it, and you merge it: workflow files
+# are yours. Nothing here has been run, not even on a test branch. It was parsed as YAML, its
+# shell steps were syntax-checked, and each "uses:" line was compared with ci.yml as it stood
+# on 2026-12-10 (copy the lines ci.yml has on the day this is built).
+#
+# WHAT IT CHECKS
+#   That the app works with no network at all, and that it asks for nothing. e2e/m8_offline.py
+#   starts the real app (a debug build) in a virtual screen, loads the tiny model and gets a
+#   reply, opens Models, every Settings page and Studio (both tabs, and Get models), and makes
+#   a picture with the stand-in engine (e2e/fake_sd/sd-cli). Every proxy setting points at a
+#   recorder that refuses everything, and the run fails if a request reaches it. The one
+#   request it expects, and the recorder refuses, is Get models asking Hugging Face for its
+#   Popular list.
+#   Today that script is run by hand, and it sees only what goes through the proxy: a program
+#   that ignores the proxy, or a name lookup, goes unseen (ARCHITECTURE.md 13.6 and 17 say
+#   so). This job adds a second guard. The script runs inside a network namespace, which is a
+#   sealed-off network with only the computer talking to itself, so a program that ignores the
+#   proxy has nowhere to go, and the app has to work with no network. On its own the
+#   namespace stops an attempt but does not record it; seeing the attempt is what E6.5's name
+#   lookup recorder adds (see "What does not exist yet").
+#
+# WHAT IT COSTS IN MINUTES
+#   Linux minutes. Every figure here is a guess, because nothing has run. The script itself is
+#   probably 3 to 8 minutes. The rest is the same set-up as e2e-linux.yml.txt, because the app
+#   has to be built either way. So as a job of its own this is about 15 to 25 minutes once the
+#   caches are warm and 30 to 45 the first time.
+#   Section E7.3 adds it as one more step of the click-through job, which costs only the
+#   script's 3 to 8 minutes. The decisions list calls the offline check cheap. That is true of
+#   the step and not of a job of its own. If this file and e2e-linux.yml.txt both get a yes,
+#   ask for one workflow that builds the app once. Until then the two files use the same cache
+#   keys, so they share one stored copy of the build, the engine and the model.
+#
+# WHAT IT NEEDS
+#   - Everything e2e-linux.yml.txt needs: the Tauri libraries, xvfb, tauri-driver, the Linux
+#     llama.cpp, the tiny test model, Node 22 with the dev server on port 1420, and cache space.
+#   - unshare and ip (both are in the runner image), and permission to make a namespace without
+#     being root. Ubuntu 24.04 refuses that to ordinary programs by default. The runner lets a
+#     job use sudo, so one step switches the rule off for the length of the job (E7.3 says so).
+#   - What does not exist yet: the "--namespace" option of m8_offline.py and the name lookup
+#     recorder e2e/dns_recorder.py (both E6.5, planned for 0.6.0). The job below does not need
+#     them. Once they exist, the step becomes "unshare -rnm python3 -I e2e/m8_offline.py
+#     --namespace" (the form E7.3 writes), and name lookups are recorded and checked too.
+#     Without them a lookup is not seen.
+#   - It has never been tried. The first run settles three things this text only assumes:
+#     that WebKitGTK starts its own sandbox inside the namespace, that the app is content to
+#     run as "root" there (unshare -r makes the user look like root inside it), and that
+#     nothing in the debug build needs the network to start. If a namespace cannot be made,
+#     the step must fail loudly and never skip (E7.3).
+#   - Before it is added, E7.1's first step again: run the script by hand on a Linux machine.
+#
+# YOUR ANSWER (OD-45, this file): yes / no / later
+# =============================================================================================
+
+name: Offline check (network off)
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: offline-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  offline:
+    name: Offline check (Linux, network off)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The same step as in the "checks" job of ci.yml (the long comment there says why it
+      # switches mirrors), with three packages added after the Tauri ones, as in
+      # e2e-linux.yml.txt: webkit2gtk-driver, xvfb and xdotool.
+      - name: System libraries for Tauri
+        timeout-minutes: 30
+        run: |
+          apt_get() { sudo timeout --kill-after=10 "$1" apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o DPkg::Lock::Timeout=120 -o APT::Update::Error-Mode=any "${@:2}"; }
+          # An attempt killed by its timeout can leave dpkg half-configured ("dpkg was
+          # interrupted"), and every later apt-get then refuses to run: finish that first.
+          repair() { sudo timeout --kill-after=10 300 dpkg --configure -a || true; }
+          install() { repair && apt_get 150 update && apt_get 400 install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev webkit2gtk-driver xvfb xdotool; }
+          use_mirror() {
+            echo "The package install failed or timed out; switching apt to $1"
+            printf '%s\tpriority:1\n' "$1" | sudo tee /etc/apt/apt-mirrors.txt
+            for list in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
+              if [ -f "$list" ]; then sudo sed -i -E "s#https?://azure\.archive\.ubuntu\.com/ubuntu/?#$1#g" "$list"; fi
+            done
+          }
+          install && exit 0
+          use_mirror https://archive.ubuntu.com/ubuntu/
+          install && exit 0
+          use_mirror https://mirrors.edge.kernel.org/ubuntu/
+          install && exit 0
+          exit 1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      # The shared-key, the tauri-driver key and the model key below are the same as in
+      # e2e-linux.yml.txt on purpose (see the box at the top).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: app-debug-linux
+          cache-on-failure: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Cache tauri-driver
+        id: tauri-driver
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/tauri-driver
+          key: tauri-driver-linux-1
+      - name: Build tauri-driver
+        if: steps.tauri-driver.outputs.cache-hit != 'true'
+        run: cargo install tauri-driver --locked
+      - name: Cache the Linux llama.cpp download and the test model
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/llama
+            .cache/models
+          key: e2e-linux-${{ hashFiles('llama.lock.json', 'scripts/fetch_llama.py', 'scripts/fetch_test_model.py') }}
+      - name: Fetch the Linux llama-server and the tiny test model
+        run: |
+          python3 scripts/fetch_llama.py linux
+          echo "APP_DEV_LLAMA_DIR=$PWD/.cache/llama-linux" >> "$GITHUB_ENV"
+          echo "TEST_GGUF=$(python3 scripts/fetch_test_model.py .cache/models)" >> "$GITHUB_ENV"
+      - name: Build the app (a debug build, as e2e/README.md says)
+        run: cargo build -p app
+      # Ubuntu 24.04 lets an ordinary program make a namespace only if its own rule allows it.
+      # This switches that rule off for the rest of the job.
+      - name: Allow a network namespace on this runner
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # A new namespace has its own loopback, and it starts switched off. So everything that
+      # talks over loopback has to start inside it: the dev server, the virtual screen,
+      # tauri-driver, the app, llama-server and the script's own recorder. The build and the
+      # downloads above ran outside, with the network on.
+      - name: Run the offline check with the network off
+        env:
+          APP_BIN: ${{ github.workspace }}/target/debug/app
+        run: |
+          mkdir -p e2e-out
+          unshare -rn bash -euo pipefail -c '
+            ip link set lo up
+            npm run dev > e2e-out/vite.log 2>&1 &
+            dev=$!
+            trap "kill $dev 2>/dev/null || true" EXIT
+            for _ in $(seq 1 60); do
+              curl -sf http://localhost:1420/ > /dev/null && break
+              sleep 1
+            done
+            curl -sf http://localhost:1420/ > /dev/null || { echo "The dev server did not answer on port 1420:"; cat e2e-out/vite.log; exit 1; }
+            E2E_OUT="$PWD/e2e-out/m8_offline" xvfb-run -a python3 -I e2e/m8_offline.py
+          '
+      - name: Keep the screenshots and logs of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: offline-check-results
+          path: |
+            e2e-out/**/*.png
+            e2e-out/**/*.log
+          if-no-files-found: ignore
+          retention-days: 7
