@@ -4,7 +4,9 @@ const core = vi.hoisted(() => ({ invoke: vi.fn(), Channel: class {} }));
 vi.mock("@tauri-apps/api/core", () => core);
 
 import {
+  countChats,
   killCommand,
+  listChats,
   loadLocalModel,
   modelLoadInfo,
   previewModelLoadSettings,
@@ -107,5 +109,29 @@ describe("undoing a reply's file changes", () => {
     core.invoke.mockResolvedValue({ restored: [], removed: [], skipped: [] });
     await undoReplyChanges(4, 12);
     expect(core.invoke).toHaveBeenLastCalledWith("undo_reply_changes", { chatId: 4, firstMessageId: 12 });
+  });
+});
+
+// [0.5.0 A6] The chat list asks for as many chats as it shows, and the search box says how many
+// there are.
+describe("the chat list's size", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  it("listChats sends a limit only when it is given, and never when searching", async () => {
+    core.invoke.mockResolvedValue([]);
+    await listChats(null);
+    expect(core.invoke).toHaveBeenLastCalledWith("list_chats", { query: null });
+    await listChats("ferry");
+    expect(core.invoke).toHaveBeenLastCalledWith("list_chats", { query: "ferry" });
+    await listChats(null, 700);
+    expect(core.invoke).toHaveBeenLastCalledWith("list_chats", { query: null, limit: 700 });
+    // The key itself is absent, not a null the app would read as a number.
+    expect(core.invoke.mock.calls.at(0)?.[1]).not.toHaveProperty("limit");
+  });
+
+  it("countChats calls count_chats and gives the number", async () => {
+    core.invoke.mockResolvedValue(734);
+    await expect(countChats()).resolves.toBe(734);
+    expect(core.invoke).toHaveBeenLastCalledWith("count_chats");
   });
 });
