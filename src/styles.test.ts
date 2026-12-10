@@ -236,3 +236,42 @@ describe("a solid danger button (WW2 R2-24)", () => {
     expect(solid.length).toBeGreaterThanOrEqual(8);
   });
 });
+
+// [0.5.0 E1.1] A dialog the app centres on the page is never taller than the window. At 150% in the
+// smallest window the page is 480 x 320: a box that is not as tall as that and has no way to scroll
+// ran off the top and the bottom, and its title, its Close and its last button were out of reach.
+// One rule for every Radix dialog (they are `fixed`), in the base layer, so a dialog that sets its
+// own height (Models, Settings, Shortcuts, a form with its own scroller) wins with its own utility.
+describe("a dialog is never taller than the window (0.5.0 E1.1)", () => {
+  /** The text inside each `@layer base { ... }` of the file, its braces matched. */
+  function baseLayers(): string[] {
+    const found: string[] = [];
+    for (let at = css.indexOf("@layer base {"); at >= 0; at = css.indexOf("@layer base {", at + 1)) {
+      let depth = 0;
+      const from = css.indexOf("{", at);
+      for (let i = from; i < css.length; i++) {
+        if (css[i] === "{") depth += 1;
+        if (css[i] === "}" && --depth === 0) {
+          found.push(css.slice(from + 1, i));
+          break;
+        }
+      }
+    }
+    return found;
+  }
+
+  it("is a window-sized height that scrolls, for every fixed dialog and alert dialog, in the base layer", () => {
+    const rule = /\[role="dialog"\]\.fixed,\s*\[role="alertdialog"\]\.fixed\s*\{([^}]*)\}/.exec(baseLayers().join("\n"));
+    expect(rule, 'a rule for [role="dialog"].fixed and [role="alertdialog"].fixed in an @layer base block').toBeTruthy();
+    expect(rule![1]).toMatch(/max-height:\s*calc\(100vh - 2rem\);/);
+    expect(rule![1]).toMatch(/overflow-y:\s*auto;/);
+  });
+
+  it("leaves the popovers and the inline approval card alone: only a fixed box is held to the window", () => {
+    // Radix's popovers are `role="dialog"` too, and the approval card is an `alertdialog` inside the
+    // chat's flow: neither is positioned on the page, so neither carries `fixed`.
+    const layers = baseLayers().join("\n");
+    expect(layers).not.toMatch(/\[role="dialog"\]\s*\{/);
+    expect(layers).not.toMatch(/\[role="alertdialog"\]\s*\{/);
+  });
+});

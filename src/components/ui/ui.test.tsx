@@ -184,6 +184,19 @@ describe("shared controls", () => {
     await waitFor(() => expect(document.activeElement).toBe(opener));
   });
 
+  // [0.5.0 E1.1] Every fixed dialog is at most the window's height less 1rem each side (styles.css,
+  // `[role="dialog"].fixed` in the base layer). A panel that fills the window from top to bottom
+  // keeps its whole height: it says `max-h-none`, which beats the base layer.
+  it("SlideOver fills the window's height, outside the window-sized dialog rule", () => {
+    render(
+      <SlideOver open onOpenChange={() => {}} title="Details" width="half">
+        <p>Body</p>
+      </SlideOver>,
+    );
+    const classes = screen.getByRole("dialog", { name: "Details" }).className.split(/\s+/);
+    expect(classes).toEqual(expect.arrayContaining(["fixed", "inset-y-0", "max-h-none"]));
+  });
+
   it("UiProviders lets a Tip render inside a dialog with no other provider, as App's first-run branch does", async () => {
     render(
       <UiProviders>
