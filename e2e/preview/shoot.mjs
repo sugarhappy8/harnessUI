@@ -1745,6 +1745,75 @@ for (const size of TALK_SIZES) {
 }
 for (const screen of SCREENS) if (screen.id.startsWith("e21-")) NOT_STUDIO.add(screen.id);
 
+// [0.5.0 B18.1] Models -> Installed (`?cantopen=1`: the first model is a catalog model, the third one
+// has a very long file name): each row is titled by its model's name, with only the size and what
+// it can do beside it, and the file's own facts under Details. `y18-installed-*`: the first row's
+// Details open, beside two shut ones. `y18-installed-long-*`: the third row's Details open, a
+// 75-letter file name that must wrap inside the row. At the three sizes: `--only 'y18-*'`. With
+// --strict a run throws when the screen is not what it says (no catalog name for the first row,
+// a quantization or a file name beside a size, a fold that is not open, text cut off at a side of
+// the dialog): that is a failed screen (r.error). Without it the screen is shot as it is, so the
+// same screen can be taken on a build from before the change (the "before" run). Not Studio's own
+// screens: no body-share rule.
+for (const size of TALK_SIZES) {
+  for (const which of ["", "long-"]) {
+    SCREENS.push({
+      id: `y18-installed-${which}${size.tag}`,
+      name: `y18-installed-${which}${size.tag}`,
+      viewport: size.viewport,
+      run: async (page) => {
+        await open(page, "cantopen=1");
+        await openChat(page, "Refactor the download queue");
+        await settle(page, 600);
+        await openModelsDialog(page);
+        await page.getByRole("button", { name: /^Delete / }).first().waitFor();
+        await settle(page, 600);
+        // The row whose Details is opened: the first (a catalog model), or the third (a long name).
+        // Found by its Delete button, which a build from before the change has as well.
+        const rows = page.getByRole("dialog", { name: "Models" }).locator("li:has(button[aria-label^='Delete '])");
+        const row = rows.nth(which ? 2 : 0);
+        // A build from before the change has no Details: the screen is shot as it is.
+        if ((await row.locator("[data-model-details]").count()) > 0) {
+          await row.locator("[data-model-details] summary").click();
+          await settle(page, 300);
+        }
+        await row.scrollIntoViewIfNeeded();
+        await settle(page, 300);
+        if (!STRICT) return;
+        const seen = await page.evaluate(() => {
+          const dialog = document.querySelector("[role='dialog']");
+          const box = dialog.getBoundingClientRect();
+          const list = [...dialog.querySelectorAll("li:has([data-model-name])")];
+          return {
+            titles: list.map((li) => li.querySelector("[data-model-name]").textContent),
+            beside: list.map((li) => li.querySelector("[data-model-badges]")?.textContent ?? ""),
+            open: list.map((li) => !!li.querySelector("[data-model-details]")?.open),
+            facts: list.map((li) => li.querySelector("[data-model-details]")?.textContent ?? ""),
+            cut: list.some((li) => {
+              const d = li.querySelector("[data-model-details]");
+              if (!d) return false;
+              const r = d.getBoundingClientRect();
+              return r.left < box.left || r.right > box.right;
+            }),
+          };
+        });
+        if (seen.titles[0] !== "Qwen3 8B") throw new Error(`the first row should be titled Qwen3 8B, found: ${seen.titles[0]}`);
+        if (seen.beside.some((b) => /Q\d|\.gguf|GGUF|\//.test(b))) {
+          throw new Error(`a file's facts are beside a size: ${seen.beside.join(" | ")}`);
+        }
+        const at = which ? 2 : 0;
+        if (!seen.open[at]) throw new Error("the row's Details is not open");
+        if (seen.open.filter(Boolean).length !== 1) throw new Error("more than one Details is open");
+        if (!/tokens, about/.test(seen.facts[at]) || !/\.gguf/.test(seen.facts[at])) {
+          throw new Error(`Details is missing the file name or the token count: ${seen.facts[at]}`);
+        }
+        if (seen.cut) throw new Error("Details is cut off at a side of the dialog");
+      },
+    });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("y18-")) NOT_STUDIO.add(screen.id);
+
 // [0.5.0 E8.3] Settings -> Browser, the browser downloaded for the agent, at the three sizes. The mock
 // installs an older build than the app comes with (`?browser=old`, the default: 150.0.0.0 against
 // 157.0.8103.50), so the page says it is out of date and offers *Download the new version*:

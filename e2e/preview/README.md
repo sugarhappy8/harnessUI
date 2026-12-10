@@ -368,6 +368,23 @@ smallest window at 150%, 480x320) its sentence is cut with an ellipsis and share
 button, as the gate's buttons do, and the `toolsrefused` state of the `e1-zoom150-*` screens above
 fails when the messages are left under 32 px or the message box is cut off at the window's edge.
 
+## Models → Installed rows (0.5.0)
+
+Each row of *Models → Installed* is titled by its model's name (B18.1): a catalog model by its
+catalog name, any other by its file name. Beside the size sit only what the model can do (*tools*,
+*thinking*, *vision*, *remembers about N words*). The file name, repository, quantization, exact
+token count, *uses part of itself at a time* and *imported* are under a *Details* fold on the row,
+shut until it is pressed. `?cantopen=1` gives the first model its catalog name (*Qwen3 8B*) and
+adds a third row with a 75-letter file name; the second row keeps its file name as its title. The
+`y18-installed-*` screens of `shoot.mjs` open Models on Installed and press the first row's
+*Details* (`y18-installed-1200`, `-1024`, `-720`); the `y18-installed-long-*` screens press the
+third row's, whose file name must fit or wrap inside the row (`y18-installed-long-1200`, `-1024`,
+`-720`). At 1200x800, 1024x768 and 720x480: `--only 'y18-*'`. With `--strict` a screen fails when the
+first row is not titled *Qwen3 8B*, a quantization or file name sits beside a size, the pressed
+*Details* is not open (or another one is), it lacks the file name or the token count, or it is cut
+off at a side of the dialog. Without `--strict` a screen is shot as it is, so the same screens can be
+taken from a build from before the change (a "before" run, where no row has a *Details*).
+
 ## The browser downloaded for the agent (0.5.0)
 
 *Settings → Browser → A browser for the agent*, on a Mac. `?browser=old` (the default) has a build
