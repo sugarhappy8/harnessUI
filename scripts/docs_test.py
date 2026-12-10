@@ -2046,7 +2046,7 @@ class AllowAllStatesItsLimits(unittest.TestCase):
         bullet = spec_bullet("SECURITY.md", "- **Allow all** (0.0.4)")
         self.assertIn(self.KEY, bullet)
         self.assertIn(self.GAP, bullet)
-        self.assertIn(self.STILL_ASKS, bullet)
+        self.assertIn(flat(self.ADDRESS_USER), flat(bullet))
         self.assertIn("not a sandbox", bullet)
         # The summary no longer says, without limits, that sending data out asks.
         self.assertNotIn("sending data out", bullet)
@@ -2081,6 +2081,63 @@ class AllowAllStatesItsLimits(unittest.TestCase):
         line = paragraph(read("README.md").splitlines(), "- **Allow all (0.0.4).**")
         self.assertNotIn(self.OVERPROMISE, line)
         self.assertIn(self.GAP, line)
+
+    # What counts as a web address: a word of its own that holds `://`. A word that starts
+    # with `-` is read as an option (`flag_name` in allow_all.rs) before the address test, so
+    # `--url=https://example.com` gets no card; the docs must not promise one.
+    ADDRESS_USER = (
+        "a network program, a share, or a web address written with `://` as a word of its own "
+        "(an address inside an option such as `--url=https://...` is not seen)"
+    )
+    ADDRESS_ARCH = "a web address is a word that holds `://` and does not start with `-`"
+    OPTION_ARCH = "`--url=https://example.com` is read as an option and does not ask"
+    OLD_ADDRESS = "an address written with `://`, such as `https://`"
+
+    def test_the_address_note_names_the_option_case(self):
+        security = flat(spec_bullet("SECURITY.md", "- **Allow all** (0.0.4)"))
+        readme = paragraph(read("README.md").splitlines(), "- **Allow all (0.0.4).**")
+        for name, text in (("SECURITY.md", security), ("README.md", readme)):
+            with self.subTest(doc=name):
+                self.assertIn(self.ADDRESS_USER, text)
+                # The note sits next to "web address", not after "a share".
+                self.assertNotIn(self.OLD_ADDRESS, text)
+        limits = paragraph(architecture(), "Limits to state plainly (1.4):")
+        self.assertIn(self.ADDRESS_ARCH, limits)
+        self.assertIn(self.OPTION_ARCH, limits)
+        self.assertNotIn("a web address is a word that holds `://` (", limits)
+        known = flat(read("CHANGELOG.md"))
+        self.assertIn("or a web address written as a word of its own", known)
+
+    def test_the_names_the_limits_cite_are_in_the_code(self):
+        limits = paragraph(architecture(), "Limits to state plainly (1.4):")
+        code = read("crates/policy/src/allow_all.rs")
+        for name in ("NETWORK_PROGRAMS", "GIT_NETWORK"):
+            with self.subTest(name=name):
+                self.assertIn(f"`{name}`", limits)
+                self.assertRegex(code, rf"(?m)^const {name}: &\[&str\] =")
+        # The option test comes before the address test: a word starting with `-` is a flag.
+        self.assertIn("if let Some(rest) = arg.strip_prefix('-')", code)
+        test = "rule8_plain_local_commands_are_allowed_also_after_untrusted_content"
+        self.assertIn(f"`{test}`", limits)
+        tests = read("crates/policy/src/allow_all/tests.rs")
+        found = re.search(rf"fn {test}\(\) \{{(.*?)\n\}}\n", tests, re.S)
+        self.assertIsNotNone(found, f"allow_all/tests.rs: no fn {test}")
+        body = found.group(1)
+        # Every command the paragraph says that test holds is one of its rows.
+        for row in ("python script.py", "./run.sh", "npm install", "pip install requests",
+                    "npx vitest run", "make", "cargo test --workspace"):
+            with self.subTest(row=row):
+                self.assertIn(f"`{row}`", limits)
+                self.assertIn(f'"{row}"', body)
+        self.assertIn("(`./tool`)", limits)
+        security = flat(spec_bullet("SECURITY.md", "- **Allow all** (0.0.4)"))
+        self.assertIn("using tools from added servers", security)
+
+    def test_architecture_13_5_d9_is_about_ask_first(self):
+        text = paragraph(architecture(), "**It can use permissions already granted.**")
+        self.assertIn("In Ask first, D9 closes the common routes: after untrusted content enters a turn, outbound actions ask.", text)
+        self.assertIn("Allow all asks only what its describers mark as `network` (13.3 above).", text)
+        self.assertNotIn(". D9 closes the common routes", text)
 
     def test_the_0_5_0_changelog_states_the_gap(self):
         heading = [line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.5.0 (")]

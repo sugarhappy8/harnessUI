@@ -107,7 +107,8 @@ and in *Settings → Permissions*, and no tool or model output can reach it.
   outside content in the same turn (a web page, an attachment, a tool result; a turn lasts
   until you send your next message), going to another site in the browser, typing into a
   web page, using tools from added servers and a command that names a network program, a
-  web address or a share (an address written with `://`, such as `https://`) still ask.
+  share, or a web address written with `://` as a word of its own (an address inside an
+  option such as `--url=https://...` is not seen) still ask.
   It does not see what a script or a build does once it runs: a script the model wrote,
   `npm install`, `make` or `cargo test` can still send data out without a card. Since
   0.0.6, starting Claude Code, Codex or a similar coding assistant asks too, from the
