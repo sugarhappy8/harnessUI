@@ -726,7 +726,10 @@ for (const size of TALK_SIZES) {
       await page.getByRole("button", { name: "Models" }).click();
       await settle(page, 900);
       const box = await page.getByRole("button", { name: "Close models" }).boundingBox();
-      if (!box || box.y < 0 || box.y + box.height > size.viewport.height) throw new Error("Close models is off-screen");
+      if (!box) throw new Error("Close models is not visible");
+      if (box.y < 0 || box.y + box.height > size.viewport.height) {
+        throw new Error(`Close models is off-screen: top ${Math.round(box.y)}, bottom ${Math.round(box.y + box.height)}, window ${size.viewport.height} px high`);
+      }
     },
   });
 }
