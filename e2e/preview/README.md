@@ -358,6 +358,23 @@ first row is not titled *Qwen3 8B*, a quantization or file name sits beside a si
 off at a side of the dialog. Without `--strict` a screen is shot as it is, so the same screens can be
 taken from a build from before the change (a "before" run, where no row has a *Details*).
 
+## The browser downloaded for the agent (0.5.0)
+
+*Settings → Browser → A browser for the agent*, on a Mac. `?browser=old` (the default) has a build
+older than the app's installed (150.0.0.0 against 157.0.8103.50), so the card says "The agent's
+browser is out of date (...)" and has *Download the new version*. `?browser=current` has the pinned
+build installed and the card says nothing about it. `?browser=none` has nothing downloaded and no
+browser found, which is the first download's offer. A press on the button moves a pretend download
+by itself in about a second, then installs the pinned build and the card says "The new browser is
+ready."; `&browserdownload=hold` stops it at 40% until `window.__preview.finishBrowserDownload()`
+is called (or Stop is pressed). `browser_status`, `download_agent_browser`,
+`cancel_agent_browser_download`, `remove_agent_browser`, `set_browser_settings` and
+`choose_browser_path` are answered by `mock/ipc.ts`. The `e83-browser-*` screens of `shoot.mjs` take
+the card at the top of the page, as it opens (`e83-browser-old-1200`, `-1024`, `-720`), with the
+download held (`e83-browser-downloading-*`), once it is done (`e83-browser-done-*`) and with the
+current build (`e83-browser-current-*`), at 1200x800, 1024x768 and 720x480: `--only 'e83-*'`. A
+build without the button (a "before" run) shows its own paragraph about the newer build instead.
+
 ## Run it
 
 From the repo, with `node_modules` installed:
