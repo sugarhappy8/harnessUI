@@ -87,12 +87,12 @@ pub enum Unavailable {
 /// Whether confined children can be relied on: the self-test.
 ///
 /// On macOS it runs `/usr/bin/true` and a `zsh -f` that writes one word into a fresh
-/// temporary folder, both confined to that folder with the real profile and no network,
-/// through the same rewrite step as every confined spawn, each with a 5-second limit. Ok
-/// when both end with 0 and the word arrived. An Ok is kept for the app's life; a failure for
-/// one minute, after which the next call tries again. The first call can take a few seconds:
-/// from async code call it through `spawn_blocking`. Elsewhere it answers
-/// [`Unavailable::NotOnThisSystem`].
+/// temporary folder, both confined to that folder (with one never-write file in it) with the
+/// real profile and no network, through the same rewrite step as every confined spawn, each
+/// with a 5-second limit. Ok when both end with 0 and the word arrived. An Ok is kept for the
+/// app's life; a failure for one minute, after which the next call tries again. The first
+/// call can take a few seconds: from async code call it through `spawn_blocking`. Elsewhere
+/// it answers [`Unavailable::NotOnThisSystem`].
 pub fn confinement_available() -> Result<(), Unavailable> {
     #[cfg(target_os = "macos")]
     {

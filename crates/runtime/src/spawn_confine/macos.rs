@@ -196,6 +196,13 @@ pub(crate) const SELF_TEST_LIMIT: Duration = Duration::from_secs(5);
 #[cfg(target_os = "macos")]
 pub(crate) const PROBE_FILE: &str = "probe";
 
+/// A never-write file beside [`PROBE_FILE`], never made. It gives the self-test's profile the
+/// rules on never-write paths and on the folders above them, so a macOS that refused those
+/// rules (and with them every confined command that has a never-write path) fails the
+/// self-test too.
+#[cfg(target_os = "macos")]
+const CLOSED_FILE: &str = "closed";
+
 /// How much of a failed run's stderr goes into the answer.
 #[cfg(target_os = "macos")]
 const SAID_LIMIT: u64 = 2048;
@@ -230,10 +237,11 @@ fn write_probe(folder: &Path) -> (PathBuf, Vec<OsString>) {
     )
 }
 
-/// Runs `probes` one after another, each confined to one fresh temporary folder with the
-/// profile `profile` makes and no network, through [`rewrite`], each within `limit` (a run
-/// past it is ended with its process group and counts as a failure). Ok when every run ended
-/// with 0 and the folder's [`PROBE_FILE`] holds `ok`.
+/// Runs `probes` one after another, each confined to one fresh temporary folder (with
+/// [`CLOSED_FILE`] in it never to be written) with the profile `profile` makes and no
+/// network, through [`rewrite`], each within `limit` (a run past it is ended with its process
+/// group and counts as a failure). Ok when every run ended with 0 and the folder's
+/// [`PROBE_FILE`] holds `ok`.
 ///
 /// It works on a thread of its own with a runtime of its own, so it can be called from any
 /// thread, also one inside a Tokio runtime (where blocking on a second runtime would panic).
@@ -293,7 +301,7 @@ async fn run_probe(
     let name = program.display().to_string();
     let confinement = Confinement {
         write: vec![folder.to_path_buf()],
-        never_write: Vec::new(),
+        never_write: vec![folder.join(CLOSED_FILE)],
         network: Network::Off,
     };
     let spec = SpawnSpec::new(&program, folder)
@@ -1295,8 +1303,20 @@ mod tests {
             profile(&one),
             "the write rule is there to take out"
         );
-        let broken: [&(dyn Fn(&Shape) -> String + Sync); 3] =
-            [&garbage, &starts_nothing, &writes_nothing];
+        // A macOS that refused the rules on never-write paths and the folders above them
+        // would refuse every confined command that has one: the self-test has one as well,
+        // so it fails too instead of passing.
+        let refuses_never_write_rules = |shape: &Shape| {
+            profile(shape)
+                .replace("(param \"N", "(no-such-parameter \"N")
+                .replace("(param \"P", "(no-such-parameter \"P")
+        };
+        let broken: [&(dyn Fn(&Shape) -> String + Sync); 4] = [
+            &garbage,
+            &starts_nothing,
+            &writes_nothing,
+            &refuses_never_write_rules,
+        ];
         for (i, broken) in broken.into_iter().enumerate() {
             let answer = self_test(broken, &real_probes(), SELF_TEST_LIMIT);
             assert!(
