@@ -808,6 +808,72 @@ for (const { tag, platform } of SHEET_PLATFORMS) {
 }
 for (const screen of SCREENS) if (screen.id.startsWith("y20-")) NOT_STUDIO.add(screen.id);
 
+// [0.5.0 A6] The chat list past its first 500 chats. `?chats=734` makes the mock hold that many
+// (mock/data.ts), so the sidebar asks for 500, says "Search 734 chats" in the search box, and ends
+// its list with *Show older chats*. Each press adds 200: the second one brings the last of them,
+// and the row goes. Shot as Windows ("Ctrl+K") and as a Mac ("⌘K", set as y20-shortcuts sets it)
+// at the three sizes. `--only 'a6-*'` takes all nine.
+/** The chat list (`nav`, the part of the sidebar that scrolls) at its end. */
+const chatListToEnd = (page) =>
+  page.getByRole("navigation", { name: "Chat history" }).evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+const A6_SCREENS = [
+  {
+    id: "a6-older",
+    platform: "Win32",
+    run: async (page) => {
+      await open(page, "chats=734");
+      await page.locator("[data-show-older]").waitFor();
+      await chatListToEnd(page);
+      await settle(page, 400);
+    },
+  },
+  {
+    id: "a6-older-mac",
+    platform: "MacIntel",
+    run: async (page) => {
+      await open(page, "chats=734");
+      await page.locator("[data-show-older]").waitFor();
+      await chatListToEnd(page);
+      await settle(page, 400);
+    },
+  },
+  {
+    id: "a6-all",
+    platform: "Win32",
+    run: async (page) => {
+      await open(page, "chats=734");
+      // 500 -> 700 -> all 734: the row is still there after the first press, and gone after the second.
+      for (const rows of [700, 734]) {
+        await chatListToEnd(page);
+        await page.locator("[data-show-older]").click();
+        await page.waitForFunction(
+          (n) => document.querySelectorAll("[data-chat-row]").length === n,
+          rows,
+        );
+      }
+      await page.locator("[data-show-older]").waitFor({ state: "detached" });
+      // The pointer is still where the row was; take it off so the last chat does not show as hovered.
+      await page.mouse.move(1, 1);
+      await chatListToEnd(page);
+      await settle(page, 400);
+    },
+  },
+];
+for (const state of A6_SCREENS) {
+  for (const size of TALK_SIZES) {
+    SCREENS.push({
+      id: `${state.id}-${size.tag}`,
+      name: `${state.id}-${size.tag}`,
+      viewport: size.viewport,
+      platform: state.platform,
+      run: state.run,
+    });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("a6-")) NOT_STUDIO.add(screen.id);
+
 // [0.5.0 F3.3] Settings -> General -> Model catalog after Refresh catalog finds a release whose
 // catalog is made for a newer harnessUI (`?catalog=newer-app`), at the three sizes: the refusal's
 // two sentences in the notice under the button, scrolled into view. `--only 'f3-catalog-*'`.

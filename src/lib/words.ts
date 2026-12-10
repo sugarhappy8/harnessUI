@@ -1212,8 +1212,14 @@ export const SIDEBAR_WORDS = {
   newChat: (mac: boolean) => `New chat (${shortcut("Mod+N", mac)})`,
   models: (mac: boolean) => `Models (${shortcut("Mod+M", mac)})`,
   settings: (mac: boolean) => `Settings (${shortcut("Mod+,", mac)})`,
-  /** The search box's placeholder. A6 replaces it with one that counts the chats. */
-  searchFor: (mac: boolean) => `Search chats (${shortcut("Mod+K", mac)})`,
+  /** [0.5.0 A6] The search box's placeholder, with the number of chats when it is known: "Search
+   *  734 chats (Ctrl+K)", "Search 734 chats (⌘K)" on a Mac, "Search 1,234 chats (Ctrl+K)". */
+  search: (total: number | null, mac: boolean) =>
+    total === null
+      ? `Search chats (${shortcut("Mod+K", mac)})`
+      : `Search ${count(total)} ${total === 1 ? "chat" : "chats"} (${shortcut("Mod+K", mac)})`,
+  /** [0.5.0 A6] The row at the end of a full chat list: it loads 200 older chats. */
+  showOlder: "Show older chats",
 } as const;
 
 /** The sidebar button's name, with how many runs are working ("Studio (2 working)"). */

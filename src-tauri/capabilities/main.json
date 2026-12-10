@@ -27,6 +27,7 @@
     "clipboard-manager:allow-write-text",
     "allow-app-info",
     "allow-list-chats",
+    "allow-count-chats",
     "allow-create-chat",
     "allow-get-chat",
     "allow-rename-chat",
