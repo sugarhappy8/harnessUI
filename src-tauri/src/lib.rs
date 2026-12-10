@@ -142,6 +142,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             chat::list_chats,
+            chat::count_chats,
             chat::create_chat,
             chat::get_chat,
             chat::rename_chat,
