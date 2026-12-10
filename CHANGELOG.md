@@ -31,6 +31,7 @@ All notable changes, by milestone. Dates are UTC.
 - **Talk's word list is a guess until a real microphone has tried it.** The list of words Talk drops from a short sound was chosen by reading, not by speaking into a microphone. A real *Okay* is still dropped, now with the notice; a list word heard over the reply also shows the notice, since the list drops it. Nobody has said *Okay* to Talk on a real machine yet.
 - **A copy needs free space of twice the chat file's size.** The copy is made only when the disk has at least twice the size of `app.db` and its `-wal` file free. With less room the copy is skipped, the log says so, and the update goes ahead without it.
 - **The chat file never shrinks.** Deleting chats does not make `app.db` smaller: the space they used stays inside it.
+- **The start-up box has not been tried on Windows yet.** Its words and buttons are checked by tests in the code. The check on Windows is the owner's to do: what the box looks like, Explorer after *Open logs folder*, and Task Manager after *Quit*.
 
 ## 0.4.1 (2026-12-09)
 
