@@ -746,7 +746,10 @@ describe("a reply that waits for an approval (WW2 R2-18)", () => {
     expect(status()).not.toBeNull();
     expect(status()!.getAttribute("aria-live")).toBe("polite");
     expect(status()!.textContent).toBe("");
-    expect(document.querySelector("[aria-busy='true']")).not.toBeNull();
+    // [0.5.0 A5] The reply is being written (Stop is offered), and nothing marks the chat busy any
+    // more: the messages are not a live region, so there is none for the status to stand outside.
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(document.querySelector("[aria-busy='true']")).toBeNull();
     const typing = box();
     typing.focus();
     act(() => useApp.setState({ approvals: [approval("a1", 1)] }));
