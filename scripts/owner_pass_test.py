@@ -3,7 +3,8 @@
 
 They check that every numbered item and checkbox of the owner checklists gets one row with a
 unique id, that the id names the checklist and the section, that a table with an answer in it
-is never overwritten (exit 2, file unchanged), and that the three real checklists parse.
+is never overwritten (exit 2, file unchanged), that the three real checklists parse, and that
+the written file starts with its "How to answer" block and the order of the pass (F2.2).
 
     python3 -I scripts/owner_pass_test.py
 
@@ -43,10 +44,23 @@ Intro text that is not an item.
 """
 
 
+# The first words under the title of the written file. Typed out here, not read from the script,
+# so that rewording it by accident fails a test.
+HOW_TO_ANSWER = "How to answer: write PASS, FAIL, or SKIP:<reason> in the Windows and Mac columns."
+
+
 def quiet(call):
     """Run a call with its printed messages hidden; return what it returned."""
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         return call()
+
+
+def real_rows():
+    """The rows of the three real checklists, in table order."""
+    rows = []
+    for version, path in op.CHECKLISTS:
+        rows += op.checklist_rows(version, path.read_text(encoding="utf-8"))
+    return rows
 
 
 class TheRows(unittest.TestCase):
@@ -118,6 +132,106 @@ class TheTableRows(unittest.TestCase):
         self.assertEqual(op.cells("| a | b"), ["a", "b"])
         self.assertEqual(op.cells("a | b |"), ["a", "b"])
         self.assertEqual(op.cells("| a | b \\| c |"), ["a", "b \\| c"])
+
+
+class TheHeader(unittest.TestCase):
+    """The words above the table: how to answer, then the order of the pass (F2.2)."""
+
+    def written(self):
+        """The lines of the file the script writes from the three real checklists."""
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "owner-pass.md"
+            self.assertEqual(quiet(lambda: op.run(out)), 0)
+            return out.read_text(encoding="utf-8").splitlines()
+
+    def above_the_table(self):
+        """The written lines before the table's column names."""
+        lines = self.written()
+        return lines[: next(i for i, line in enumerate(lines) if line.startswith("| Id |"))]
+
+    def groups(self):
+        """The text of each `- Group N` note above the table, by N: its line and its indented lines."""
+        found, current = {}, None
+        for line in self.above_the_table():
+            match = re.match(r"- Group (\d)\b", line)
+            if match:
+                current = match.group(1)
+                found[current] = [line]
+            elif current and line.startswith(" "):
+                found[current].append(line)
+            else:
+                current = None
+        return {number: "\n".join(text) for number, text in found.items()}
+
+    def test_the_how_to_answer_block_is_at_the_top_of_the_written_file(self):
+        lines = self.written()
+        self.assertTrue(lines[0].startswith("# "), "the title is the first line")
+        self.assertEqual(lines[1], "")
+        self.assertEqual(lines[2], HOW_TO_ANSWER, "the block is the first thing under the title")
+
+    def test_the_how_to_answer_block_does_not_depend_on_the_rows(self):
+        for rows in (op.checklist_rows("0.9.9", FIXTURE), []):
+            self.assertEqual(op.render(rows).splitlines()[2], HOW_TO_ANSWER)
+
+    def test_the_three_groups_follow_the_block_in_order_before_the_table(self):
+        above = self.above_the_table()
+        self.assertIn(HOW_TO_ANSWER, above)
+        numbers = [m.group(1) for m in (re.match(r"- Group (\d)\b", line) for line in above) if m]
+        self.assertEqual(numbers, ["1", "2", "3"])
+        first_group = next(i for i, line in enumerate(above) if line.startswith("- Group 1"))
+        self.assertGreater(first_group, above.index(HOW_TO_ANSWER))
+
+    def test_group_one_names_its_first_week_items(self):
+        one = self.groups().get("1", "")
+        for words in (
+            "Voice", "0.4.0 to 0.4.1", "Refresh catalog", "Applications folder", "Studio", "RX 9070 XT",
+            "Computer use", "CUDA", "ROCm", "picture", "SKIP", "`007-computer-`", "`010-local-real-`",
+        ):
+            self.assertIn(words, one)
+
+    def test_groups_two_and_three_name_their_rows_and_never_ask_for_a_key(self):
+        groups = self.groups()
+        for words in ("`006-windows-`", "`006-mac-`", "`006-either-`"):
+            self.assertIn(words, groups.get("2", ""))
+        three = groups.get("3", "")
+        for words in ("`007-`", "`010-`", "SKIP", "Never paste a key"):
+            self.assertIn(words, three)
+
+    def test_the_notes_name_only_real_rows_and_leave_no_row_out(self):
+        notes = "\n".join(self.above_the_table())
+        named = re.findall(r"`(0\d\d-[a-z0-9-]*)`", notes)
+        ids = [row.id for row in real_rows()]
+        self.assertTrue(named, "the notes name the rows of each group by their ids")
+        for prefix in named:
+            self.assertTrue(any(i.startswith(prefix) for i in ids), f"no row id begins {prefix}")
+        for row_id in ids:
+            self.assertTrue(any(row_id.startswith(prefix) for prefix in named), f"{row_id} is in no group")
+
+    def test_every_file_the_notes_name_exists_and_every_item_without_a_row_has_an_id(self):
+        notes = "\n".join(self.above_the_table())
+        for path in re.findall(r"`([\w./-]+\.md)`", notes):
+            self.assertTrue((op.ROOT / path).is_file(), f"the notes name {path}, which is not there")
+        one = self.groups().get("1", "")
+        for row_id in ("g1-voice", "g1-update", "g1-cuda", "g1-rocm", "g1-drop"):
+            self.assertIn(f"`{row_id}`", one)
+
+    def test_the_words_of_the_header_are_not_an_answer(self):
+        # The header says PASS, FAIL and SKIP in plain lines. None of them may protect the file.
+        self.assertFalse(op.has_answer(op.render(real_rows())))
+        self.assertFalse(op.has_answer(op.render(op.checklist_rows("0.9.9", FIXTURE))))
+        self.assertFalse(any(line.lstrip().startswith("|") for line in self.above_the_table()))
+
+    def test_a_written_file_with_an_answer_is_still_never_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "owner-pass.md"
+            self.assertEqual(quiet(lambda: op.run(out)), 0)
+            lines = out.read_text(encoding="utf-8").splitlines()
+            first = next(i for i, line in enumerate(lines) if line.startswith("| 006-windows-1 |"))
+            lines[first] = lines[first].replace("| | | | |", "| PASS | | | |", 1)
+            out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            before = out.read_bytes()
+            self.assertEqual(quiet(lambda: op.run(out)), 2)
+            self.assertEqual(out.read_bytes(), before)
 
 
 class TheFile(unittest.TestCase):
