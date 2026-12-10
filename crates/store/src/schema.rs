@@ -1322,13 +1322,26 @@ mod tests {
             .expect("rows")
     }
 
-    /// Brings `conn` up to the latest schema, version 5.
+    /// The schema version of `conn`.
+    fn user_version(conn: &rusqlite::Connection) -> i64 {
+        conn.pragma_query_value(None, "user_version", |r| r.get(0))
+            .expect("user_version")
+    }
+
+    /// The version a database has once every step of [`MIGRATIONS`] has run.
+    fn latest_version() -> i64 {
+        i64::try_from(MIGRATIONS.len()).expect("the number of steps")
+    }
+
+    /// Brings `conn` up to the latest schema, the last step of [`MIGRATIONS`].
     fn migrate_to_latest(conn: &mut rusqlite::Connection) {
-        MIGRATIONS.to_latest(conn).expect("version 5");
-        let version: i64 = conn
-            .pragma_query_value(None, "user_version", |r| r.get(0))
-            .expect("user_version");
-        assert_eq!(version, 5);
+        MIGRATIONS.to_latest(conn).expect("the latest version");
+        assert_eq!(user_version(conn), latest_version());
+    }
+
+    /// The five steps 0.3.x and 0.4.x knew. Version 5, Voice's tables, is the last of them.
+    fn to_v5() -> Migrations {
+        MIGRATIONS.first(5)
     }
 
     /// [studio 0.2.0] Version 4 rebuilds `gen_models` with a recipe per model: every row
@@ -1481,14 +1494,24 @@ mod tests {
         assert_eq!(store.list_gen_models().await.expect("list"), models);
     }
 
+    /// A database one step past the newest this app knows is refused as too new, with both
+    /// versions, and nothing in it is changed.
     #[test]
-    fn a_database_newer_than_v5_is_refused() {
+    fn a_database_newer_than_the_app_is_refused() {
         let mut conn = rusqlite::Connection::open_in_memory().expect("open");
-        conn.pragma_update(None, "user_version", 6).expect("pragma");
+        let newer = latest_version() + 1;
+        conn.pragma_update(None, "user_version", newer)
+            .expect("pragma");
         assert!(matches!(
             MIGRATIONS.to_latest(&mut conn),
-            Err(MigrationError::TooNew { found: 6, known: 5 })
+            Err(MigrationError::TooNew { found, known })
+                if found == newer && known == latest_version()
         ));
+        assert_eq!(user_version(&conn), newer);
+        assert_eq!(
+            whole_schema(&conn),
+            Vec::<Vec<rusqlite::types::Value>>::new()
+        );
     }
 
     /// The four steps 0.2.x knew.
@@ -1617,7 +1640,8 @@ mod tests {
     const VOICE_TABLES: [&str; 3] = ["voice_clips", "voice_models", "voices"];
 
     /// [voice 0.3.0] Version 5 adds Voice's three tables to a database 0.2.x left, in one
-    /// step, and keeps every row of every other table as it was.
+    /// step, and keeps every row of every other table as it was. The steps after it then
+    /// take the database on to the latest version.
     #[test]
     fn v5_adds_the_voice_tables_to_a_version_4_database() {
         let mut conn = at_v4_with_rows();
@@ -1632,13 +1656,12 @@ mod tests {
                 "{table} at version 4"
             );
         }
-        let version: i64 = conn
-            .pragma_query_value(None, "user_version", |r| r.get(0))
-            .expect("user_version");
-        assert_eq!(version, 4);
-        assert_eq!(MIGRATIONS.len(), 5, "one step from version 4");
+        assert_eq!(user_version(&conn), 4);
+        let to_v5 = to_v5();
+        assert_eq!(to_v5.len(), 5, "one step from version 4");
 
-        migrate_to_latest(&mut conn);
+        to_v5.to_latest(&mut conn).expect("version 5");
+        assert_eq!(user_version(&conn), 5);
 
         let mut after = every_table(&conn);
         for table in VOICE_TABLES {
@@ -1650,15 +1673,16 @@ mod tests {
         }
         assert_eq!(after, before, "every other table is as it was");
         // Opened again, nothing more to do.
-        MIGRATIONS
-            .to_latest(&mut conn)
-            .expect("already at version 5");
+        to_v5.to_latest(&mut conn).expect("already at version 5");
+        assert_eq!(user_version(&conn), 5);
         assert_eq!(every_table(&conn).len(), before.len() + VOICE_TABLES.len());
+
+        migrate_to_latest(&mut conn);
     }
 
     /// [voice 0.3.0] A database 0.1.x left takes version 4 first (each installed model gets
     /// its recipe, the LoRA table is added) and then version 5, and ends exactly where a
-    /// database upgraded one release at a time ends.
+    /// database upgraded one release at a time ends, at version 5 and at the latest version.
     #[test]
     fn a_version_3_database_upgrades_through_v4_then_v5() {
         let rows = [
@@ -1675,7 +1699,8 @@ mod tests {
         );
         assert!(!table_exists(&conn, "gen_loras"));
 
-        migrate_to_latest(&mut conn);
+        to_v5().to_latest(&mut conn).expect("version 5");
+        assert_eq!(user_version(&conn), 5);
 
         // Version 4's work: the same models, each with its recipe, and the LoRA table.
         assert_eq!(
@@ -1702,10 +1727,16 @@ mod tests {
         assert!(before.remove("gen_models").is_some() && after.remove("gen_models").is_some());
         assert_eq!(after, before, "every other table is as it was");
 
-        // The same database upgraded by 0.2.x first, then by this version.
+        // The same database upgraded by 0.2.x first, then by 0.3.x.
         let mut stepwise = at_v3_with_rows(&rows);
         add_rows_of_every_earlier_table(&stepwise);
         TO_V4.to_latest(&mut stepwise).expect("version 4");
+        to_v5().to_latest(&mut stepwise).expect("version 5");
+        assert_eq!(every_table(&conn), every_table(&stepwise));
+        assert_eq!(whole_schema(&conn), whole_schema(&stepwise));
+
+        // Both on to the latest version, where they still end alike.
+        migrate_to_latest(&mut conn);
         migrate_to_latest(&mut stepwise);
         assert_eq!(every_table(&conn), every_table(&stepwise));
         assert_eq!(whole_schema(&conn), whole_schema(&stepwise));
