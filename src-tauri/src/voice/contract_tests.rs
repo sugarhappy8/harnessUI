@@ -21,7 +21,7 @@ use crate::voice::dto::{
     VoiceClipState, VoiceClipsPage, VoiceEngineStatus, VoiceFilesInspection, VoiceModel,
     VoiceModels, VoicePair, VoiceRepoDetail, VoiceSearchResult,
 };
-use crate::voice::prefs::{RunOn, VoicePrefs, VoicePrefsPatch};
+use crate::voice::prefs::{RunOn, TalkPause, VoicePrefs, VoicePrefsPatch};
 
 const CONTRACT: &str = include_str!("../../../src/components/voice/contract.json");
 
@@ -310,6 +310,7 @@ fn prefs(run_on: RunOn, voice: VoiceChoice, model: Option<&str>) -> VoicePrefs {
         read_speed: 1.25,
         keep_loaded_minutes: 5,
         run_on,
+        talk_pause: TalkPause::Normal,
         folder: model.map(|_| "/home/me/Voice".to_owned()),
     }
 }
@@ -421,6 +422,20 @@ fn samples() -> Vec<(&'static str, Value)> {
         "VoicePrefs",
         v(&prefs(RunOn::Auto, VoiceChoice::Default, None)),
     ));
+    // 0.5.0 A8.2: each answer to *How long a pause ends my turn*.
+    for talk_pause in every!(TalkPause {
+        Short,
+        Normal,
+        Long
+    }) {
+        out.push((
+            "VoicePrefs",
+            v(&VoicePrefs {
+                talk_pause,
+                ..prefs(RunOn::Auto, VoiceChoice::Default, None)
+            }),
+        ));
+    }
     for state in every!(EngineState {
         Stopped,
         Starting,
@@ -708,6 +723,15 @@ fn every_enum_s_words_are_the_contract_s_both_ways() {
         serialised(&every!(RunOn { Auto, Processor })),
         field("VoicePrefs", "runOn")
     );
+    // 0.5.0 A8.2: the Talk pause's three words, named once as the webview's `TalkPausePref`.
+    assert_eq!(
+        serialised(&every!(TalkPause {
+            Short,
+            Normal,
+            Long
+        })),
+        listed("TalkPausePref")
+    );
     assert_eq!(
         serialised(&every!(PairFit {
             Comfortable,
@@ -819,11 +843,12 @@ fn what_the_backend_reads_takes_every_field_the_contract_names() {
         read_speed,
         keep_loaded_minutes,
         run_on,
+        talk_pause,
         folder,
     } = serde_json::from_value(Value::Object(patch)).unwrap();
     assert!(default_model_id.is_some() && default_voice.is_some() && read_aloud.is_some());
     assert!(read_speed.is_some() && keep_loaded_minutes.is_some() && run_on.is_some());
-    assert!(folder.is_some());
+    assert!(talk_pause.is_some() && folder.is_some());
 
     // Each kind of voice choice, as the webview sends it.
     for (kind, fields) in c["types"]["VoiceChoice"]["variants"].as_object().unwrap() {
