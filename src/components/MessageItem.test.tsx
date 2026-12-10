@@ -1,6 +1,7 @@
 // [0.0.7 P6] Edit and resend dropped the message's images, files and mentions without a word,
 // and a message with only an image could not be resent. The edit box shows them now, each
 // with a way to remove it, and the new message keeps the rest.
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ErrorInfo, MentionRef, MessageDto } from "../lib/types";
@@ -1110,6 +1111,80 @@ describe("a reply cut off part-way (0.5.0 A3.2)", () => {
     expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
     expect(screen.getByRole("alert").textContent).toContain("The reply was cut off");
     expect(screen.getAllByRole("button", { name: "Regenerate" })).toHaveLength(1);
+  });
+});
+
+// [0.5.0 B3] A chat that no longer fits the model's memory is not a failure: the app stopped on
+// purpose. Its error is the amber notice, not the red alert, and the buttons that go with it are
+// drawn inside the notice (ChatView hands them to the message as `errorActions`).
+describe("the error of a chat that is too long (0.5.0 B3)", () => {
+  afterEach(cleanup);
+
+  const tooLong: ErrorInfo = {
+    code: "context_full",
+    message: "This chat no longer fits in what the model can remember.",
+    nextStep: "Start a new chat, or let the model remember more in Model settings.",
+    details: "",
+  };
+
+  function reply(over: Partial<MessageDto> = {}): MessageDto {
+    return user({
+      id: 13,
+      parentId: 12,
+      role: "assistant",
+      text: "",
+      modelRef: "local:/models/Qwen3-8B-Q4_K_M.gguf",
+      status: "error",
+      error: tooLong,
+      tokensPerSecond: null,
+      siblingIds: [13],
+      imageIds: [],
+      documents: [],
+      mentions: [],
+      ...over,
+    });
+  }
+
+  function shown(m: MessageDto, errorActions?: ReactNode) {
+    act(() => {
+      render(
+        <MessageItem
+          message={m}
+          isLastAssistant
+          busy={false}
+          onRegenerate={() => undefined}
+          onEditResend={async () => true}
+          onSwitchBranch={() => undefined}
+          errorActions={errorActions}
+        />,
+      );
+    });
+  }
+
+  it("B3: a too-long chat's error shows in the notice tone", () => {
+    // Each of the four errors about the chat no longer fitting: a status with the warning tile.
+    for (const code of ["context_full", "context_overflow", "tools_do_not_fit", "pinned_do_not_fit"]) {
+      shown(reply({ error: { ...tooLong, code } }));
+      const notice = screen.getByRole("status");
+      expect(notice.textContent, code).toContain(tooLong.message);
+      expect(screen.queryByRole("alert"), code).toBeNull();
+      const tile = notice.querySelector("span.grid") as HTMLElement;
+      expect(tile.className, code).toContain("bg-warning/10");
+      expect(tile.className, code).not.toContain("bg-danger/10");
+      cleanup();
+    }
+    // Any other error stays the alert.
+    shown(reply({ error: { code: "network", message: "The server did not answer.", nextStep: "", details: "" } }));
+    expect(screen.getByRole("alert").textContent).toContain("The server did not answer.");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("B3: a memory error draws the actions it is given inside its card", () => {
+    shown(reply(), <button type="button">Summarise</button>);
+    const notice = screen.getByRole("status");
+    expect(notice.contains(screen.getByRole("button", { name: "Summarise" }))).toBe(true);
+    // Regenerate stays where it was, in the reply's own row under the notice.
+    expect(notice.contains(screen.getByRole("button", { name: "Regenerate" }))).toBe(false);
   });
 });
 
