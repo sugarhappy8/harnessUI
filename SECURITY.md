@@ -871,7 +871,9 @@ keeps no audio and no transcript.
   calls still asks as the chat's approval mode says. While the chat is in Allow all or Full
   access, where few questions or none come before a command, the panel says so in a line of its
   own, with a button that puts the chat back in *Ask first* (0.5.0); Talk still starts in those
-  modes.
+  modes. Started before any chat is open, Talk has no chat to switch yet: the line then shows the
+  mode new chats start in, without the button, since the chat its first words make starts in that
+  mode.
 - **The reply's own sound.** With speakers, the microphone can hear the reply. While it plays,
   and for 300 ms after, Talk needs a louder and longer sound to start hearing, and drops a short
   sound (under 0.8 s, fewer than two words) heard then, so the reply rarely sends itself as a
