@@ -49,18 +49,20 @@ An entry is marked as tested only if it passed on every computer you tried it on
 | `ministral-3-14b-q4km` | 16 GB | 8.2 GB |
 | `gpt-oss-20b-mxfp4` | 16 GB | 12.1 GB |
 
-**Part 2: the six models of the 24 and 32 GB tiers, on the PC only.** They are meant for computers with 24 or 32 GB, so most of them do not fit the PC's 16 GB card, and none fits the Mac. They are slow and large: run them overnight, or skip them. A skipped entry stays untested; that is allowed, and its Note says "not run". Run them with `--ctx 4096`. The two over 20 GB run on the processor (no `--device`), so the test does not use the card at all.
+**Part 2: the six models of the 24 and 32 GB tiers, on the PC only.** They are meant for computers with 24 or 32 GB, so only one of them fits the PC's 16 GB card, and none fits the Mac. They are slow and large: run them overnight, or skip them. A skipped entry stays untested; that is allowed, and its Note says "not run". Run them with `--ctx 4096`.
 
-| Entry | Tier | Download | Run on |
-|---|---|---|---|
-| `gemma-4-26b-a4b-qat` | 24 GB | 14.4 GB | the card |
-| `qwen3.8-27b-udq4km` | 24 GB | 16.5 GB | the card |
-| `granite-4.2-30b-q4km` | 24 GB | 17.7 GB | the card |
-| `gemma-4-31b-qat` | 32 GB | 17.7 GB | the card |
-| `qwen3.6-35b-a3b-q4km` | 32 GB | 20.5 GB | the processor |
-| `qwen3.8-27b-udq6k` | 32 GB | 22.0 GB | the processor |
+The script puts every layer of the model on the device you name, so the file has to fit in the card's free memory with some room to spare. In the sample list of step 2 under "Windows PC" the card has 15419 MiB free; only the first file below is small enough. The other five are bigger than that, so they run on the processor (no `--device`): the test does not use the card at all, and each of their marks says `CPU`. The engine counts in MiB, so the table gives the size in MiB too: compare it with the free memory on your own card's line.
 
-If a part 2 run on the card stops because the card ran out of memory (the engine's `server.log`, explained under "Before you start", says so), run that entry again without `--device`. Its mark then says `CPU` in place of `Vulkan0`, which is true.
+| Entry | Tier | Download | In MiB | Run on |
+|---|---|---|---|---|
+| `gemma-4-26b-a4b-qat` | 24 GB | 14.4 GB | 13770 | the card |
+| `qwen3.8-27b-udq4km` | 24 GB | 16.5 GB | 15702 | the processor |
+| `granite-4.2-30b-q4km` | 24 GB | 17.7 GB | 16900 | the processor |
+| `gemma-4-31b-qat` | 32 GB | 17.7 GB | 16833 | the processor |
+| `qwen3.6-35b-a3b-q4km` | 32 GB | 20.5 GB | 19591 | the processor |
+| `qwen3.8-27b-udq6k` | 32 GB | 22.0 GB | 20965 | the processor |
+
+A processor run holds the whole file in the computer's memory (RAM), next to everything else that is open, and the biggest file is 22.0 GB: close other programs for part 2. Step 6 under "Windows PC" has the commands, and the command that runs the first model again on the processor if the card runs out of memory.
 
 Disk: part 1 downloads about 48 GB on each computer. Part 2 adds about 109 GB on the PC. Put the models folder on a big drive; a stopped download carries on where it stopped when you run the same command again.
 
@@ -68,7 +70,7 @@ Disk: part 1 downloads about 48 GB on each computer. Part 2 adds about 109 GB on
 
 - Use one checkout of the 0.5.0 branch on each computer and do not switch branches until you are done: the script reads the model list from `catalog/models.json` and the engine's build from `llama.lock.json` in the checkout it runs from, and writes that build into every result.
 - Run every command from the repository folder (the one that holds `Cargo.toml`). Folder names without spaces work best.
-- Quit harnessUI and other big programs, so the model has the memory to itself. Keep the computer plugged in and awake for the whole run: on the PC, switch sleep off while plugged in (Settings > System > Power & battery); on the Mac, open a second Terminal window and run `caffeinate -i`, and leave it open (press `control` and `C` together there when you are done).
+- Quit harnessUI and other big programs, so the model has the memory to itself. Keep the computer plugged in and awake for the whole run: on the PC, switch sleep off while plugged in (Settings > System > Power & battery, a page called just Power on a desktop); on the Mac, open a second Terminal window and run `caffeinate -i`, and leave it open (press `control` and `C` together there when you are done).
 - Two folders, outside the repository: one for the downloads (here `D:\catalog-test` and `~/catalog-test`) and one for the result files (here `D:\catalog-results` and `~/catalog-results`). Always give `--models-dir` yourself, and never point it at `~/harnessUI` or at any other folder harnessUI uses for its models or data: the script puts the downloads there, and a `server.log` with the engine's own messages from the latest run, which each run overwrites. `D:` is only an example; use any drive with enough room.
 - Check that the script lists the catalog (15 lines: 14 entries, with `gemma-4-12b-qat` twice):
 
@@ -112,7 +114,7 @@ New-Item -ItemType Directory -Force D:\catalog-test, D:\catalog-results | Out-Nu
 cmd /c "python scripts\catalog_test.py --entry granite-4.2-3b-q4km --server src-tauri\resources\llama\main\llama-server.exe --device Vulkan0 --ctx 8192 --models-dir D:\catalog-test > D:\catalog-results\granite-4.2-3b-q4km.windows.json"
 ```
 
-The command starts with `cmd /c` on purpose. Windows PowerShell 5.1, the one that comes with Windows 11, writes a file made with `>` as UTF-16 text, which a plain-text reader such as the helper cannot parse; Command Prompt's `>` writes plain text. (PowerShell 7 writes plain text either way, and the command works the same there.)
+The command starts with `cmd /c` on purpose. Windows PowerShell 5.1, the one that comes with Windows 11, writes a file made with `>` as UTF-16 text. The helper reads that too, but plain text opens in any program, and Command Prompt's `>` writes plain text, so the commands go through it. (PowerShell 7 writes plain text either way, and the command works the same there.)
 
 When it ends, check three things: the last line on the screen is `PASS`; the file `D:\catalog-results\granite-4.2-3b-q4km.windows.json` is not empty and its `hardware` line reads `Windows AMD64 Vulkan0`; and `D:\catalog-test\server.log` (the engine's own messages from the latest run) has a line like `offloaded 33/33 layers to GPU`, the two numbers equal (the number differs from model to model). If the run reached `template shapes` or `tool-call round trip`, the setup works, whatever the verdict was.
 
@@ -124,18 +126,27 @@ foreach ($id in 'qwen3.5-4b-q4km','gemma-4-e4b-q40','granite-4.2-8b-q4km','qwen3
 }
 ```
 
-6. Optional, overnight: part 2. First the four that go on the card, then the two that go on the processor (no `--device`):
+6. Optional, overnight: part 2. First the one model that goes on the card (use the device name you chose in step 4):
 
 ```powershell
-foreach ($id in 'gemma-4-26b-a4b-qat','qwen3.8-27b-udq4km','granite-4.2-30b-q4km','gemma-4-31b-qat') {
-  cmd /c "python scripts\catalog_test.py --entry $id --server src-tauri\resources\llama\main\llama-server.exe --device Vulkan0 --ctx 4096 --models-dir D:\catalog-test > D:\catalog-results\${id}.windows.json"
-}
-foreach ($id in 'qwen3.6-35b-a3b-q4km','qwen3.8-27b-udq6k') {
+cmd /c "python scripts\catalog_test.py --entry gemma-4-26b-a4b-qat --server src-tauri\resources\llama\main\llama-server.exe --device Vulkan0 --ctx 4096 --models-dir D:\catalog-test > D:\catalog-results\gemma-4-26b-a4b-qat.windows.json"
+```
+
+If it stops because the card ran out of memory (the last line on the screen is `llama-server exited; see server.log`, and the end of `D:\catalog-test\server.log` speaks of memory or of an allocation that failed), run it again on the processor with this command, which has no `--device`. It writes over the empty file, and its mark says `CPU` in place of `Vulkan0`, which is true. Any other ending is explained under "When a run fails".
+
+```powershell
+cmd /c "python scripts\catalog_test.py --entry gemma-4-26b-a4b-qat --server src-tauri\resources\llama\main\llama-server.exe --ctx 4096 --models-dir D:\catalog-test > D:\catalog-results\gemma-4-26b-a4b-qat.windows.json"
+```
+
+Then the other five, which go on the processor (no `--device`):
+
+```powershell
+foreach ($id in 'qwen3.8-27b-udq4km','granite-4.2-30b-q4km','gemma-4-31b-qat','qwen3.6-35b-a3b-q4km','qwen3.8-27b-udq6k') {
   cmd /c "python scripts\catalog_test.py --entry $id --server src-tauri\resources\llama\main\llama-server.exe --ctx 4096 --models-dir D:\catalog-test > D:\catalog-results\${id}.windows.json"
 }
 ```
 
-On the processor a big model can be too slow for the script, which waits about 15 minutes for the engine to start and 10 minutes for each answer. A run that ends with `timed out` is the script giving up, not necessarily the model failing: write that in the Note.
+On the processor a big model can be too slow for the script, which waits about 15 minutes for the engine to start and 10 minutes for each answer. When the script gives up, the last line shows which wait ran out: `HTTP Error 503` right after the line `template shapes` means the engine was still loading the model, and `timed out` after the line `tool-call round trip` means an answer took too long. "When a run fails" has both. Either is the script giving up, not necessarily the model failing: write what you saw in the Note.
 
 ## MacBook (Terminal)
 
@@ -208,12 +219,13 @@ Read the last lines on the screen before you believe an empty file:
 
 | The last line says | What it means | What to do |
 |---|---|---|
-| a network error, `HTTP Error`, or `timed out` while a file downloads | The connection broke. It says nothing about the model. | Run the same command again; the download carries on. |
+| a network error, `HTTP Error` or `timed out` while a file downloads (the line above the error shows the file and its size so far) | The connection broke. It says nothing about the model. | Run the same command again; the download carries on. |
 | `checksum mismatch` | The file was damaged on the way; the script deleted it. | Run the same command again. |
 | `--server must point at llama-server` | The path after `--server` is wrong. | Fix the path. |
 | `llama-server exited; see server.log` | The engine did not start or stopped: a wrong `--device` name, no card found, or not enough memory. | Open `server.log` in the models folder; fix the cause and run again. If the model is simply too big for the card or the Mac, write that in the Note. |
+| `HTTP Error 503: Service Unavailable` right after the line `template shapes` | The engine was still loading the model when the script stopped waiting for it (it waits about 15 minutes). It says nothing about the model. A big model on the processor, most likely. | Close other programs and run the same command again. If it ends the same way, write in the Note that the engine was still loading after 15 minutes. |
 | `AssertionError` | The engine ran and the model failed a check. That is a real result. | Leave the file empty and write the reason in the Note. Do not run it again just to get a pass. |
-| `timed out` after the line `tool-call round trip` | The model did not answer within 10 minutes. | A processor run of a big model: see part 2. Anything else: a real result; write it in the Note. |
+| `timed out` after the line `tool-call round trip` | The model did not answer within 10 minutes. | A processor run of a big model (part 2): the script gave up, and the model did not necessarily fail; write what you saw in the Note. Anything else: a real result; write it in the Note. |
 
 If you closed the window in the middle of a run, look for a `llama-server` still running (Task Manager on Windows, Activity Monitor on the Mac) and end it.
 
