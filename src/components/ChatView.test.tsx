@@ -38,6 +38,8 @@ vi.mock("./MessageItem", async (importOriginal) => {
         <div data-message={p.message.id}>
           {p.message.text}
           {p.message.error && <p>{p.message.error.message}</p>}
+          {/* [0.5.0 B3] The buttons of a too-long chat are the message's, drawn with its error. */}
+          {p.errorActions}
         </div>
       ),
   };
@@ -198,6 +200,57 @@ describe("the Model settings button under a too-long error", () => {
     fireEvent.click(screen.getByRole("button", { name: "Model settings" }));
     expect(opened).toHaveBeenCalledWith("C:\\models\\a b.gguf");
     window.removeEventListener("app:open-model-settings", listener);
+  });
+});
+
+// [0.5.0 B3] The buttons that go with a too-long error are drawn inside its notice (the message's
+// own, handed down by ChatView), not as a row of their own after the reply's tool cards.
+describe("the buttons of a too-long reply (0.5.0 B3)", () => {
+  beforeEach(() => {
+    realMessages.on = true;
+  });
+  afterEach(() => {
+    cleanup();
+    realMessages.on = false;
+  });
+
+  const labels = (root: Element) => [...root.querySelectorAll("button")].map((b) => b.textContent?.trim());
+
+  it("B3: the newest too-long reply's notice holds Summarise, as the main button, and the two links", () => {
+    show(detail("local:/models/small.gguf", null, [message(1, "user", "hi"), message(2, "assistant", "", tooLong)]));
+    const notice = screen.getByRole("status");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(labels(notice)).toEqual(["Summarise and continue in a new chat", "Start a new chat", "Model settings"]);
+    expect(notice.querySelectorAll(".btn-primary")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Summarise and continue in a new chat" }).classList.contains("btn-primary")).toBe(true);
+    // Drawn once, and inside the notice: no row of its own after the reply.
+    const row = document.querySelectorAll("[data-memory-actions]");
+    expect(row).toHaveLength(1);
+    expect(notice.contains(row[0]!)).toBe(true);
+  });
+
+  it("B3: an older too-long reply's notice has no Summarise, and each kind of error keeps its buttons", () => {
+    show(
+      detail("local:/models/small.gguf", null, [
+        message(1, "user", "hi"),
+        message(2, "assistant", "", tooLong),
+        message(3, "user", "again"),
+        message(4, "assistant", "Here is the answer."),
+      ]),
+    );
+    expect(labels(screen.getByRole("status"))).toEqual(["Start a new chat", "Model settings"]);
+    expect(document.querySelectorAll(".btn-primary")).toHaveLength(0);
+    cleanup();
+    show(detail("local:/m.gguf", null, [message(1, "user", "hi"), message(2, "assistant", "", { ...tooLong, code: "tools_do_not_fit" })]));
+    expect(labels(screen.getByRole("status"))).toEqual(["Choose tools", "Model settings"]);
+    cleanup();
+    show(detail("remote:1:m", null, [message(1, "user", "hi"), message(2, "assistant", "", { ...tooLong, code: "pinned_do_not_fit" })]));
+    expect(labels(screen.getByRole("status"))).toEqual(["Edit pinned instructions"]);
+    cleanup();
+    // Another error is the red alert and has none of these.
+    show(detail("local:/m.gguf", null, [message(1, "user", "hi"), message(2, "assistant", "", { ...tooLong, code: "network" })]));
+    expect(screen.getByRole("alert").textContent).toContain(tooLong.message);
+    expect(document.querySelector("[data-memory-actions]")).toBeNull();
   });
 });
 

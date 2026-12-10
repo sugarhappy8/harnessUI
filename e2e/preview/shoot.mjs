@@ -1056,6 +1056,58 @@ for (const size of TALK_SIZES) {
 }
 for (const screen of SCREENS) if (screen.id.startsWith("d51-")) NOT_STUDIO.add(screen.id);
 
+// [0.5.0 B3.3] A chat that no longer fits the model's memory: an amber notice under its newest
+// reply, with Summarise and continue in a new chat as the one main button, Start a new chat and
+// Model settings as links, and Regenerate quiet under it. The chat is "Vulkan or ROCm on a 7600?",
+// ended at the reply that no longer fitted (`toolong=1`; its cut-off reply of A3.2 comes after it
+// otherwise) and on the model that is loaded (`loaded=long`), so no card asks to load it. With
+// --strict the run throws when the screen is not what it says (not a notice, no main Summarise, a
+// second main button, the notice cut off at a side): that is a failed screen (r.error), and --strict
+// exits 1 for it. Without it the screen is shot as it is, so the same screen can be taken on a build
+// from before the change (the "before" run). At the three sizes; `--only 'b3-*'` takes all three.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `b3-toolong-${size.tag}`,
+    name: `b3-toolong-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "loaded=long&toolong=1");
+      await openChat(page, "Vulkan or ROCm on a 7600?");
+      await page.getByText("This chat no longer fits in what the model can remember.").waitFor({ timeout: 4000 });
+      // Shot where the chat opens, at its bottom (scrolled up, the app's "Jump to the latest message"
+      // floats over the notice). A small window with the chat list shown (before 0.5.0 B1.2 folds it)
+      // shows less than the notice and its Regenerate: the notice's first line is under the header.
+      await settle(page, 1000);
+      if (!STRICT) return;
+      const seen = await page.evaluate(() => {
+        const notice = document.querySelector("main [role='status'] [data-memory-actions]")?.closest("[role='status']");
+        if (!notice) return { notice: false };
+        const box = notice.getBoundingClientRect();
+        const main = [...document.querySelectorAll("main .btn-primary")].filter(
+          (b) => b.getAttribute("aria-label") !== "Send" && !(b.getAttribute("type") === "submit" && b.closest("form")),
+        );
+        return {
+          notice: true,
+          inside: box.left >= 0 && box.right <= window.innerWidth,
+          main: main.map((b) => b.textContent.trim()),
+          links: [...notice.querySelectorAll("[data-memory-actions] button")]
+            .filter((b) => getComputedStyle(b).textDecorationLine === "underline")
+            .map((b) => b.textContent.trim()),
+          alerts: document.querySelectorAll("main [role='alert']").length,
+        };
+      });
+      if (!seen.notice) throw new Error("the too-long reply has no notice with its buttons inside it");
+      if (!seen.inside) throw new Error("the notice is cut off at a side of the window");
+      if (seen.main.join("|") !== "Summarise and continue in a new chat")
+        throw new Error(`the one main button should be Summarise, found: ${seen.main.join(", ") || "none"}`);
+      if (seen.links.join("|") !== "Start a new chat|Model settings")
+        throw new Error(`the links should be Start a new chat and Model settings, found: ${seen.links.join(", ") || "none"}`);
+      if (seen.alerts) throw new Error("a red alert is drawn in the chat");
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("b3-")) NOT_STUDIO.add(screen.id);
+
 // [0.5.0 E2.1] The delete question for a chat in the list, opened from that chat's Delete button, at
 // the three sizes: its words say what the audit log keeps. `--only 'e21-*'`. Not Studio's own
 // screen: no body-share rule.

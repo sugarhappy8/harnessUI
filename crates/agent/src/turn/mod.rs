@@ -112,6 +112,9 @@ pub const SUMMARY_FAILED_NOTE: &str = "Could not summarise earlier messages. The
 /// 0.4.0 A6: the note ([`TurnEvent::AppNote`]) when a model server you connected (not the built-in one)
 /// turned a request down because of its tools and the request is made again once with the
 /// built-in tools only. Nothing is run again: the rejected request ran no tool.
+/// [0.5.0 A7] Said for the first refusal only: the app then remembers the model
+/// ([`TurnOutcome::external_tools_rejected`]) and starts its turns without those tools
+/// ([`TurnInput::start_without_external_tools`]), with no note.
 pub const TOOLS_REJECTED_NOTE: &str = "The model server turned down the tools from your connected servers. Trying once more with the built-in tools only.";
 /// The note ([`TurnEvent::AppNote`]) while the model writes a summary of earlier messages.
 pub const SUMMARISING_NOTE: &str = "Summarising earlier messages to make room.";
@@ -510,6 +513,13 @@ pub struct TurnInput {
     pub app_notes: Vec<String>,
     /// The token calibrator for this model (remote endpoints).
     pub calibrator: TokenCalibrator,
+    /// [0.5.0 A7] The model's server already turned down the tools from connected servers (the
+    /// app remembers that until it quits): the turn leaves them out from its first request, with
+    /// no note ([`TOOLS_REJECTED_NOTE`] is for the first refusal), and the system message stops
+    /// naming them. Ignored for a model on this computer, and when no tool of the app's own
+    /// would be left. [`preview_turn`] leaves them out too, so the Context tab shows the
+    /// request the turn sends.
+    pub start_without_external_tools: bool,
 }
 
 impl TurnInput {
@@ -533,6 +543,7 @@ impl TurnInput {
             thinking_limit: ThinkingLimit::NoLimit,
             app_notes: Vec::new(),
             calibrator: TokenCalibrator::new(),
+            start_without_external_tools: false,
         }
     }
 }
@@ -615,6 +626,12 @@ pub struct TurnOutcome {
     pub budget: Option<ContextBudget>,
     /// The calibrator after the turn's observations.
     pub calibrator: TokenCalibrator,
+    /// [0.5.0 A7] A remote model's server turned a request down because of the tools from
+    /// connected servers, and the turn asked again with the app's own tools alone (what
+    /// [`TOOLS_REJECTED_NOTE`] says), whatever the second answer was. False for a turn that
+    /// started without them ([`TurnInput::start_without_external_tools`]): it learned nothing
+    /// new.
+    pub external_tools_rejected: bool,
 }
 
 /// One block of the system message, as it appears in it.

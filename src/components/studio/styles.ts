@@ -96,6 +96,10 @@ export const GHOST_BUTTON =
   "disabled:opacity-60 " +
   FOCUS_RING;
 
+/** [0.5.0 B3] A choice beside a main button, drawn as an underlined link: *Use … instead*,
+ *  *Start a new chat*. A button (it acts), never a link to a place. */
+export const LINK_BUTTON = `${GHOST_BUTTON} underline underline-offset-2`;
+
 /** A secondary action in the side panel, with its icon: *Save as setup…*, *See the exact
  *  command*, *Add a LoRA file*, *Change*. */
 export const PANEL_BUTTON =
