@@ -12,9 +12,13 @@ a draft until you approve the new Allow all wording in section 3 (OD-42).
 
 - Draft wording: `docs/dev/0.5.0/a9-website-wording.md` in this repository. Its block quotes are the
   text for each page.
-- The same draft is pasted onto a local branch of the harnessUI-website repository,
-  `claude/a9-voice-talk-privacy` (three commits; local only). Its pages carry a provisional
-  "Last updated December 10, 2026", which the day of publishing replaces.
+- The 0.4.0 Voice wording: `docs/dev/0.4.0/a1-website-wording.md` in this repository (the privacy
+  section "Voice" and the terms item "Cloning a voice"). The A9 draft says it goes on the same pages
+  and falls under the same legal review (`docs/dev/0.5.0/a9-website-wording.md` lines 6-7 and 14-16).
+- Both texts are pasted onto a local branch of the harnessUI-website repository,
+  `claude/a9-voice-talk-privacy` (four commits, 0354938 to 910e9c0; local only). The 0.4.0 Voice text
+  is in its oldest commit, 0354938. The pages carry a provisional "Last updated December 10, 2026",
+  which the day of publishing replaces.
 - Production text today, on branch `claude/eager-cerf-crdr4e` of the harnessUI-website repository:
   - "Last updated November 19, 2026": `public/privacy.html` line 44 and `public/terms.html` line 44.
   - The three "0.0.x" early test build lines that the draft replaces: `public/index.html` line 23
@@ -22,8 +26,9 @@ a draft until you approve the new Allow all wording in section 3 (OD-42).
     print in the download dialog) and `public/terms.html` line 80 (the list under "Provided as is").
 - Pull request: none yet. The website's draft pull request, in the website repository, gets its
   link here once it exists.
-- `scripts/docs_test.py` pins the draft's speech-model sentence (line 1735) and the SECURITY.md
-  sentence that the Talk item must match (line 1741), so A9 changes that test together with the text.
+- `scripts/docs_test.py`, test `test_the_0_5_website_wording_matches_the_app` (line 1672), pins the
+  draft's speech-model sentence (line 1735). A9 changes that pin together with the sentence. The
+  SECURITY.md sentence the test also checks (line 1741) does not change.
 
 ### What to check
 
@@ -33,8 +38,9 @@ a draft until you approve the new Allow all wording in section 3 (OD-42).
     shortcut, or while Talk is on (SECURITY.md, "Speaking instead of typing (0.4.0)", "The
     microphone", line 806; "Talk (0.4.1)", "The microphone", line 837);
   - the sound becomes text on this computer and is thrown away, and only the resulting message is
-    kept;
-  - with a cloud chat model, that message goes to the model, as typing would.
+    kept (SECURITY.md lines 811-813 for the microphone button; lines 842-844 for Talk);
+  - with a cloud chat model, that message goes to the model, as typing would (SECURITY.md lines
+    813 and 852-854).
 - **The speech model download** (privacy page, a new item under the heading "Only when you use
   them", which on the production branch is a set of cards at `public/privacy.html` line 161).
   Check that the final sentence:
@@ -69,6 +75,26 @@ a draft until you approve the new Allow all wording in section 3 (OD-42).
   (in the same FAQ answer), `public/index.html` line 26 (the download dialog) and
   `public/terms.html` line 81 (under "Provided as is"). They stay true only while the installers are
   unsigned, so changing them is for you to decide.
+- **The Voice text** (privacy page, the section "Voice", `public/privacy.html` lines 147-152 on the
+  branch; terms page, the item "Cloning a voice", `public/terms.html` line 97 on the branch). This is
+  the 0.4.0 wording, and the A9 draft says the same legal review covers it (see "Where it is"). Check
+  each claim against the app:
+  - the text, recordings, voices and clips never leave the computer, and the app contacts Hugging
+    Face only to search for, open or download a voice model (SECURITY.md, "Voice (0.3.0)", lines
+    744-749);
+  - the Voice folder is `harnessUI/voice` in your home folder by default (SECURITY.md lines 790-791);
+  - recordings are not kept, except a reference of 5 to 15 seconds and the SHA-256 and length of
+    each recording. The privacy text's "fingerprint" is that SHA-256 (SECURITY.md lines 774-776);
+  - deleting a voice removes its reference file (ARCHITECTURE.md line 582). Deleting a clip removes
+    its sound file, but ARCHITECTURE.md line 1146 says a clip made in an earlier Voice folder keeps
+    its file there until the app starts with that folder again. The sentence needs that exception
+    or a change;
+  - every clip says in its own file that it was made by AI, and never holds the text (SECURITY.md
+    lines 757-760);
+  - the statement the clause quotes is word for word the one *Make a voice* shows, and the app keeps
+    its version, its words and the time with the voice (SECURITY.md lines 751-756; ARCHITECTURE.md
+    line 582). The two sentences that begin "Do not use" and "You are responsible" are terms, not
+    facts about the app, so they are for the legal review.
 - **AI labels on voice clips** (the 0.4.0 Voice text, `docs/dev/0.4.0/a1-website-wording.md` line 18:
   each clip is a WAV file that says inside itself that it was made by AI). Check that this matches
   EU AI Act Article 50(2) and California SB 942 as you understand them. This is not legal advice, and
@@ -103,15 +129,18 @@ a draft until you approve the new Allow all wording in section 3 (OD-42).
   block.
 - `README.md` line 71 (the speech model bullet under "Speaking instead of typing") says the model is
   "free for any use, including commercial".
-- Pull request: none. Any change would be part of the release pull request (claude/0.5.0 into main),
-  which stays a draft until OD-42 is answered.
+- Pull request: none. A change in this repository is part of the release pull request (claude/0.5.0
+  into main), which stays a draft until OD-42 is answered. A line on the website is part of the
+  website's draft pull request instead.
 
 ### What to check
 
 - **Where the line goes.** Choose one: next to the speech model sentence in `README.md` (line 71), on
   the website, in `THIRD-PARTY-NOTICES.md`, or nowhere new, since the card in Voice already shows the
   licence. The notices file lists bundled software. The model is downloaded, not bundled, so the
-  file does not list it today; a line there would be new.
+  file does not list it today; a line there would be new. That file is generated by
+  `scripts/notices.py` ("do not edit it by hand", `THIRD-PARTY-NOTICES.md` line 4), so a line added
+  by hand fails `python3 scripts/notices.py --check`; that choice means changing the script too.
 - **The wording.** "Speech model: Qwen3-ASR 0.6B, Apache License 2.0", linked to the upstream model
   card at its pinned revision (the link above, from `catalog/models.json` line 3119). The line names
   the licence and makes no other claim.
@@ -158,10 +187,13 @@ a draft until you approve the new Allow all wording in section 3 (OD-42).
   the policy code. A2.1 changes only the words, so they must match the code.
 - **The outside-content clause.** "Sending data out after the model has read outside content in the
   same turn" is the clause A2 narrows. As written it is broader than the app: a script the model
-  wrote, `npm install`, `make` or `cargo test` can still send data out with no card (`docs/dev/0.5.0/design.md`
-  lines 222-224, under "### A2"). `ARCHITECTURE.md` line 1244 (section 13.3) narrows it to commands
-  that name a network program, an address or a Windows share, or that can hide what they run. Check
-  that the final text says the narrower thing, as the A2.1 sentence (design.md lines 250-253) does.
+  wrote, `npm install`, `make` or `cargo test` can still send data out with no card
+  (`docs/dev/0.5.0/design.md` lines 222-224, under "### A2"). `ARCHITECTURE.md` line 1244 (section
+  13.3) lists what still asks after outside content, among other things: commands that name a
+  network program, an address or a Windows share, or that can hide what they run. The same line also
+  names browser navigation to another site, browser typing and submissions, external tool calls,
+  `git_pull`, `git_clone` and small web servers. Check that the final text says the narrower thing,
+  as the A2.1 sentence (design.md lines 250-253) does.
 - **Missing from the bullet.** `ARCHITECTURE.md` line 1241 (section 13.3) also names protected
   applications, tools marked destructive or always-ask, and commands that hide what they run. Check
   that the final text names them, or says where the full list is.
