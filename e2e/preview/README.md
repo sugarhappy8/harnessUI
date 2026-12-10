@@ -76,7 +76,8 @@ download queue* a short exchange · *Lisbon in March* several turns, a long repl
 lists, a wide table and a small one with a column set to the right, a quote, a link, inline code
 and code blocks with and without a language, a reply by a model the list no longer holds and one
 stored without its model · *Vulkan or ROCm on a 7600?* tool calls (done and failed), a reply's
-thinking and a reply that failed · *Regex for nginx access logs* what must not break the column
+thinking, a reply that failed and then a reply cut off part-way (Continue, 0.5.0 A3.2) ·
+*Regex for nginx access logs* what must not break the column
 (a 128-character word, a wide table, a long line of code, right-to-left and mixed text) ·
 *Summarise the release notes* messages with a picture, a document and a mention, and one with two
 versions · *Sourdough schedule* no message yet. With no chat opened the page shows the welcome
@@ -210,9 +211,18 @@ Download. The phases after it are set in the store as Talk would set them, with 
 `__preview.showTalk(phase)` (`listening`, `hearing`, `turning`, `thinking`, `speaking`,
 `waiting`, `paused`, `failed` for a pause with a reason, `checking`, or `notCaught` for listening
 with "I didn't catch that" in place of the line, 0.5.0 A8.1); End ends it.
+`__preview.showTalk(phase, mode)` with a second argument (`ask`, `allowAll` or `fullAccess`, 0.5.0
+A10) first puts the open chat in that approval mode, as the header's menu does (the mock keeps it),
+so the panel's warning line, its *Ask first for this chat* button and the header agree; without it
+the chat keeps the mode it has (`?approval=fullAccess` or `?approval=allowAll` starts every chat
+in one).
 `__preview.useTalk` is the store. The `t-*` screens of `shoot.mjs` take the button and each phase
 at 1200x800, 1024x768 and 720x480, with motion on (the circle at its size for the level), and
-`t-hearing-still-*` with reduced motion (colour only): `--only 't-*'`.
+`t-hearing-still-*` with reduced motion (colour only): `--only 't-*'`. `t-listening-fullaccess-*`
+and `t-listening-allowall-*` take listening in a chat set to Full access and to Allow all;
+`t-listening-nochat-fullaccess-*` and `t-listening-nochat-allowall-*` take Talk on the first
+screen, with no chat open, and the mode every chat starts in set by `?approval=` (the line shows
+it, with no button).
 
 ## The shortcut sheet (0.5.0)
 
@@ -238,6 +248,26 @@ catalog is made for a newer harnessUI, and the notice under the button says so, 
 refuses it. Left out, Refresh catalog answers that the catalog is up to date. The
 `f3-catalog-newer-app-*` screens of `shoot.mjs` take the notice at 1200x800, 1024x768 and
 720x480: `--only 'f3-catalog-*'`.
+
+## The Panel's Artifacts tab (0.5.0)
+
+`?artifacts=1`: the Panel's Artifacts tab holds documents (`mock/artifacts.ts`): "Refactor the download
+queue" has three, with versions to step through, and "Lisbon in March" has two. Left out, the tab
+says nothing has been made yet, as it always did. The `b21-artifacts-*` screens of `shoot.mjs` open
+the Panel, open the second artifact, go to the Task tab and back to Artifacts, and take the tab at
+1200x800, 1024x768 and 720x480: `--only 'b21-*'`. The tab remembers what was open, so the second
+artifact is still open (before 0.5.0 it came back on the first).
+
+## Talk's pause setting (0.5.0)
+
+*Settings → Voice → Talk → How long a pause ends my turn* (Short, Normal, Long; Normal until it is
+chosen) is saved through `voice_set_prefs`, which the mock answers by merging the change into the
+prefs, so a click on Long shows Long chosen. The prefs start from `PREFS` in
+`src/components/voice/testing/fixtures.ts`. The `a8-pause-*` screens of `shoot.mjs` take the page
+scrolled so that the Talk section is at the top, as it opens (`a8-pause-1200`, `-1024`, `-720`)
+and after a click on Long (`a8-pause-long-1200`, `-1024`, `-720`), at 1200x800, 1024x768 and
+720x480: `--only 'a8-pause-*'`. A build without the Talk section (a "before" run) is scrolled to
+its Voice engine section instead, which the Talk section sits above.
 
 ## Run it
 

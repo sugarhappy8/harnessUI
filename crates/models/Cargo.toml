@@ -16,6 +16,8 @@ thiserror = { workspace = true }
 regex = { workspace = true }
 # Hub API and downloads (same TLS stack as the rest of the app).
 reqwest = { workspace = true }
+# The one door for web requests (ARCHITECTURE.md 13.6); this crate's clients move to it in E6.2.
+net = { workspace = true }
 # Async file writes and timers for downloads.
 tokio = { workspace = true }
 # Cancellation of downloads.

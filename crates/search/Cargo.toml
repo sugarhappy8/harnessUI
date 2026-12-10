@@ -26,6 +26,8 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
 reqwest = { workspace = true }
+# The one door for web requests (ARCHITECTURE.md 13.6); this crate's clients move to it in E6.2.
+net = { workspace = true }
 tokio = { workspace = true, features = ["rt", "net", "time", "macros", "sync", "fs", "io-util"] }
 futures-util = { workspace = true }
 # The content hash of a page's extracted text.

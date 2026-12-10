@@ -2019,6 +2019,9 @@ export const CHAT_WORDS = {
   notLoadedBox: (name: string) => `${name} is not loaded. Use a button above.`,
   /** [0.4.0 A3] The visible word on the Regenerate button. */
   regenerate: "Regenerate",
+  /** [0.5.0 A3.2] The visible word on the Continue button under the newest reply that was cut off
+   *  part-way (and on the chat's own step-limit notice): it asks the model for the rest. */
+  continue: "Continue",
   /** [0.4.0 A3] What the memory errors offer besides Model settings. */
   tooLong: {
     summarise: "Summarise and continue in a new chat",
@@ -3871,6 +3874,14 @@ export const VOICE_SETTINGS = {
   count: (n: number) => (n === 0 ? VOICE.voices.none : n === 1 ? "1 voice" : `${n} voices`),
   manage: VOICE.picker.manage,
   make: VOICE.picker.make,
+  // [0.5.0 A8.2] *How long a pause ends my turn*: how long Talk waits in quiet before it sends what
+  // was said. A section of its own, named as the panel is (`TALK.panel`).
+  talk: "Talk",
+  talkPause: "How long a pause ends my turn",
+  talkPauseHint: "Short sends sooner; Long waits for you to think.",
+  talkPauseShort: "Short",
+  talkPauseNormal: "Normal",
+  talkPauseLong: "Long",
 } as const;
 
 /** Speaking instead of typing (0.4.0, roadmap B2): the microphone button in the chat box and in
@@ -4142,4 +4153,11 @@ export const TALK = {
   load: "Load",
   chooseOrLoad: "Choose or load a model",
   openVoice: "Open Voice",
+  /** [0.5.0 A10] Under the Talk panel's line while the chat is in Full access: Talk sends what it
+   *  hears without a check, and nothing asks before a command runs. */
+  fullAccessWarning: "Full access is on: what Talk hears can run commands without asking.",
+  /** [0.5.0 A10] Under the Talk panel's line while the chat is in Allow all. */
+  allowAllWarning: "Allow all is on: what Talk hears can change files and run most commands without asking.",
+  /** [0.5.0 A10] The button beside either warning: puts this chat back in Ask first. */
+  askFirstHere: "Ask first for this chat",
 } as const;
