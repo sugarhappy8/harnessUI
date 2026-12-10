@@ -1,5 +1,29 @@
 # Owner pass for 0.5.0
 
+How to answer: write PASS, FAIL, or SKIP:<reason> in the Windows and Mac columns.
+
+- `PASS`: it did what the row says.
+- `FAIL`: it did not, or something else went wrong. Write one sentence in the Note column about what happened. Do not fix it yourself.
+- `SKIP:<reason>`: you did not try it, for example `SKIP:no NVIDIA card`.
+- A row that is about one computer only: write `n/a` in the other computer's column.
+- Date: the day you tried the row.
+- Write every answer inside the table. The script only reads the table, so an answer written anywhere else is not kept safe if the script is run again. An item that has no row gets a new row at the end of the table (copy the last row). Use the id given below, or one of your own.
+- Words only. Never put a recording, a key or a password in this file.
+
+The order of the pass. A name such as `006-windows-` stands for every row whose id starts with it. When a group is finished, tell local Claude Code "triage F2".
+
+- Group 1, the first week: every item gets an answer.
+  - Voice, on both computers (no row: add `g1-voice`). Get a suggested voice model, read a short text aloud, make a voice from a recording of about 10 seconds (only a model that clones voices can do this) and save a clip.
+  - The update from 0.4.0 to 0.4.1, made inside the app, on both computers (no row: add `g1-update`). It includes Settings > General > Model catalog > Refresh catalog. On the Mac the app must be in the Applications folder.
+  - Studio on the Windows PC with the RX 9070 XT: make a picture and a 2-second video. Its rows are the `010-local-real-` rows; answer them in the Windows column.
+  - Computer use, the clicks and the typing. Its rows are the `007-computer-` rows. On the Mac, the same steps with TextEdit go in the Mac column.
+  - The NVIDIA graphics card (CUDA) and AMD graphics card (ROCm) downloads (no rows: add `g1-cuda` and `g1-rocm`). This PC has no NVIDIA card, so write `SKIP:no NVIDIA card` for CUDA.
+  - Dropping a picture into the app on Windows (no row: add `g1-drop`). It is the item "The Windows picture drop is untried on real machines" under "Before release" in `docs/dev/0.1.0/follow-ups.md`.
+- Group 2, the 0.0.6 checklist: the `006-windows-` rows on the Windows PC, then the `006-mac-` rows on the Mac. The `006-either-` rows can be tried on either computer, or on both.
+- Group 3, the 0.0.7 checklist, then the 0.1.0 checklist: the `007-` rows, then the `010-` rows. The cloud rows (`007-cloud-` and `010-cloud-`) need your own API keys. With none, write `SKIP:no API key`. Never paste a key into this file.
+
+By the end of the pass no row is empty: a row you did not try says `SKIP:<reason>`.
+
 One row for every numbered item and checkbox of the owner checklists for 0.0.6, 0.0.7 and 0.1.0. `scripts/owner_pass.py` wrote this table, and it refuses to write over a table that has an answer in its Windows, Mac, Date or Note cell.
 
 | Id | Item | Windows | Mac | Date | Note |

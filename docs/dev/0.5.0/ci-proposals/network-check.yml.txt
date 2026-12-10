@@ -1,0 +1,76 @@
+# =============================================================================================
+# PROPOSAL ONLY: THIS FILE IS TEXT, NOT A WORKFLOW. NOTHING IN IT RUNS.
+# harnessUI 0.5.0, task F5.2. Your decision: OD-45, the network check.
+#
+# It sits in docs/dev/0.5.0/ci-proposals/, where GitHub does not look. Until you answer, the
+# answer is "no" and CI stays as it is. To answer, write "OD-45 network-check: yes" (or "no",
+# or "later") in the 0.5.0 pull request. The decisions list gives no suggestion for this one.
+# On "yes", E6.3 (the check script of section E6) writes the script and adds the check on a
+# draft pull request of its own, a second reader checks it, and you merge it: workflow files
+# are yours. Nothing here has been run. It was parsed as YAML, and the "uses:" line was
+# compared with ci.yml as it stood on 2026-12-10 (copy the line ci.yml has on the day this is
+# built). The script it calls does not exist yet, so there was nothing else to check.
+#
+# WHAT IT CHECKS
+#   That no part of the app builds its own web client. E6 plans one door for everything the
+#   app sends out (a new crate named "net", E6.1), so that the page "What this app contacted"
+#   (E6.4) lists every contact and the offline test means what it says. scripts/check-net.sh
+#   fails on any reqwest::Client::builder, reqwest::Client::new, reqwest::get or
+#   ClientBuilder::new in crates/ or src-tauri/src outside crates/net and test code. It is the
+#   same kind of check as scripts/check-spawn.sh, which does this for child programs.
+#   It reads source files only. It does not start the app and cannot see what the app really
+#   sends; the offline check (offline-check.yml.txt) is the one that looks at traffic.
+#
+# WHAT IT COSTS IN MINUTES
+#   A few seconds of work: it searches the source with grep.
+#   FORM A, the plan of E6.3 and the cheaper one: one added step in the "checks" job of
+#   ci.yml, right after the step that runs check-spawn.sh. It adds no runner time of its own.
+#   Because the "checks" job is long, a red mark appears late in the run.
+#
+#             - run: bash scripts/check-spawn.sh
+#             - run: bash scripts/check-net.sh      <- the added line
+#
+#   FORM B, the job below: a job of its own. GitHub counts every job in whole minutes, so one
+#   run is billed as one Linux minute, and the red mark comes after about half a minute
+#   because it runs beside the long job and not inside it.
+#   Either form: no cache and no setup.
+#
+# WHAT IT NEEDS
+#   - scripts/check-net.sh (E6.3), the "net" crate (E6.1) and every client moved into it
+#     (E6.2). None of them exists yet: all three are planned for 0.6.0.
+#   - So it cannot be turned on today. Run now, it would stop at "No such file", and with the
+#     script written but the clients not moved, it would fail at once on the 13 places in
+#     9 files that build their own client today (counted in the code on 2026-12-10; the
+#     section's text says 10 files, but the files it lists are 9). Add the line in the same
+#     pull request that moves the last client, or after it.
+#   - A Linux runner and a read-only token. No secrets.
+#
+# YOUR ANSWER (OD-45, this file): yes / no / later
+# =============================================================================================
+
+name: Network door check
+
+on:
+  push:
+    branches: ["**"]
+    tags-ignore: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: network-door-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  network-door:
+    name: No web client outside the net crate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash scripts/check-net.sh
