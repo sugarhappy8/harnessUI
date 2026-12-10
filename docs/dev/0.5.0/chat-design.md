@@ -484,7 +484,7 @@ inside the viewport. The marks: `approval` (`header[data-chat-header] button[ari
 all"]` or `[aria-label="Full access"]`), `whole` (`[data-folder-chip]` whose text is "Whole
 computer"), `cloud` (`[data-cloud-mark]`), `more` (`[data-header-more]`) and `usage`
 (`[aria-label="Computer usage"]`). A failure is pushed to `problems`, so `--strict` exits 1 (the
-existing rule at `shoot.mjs:842-849` fails on any problem). The table gets a `header` column with
+existing rule at `shoot.mjs:867-874` fails on any problem). The table gets a `header` column with
 the height. The limits:
 - 50 px at 720 and 1024 for `b1-compact`, `-more`, `-status`, `-new`, `-full` and `-welcome`;
   112 px (today's wide limit, `e2e/scripted_agent.py:6941`) at 1200, where these headers are wide.
@@ -693,7 +693,7 @@ Places where the planning notes and today's code differ, with the fix used above
     720 after B1.2, hence `openChatAt`.
 15. **Nothing on the Mac or Windows measured the header's height.** jsdom lays nothing out,
     `p_header_layout` is Linux only, and `--strict` checked only sideways scroll, unanswered
-    commands and the body share (`shoot.mjs:766-785`, `:842-849`). Fix: the header check in
+    commands and the body share (`shoot.mjs:791-810`, `:867-874`). Fix: the header check in
     `shoot.mjs` (Screens, B1.1-7).
 13. **The real-app probe also sizes the window with the list shown at 720.** After B1.2 a resize
     to 720 folds a list the app placed, so the probe's "list shown at 720" rows measure a folded
