@@ -468,6 +468,9 @@ describe("Grid", () => {
     // The bar: nothing selected yet, so nothing to act on.
     const bar = screen.getByRole("toolbar", { name: "Selection" });
     within(bar).getByText("0 selected");
+    // [0.5.0 E1.1] Held at the top of the tiles, except in a short window (the smallest at 150%),
+    // where it scrolls with them: held there, it covered the strip of tiles that showed.
+    expect(bar.className.split(/\s+/)).toEqual(expect.arrayContaining(["sticky", "[@media(max-height:28rem)]:static"]));
     expect((within(bar).getByRole("button", { name: "Delete 0" }) as HTMLButtonElement).disabled).toBe(true);
     // A box ticks its tile; a click on the picture does too, and opens nothing.
     await click(within(tile("o1")).getByRole("checkbox"));

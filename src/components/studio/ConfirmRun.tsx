@@ -68,7 +68,10 @@ export function ConfirmRun(props: {
     >
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
-        <AlertDialog.Content className="fixed top-1/2 left-1/2 w-[28rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 text-sm shadow-pop">
+        {/* [0.5.0 E1.1] A column no taller than the window (1rem above and below): the words scroll,
+            the title, the tick box and the buttons stay (at 150% in the smallest window, 320 px
+            high for the page, the box was 320 px and its buttons were under its edge). */}
+        <AlertDialog.Content className="fixed top-1/2 left-1/2 flex max-h-[calc(100vh-2rem)] w-[28rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface p-5 text-sm shadow-pop">
           {shown && (
             // A new press starts with the box unticked.
             <Body
@@ -104,11 +107,11 @@ function Body(props: {
   const videoOnly = estimate.reasons.length === 1 && estimate.reasons[0] === "video";
   return (
     <>
-      <AlertDialog.Title className="text-base font-semibold">
+      <AlertDialog.Title className="shrink-0 text-base font-semibold">
         {STUDIO_CONFIRM.title(kind, countOf(model, req.params))}
       </AlertDialog.Title>
       <AlertDialog.Description asChild>
-        <div className="mt-2 flex flex-col gap-1.5">
+        <div className="mt-2 flex min-h-0 flex-col gap-1.5 overflow-y-auto">
           <p className="font-medium">{endpoint ? STUDIO_CONFIRM.through(name, endpoint.name) : name}</p>
           <p className="text-fg-muted">{settingsWords(model, req.params, kind)}</p>
           <p className="flex flex-wrap gap-x-2">
@@ -131,12 +134,12 @@ function Body(props: {
         </div>
       </AlertDialog.Description>
       {videoOnly && (
-        <label className="mt-3 flex items-center gap-2">
+        <label className="mt-3 flex shrink-0 items-center gap-2">
           <input type="checkbox" checked={dontAsk} onChange={(e) => setDontAsk(e.target.checked)} />
           {STUDIO_CONFIRM.dontAskVideos(estimate.confirmAtUsd === null ? null : formatUsd(estimate.confirmAtUsd))}
         </label>
       )}
-      <div className="mt-4 flex justify-end gap-2">
+      <div className="mt-4 flex shrink-0 justify-end gap-2">
         <AlertDialog.Cancel className="rounded-md border border-border px-3 py-1.5 hover:bg-bg-muted">
           {STUDIO_CONFIRM.cancel}
         </AlertDialog.Cancel>

@@ -842,6 +842,226 @@ describe("Studio", () => {
     });
   });
 
+  // [0.5.0 E1.1] Zoomed to 150%, the smallest window (720 px) is 480 px wide in the page's own pixels:
+  // the chat list (16 rem) beside the chat left its column 224 px, and the chat's messages no room.
+  // A window too narrow for the list and a 360 px column folds the list, as the Panel's does.
+  describe("the chat list in a window too narrow for it and a 360 px column (E1.1)", () => {
+    const wide = window.innerWidth;
+    const at = (width: number) => Object.defineProperty(window, "innerWidth", { value: width, configurable: true, writable: true });
+    /** The window is made `width` wide, as a zoom or a dragged edge does: a resize event. */
+    const resize = (width: number) =>
+      act(() => {
+        at(width);
+        window.dispatchEvent(new Event("resize"));
+      });
+    const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+    const listShown = () => screen.queryByTestId("chat-list") !== null;
+    const showChats = () => fireEvent.click(screen.getByRole("button", { name: "Show chats" }));
+    beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+    afterEach(() => {
+      vi.useRealTimers();
+      at(wide);
+      useApp.setState({ activeChatId: null, workbench: { open: false, tab: "artifacts" } });
+    });
+
+    it("starts folded where the list and a 360 px column do not fit (under 616 px), and Show chats brings it back", async () => {
+      at(480); // a 720 px window at 150%
+      await renderApp();
+      expect(listShown()).toBe(false);
+      showChats();
+      expect(listShown()).toBe(true);
+    });
+
+    it("starts shown from 616 px", async () => {
+      at(616);
+      await renderApp();
+      expect(listShown()).toBe(true);
+      cleanup();
+      at(615);
+      await renderApp();
+      expect(listShown()).toBe(false);
+    });
+
+    it("folds once the size settles when the window is made narrower (a zoom), and a resize never shows it again", async () => {
+      at(1200);
+      await renderApp();
+      expect(listShown()).toBe(true);
+      // Zoomed step by step: nothing moves at every step, only once the size has settled.
+      resize(1000);
+      wait(50);
+      resize(600);
+      expect(listShown()).toBe(true);
+      wait(400);
+      expect(listShown()).toBe(false);
+      screen.getByRole("button", { name: "Show chats" });
+      // Zoomed back: the list stays folded (a resize never shows it), Show chats is there.
+      resize(1200);
+      wait(400);
+      expect(listShown()).toBe(false);
+      showChats();
+      expect(listShown()).toBe(true);
+    });
+
+    it("leaves a list the person shows in a narrow window, until the window is made narrow again", async () => {
+      at(480);
+      await renderApp();
+      showChats();
+      expect(listShown()).toBe(true);
+      // Still narrow: a resize in the narrow range does not fold what the person asked for.
+      resize(470);
+      wait(400);
+      expect(listShown()).toBe(true);
+      // Wide enough and narrow again: that is a window made too narrow.
+      resize(1000);
+      wait(400);
+      expect(listShown()).toBe(true);
+      resize(480);
+      wait(400);
+      expect(listShown()).toBe(false);
+    });
+
+    it("folds again once a chat is opened from it, as a drawer does, and stays in a window that holds it", async () => {
+      at(480);
+      await renderApp();
+      showChats();
+      expect(listShown()).toBe(true);
+      // A chat picked, or a new one made: its messages have the window.
+      act(() => useApp.setState({ activeChatId: 5 }));
+      expect(listShown()).toBe(false);
+      // The open chat deleted from the list (no chat open): the list stays for the next thing.
+      showChats();
+      act(() => useApp.setState({ activeChatId: null }));
+      expect(listShown()).toBe(true);
+      // A window that holds the list keeps it beside the chat.
+      cleanup();
+      at(1200);
+      await renderApp();
+      act(() => useApp.setState({ activeChatId: 6 }));
+      expect(listShown()).toBe(true);
+    });
+
+    // [0.5.0 E1.1, review] The main window is made hidden, and a webview that has not been laid out
+    // reports a width of 0 for its first frame: not a window too narrow for the list, which would
+    // start folded and stay folded (a resize never shows it). A real width, once it is known, folds.
+    it("starts with the list where the window reports no width yet, and folds it for a real narrow width", async () => {
+      at(0);
+      await renderApp();
+      expect(listShown()).toBe(true);
+      resize(480);
+      wait(400);
+      expect(listShown()).toBe(false);
+    });
+
+    it("folds the one list that Studio and Voice share, and their buttons show it", async () => {
+      at(1200);
+      await renderApp();
+      act(() => useStudio.getState().showStudio());
+      resize(480);
+      wait(400);
+      expect(listShown()).toBe(false);
+      act(() => {
+        window.dispatchEvent(new Event("app:toggle-sidebar"));
+      });
+      expect(listShown()).toBe(true);
+    });
+
+    it("keeps the list folded when the Panel closes in a window that is still too narrow for it", async () => {
+      useApp.setState({ activeChatId: 1, workbench: { open: false, tab: "artifacts" } });
+      at(900); // wide enough for the list alone, not for the list, the Panel and a 360 px column
+      await renderApp();
+      act(() => useApp.getState().openWorkbench("artifacts"));
+      expect(listShown()).toBe(false);
+      resize(480);
+      wait(400);
+      act(() => useApp.getState().closeWorkbench());
+      expect(listShown()).toBe(false);
+      // Wide again: the resize does not show the list, Show chats does, and it stays through a Panel
+      // that fits beside it, opened and closed.
+      resize(1400);
+      wait(400);
+      expect(listShown()).toBe(false);
+      showChats();
+      act(() => useApp.getState().openWorkbench("artifacts"));
+      expect(listShown()).toBe(true);
+      act(() => useApp.getState().closeWorkbench());
+      expect(listShown()).toBe(true);
+    });
+  });
+
+  // [0.5.0 E1.1, review] Under 680 px the Panel covers the chat (Workbench.tsx). The chat under it is
+  // inert then (out of the tab order, and not read by a screen reader), or Shift+Tab from the
+  // Panel's first control lands in a message box nobody can see. Not hidden by a class: under
+  // Reduce motion every element has a 0.01 ms transition (styles.css), a `visibility` coming back
+  // through it is still hidden when Close gives the focus back, and the focus fell to the page.
+  // `inert` comes off at once. jsdom has no media queries: `matchMedia` answers for the width here;
+  // the preview pictures at 150% (e1-zoom150-panel-720) press Close in a real layout.
+  describe("the chat under a Panel that covers it (E1.1)", () => {
+    afterEach(() => {
+      useApp.setState({ activeChatId: null, workbench: { open: false, tab: "artifacts" } });
+      vi.unstubAllGlobals();
+    });
+    const chatPane = () => screen.getByTestId("chat-view").parentElement as HTMLElement;
+    /** A page `narrow` (under 42.5rem) or not, as the Panel's media query reads it. */
+    const page = (narrow: boolean) => {
+      const listeners = new Set<() => void>();
+      const list = {
+        matches: narrow,
+        addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+        removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+      };
+      vi.stubGlobal(
+        "matchMedia",
+        vi.fn((query: string) => (query === "(width < 42.5rem)" ? list : { ...list, matches: false })),
+      );
+      return (now: boolean) => {
+        list.matches = now;
+        for (const fn of listeners) fn();
+      };
+    };
+
+    it("is inert below 680 px while the Panel is open on a chat, and not otherwise", async () => {
+      page(true);
+      useApp.setState({ activeChatId: 1, workbench: { open: true, tab: "artifacts" } });
+      await renderApp();
+      expect(chatPane().hasAttribute("inert")).toBe(true);
+      act(() => useApp.getState().closeWorkbench());
+      expect(chatPane().hasAttribute("inert")).toBe(false);
+      act(() => useApp.getState().openWorkbench("artifacts"));
+      expect(chatPane().hasAttribute("inert")).toBe(true);
+    });
+
+    it("is not inert where the Panel is beside it, and follows the window as it narrows or widens", async () => {
+      const set = page(false);
+      useApp.setState({ activeChatId: 1, workbench: { open: true, tab: "artifacts" } });
+      await renderApp();
+      expect(chatPane().hasAttribute("inert")).toBe(false);
+      act(() => set(true));
+      expect(chatPane().hasAttribute("inert")).toBe(true);
+      act(() => set(false));
+      expect(chatPane().hasAttribute("inert")).toBe(false);
+    });
+
+    it("is not inert for a Panel with no chat to show (it draws nothing then)", async () => {
+      page(true);
+      useApp.setState({ activeChatId: null, workbench: { open: true, tab: "artifacts" } });
+      await renderApp();
+      expect(chatPane().hasAttribute("inert")).toBe(false);
+    });
+
+    it("is never hidden by a class that a transition could hold back", async () => {
+      page(true);
+      useApp.setState({ activeChatId: 1, workbench: { open: true, tab: "artifacts" } });
+      await renderApp();
+      expect(chatPane().className).not.toMatch(/invisible|hidden/);
+    });
+
+    it("keeps the chat itself in the page: the wrapper takes no box, so the column is as it was", async () => {
+      useApp.setState({ activeChatId: 1, workbench: { open: false, tab: "artifacts" } });
+      await renderApp();
+      expect(chatPane().className.split(/\s+/)).toContain("contents");
+    });
+  });
+
   it("the stop hotkey leaves Studio runs alone", async () => {
     await renderApp();
     useStudio.setState({ live: { r1: run({ status: "waiting", watching: true }) } });

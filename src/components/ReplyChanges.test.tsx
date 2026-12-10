@@ -1,6 +1,6 @@
 // [0.4.0 B1] The row under a reply that changed files, and the list its question shows.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ChangedFile, ReplyChanges, UndoReport } from "../lib/types";
 import { UNDO } from "../lib/words";
 
@@ -11,7 +11,7 @@ const ipcMock = vi.hoisted(() => ({
 vi.mock("../lib/ipc", () => ipcMock);
 
 const { useApp } = await import("../store/app");
-const { ReplyChangesRow } = await import("./ReplyChanges");
+const { AgainDialog, ReplyChangesRow } = await import("./ReplyChanges");
 
 const file = (path: string, over: Partial<ChangedFile> = {}): ChangedFile => ({
   path,
@@ -132,5 +132,44 @@ describe("the row under a reply that changed files", () => {
     });
     await waitFor(() => expect(showError).toHaveBeenCalledTimes(1));
     expect(openChat).not.toHaveBeenCalled();
+  });
+});
+
+// [0.5.0 E1.1] A question with a list of files in it (Undo file changes, and the one before
+// Regenerate or Edit and resend runs over changed files). The list had a cap of its own (15rem)
+// but the box did not: at 150% in the smallest window (320 px high) ten files made it 420 px, and
+// Undo changes was below the window's edge. The box is as tall as the window leaves it, a column:
+// the title and the two buttons keep their height and what is between them (the words and the
+// list) gives way, so the list is what scrolls.
+describe("the question with a list, in a window shorter than it", () => {
+  const classes = (el: Element) => el.className.split(/\s+/);
+  const many = Array.from({ length: 12 }, (_, i) => file(`/w/docs/notes-${i + 1}.md`));
+
+  function checkBox(dialog: HTMLElement) {
+    expect(classes(dialog)).toEqual(expect.arrayContaining(["flex", "flex-col", "max-h-[calc(100vh-2rem)]"]));
+    const buttons = within(dialog).getAllByRole("button").at(-1)!.parentElement!;
+    expect(classes(buttons)).toContain("shrink-0");
+    const title = dialog.querySelector("h2")!;
+    expect(classes(title)).toContain("shrink-0");
+    // What is between them is a column that may be shorter than its words, with a floor of nothing.
+    const between = dialog.querySelector("[data-changes-list]")!.parentElement!;
+    expect(classes(between)).toEqual(expect.arrayContaining(["min-h-0", "overflow-y-auto"]));
+    // The list keeps its own cap where the window is tall, and may shrink under it.
+    const list = dialog.querySelector("[data-changes-list]")!;
+    expect(classes(list)).toEqual(expect.arrayContaining(["max-h-60", "overflow-auto"]));
+    expect(classes(list)).not.toContain("shrink-0");
+  }
+
+  it("keeps Undo changes inside the window: the box is window-sized and the list shrinks", () => {
+    row({ changes: changes(many) });
+    fireEvent.click(screen.getByRole("button", { name: UNDO.button }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(within(dialog).getAllByRole("listitem").length).toBeGreaterThanOrEqual(12);
+    checkBox(dialog);
+  });
+
+  it("does the same for the question before Regenerate or Edit runs over changed files", () => {
+    render(<AgainDialog kind="regenerate" files={many} others={[]} commands={1} onAnswer={() => undefined} />);
+    checkBox(screen.getByRole("alertdialog"));
   });
 });

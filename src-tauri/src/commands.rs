@@ -245,6 +245,69 @@ mod tests {
         assert_eq!(conf["app"]["withGlobalTauri"], serde_json::json!(false));
     }
 
+    /// [0.5.0 E1.1] Ctrl or Cmd with + - 0 (and Ctrl with the mouse wheel) make the main window's
+    /// text bigger, smaller and normal again. The computer-use overlay and the Stop window are
+    /// small pieces of screen of a fixed size: they are never zoomed. Tauri's setting is
+    /// `zoomHotkeysEnabled` on a window, and a window that leaves it out has it off, so this
+    /// reads every window of the config and wants it on for `main` alone.
+    #[test]
+    fn zoom_keys_are_on_for_the_main_window_only() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let windows = conf["app"]["windows"].as_array().unwrap();
+        let mut seen = Vec::new();
+        for window in windows {
+            let label = window["label"].as_str().unwrap();
+            seen.push(label);
+            // The config also reads the setting spelled "zoom-hotkeys-enabled".
+            let on = ["zoomHotkeysEnabled", "zoom-hotkeys-enabled"]
+                .iter()
+                .any(|key| window.get(*key) == Some(&serde_json::json!(true)));
+            assert_eq!(
+                on,
+                label == crate::MAIN_WINDOW,
+                "window {label:?}: zoom keys must be on for the main window and off for every other"
+            );
+        }
+        // Not true for want of windows: all three are in the config.
+        for label in [
+            crate::MAIN_WINDOW,
+            crate::OVERLAY_WINDOW,
+            crate::overlay::INDICATOR_WINDOW,
+        ] {
+            assert!(seen.contains(&label), "{label} is not in tauri.conf.json");
+        }
+    }
+
+    /// [0.5.0 E1.1] Off Windows, Tauri's zoom keys are a small script in the page that calls the
+    /// webview plugin's `set_webview_zoom`. That is a core permission, not an app command (so it
+    /// is not in `commands.list`), and `core:default` does not include it: the main window is
+    /// granted it, and the overlay and the Stop window are not.
+    #[test]
+    fn the_main_window_may_set_its_zoom() {
+        let permission = "core:webview:allow-set-webview-zoom";
+        let grants = |capability: &str| -> bool {
+            let capability: serde_json::Value = serde_json::from_str(capability).unwrap();
+            capability["permissions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p.as_str() == Some(permission))
+        };
+        assert!(
+            grants(include_str!("../capabilities/main.json")),
+            "capabilities/main.json must grant {permission}"
+        );
+        assert!(
+            !grants(include_str!("../capabilities/overlay.json")),
+            "the overlay is never zoomed and must not be granted {permission}"
+        );
+        assert!(
+            !grants(include_str!("../capabilities/indicator.json")),
+            "the Stop window is never zoomed and must not be granted {permission}"
+        );
+    }
+
     /// One version number for the crates, the app's config (what the About box, the updater
     /// and the release notes read) and the webview's package files, changed together.
     #[test]

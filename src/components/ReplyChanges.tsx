@@ -61,12 +61,17 @@ function ListDialog(props: {
     <AlertDialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
-        <AlertDialog.Content className="fixed top-1/2 left-1/2 w-[28rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 text-sm shadow-pop">
-          <AlertDialog.Title className="text-base font-semibold">{props.title}</AlertDialog.Title>
+        {/* [0.5.0 E1.1] A column no taller than the window (1rem above and below): the title and the
+            two buttons keep their height, and what is between them (the words and the list) gives
+            way, the list first (it may be shorter than its own 15rem cap, and scrolls). At 150% in
+            the smallest window (320 px high for the page) ten files made the box 420 px, and Undo
+            changes was under the window's edge. */}
+        <AlertDialog.Content className="fixed top-1/2 left-1/2 flex max-h-[calc(100vh-2rem)] w-[28rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface p-5 text-sm shadow-pop">
+          <AlertDialog.Title className="shrink-0 text-base font-semibold">{props.title}</AlertDialog.Title>
           <AlertDialog.Description asChild>
-            <div className="mt-2 flex flex-col gap-2">{props.children}</div>
+            <div className="mt-2 flex min-h-0 flex-col gap-2 overflow-y-auto">{props.children}</div>
           </AlertDialog.Description>
-          <div className="mt-4 flex justify-end gap-2">
+          <div className="mt-4 flex shrink-0 justify-end gap-2">
             <AlertDialog.Cancel className="rounded-md border border-border px-3 py-1.5 hover:bg-bg-muted">
               {props.cancelLabel}
             </AlertDialog.Cancel>

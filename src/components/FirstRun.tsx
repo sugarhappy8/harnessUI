@@ -110,12 +110,15 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
 
   return (
     <div
-      className="app-backdrop flex h-full items-center justify-center overflow-y-auto p-6"
+      className="app-backdrop flex h-full overflow-y-auto p-6"
       // Room at the end for the update box in the bottom left corner, so the buttons can be
       // scrolled above it (UpdateBox.tsx).
       style={{ paddingBottom: `calc(1.5rem + var(${UPDATE_BOX_SPACE}, 0px))` }}
     >
-      <div className="enter w-full max-w-2xl space-y-5 rounded-2xl border border-border bg-surface p-7 shadow-float">
+      {/* [0.5.0 E1.1] Centred by its auto margins, not by the scroller's `items-center`: a card
+          taller than the window (the smallest one, or a zoomed one) starts at the top and scrolls,
+          where the centring left its top above the start of the scroll, out of reach. */}
+      <div className="enter m-auto w-full max-w-2xl space-y-5 rounded-2xl border border-border bg-surface p-7 shadow-float">
         <div>
           <BrandMark size={44} glow />
           <h1 className="mt-4 text-2xl font-semibold tracking-tight">

@@ -89,6 +89,10 @@ describe("ShortcutsDialog", () => {
       "Ctrl+JVoice",
       "Ctrl+,Settings",
       "Ctrl+/This list",
+      // [0.5.0 E1.1] The zoom keys the main window answers: Tauri's, not the app's own.
+      "Ctrl++Make text bigger",
+      "Ctrl+-Make text smaller",
+      "Ctrl+0Normal text size",
       "not setStop from anywhere, even when another app is in front (change it in Settings)",
     ]);
     expect(rowsOf("Chat")).toEqual([
@@ -134,6 +138,39 @@ describe("ShortcutsDialog", () => {
     expect(rowsOf("Voice and Talk")[0]).toBe("⌘+EnterMake the clip");
     const row = screen.getByText("Show or hide the chat list").closest("tr") as HTMLElement;
     expect(Array.from(row.querySelectorAll("kbd")).map((k) => k.textContent)).toEqual(["⌘", "B"]);
+  });
+
+  // 0.5.0 E1.1: Tauri's zoom keys for the main window (zoomHotkeysEnabled), which the app does not
+  // handle itself, are listed so a person can find them.
+  it("lists bigger, smaller and normal text size", async () => {
+    await open();
+    const anywhere = rowsOf("Anywhere");
+    const first = anywhere.indexOf("Ctrl++Make text bigger");
+    expect(first).toBeGreaterThan(-1);
+    // The three together and in this order, ahead of the stop hotkey's row, which ends the group.
+    expect(anywhere.slice(first, first + 3)).toEqual([
+      "Ctrl++Make text bigger",
+      "Ctrl+-Make text smaller",
+      "Ctrl+0Normal text size",
+    ]);
+    expect(anywhere.at(-1)).toMatch(/^not setStop from anywhere/);
+    // Each is the modifier and one key, drawn as two key caps: the plus and the minus are caps too.
+    const caps = (what: string) =>
+      Array.from((screen.getByText(what).closest("tr") as HTMLElement).querySelectorAll("kbd")).map((k) => k.textContent);
+    expect(caps("Make text bigger")).toEqual(["Ctrl", "+"]);
+    expect(caps("Make text smaller")).toEqual(["Ctrl", "-"]);
+    expect(caps("Normal text size")).toEqual(["Ctrl", "0"]);
+    // Only under Anywhere.
+    for (const group of ["Chat", "Studio", "Voice and Talk", "In Studio's viewer"])
+      expect(rowsOf(group).some((r) => r?.includes("text"))).toBe(false);
+  });
+
+  it("writes the text size keys with ⌘ on a Mac", async () => {
+    platform.mac = true;
+    await open();
+    expect(rowsOf("Anywhere")).toEqual(
+      expect.arrayContaining(["⌘++Make text bigger", "⌘+-Make text smaller", "⌘+0Normal text size"]),
+    );
   });
 
   it("keeps the stop hotkey under Anywhere, as key caps", async () => {

@@ -242,6 +242,26 @@ describe("Reverse engineering, nothing installed (Linux)", () => {
     expect(ipcMock.reverseDownload).toHaveBeenCalledWith("rea", true);
   });
 
+  // [0.5.0 E1.1] The longest of the questions: about eight lines of terms and up to four licence links
+  // (more than the 288 px a page 320 px high leaves a box, at 150% in the smallest window), so its
+  // buttons were under the box's edge. A column no taller than the window: the title and the buttons
+  // stay, the terms and the links scroll between them.
+  it("the download question is a column no taller than the window: terms and links scroll, buttons stay", async () => {
+    await show(status());
+    fireEvent.click(within(rowOf("Ghidra")).getByRole("button", { name: "Download" }));
+    const dialog = await screen.findByRole("alertdialog");
+    const classes = (el: Element) => el.className.split(/\s+/);
+    expect(classes(dialog)).toEqual(expect.arrayContaining(["flex", "flex-col", "max-h-[calc(100vh-2rem)]"]));
+    expect(classes(within(dialog).getByText("Download rea and Ghidra?"))).toContain("shrink-0");
+    const terms = within(dialog).getByText(/Downloading means you accept these terms/);
+    const scrolling = terms.parentElement!;
+    expect(classes(scrolling)).toEqual(expect.arrayContaining(["min-h-0", "overflow-y-auto"]));
+    // The licence links are in the part that scrolls, with the terms they belong to.
+    expect(scrolling.contains(within(dialog).getByRole("list", { name: "Licenses" }))).toBe(true);
+    expect(classes(within(dialog).getByRole("button", { name: "Cancel" }).parentElement!)).toContain("shrink-0");
+    expect(scrolling.contains(within(dialog).getByRole("button", { name: "Cancel" }))).toBe(false);
+  });
+
   it("a licence link goes through the destination-confirm dialog", async () => {
     await show(status());
     fireEvent.click(within(rowOf("rea")).getByRole("button", { name: "Download" }));
