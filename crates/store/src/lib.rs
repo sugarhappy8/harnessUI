@@ -34,7 +34,7 @@ mod tasks;
 mod tools;
 mod voice;
 
-pub use actor::Store;
+pub use actor::{OpenOptions, Store, UpgradeCopy};
 pub use artifacts::{
     Artifact, ArtifactAuthor, ArtifactId, ArtifactKind, ArtifactVersion, ArtifactVersionInfo,
     MAX_ARTIFACT_BYTES, MAX_ARTIFACT_TITLE_CHARS, MAX_ARTIFACT_VERSIONS, MAX_ARTIFACTS_PER_CHAT,
@@ -72,7 +72,7 @@ pub use outputs::{
     StoredToolOutput, ToolOutputInfo, output_lines,
 };
 pub use pinned::{MAX_PIN_CHARS, MAX_PINS_PER_CHAT, Pin, clean_pin_text};
-pub use schema::MIGRATIONS;
+pub use schema::{MIGRATIONS, MigrationError};
 pub use secrets::{
     ChunkedSecretStore, KeychainSecretStore, MemorySecretStore, SecretError, SecretRef,
     SecretStore, platform_default,
