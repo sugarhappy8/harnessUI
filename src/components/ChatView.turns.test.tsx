@@ -9,6 +9,8 @@ const fixtures = vi.hoisted(() => ({
   details: new Map<number, unknown>(),
   /** What the backend's turn does for each message sent: the events it sends. */
   events: [] as { chatId: number; text: string; send: TurnStreamEvent[] }[],
+  /** [0.5.0 A3.2] The `onContinue` each message was given, in the order the messages were drawn. */
+  continueSeen: [] as ((() => void) | undefined)[],
 }));
 
 const ipcMock = vi.hoisted(() => ({
@@ -43,21 +45,31 @@ vi.mock("./MessageItem", () => ({
   MessageItem: (p: {
     message: MessageDto;
     onEditResend: (m: MessageDto, text: string, attachmentIds: number[]) => void;
-  }) => (
-    <div data-message={p.message.id}>
-      {p.message.text}
-      {p.message.role === "user" && (
-        <>
-          <button type="button" onClick={() => p.onEditResend(p.message, "edited", [5, 7])}>
-            Resend {p.message.id} with its attachments
+    onContinue?: () => void;
+  }) => {
+    fixtures.continueSeen.push(p.onContinue);
+    return (
+      <div data-message={p.message.id}>
+        {p.message.text}
+        {/* [0.5.0 A3.2] A reply cut off part-way has the box's Continue (MessageItem.test.tsx draws it). */}
+        {p.message.error?.code === "cut_off" && p.onContinue && (
+          <button type="button" onClick={p.onContinue}>
+            Continue
           </button>
-          <button type="button" onClick={() => p.onEditResend(p.message, "edited", [])}>
-            Resend {p.message.id} without attachments
-          </button>
-        </>
-      )}
-    </div>
-  ),
+        )}
+        {p.message.role === "user" && (
+          <>
+            <button type="button" onClick={() => p.onEditResend(p.message, "edited", [5, 7])}>
+              Resend {p.message.id} with its attachments
+            </button>
+            <button type="button" onClick={() => p.onEditResend(p.message, "edited", [])}>
+              Resend {p.message.id} without attachments
+            </button>
+          </>
+        )}
+      </div>
+    );
+  },
 }));
 // The message box: what the chat tells it (Stop, or why it cannot send).
 vi.mock("./Composer", () => ({
@@ -260,6 +272,69 @@ describe("a turn that stopped before it was done", () => {
     // Dismiss forgets it.
     act(() => useApp.getState().dismissStoppedTurn(1));
     expect(useApp.getState().stoppedTurns).toEqual({});
+  });
+});
+
+// [0.5.0 A3.2] A reply that broke after some text: its box's Continue goes on in its own chat.
+describe("a reply cut off part-way (0.5.0 A3.2)", () => {
+  it("Continue under the newest cut-off reply asks its own chat for the rest", async () => {
+    const cut: MessageDto = {
+      ...message(2, "assistant", "The first part of the answer"),
+      status: "error",
+      error: {
+        code: "cut_off",
+        message: "The reply was cut off: the model engine stopped.",
+        nextStep: "Choose Continue to pick up where it stopped, or regenerate to start again.",
+        details: "",
+      },
+    };
+    start(chat(1, "Install the toolchain", [message(1, "user", "Install the toolchain"), cut]));
+    const sent = ipcMock.sendMessage.mock.calls.length;
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    });
+    expect(ipcMock.sendMessage.mock.calls.length).toBe(sent + 1);
+    const last = ipcMock.sendMessage.mock.calls.at(-1)![0];
+    expect(last.chatId).toBe(1);
+    expect(last.text).toBe(CONTINUE_MESSAGE);
+  });
+
+  it("gives the messages the same Continue on every draw, so a message is not drawn again for nothing", async () => {
+    // MessageItem is memoised: a new Continue on each draw would draw every message again.
+    const cut: MessageDto = {
+      ...message(2, "assistant", "The first part of the answer"),
+      status: "error",
+      error: { code: "cut_off", message: "The reply was cut off.", nextStep: "Choose Continue.", details: "" },
+    };
+    start(chat(1, "Install the toolchain", [message(1, "user", "Install the toolchain"), cut]));
+    const first = fixtures.continueSeen.at(-1);
+    expect(first).toBeTypeOf("function");
+    fixtures.continueSeen.length = 0;
+    await act(async () => {
+      useApp.setState({ chats: [summary(1, INSTALL.chat.title), summary(2, OTHER.chat.title)] });
+    });
+    expect(fixtures.continueSeen.length).toBeGreaterThan(0);
+    for (const seen of fixtures.continueSeen) expect(seen).toBe(first);
+  });
+
+  it("hands the keyboard to the message box when Continue is pressed, as Regenerate does", async () => {
+    // Continue removes its own button while the reply runs, so the focus must not fall to the page.
+    const cut: MessageDto = {
+      ...message(2, "assistant", "The first part of the answer"),
+      status: "error",
+      error: { code: "cut_off", message: "The reply was cut off.", nextStep: "Choose Continue.", details: "" },
+    };
+    start(chat(1, "Install the toolchain", [message(1, "user", "Install the toolchain"), cut]));
+    const focus = vi.fn();
+    window.addEventListener("app:focus-input", focus);
+    try {
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+      });
+      expect(focus).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("app:focus-input", focus);
+    }
   });
 });
 
