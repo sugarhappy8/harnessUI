@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type ComponentType } from "react";
+import { flushSync } from "react-dom";
 import { BookOpen, Layers, ListChecks, PanelsTopLeft, X } from "lucide-react";
 import { useApp, type WorkbenchTab } from "../store/app";
 import { ArtifactsTab } from "./workbench/ArtifactsTab";
@@ -8,6 +9,7 @@ import { ContextTab } from "./workbench/ContextTab";
 import { PanelBoundary } from "./CrashNotice";
 import { ICON_BUTTON } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
+import { usePanelCovers } from "../lib/usePanelCovers";
 
 /** The tabs, in order. Each tab is one file in `workbench/`, owned by its feature. */
 const TABS: {
@@ -42,16 +44,27 @@ export function Workbench() {
   // [WW2 R2-19] What had the focus as the panel opened (its Panel button, an artifact's or a
   // pin's button): Close gives the focus back to it, else to the message box, never the page.
   const opener = useRef<HTMLElement | null>(null);
+  // [0.5.0 E1.1] Opened over the chat (a page under 680 px, where the chat goes inert under it:
+  // App.tsx), what had the focus is covered and the focus would fall to the page: it goes to the
+  // selected tab. Beside the chat it stays where it was.
+  const covers = usePanelCovers();
+  const selectedTab = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
     if (!workbench.open) return;
     const now = document.activeElement;
     opener.current = now instanceof HTMLElement && now !== document.body ? now : null;
+    if (covers) selectedTab.current?.focus();
+    // Only as the panel opens: a window that narrows later does not move the keyboard.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workbench.open]);
   if (!workbench.open || chatId === null) return null;
   const close = () => {
     const back = opener.current;
     opener.current = null;
-    closeWorkbench();
+    // [0.5.0 E1.1] Under 680 px the chat is inert while the panel covers it (App.tsx), and an inert
+    // element takes no focus: the panel comes off the page, and the chat is no longer inert, before
+    // the focus goes back to the button in it that opened the panel (or to the message box).
+    flushSync(closeWorkbench);
     if (back?.isConnected) back.focus();
     else window.dispatchEvent(new Event("app:focus-input"));
   };
@@ -62,8 +75,11 @@ export function Workbench() {
     // page whether the page is the chat's or Studio's grey. Above the chat's header (`z-10`, and
     // later in the page): in the smallest window the header's model chip is wider than the
     // chat's column, and must go under the panel, not over its tabs.
+    // [0.5.0 E1.1] Under 42.5rem (680 px: its own 20rem and a 360 px column, PANEL_COVERS_BELOW in
+    // lib/layout.ts) there is no room beside the chat: it covers the chat, and Close shows the chat
+    // again. That is a small window at a big zoom (720 px at 150% is 480), never one at 100%.
     <aside
-      className="@container enter-fade relative z-10 flex w-[min(46vw,44rem)] min-w-80 shrink-0 flex-col border-l border-border bg-surface"
+      className="@container enter-fade relative z-10 flex w-[min(46vw,44rem)] min-w-80 shrink-0 flex-col border-l border-border bg-surface max-[42.5rem]:absolute max-[42.5rem]:inset-0 max-[42.5rem]:w-auto max-[42.5rem]:min-w-0"
       aria-label="Workbench"
     >
       <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2 @max-md:px-2">
@@ -81,6 +97,7 @@ export function Workbench() {
               type="button"
               role="tab"
               aria-selected={t.id === current.id}
+              ref={t.id === current.id ? selectedTab : undefined}
               onClick={() => openWorkbench(t.id)}
               className={TAB}
             >

@@ -17,6 +17,7 @@ import {
   filesOf,
   planFor,
   repoFor,
+  REVERSE_STATUS,
   RUNS,
   RUNTIME,
   sameNamedDownloads,
@@ -106,6 +107,10 @@ const picturesOnly = new URLSearchParams(location.search).get("pictures") === "1
 /** `?approval=fullAccess` (or `allowAll`): every chat starts in that approval mode, so the chat
  *  header shows "Whole computer" and "Full access" in words, its widest buttons. */
 const approval = new URLSearchParams(location.search).get("approval") ?? "ask";
+/** `?cloud=1` (0.5.0 E1.1): every chat goes to a server on the internet, so the chat header shows
+ *  the Cloud mark beside the model's name: with `?approval=fullAccess`, the widest header there is,
+ *  for the screens that look at a zoomed window. */
+const cloudChats = new URLSearchParams(location.search).get("cloud") === "1";
 /** `?dropped=1`: rea is installed and the chat's Reverse engineering group is off, so a program
  *  file dropped on the window (`window.__preview.emit("tauri://drag-drop", { paths, position })`)
  *  is put in the message box with a note to turn the group on, and a second one, outside the
@@ -1240,7 +1245,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "get_chat": {
       const id = Number(a.chatId ?? a.id);
       const detail = chatFor(id);
-      return { ...detail, chat: { ...detail.chat, thinking: state.thinking[id] ?? false } };
+      return { ...detail, chat: { ...detail.chat, thinking: state.thinking[id] ?? false, ...(cloudChats ? { cloudHost: "openrouter.ai" } : {}) } };
     }
     case "set_chat_thinking":
       state.thinking[Number(a.chatId)] = Boolean(a.on);
@@ -1412,6 +1417,10 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         refusal: null,
         notes: [],
       };
+    // [0.5.0 E1.1] Settings → Reverse engineering with nothing installed: each row has Download, and
+    // Download asks its question (the longest words of the Settings dialogs, with licence links).
+    case "reverse_status":
+      return REVERSE_STATUS;
     case "reverse_dropped": {
       if (!dropped) return null;
       const paths = (a.paths as string[] | undefined) ?? [];
