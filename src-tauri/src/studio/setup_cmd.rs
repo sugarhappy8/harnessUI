@@ -1180,6 +1180,31 @@ mod tests {
             assert!(!plan.can_download, "{main}");
         }
 
+        // What the webview gets: the offer in its words, `null` on every other slot.
+        let plan = t
+            .setup_plan(ideogram("ideogram4-Q4_0.gguf"), SetupChoice::default())
+            .await;
+        let wire = serde_json::to_value(&plan.slots).unwrap();
+        let on_the_wire = |role: &str| {
+            wire.as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["role"] == role)
+                .unwrap_or_else(|| panic!("no {role} slot"))["offer"]
+                .clone()
+        };
+        assert_eq!(
+            on_the_wire("uncond-diffusion"),
+            json!({
+                "repo": IDEOGRAM,
+                "commit": COMMIT,
+                "path": "ideogram4-uncond-Q4_0.gguf",
+                "sizeBytes": 5_000_000_000_u64
+            })
+        );
+        assert_eq!(on_the_wire("diffusion"), Value::Null);
+        assert_eq!(on_the_wire("llm"), Value::Null);
+
         // Taking the offer is choosing that file of the repository: the plan can run.
         let take = SetupChoice {
             recipe: None,
