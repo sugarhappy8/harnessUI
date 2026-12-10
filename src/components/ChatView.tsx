@@ -588,6 +588,15 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
     [regenerate, askAgain, messages],
   );
   const onSwitchBranch = useCallback((id: number) => void switchBranch(id), [switchBranch]);
+  // [0.5.0 A3.2] Continue under the newest reply cut off part-way asks this chat for the rest. A
+  // stable callback, as the ones above: MessageItem is memoised and must not redraw per render.
+  // Continue goes away while the reply is written, so the message box takes the keyboard's
+  // place, as Regenerate's does (WW2 R2-19).
+  const continueHere = useCallback(() => {
+    if (chatKey === null) return;
+    window.dispatchEvent(new Event("app:focus-input"));
+    void continueTurn(chatKey);
+  }, [chatKey, continueTurn]);
 
   return (
     <main className="studio-page flex min-w-0 flex-1 flex-col">
@@ -791,6 +800,7 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
                   onRegenerate={onRegenerate}
                   onEditResend={editResend}
                   onSwitchBranch={onSwitchBranch}
+                  onContinue={continueHere}
                 />
               )}
               {m.toolCalls.map((c) => {
@@ -940,7 +950,7 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
                 busy
                   ? undefined
                   : {
-                      label: "Continue",
+                      label: CHAT_WORDS.continue,
                       onClick: () => void continueTurn(detail.chat.id),
                       delayMs: INPUT_DELAY_MS,
                     }

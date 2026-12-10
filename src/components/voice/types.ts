@@ -105,6 +105,11 @@ export interface VoiceClipDeleted {
 
 // ---- preferences and the engine -----------------------------------------------------------
 
+/** *How long a pause ends my turn* in Talk (0.5.0 A8.2). The backend keeps the choice; the
+ *  webview turns it into the voice-end detector's timings (`talkPauseVad`, src/lib/talk/vad.ts).
+ *  Not `TalkPause`, which is the store's word for why Talk is paused (src/store/talk.ts). */
+export type TalkPausePref = "short" | "normal" | "long";
+
 export interface VoicePrefs {
   prefsVersion: number;
   defaultModelId: string | null;
@@ -116,6 +121,8 @@ export interface VoicePrefs {
   keepLoadedMinutes: number;
   runOn: "auto" | "processor";
   folder: string | null;
+  /** Normal for settings saved before it existed. */
+  talkPause: TalkPausePref;
 }
 
 export type VoicePrefsPatch = Partial<Omit<VoicePrefs, "prefsVersion">>;

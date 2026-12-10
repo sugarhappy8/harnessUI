@@ -493,6 +493,102 @@ describe("what Talk says when it drops words (A8.1)", () => {
   });
 });
 
+// [0.5.0 A8.2] *How long a pause ends my turn* (Settings → Voice) is read when Talk opens the
+// microphone: the detector is made with the pause's end timings (`talkPauseVad`).
+describe("the pause that ends a turn (A8.2)", () => {
+  it("starts listening with the chosen pause", async () => {
+    useVoice.setState({ prefs: { ...PREFS, talkPause: "long" } });
+    await talk();
+    expect(fakes).toHaveLength(1);
+    expect(fake().opts.vad).toEqual({ endMs: 1400, endWindowMs: 1500 });
+  });
+
+  it("gives Short its own timings, and Normal none, so the detector's own stay", async () => {
+    useVoice.setState({ prefs: { ...PREFS, talkPause: "short" } });
+    await talk();
+    expect(fake().opts.vad).toEqual({ endMs: 600, endWindowMs: 700 });
+    useTalk.getState().end();
+    useVoice.setState({ prefs: { ...PREFS, talkPause: "normal" } });
+    await talk();
+    expect(fakes).toHaveLength(2);
+    expect(fake().opts.vad).toEqual({});
+  });
+
+  it("reads Settings → Voice when they have not been read, so the saved choice is used", async () => {
+    // Voice's models were read, its settings were not (the read made when the chat was drawn
+    // failed): Talk reads them itself before it listens.
+    vi.mocked(voiceApi.voicePrefs).mockClear();
+    vi.mocked(voiceApi.voicePrefs).mockResolvedValue({ ...PREFS, talkPause: "long" });
+    expect(useVoice.getState().prefs).toBeNull();
+    await talk();
+    expect(voiceApi.voicePrefs).toHaveBeenCalledTimes(1);
+    expect(useVoice.getState().prefs?.talkPause).toBe("long");
+    expect(fake().opts.vad).toEqual({ endMs: 1400, endWindowMs: 1500 });
+  });
+
+  it("does not read Settings → Voice again when they have been read", async () => {
+    useVoice.setState({ prefs: { ...PREFS, talkPause: "short" } });
+    vi.mocked(voiceApi.voicePrefs).mockClear();
+    await talk();
+    expect(voiceApi.voicePrefs).not.toHaveBeenCalled();
+    expect(fake().opts.vad).toEqual({ endMs: 600, endWindowMs: 700 });
+  });
+
+  it("uses the normal pause, and still listens, when Settings → Voice cannot be read", async () => {
+    vi.mocked(voiceApi.voicePrefs).mockClear();
+    vi.mocked(voiceApi.voicePrefs).mockRejectedValue(new Error("the settings could not be read"));
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      await talk();
+      expect(voiceApi.voicePrefs).toHaveBeenCalledTimes(1);
+      expect(useVoice.getState().prefs).toBeNull();
+      expect(fake().opts.vad).toEqual({});
+      expect(warned).toHaveBeenCalledTimes(1);
+    } finally {
+      warned.mockRestore();
+    }
+  });
+
+  it("opens no microphone for a Talk that ended while Settings → Voice was being read", async () => {
+    let answer!: (prefs: typeof PREFS) => void;
+    vi.mocked(voiceApi.voicePrefs).mockReturnValue(new Promise<typeof PREFS>((resolve) => (answer = resolve)));
+    const started = useTalk.getState().start();
+    await flush();
+    expect(phase()).toBe("checking");
+    useTalk.getState().end();
+    answer({ ...PREFS, talkPause: "long" });
+    await started;
+    await flush();
+    expect(phase()).toBe("off");
+    expect(fakes).toHaveLength(0);
+  });
+
+  it("uses the normal pause for saved settings that name none (an older build's)", async () => {
+    const { talkPause, ...old } = PREFS;
+    void talkPause;
+    useVoice.setState({ prefs: old as typeof PREFS });
+    await talk();
+    expect(fake().opts.vad).toEqual({});
+  });
+
+  it("uses a choice made since the next time it starts listening, not before", async () => {
+    useVoice.setState({ prefs: { ...PREFS, talkPause: "short" } });
+    await talk();
+    useVoice.setState({ prefs: { ...PREFS, talkPause: "long" } });
+    // The listener Talk has is the one it made: nothing is made again by the change.
+    expect(fakes).toHaveLength(1);
+    expect(fake().opts.vad).toEqual({ endMs: 600, endWindowMs: 700 });
+    // Paused for 60 s of silence, then started again from the circle.
+    vi.advanceTimersByTime(IDLE_MS);
+    expect(phase()).toBe("paused");
+    useTalk.getState().tap();
+    await flush();
+    expect(phase()).toBe("listening");
+    expect(fakes).toHaveLength(2);
+    expect(fake().opts.vad).toEqual({ endMs: 1400, endWindowMs: 1500 });
+  });
+});
+
 describe("interrupting the reply", () => {
   it("by voice: the reading and the reply stop, the bar is lowered, and what is said is heard and sent", async () => {
     await untilSpeaking();
