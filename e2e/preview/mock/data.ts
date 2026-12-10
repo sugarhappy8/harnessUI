@@ -1051,6 +1051,42 @@ export const CHATS: ChatSummary[] = [
   { id: 2, title: "Sourdough schedule", updatedAt: now - 9 * 24 * 3600_000, snippet: null },
 ];
 
+/** [0.5.0 A6] `?chats=734`: that many chats in all. The six above come first; the rest are made-up
+ *  older ones, nine hours apart, so that the list is longer than the 500 the sidebar first asks
+ *  for: its end shows *Show older chats*, and the search box says the number. */
+const OLDER_TITLES = [
+  "Plan a weekend in Porto",
+  "Fix the flaky upload test",
+  "Explain the borrow checker",
+  "Birthday dinner for eight",
+  "Convert the recipe to grams",
+  "Cover letter for the library job",
+  "Why is my sourdough flat?",
+  "Compare two phone plans",
+  "Name ideas for the garden shed",
+  "Summarise the meeting notes",
+  "Fix a leaking tap",
+  "Spanish verbs for travel",
+  "Backup plan for the photo drive",
+  "Pack list for a camping trip",
+  "Review my resume bullets",
+  "Learn chess openings",
+  "Tidy the shell aliases",
+  "Quiet houseplants for a dark room",
+];
+const wantedChats = Math.min(5000, Math.floor(Number(params.get("chats")) || 0));
+const firstOlderId = Math.max(...CHATS.map((c) => c.id)) + 1;
+for (let k = 0; CHATS.length < wantedChats; k++) {
+  const title = OLDER_TITLES[k % OLDER_TITLES.length]!;
+  const round = Math.floor(k / OLDER_TITLES.length) + 1;
+  CHATS.push({
+    id: firstOlderId + k,
+    title: round === 1 ? title : `${title} (${round})`,
+    updatedAt: now - 10 * 24 * 3600_000 - k * 9 * 3600_000,
+    snippet: null,
+  });
+}
+
 const MODEL_PATH = "/home/me/models/Qwen3-8B-Q4_K_M.gguf";
 /** A second model on this computer, never the loaded one: a chat on it says "Not loaded · Load"
  *  with the Model menu of the model that is loaded (chat 6). */

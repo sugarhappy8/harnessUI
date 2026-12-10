@@ -2239,11 +2239,31 @@ describe("[0.5.0 B20.3] the shortcut words", () => {
     expect(SIDEBAR_WORDS.newChat(false)).toBe("New chat (Ctrl+N)");
     expect(SIDEBAR_WORDS.models(false)).toBe("Models (Ctrl+M)");
     expect(SIDEBAR_WORDS.settings(false)).toBe("Settings (Ctrl+,)");
-    expect(SIDEBAR_WORDS.searchFor(false)).toBe("Search chats (Ctrl+K)");
+    expect(SIDEBAR_WORDS.search(null, false)).toBe("Search chats (Ctrl+K)");
     expect(SIDEBAR_WORDS.newChat(true)).toBe("New chat (⌘N)");
     expect(SIDEBAR_WORDS.models(true)).toBe("Models (⌘M)");
     expect(SIDEBAR_WORDS.settings(true)).toBe("Settings (⌘,)");
-    expect(SIDEBAR_WORDS.searchFor(true)).toBe("Search chats (⌘K)");
+    expect(SIDEBAR_WORDS.search(null, true)).toBe("Search chats (⌘K)");
+  });
+
+  // [0.5.0 A6] The search box says how many chats there are, once it knows.
+  it("counts the chats in the search box's hint, and says nothing of a number it does not know", async () => {
+    const { SIDEBAR_WORDS } = await import("./words");
+    expect(SIDEBAR_WORDS.search(734, false)).toBe("Search 734 chats (Ctrl+K)");
+    expect(SIDEBAR_WORDS.search(734, true)).toBe("Search 734 chats (⌘K)");
+    expect(SIDEBAR_WORDS.search(1, false)).toBe("Search 1 chat (Ctrl+K)");
+    // A long list reads with its thousands marked, as the app's other counts do.
+    expect(SIDEBAR_WORDS.search(1234, false)).toBe("Search 1,234 chats (Ctrl+K)");
+    expect(SIDEBAR_WORDS.search(null, true)).toBe("Search chats (⌘K)");
+    // Never a literal key, never a made-up number.
+    for (const text of [SIDEBAR_WORDS.search(2, true), SIDEBAR_WORDS.search(null, true)]) expect(text).not.toContain("Ctrl");
+    expect(SIDEBAR_WORDS.search(null, false)).not.toMatch(/\d/);
+  });
+
+  it("names the row that ends a full chat list", async () => {
+    const { SIDEBAR_WORDS } = await import("./words");
+    expect(SIDEBAR_WORDS.showOlder).toBe("Show older chats");
+    plain(SIDEBAR_WORDS.showOlder);
   });
 
   it("names the sheet's groups and its three new rows, with no key in them", async () => {
