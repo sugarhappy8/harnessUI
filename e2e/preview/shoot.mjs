@@ -710,6 +710,36 @@ for (const state of TALK_STATES) {
 }
 for (const screen of SCREENS) if (screen.id.startsWith("t-")) NOT_STUDIO.add(screen.id);
 
+// [0.5.0 B20.3] The shortcut sheet, opened with Ctrl+/ as a person does, as a Windows computer and
+// as a Mac, at the three sizes. The app's one Mac check (src/lib/shortcut.ts) reads
+// navigator.platform when the page loads, so each of these screens sets it with an init script,
+// which runs before the page's own scripts: "Win32" or "MacIntel". Both are set, never left to the
+// machine the shots are taken on (Chromium on a Mac says "MacIntel" by itself). No other screen
+// sets it. `--only 'y20-shortcuts-*'` takes all six; `--only 'y20-shortcuts-mac-*'` the Mac's.
+const SHEET_PLATFORMS = [
+  { tag: "", platform: "Win32" },
+  { tag: "mac-", platform: "MacIntel" },
+];
+for (const { tag, platform } of SHEET_PLATFORMS) {
+  for (const size of TALK_SIZES) {
+    SCREENS.push({
+      id: `y20-shortcuts-${tag}${size.tag}`,
+      name: `y20-shortcuts-${tag}${size.tag}`,
+      viewport: size.viewport,
+      platform,
+      run: async (page) => {
+        await open(page, "");
+        await openChat(page, "Refactor the download queue");
+        await settle(page, 600);
+        await page.keyboard.press("Control+/");
+        await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor();
+        await settle(page, 500);
+      },
+    });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("y20-")) NOT_STUDIO.add(screen.id);
+
 /** Sideways scroll and body share, read in the page. */
 const measure = (page) =>
   page.evaluate(() => {
@@ -746,6 +776,12 @@ const measure = (page) =>
         colorScheme: theme,
         reducedMotion: screen.motion ? "no-preference" : "reduce",
       });
+      // A screen drawn as another computer would draw it (see y20-shortcuts above).
+      if (screen.platform) {
+        await context.addInitScript((value) => {
+          Object.defineProperty(Navigator.prototype, "platform", { get: () => value, configurable: true });
+        }, screen.platform);
+      }
       const page = await context.newPage();
       page.on("pageerror", (e) => problems.push(`${screen.name} (${theme}): ${e.message}`));
       const row = { id: screen.id, theme, unhandled: [], sideways: false, share: NaN, error: null };

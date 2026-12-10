@@ -204,6 +204,23 @@ Download. The phases after it are set in the store as Talk would set them, with 
 at 1200x800, 1024x768 and 720x480, with motion on (the circle at its size for the level), and
 `t-hearing-still-*` with reduced motion (colour only): `--only 't-*'`.
 
+## The shortcut sheet (0.5.0)
+
+`Ctrl+/` opens the sheet: five groups, each a heading and a table, keys drawn as key caps. It is
+taller than a small window, so it scrolls inside its dialog; the screens show its top. The mock's
+stop hotkey is the app's own default (`Control+Alt+Backspace`), the longest row the sheet draws.
+
+The `y20-shortcuts-*` screens of `shoot.mjs` take it as a Windows computer
+(`y20-shortcuts-1200`, `-1024`, `-720`) and as a Mac (`y20-shortcuts-mac-1200`, `-1024`, `-720`),
+at 1200x800, 1024x768 and 720x480: `--only 'y20-shortcuts-*'`, or `'y20-shortcuts-mac-*'` for the
+Mac's. The app asks the computer once, when the page loads, whether it is a Mac
+(`src/lib/shortcut.ts` reads `navigator.platform`), so a screen with a `platform` sets it with an
+init script (`context.addInitScript`, which runs before the page's own scripts) to `"Win32"` or
+`"MacIntel"`. Both are set, never left to the machine the shots are taken on: Playwright's
+Chromium on a Mac says `MacIntel` by itself. No other screen sets it. The init script changes
+only what the page reads; the fonts and the window are the host's, so a Mac shot shows the Mac's
+words and keys, not how a real Mac draws them.
+
 ## Run it
 
 From the repo, with `node_modules` installed:

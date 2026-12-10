@@ -1283,7 +1283,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "update_status":
       return { checking: false, checked: true, downloading: null, available: null, ready: null, error: null, configured: true, autoCheck: true, currentVersion: "0.1.2" };
     case "stop_hotkey_status":
-      return { accelerator: "Ctrl+Shift+Escape", registered: true, error: null };
+      // The app's own default (src-tauri/src/hotkey.rs), which the shortcut sheet's row draws as keys.
+      return { accelerator: "Control+Alt+Backspace", registered: true, error: null };
     case "usage_now":
       return {
         graphics: { kind: "value", value: { name: "Radeon RX 7600", busyPercent: { kind: "value", value: 4 }, memoryUsedBytes: { kind: "value", value: 5.6e9 }, memoryTotalBytes: 8589934592 } },
