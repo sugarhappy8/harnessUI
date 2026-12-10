@@ -2315,6 +2315,20 @@ describe("[0.5.0 B20.3] the shortcut words", () => {
     }
   });
 
+  // [0.5.0 E1.1] The sheet's three zoom rows: what each does, with no key in the words.
+  it("names the three zoom rows with no key in them", async () => {
+    const { TEXT_SIZE } = await import("./words");
+    expect(TEXT_SIZE.keys).toEqual({
+      bigger: "Make text bigger",
+      smaller: "Make text smaller",
+      normal: "Normal text size",
+    });
+    for (const text of Object.values(TEXT_SIZE.keys)) {
+      plain(text);
+      expect(text).not.toMatch(/ctrl|⌘|cmd/i);
+    }
+  });
+
   it("asks the computer: isAppleComputer follows the platform it is asked on", async () => {
     const { isAppleComputer } = await import("./words");
     Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });

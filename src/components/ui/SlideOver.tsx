@@ -39,7 +39,7 @@ export function SlideOver(props: {
             if (opener.current instanceof HTMLElement) opener.current.focus();
           }}
           onInteractOutside={modal ? undefined : (e) => e.preventDefault()}
-          className={`fixed inset-y-0 right-0 z-50 flex max-w-full flex-col border-l border-border bg-surface shadow-pop ${
+          className={`fixed inset-y-0 right-0 z-50 flex max-h-none max-w-full flex-col border-l border-border bg-surface shadow-pop ${
             props.width === "half" ? "w-1/2 min-w-[28rem]" : "w-[26rem]"
           } ${FOCUS_RING}`}
         >

@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { AtSign, ChevronLeft, ChevronRight, Copy, FileText, Gauge, Pencil, RotateCcw, Check, Sparkles, X } from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ImageInput, MessageDto } from "../lib/types";
@@ -9,6 +9,7 @@ import { useStudio } from "../store/studio";
 import { Markdown } from "./Markdown";
 import { useCitations } from "./sources/useCitations";
 import { ErrorBanner } from "./ErrorBanner";
+import { MEMORY_ERRORS } from "./MemoryErrorActions";
 import { getAttachment, isTauri } from "../lib/ipc";
 import { INPUT_DELAY_MS } from "../lib/useInputDelay";
 import { PinMessageButton } from "./context/PinMessageButton";
@@ -115,6 +116,10 @@ interface Props {
   /** [0.5.0 A3.2] Continue under the newest reply that was cut off part-way: asks the model for
    *  the rest (ChatView passes `continueTurn`). */
   onContinue?: () => void;
+  /** [0.5.0 B3] The buttons that go with a memory error (MemoryErrorActions), drawn inside its
+   *  notice, under its two lines. ChatView, which knows the chat, its model and its newest reply,
+   *  makes them; a message with no memory error is given none, so `memo` still skips it. */
+  errorActions?: ReactNode;
 }
 
 function BranchSwitcher(props: { message: MessageDto; onSwitch: (id: number) => void; busy: boolean }) {
@@ -466,7 +471,11 @@ export const MessageItem = memo(function MessageItem(props: Props) {
               also={{ label: CHAT_WORDS.regenerate, onClick: () => props.onRegenerate(m.id) }}
             />
           ) : (
-            <ErrorBanner error={m.error} />
+            // [0.5.0 B3] A chat that no longer fits the model's memory is not a failure: the app
+            // stopped on purpose. It is a notice, with the choices that go with it inside it.
+            <ErrorBanner error={m.error} tone={MEMORY_ERRORS.has(m.error.code) ? "notice" : "error"}>
+              {props.errorActions}
+            </ErrorBanner>
           )}
         </div>
       )}

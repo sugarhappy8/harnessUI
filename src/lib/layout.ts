@@ -23,3 +23,32 @@ export function panelWidth(width: number): number {
 export function listFitsBesidePanel(width: number): boolean {
   return width - CHAT_LIST_WIDTH - panelWidth(width) >= MIN_CHAT_COLUMN;
 }
+
+/** [0.5.0 E1.1] The window width under which the Panel (at its narrowest, 20rem) and a
+ *  `MIN_CHAT_COLUMN` column no longer fit side by side: 680 px, 42.5rem. Under it the Panel covers
+ *  the chat (Workbench.tsx, `max-[42.5rem]`) instead of squeezing it, where the chat's header was
+ *  cut off at the Panel's edge. Like `listFitsAlone`, only a zoomed window is ever this narrow. */
+export const PANEL_COVERS_BELOW = 320 + MIN_CHAT_COLUMN;
+
+/** [0.5.0 E1.1] The media query of the Panel's `max-[42.5rem]` classes, for the page to read
+ *  (usePanelCovers): the chat under a covering Panel is made inert from the same width. */
+export const PANEL_COVERS_QUERY = `(width < ${PANEL_COVERS_BELOW / 16}rem)`;
+
+/** [0.5.0 E1.1] Whether a window `width` wide keeps the chat's column at least `MIN_CHAT_COLUMN`
+ *  wide beside the chat list alone: from 616 px. `width` is the page's own (`window.innerWidth`),
+ *  which a zoom shrinks: the smallest window, 720 px, is 480 px at 150%, and 576 px at 125%. At
+ *  100% the window is never narrower than 720 px, so this is only ever false in a zoomed window.
+ *  B1.2 (docs/dev/0.5.0/chat-design.md) folds the list under `LIST_FOLD_WIDTH` = 800 px, which
+ *  includes every width this one folds for. */
+export function listFitsAlone(width: number): boolean {
+  return width - CHAT_LIST_WIDTH >= MIN_CHAT_COLUMN;
+}
+
+/** [0.5.0 E1.1] Whether a window `width` wide is too narrow for the chat list and a column beside
+ *  it, as the app measures it: `listFitsAlone` for a width it has, and not narrow for one it has not
+ *  (0). The main window is made hidden, and a webview that has not been laid out may report no width
+ *  for its first frame: the list then starts folded and, as a resize never shows it, stays folded.
+ *  A real width, which a resize delivers once there is one, decides. */
+export function tooNarrowForList(width: number): boolean {
+  return width > 0 && !listFitsAlone(width);
+}
