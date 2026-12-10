@@ -6,7 +6,7 @@ import { confirmBox } from "../lib/confirm";
 import * as ipc from "../lib/ipc";
 import type { ErrorInfo, PackInfo, PackProgress } from "../lib/types";
 import { formatBytes } from "../lib/format";
-import { PACK_OLDER } from "../lib/words";
+import { PACK_OLDER, PACKS } from "../lib/words";
 import { toErrorInfo } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
 
@@ -108,6 +108,7 @@ export function BackendDownloads(props: { onChanged: () => void }) {
                     {p.requirements} · {formatBytes(p.downloadBytes)}
                   </p>
                   {p.reason && <p className="text-xs text-fg-muted">{p.reason}</p>}
+                  {p.id === "rocm" && <p className="text-meta">{PACKS.rocmVsVulkan}</p>}
                   {p.olderBytes > 0 && (
                     <p className="text-xs text-fg-muted">
                       {p.state === "installed" ? PACK_OLDER.leftover(formatBytes(p.olderBytes)) : PACK_OLDER.stale}{" "}

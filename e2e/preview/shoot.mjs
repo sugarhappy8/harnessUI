@@ -1032,6 +1032,30 @@ for (const size of TALK_SIZES) {
 }
 for (const screen of SCREENS) if (screen.id.startsWith("b21-")) NOT_STUDIO.add(screen.id);
 
+// [0.5.0 D5.1] Settings → Local models → Backend downloads: the list with the CUDA and ROCm packs,
+// the ROCm line under its row, at the three sizes. The Settings dialog is opened from its sidebar
+// and its Local models tab is clicked, as a person would. `--only 'd51-*'`. Settings is not
+// Studio's own screen: no body-share rule.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `d51-downloads-${size.tag}`,
+    name: `d51-downloads-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page);
+      await openAppSettings(page);
+      await settle(page, 500);
+      await page.getByRole("tab", { name: "Local models", exact: true }).click();
+      await settle(page, 700);
+      // A build without the list (the "before" run on main) has no such heading: the tab is shot as it is.
+      const heading = page.getByRole("heading", { name: "Backend downloads", exact: true });
+      if ((await heading.count()) > 0) await heading.evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await settle(page, 400);
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("d51-")) NOT_STUDIO.add(screen.id);
+
 /** Sideways scroll and body share, read in the page. */
 const measure = (page) =>
   page.evaluate(() => {
