@@ -2046,6 +2046,24 @@ describe("the chat's words (WW2)", () => {
     for (const n of [1, 2]) plain(CHAT_WORDS.approvalsWaiting(n, "Run a command"));
   });
 
+  // [0.5.0 A5] The hidden status line says how this chat's reply ended, once: the words are said
+  // aloud by a screen reader, so they are pinned and plain.
+  it("say how a reply ended, for a screen reader (0.5.0 A5)", async () => {
+    const { CHAT_WORDS } = await import("./words");
+    expect(CHAT_WORDS.statusFinished).toBe("Reply finished.");
+    expect(CHAT_WORDS.statusStopped).toBe("Reply stopped.");
+    expect(CHAT_WORDS.statusCutOff).toBe("Reply cut off.");
+    // The error's own words follow, as the chat's error line writes them.
+    expect(CHAT_WORDS.statusError("The key was refused.")).toBe("Error: The key was refused.");
+    for (const words of [
+      CHAT_WORDS.statusFinished,
+      CHAT_WORDS.statusStopped,
+      CHAT_WORDS.statusCutOff,
+      CHAT_WORDS.statusError("The key was refused."),
+    ])
+      plain(words);
+  });
+
   it("name the button that shows the folded chat list, with its shortcut (Task WW5, Q-1)", async () => {
     const { CHAT_WORDS, STUDIO_NAV, VOICE_NAV } = await import("./words");
     // [0.5.0 B20.3] Each is a function of the computer: Ctrl+B, or ⌘B on a Mac.
@@ -2308,5 +2326,15 @@ describe("[0.5.0 B20.3] the shortcut words", () => {
       // The own property shadows jsdom's getter; removing it brings that back.
       delete (navigator as { platform?: string }).platform;
     }
+  });
+});
+
+describe("Backend downloads' words (0.5.0 D5.1)", () => {
+  it("says which engine is usually faster, in plain words", async () => {
+    const { PACKS } = await import("./words");
+    expect(PACKS.rocmVsVulkan).toBe(
+      "Vulkan is usually faster for replies on this card; ROCm mostly helps long prompts and Inkling 2.",
+    );
+    plain(PACKS.rocmVsVulkan);
   });
 });

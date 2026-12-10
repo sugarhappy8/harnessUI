@@ -298,6 +298,16 @@ export const PACK_OLDER = {
 } as const;
 
 /**
+ * [0.5.0 D5.1] Settings → Local models → Backend downloads: one line under the ROCm download, in
+ * every state of that download. It repeats other people's reports on this card
+ * (docs/research/rocm-amd-runtime.md) until the owner's own measurements are in.
+ */
+export const PACKS = {
+  /** Under the ROCm row, never under CUDA's. */
+  rocmVsVulkan: "Vulkan is usually faster for replies on this card; ROCm mostly helps long prompts and Inkling 2.",
+} as const;
+
+/**
  * "a" or "an" before `word`, by its first sound. A kind's name is whatever its maker called it
  * ("inkling2", "lfm2", "sd3"), so the rule reads it the way a person would say it: a name that
  * starts with a run of letters without a vowel is spelled out, and then the first letter's own
@@ -1990,9 +2000,16 @@ export const CHAT_WORDS = {
       ? `The reply is waiting for your approval: ${what}. The question is at the end of the chat.`
       : `The reply is waiting for ${n} approvals. The newest is ${what}. The questions are at the end of the chat.`;
   },
-  /** [R2-23] Read before each message's text, for a screen reader: who wrote it. */
+  /** [R2-23] Read before each message's text, for a screen reader: who wrote it. [0.5.0 A5] Each
+   *  is a level-2 heading, so the heading keys of a screen reader jump from message to message. */
   you: "You",
   app: APP_NAME,
+  /** [0.5.0 A5] The hidden status line, said once, politely, when this chat's own reply ends: how
+   *  it ended, by the newest reply's own status and error. Opening another chat says nothing. */
+  statusFinished: "Reply finished.",
+  statusStopped: "Reply stopped.",
+  statusCutOff: "Reply cut off.",
+  statusError: (message: string) => `Error: ${message}`,
   /** [R2-21] The names of the blocks that scroll, which the keyboard can reach and scroll. */
   code: "Code",
   /** [WW4] A code block's name with its fence's language, as its head line shows it ("Code,

@@ -28,7 +28,7 @@ import {
 import { pictureBytes } from "./pictures";
 import { getArtifact, listArtifacts, notFound as artifactNotFound } from "./artifacts";
 import { answerApproval, chatFor, resolveMentions, searchMentions, stopReply, writeReply } from "./chats";
-import type { MentionInput } from "../../../src/lib/types";
+import type { MentionInput, PackInfo } from "../../../src/lib/types";
 import { type ChecksMode, compareFacts, fileChecksFor, INSTALLED_CANT_OPEN, recommendedList, repoViewFor, searchPage } from "./chatModels";
 import type {
   SuggestedVoiceModel,
@@ -603,6 +603,40 @@ function voiceFilesChosen(): string[] {
       return [backbone!, mmproj!];
   }
 }
+
+// [0.5.0 D5.1] Settings → Local models → Backend downloads: the CUDA and ROCm packs, both offered
+// and nothing downloaded yet, as a PC with an NVIDIA card and an RX 9000 card lists them
+// (llama.lock.json has the titles, requirements, licences and sizes).
+const PACK_OFFERS: PackInfo[] = [
+  {
+    id: "cuda",
+    title: "NVIDIA CUDA 13",
+    backend: "cuda",
+    requirements: "NVIDIA RTX 30 series or newer, driver 580 or newer. RTX 20 and GTX 16 cards may need driver 620 or newer.",
+    licenseName: "NVIDIA CUDA Toolkit End User License Agreement (runtime libraries); llama.cpp MIT",
+    licenseUrl: "https://docs.nvidia.com/cuda/eula/index.html",
+    downloadBytes: 653_269_378,
+    state: "notInstalled",
+    bytesDone: 0,
+    olderBytes: 0,
+    available: true,
+    reason: null,
+  },
+  {
+    id: "rocm",
+    title: "AMD ROCm (RX 9000 series)",
+    backend: "rocm",
+    requirements: "AMD Radeon RX 9000 series (gfx1200/gfx1201) on Windows 11 25H2 with a current Adrenalin driver",
+    licenseName: "llama.cpp MIT; ROCm components MIT, BSD-2-Clause, Apache-2.0 with LLVM exception, NCSA",
+    licenseUrl: "https://rocm.docs.amd.com/en/latest/about/license.html",
+    downloadBytes: 697_776_569,
+    state: "notInstalled",
+    bytesDone: 0,
+    olderBytes: 0,
+    available: true,
+    reason: null,
+  },
+];
 
 const unhandled = new Set<string>();
 
@@ -1290,6 +1324,25 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       ];
     case "list_backends":
       return [];
+    // [0.5.0 D5.1] The downloads list under Settings → Local models (see PACK_OFFERS above).
+    case "list_packs":
+      return PACK_OFFERS;
+    // [0.5.0 D5.1] The same tab's two other answers, which the screens of D5.1 open: the defaults for
+    // every model as a fresh install has them (Automatic context, all of the graphics card, nothing
+    // saved), and the tested-settings box for the loaded model, not checked yet.
+    case "get_local_model_settings":
+      return {
+        ctx: 8192,
+        backend: null,
+        device: null,
+        contextAuto: true,
+        gpu: "all",
+        saveMemory: false,
+        keepInMemory: false,
+        thinkingLimit: "noLimit",
+      };
+    case "get_model_profile":
+      return { available: true, reason: null, label: "Qwen3-8B-Q4_K_M.gguf", key: "modelProfile:0123456789abcdef", profile: null };
     case "list_chat_tools":
     case "list_tool_titles":
       return [];
