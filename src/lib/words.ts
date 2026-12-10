@@ -2012,9 +2012,16 @@ export const CHAT_WORDS = {
       ? `The reply is waiting for your approval: ${what}. The question is at the end of the chat.`
       : `The reply is waiting for ${n} approvals. The newest is ${what}. The questions are at the end of the chat.`;
   },
-  /** [R2-23] Read before each message's text, for a screen reader: who wrote it. */
+  /** [R2-23] Read before each message's text, for a screen reader: who wrote it. [0.5.0 A5] Each
+   *  is a level-2 heading, so the heading keys of a screen reader jump from message to message. */
   you: "You",
   app: APP_NAME,
+  /** [0.5.0 A5] The hidden status line, said once, politely, when this chat's own reply ends: how
+   *  it ended, by the newest reply's own status and error. Opening another chat says nothing. */
+  statusFinished: "Reply finished.",
+  statusStopped: "Reply stopped.",
+  statusCutOff: "Reply cut off.",
+  statusError: (message: string) => `Error: ${message}`,
   /** [R2-21] The names of the blocks that scroll, which the keyboard can reach and scroll. */
   code: "Code",
   /** [WW4] A code block's name with its fence's language, as its head line shows it ("Code,
