@@ -2,13 +2,14 @@
 // `?view=studio` opens Studio at start (as Ctrl+G does); the theme follows the browser's
 // prefers-color-scheme (Playwright's `colorScheme`), as the app's "System" theme does.
 // `?crash=root` draws a part that throws at once, to show the whole window's error notice.
-// `__preview.showTalk(phase)` puts the chat box's talk panel in a phase (0.4.1 T5; see README).
+// `__preview.showTalk(phase, mode?)` puts the chat box's talk panel in a phase (0.4.1 T5; see README),
+// the open chat in an approval mode first when `mode` is given (0.5.0 A10).
 import "../../src/lib/freeze";
 import { installMocks } from "./mock/ipc";
 
 installMocks();
 
-const [{ StrictMode, createElement }, { createRoot }, { default: App }, { UiProviders }, { AppRoot }, trusted, theme, app, studioStore, appStore, crash, talkStore, words] =
+const [{ StrictMode, createElement }, { createRoot }, { default: App }, { UiProviders }, { AppRoot }, trusted, theme, app, studioStore, appStore, crash, talkStore, words, approvalStore] =
   await Promise.all([
     import("react"),
     import("react-dom/client"),
@@ -23,6 +24,7 @@ const [{ StrictMode, createElement }, { createRoot }, { default: App }, { UiProv
     import("../../src/lib/crash"),
     import("../../src/store/talk"),
     import("../../src/lib/words"),
+    import("../../src/lib/approvalMode"),
   ]);
 await import("../../src/styles.css");
 
@@ -52,9 +54,17 @@ const TALK_SHOWN: Record<string, { line: string; level?: number; notice?: string
   // [0.5.0 A8.1] Listening, with the notice for words dropped as made up.
   notCaught: { line: TALK.listening, level: 0.35, notice: TALK.notCaught },
 };
-preview.showTalk = (phase: string) => {
+// [0.5.0 A10] `mode` (`ask`, `allowAll` or `fullAccess`) puts the open chat in that approval mode
+// first, as the header's menu does (the mock keeps it), so the panel, the header and the line under
+// the box agree: the panel warns in the last two. Without it the chat keeps the mode it has.
+preview.showTalk = async (phase: string, mode?: string) => {
   const shown = TALK_SHOWN[phase];
   if (!shown) throw new Error(`no such Talk phase: ${phase}`);
+  const chatId = appStore.useApp.getState().activeChatId;
+  if (mode !== undefined) {
+    if (chatId === null) throw new Error("no chat is open to put in an approval mode");
+    await approvalStore.useApprovalMode.getState().setMode(chatId, mode as never);
+  }
   const talkPhase = phase === "failed" ? "paused" : phase === "notCaught" ? "listening" : phase;
   talkStore.useTalk.setState({
     phase: talkPhase as never,
@@ -64,7 +74,7 @@ preview.showTalk = (phase: string) => {
     notice: shown.notice ?? null,
     // Why Talk paused, which decides the colour and the hint: 60 s of quiet, or a failure.
     pausedBy: phase === "paused" ? "idle" : phase === "failed" ? "failure" : null,
-    chatId: appStore.useApp.getState().activeChatId,
+    chatId,
   });
 };
 

@@ -876,8 +876,16 @@ keeps no audio and no transcript.
 - **Words are sent without a check.** Unlike the mic button, which puts the words in the box for
   you to check, Talk sends what it heard. Anything said near the computer while Talk listens can
   reach the chat's model, which is a cloud company if the chat uses one. A tool the reply then
-  calls still asks as the chat's approval mode says.
+  calls still asks as the chat's approval mode says. While the chat is in Allow all or Full
+  access, where few questions or none come before a command, the panel says so in a line of its
+  own, with a button that puts the chat back in *Ask first* (0.5.0); Talk still starts in those
+  modes. Started before any chat is open, Talk has no chat to switch yet: the line then shows the
+  mode new chats start in, without the button, since the chat its first words make starts in that
+  mode.
 - **The reply's own sound.** With speakers, the microphone can hear the reply. While it plays,
   and for 300 ms after, Talk needs a louder and longer sound to start hearing, and drops a short
   sound (under 0.8 s, fewer than two words) heard then, so the reply rarely sends itself as a
   message. Headphones avoid this. Talk has not yet been tried with a real microphone.
+- **The pause setting.** *How long a pause ends my turn* (Settings → Voice, since 0.5.0) is stored
+  on this computer with Voice's other settings and holds no audio: it only sets how long Talk
+  waits in quiet before it sends what you said.

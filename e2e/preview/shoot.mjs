@@ -685,6 +685,37 @@ const TALK_STATES = [
       await settle(page, 900);
     },
   })),
+  // [0.5.0 A10] Listening in a chat set to Full access, and to Allow all: the warning line and
+  // Ask first for this chat under the one line. The chat is put in the mode as the header's menu
+  // does it (`showTalk`'s second argument), so the header and the panel agree.
+  ...[
+    ["fullaccess", "fullAccess"],
+    ["allowall", "allowAll"],
+  ].map(([tag, mode]) => ({
+    id: `t-listening-${tag}`,
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.evaluate(([p, m]) => window.__preview.showTalk(p, m), ["listening", mode]);
+      await settle(page, 900);
+    },
+  })),
+  // [0.5.0 A10] Talk started on the first screen, before any chat is open: the first words will make
+  // the chat, in the mode every chat starts in (`?approval=`), so the line shows that mode, with no
+  // button (there is no chat to put back in Ask first yet).
+  ...[
+    ["fullaccess", "fullAccess"],
+    ["allowall", "allowAll"],
+  ].map(([tag, mode]) => ({
+    id: `t-listening-nochat-${tag}`,
+    run: async (page) => {
+      await open(page, `approval=${mode}`);
+      await settle(page, 600);
+      await page.evaluate(() => window.__preview.showTalk("listening"));
+      await settle(page, 900);
+    },
+  })),
   {
     // [0.5.0 A8.1] Talk heard a short "Okay" and dropped it as made up: the notice shows in place
     // of the line for 2.5 s, on screen only.
@@ -888,6 +919,47 @@ for (const size of TALK_SIZES) {
   });
 }
 for (const screen of SCREENS) if (screen.id.startsWith("f3-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 A8.2] Settings -> Voice -> Talk -> *How long a pause ends my turn*, at the three sizes: as
+// the page opens (Normal chosen), and after a click on Long (the mock answers voice_set_prefs). The
+// page is scrolled so that the Talk section is at the top; a build without it (the "before" run)
+// has none, and its Voice engine section, which the Talk section sits above, is at the top instead.
+// `--only 'a8-pause-*'` takes all six.
+for (const size of TALK_SIZES) {
+  const openTalkSettings = async (page) => {
+    await open(page, "");
+    await openAppSettings(page);
+    await settle(page, 500);
+    await page.getByRole("tab", { name: "Voice", exact: true }).click();
+    await settle(page, 700);
+    await page.locator("#voice-talk, #voice-engine").first().evaluate((el) => {
+      el.scrollIntoView({ block: "start" });
+      // A little of what is above it, so that the heading is not at the very edge, but only where
+      // the page can still scroll: at the end of it, the shot shows the end, as the app does.
+      let box = el.parentElement;
+      while (box && box.scrollHeight <= box.clientHeight) box = box.parentElement;
+      if (box && box.scrollTop + box.clientHeight < box.scrollHeight - 2) box.scrollTop -= 16;
+    });
+    await settle(page, 300);
+  };
+  SCREENS.push({
+    id: `a8-pause-${size.tag}`,
+    name: `a8-pause-${size.tag}`,
+    viewport: size.viewport,
+    run: openTalkSettings,
+  });
+  SCREENS.push({
+    id: `a8-pause-long-${size.tag}`,
+    name: `a8-pause-long-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await openTalkSettings(page);
+      await page.getByRole("radio", { name: "Long" }).click();
+      await settle(page, 400);
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("a8-")) NOT_STUDIO.add(screen.id);
 
 // [0.5.0 E1.3] The dark borders (--border, --border-strong): the chat, Settings and a card list
 // (Get models' catalog cards), at the three sizes, in both themes. `--only 'e13-*'`, before and
