@@ -18,9 +18,10 @@ the speech model, undo) may say only what SECURITY.md's sections on speaking ins
 and on Talk say. A failure names the sentence to correct. The owner's try-out notes
 (docs/dev/0.4.1/owner-tryout.md, 0.5.0 F1.1) keep every section, check id, grid cell and
 words-and-sounds row that the triage reads; only that structure is checked, never the answers.
-The Mac build's entitlements (0.5.0 A11: the microphone and nothing else), the hardened runtime
-they are needed for and the Info.plist's microphone sentence are checked against the configs,
-and so is what ARCHITECTURE.md and README.md say about them.
+README.md's Signing table names every Apple secret that `.github/workflows/release.yml` reads
+(0.5.0 F4.2). The Mac build's entitlements (0.5.0 A11: the microphone and nothing else), the
+hardened runtime they are needed for and the Info.plist's microphone sentence are checked
+against the configs, and so is what ARCHITECTURE.md and README.md say about them.
 
     python3 -I scripts/docs_test.py
 
@@ -1854,6 +1855,11 @@ class OwnerTryout(unittest.TestCase):
         with self.subTest("the short words list"):
             self.assertIn("### Short words Talk dropped", talk)
 
+    @staticmethod
+    def bundle_id() -> str:
+        """The app's bundle id, as src-tauri/tauri.conf.json gives it."""
+        return json.loads(read("src-tauri/tauri.conf.json"))["identifier"]
+
     def test_the_mac_update_check_starts_from_the_previous_release(self):
         """M10 asks whether an update brings the microphone prompt back, so it needs an Allow that
         the previous release (0.4.0) gave: the row clears the answer first, then installs 0.4.0.
@@ -1862,11 +1868,52 @@ class OwnerTryout(unittest.TestCase):
         with self.subTest("the row exists"):
             self.assertTrue(m10, "## Microphone checks needs an M10 row")
         with self.subTest("the answer is cleared, then 0.4.0 is installed"):
-            cleared = m10.find("tccutil reset Microphone io.github.sugarhappy8.harnessui")
+            cleared = m10.find(f"tccutil reset Microphone {self.bundle_id()}")
             previous = m10.find("0.4.0")
             self.assertTrue(0 <= cleared < previous, "M10 must clear the microphone answer, then install 0.4.0")
         with self.subTest("the signing check stays named"):
             self.assertIn("(F4)", m10)
+
+    def test_the_tccutil_commands_name_the_app_bundle_id(self):
+        """M5 and M10 both run tccutil on the app's bundle id. A different id clears nothing for the
+        installed app, so both rows must name the id that src-tauri/tauri.conf.json gives."""
+        command = f"tccutil reset Microphone {self.bundle_id()}"
+        checks = self.sections(read(self.PATH)).get("## Microphone checks", [])
+        for check in ("M5", "M10"):
+            with self.subTest(check):
+                self.assertIn(command, self.row(checks, check), f"{check} must run: {command}")
+
+
+class SigningDocs(unittest.TestCase):
+    """0.5.0 F4.2: README.md's Signing table, where the owner reads which secrets to add, names
+    every Apple secret that the release workflow reads (it exports them when they are set). A
+    secret added to the workflow without a row, or a name dropped or renamed in the table,
+    fails here, and the failure names the secret."""
+
+    WORKFLOW = ".github/workflows/release.yml"
+    APPLE_SECRET = r"APPLE_[A-Z_]+"
+
+    @staticmethod
+    def signing_table() -> str:
+        """The rows of the table in README.md's `## Signing` section: its lines that start with `|`."""
+        lines = read("README.md").splitlines()
+        if lines.count("## Signing") != 1:
+            raise AssertionError(f"README.md: expected one heading '## Signing', found {lines.count('## Signing')}")
+        start = lines.index("## Signing") + 1
+        end = next((i for i in range(start, len(lines)) if lines[i].startswith("## ")), len(lines))
+        return "\n".join(line for line in lines[start:end] if line.startswith("|"))
+
+    def test_readme_names_every_apple_secret_the_workflow_reads(self):
+        read_by_workflow = set(re.findall(self.APPLE_SECRET, read(self.WORKFLOW)))
+        # A workflow that no longer names a secret this way would pass for nothing.
+        self.assertTrue(read_by_workflow, f"{self.WORKFLOW} names no APPLE_* secret, so this check would prove nothing")
+        table = self.signing_table()
+        self.assertTrue(table, "README.md's Signing section needs the table of secrets")
+        # Whole names: APPLE_CERTIFICATE is not named by a row that has only APPLE_CERTIFICATE_PASSWORD.
+        named = set(re.findall(self.APPLE_SECRET, table))
+        for name in sorted(read_by_workflow):
+            with self.subTest(name):
+                self.assertIn(name, named, f"README.md's Signing table must name {name}, which {self.WORKFLOW} reads")
 
 
 class MacEntitlements(unittest.TestCase):
