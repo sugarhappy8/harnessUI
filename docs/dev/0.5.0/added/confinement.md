@@ -283,12 +283,36 @@ New files whose names start with `spawn`, so `check-spawn.sh` allows them:
   confined spec (it returns the same error through a new `try_command_wrap`, or panics in debug
   builds if one is passed): it must never drop a confinement silently. The rewrite step does not
   call `confinement_available()`; the callers decide what to do where confinement is missing.
+  As built (E3.2a): the parameters are `W0`, `W1`, ... for the write folders, `N0`, ... for the
+  never-write paths and `P0`, ... for the folders above them, and a `--` comes before the program,
+  so nothing after it is read as an option of `sandbox-exec`. In a release build `command_wrap`
+  hands out a command that never starts. The private `build` behind every entry point does the
+  same with a spec that is still confined, in every build, so an entry point that forgot the
+  rewrite step cannot run it unconfined.
 - `sandbox-exec` replaces itself with the program (same process id), so the process group and
   kill-on-close keep working; a test proves it.
 - Paths: canonical real paths (`/var` becomes `/private/var`, `/tmp` becomes `/private/tmp`, links
   resolved), duplicates removed. A write folder that does not exist is left out. A never-write
   path (folder or file) that does not exist yet is kept by its canonical parent plus its name, so a
-  folder or file made later is still closed.
+  folder or file made later is still closed. As built (E3.2a), also:
+  - The Data volume's second names (`/System/Volumes/Data/...`) are turned back into the usual
+    ones. The sandbox matches the usual name: measured on macOS 26.6, a never-write rule written
+    with the other name let writes through.
+  - A never-write link is closed itself, with every link after it and where the last one leads
+    (made yet or not). Every link the system follows on the way to any of them that lies in a
+    write folder is closed too, so none can be pointed somewhere else.
+  - A never-write path that cannot be placed (relative, `..` in the part not made yet, a loop of
+    links) stops the spawn; it is never dropped.
+- Folders above a never-write path (the review's point in README.md section 9; built in E3.2a): a
+  rule on a path holds for that path only, so renaming a folder above it moved the protected file
+  out from under its rule. Every folder above a never-write path, up to the root (not included),
+  gets a `P` parameter and the rule in 3.5. It refuses making the folder, removing it, renaming or
+  swapping it away (`renamex_np` with `RENAME_SWAP` included), renaming or swapping another folder
+  onto it, and mounting or unmounting a file system there; measured on macOS 26.6, a rename is
+  checked as an unlink of its source and a create of its target. The folder's times and mode
+  stay writable, so `touch`, `cp -a`, `tar -x` and `rsync -a` into a project folder that holds a
+  protected folder work; they cannot move anything. Without the rule, the rename and the swap put
+  a planted folder under the protected name; the tests' controls show it.
 - The profile's text depends only on how many folders there are, never on their names: folders
   reach it only as parameters (`(param "W0")`), so a folder name with a quote, a bracket or a new
   line cannot change it. A test checks exactly that.
@@ -302,7 +326,12 @@ New files whose names start with `spawn`, so `check-spawn.sh` allows them:
   next call tries again, so a moment of heavy load does not switch commands off until a restart.
   The logic sits in a function that takes the profile, the programs, the limit and a clock, so
   tests can pass a broken profile, a slow program and a fake clock. On Windows (until E3.5) and
-  Linux it answers "not on this system".
+  Linux it answers "not on this system". As built (E3.2a): the folder also holds one never-write
+  file, `closed` (never made), beside the probe's file, so the profile the self-test runs has the
+  rules on never-write paths and on the folders above them too, and a macOS that refused those
+  rules fails the self-test. A crash during the self-test can leave its folder behind
+  (`harnessui-confine-check-<16 hex digits>` in the temporary folder, readable only by this
+  user), empty or holding the `probe` file.
 - The layer never runs a confined spec unconfined by itself.
 
 ### 3.5 The Mac profile
@@ -332,7 +361,13 @@ which tool needed it):
        (literal "/dev/null") (literal "/dev/tty") (literal "/dev/zero") (regex #"^/dev/fd/"))
 (allow file-write* (subpath (param "W0")) (subpath (param "W1")) ...)   ; one per write folder
 (deny file-write* (subpath (param "N0")) (subpath (param "N1")) ...)    ; after the allows: wins
+(deny file-write-create file-write-unlink file-write-mount file-write-unmount
+      (literal (param "P0")) (literal (param "P1")) ...)  ; folders above them (3.4), on one line
 ```
+
+The text as built is in `crates/runtime/src/spawn_confine/macos.rs` (`BASE`, `NETWORK_ON`,
+`PARENT_RULE`, `profile`); each rule with folders is one line there, and a rule with no folders is
+left out.
 
 - Network Off: no network rule at all. Deny by default then closes IP connections (loopback
   included), binding and listening, outbound unix sockets (Docker, ssh-agent, mDNSResponder, so no
@@ -340,7 +375,11 @@ which tool needed it):
 - Network On adds `(allow network*)`, `(allow system-socket)` and the services name lookups and
   TLS need. Candidates to measure in E3.2a: `com.apple.SystemConfiguration.configd`,
   `com.apple.trustd`, `com.apple.trustd.agent`, `com.apple.networkd`, `com.apple.dnssd.service`.
-  The tests use only local listeners; the real internet is the owner's hand check.
+  The tests use only local listeners; the real internet is the owner's hand check. Measured in
+  E3.2a: only `com.apple.trustd.agent` is added. `nscurl` (the system's TLS) failed every
+  certificate check without it (-1202), and `com.apple.trustd` alone was not enough; `curl` did
+  not need it. `configd`, `networkd` and `dnssd.service` were not needed for name lookups, local
+  connections or `curl` and `nscurl` to a website.
 - Never allowed, in either mode: LaunchServices, Apple events, the login items list, the keychain
   service (`com.apple.SecurityServer`), the clipboard, launchd job loading, authorization services.
   Deny by default does this. E3.2b proves the important ones without launching anything, sending
@@ -580,12 +619,13 @@ constant (E3.4), and a test in `scripts/docs_test.py` that the constant equals
 | A command plants persistence inside an approved folder: shell start-up files, ssh or gpg keys, git settings, the coding apps' settings, login items | The home folder itself can never be approved (`permissions.rs:189-197`), but `~/.config`, `~/.ssh`, `~/.claude` or `~/Library/LaunchAgents` can; the protected places are never-write outside Full access, even inside an approved folder: `protected_home_places_stay_closed_even_inside_an_approved_folder`, `a_never_write_file_cannot_be_replaced_by_a_rename`, `every_home_level_always_ask_place_is_protected`. In Full access and with the switch on, commands can change them (`full_access_can_change_protected_places`); SECURITY.md says so (E3.7) |
 | A command changes the app's database, settings or logs (to turn the switch on, or approve itself), also through a project folder that holds the app folder, a link, or a path in other letter case | Never-write rules after the allows: `a_never_write_folder_inside_a_write_folder_stays_closed`, `a_link_out_of_the_folder_does_not_let_a_write_through`, `a_differently_cased_path_to_a_never_write_folder_is_refused`; terminal `a_confined_command_cannot_write_the_app_data_folder` |
 | A command plants a skill that is loaded later | Skill roots are never-write: `a_confined_command_cannot_write_a_skill_root` |
+| A command moves a protected path out from under its rule: it renames, removes, replaces or swaps a folder above it, mounts a file system on one, or points a link on the way somewhere else (E3.2a) | The folders above a never-write path are closed against those, and links on the way that lie in a write folder are never-write (3.4): `renaming_a_folder_above_a_never_write_path_is_refused`, `swapping_a_folder_above_a_never_write_path_is_refused`, `a_link_on_the_way_to_a_never_write_path_cannot_be_pointed_elsewhere`; their times and mode stay writable: `a_folder_above_a_never_write_path_can_still_be_touched_and_copied_into`. Mounting is closed by the rule but has no test: it would mean mounting a file system on the build Mac |
 | Escape through another process: Apple events to Terminal, `open`, login items, launchd jobs | Deny by default closes the Apple events, LaunchServices and login-items services and job loading: `an_apple_event_cannot_leave_a_confined_command`, `launch_services_cannot_be_reached_from_a_confined_command`, `the_login_items_list_cannot_be_changed_from_a_confined_command`, `launchctl_bootstrap_of_a_plist_in_the_project_is_refused`. Each is safe if the door is open: nothing is launched, no event is sent, no prompt appears, and the inert plist is removed by a guard. An in-process `osascript -e 'return 1'` still runs (measured); it reaches no other program |
 | Data carried out without the internet: DNS through mDNSResponder, Docker's or ssh-agent's socket, a local proxy on 127.0.0.1 | Network Off closes all of them: `confined_dns_lookup_fails_when_off`, `confined_unix_socket_is_refused_when_off`, `confined_connection_to_loopback_is_refused_when_off` |
 | A confined command reads a secret from the keychain or the clipboard | Their services are closed: `the_keychain_and_the_clipboard_are_out_of_reach` |
 | Profile injection through a folder name | Parameters only: `a_folder_with_a_quote_bracket_or_newline_cannot_change_the_profile`, `the_mac_profile_names_folders_only_through_parameters` |
 | sandbox-exec missing, broken, or hanging on a future macOS (a service the profile needs is renamed) | The self-test runs the real profile with a write, with a time limit; the Mac refuses commands instead of running them unconfined: `the_self_test_runs_the_real_profile_and_writes_in_its_folder`, `a_broken_profile_makes_the_self_test_fail`, `a_self_test_that_does_not_finish_counts_as_unavailable`, `a_failed_self_test_is_tried_again_after_a_minute`; terminal `when_the_mac_cannot_confine_commands_are_refused_not_run_unconfined` |
-| A confined spec reaches a system without support | `unsupported_system_refuses_instead_of_running_unconfined`, `command_wrap_never_drops_a_confinement` |
+| A confined spec reaches a system without support, or a spawn entry point that forgot the rewrite step | `unsupported_system_refuses_instead_of_running_unconfined`, `command_wrap_never_drops_a_confinement`; as built (E3.2a) also `every_spawn_entry_point_that_can_fail_confines` and `build_never_starts_a_confined_spec_that_skipped_the_rewrite` |
 | A confined child outlives the app | `sandbox-exec` keeps the process id: `the_process_group_still_ends_a_confined_child` |
 | A forged "allowInternetOnce" for a card that did not offer it | Turned into Allow once in the app and again in the runner: `turns::tests::internet_answer_on_a_card_without_internet_is_allow_once`, `an_internet_answer_on_another_card_counts_as_allow_once` |
 | A grant ("Allow for this chat") or Allow all lets a command online | The internet step runs before grants and Allow all: `engine::tests::a_grant_never_covers_the_internet`, `allow_all_asks_for_the_internet` |
@@ -633,6 +673,16 @@ constant (E3.4), and a test in `scripts/docs_test.py` that the constant equals
   `confined_unix_socket_is_refused_when_off`, `the_self_test_runs_the_real_profile_and_writes_in_its_folder`,
   `a_broken_profile_makes_the_self_test_fail`, `a_self_test_that_does_not_finish_counts_as_unavailable`,
   `the_process_group_still_ends_a_confined_child`.
+- Added while building E3.2a, macOS only, real: `renaming_a_folder_above_a_never_write_path_is_refused`,
+  `swapping_a_folder_above_a_never_write_path_is_refused`,
+  `a_folder_above_a_never_write_path_can_still_be_touched_and_copied_into`,
+  `a_hard_link_to_a_never_write_file_cannot_be_made`, `a_never_write_path_not_made_yet_cannot_be_made`,
+  `a_never_write_link_is_closed_at_both_ends`, `a_never_write_link_to_a_path_not_made_yet_stays_closed`,
+  `a_link_on_the_way_to_a_never_write_path_cannot_be_pointed_elsewhere`,
+  `a_never_write_folder_named_through_the_data_volume_stays_closed`,
+  `a_folder_with_a_quote_bracket_or_newline_still_confines`, `a_confined_program_is_started_by_its_absolute_path`,
+  `every_spawn_entry_point_that_can_fail_confines`; in `crates/runtime/src/spawn.rs` (every system):
+  `build_never_starts_a_confined_spec_that_skipped_the_rewrite`.
 - E3.2b, macOS only, real (each safe whether its door is open or closed): `a_launch_agent_cannot_be_planted`,
   `an_apple_event_cannot_leave_a_confined_command`, `launch_services_cannot_be_reached_from_a_confined_command`,
   `the_login_items_list_cannot_be_changed_from_a_confined_command`, `the_keychain_and_the_clipboard_are_out_of_reach`,
