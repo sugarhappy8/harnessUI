@@ -126,6 +126,13 @@ def jobs(workflow: str) -> set[str]:
     return set(re.findall(r"^  ([a-z0-9-]+):\s*$", text, re.MULTILINE))
 
 
+def job_blocks(workflow: str) -> dict[str, str]:
+    """The text of each job of a workflow, by job id: from its id line to the next job's id line."""
+    text = (WORKFLOWS / workflow).read_text(encoding="utf-8").split("\njobs:\n", 1)[1]
+    parts = re.split(r"^  ([a-z0-9-]+):\s*$", text, flags=re.MULTILINE)
+    return {parts[i]: parts[i + 1] for i in range(1, len(parts), 2)}
+
+
 class NoMarkersLeft(unittest.TestCase):
     def test_architecture_holds_no_lead_markers(self):
         left = [f"line {n}: {line[:120]}" for n, line in enumerate(architecture(), 1) if "TODO(lead)" in line]
@@ -1596,6 +1603,37 @@ class TalkDocs(unittest.TestCase):
         self.assertIn("### Known limits", entry)
         self.assertIn("not been tried with a real microphone", entry)
         self.assertIn("Headphones", entry)
+
+
+class CiRunsTheSpeechTest(unittest.TestCase):
+    """The speech-model contract test runs in CI (0.5.0, F5.1). ci.yml runs its script test in
+    the Linux contract job; it fetches and caches the speech model in that job and in the
+    per-target llama job, with the script named in both cache keys; and ARCHITECTURE.md's 0.4.0
+    entry no longer says CI does not set the two variables."""
+
+    FETCH = "scripts/fetch_test_asr.py .cache/models/asr"
+
+    def test_ci_runs_the_asr_script_test(self):
+        self.assertIn("- run: python3 -I scripts/fetch_test_asr_test.py", job_blocks("ci.yml")["checks"])
+
+    def test_ci_fetches_the_asr_model_in_both_jobs(self):
+        self.assertGreaterEqual(read(".github/workflows/ci.yml").count(self.FETCH), 2)
+        blocks = job_blocks("ci.yml")
+        self.assertIn(self.FETCH, blocks["checks"])
+        self.assertIn(self.FETCH, blocks["build"])
+
+    def test_both_cache_keys_name_the_asr_script(self):
+        lines = read(".github/workflows/ci.yml").splitlines()
+        for key in ("key: contract-linux-", "key: llama-${{ matrix.target }}-"):
+            found = [line for line in lines if key in line]
+            self.assertEqual(len(found), 1, key)
+            self.assertIn("hashFiles(", found[0])
+            self.assertIn("'scripts/fetch_test_asr.py'", found[0])
+
+    def test_architecture_no_longer_says_ci_skips_the_speech_test(self):
+        text = read("ARCHITECTURE.md")
+        self.assertNotIn("CI does not set them yet", text)
+        self.assertIn("CI sets them since 0.5.0", text)
 
 
 if __name__ == "__main__":

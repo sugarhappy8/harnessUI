@@ -30,6 +30,8 @@ Each item says which roadmap item it belongs to.
 
 ### CI step to add (not done: workflow edits are yours)
 
+Done in 0.5.0: see ci.yml.
+
 The contract test `crates/runtime/tests/llama_dictate.rs` skips while `TEST_ASR_GGUF` and
 `TEST_ASR_MMPROJ` are unset. To run it in CI, mirror the voice model's lines in
 `.github/workflows/ci.yml`:

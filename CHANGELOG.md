@@ -2,6 +2,11 @@
 
 All notable changes, by milestone. Dates are UTC.
 
+## 0.5.0 (unreleased)
+
+### Changed
+- **The speech-to-text contract test now runs in CI.** It used to skip there, so the speech model was never checked on the pinned engine automatically. CI fetches the model (about 1.02 GB, cached with the other test models) and runs `crates/runtime/tests/llama_dictate.rs` on Linux, Windows and macOS.
+
 ## 0.4.1 (2026-12-09)
 
 Talk with the model, and a fix for getting the speech model. The owner asked: "please i wanna talk back and forth with in chat if i download a voice model", and found a bug: after downloading Chatterbox Turbo and another voice from the chat's *Get the speech model*, the microphone still did not work. Voice models make the app speak; the microphone needs the speech model, which that page listed after the voices. This release fixes that and adds **Talk**, a spoken back-and-forth in the chat.
