@@ -129,26 +129,40 @@ only in Full access, where it says Whole computer; then More ("…").
   5. Panel beside the chat: a checkbox item, ticked while the Panel is open.
   6. After a separator, the usage line as text (not an item), in its long form, whole in its
      tooltip. The usage menu's own rows (why a figure is missing, where the loaded model went,
-     `UsageLine.tsx:172-186`) have no compact home in a chat: only that information is lost, since
+     `UsageMenu`, `UsageLine.tsx:46-127`, mounted at `:189`) have no compact home in a chat: only that information is lost, since
      its one action, Model settings…, is also in the status chip's popover and the model menu. The
      welcome screen and the wide header keep the whole menu.
   7. B2 adds its items here: More takes them as `children`, drawn before the usage line.
 - **The status chip** shows a dot and at most one short word. It opens a popover with the model's
   whole line, exactly as the wide header draws it, with all its actions (Load, Try again, Choose
   another model, Model settings…, Reload, Unload, Cancel, Stop Studio job), then the meter and the
-  speed. The chip also carries the meter's small bar (the bar alone, never its numbers) whenever
-  there is a usage number, so how full the chat is stays in sight.
+  speed. The chip also carries the meter's small bar (the bar alone, never its numbers) when both
+  `used` and `nCtx` are known, so how full the chat is stays in sight. A bar needs both: today
+  `nCtx` is `live?.nCtx ?? (loadedHere ? runtime?.nCtx : null)` (`ChatView.tsx:520`), and
+  `loadedHere` is false for any chat not on the loaded local model (`:438`). So a chat opened from
+  the list before a reply this session (every endpoint chat, and a local chat whose model is not
+  the loaded one) has `used` from its last reply's stored token counts (`:512-518`) and `nCtx`
+  null, where `ContextMeter` draws only "N tokens" (`:158-166`). After a reply this session the
+  final usage event fills `nCtx` (`src-tauri/src/turns.rs:2147-2157`; the mid-turn one sends none,
+  `:1484-1490`), so that is the state at rest, not a passing one.
 
-  A ready chip is never an empty button. Before the chat has a usage number (`used` is null,
-  `ChatView.tsx:512-518`: no reply yet, or replies with no token counts), it draws the bar's empty
-  track (the same `h-1.5 w-12` track as `ContextMeter`, `ChatView.tsx:175`, with no fill) when the
-  context size is known, and the `Gauge` icon (14 px, muted) when it is not. Either way the chip
-  is at least 28 px wide and keeps its name "Model ready", so Reload, Model settings… and Unload to
-  free memory are always one click away.
+  The chip's meter part, decided by `used` and `nCtx` alone:
+  - `used` and `nCtx` known: the bar (the same `h-1.5 w-12` track and fill as `ContextMeter`,
+    `ChatView.tsx:175-176`), with the tooltip `contextMeterTitle(used, nCtx)` (`:144`).
+  - `used` null, `nCtx` known (no reply yet, or replies with no token counts): the bar's empty
+    track, no fill.
+  - `nCtx` null, whatever `used` is: the `Gauge` icon (14 px, muted), with the tooltip
+    `contextMeterTitle(used, null)` when `used` is known. Never "N tokens" on the chip.
+
+  A ready chip, and an endpoint chip, is never an empty button: one of the three is always drawn.
+  The chip is at least 28 px wide and keeps its name ("Model ready" for a local chat, "How much it
+  can remember" for an endpoint chat), so Reload, Model settings… and Unload to free memory are
+  always one click away. Chips with a word (loading, not loaded, ...) draw the bar after the word
+  when both numbers are known, and nothing more when they are not.
 
   | State (as `Status` decides it today) | Dot | Word | Accessible name |
   |---|---|---|---|
-  | ready, nothing under it | none (the model chip's dot is already green) | none (the bar, or its empty track) | "Model ready" |
+  | ready, nothing under it | none (the model chip's dot is already green) | none (the bar, its empty track, or the Gauge icon) | "Model ready" |
   | ready with a note | amber | none | "Model ready, with a note" |
   | loading | a small spinner | "45%", or "Loading" before a percentage | "Loading the model, 45%" |
   | failed | red | "Didn't load" | "Didn't load" |
@@ -156,8 +170,13 @@ only in Full access, where it says Whole computer; then More ("…").
   | not loaded (also another chat's model ready) | none (the chip's dot is grey) | "Not loaded" | "Not loaded" |
   | unloading | a small spinner | "Unloading" | "Unloading" |
   | a change waits, or a load waits for Studio | amber | "Waiting" | "Waiting" |
-  | endpoint chat with a usage number | none | none (the bar only) | "How much it can remember" |
+  | endpoint chat with a usage number or a speed | none | none (the bar, or the Gauge icon with no context size) | "How much it can remember" |
   | endpoint chat, nothing yet | no chip | | |
+
+  Waiting wins over ready, ready with a note and not loaded when both apply: `Status` draws the
+  ready or not-loaded line with the waiting line under it (`RuntimeIndicator.tsx:478-481`, where
+  the waiting line also takes the note's place, and `:651-660`), and the chip shows the part that
+  asks for a look. So `kind` is `waiting` there.
 
   The dot follows the model chip's rule (one dot per meaning): no green dot of its own beside the
   chip's green one.
@@ -170,7 +189,11 @@ only in Full access, where it says Whole computer; then More ("…").
   whatever form the header's width picks (its icons form, `UsageLine.tsx:168`, in the narrowest),
   with its menu as today. There is no status chip (`Status` draws nothing without a chat,
   `RuntimeIndicator.tsx:283`), no approval chip, no folder chip and no More: every one of them
-  needs a chat. At most 50 px.
+  needs a chat. At most 50 px. The row still renders `<RuntimeIndicator compact />`: with no chat
+  it draws no chip, only `ModelSettingsHost` and `QuestionHost` (`RuntimeIndicator.tsx:176-183`),
+  its only mount in the app, as it is today (`ChatView.tsx:652`, drawn with or without a chat).
+  Without it, the model menu's "Settings for this model" (`ModelPicker.tsx:206-213`, on every
+  model, chat or not) and a model-change question would open nothing.
 - At 56rem and wider the header is drawn exactly as today (B2 changes the wide layout after B1.1,
   in this release).
 - The chat list (B1.2) starts folded in a window under 800 px and folds when the window is made
@@ -293,8 +316,10 @@ when Allow all or Full access wraps. See Risks, item 1.
   - `export function compactStatus(input): { kind, dot, word, label } | null` is a pure function of
     what `Status` already reads (runtime, the chat's model ref, the waiting change and switch,
     `cantOpen`, the notes), giving the table above. Its `kind` is one of `ready`, `readyNote`,
-    `loading`, `failed`, `cantOpen`, `notLoaded`, `unloading`, `waiting` and `endpoint`. Tested on
-    its own.
+    `loading`, `failed`, `cantOpen`, `notLoaded`, `unloading`, `waiting` and `endpoint`, with
+    `waiting` winning over `ready`, `readyNote` and `notLoaded` (What the person sees). The meter
+    part (bar, empty track or Gauge) is a second pure function, `chipMeter(used, nCtx)`, of the
+    two numbers alone. Both are tested on their own.
   - Compact, RuntimeIndicator draws `<StatusChip />` plus `ModelSettingsHost` and `QuestionHost`
     once, as today. The hosts never move into the popover: they must stay mounted while it is
     closed.
@@ -307,8 +332,8 @@ when Allow all or Full access wraps. See Risks, item 1.
     It is the only state-clearing effect in `Status` (its other hooks are two `usePoll` reads,
     `:280-281`, which only feed the popover's lines and need not run while it is closed).
   - StatusChip: a `HEADER_CONTROL` button with `data-header-status={kind}`, the dot, the word and
-    the meter's bar (or, ready with no usage number, its empty track or the Gauge icon, as above),
-    opening a Radix Popover. The popover's content is an unpadded size container
+    the meter part from `chipMeter` (the bar only with both `used` and `nCtx`; otherwise the empty
+    track or the Gauge icon, as above), opening a Radix Popover. The popover's content is an unpadded size container
     (`<div className="@container w-[36rem] max-w-[calc(100vw-2rem)]">`) inside the padded box
     (`p-2` on an outer element), because a container query measures the content box: padding on
     the container itself would put it under 36rem. It holds the existing `Status` (not compact,
@@ -324,8 +349,14 @@ when Allow all or Full access wraps. See Risks, item 1.
   the `relative` wrapper described above; the System prompt dialog is the existing one (`:994`).
   With a chat open, no UsageLine and no `data-model-status` are drawn in the compact header (they
   are in More and in the status popover). With no chat open (`detail` null) the row is Show
-  chats, the model chip and the UsageLine (`min-w-0 flex-1`), as in What the person sees. The
+  chats, the model chip, `<RuntimeIndicator compact />` (no chip without a chat, only the two
+  hosts, so it takes no room) and the UsageLine (`min-w-0 flex-1`), as in What the person sees.
+  RuntimeIndicator is rendered exactly once in every layout, with or without a chat. The
   `<header>` gets `data-chat-header` in both layouts, for the preview's height check.
+  - ToolsPanel sits in a different place in the two layouts (inside `data-header-controls` when
+    wide, beside More when compact), so a window resized across 56rem remounts it: an open Tools
+    popover closes and its tools are read again. Accepted: a resize across the line is rare and
+    nothing is lost (the switches are saved on each click).
 
 #### B1.2 How it works
 
@@ -347,9 +378,14 @@ when Allow all or Full access wraps. See Risks, item 1.
     `listFitsBesidePanel` is false there):
     - under 800 px, a shown list that is not `shownByPerson` folds, and `foldedForWidth` is set;
     - at 800 px or more, a list with `foldedForWidth` shows again and the flag clears.
-  - With the Panel showing, a list with `foldedForWidth` stays folded on any resize; if the window
-    then reaches 800 px but cannot hold the list beside the Panel, `foldedForWidth` turns into
-    `foldedForPanel`, so it comes back when the Panel closes.
+  - With the Panel showing, a list with `foldedForWidth` stays folded on any resize (a resize
+    never shows the list while the Panel shows, WW5). On any settled resize to 800 px or more
+    while the Panel shows, whether or not the list could sit beside the Panel, `foldedForWidth`
+    turns into `foldedForPanel` (and `shownWhenFolded` is false), so the Panel-close rule below
+    brings it back. The Panel's own listener cannot do this: it runs only while the list is shown
+    (`App.tsx:140`). Example: at 700 px the list folds for width, the Panel opens, the window
+    goes to 1400 px, the Panel closes: the list comes back. Narrowed under 800 px again before the
+    Panel closes, the Panel-close rule finds the window too narrow and sets `foldedForWidth` again.
   - The Panel's fold logic (`foldedForPanel`, `movedBesidePanel`, `:95-160`) is unchanged, with one
     rule added where the Panel closes (`:118-121`). When the Panel folds the list it keeps
     whether the list was `shownByPerson` at that moment (`shownWhenFolded`) and clears
@@ -371,8 +407,9 @@ when Allow all or Full access wraps. See Risks, item 1.
 - What B1.2 already gives, and what B1.3 adds (sizes measured in the preview during review):
   with the list folded at 720 (B1.2), Studio's bar is 720 px wide and already one row, 49 px high,
   with Starred and Grid shown. With the list shown at 720 it is 464 px wide and 85 px high (two
-  rows). B1.3 lowers the narrowest one-row bar from about 644 px to about 574 px, so a window of
-  roughly 800-829 px with the list shown also gets one row. One rule at 48rem means Starred and
+  rows). B1.3 lowers the narrowest one-row bar from about 644 px to about 574 px (the review
+  measured 631 and 561 px). The list takes 256 px (`w-64`, `Sidebar.tsx:210`), so with the list
+  shown the newly one-row windows are about 830-899 px wide; under that, two rows as today. One rule at 48rem means Starred and
   Grid go into the menu at 720 with the list folded, where they would still fit: accepted, it
   keeps one threshold, and B1.3 stays because the plan and the notes ask for it.
 - `studio/TopBar.tsx` imports `useWide` from `src/lib/useWide.ts`. Two answers are needed:
@@ -459,12 +496,16 @@ So the screens look the same before and after B1.2.
 - `b1-compact-more`: the same with More open (B1.1).
 - `b1-compact-status`: `?load=arch`, the status chip's popover open (B1.1).
 - `b1-compact-new`: `?fresh=1`, a chat whose first message has no reply yet, so the ready chip has
-  no usage number and shows the bar's empty track (B1.1). `fresh=1` is a new mock flag
+  no usage number and shows the bar's empty track (B1.1). The mock's runtime must be ready on
+  this chat's model so `nCtx` is known; the builder checks it in the mock and says so in the PR. `fresh=1` is a new mock flag
   (`e2e/preview/mock/data.ts` `chatDetail`, `:1137`): the shown chat keeps only its first user
   message (today every mock chat has a reply with token counts, `:1189-1190`).
 - `b1-compact-full`: `?approval=fullAccess&cloud=1`, a chat on a cloud model in Full access
   (B1.1). `cloud=1` is a new mock flag (`chatDetail`): the shown chats are on
-  `provider:2:anthropic/claude-sonnet-4.5` with `cloudHost: "openrouter.ai"`.
+  `provider:2:anthropic/claude-sonnet-4.5` with `cloudHost: "openrouter.ai"`. Opened from the
+  list, its replies carry token counts (`:1189-1190`) and no context size (an endpoint chat is
+  never `loadedHere`), so its chip shows the Gauge icon named "How much it can remember": the
+  `used` known, `nCtx` null case at rest.
 - `b1-compact-panel`: `b1-compact` with the Panel opened through More's "Panel beside the chat"
   (B1.1).
 - `b1-compact-panel-full`: `b1-compact-full` with the Panel opened the same way (B1.1).
@@ -523,11 +564,17 @@ Written first, seen failing, then the code.
   - `it("B1: with no chat open the compact header is Show chats, the model chip and the usage line, with no More and no status chip")`
   - `it("B1: More's folder item names the chat's folder as soon as the compact header shows, before More is opened")`
   - `it("B1: openToolsPanel with no chat open does nothing, and the next chat's panel opens closed")`
+  - `it("B1: with no chat open the compact header still mounts the model settings host: Settings for this model in the model menu opens its dialog")`
 - `src/components/RuntimeIndicator.test.tsx`:
   - `it("B1: compactStatus gives each state its dot, word and name")` (every row of the table,
     with "ready, no usage number" as its own case: kind ready, no dot, no word, name "Model
-    ready")
-  - `it("B1: a ready chip with no usage number draws the bar's empty track, or the Gauge icon with no context size, never an empty button")`
+    ready"; and a ready model with a change waiting, and a not-loaded one with a change waiting,
+    both kind `waiting`)
+  - `it("B1: the chip draws the bar only with both a usage number and a context size; otherwise the empty track or the Gauge icon, never an empty button")`:
+    `chipMeter` and the drawn chip for `used` and `nCtx` known (bar), `used` null and `nCtx` known
+    (empty track), `used` known and `nCtx` null (Gauge, tooltip `contextMeterTitle(used, null)`,
+    no "tokens" text), both null (Gauge); and an endpoint chat with `used` known and `nCtx` null
+    (Gauge, named "How much it can remember")
   - `it("B1: the compact chip keeps the model settings host mounted while its popover is closed")`
   - `it("B1: after a restart the chip shows its note, and once a reply ends the note and the amber dot go with the popover closed")`:
     `useRestartNote` shown, the chat with messages, `generation` set then cleared, the popover
@@ -551,6 +598,9 @@ Written first, seen failing, then the code.
   - `it("B1: a list the person showed in a narrow window stays shown on resize")`
   - `it("B1: the Panel closing in a window under 800 px does not bring back a list the app folded")`
   - `it("B1: a list folded for width in Studio or Voice stays folded back in the chat")`
+  - `it("B1: a list folded for width while the Panel shows comes back when the Panel closes in a wide window")`:
+    700 px (the list folds for width), the Panel opens, resize to 1400 px and wait the settle
+    time, the Panel closes: the list is shown.
 - `src/components/studio/TopBar.test.tsx` (new file):
   `it("B1: in a narrow bar, Starred and Grid are checkbox items in the Studio menu")` and
   `it("B1: in Get models, the narrow bar's menu has no Starred or Grid")`.
@@ -574,17 +624,18 @@ number.
 | B1.1-1 | `src/lib/useWide.ts` and its three tests; Studio's TopBar imports it (`(ref, 48, false)`) | T2 | S | The three tests pass; Studio's tests unchanged and green; Studio's preview screens match before |
 | B1.1-2 | `src/store/header.ts` (with `panelMounted` and `openToolsPanel()`); ToolsPanel on the store (refresh on every open, count published, mounted flag, closed on mount and unmount, `compact` anchor); both `openToolsPanel` helpers on the store; the ToolsPanel, MemoryErrorActions, useDroppedPrograms and FolderChip tests | T2 | M | The new and changed tests pass; `grep -rn 'Tools for this chat"]' src` finds no click; the whole vitest suite green |
 | B1.1-3 | `chooseFolder`, `setThinking` (`src/components/chatThinking.ts`), `UsageText`; `HeaderMoreMenu.tsx` (folders loaded on mount, `children` slot); the `HEADER` words | T2 | M | HeaderMoreMenu's items act as the wide controls (covered by the ChatView.header tests in -5); words.test green |
-| B1.1-4 | `compact` on ApprovalModeMenu; `compactStatus`, StatusChip (the empty track or Gauge when ready with no usage number) and its popover (unpadded `@container`); the restart note's clearing moved to `RuntimeIndicator` | T3 | M | The four RuntimeIndicator tests and the AllowAllButton test pass; the hosts mount once; every existing RuntimeIndicator test green unchanged |
-| B1.1-5 | ChatView's compact branch (`useWide(headerRef, 56, true)`), the welcome-screen row, `data-chat-header`, the second-row rule for the approval group, and `ChatView.header.test.tsx` | T3 | M | All eleven header tests pass; every existing ChatView test green with no change; the wide JSX unchanged (diff shows only the branch and `data-chat-header`) |
-| B1.1-6 | `p_header_layout`: at `HEADER_FOLDED_WIDTHS` and with the Panel open, height at most 50 px (90 px in Full access when the approval group wraps) and a `[aria-label="More for this chat"]` button; `panel()` uses More's "Panel beside the chat" when there is no Panel button; the not-loaded, loading and failed checks open the status chip first and read the popover; the mode selector accepts "Approval mode: Ask first"; the folder-name check reads More in a compact Ask first header; System prompt's words only in a wide header; 112 px kept for wide headers. The two RuntimeIndicator comments (`:186-196`, `:381-390`) say which limit is which. `p_reverse_tools` (`e2e/scripted_agent.py:6118`) and `p_reverse_engineering` (`:7681`) also click `button[title="Tools for this chat"]`: they run at the default 1200x800 with the list shown, where the header is about 944 px (59rem, above 56rem) and wide, so the button is there and they stay as they are; the step says so in a comment beside each click | T2 | S | `python3 -m py_compile e2e/scripted_agent.py` passes; the PR says the probe was not run (Linux only) |
+| B1.1-4 | `compact` on ApprovalModeMenu; `compactStatus` (waiting wins), StatusChip and `chipMeter` (the bar only with `used` and `nCtx`; else the empty track or Gauge) and its popover (unpadded `@container`); the restart note's clearing moved to `RuntimeIndicator` | T3 | M | The four RuntimeIndicator tests and the AllowAllButton test pass; the hosts mount once; every existing RuntimeIndicator test green unchanged |
+| B1.1-5 | ChatView's compact branch (`useWide(headerRef, 56, true)`), the welcome-screen row (with `<RuntimeIndicator compact />` for its hosts), `data-chat-header`, the second-row rule for the approval group, and `ChatView.header.test.tsx` | T3 | M | All twelve header tests pass; every existing ChatView test green with no change; the wide JSX unchanged (diff shows only the branch and `data-chat-header`) |
+| B1.1-6 | `p_header_layout`: at `HEADER_FOLDED_WIDTHS` and with the Panel open, height at most 50 px (90 px in Full access when the approval group wraps) and a `[aria-label="More for this chat"]` button; `panel()` uses More's "Panel beside the chat" when there is no Panel button; the not-loaded, loading and failed checks open the status chip first and read the popover; the mode selector accepts "Approval mode: Ask first"; the folder-name check reads More in a compact Ask first header; System prompt's words only in a wide header; 112 px kept for wide headers; in `at_widths` (`e2e/scripted_agent.py:7009-7036`) `fold(False)` after each resize, so the "list shown at 720" rows still have the list shown after B1.2 (Risks, item 14). The two RuntimeIndicator comments (`:186-196`, `:381-390`) say which limit is which. `p_reverse_tools` (`e2e/scripted_agent.py:6118`) and `p_reverse_engineering` (`:7681`) also click `button[title="Tools for this chat"]`: they run at the default 1200x800 with the list shown, where the header is about 944 px (59rem, above 56rem) and wide, so the button is there and they stay as they are; the step says so in a comment beside each click | T2 | S | `python3 -m py_compile e2e/scripted_agent.py` passes; the PR says the probe was not run (Linux only) |
 | B1.1-7 | Preview harness: the header check in `shoot.mjs` (`header: { max, see }`, the `header` column, failures to `problems`), `openChatAt`, the `cloud=1` and `fresh=1` mock flags, README | T2 | S | A deliberately wrong limit (for example 10 px on one screen, tried locally and not committed) makes `--strict` exit 1 with the screen named; the existing screens unchanged |
-| B1.1-8 | Preview: the eight `b1-compact*` screens with their header limits | T2 | S | The 48 shots (8 x 3 sizes x 2 themes) taken with `--strict`, exit 0, and looked at; rule 8 visible in every Full access shot; the ready chip in `b1-compact-new` shows its empty track |
-| B1.1-9 | CHANGELOG (B1.1 line), ARCHITECTURE.md (one line each for `src/store/header.ts` and `HeaderMoreMenu.tsx`), docs/MILESTONES.md manual check | T1 | S | `python3 -I scripts/docs_test.py` green |
-| B1.2-1 | `LIST_FOLD_WIDTH`, `listFitsWindow` and the layout test; the five App tests | T2 | S | The new tests fail for the expected reason |
-| B1.2-2 | App.tsx: initial state, `foldedForWidth`, `shownByPerson`, the settle listener, the Panel-close rule; retarget the existing narrow-window App tests exactly as listed in Risks, item 4; CHANGELOG line; `b1-list-*` and `studio-main` screens | T2 | M | All App tests green; every change to an existing App test is one of item 4's, with its comment; the 720 first screens of Chat, Studio and Voice show no list |
-| B1.3-1 | `studio/TopBar.test.tsx`; Starred and Grid as menu items under 48rem; CHANGELOG line | T2 | S | The two tests pass; the existing Studio tests green; `studio-main-720` one row with the list shown and folded; `studio-main-1200` as before |
+| B1.1-8 | Preview: the eight `b1-compact*` screens with their header limits | T2 | S | The 48 shots (8 x 3 sizes x 2 themes) taken with `--strict`, exit 0, and looked at; rule 8 visible in every Full access shot; the ready chip in `b1-compact-new` shows its empty track; the chip in `b1-compact-full` shows the Gauge icon, with no "tokens" text |
+| B1.1-9 | CHANGELOG (the B1.1 Changed line, and a Known limits line: the Linux probe `p_header_layout` not run; whether WebView2 and WKWebView report `innerWidth` before the first show not verified; the owner's hand checks at the end of Risks still to do), ARCHITECTURE.md (one line each for `src/store/header.ts` and `HeaderMoreMenu.tsx`), docs/MILESTONES.md manual check | T1 | S | `python3 -I scripts/docs_test.py` green |
+| B1.2-1 | `LIST_FOLD_WIDTH`, `listFitsWindow` and the layout test; the six App tests | T2 | S | The new tests fail for the expected reason |
+| B1.2-2 | App.tsx: initial state, `foldedForWidth`, `shownByPerson`, the settle listener (with the 800 px turn of `foldedForWidth` into `foldedForPanel` while the Panel shows), the Panel-close rule; retarget the existing narrow-window App tests exactly as listed in Risks, item 4; CHANGELOG line; `b1-list-*` and `studio-main` screens | T2 | M | All App tests green; every change to an existing App test is one of item 4's, with its comment; the 720 first screens of Chat, Studio and Voice show no list |
+| B1.3-1 | `studio/TopBar.test.tsx`; Starred and Grid as menu items under 48rem; CHANGELOG line | T2 | S | The two tests pass; the existing Studio tests green; `studio-main-720` one row with the list folded (B1.2's first screen; the shot is taken after B1.2 is merged, or with the list folded by hand); with the list shown at 720 the bar is 464 px and two rows, expected and accepted; `studio-main-1200` as before |
 
-Tiers: T1 x1, T2 x9, T3 x2, T4 x0. B1.3 needs B1.1-1 (the shared hook) merged first.
+Tiers: T1 x1, T2 x9, T3 x2, T4 x0. B1.3 needs B1.1-1 (the shared hook) merged first, and B1.2
+for its `studio-main-720` shot (the list folded at start).
 
 ### Owner decisions
 
@@ -691,15 +742,16 @@ Places where the planning notes and today's code differ, with the fix used above
     `studio-main` (named for the plan's B1.3 Done-when) and `b1-list-voice` are new. The existing
     chat screens open their chat from the list (`openChat`, `shoot.mjs:61-63`), which is folded at
     720 after B1.2, hence `openChatAt`.
-15. **Nothing on the Mac or Windows measured the header's height.** jsdom lays nothing out,
+13. **Nothing on the Mac or Windows measured the header's height.** jsdom lays nothing out,
     `p_header_layout` is Linux only, and `--strict` checked only sideways scroll, unanswered
     commands and the body share (`shoot.mjs:791-810`, `:867-874`). Fix: the header check in
     `shoot.mjs` (Screens, B1.1-7).
-13. **The real-app probe also sizes the window with the list shown at 720.** After B1.2 a resize
+14. **The real-app probe also sizes the window with the list shown at 720.** After B1.2 a resize
     to 720 folds a list the app placed, so the probe's "list shown at 720" rows measure a folded
     list unless it shows the list after resizing (`at_widths`, `e2e/scripted_agent.py:7009-7036`).
-    B1.1-6 / B1.2 adjust it: `fold(False)` after the resize, which is a person's show and stays.
-14. **docs/dev/0.5.0/ already exists** (design.md, plan.md and others); only chat-design.md is new.
+    B1.1-6 adjusts it (it owns `p_header_layout`): `fold(False)` after the resize, which is a
+    person's show and stays.
+15. **docs/dev/0.5.0/ already exists** (design.md, plan.md and others); only chat-design.md is new.
 
 Open questions: none for the owner. Hand checks that only the owner can do: the real window at
 720x480 on Windows and on the Mac (half of a MacBook screen too), keyboard through More and the
