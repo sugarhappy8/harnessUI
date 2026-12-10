@@ -331,7 +331,7 @@ sheet's foot, with the file read · `q` the model sheet at 900x650 (a full-heigh
 `z1`, `z2` first use (empty, the model sheet) · `z3` no model on this computer and none that fits
 (`?empty=1&fits=0`): *Get models* (Task U9) · `z4` first use's button, which opens the model that fits in
 its detail panel (Task U9) · `z5` the Video tab with picture models installed and no video model
-(`?empty=1&pictures=1`): "No video models on this computer yet" (U9 fix round 1) · `x1` chat, `x2` chat model menu, `x3` Models dialog (for comparison) · `x4-720` (file `x4-models-dialog-720`), `x4-1200` and `x4-1024`: the Models dialog at each size, its title and Close models on screen (A4), run with `--only 'x4-*'`.
+(`?empty=1&pictures=1`): "No video models on this computer yet" (U9 fix round 1) · `x1` chat, `x2` chat model menu, `x3` Models dialog (for comparison) · `x4-720` (file `x4-models-dialog-720`), `x4-1200` and `x4-1024`: the Models dialog at each size, its title and Close models on screen (A4), run with `--only 'x4-*'`. `e10-crash-details-1200`, `-1024` and `-720`: a model's page that cannot be drawn (`?real=1&crash=detail`), with its Details open and Copy details under the text (E10.1), run with `--only 'e10-*'`.
 
 ## Updating it for a redesign
 

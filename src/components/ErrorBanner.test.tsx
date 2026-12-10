@@ -12,11 +12,24 @@ vi.mock("../lib/windowShown", () => ({
 }));
 
 const { ErrorBanner } = await import("./ErrorBanner");
+const { COPY_DETAILS } = await import("../lib/words");
 
 const error = { code: "stepCap", message: "The model reached the step limit for one turn.", nextStep: "Choose Continue.", details: "" };
 
 describe("ErrorBanner", () => {
   afterEach(cleanup);
+
+  // [0.5.0 E10.1] Copy details and Copied come from the words shared with the crash box.
+  it("Copy details uses the shared words", async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(<ErrorBanner error={{ ...error, details: "code 42" }} />);
+    expect(screen.getByRole("button", { name: COPY_DETAILS.label }).textContent).toBe("Copy details");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: COPY_DETAILS.label }));
+    });
+    expect(screen.getByRole("button", { name: COPY_DETAILS.done }).textContent).toBe("Copied");
+  });
 
   it("is an alert by default, with no action", () => {
     render(<ErrorBanner error={{ ...error, code: "http_500" }} />);
