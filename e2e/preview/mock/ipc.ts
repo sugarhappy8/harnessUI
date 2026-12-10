@@ -1283,6 +1283,12 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return [
         { id: 1, name: "OpenRouter", kind: "openrouter", baseUrl: "https://openrouter.ai/api/v1", hasApiKey: true, enabled: true, cloud: true },
       ];
+    // [0.5.0 A7] No server in the preview turns the tools down, so none is remembered; and
+    // forgetting one that is not remembered changes nothing, as in the app.
+    case "tools_refused_models":
+      return [];
+    case "tools_refusal_forget":
+      return null;
     case "list_backends":
       return [];
     case "list_chat_tools":
