@@ -7,9 +7,11 @@ Step 2 (back up and restore) is built later in this same release from
 docs/dev/0.5.0/added/backup-undo.md (tasks C2.5a to C2.5g, C2.6 and C2.7); nothing here designs
 it. Step 1 only has to leave room for it (see "Room for step 2").
 
-Line numbers below were read on `claude/0.5.0` at 93ab5de on 2026-12-10 and checked again after
-merging the release branch at 127dcee (the store, the preview harness and ArtifactsTab.tsx had
-moved; their lines here are the new ones). If a line has moved since, search for the quoted code.
+Line numbers below were read on `claude/0.5.0` at 93ab5de on 2026-12-10, re-read after merging
+the release branch at 127dcee (the store, the preview harness and ArtifactsTab.tsx had moved), and
+the ones a review found stale (design.md's B2.1 lines, Cargo.toml, src/lib/trustedTypes.ts, Voice's
+caller of `export_target`) corrected in the second fix round. If a line has moved since, search
+for the quoted code.
 
 ---
 
@@ -37,7 +39,7 @@ chat at once, for example before trying the app on the other computer or before 
   `export_target(path, ext, forbidden)` (src-tauri/src/artifacts.rs:630-665): absolute, the right
   extension, an existing folder, not inside one of the app's folders, not onto a folder.
   `export_target` is already shared by Studio (src-tauri/src/studio/actions.rs:127) and Voice
-  (src-tauri/src/voice/clips_tests.rs:1565); its test is
+  (src-tauri/src/voice/clips.rs:1360, `save_as_with(…, crate::artifacts::export_target)`); its test is
   `an_export_goes_only_where_a_document_of_its_kind_may_go` (src-tauri/src/artifacts.rs:789).
   `export_artifact` does not check the window (no `only_main_window`); new commands must.
 - **What a chat is in the store.** `Chat` (crates/store/src/chats.rs:63-84) has `title`,
@@ -90,10 +92,10 @@ chat at once, for example before trying the app on the other computer or before 
   src/components/HeaderMoreMenu.tsx and src/store/header.ts do not exist yet; per
   docs/dev/0.5.0/chat-design.md (B1.1, :292 and :626), More appears only in the compact header
   (narrower than 56rem) and takes extra items through a `children` slot, while the wide header
-  stays today's JSX. B2.1, in the same release (docs/dev/0.5.0/design.md:581, "More takes
+  stays today's JSX. B2.1, in the same release (docs/dev/0.5.0/design.md:589-590, "More takes
   `items`; the wide header passes System prompt and Panel only"), then gives the wide header a More
   menu too, deletes the System prompt and Panel buttons from the row, and tests "no System prompt
-  or Panel button" (design.md:592-593). The B2.0 design (branch `claude/0.5.0-B2.0-design`,
+  or Panel button" (design.md:600-601). The B2.0 design (branch `claude/0.5.0-B2.0-design`,
   65472c6, not merged yet) keeps `children` for other tasks' items, drawn in both layouts after
   Panel beside the chat, and names C2.2's Export chat… as one of them. In the plan
   (.cache/plan/tasks-all.json) C2.1 and C2.2 depend on B1.1; B2.1 depends on B1.1 and B3.1, and
@@ -103,10 +105,11 @@ chat at once, for example before trying the app on the other computer or before 
   catalog, each behind `ipc.isTauri()`.
 - **The webview's rules that touch printing.** The app's Content-Security-Policy
   (src-tauri/tauri.conf.json:59) has `frame-src artifact://sandbox.localhost
-  http://artifact.sandbox.localhost` and ends with `require-trusted-types-for 'script'`. Writing a
+  http://artifact.sandbox.localhost` and ends with `require-trusted-types-for 'script'`; it has no `trusted-types` directive, so a
+  browser does not limit policy names or refuse a second policy of the same name. Writing a
   plain string to an HTML sink (`innerHTML`, and `iframe.srcdoc`) throws in Chromium (WebView2) and
   recent WebKit unless a policy makes it trusted; the app's only policy is the `default` one in
-  src/lib/trustedTypes.ts:16-55, which lets exactly Radix Select's fixed style through.
+  src/lib/trustedTypes.ts:16-51, which lets exactly Radix Select's fixed style through.
   ARCHITECTURE.md says "one default Trusted Types policy" twice: in 13.2's CSP bullet (:1186) and
   in the D13 paragraph (:1354).
 - **The tests' Trusted Types stand-in** (src/lib/testing/trustedTypes.ts, run for every test by
@@ -114,7 +117,7 @@ chat at once, for example before trying the app on the other computer or before 
   `insertAdjacentHTML` and says in its header that `srcdoc` is not covered (:5-10). Its
   `createPolicy` throws on a second policy of the same name (:42), and the object it returns gives
   back a plain string from `createHTML` (:44), so nothing in it can tell a policy's value from a
-  string.
+  string. Its `vet` (:53) lets every value that is not a string through unchecked.
 - **The lint rule on HTML sinks** (eslint.config.js:8-12) bans `innerHTML`, `outerHTML` and
   `insertAdjacentHTML`; `srcdoc` is not in the list, and nothing in src/ sets it today.
 - **words.test.ts** has one `describe` per release item (for example `[0.4.0 A3]` at
@@ -135,7 +138,7 @@ chat at once, for example before trying the app on the other computer or before 
   is built only in `run()` (src-tauri/src/lib.rs:696); there is no test constructor for it and no
   mock `AppHandle` in src-tauri/src, so a function a unit test calls must not take either.
 - **Mac detection:** `isMac` (src/lib/shortcut.ts:13, B20.3).
-- **Dependencies.** `jiff` (Cargo.toml:118, local time zones), `base64` (:111) and `zip` (:120) are
+- **Dependencies.** `jiff` (Cargo.toml:120, local time zones), `base64` (:113) and `zip` (:122) are
   in the workspace. `pulldown-cmark` is not.
 - **Registration.** `only_main_window` (src-tauri/src/commands.rs:41-49);
   `commands_list_matches_capabilities` (:141); `tauri::generate_handler!` (src-tauri/src/lib.rs:198,
@@ -191,10 +194,11 @@ chat at once, for example before trying the app on the other computer or before 
   rule. With attached files on, a folder `<name> files` beside the `.md` holds the files attached in
   the chat and each artifact's newest version; the Markdown links to them by relative path
   (`[photo.png](<Trip plans files/photo.png>)`, the angle-bracket form, so spaces work). A
-  "Sources" list at the end gives each cited web source as `[n] Title - https://…`. A source that
-  is not a web page (C1's library passages, address `library:<doc id>#<ordinal>`, title the file
-  name, site the folder name; docs/dev/0.5.0/added/ask-my-folder.md:16 and :606) is
-  `[n] Title - site`, with no address and no link, in both formats.
+  "Sources" list at the end gives each cited web source as one line, `[n] [Title](<https://…>)`
+  (the web page: `[n]` and the title as a link). A source that is not a web page (C1's library
+  passages, address `library:<doc id>#<ordinal>`, title the file name, site the folder name;
+  docs/dev/0.5.0/added/ask-my-folder.md:16 and :606) is `[n] Title - site`, with no address and no
+  link, in both formats. The exact rules are under "What goes in" (Sources).
 - **Web page.** One `.html` file, readable offline in any browser, light or dark with the system.
   Pictures sent in the chat are inside the file. Code blocks show their language name above them.
   `[n]` links to the numbered source list at the end. Thinking, when chosen, is an open
@@ -314,16 +318,25 @@ forbidden folder, `TimeZone::UTC` and a closure that records its calls.
   ends with an "Artifacts" section: a Markdown artifact is rendered through the same safe renderer;
   an SVG artifact is a picture (`<img src="data:image/svg+xml;base64,…">`, where an SVG runs no
   script); HTML and Mermaid artifacts are code blocks of their source, never live.
-  - The files in `<name> files` are not made safe the way the web page is: an HTML artifact is
-    written as the model wrote it (as *Save to file…* already does), so opening that `.html` in a
-    browser runs its scripts there (C2.3's SECURITY.md line says so). Artifact text still has the
+  - The files in `<name> files` are not made safe the way the web page is: an HTML or SVG
+    artifact is written as the model wrote it (as *Save to file…* already does), so opening that
+    `.html` or `.svg` in a browser runs its scripts there (a top-level SVG document runs its
+    `<script>`, unlike an SVG drawn through `<img>`); C2.3's SECURITY.md line says so. Artifact text still has the
     app's folders replaced like all text. Attachments are copied byte for byte (`tokio::fs::copy`),
     never cleaned, under names that went through `file_stem` (and `unique_name` in the folder).
 - Sources: the sources cited by the exported text, by number, at the end. A `[n]` with no stored
   source stays text. A source whose `url` starts with `http://` or `https://` (case-insensitive)
-  is `[n] Title - <url>` (Markdown: `[n] [Title](<url>)`; web page: a link). Any other source
-  (a `library:` address today, or anything later) is `[n] Title - site`: no address and no link in
-  either format, and an empty site leaves out " - site". The rule reads only the start of the
+  is, in Markdown, exactly the line `[n] [Title](<url>)`, and on the web page
+  `<li id="source-n">[n] <a href="url" rel="noopener noreferrer">Title</a></li>` (the address
+  attribute-escaped, see Web page rules). Any other source (a `library:` address today, or
+  anything later) is `[n] Title - site`: no address and no link in either format, and an empty site
+  leaves out " - site". An empty title is the address (web) or the site (other).
+  - Titles and sites come from web pages and file names, so before they are written each is made
+    one line (every newline, carriage return and tab becomes a space, spaces folded, ends trimmed)
+    and, in Markdown, `\`, `[`, `]`, `<` and `>` get a backslash in front, so a title cannot close
+    the link or start markup of its own. In the Markdown address, a space, `<`, `>` and any
+    control character are percent-encoded (`%20`, `%3C`, `%3E`, …), so the address cannot leave
+    its angle brackets. On the web page they are escaped like all text. The rule reads only the start of the
   address, so it needs nothing from C1.3's schema; the `[n]` in the text still links to the list
   entry on the web page.
 
@@ -359,10 +372,24 @@ path.
   sentence into several `Text` events at brackets and other possible markup, so `[2]` would
   otherwise arrive as `[`, `2`, `]`), then is filtered before `pulldown_cmark::html::push_html`:
   - `Event::Html` and `Event::InlineHtml` become `Event::Text` (escaped), so model text can never
-    become markup.
+    become markup. A raw HTML block (`Start(Tag::HtmlBlock)` … `End(TagEnd::HtmlBlock)`, for which
+    `push_html` writes no tag of its own) is wrapped in the module's fixed `<pre class="raw">` and
+    `</pre>`, so its lines keep their breaks and read as the text the model wrote instead of
+    running together.
   - A link is kept only when its address starts with `http://` or `https://` (case-insensitive);
     the writer emits its own `<a href="…" rel="noopener noreferrer">` for it. Any other link
     (`javascript:`, `file:`, `data:`, relative) is written as its text.
+  - **Every value the module writes into an attribute is attribute-escaped**: a link's address, a
+    source's address, the code block's class, the `#source-n` targets and `id`s, the `<img>` data
+    URL and its `alt`. pulldown-cmark hands a link's address over as written (a `"` in
+    `[y](https://ex.com/"onmouseover="alert(1))` arrives untouched in `dest_url`), so a hand-built
+    `href="{url}"` would otherwise start a second attribute. One small local helper in
+    chat_export.rs, `attr(s) -> String`, replaces `&` `<` `>` `"` `'` with `&amp;` `&lt;` `&gt;`
+    `&quot;` `&#39;`, and every attribute the module writes goes through it; text between tags
+    goes through the same five. (`pulldown-cmark-escape` is only a crate the `html` feature pulls
+    in and is not re-exported; using it directly would be one more dependency with its own
+    `cargo deny` and notices step, for ten lines.) The page's CSP would still stop an inline
+    handler; the escaping is a layer of its own, and tests 7 and 16 check it.
   - An image in model text is never an `<img>`: with an http(s) address it becomes a link with its
     alt text, otherwise text. Only the app's own pictures (attachments, SVG artifacts) are `<img>`,
     and only with `data:` addresses.
@@ -380,8 +407,10 @@ path.
   big): photo.png".
 - Every piece of text that goes into the file (message text, thinking, tool lines, names, titles)
   first has each of the app's folders (`forbidden_for_tools`, as written and canonical, with `\`
-  and `/`) replaced by "(the app's folder)". The finished file is checked once more the same way
-  before it is written.
+  and `/`) replaced by "(the app's folder)". On Windows, where paths ignore case, the match ignores
+  case too (`c:\users\…\appdata\local\<identifier>` is found as well as `C:\Users\…`); the
+  rule takes an `ignore_case: bool` set from `cfg!(windows)` so test 13 can try both on any
+  computer. The finished file is checked once more the same way before it is written.
 
 **Markdown rules.** Message text is written as it is (it is already Markdown); nothing becomes
 HTML, so a viewer's own rules apply. The header, labels and lists are Markdown the module writes.
@@ -508,8 +537,10 @@ contract.json: export is neither Voice nor Connect.
   as toolNames.test.ts reads the catalog), and throws otherwise. Where the browser has no Trusted
   Types, the string is set as it is.
   - **The policy is made once and kept**: a module-level `let policy` filled on the first
-    `printHtml` call (a browser, and the test stand-in, throw on a second `createPolicy` with the
-    same name). A test calls `printHtml` twice.
+    `printHtml` call. The app's CSP has no `trusted-types` directive, so a browser here would
+    allow a second policy of the same name, but the test stand-in throws on one
+    (src/lib/testing/trustedTypes.ts:42), and one policy for the app's life is the clean shape
+    anyway. A test calls `printHtml` twice.
   - `srcdoc` is set as a property (`frame.srcdoc = trusted`), never with `setAttribute`.
   - The `default` policy of src/lib/trustedTypes.ts stays as it is. Its header comment says the app
     has a second, named policy for the print page (C2.2 changes only that comment there). The two
@@ -523,11 +554,13 @@ contract.json: export is neither Voice nor Connect.
   policy (see Today).
   - `createPolicy(name, rules)` returns an object whose `createHTML(s)` gives a *trusted value*: a
     frozen object kept in a module `WeakSet`, whose `toString()` is the policy's result.
-  - `HTMLIFrameElement.prototype.srcdoc` gets a setter like the others: a trusted value is
-    unwrapped to its string and set; a plain string goes through the `default` policy as on the
-    other sinks (and so is refused for an export page, which the default policy does not allow),
-    or throws the browser's TypeError when there is none, and is added to `violations`. `stop()`
-    puts the real setter back.
+  - `HTMLIFrameElement.prototype.srcdoc` gets a setter like the others: a value in the
+    trusted-value `WeakSet` is unwrapped to its string and set; anything else (a plain string, or
+    any other object, which today's `vet` lets through because it checks only `typeof`, :53) goes
+    through the `default` policy as on the other sinks (and so is refused for an export page,
+    which the default policy does not allow), or throws the browser's TypeError when there is
+    none, and is added to `violations`. Membership of the set is the test, not "not a string".
+    `stop()` puts the real setter back.
   - `innerHTML`, `outerHTML` and `insertAdjacentHTML` accept a trusted value too (unwrapped), so
     the stand-in matches the browser for every sink it covers.
   - Its header comment lists `srcdoc` as covered. src/lib/trustedTypes.test.tsx gets two cases
@@ -612,6 +645,11 @@ Step 2 is built in this release from docs/dev/0.5.0/added/backup-undo.md. Step 1
 - C2.6 adds its keys to `EXPORT_WORDS` under its own `// [0.5.0 C2.6]` comment
   (backup-undo.md:972-974). C2.2's block ends with the `file` object and has no test that counts
   its keys, so new keys don't break a step 1 test.
+- One key collides: C2.6's new keys include `cancel: "Cancel"` (backup-undo.md:991), and step 1's
+  block already has `cancel` and `close`. A second `cancel` in the same object literal is a
+  TypeScript error (TS1117). C2.6 reuses step 1's `cancel` and `close` (same text) and adds only
+  the keys step 1 lacks; the C2.6 builder is told so by this line, and C2.6's design should drop
+  `cancel` from its list of new keys.
 - C2.5a edits src-tauri/Cargo.toml and Cargo.lock after C2.1 (backup-undo.md:1140): C2.1 adds
   `pulldown-cmark` in one line of each and touches nothing else there.
 
@@ -741,12 +779,16 @@ with `TimeZone::UTC`, a temp folder as the only forbidden folder and a fixed
    name with spaces; the angle-bracket link; a clash numbered " (2)"; the files are there)
 4. `thinking_and_tool_lines_appear_only_when_chosen`
 5. `html_escapes_raw_html` (`<script>alert(1)</script>` and `<img src=x onerror=alert(1)>` appear
-   as text; the output has no `<script` and no `onerror=` attribute)
+   as text; the output has no `<script` and no `onerror=` attribute; a raw HTML block of two lines,
+   `<div>one</div>` then `<div>two</div>`, appears as escaped text inside one `<pre class="raw">`)
 6. `html_has_the_csp_meta_and_no_external_url_in_src_or_href_attributes_except_http_links`
    (the output starts with `PAGE_HEAD`; every `src` is `data:`; every `href` is `#source-n` or
    http(s))
 7. `html_keeps_only_http_and_https_links` (`javascript:`, `file:`, `data:` and relative links
-   become text; a Markdown image from model text becomes a link or text, never `<img>`)
+   become text; a Markdown image from model text becomes a link or text, never `<img>`; a link
+   `[y](https://ex.com/"onmouseover="alert(1))` and one whose address holds `">` and `'` each stay
+   inside one `href`, written with `&quot;`, `&gt;` and `&#39;`, and the output has no
+   `onmouseover=` and no `onfocus=` attribute and no `<a` other than the module's own)
 8. `html_embeds_pictures_as_data_urls` (and a picture over the limit becomes the "too big" line;
    with `PRINT_PICTURES_MAX` the second of two 20 MiB pictures is left out)
 9. `citations_link_to_the_source_list` (a known `[2]` links, also in the middle of a sentence,
@@ -762,15 +804,20 @@ with `TimeZone::UTC`, a temp folder as the only forbidden folder and a fixed
     with an attachment whose file was deleted: two files saved, one failed with its id and title,
     the dated folder named; the progress closure got (0, 3) then (1, 3), (2, 3), (3, 3))
 13. `no_export_contains_a_secret` (a tool result with `${secret:api_key}` keeps the placeholder; a
-    tool line and a message naming the app data folder's path show "(the app's folder)"; a
-    `local:<path>` model shows the file's name only)
+    tool line and a message naming the app data folder's path show "(the app's folder)"; with
+    `ignore_case` on, the same path in another case (all lower case) is replaced too, and with it
+    off it is left, so the Windows rule is tried on any computer; a `local:<path>` model shows the
+    file's name only)
 14. `tool_lines_use_the_plain_names_the_window_sent` (new: a name in `tool_names` is used; a name
     not in it shows raw; `call_tool` shows the tool it called)
 15. `export_words_that_are_too_long_are_refused` (new: a label of 201 characters, 4,001 tool names)
 16. `a_source_that_is_not_a_web_page_shows_title_and_site_only` (new: a source with address
     `library:7#2`, title `notes.pdf`, site `Work`: both formats show `[n] notes.pdf - Work`, the
     output holds no `library:`, and the web page has no link for it; the `[n]` in the text still
-    links to the list entry)
+    links to the list entry. Beside it, a web source with title `Bad ] title` then a newline then
+    `<b>x</b>`, and address `https://ex.com/a b"><x`: the Markdown list holds exactly the one line
+    `[1] [Bad \] title \<b\>x\</b\>](<https://ex.com/a%20b"%3E%3Cx>)`; the web page's entry has
+    one `href` with the address attribute-escaped, no `<b>` tag and no `<x` tag)
 17. `the_print_folder_is_never_inside_an_app_folder` (new: a Mac-like layout, cache outside the
     forbidden folders, gives `<cache>/exports`; a Windows-like layout, cache equal to the local data
     folder, gives `<temp>/harnessui-export`; no cache gives the temp one)
@@ -793,11 +840,18 @@ plan's "13 export tests" becomes 18; C2.1's done-when counts these.
   - `it("opens the browser when printing is not supported")`: the browser line shows.
   - `it("opens the browser at once on the Mac")` (new): `printHtml` is not called.
   - `it("offers Markdown and Web page only when exporting all chats")` (new)
+  - `it("changes nothing when the save dialog is cancelled")` (new: `save` resolves `null`;
+    `exportChat` is not called, no status line, Cancel and Export… still shown)
+  - `it("shows an error from the export in the dialog")` (new: `exportChat` rejects with an
+    `AppError`; the ErrorBanner shows its message and next step, and the dialog stays open)
 - `src/components/SettingsDialog.test.tsx`:
   - `it("exports all chats into the chosen folder and says how many")`
   - `it("names a chat that could not be exported")`
   - `it("shows the progress while all chats are exported")` (new: an `export-progress` event
     shows "Saving chats: 12 of 40", the button is off)
+  - `it("shows the running export or its result again when Settings is reopened")` (new: close
+    Settings while `useExportAll` holds 30 of 40, reopen: "Saving chats: 30 of 40"; after the
+    report, reopen: the saved line and the failed titles)
 - `src/lib/printPage.test.ts` (new):
   - `it("removes the iframe after printing")`
   - `it("returns unsupported when print throws")`
@@ -825,8 +879,8 @@ plan's "13 export tests" becomes 18; C2.1's done-when counts these.
 | Step | What | Tier | Effort | Done when |
 |---|---|---|---|---|
 | C2.1 | The export module and its four commands: the 18 tests first; `pulldown-cmark` (one line each in the workspace and src-tauri Cargo.toml, `default-features = false, features = ["html"]`) with its one-line reason, `cargo deny check advisories bans licenses sources`, `python3 scripts/notices.py`; chat_export.rs (`ExportOptions`, `ExportFormat`, `ExportWords`, `ExportParts`, `SourceRef` with `site`, `ExportAllReport`, the three picture limits, `load_parts`, `to_markdown`, `to_html`, `export_chat_to`, `export_all_to`, `export_folder`, `file_stem`, `unique_name`, `print_page_folder`, `clear_print_pages`, `PAGE_HEAD`, `PAGE_STYLE`), none taking a Tauri type; `overlaps` in permissions.rs made `pub(crate)`; the four thin commands in all seven places; the `export-progress` event; ipc.ts wrappers and types, ipc.test.ts cases, preview mock cases (the step 1 mock answers above) | T2 | M | The 18 tests and `commands_list_matches_capabilities` pass; clippy clean on the Mac; `notices.py --check` passes; the review checks review focus 4 against the code |
-| C2.2 | The dialog, the Export chat… trigger for the Placement case that applies, print, Export all in Settings: the vitest tests first; `EXPORT_WORDS`; src/lib/chatExport.ts (`exportWords()`, `failedTitles()`, the `useExportAll` store); src/components/ExportChatDialog.tsx (`save` and `open({ directory: true })` from `@tauri-apps/plugin-dialog`); src/lib/printPage.ts with its named policy made once; src/lib/testing/trustedTypes.ts taught `srcdoc` (header comment, the two trustedTypes.test.tsx cases); `srcdoc` in eslint.config.js's sinks; the comment in src/lib/trustedTypes.ts about the second policy; the `exportOpen` state and the button and/or More item in ChatView (case a, b or c); `YourChatsAndData` in `General()` after About, with progress (`onExportProgress`) and result lines; the words.test.ts `[0.5.0 C2]` describe; the six preview screens at three sizes, light and dark, before and after; the Mac's browser line shown in `c2-export-pdf` | T2 | M | The vitest tests pass, the printPage policy test seen failing first; every screenshot looked at, the 720x480 header and dialog checked; the PR names the Placement case built and what B1.1 or B2.1 must still do, says what printing did where it was tried (the Mac: browser fallback by design) and that Print → Save as PDF on the Windows PC is the owner's (WAITS ON OWNER before ready) |
-| C2.3 | The step 1 docs: CHANGELOG 0.5.0 Added ("Export a chat") and Known limits (the Mac prints through the browser; tool calls are one line each; tool pictures are not exported; printing tried only where it was); ARCHITECTURE.md §12 (exports, the print folder on each system: `~/Library/Caches/<identifier>/exports`, `%TEMP%\harnessui-export`, `~/.cache/<identifier>/exports`), §13.6 (no new network row: exports use no network), and the two "one default policy" sentences at :1186 (13.2) and :1354 (D13), which now name the print page's second, named policy; SECURITY.md (the page runs no script: CSP and escaping; no export holds a key or the app's folder path; the one print page and where it is on each system, never in an app folder; an HTML artifact in a `<name> files` folder is the model's live HTML, so opening it in a browser runs its scripts); README (one line); docs/SPEC.md (the header's Export chat… and Settings → General's block); docs/MILESTONES.md "0.5.0 Export" manual block; e2e/preview/README.md (the six screens). Backup is not described as coming "later" or "in 0.8.0": step 2 ships in this release and C2.7 writes its docs | T1 | S | `python3 -I scripts/docs_test.py` passes |
+| C2.2 | The dialog, the Export chat… trigger for the Placement case that applies, print, Export all in Settings: the vitest tests first; `EXPORT_WORDS`; src/lib/chatExport.ts (`exportWords()`, `failedTitles()`, the `useExportAll` store); src/components/ExportChatDialog.tsx (`save` and `open({ directory: true })` from `@tauri-apps/plugin-dialog`); src/lib/printPage.ts with its named policy made once; src/lib/testing/trustedTypes.ts taught `srcdoc` (header comment, the two trustedTypes.test.tsx cases); `srcdoc` in eslint.config.js's sinks; the comment in src/lib/trustedTypes.ts about the second policy; the `exportOpen` state and the button and/or More item in ChatView (case a, b or c); `YourChatsAndData` in `General()` after About, with progress (`onExportProgress`) and result lines; the words.test.ts `[0.5.0 C2]` describe; the six preview screens at three sizes, light and dark, before and after; the Mac's browser line shown in `c2-export-pdf` | T2 | M | The vitest tests pass, the printPage policy test seen failing first; every screenshot looked at, the 720x480 header and dialog checked; the PR names the Placement case built and what B1.1 or B2.1 must still do, says what printing did where it was tried (the Mac: browser fallback by design) and that Print → Save as PDF on the Windows PC is the owner's (WAITS ON OWNER before ready). If the first run goes long, split at the seam: C2.2a = words, chatExport.ts, the dialog, printPage.ts, the stand-in and lint change, the ChatView trigger and their tests, with the `c2-header`, `c2-export` and `c2-export-pdf` screens; C2.2b = `YourChatsAndData`, `useExportAll`, the SettingsDialog tests and the three `c2-data` screens (each T2, S-M, same done-when for its half) |
+| C2.3 | The step 1 docs: CHANGELOG 0.5.0 Added ("Export a chat") and Known limits (the Mac prints through the browser; tool calls are one line each; tool pictures are not exported; printing tried only where it was); ARCHITECTURE.md §12 (exports, the print folder on each system: `~/Library/Caches/<identifier>/exports`, `%TEMP%\harnessui-export`, `~/.cache/<identifier>/exports`), §13.6 (no new network row: exports use no network), and the two "one default policy" sentences at :1186 (13.2) and :1354 (D13), which now name the print page's second, named policy; SECURITY.md (the page runs no script: CSP and escaping; no export holds a key or the app's folder path; the one print page and where it is on each system, never in an app folder; an HTML or SVG artifact in a `<name> files` folder is the model's live file, so opening it in a browser runs its scripts); README (one line); docs/SPEC.md (the header's Export chat… and Settings → General's block); docs/MILESTONES.md "0.5.0 Export" manual block; e2e/preview/README.md (the six screens). Backup is not described as coming "later" or "in 0.8.0": step 2 ships in this release and C2.7 writes its docs | T1 | S | `python3 -I scripts/docs_test.py` passes |
 
 Each step is one agent run. Order: C2.1, then C2.2 (needs C2.1's commands; any of the three
 Placement cases), then C2.3. C2.1 does not need B1.1 (it touches no header code); C2.2 is easiest
@@ -851,7 +905,7 @@ against its Done when list.
    prompt button is at src/components/ChatView.tsx:731-740 (the kit's :725-726 is older). The
    kit's "move it into the menu in B1.1's PR" is right only once B2.1 is in: B1.1's More exists
    only in the compact header, and B2.1, in the same release, gives the wide header a More menu and
-   removes System prompt from the row (docs/dev/0.5.0/design.md:581, :592-593). Fix: the three
+   removes System prompt from the row (docs/dev/0.5.0/design.md:589-590, :600-601). Fix: the three
    Placement cases; the slot is B1.1's `children`, not B2.1's `items`.
 3. "TOOL_NAMES-equivalent Rust table": none exists (src-tauri/src/tool_catalog.rs:20-35 has no
    plain name; `TOOL_NAMES` is only at src/lib/words.ts:2065). Fix: the webview sends the names
@@ -861,7 +915,11 @@ against its Done when list.
    used.
 5. The C2 table's 0.7.0 for step 2 and the plan's 0.8.0 are both overtaken: the whole plan ships
    as 0.5.0, and step 2's design page is docs/dev/0.5.0/added/backup-undo.md (C2.5a to C2.7; no
-   separate a1-backup-design.md, backup-undo.md:13-15).
+   separate a1-backup-design.md, backup-undo.md:13-15). The release's own design.md still says
+   C2 step 2 is 0.8.0 at :911, :1206 and :1274, against docs/dev/0.5.0/added/README.md:73 ("built
+   now") and backup-undo.md:5-17. This note does not edit design.md (another task's file); the
+   main session should correct those three lines before C2.3 starts, and until then C2.3 follows
+   this note.
 6. C1 rule 4's clippy "on the Rust CI uses, 1.100": use rustup stable, as CI does.
 7. The kit's print design does not account for `require-trusted-types-for 'script'`
    (src-tauri/tauri.conf.json:59): setting `srcdoc` to a string throws in WebView2. Fix: the named
@@ -894,7 +952,9 @@ against its Done when list.
   wide header keeps a button B2.1 means to remove, and C2.2's button test contradicts B2.1's "no
   System prompt or Panel button" test only in spirit (the names differ), so CI would not catch it.
   Fix: the "Who removes the button" rule, C2.2's PR line, and the main session passing it on to
-  B2.1's task.
+  B2.1's task. The B2.0 design (branch `claude/0.5.0-B2.0-design`) expects Export chat… only
+  through `children` and does not know a standalone button may exist, so B2.1's task entry needs
+  that rule added before B2.1 starts.
 - *A very large chat.* A saved web page holds up to 200 MiB of pictures; the page sent to the
   webview for printing holds up to 32 MiB (`PRINT_PICTURES_MAX`), so the IPC string and `srcdoc`
   stay in the tens of MB. Pictures past it are named in the page ("Picture left out (too big)");
