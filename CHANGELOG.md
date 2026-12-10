@@ -5,6 +5,7 @@ All notable changes, by milestone. Dates are UTC.
 ## 0.5.0 (unreleased)
 
 ### Added
+- **A copy of your chats before an upgrade.** When an update changes how chats are stored, the app first saves a copy named `app.db.before-<version>` next to the chat file (`app.db`), and keeps the newest two. SQLite makes the copy itself, and the chat file is left as it is. If the copy fails, the update still goes ahead, and the log says why. The copy stays on this computer.
 - **Talk warns when the chat is in Allow all or Full access**, with a button that switches the chat back to Ask first. Talk sends what it hears without letting you check it first, and in those two modes what it sends can change files and run commands with few questions (Allow all) or none (Full access). While Talk is on, Talk's own hint takes the place of the line under the box that says Full access in red, so nothing in the chat box told you what the words Talk hears can now do. The Talk panel now says it in a line of its own, in red for Full access and in amber for Allow all, with *Ask first for this chat*; the button puts the chat back in Ask first and the line goes away. Started on the first screen, before any chat is open, Talk has no chat to switch yet: the line shows the mode new chats start in, without the button, and the chat Talk's first words make starts in that mode. A screen reader hears the line once, with the first "Listening" of each Talk. Talk still starts in Full access: this is a warning, not a refusal.
 
 ### Changed
@@ -19,6 +20,7 @@ All notable changes, by milestone. Dates are UTC.
 - **Dark-theme borders are easier to see.** The lines around cards, panels and boxes were hard to pick out on the dark background. They are a little brighter now, and the light theme is unchanged.
 - **The Models dialog fits a small window.** Its title and close button stay on screen and its list scrolls.
 - **Talk says when it drops what it heard.** Talk drops a short sound whose only words are on its list of made-up words, such as a quick "Okay", and until now it went back to listening with nothing on screen. Now the panel says *I didn't catch that* in place of its line for 2.5 seconds, then goes back to *Listening*. It is shown, not spoken. A sound with no words shows nothing new, and so does the reply's own echo, unless its words are on the list (see Known limits).
+- **If harnessUI can't open your chats, it says so.** Before, the app closed without a word when its chat file could not be opened. Now a box explains what went wrong. For a chat file it can't open, the box offers *Try again*, *Open logs folder* and *Quit*. For a chat file that a newer harnessUI saved, it says to install the newest version, and offers *Open logs folder* and *Quit*. The box does not change your chats.
 
 ### Known limits
 - **A search still lists at most 500 chats.** It looks through every chat, but shows no more than 500 matches, as before; *Show older chats* does not appear while the search box has words in it.
@@ -33,6 +35,9 @@ All notable changes, by milestone. Dates are UTC.
 - **Versions before 0.5.0 don't check which harnessUI a catalog is for.** harnessUI 0.4.1 and earlier still take a downloaded catalog that names a newer harnessUI; only 0.5.0 and later refuse it.
 - **Talk's mode warning was checked in tests and in pictures, not by ear.** Tests drive the panel and its live region, and the preview pages show the line in both modes at three window sizes in the light and dark themes, in an open chat and on the first screen. Nobody has yet heard a screen reader (NVDA on Windows, VoiceOver on a Mac) read it with "Listening", or pressed the button in the real app: the preview pages answer the app's commands with made-up ones.
 - **Talk's word list is a guess until a real microphone has tried it.** The list of words Talk drops from a short sound was chosen by reading, not by speaking into a microphone. A real *Okay* is still dropped, now with the notice; a list word heard over the reply also shows the notice, since the list drops it. Nobody has said *Okay* to Talk on a real machine yet.
+- **A copy is made only when an update changes the chat file.** An update that leaves the chat file as it is makes no copy, so finding no `app.db.before-<version>` file after one is normal. The copy was checked by tests on made-up old chat files, not by a real update.
+- **A copy needs free space of twice the size of `app.db` and its `-wal` file together.** The copy is made only when the disk has at least that much free. With less room the copy is skipped, the log says so, and the update goes ahead without it.
+- **The start-up box has not been shown in a real window on any computer yet (Windows or Mac).** Its words and buttons are checked by tests in the code. The check in a real window is the owner's to do on Windows: what the box looks like, Explorer after *Open logs folder*, and Task Manager after *Quit*.
 
 ## 0.4.1 (2026-12-09)
 
