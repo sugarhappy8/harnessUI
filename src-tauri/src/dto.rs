@@ -1539,6 +1539,24 @@ pub struct PlannedSlotDto {
     /// Why Studio can't fill the slot, for a `missing` one the catalog lists on purpose
     /// (`companions.notCovered`); `None` for any other.
     pub why: Option<String>,
+    /// For a `missing` slot the main file's repository can fill (Ideogram 4's second model
+    /// file, D9.2), the file it offers; `None` for any other.
+    pub offer: Option<OfferedFileDto>,
+}
+
+/// A file of the main file's repository the plan offers for a slot nothing fills: taking it
+/// is choosing the slot's file as `{"hub": {repo, commit, path}}`, which pins it by the SHA-256
+/// the listing gives.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OfferedFileDto {
+    /// `owner/name` on Hugging Face.
+    pub repo: String,
+    /// The commit the listing was read at.
+    pub commit: String,
+    /// Its path in the repository.
+    pub path: String,
+    pub size_bytes: u64,
 }
 
 /// What setting a model up takes (`studio_setup_plan`, and each file of a repository): its

@@ -9,8 +9,10 @@
 //                                     and without; a reply by a model the list does not hold, and
 //                                     one stored before replies kept their model
 //   5 "Vulkan or ROCm on a 7600?"     tool calls (done, failed), a reply's thinking, a reply that
-//                                     failed (its error and Model settings), then a reply cut off
-//                                     part-way (Continue and Regenerate, 0.5.0 A3.2)
+//                                     no longer fitted (its notice and the choices that go with
+//                                     it), then a reply cut off part-way (Continue and
+//                                     Regenerate, 0.5.0 A3.2). `?toolong=1`: it ends at the reply
+//                                     that no longer fitted (0.5.0 B3.3)
 //   4 "Regex for nginx access logs"   what must not break the column: a very long word, a wide
 //                                     table, a long line of code, right-to-left and mixed text
 //   3 "Summarise the release notes"   the person's messages with a picture, a document and a
@@ -209,6 +211,11 @@ const CUT_OFF: ErrorInfo = {
   details: "the model stream ended before the reply was finished",
 };
 
+/** `?toolong=1` (0.5.0 B3.3): *Vulkan or ROCm on a 7600?* ends at its reply that no longer fitted, so
+ *  that is its newest reply and offers Summarise (the notice offers it under the newest reply only).
+ *  Left out, the question and the reply cut off part-way (A3.2) come after it. */
+const TOO_LONG_LAST = new URLSearchParams(location.search).get("toolong") === "1";
+
 /** `?toolname=long`: the first tool of *Vulkan or ROCm on a 7600?* has a long name of one word,
  *  as a tool of an MCP server has, so its card's header must cut the name, not its status (WW2). */
 const NOTES_TOOL = new URLSearchParams(location.search).get("toolname") === "long" ? "github__list_pull_requests_for_repository" : "read_file";
@@ -288,9 +295,13 @@ const BUILDERS: Record<number, (endsAt: number) => MessageDto[]> = {
       },
       { id: 507, role: "user", text: "Now run the same benchmark with both and show me the full log." },
       { id: 508, role: "assistant", text: "", status: "error", error: TOO_LONG, tokensPerSecond: null },
-      // [0.5.0 A3.2] The newest reply broke after some text: its box offers Continue and Regenerate.
-      { id: 509, role: "user", text: "Just the last 40 lines of each log, then." },
-      { id: 510, role: "assistant", text: CUT_OFF_ANSWER, status: "error", error: CUT_OFF, tokensPerSecond: null },
+      ...(TOO_LONG_LAST
+        ? []
+        : [
+            // [0.5.0 A3.2] The newest reply broke after some text: its box offers Continue and Regenerate.
+            { id: 509, role: "user" as const, text: "Just the last 40 lines of each log, then." },
+            { id: 510, role: "assistant" as const, text: CUT_OFF_ANSWER, status: "error" as const, error: CUT_OFF, tokensPerSecond: null },
+          ]),
     ]),
   4: (t) =>
     thread(t, [

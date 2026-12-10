@@ -18,6 +18,12 @@
 //! allowlist, so variables such as `LLAMA_ARG_*`, `GGML_BACKEND_PATH` or `HF_TOKEN` in the
 //! app's own environment never reach a child unless a caller names them.
 //!
+//! A spec can also carry a [`Confinement`] ([`SpawnSpec::confine`]): which folders the child
+//! may change and whether it has the network. Every entry point here that can return an
+//! error applies it through [`crate::spawn_confine`] before anything starts, and refuses the
+//! spec where the system cannot confine it; [`command_wrap`] cannot return an error, so it
+//! refuses a confined spec (use [`try_command_wrap`]).
+//!
 //! `scripts/check-spawn.sh` and the workspace clippy rule reject process creation anywhere
 //! else in the codebase.
 
@@ -26,12 +32,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 
-use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
+use process_wrap::tokio::{ChildWrapper, CommandWrap, CommandWrapper, KillOnDrop};
 #[cfg(windows)]
 use process_wrap::tokio::{CreationFlags, JobObject};
 #[cfg(unix)]
 use process_wrap::tokio::{ProcessGroup, ProcessSession};
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
+
+use crate::spawn_confine::{self, Confinement};
 
 /// Variables [`EnvSpec::minimal`] passes through from the app's environment on Windows.
 pub const WINDOWS_ENV_ALLOWLIST: &[&str] = &[
@@ -149,7 +157,7 @@ impl EnvSpec {
     }
 }
 
-fn same_name(actual: &OsStr, wanted: &str) -> bool {
+pub(crate) fn same_name(actual: &OsStr, wanted: &str) -> bool {
     if cfg!(windows) {
         actual
             .to_str()
@@ -196,11 +204,16 @@ pub struct SpawnSpec {
     pub stdout: StdioMode,
     /// Where stderr goes.
     pub stderr: StdioMode,
+    /// What the child may change and whether it has the network; `None` runs it with the
+    /// user's own rights, as every child ran before confinement. Boxed, so every spec without
+    /// one stays as small as before (specs are held inside other types, such as the MCP host's
+    /// server targets). See [`SpawnSpec::confine`].
+    pub confinement: Option<Box<Confinement>>,
 }
 
 impl SpawnSpec {
     /// A spec with no arguments, the [`EnvSpec::minimal`] environment, stdin from the null
-    /// device and stdout and stderr piped.
+    /// device, stdout and stderr piped, and no confinement.
     pub fn new(program: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
         Self {
             program: program.into(),
@@ -210,7 +223,22 @@ impl SpawnSpec {
             stdin: StdioMode::Null,
             stdout: StdioMode::Piped,
             stderr: StdioMode::Piped,
+            confinement: None,
         }
+    }
+
+    /// Confines the child: it may change only the folders in `confinement.write`, never the
+    /// paths in `confinement.never_write` (not even inside a write folder), and has the
+    /// network only with [`Network::On`](crate::spawn_confine::Network::On). Replaces an
+    /// earlier confinement.
+    ///
+    /// The spawn entry points that can return an error apply it before anything starts; on a
+    /// system that cannot confine they fail with [`io::ErrorKind::Unsupported`] and start
+    /// nothing. They never run a confined spec unconfined, and they do not run the self-test:
+    /// ask [`crate::spawn_confine::confinement_available`] first where it matters.
+    pub fn confine(mut self, confinement: Confinement) -> Self {
+        self.confinement = Some(Box::new(confinement));
+        self
     }
 
     /// Appends one argument.
@@ -293,11 +321,79 @@ impl Options {
 ///
 /// This is what the MCP host hands to rmcp's `TokioChildProcess`, so external servers get
 /// the same containment as every other child.
+///
+/// It cannot return an error, so it refuses a confined spec instead of dropping the
+/// confinement: a debug build panics, and a release build returns a command that fails to
+/// start with [`io::ErrorKind::Unsupported`]. Use [`try_command_wrap`] for a confined spec.
 pub fn command_wrap(spec: &SpawnSpec) -> CommandWrap {
+    debug_assert!(
+        spec.confinement.is_none(),
+        "command_wrap was given a confined spec; try_command_wrap applies the confinement"
+    );
+    if spec.confinement.is_some() {
+        return refusing_wrap(&io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a confined command can only be built with try_command_wrap",
+        ));
+    }
     build(spec, Options::CHILD)
 }
 
+/// [`command_wrap`] for any spec: a confined spec is applied as by [`spawn`] (on macOS the
+/// command becomes `sandbox-exec` with the profile), or the error is returned where it cannot
+/// be (every other system: [`io::ErrorKind::Unsupported`]).
+pub fn try_command_wrap(spec: &SpawnSpec) -> io::Result<CommandWrap> {
+    let spec = spawn_confine::rewrite(spec)?;
+    Ok(build(&spec, Options::CHILD))
+}
+
+/// The command [`command_wrap`] hands out for a confined spec in a release build: it never
+/// starts. Its spawn fails with `error` before any process is created, and even taken out of
+/// its wrapper the command has no program to run (an empty name), so the spec's program
+/// cannot run unconfined through it.
+pub(crate) fn refusing_wrap(error: &io::Error) -> CommandWrap {
+    let mut wrap = CommandWrap::with_new("", |command| {
+        command
+            .env_clear()
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+    });
+    wrap.wrap(Refuse {
+        kind: error.kind(),
+        message: error.to_string(),
+    });
+    wrap
+}
+
+/// Fails a spawn before any process is created (see [`refusing_wrap`]).
+#[derive(Debug)]
+struct Refuse {
+    kind: io::ErrorKind,
+    message: String,
+}
+
+impl CommandWrapper for Refuse {
+    fn pre_spawn(
+        &mut self,
+        _command: &mut tokio::process::Command,
+        _core: &CommandWrap,
+    ) -> io::Result<()> {
+        Err(io::Error::new(self.kind, self.message.clone()))
+    }
+}
+
 fn build(spec: &SpawnSpec, options: Options) -> CommandWrap {
+    // Every entry point applies a confinement first (spawn_confine::rewrite). A confined spec
+    // here would run unconfined, so an entry point that forgot the step gets a command that
+    // never starts, in debug and release builds alike.
+    if spec.confinement.is_some() {
+        return refusing_wrap(&io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a confined command reached the spawn helper without its confinement applied, so \
+             it was not started",
+        ));
+    }
     let env = spec.env.resolve();
     let mut wrap = CommandWrap::with_new(&spec.program, |command| {
         command
@@ -449,6 +545,8 @@ pub struct InheritedFd {
 pub fn spawn_with_fds(spec: SpawnSpec, fds: Vec<InheritedFd>) -> io::Result<ManagedChild> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
+    // A confinement is applied (or refused) before anything else; a refusal closes `fds`.
+    let spec = spawn_confine::rewrite(&spec)?;
     let mut seen = Vec::new();
     for entry in &fds {
         if entry.child_fd < 3 || seen.contains(&entry.child_fd) {
@@ -531,6 +629,8 @@ pub fn spawn_with_handles(
         HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation,
     };
 
+    // A confinement is applied (or refused) before anything else; a refusal closes `handles`.
+    let spec = spawn_confine::rewrite(&spec)?;
     init_parent_error_mode();
     let options = Options {
         inherit_gate: false,
@@ -671,9 +771,11 @@ mod inherit_gate {
 }
 
 fn spawn_with(spec: &SpawnSpec, options: Options) -> io::Result<ManagedChild> {
+    // A confinement is applied (or refused) before anything starts.
+    let spec = spawn_confine::rewrite(spec)?;
     init_parent_error_mode();
     // A fresh command per attempt; nothing is registered until an attempt has succeeded.
-    let inner = retry_busy(|| build(spec, options).spawn())?;
+    let inner = retry_busy(|| build(&spec, options).spawn())?;
     Ok(finish_spawn(inner, options))
 }
 
@@ -1121,6 +1223,36 @@ mod tests {
         assert_eq!(spec.stdin, StdioMode::Null);
         assert_eq!(spec.stdout, StdioMode::Piped);
         assert_eq!(spec.stderr, StdioMode::Piped);
+        assert_eq!(spec.confinement, None);
+    }
+
+    /// Every entry point applies a confinement before `build`; one that reached it unapplied
+    /// (an entry point that forgot the rewrite step) must never run unconfined, in a debug
+    /// build or a release build: it gets a command that never starts this program.
+    #[test]
+    fn build_never_starts_a_confined_spec_that_skipped_the_rewrite() {
+        let spec = SpawnSpec::new("harnessui-never-started", ".").confine(Confinement::default());
+        let mut wrap = build(&spec, Options::CHILD);
+        assert_ne!(
+            wrap.command().as_std().get_program(),
+            spec.program.as_os_str()
+        );
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let error = runtime
+            .block_on(async { wrap.spawn().err() })
+            .expect("refused");
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported, "{error}");
+        // The same spec without the confinement is built as asked.
+        let mut plain = spec.clone();
+        plain.confinement = None;
+        let wrap = build(&plain, Options::CHILD);
+        assert_eq!(
+            wrap.command().as_std().get_program(),
+            plain.program.as_os_str()
+        );
     }
 
     #[test]

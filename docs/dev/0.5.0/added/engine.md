@@ -1271,13 +1271,36 @@ on D2.2 exists only because both edit the voice engine file; drop it if D2 is no
 
 ### 10.3 Design
 
-- **D9.2a**: a missing model slot can carry an offer, filled from the repository listing: files in
-  the same repository and folder, of the same file type, whose header (read remotely through
-  `crates/models/src/sd/remote.rs`, as Studio already reads headers, with its size limits) has the
-  `uncond` tensors; the precision closest to the main file wins. The existing download path takes
-  it. A chosen local file must have the prefix, else a refusal.
-- **D9.2b**: a row for the second file in the model's files section with Download and a file
-  chooser; preview `?ideogram=1` with a mock repository.
+- **D9.2a**: a missing model slot can carry an offer, filled from the repository listing: any file
+  of the repository (it keeps the two files in one folder or in folders beside each other, as in
+  `diffusion/cond/` and `diffusion/uncond/`), of the same file type as the main file, that reads as
+  an Ideogram 4 transformer (its header is read remotely through `crates/models/src/sd/remote.rs`,
+  as Studio already reads headers, with its size limits) and is named as the second file: its
+  tensors start with `model.diffusion_model.uncond.`, or `uncond` is in its folder or file name.
+  The engine adds that prefix itself when it loads the second file and the conversion it documents
+  keeps the names (`layers.N...`), so a real second file very probably names its tensors bare, as
+  the main file does, and no header tells the two apart: the folder and the file name decide. The
+  folder nearest the main file's wins, then the precision closest to the main file. There is no
+  offer where the main file is itself named as the second one or the person replaced it, and none
+  for an installed model: its plan reads no repository listing, so its slot carries no offer. The
+  offer is on the plan of a searched file (the model's page in Get models), before it is
+  installed; D9.2b draws its Download row from the slot's offer (`PlanParts`, which both pages
+  share), so the row shows there, and an installed model's files section keeps only the file
+  chooser. The existing download path takes the offer. A chosen local file must read as an Ideogram
+  4 transformer in either naming and must not be the model's own file, else a refusal; a bare file
+  whose name does not say `uncond` is taken on the person's word, as a header cannot say.
+- **D9.2b**: the Download row is drawn in `src/components/studio/PlanParts.tsx` from the missing
+  slot's `offer`, so it shows on the plan `ModelDetail.tsx` asks for a searched file; the slot
+  keeps *Choose a file* beside it. An installed model's files section (`ModelFilesSection.tsx`)
+  gets no offer and keeps only the file chooser. The slot also arrives with `why`, the catalog's
+  "can't pick it for you yet" sentence: the row hides `why` while `offer` is set (that catalog
+  text is signed and is the owner's to change). The help line says how to tell the two files
+  apart (the second file's name usually says `uncond`), as a bare file is taken on the person's
+  word. Preview `?ideogram=1` with a mock repository holding a main and an `uncond` file. Its
+  CHANGELOG line says the second file is offered when a model is opened from a search whose
+  repository holds a file named `uncond`; the Ideogram 4 limit stays in Known limits, reworded:
+  an installed model without its second file, or a repository with no such file, still needs
+  *Choose a file*.
 - **The D9 table, in three tasks** (all on the D2.3 build, all writing documents only). Checking a
   family by hand means finding its smallest usable file, downloading it into `.cache/models`
   (never `~/harnessUI`, never the live app data folder), running `sd-cli` with the recipe's
@@ -1317,6 +1340,7 @@ on D2.2 exists only because both edit the voice engine file; drop it if D2 is no
 | Help | Ideogram 4 makes pictures from two model files. The second one comes from the same place as the first. |
 | Download button | Download {name} ({size}) |
 | Pick | Pick the file on this computer |
+| Pick hint | The second file's name usually says uncond. |
 | Refusal (`errors.rs`) | That file is not the second file Ideogram 4 needs. |
 
 ### 10.5 App rules, threats, decisions, tests and owner steps
@@ -1331,8 +1355,12 @@ on D2.2 exists only because both edit the voice engine file; drop it if D2 is no
   app's data folder, and the large files of D9.1c are never downloaded here.
 - Tests: `sd::setup::tests::a_missing_uncond_slot_is_offered_from_the_same_repository`,
   `the_offer_prefers_the_precision_closest_to_the_main_file`,
+  `the_offer_follows_the_layout_of_a_public_repository`,
+  `the_offer_prefers_the_nearest_folder_then_the_nearest_precision`,
   `studio::import::tests::a_chosen_second_file_must_have_the_uncond_tensors`, the existing
-  `a_slot_nothing_can_fill_is_missing_and_the_plan_cannot_run`; ModelFilesSection test; per-family
+  `a_slot_nothing_can_fill_is_missing_and_the_plan_cannot_run`; a PlanParts test (an offered slot
+  shows Download and *Choose a file* and not `why`) and a ModelDetail test (a searched Ideogram 4
+  file's plan shows the row); per-family
   "no longer refused" and "the plan can run" tests; the docs test for the bump step.
 - Owner steps: on the PC, download an Ideogram 4 GGUF in Studio, accept the second file it offers
   and make one picture. After D9.1c, follow `d9-owner-runs.md` on the PC for HunyuanVideo 1 and

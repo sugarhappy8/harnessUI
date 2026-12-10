@@ -67,8 +67,8 @@ use crate::commands::only_main_window;
 use crate::dto::{
     EngineStatusDto, GateDto, HardwareLineDto, InstalledLocalDto, LicenceDto, LocalEntryDto,
     LocalFileChoiceDto, LocalFitDto, LocalModelsDto, LocalRepoDto, LocalSearchHitDto,
-    LocalSearchPage, PartDto, PlannedSlotDto, RecipeChoiceDto, RepoFileDto, SearchFilter,
-    SetupChoice, SetupPlanDto, media_model_dto,
+    LocalSearchPage, OfferedFileDto, PartDto, PlannedSlotDto, RecipeChoiceDto, RepoFileDto,
+    SearchFilter, SetupChoice, SetupPlanDto, media_model_dto,
 };
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -878,6 +878,7 @@ pub(crate) fn recipe_choices(version: Option<SdVersion>, untested: bool) -> Vec<
 /// the parts: a part the main file carries, and a slot nothing fills, have none.
 pub(crate) fn slots_dto(planned: &Planned, download: &DownloadPlan) -> Vec<PlannedSlotDto> {
     let parts = parts_dto(download);
+    let main = main_repo(&planned.plan);
     planned
         .plan
         .parts
@@ -890,9 +891,34 @@ pub(crate) fn slots_dto(planned: &Planned, download: &DownloadPlan) -> Vec<Plann
                 source: p.source,
                 part: at.and_then(|i| parts.get(i).cloned()),
                 why: planned.not_covered.get(&p.slot).cloned(),
+                offer: p
+                    .offer
+                    .as_ref()
+                    .zip(main)
+                    .map(|(file, (repo, commit))| OfferedFileDto {
+                        repo: repo.to_owned(),
+                        commit: commit.to_owned(),
+                        path: file.path.clone(),
+                        size_bytes: file.size,
+                    }),
             })
         })
         .collect()
+}
+
+/// The repo and commit of `plan`'s main file, when it is a Hub file: where an offered file of
+/// its repository is.
+fn main_repo(plan: &models::sd::setup::SetupPlan) -> Option<(&str, &str)> {
+    let main = plan
+        .parts
+        .iter()
+        .find(|p| p.source == models::sd::setup::PartSource::Main)?;
+    match main.file.as_ref()? {
+        models::sd::setup::PlannedFile::Hub { repo, revision, .. } => {
+            Some((repo.as_str(), revision.as_str()))
+        }
+        models::sd::setup::PlannedFile::Local { .. } => None,
+    }
 }
 
 /// A plan in the webview's words: each slot with its file, what its download takes here

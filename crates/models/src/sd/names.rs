@@ -179,6 +179,17 @@ pub fn looks_like_lora(path: &str) -> bool {
     tokens(path).iter().any(|w| w == "lora")
 }
 
+/// An `uncond` in the path, in any case: a folder or the file's name says the file holds the
+/// unconditional model of a family that guides with one, which is how a repository tells
+/// Ideogram 4's second model file from its main one (`diffusion/uncond/`,
+/// `ideogram4_unconditional_Q4_0.gguf`, `unconditional_transformer/`): the two files have the
+/// same architecture, so the same tensor names, and nothing in a header tells them apart
+/// (D9.2). The word is read as it is written, not as a whole token, so `Ideogram4Uncond` is
+/// one too.
+pub fn looks_like_uncond(path: &str) -> bool {
+    path.to_ascii_lowercase().contains("uncond")
+}
+
 /// A file of a diffusers folder, with the engine's name for it inside the folder.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FolderFile {
@@ -513,6 +524,37 @@ mod tests {
         ));
         assert!(!looks_like_lora("flora.safetensors"));
         assert!(!looks_like_lora("flux1-dev-Q4_0.gguf"));
+    }
+
+    /// Ideogram 4's second model file (D9.2): the names a repository gives the two files differ by
+    /// a folder, a word in the file's name, or both. `diffusion/uncond/` and
+    /// `ideogram4_unconditional_Q4_0.gguf` are the ones of a public repository holding both files;
+    /// `unconditional_transformer/` is the official one's.
+    #[test]
+    fn an_uncond_word_in_the_path() {
+        for says in [
+            "diffusion/uncond/ideogram4_Q4_0.gguf",
+            "diffusion/cond/ideogram4_unconditional-Q8_0.gguf",
+            "diffusion/uncond/ideogram4_unconditional_Q4_K.gguf",
+            "ideogram4-uncond-Q4_0.gguf",
+            "ideogram4_uncond-Q8_0.gguf",
+            "unconditional_transformer/diffusion_pytorch_model.safetensors",
+            "Ideogram4/UNCOND/Model.GGUF",
+            "Ideogram4Uncond-Q4_0.gguf",
+        ] {
+            assert!(looks_like_uncond(says), "{says}");
+        }
+        // The main file's names, and `cond` words that are no `uncond`.
+        for does_not in [
+            "diffusion/cond/ideogram4_Q4_0.gguf",
+            "ideogram4-Q4_0.gguf",
+            "ideogram4-second-Q4_0.gguf",
+            "transformer/diffusion_pytorch_model.safetensors",
+            "ideogram4_conditional_Q4_0.gguf",
+            "second.gguf",
+        ] {
+            assert!(!looks_like_uncond(does_not), "{does_not}");
+        }
     }
 
     #[test]
