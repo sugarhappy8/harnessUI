@@ -18,6 +18,8 @@ the speech model, undo) may say only what SECURITY.md's sections on speaking ins
 and on Talk say. A failure names the sentence to correct. The owner's try-out notes
 (docs/dev/0.4.1/owner-tryout.md, 0.5.0 F1.1) keep every section, check id, grid cell and
 words-and-sounds row that the triage reads; only that structure is checked, never the answers.
+The Mac build's entitlements (0.5.0 A11: the microphone and nothing else), the hardened runtime
+they are needed for and the Info.plist's microphone sentence are checked against the configs.
 
     python3 -I scripts/docs_test.py
 
@@ -25,6 +27,7 @@ Standard library only.
 """
 
 import json
+import plistlib
 import re
 import unittest
 from pathlib import Path
@@ -1863,6 +1866,51 @@ class OwnerTryout(unittest.TestCase):
             self.assertTrue(0 <= cleared < previous, "M10 must clear the microphone answer, then install 0.4.0")
         with self.subTest("the signing check stays named"):
             self.assertIn("(F4)", m10)
+
+
+class MacEntitlements(unittest.TestCase):
+    """0.5.0 A11 (F4.1, moved forward as a Talk fix): the Mac app runs with the hardened runtime
+    even while it is ad-hoc signed (Tauri's default), and under it macOS refuses the microphone,
+    without asking, to a program whose signature lacks the audio-input entitlement. So the Mac
+    build signs with src-tauri/entitlements.plist, which asks for the microphone and nothing
+    else; the Info.plist keeps the sentence macOS asks with; no config turns the hardened runtime
+    off. CN1.14 (0.6.0) adds the camera on purpose."""
+
+    ENTITLEMENTS = "src-tauri/entitlements.plist"
+    MAC_CONFIG = "src-tauri/tauri.macos.conf.json"
+    MICROPHONE = "com.apple.security.device.audio-input"
+    SIDECARS = ("binaries/llama-server", "binaries/llama-fit-params", "binaries/sd-cli")
+
+    @staticmethod
+    def plist(rel: str) -> dict:
+        with (ROOT / rel).open("rb") as f:
+            return plistlib.load(f)
+
+    def test_the_entitlements_file_asks_for_the_microphone_only(self):
+        self.assertTrue((ROOT / self.ENTITLEMENTS).is_file(), f"{self.ENTITLEMENTS} is missing")
+        self.assertEqual(self.plist(self.ENTITLEMENTS), {self.MICROPHONE: True})
+
+    def test_the_mac_config_points_at_it(self):
+        bundle = json.loads(read(self.MAC_CONFIG)).get("bundle", {})
+        entitlements = bundle.get("macOS", {}).get("entitlements")
+        self.assertEqual(entitlements, "entitlements.plist", f"{self.MAC_CONFIG}: bundle.macOS.entitlements")
+        # Tauri runs the bundler in src-tauri, so the path is read from there.
+        self.assertTrue((ROOT / "src-tauri" / entitlements).is_file())
+        for sidecar in self.SIDECARS:
+            with self.subTest(sidecar):
+                self.assertIn(sidecar, bundle.get("externalBin", []), f"{self.MAC_CONFIG}: bundle.externalBin")
+
+    def test_no_config_turns_the_hardened_runtime_off(self):
+        configs = sorted((ROOT / "src-tauri").glob("tauri*.conf.json"))
+        self.assertIn(ROOT / self.MAC_CONFIG, configs)
+        for config in configs:
+            with self.subTest(config.name):
+                mac = json.loads(config.read_text(encoding="utf-8")).get("bundle", {}).get("macOS", {})
+                self.assertIs(mac.get("hardenedRuntime", True), True, f"{config.name}: bundle.macOS.hardenedRuntime")
+
+    def test_the_info_plist_keeps_the_sentence_macos_asks_with(self):
+        sentence = self.plist("src-tauri/Info.plist").get("NSMicrophoneUsageDescription", "")
+        self.assertTrue(sentence.strip(), "src-tauri/Info.plist: NSMicrophoneUsageDescription; without it macOS never asks")
 
 
 if __name__ == "__main__":
