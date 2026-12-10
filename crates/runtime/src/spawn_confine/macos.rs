@@ -672,11 +672,16 @@ mod tests {
         std::fs::create_dir_all(planted.join("b")).expect("mkdir");
         std::fs::write(planted.join("b").join("db"), "evil\n").expect("write");
         let confinement = closing(&[&p.w], &[&secret]);
-        // The folder above it, and the never-write folder itself.
-        for (from, to) in [
+        let either_way = [
             (p.w.join("a"), planted.clone()),
-            (secret.clone(), planted.join("b")),
-        ] {
+            (planted.clone(), p.w.join("a")),
+        ];
+        // The folder above it, either way round, and the never-write folder itself.
+        for (from, to) in either_way
+            .iter()
+            .cloned()
+            .chain([(secret.clone(), planted.join("b"))])
+        {
             let answer = probe(&two_paths("swap", &from, &to), Some(confinement.clone())).await;
             assert_eq!(answer, Some(REFUSED), "{from:?} with {to:?}");
         }
@@ -686,16 +691,19 @@ mod tests {
             "evil\n",
             "nothing moved"
         );
-        // Without the rule on the folders above, the swap goes through and the planted file
-        // sits under the protected name: this test would see the escape.
-        let spec = rewrite(
-            &probe_spec(&two_paths("swap", &p.w.join("a"), &planted)),
-            &confinement,
-            &without_parent_rule,
-        )
-        .expect("rewrite");
-        assert_eq!(run(spec).await.code, Some(WORKED));
-        assert_eq!(read(&secret.join("db")), "evil\n");
+        // Without the rule on the folders above, the swap goes through either way round: the
+        // planted file sits under the protected name, then the swap back puts the real one
+        // there again. This test would see the escape.
+        for ((from, to), now) in either_way.iter().zip(["evil\n", "orig\n"]) {
+            let spec = rewrite(
+                &probe_spec(&two_paths("swap", from, to)),
+                &confinement,
+                &without_parent_rule,
+            )
+            .expect("rewrite");
+            assert_eq!(run(spec).await.code, Some(WORKED), "{from:?} with {to:?}");
+            assert_eq!(read(&secret.join("db")), now, "{from:?} with {to:?}");
+        }
     }
 
     /// Before a never-write path is made, the folder above it can be empty: renaming a filled
