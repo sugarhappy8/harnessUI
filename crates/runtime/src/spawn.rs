@@ -384,12 +384,16 @@ impl CommandWrapper for Refuse {
 }
 
 fn build(spec: &SpawnSpec, options: Options) -> CommandWrap {
-    // Every entry point applies a confinement first (spawn_confine::rewrite); a confined spec
-    // here would run unconfined.
-    debug_assert!(
-        spec.confinement.is_none(),
-        "a confined spec reached build without the rewrite step"
-    );
+    // Every entry point applies a confinement first (spawn_confine::rewrite). A confined spec
+    // here would run unconfined, so an entry point that forgot the step gets a command that
+    // never starts, in debug and release builds alike.
+    if spec.confinement.is_some() {
+        return refusing_wrap(&io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a confined command reached the spawn helper without its confinement applied, so \
+             it was not started",
+        ));
+    }
     let env = spec.env.resolve();
     let mut wrap = CommandWrap::with_new(&spec.program, |command| {
         command
@@ -1219,6 +1223,36 @@ mod tests {
         assert_eq!(spec.stdin, StdioMode::Null);
         assert_eq!(spec.stdout, StdioMode::Piped);
         assert_eq!(spec.stderr, StdioMode::Piped);
+        assert_eq!(spec.confinement, None);
+    }
+
+    /// Every entry point applies a confinement before `build`; one that reached it unapplied
+    /// (an entry point that forgot the rewrite step) must never run unconfined, in a debug
+    /// build or a release build: it gets a command that never starts this program.
+    #[test]
+    fn build_never_starts_a_confined_spec_that_skipped_the_rewrite() {
+        let spec = SpawnSpec::new("harnessui-never-started", ".").confine(Confinement::default());
+        let mut wrap = build(&spec, Options::CHILD);
+        assert_ne!(
+            wrap.command().as_std().get_program(),
+            spec.program.as_os_str()
+        );
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let error = runtime
+            .block_on(async { wrap.spawn().err() })
+            .expect("refused");
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported, "{error}");
+        // The same spec without the confinement is built as asked.
+        let mut plain = spec.clone();
+        plain.confinement = None;
+        let wrap = build(&plain, Options::CHILD);
+        assert_eq!(
+            wrap.command().as_std().get_program(),
+            plain.program.as_os_str()
+        );
     }
 
     #[test]
