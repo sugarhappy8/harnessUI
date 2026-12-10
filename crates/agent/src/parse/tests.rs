@@ -233,9 +233,9 @@ fn mistral_tool_call_ids_match_the_template() {
         assert!(!name.is_empty() && !arguments.is_empty());
     }
 
-    // Mistral Nemo / 7B v0.3, as their template writes calls: a JSON list after a space, and an
-    // id of 9 letters and digits on each call. The ids change neither the names nor the
-    // arguments.
+    // Mistral Nemo, as its template writes calls: a JSON list after a space, and an id of 9
+    // letters and digits on each call (the 7B v0.3 template is thought to write the same; it
+    // was not read). The ids change neither the names nor the arguments.
     let nemo = "[TOOL_CALLS] [{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}, \"id\": \"aB3dE5gH9\"}, {\"name\": \"read_file\", \"arguments\": {\"path\": \"a\"}, \"id\": \"x1Y2z3W4v\"}]";
     let recovery = recover(nemo);
     assert_eq!(
