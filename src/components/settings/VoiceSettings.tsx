@@ -21,11 +21,11 @@ import { VoicesList } from "../voice/VoicesList";
 // aloud* (off) and the read-aloud speed (playback only); *Keep the voice engine loaded* and *Run
 // voice on*, with the line that says why Voice runs on the processor while it does (design 6.2);
 // the folder Voice keeps clips and voices in; and the person's voices, with *Manage voices* (Task
-// W3's list, here) and *Make a voice from your audio* (in Voice). Under *Talk* (0.5.0 A8.2): *How
-// long a pause ends my turn*, Short, Normal or Long, which Talk reads each time it starts
-// listening (store/talk.ts). Opening the page reads what is
+// W3's list, here) and *Make a voice from your audio* (in Voice). Opening the page reads what is
 // saved (the store's `reread`) and sends nothing; each change sends one patch through
-// `voice_set_prefs`, and a refusal is said beside its control, which keeps what is saved.
+// `voice_set_prefs`, and a refusal is said beside its control, which keeps what is saved. Under
+// *Talk* (0.5.0 A8.2): *How long a pause ends my turn*, Short, Normal or Long, which Talk reads
+// each time it starts listening (store/talk.ts).
 
 const BUTTON = "rounded-md border border-border px-3 py-1 text-sm hover:bg-bg-muted disabled:opacity-60";
 const HEADING = "text-sm font-medium";
