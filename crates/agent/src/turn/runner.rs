@@ -245,6 +245,9 @@ pub(super) struct Turn<'a> {
     /// [0.4.0 A3] Stage 2 summarises every earlier message, not only what does not fit
     /// ([`summarise_chat`]); set only there.
     summarise_all: bool,
+    /// [0.5.0 A7] The server turned a request down because of the tools of connected servers
+    /// and the turn asked again without them ([`TurnOutcome::external_tools_rejected`]).
+    external_tools_rejected: bool,
 }
 
 impl<'a> Turn<'a> {
@@ -337,10 +340,20 @@ impl<'a> Turn<'a> {
             retry_note: None,
             truncation_noted: false,
             summarise_all: false,
+            external_tools_rejected: false,
             input,
         };
         this.specs = this.tool_specs();
         this.rebuild_system();
+        // [0.5.0 A7] A remote model whose server already turned the tools of connected servers
+        // down starts without them: no failing first request and no note. Here, not in the
+        // loop, so the Context tab's preview is the request the turn sends.
+        if this.input.start_without_external_tools
+            && !this.input.caps.local
+            && this.has_external_tools_to_drop()
+        {
+            this.drop_external_tools();
+        }
         this
     }
 
@@ -419,6 +432,7 @@ impl<'a> Turn<'a> {
             summary: self.summary.clone(),
             budget: Some(self.budget),
             calibrator: self.calibrator.clone(),
+            external_tools_rejected: self.external_tools_rejected,
         };
         self.emit(TurnEvent::Finished {
             outcome: outcome.clone(),
@@ -451,7 +465,8 @@ impl<'a> Turn<'a> {
 
     /// 0.4.0 A6: the turn offers tools from a connected server and the app's own tools too, so
     /// a request can be made again with the own ones alone. Never true when none would be left:
-    /// switching every tool off is not what this does.
+    /// switching every tool off is not what this does. [0.5.0 A7] Also what lets a turn start
+    /// without them for a model whose server turned them down before.
     fn has_external_tools_to_drop(&self) -> bool {
         let tools = &self.deps.tools;
         self.tools_on
@@ -1269,6 +1284,7 @@ impl<'a> Turn<'a> {
                         && self.has_external_tools_to_drop()
                     {
                         tools_retried = true;
+                        self.external_tools_rejected = true;
                         self.drop_external_tools();
                         self.emit(TurnEvent::AppNote {
                             text: TOOLS_REJECTED_NOTE.to_owned(),
