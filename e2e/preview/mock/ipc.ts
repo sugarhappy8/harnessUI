@@ -725,6 +725,91 @@ function finishDictateDownload() {
   if (done) void emit("download-progress", done);
 }
 
+// ---- Settings → Browser: the browser downloaded for the agent (0.5.0 E8.3) ----------------------
+// `?browser=old` (the default): the browser downloaded for the agent is older than the one this
+// app comes with (150.0.0.0 against 157.0.8103.50), so the page says it is out of date and offers
+// *Download the new version*. `?browser=current`: the build the app comes with is installed, so the
+// page says nothing about it. `?browser=none`: nothing is downloaded and no browser is found (the
+// first download's offer). A download moves by itself, in about a second, then the new build is
+// installed and the old one is gone (as the backend leaves it when no browser runs);
+// `&browserdownload=hold` stops it at 40% until the page calls `__preview.finishBrowserDownload()`
+// (or presses Stop).
+const browserQuery = new URLSearchParams(location.search);
+const BROWSER_PINNED = "157.0.8103.50";
+const BROWSER_OLD = "150.0.0.0";
+const BROWSER_BYTES = 196_583_703;
+const browserFlag = browserQuery.get("browser");
+const agentBrowser = {
+  installed: (browserFlag === "none" ? null : browserFlag === "current" ? BROWSER_PINNED : BROWSER_OLD) as string | null,
+  downloading: false,
+  /** Stop was pressed while the download moved. */
+  stopped: false,
+  /** What lets a held download go on (`&browserdownload=hold`). */
+  release: null as (() => void) | null,
+  settings: { path: null as string | null, loopbackPort: false, allowPrivateNetworks: false, strictSites: [] as string[] },
+};
+
+/** `browser_status` as the backend answers it on a Mac: while a newer build downloads over an older
+ *  one, the status still says "installed" with the older version (`own_status`, browser_cmd.rs). */
+function browserStatus() {
+  const version = agentBrowser.installed;
+  return {
+    settings: agentBrowser.settings,
+    found: version
+      ? `/Users/me/Library/Application Support/io.github.sugarhappy8.harnessui/agent-browser/${version}/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`
+      : null,
+    kind: version ? "The agent's own browser (Chrome for Testing)" : null,
+    unavailable: version
+      ? null
+      : "The browser tool needs Chrome, Edge, Brave, Vivaldi or Chromium, and none was found. Install Google Chrome or Microsoft Edge, or download a browser for the agent in Settings → Browser.",
+    running: false,
+    own: {
+      offered: true,
+      state: version ? "installed" : agentBrowser.downloading ? "downloading" : "notInstalled",
+      version,
+      pinnedVersion: BROWSER_PINNED,
+      downloadBytes: BROWSER_BYTES,
+      bytesDone: 0,
+      inUse: version !== null,
+    },
+  };
+}
+
+/** The browser's download, in the steps the backend sends (`agent-browser-progress`): the bytes, then
+ *  "Checking and unpacking…", then finished with the new build installed. */
+async function downloadAgentBrowser() {
+  if (agentBrowser.downloading) return;
+  agentBrowser.downloading = true;
+  agentBrowser.stopped = false;
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  const send = (done: number, unpacking: boolean, finished: boolean) =>
+    emit("agent-browser-progress", { done, total: BROWSER_BYTES, unpacking, finished, error: null });
+  for (const share of [0.15, 0.4, 0.7]) {
+    if (agentBrowser.stopped) break;
+    await send(Math.round(BROWSER_BYTES * share), false, false);
+    if (share === 0.4 && browserQuery.get("browserdownload") === "hold") {
+      await new Promise<void>((resolve) => {
+        agentBrowser.release = resolve;
+      });
+    }
+    await sleep(250);
+  }
+  if (!agentBrowser.stopped) {
+    await send(BROWSER_BYTES, true, false);
+    await sleep(400);
+    agentBrowser.installed = BROWSER_PINNED;
+  }
+  agentBrowser.downloading = false;
+  await send(0, false, true);
+}
+
+/** Stop, or the page letting a held download go on. */
+function releaseBrowserDownload(stop: boolean) {
+  if (stop) agentBrowser.stopped = true;
+  agentBrowser.release?.();
+  agentBrowser.release = null;
+}
+
 async function handle(cmd: string, args: Args): Promise<unknown> {
   // IPC payloads are untyped here; each case reads the arguments api.ts sends.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1329,6 +1414,23 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return cantOpen ? (a.items as Record<string, string>[]).map(compareFacts) : null;
     case "catalog_list":
       return cantOpen ? recommendedList() : null;
+    // [0.5.0 E8.3] Settings → Browser (see agentBrowser above).
+    case "browser_status":
+      return browserStatus();
+    case "download_agent_browser":
+      void downloadAgentBrowser();
+      return null;
+    case "cancel_agent_browser_download":
+      releaseBrowserDownload(true);
+      return null;
+    case "remove_agent_browser":
+      agentBrowser.installed = null;
+      return null;
+    case "set_browser_settings":
+      agentBrowser.settings = { ...agentBrowser.settings, ...a.settings };
+      return null;
+    case "choose_browser_path":
+      return null;
     case "disk_usage":
       return { modelsDir: "/home/me/models", totalBytes: 12_327_783_488 };
     case "set_setting":
@@ -1498,6 +1600,8 @@ export function installMocks() {
     dropFiles: (paths: string[]) => emit("tauri://drag-drop", { paths, position: { x: 0, y: 0 } }),
     /** Speaking instead of typing (0.4.0): the speech model's download finished at once. */
     finishDictateDownload,
+    /** Settings → Browser (0.5.0 E8.3): a held download of the agent's browser goes on. */
+    finishBrowserDownload: () => releaseBrowserDownload(false),
     /** Sends an app event, as the backend would (`studio-progress`, `download-progress`…). */
     emit: (event: string, payload: unknown) => emit(event, payload),
   };
