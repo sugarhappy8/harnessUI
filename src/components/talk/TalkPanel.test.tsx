@@ -585,17 +585,97 @@ describe("TalkPanel: the chat's approval mode (0.5.0 A10)", () => {
     expect(warning()?.textContent).toBe(TALK.fullAccessWarning);
   });
 
-  it("shows nothing while Talk has no chat yet", () => {
-    // The mode every chat starts in is Full access, but there is no chat to be in it until the first send.
+  // Talk started on the first screen has no chat until its first send makes one, in the mode every
+  // chat starts in. Talk's hint takes the place of the line under the box that says that mode, and the
+  // header's chip needs an open chat, so the panel's line is the only place the mode shows.
+  it("warns while Talk has no chat yet, in the mode every chat starts in, with no button", () => {
     talkIn(null, null, "fullAccess");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    expect(warning()?.textContent).toBe(TALK.fullAccessWarning);
+    expect(warning()?.className).toContain("text-danger");
+    // There is no chat to put back in Ask first, and the mode every chat starts in is not "this chat".
+    expect(askFirst()).toBeNull();
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+  });
+
+  it("warns in Allow all while Talk has no chat yet, with its own words and no button", () => {
+    talkIn(null, null, "allowAll");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    expect(warning()?.textContent).toBe(TALK.allowAllWarning);
+    expect(warning()?.className).toContain("text-warning");
+    expect(askFirst()).toBeNull();
+    expect(said()).toBe(`${TALK.listening} ${TALK.allowAllWarning}`);
+  });
+
+  it("shows no warning while Talk has no chat yet and every chat starts in Ask first", () => {
+    talkIn(null, null, "ask");
     show("listening", TALK.listening);
     render(<TalkPanel />);
     expect(warning()).toBeNull();
     expect(askFirst()).toBeNull();
     expect(said()).toBe(TALK.listening);
-    // The chat is made, and not read yet: it starts in the mode every chat starts in.
+  });
+
+  it("follows the mode every chat starts in while Talk has no chat yet", () => {
+    talkIn(null, null, "ask");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    // The window reads the mode every chat starts in a moment after Talk began: the line shows, and is said.
+    act(() => useApprovalMode.setState({ defaultMode: "fullAccess" }));
+    expect(warning()?.textContent).toBe(TALK.fullAccessWarning);
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+    act(() => useApprovalMode.setState({ defaultMode: "allowAll" }));
+    expect(warning()?.textContent).toBe(TALK.allowAllWarning);
+    act(() => useApprovalMode.setState({ defaultMode: "ask" }));
+    expect(warning()).toBeNull();
+    expect(said()).toBe(TALK.listening);
+  });
+
+  it("goes on from a Talk without a chat to the chat its first send makes: the button comes, nothing is said again", () => {
+    talkIn(null, null, "fullAccess");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+    const told: MutationRecord[] = [];
+    const watching = new MutationObserver((records) => told.push(...records));
+    watching.observe(document.querySelector("[data-talk-said]")!, { childList: true, characterData: true, subtree: true });
+    // The chat is made, and its own mode not read yet: it starts in the mode every chat starts in.
     act(() => useTalk.setState({ chatId: CHAT_ID }));
     expect(warning()?.textContent).toBe(TALK.fullAccessWarning);
+    expect(askFirst()).not.toBeNull();
+    // The line it has, the same words, no change in what the screen reader has: it is not told again.
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+    told.push(...watching.takeRecords());
+    watching.disconnect();
+    expect(told).toHaveLength(0);
+  });
+
+  it("puts the chat its first send made back in Ask first with the button that came after the line", () => {
+    const setMode = talkIn(null, null, "fullAccess");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    act(() => useTalk.setState({ chatId: CHAT_ID }));
+    fireEvent.click(screen.getByRole("button", { name: TALK.askFirstHere }));
+    expect(setMode).toHaveBeenCalledWith(CHAT_ID, "ask");
+    expect(warning()).toBeNull();
+    expect(askFirst()).toBeNull();
+  });
+
+  it("leaves the keyboard on the circle when the button that came after the line goes away", async () => {
+    talkIn(null, null, "fullAccess");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    act(() => useTalk.setState({ chatId: CHAT_ID }));
+    const button = screen.getByRole("button", { name: TALK.askFirstHere });
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    act(() => useApprovalMode.setState({ modes: { [CHAT_ID]: "ask" } }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: TALK.listening }));
   });
 
   it("reads the mode every chat starts in for a chat whose own mode is not read yet, as the hint under the box does", () => {

@@ -28,7 +28,9 @@ import { TalkCircle } from "./TalkCircle";
 // what is heard can run commands with no question. While the chat is in either, the panel says so
 // in a line of its own, in the mode's colour, with a button that puts the chat back in Ask first;
 // the first Listening says the line aloud once. The line under the box, where the mode shows, is
-// Talk's hint while Talk is on, so the panel has to carry it.
+// Talk's hint while Talk is on, so the panel has to carry it. Talk started on the first screen has
+// no chat until its first send makes one, in the mode every chat starts in: the line shows that
+// mode, without the button (there is no chat to put back in Ask first yet).
 
 /** The panel's buttons: the chat box's own chip (as its *Don't send*). */
 const BUTTON = `${COMPOSER_CHIP} px-3 font-medium`;
@@ -102,10 +104,11 @@ export function TalkPanel(props: { chatFix?: ChatFix }) {
   const needs = useTalk((s) => s.needs);
   const pausedBy = useTalk((s) => s.pausedBy);
   const chatId = useTalk((s) => s.chatId);
-  // [0.5.0 A10] The chat's mode as the window knows it, read as the hint under the box reads it: the
-  // mode every chat starts in stands for a chat whose own was not read yet, so the two never
-  // disagree. Nothing while Talk has no chat yet (its first send makes it).
-  const mode = useApprovalMode((s) => (chatId === null ? "ask" : (s.modes[chatId] ?? s.defaultMode)));
+  // [0.5.0 A10] The chat's mode as the window knows it, read exactly as the hint under the box
+  // (`ApprovalHint`) reads it, so the two never disagree: the mode every chat starts in stands for a
+  // chat whose own was not read yet, and for the chat Talk's first send is about to make (`chatId`
+  // is null until then), which starts in it.
+  const mode = useApprovalMode((s) => (chatId === null ? s.defaultMode : (s.modes[chatId] ?? s.defaultMode)));
   const warning = modeWarning(mode);
   const panel = useRef<HTMLDivElement>(null);
   // What the screen reader was told last: changed only in the phases it is told about, and with the
@@ -197,35 +200,45 @@ export function TalkPanel(props: { chatFix?: ChatFix }) {
           <div className="absolute top-0 right-0">{end}</div>
         </>
       )}
-      {chatId !== null && warning !== null && <ModeWarning chatId={chatId} mode={mode} warning={warning} />}
+      {warning !== null && <ModeWarning chatId={chatId} mode={mode} warning={warning} />}
     </div>
   );
 }
 
 /** [0.5.0 A10] While the chat is in Allow all or Full access: what that means for what Talk hears,
  *  in the colour the header gives the mode, and the button that puts the chat back in Ask first
- *  (the line goes away with it). The app refusing is shown as the header's menu shows it. */
-function ModeWarning(props: { chatId: number; mode: ApprovalModeName; warning: string }) {
-  const keep = useKeepFocusHome();
+ *  (the line goes away with it). With no chat yet (`chatId` null: Talk's first send makes it) the
+ *  line shows the mode every chat starts in, and there is no button. */
+function ModeWarning(props: { chatId: number | null; mode: ApprovalModeName; warning: string }) {
   return (
     <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 px-1">
       <p data-talk-mode-warning className={`min-w-0 text-center text-sm leading-snug text-balance ${MODE_LOOK[props.mode].text}`}>
         {props.warning}
       </p>
-      <button
-        ref={keep}
-        type="button"
-        onClick={() => {
-          void useApprovalMode
-            .getState()
-            .setMode(props.chatId, "ask")
-            .catch((e: unknown) => useApp.getState().showError(toErrorInfo(e)));
-        }}
-        className={BUTTON}
-      >
-        {TALK.askFirstHere}
-      </button>
+      {props.chatId !== null && <AskFirstButton chatId={props.chatId} />}
     </div>
+  );
+}
+
+/** The button that puts the chat back in Ask first. The app refusing is shown as the header's menu
+ *  shows it. Its own part, so the keyboard's way home (`useKeepFocusHome`) lives as long as it does,
+ *  also when it comes after the line (the chat Talk's first send made). */
+function AskFirstButton(props: { chatId: number }) {
+  const keep = useKeepFocusHome();
+  return (
+    <button
+      ref={keep}
+      type="button"
+      onClick={() => {
+        void useApprovalMode
+          .getState()
+          .setMode(props.chatId, "ask")
+          .catch((e: unknown) => useApp.getState().showError(toErrorInfo(e)));
+      }}
+      className={BUTTON}
+    >
+      {TALK.askFirstHere}
+    </button>
   );
 }
 
