@@ -189,7 +189,13 @@ fn fine_control_old_json_both_ways() {
     let read: ModelLoadSettings = serde_json::from_value(before.clone()).unwrap();
     assert!(read.fine.is_default());
     assert_eq!(read.gpu, GpuChoice::Fit);
-    assert_eq!(serde_json::to_value(&read).unwrap(), before);
+    // 0.5.0 D1: a row written before Faster replies reads with it at Same as default, and is
+    // written back as it was plus that one choice (every choice is always written; only `fine`
+    // is left out while it is Automatic), so there is still no "fine" key.
+    assert_eq!(read.faster_replies, Toggle::Default);
+    let mut written_now = before.clone();
+    written_now["fasterReplies"] = json!("default");
+    assert_eq!(serde_json::to_value(&read).unwrap(), written_now);
     // Fine control's shapes (src/lib/types.ts).
     let all = FineControl {
         layers: LayersChoice::Count(30),

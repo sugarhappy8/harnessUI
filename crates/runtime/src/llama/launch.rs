@@ -14,6 +14,9 @@
 //! the memory As much as fits leaves free). Nothing a user or a model types reaches the
 //! command line: every value is a fixed word or a number from a typed choice.
 //!
+//! Faster replies (0.5.0 D1) is one more typed field, [`LaunchConfig::speculation`]
+//! ([`Speculation`]): the last words of the list, none when it is off.
+//!
 //! The fit estimate before a load is [`super::fit_params`] (item 6); As much as fits still
 //! leaves the split to llama-server's own `--fit on` at load time.
 
@@ -207,6 +210,59 @@ impl FineLaunch {
     }
 }
 
+/// Faster replies (speculative decoding, 0.5.0 D1): whether the engine guesses a few words
+/// ahead and checks the guesses in one go. A wrong guess is dropped; replies only come sooner
+/// when the guesses are right, which they can be when the reply repeats text that is already in
+/// the chat (rewriting a file, summing it up). Never a number: the pinned build's own
+/// defaults are what runs (`--spec-ngram-mod-n-min`, `-n-max` and `-n-match` are not passed), so
+/// what is measured is what ships. Changing it needs a new launch ([`build_args`]).
+///
+/// JSON: `{"kind":"none"}`, `{"kind":"ngram"}`, `{"kind":"mtp","file":null}`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum Speculation {
+    /// No flag: llama.cpp's default (`none`), the launch of 0.4.1.
+    #[default]
+    None,
+    /// `--spec-type ngram-mod`: guesses from text already in the chat. No file, and about 16 MiB
+    /// of memory for its table.
+    Ngram,
+    /// `--spec-type draft-mtp` [`-md <file>`]: the model's own multi-token head. The speed-up
+    /// file (`-md`) is only for a model whose own file lacks the head (D1 step 2); nothing in
+    /// step 1 resolves to this kind.
+    Mtp {
+        /// The model's separate speed-up file, when it has one.
+        file: Option<PathBuf>,
+    },
+}
+
+impl Speculation {
+    /// The speed-up file's path, when this kind names one.
+    pub(crate) fn file(&self) -> Option<&PathBuf> {
+        match self {
+            Self::Mtp { file } => file.as_ref(),
+            Self::None | Self::Ngram => None,
+        }
+    }
+
+    /// The arguments this adds at the end of the list: none for [`Speculation::None`].
+    fn args(&self) -> Vec<String> {
+        let mut args = Vec::new();
+        match self {
+            Self::None => {}
+            Self::Ngram => args.extend(["--spec-type", "ngram-mod"].map(str::to_owned)),
+            Self::Mtp { file } => {
+                args.extend(["--spec-type", "draft-mtp"].map(str::to_owned));
+                if let Some(file) = file {
+                    args.push("-md".to_owned());
+                    args.push(file.to_string_lossy().into_owned());
+                }
+            }
+        }
+        args
+    }
+}
+
 /// Everything that varies between launches.
 ///
 /// `Debug` shows the API key as `<redacted>`, so a logged config never leaks it.
@@ -256,6 +312,10 @@ pub struct LaunchConfig {
     /// default adds nothing.
     #[serde(default)]
     pub fine: FineLaunch,
+    /// Speculative decoding (0.5.0 D1, Faster replies). Absent in a value written before:
+    /// none, which adds nothing.
+    #[serde(default)]
+    pub speculation: Speculation,
 }
 
 fn default_alias() -> String {
@@ -288,6 +348,7 @@ impl Default for LaunchConfig {
             keep_in_memory: false,
             alias: default_alias(),
             fine: FineLaunch::default(),
+            speculation: Speculation::None,
         }
     }
 }
@@ -347,6 +408,7 @@ impl std::fmt::Debug for LaunchConfig {
             .field("keep_in_memory", &self.keep_in_memory)
             .field("alias", &self.alias)
             .field("fine", &self.fine)
+            .field("speculation", &self.speculation)
             .finish()
     }
 }
@@ -427,6 +489,8 @@ pub const LLAMA_FLAGS: &[&str] = &[
     "-lm",
     "--cache-ram",
     "--reasoning-budget",
+    "--spec-type",
+    "-md",
 ];
 
 /// The exact argument list for `cfg`:
@@ -437,7 +501,14 @@ pub const LLAMA_FLAGS: &[&str] = &[
 /// -c C -np 1 --ctx-checkpoints N --device D <placement> [--cpu-moe | --n-cpu-moe K]
 /// [-nkvo] [-t T] [-fa on | -fa off | -fa on -ctk q8_0 -ctv q8_0] [-lm mmap+mlock]
 /// --cache-ram R [--reasoning-budget B]
+/// [--spec-type ngram-mod | --spec-type draft-mtp [-md F]]
 /// ```
+///
+/// The last line is Faster replies ([`Speculation`], 0.5.0 D1): nothing for `None`,
+/// `--spec-type ngram-mod` for `Ngram`, and `--spec-type draft-mtp` with `-md F` only when the
+/// model has a speed-up file of its own for `Mtp`. No other `--spec-*` option is passed, so the
+/// pinned build's numbers (`--spec-ngram-mod-n-min` 48, `-n-max` 64, `-n-match` 24) are the ones
+/// that run.
 ///
 /// `D` is the device, or `none` for the processor and for [`GpuUse::Off`]. The placement
 /// and its extras (item 6, section 3.1; [`placement_args`]):
@@ -539,6 +610,7 @@ pub fn build_args(cfg: &LaunchConfig) -> Vec<String> {
         args.push("--reasoning-budget".to_owned());
         args.push(budget.to_string());
     }
+    args.extend(cfg.speculation.args());
     args
 }
 
@@ -700,7 +772,15 @@ mod tests {
     fn old_json_reads_with_defaults() {
         let mut v = serde_json::to_value(config()).expect("json");
         let obj = v.as_object_mut().expect("object");
-        for key in ["gpu", "save_memory", "keep_in_memory", "alias"] {
+        // 0.5.0 D1: `speculation` is the newest of them; a config written by 0.4.1 has none,
+        // and reads as no speculation.
+        for key in [
+            "gpu",
+            "save_memory",
+            "keep_in_memory",
+            "alias",
+            "speculation",
+        ] {
             assert!(obj.remove(key).is_some(), "{key}");
         }
         assert!(obj.get("gpu_layers").is_none(), "no longer a field");
@@ -1091,10 +1171,140 @@ mod tests {
         assert_eq!(seen, 3 * 2 * 2 * 3 * 2 * 2);
     }
 
+    /// 0.5.0 D1, Faster replies: [`Speculation`] adds its words at the very end of the list,
+    /// after `--cache-ram R [--reasoning-budget B]`, and changes nothing before them. `None`
+    /// is the launch of 0.4.1 to the word; no `--spec-*` number is ever passed, so the build's
+    /// own defaults are what runs.
+    #[test]
+    fn args_are_exact_for_every_speculation() {
+        let model = PathBuf::from("/models/mtp-m.gguf");
+        let modes: [(Speculation, Vec<&str>); 4] = [
+            (Speculation::None, vec![]),
+            (Speculation::Ngram, vec!["--spec-type", "ngram-mod"]),
+            (
+                Speculation::Mtp { file: None },
+                vec!["--spec-type", "draft-mtp"],
+            ),
+            (
+                Speculation::Mtp {
+                    file: Some(model.clone()),
+                },
+                vec!["--spec-type", "draft-mtp", "-md", "/models/mtp-m.gguf"],
+            ),
+        ];
+        // Today's exact list, whatever the other choices are (every combination of
+        // `args_are_exact_for_every_combination`'s branches that reach the tail).
+        let mut seen = 0;
+        for gpu in [GpuUse::All, GpuUse::Fit, GpuUse::Off] {
+            for save_memory in [false, true] {
+                for keep_in_memory in [false, true] {
+                    for mmproj in [false, true] {
+                        for budget in [None, Some(0), Some(-1)] {
+                            let base = LaunchConfig {
+                                gpu,
+                                save_memory,
+                                keep_in_memory,
+                                mmproj: mmproj.then(|| PathBuf::from("/models/p.gguf")),
+                                reasoning_budget: budget,
+                                ..config()
+                            };
+                            let plain = build_args(&base);
+                            assert!(
+                                !plain.iter().any(|a| a.starts_with("--spec")),
+                                "None adds no --spec word: {plain:?}"
+                            );
+                            for (speculation, words) in &modes {
+                                let cfg = LaunchConfig {
+                                    speculation: speculation.clone(),
+                                    ..base.clone()
+                                };
+                                let args = build_args(&cfg);
+                                assert_eq!(
+                                    args[..plain.len()],
+                                    plain[..],
+                                    "the arguments before are today's: {cfg:?}"
+                                );
+                                assert_eq!(args[plain.len()..], words[..], "{cfg:?}");
+                                // The newest word is last; a thinking budget comes before it.
+                                let spec_at = args.iter().filter(|a| *a == "--spec-type").count();
+                                assert_eq!(spec_at, usize::from(!words.is_empty()), "{args:?}");
+                                if budget.is_some() {
+                                    let at = args
+                                        .iter()
+                                        .position(|a| a == "--reasoning-budget")
+                                        .expect("--reasoning-budget");
+                                    assert_eq!(args[at + 2..], words[..], "{args:?}");
+                                }
+                                seen += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(seen, 3 * 2 * 2 * 2 * 3 * 4);
+        // The plain default launch is the exact list of `args_are_exact`, with nothing after
+        // --cache-ram 512; Ngram adds exactly the two words after it.
+        let default_args = build_args(&config());
+        assert_eq!(
+            default_args[default_args.len() - 2..],
+            ["--cache-ram", "512"]
+        );
+        let ngram = build_args(&LaunchConfig {
+            speculation: Speculation::Ngram,
+            ..config()
+        });
+        assert_eq!(
+            ngram[ngram.len() - 4..],
+            ["--cache-ram", "512", "--spec-type", "ngram-mod"]
+        );
+    }
+
+    /// [`Speculation`] is stored and sent as a word with a `kind` (`{"kind":"ngram"}`), and a
+    /// value without it reads as none; the model's own file of the MTP kind is a path or null.
+    #[test]
+    fn speculation_is_a_tagged_word_and_none_by_default() {
+        assert_eq!(Speculation::default(), Speculation::None);
+        assert_eq!(LaunchConfig::default().speculation, Speculation::None);
+        for (speculation, json) in [
+            (Speculation::None, serde_json::json!({"kind": "none"})),
+            (Speculation::Ngram, serde_json::json!({"kind": "ngram"})),
+            (
+                Speculation::Mtp { file: None },
+                serde_json::json!({"kind": "mtp", "file": null}),
+            ),
+            (
+                Speculation::Mtp {
+                    file: Some(PathBuf::from("/models/mtp-m.gguf")),
+                },
+                serde_json::json!({"kind": "mtp", "file": "/models/mtp-m.gguf"}),
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(&speculation).expect("json"), json);
+            let back: Speculation = serde_json::from_value(json).expect("reads");
+            assert_eq!(back, speculation);
+        }
+        // A config that names it reads it; one that does not (0.4.1) reads as none.
+        let mut v = serde_json::to_value(LaunchConfig {
+            speculation: Speculation::Ngram,
+            ..config()
+        })
+        .expect("json");
+        assert_eq!(v["speculation"], serde_json::json!({"kind": "ngram"}));
+        let back: LaunchConfig = serde_json::from_value(v.clone()).expect("reads");
+        assert_eq!(back.speculation, Speculation::Ngram);
+        v.as_object_mut().expect("object").remove("speculation");
+        let old: LaunchConfig = serde_json::from_value(v).expect("reads");
+        assert_eq!(old.speculation, Speculation::None);
+        // An MTP file of another kind than text is refused when the config is read.
+        let bad = serde_json::json!({"kind": "mtp", "file": 7});
+        assert!(serde_json::from_value::<Speculation>(bad).is_err());
+    }
+
     /// The configurations the flag test runs [`build_args`] on: every combination of
     /// `args_are_exact_for_every_combination`, then each Fine control choice with each card
-    /// use (on the device, where the choice has its words). A branch none of them reaches is
-    /// not checked by that test.
+    /// use (on the device, where the choice has its words), then each kind of speculation. A
+    /// branch none of them reaches is not checked by that test.
     fn configs_reaching_every_branch() -> Vec<LaunchConfig> {
         let mut configs = Vec::new();
         for gpu in [GpuUse::All, GpuUse::Fit, GpuUse::Off] {
@@ -1160,6 +1370,19 @@ mod tests {
                     ..config()
                 });
             }
+        }
+        // 0.5.0 D1: each kind of speculation, the MTP one with and without its own file.
+        for speculation in [
+            Speculation::Ngram,
+            Speculation::Mtp { file: None },
+            Speculation::Mtp {
+                file: Some(PathBuf::from("/models/mtp-m.gguf")),
+            },
+        ] {
+            configs.push(LaunchConfig {
+                speculation,
+                ..config()
+            });
         }
         configs
     }
