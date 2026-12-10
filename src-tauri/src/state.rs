@@ -1,5 +1,6 @@
 //! App-wide state handed to commands.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::watch;
@@ -33,6 +34,12 @@ pub struct AppState {
     /// 0.4.0 B1: copies of files as they were before a reply changed them, for "Undo file
     /// changes" (also held by the files server).
     pub checkpoints: Arc<tools::Checkpoints>,
+    /// 0.5.0 A7: the models (by model reference, `remote:{endpoint id}:{model}`) whose server
+    /// turned down the tools of connected servers. A turn for one starts without them, and
+    /// the window offers *Try tools again*. Memory only, like `grants`: nothing writes it
+    /// down, so quitting the app forgets it; saving or deleting the endpoint forgets its
+    /// models (`providers::forget_refusals`). See `tools_refused`.
+    pub tools_refused: Arc<Mutex<HashSet<String>>>,
 }
 
 /// What holds a [`BusyGuard`].
@@ -232,6 +239,43 @@ impl Generation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [0.5.0 A7] What a model's server turned down is remembered until the app quits, and no
+    /// longer: the set is a plain in-memory one, no line that touches it writes to the
+    /// database, a setting or a file, and the module that keeps it has no way to.
+    #[test]
+    fn refusals_are_memory_only() {
+        assert!(
+            include_str!("state.rs").contains("pub tools_refused: Arc<Mutex<HashSet<String>>>,")
+        );
+        let keeps = [
+            "set_setting",
+            "state.store",
+            "store.",
+            "std::fs",
+            "tokio::fs",
+            "serde",
+            "rusqlite",
+        ];
+        let module = include_str!("tools_refused.rs");
+        let code = module.split("#[cfg(test)]").next().unwrap();
+        for word in keeps {
+            assert!(!code.contains(word), "tools_refused.rs mentions {word}");
+        }
+        // Where the other files touch the set, on the same line.
+        for (file, source) in [
+            ("turns.rs", include_str!("turns.rs")),
+            ("providers.rs", include_str!("providers.rs")),
+            ("state.rs", include_str!("state.rs")),
+        ] {
+            let code = source.split("#[cfg(test)]").next().unwrap();
+            for line in code.lines().filter(|l| l.contains("tools_refused")) {
+                for word in keeps {
+                    assert!(!line.contains(word), "{file}: {line}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn busy_guards_count_while_they_live() {

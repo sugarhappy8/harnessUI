@@ -1822,6 +1822,11 @@ pub(crate) async fn assemble(
         .ok()
         .flatten();
     let mut input = agent::turn::TurnInput::new(history, req.caps, req.template.clone());
+    // [0.5.0 A7] A model whose server already turned the tools of connected servers down
+    // starts without them: no failing first request and no note. Read here, so the Context
+    // tab shows the request the turn will send, and a helper's copy of the input agrees.
+    input.start_without_external_tools =
+        crate::tools_refused::is_refused(&state.tools_refused, &req.model_ref);
     let stored_steps: Option<serde_json::Value> = state
         .store
         .get_setting(crate::settings::STEPS_PER_TURN)
@@ -2087,6 +2092,11 @@ pub async fn run(
         sanitizer: &sanitizer,
     };
     let outcome = agent::turn::run_turn(deps, input, cancel).await;
+    // [0.5.0 A7] The server turned the tools down in this turn: the model's next turn starts
+    // without them, until *Try tools again*, the endpoint is saved or deleted, or the app quits.
+    if outcome.external_tools_rejected {
+        crate::tools_refused::remember(app, &state.tools_refused, &req.model_ref);
+    }
     let (partial_text, partial_reasoning) =
         sink.partial.lock().map(|p| p.clone()).unwrap_or_default();
     let filler = sink.filler.lock().ok().and_then(|mut f| f.take());
@@ -3008,6 +3018,60 @@ mod tests {
         let run = source.find("pub async fn run(").expect("run");
         let run = &source[run..run + source[run..].find("\n}\n").expect("end of run")];
         assert!(run.contains("let mut helper_input = input.clone();"));
+    }
+
+    /// [0.5.0 A7] A turn for a model whose server turned the tools of connected servers down
+    /// starts without them: the flag is set in the shared assembly (so the Context tab shows
+    /// the turn's own request, and a helper's input, a copy of the turn's, agrees), and a turn
+    /// that finds a server turning them down remembers the model once it is over. (The turn
+    /// needs the running app, so this reads its source.)
+    #[test]
+    fn a_turn_starts_without_the_tools_a_server_turned_down() {
+        let source = include_str!("turns.rs").replace("\r\n", "\n");
+        let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let start = source
+            .find("pub(crate) async fn assemble(")
+            .expect("assemble");
+        let end = start + source[start..].find("\n}\n").expect("end of assemble");
+        let body = &source[start..end];
+        // A statement of the function itself, not inside `if turn { .. }`: a preview has it too.
+        let at = body
+            .find("\n    input.start_without_external_tools =")
+            .expect("the flag is set in the assembly, outside any branch");
+        let input = body
+            .find("agent::turn::TurnInput::new(")
+            .expect("the input is made");
+        assert!(input < at, "set before the input exists");
+        assert!(
+            flat(&body[at..]).starts_with(
+                "input.start_without_external_tools = \
+                 crate::tools_refused::is_refused(&state.tools_refused, &req.model_ref);"
+            ),
+            "the flag is not read from the set by the turn's model"
+        );
+        let run = source.find("pub async fn run(").expect("run");
+        let run = &source[run..run + source[run..].find("\n}\n").expect("end of run")];
+        let assembled = run.find("assemble(app").expect("the assembly");
+        let helper = run
+            .find("let mut helper_input = input.clone();")
+            .expect("the helper's copy");
+        assert!(
+            assembled < helper,
+            "the helper's copy is made before the assembly"
+        );
+        let ran = run
+            .find("agent::turn::run_turn(deps, input, cancel).await;")
+            .expect("the turn runs");
+        let after = flat(&run[ran..]);
+        let told = after
+            .find("crate::tools_refused::remember(app, &state.tools_refused, &req.model_ref);")
+            .expect("the refusal is remembered after the turn");
+        assert!(
+            after[..told]
+                .trim_end()
+                .ends_with("if outcome.external_tools_rejected {"),
+            "remembered whether or not a server turned the tools down"
+        );
     }
 
     /// [0.0.5 memory] A turn that answers a message with a document cut to fit tells the

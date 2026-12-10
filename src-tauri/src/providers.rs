@@ -3,6 +3,8 @@
 //! OpenRouter and abliteration.ai. API keys live in the OS keychain; the database keeps
 //! only a reference.
 
+use std::collections::HashSet;
+
 use agent::{ClientConfig, EndpointPlace, OpenAiClient, ProviderKind};
 use tauri::State;
 
@@ -334,8 +336,29 @@ pub async fn list_providers(state: State<'_, AppState>) -> AppResult<Vec<Provide
     Ok(out)
 }
 
+/// [0.5.0 A7] Forgets the refusals of tools remembered for the models of endpoint `id`: their
+/// refs start with `remote:{id}:`. The colon after the id keeps `remote:1:` from matching
+/// `remote:12:`. True when there was one to forget.
+fn forget_provider(set: &mut HashSet<String>, id: store::ProviderId) -> bool {
+    let prefix = format!("remote:{}:", id.0);
+    let before = set.len();
+    set.retain(|model_ref| !model_ref.starts_with(&prefix));
+    set.len() != before
+}
+
+/// [0.5.0 A7] Once an endpoint is saved, or gone, its server may answer differently: forgets
+/// what was remembered of its models turning the tools down, and tells the window.
+fn forget_refusals(app: &tauri::AppHandle, state: &AppState, id: store::ProviderId) {
+    if let Some(list) =
+        crate::tools_refused::apply(&state.tools_refused, |set| forget_provider(set, id))
+    {
+        crate::tools_refused::tell_window(app, list);
+    }
+}
+
 #[tauri::command]
 pub async fn save_provider(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     provider: SaveProvider,
 ) -> AppResult<ProviderDto> {
@@ -385,6 +408,9 @@ pub async fn save_provider(
             enabled: true,
         })
         .await?;
+    // [0.5.0 A7] Whatever the save does next, the server's refusals are forgotten: it may
+    // take the tools now.
+    forget_refusals(&app, &state, id);
     // [0.1.0] After the endpoint is saved, as `delete_provider` does: the lists come back on
     // the next Test or *Get the list*.
     if lists_stale {
@@ -418,10 +444,16 @@ pub async fn save_provider(
 }
 
 #[tauri::command]
-pub async fn delete_provider(state: State<'_, AppState>, id: store::ProviderId) -> AppResult<()> {
+pub async fn delete_provider(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: store::ProviderId,
+) -> AppResult<()> {
     let _ = state.secrets.delete(&secret_key(id));
     let _ = state.store.delete_setting(&context_key(id)).await;
     state.store.delete_provider(id).await?;
+    // [0.5.0 A7] Its models are gone, and so is what was remembered of them.
+    forget_refusals(&app, &state, id);
     // [0.1.0] After the endpoint is gone, so lists still on their way are not saved.
     catalog::forget(&state.store, id).await;
     let _ = state
@@ -890,5 +922,76 @@ mod tests {
         let value = serde_json::to_value(&row).unwrap();
         assert_eq!(value["cloud"], serde_json::json!(true));
         assert_eq!(value["contextLength"], serde_json::json!(65_536));
+    }
+
+    /// [0.5.0 A7] Saving an endpoint forgets the refusals remembered for its models: the
+    /// person may have changed what its server did not take. Every model of the endpoint
+    /// goes, no other endpoint's, and no model on this computer.
+    #[test]
+    fn saving_a_provider_forgets_its_refusals() {
+        let mut set: std::collections::HashSet<String> = [
+            "remote:1:m1",
+            "remote:1:m2",
+            "remote:2:m1",
+            "local:/models/m1.gguf",
+        ]
+        .map(String::from)
+        .into();
+        assert!(forget_provider(&mut set, store::ProviderId(1)));
+        let mut left: Vec<&str> = set.iter().map(String::as_str).collect();
+        left.sort_unstable();
+        assert_eq!(left, ["local:/models/m1.gguf", "remote:2:m1"]);
+        // Nothing of it is left to forget, and an endpoint with no refusals changes nothing.
+        assert!(!forget_provider(&mut set, store::ProviderId(1)));
+        assert!(!forget_provider(&mut set, store::ProviderId(7)));
+        assert_eq!(set.len(), 2);
+        // The colon after the id keeps one endpoint's refs from matching another whose id
+        // starts the same way; a model's own name may hold colons.
+        let mut set: std::collections::HashSet<String> = [
+            "remote:1:m",
+            "remote:12:m",
+            "remote:1:hf.co/org/model-GGUF:Q4_K_M",
+        ]
+        .map(String::from)
+        .into();
+        assert!(forget_provider(&mut set, store::ProviderId(1)));
+        assert_eq!(set, ["remote:12:m".to_owned()].into());
+        assert!(forget_provider(&mut set, store::ProviderId(12)));
+        assert!(set.is_empty());
+    }
+
+    /// [0.5.0 A7] The two commands that change an endpoint forget its refusals once the
+    /// endpoint is saved, or gone, and say so to the window: `forget_refusals` is called from
+    /// both, after the database changed and before the key or the lists are touched.
+    #[test]
+    fn saving_and_deleting_a_provider_call_the_forgetting() {
+        let source = include_str!("providers.rs");
+        let body = |name: &str| {
+            source
+                .split_once(&format!("pub async fn {name}("))
+                .unwrap()
+                .1
+                .split("#[tauri::command]")
+                .next()
+                .unwrap()
+        };
+        let save = body("save_provider");
+        let saved = save.find(".upsert_provider(").expect("the save");
+        let forgot = save
+            .find("forget_refusals(&app, &state, id)")
+            .expect("save forgets");
+        assert!(saved < forgot, "forgotten before the endpoint was saved");
+        assert!(
+            forgot < save.find("state.secrets.set(").expect("the key is saved"),
+            "a key that cannot be saved must not stop the forgetting"
+        );
+        let delete = body("delete_provider");
+        let gone = delete
+            .find("state.store.delete_provider(id)")
+            .expect("the delete");
+        let forgot = delete
+            .find("forget_refusals(&app, &state, id)")
+            .expect("delete forgets");
+        assert!(gone < forgot, "forgotten before the endpoint was deleted");
     }
 }
