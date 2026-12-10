@@ -95,6 +95,13 @@ runs a command, whose output comes line by line (with `hold=1` it keeps running)
 reply first asks to write a file, with an approval card, and goes on once the card is answered.
 The local model of the mock reads no pictures, so a picture in the box shows why Send is off.
 
+The chat list (0.5.0, A6): `?chats=734` makes the mock hold that many chats, the ones above first and
+then older made-up ones (at most 5000). The sidebar asks for its first 500 and says "Search 734
+chats" in the search box; because the list came back full, it ends with *Show older chats*, which
+adds 200 a press. The mock's `list_chats` slices to the `limit` the page sends (500 when none) and
+`count_chats` answers how many it holds. `shoot.mjs --only 'a6-*'` shoots it: the end of the list
+as Windows and as a Mac, and the list after two presses, when the row is gone.
+
 Reading aloud (0.3.0): a finished reply's *Read aloud* speaks it a piece at a time; the flags
 are under Voice's states below (`&speak=`, `&readaloud=1`, `&voiceengine=processor`).
 
