@@ -21,7 +21,7 @@ All notable changes, by milestone. Dates are UTC.
 
 ### Known limits
 - **The zoom keys were checked with tests and a pretend zoom.** The 150% pictures are taken from the preview pages with the page laid out in a smaller window and drawn larger, as a webview does it; nobody has pressed the keys in the built app on Windows or a Mac yet.
-- **At 150% in the smallest window the chat's top bar takes about a third of the height.** The messages scroll in what is left.
+- **At 150% in the smallest window the chat's top bar takes about a third of the height.** The messages scroll in what is left. With the chat list opened by hand in Studio there, Studio's top bar is wider than the room left and *Get models* is cut at its right edge; closing the list (the same button) puts it right.
 - **The ⌘ hints were checked with a pretend Mac.** Tests and the preview pages set the computer's name to a Mac's; nobody has looked at the hints in the app on a real Mac yet.
 - **The Mac microphone fix was checked on the built app, not by speaking.** Its builder built the Mac app and checked that its signature declares the microphone, that it runs with the hardened runtime and that it keeps the sentence macOS asks with, but did not open the app or speak into it. If macOS still does not ask, the README's *The microphone on a Mac* says what to do.
 - **The engines beside the Mac app declare the microphone too.** The Mac build signs `llama-server`, `llama-fit-params` and `sd-cli` the same way as the app, though none of them uses the microphone. macOS checks a program the app starts against the app's own microphone switch, so once you allow harnessUI the microphone, an engine taken over by a malicious model file could listen without macOS asking.
