@@ -178,6 +178,9 @@ pub struct MessagePatch {
     pub completion_tokens: Option<u64>,
     /// Generation speed.
     pub tokens_per_second: Option<f64>,
+    /// 0.5.0 C18.2: how long the model thought before it answered, in milliseconds; zero
+    /// or more.
+    pub thinking_ms: Option<i64>,
     /// Structured error for a failed message.
     pub error: Option<Value>,
     /// New plain-text projection for search.
@@ -209,6 +212,10 @@ pub struct Message {
     pub completion_tokens: Option<u64>,
     /// Generation speed.
     pub tokens_per_second: Option<f64>,
+    /// 0.5.0 C18.2: how long the model thought before it answered, in milliseconds. `None`
+    /// when nobody timed it: a message written before 0.5.0, one with no thinking, and the
+    /// person's own.
+    pub thinking_ms: Option<i64>,
     /// Structured error.
     pub error: Option<Value>,
     /// Plain-text projection used for search.
@@ -222,7 +229,7 @@ const CHAT_COLUMNS: &str = "id, title, model_ref, system_prompt, leaf_message_id
 
 const MESSAGE_COLUMNS: &str = "m.id, m.chat_id, m.parent_id, m.role, m.content, m.reasoning, \
      m.status, m.model_ref, m.prompt_tokens, m.completion_tokens, m.tokens_per_second, m.error, \
-     m.search_text, m.created_at";
+     m.search_text, m.created_at, m.thinking_ms";
 
 fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
     Ok(Chat {
@@ -252,6 +259,7 @@ fn message_from_row(row: &Row<'_>) -> rusqlite::Result<Message> {
         prompt_tokens: row.get(8)?,
         completion_tokens: row.get(9)?,
         tokens_per_second: row.get(10)?,
+        thinking_ms: row.get(14)?,
         error: row.get::<_, Option<JsonColumn>>(11)?.map(|j| j.0),
         search_text: row.get(12)?,
         created_at: row.get(13)?,
@@ -577,6 +585,15 @@ fn update_message(conn: &Connection, id: MessageId, patch: MessagePatch) -> Resu
             ));
         }
         sets.push(("tokens_per_second", SqlValue::Real(v)));
+    }
+    if let Some(v) = patch.thinking_ms {
+        // The column's CHECK refuses it too; this says why, before anything is written.
+        if v < 0 {
+            return Err(StoreError::InvalidInput(format!(
+                "thinking_ms must not be below zero: {v}"
+            )));
+        }
+        sets.push(("thinking_ms", SqlValue::Integer(v)));
     }
     if let Some(v) = patch.error {
         sets.push(("error", SqlValue::Text(json_text(&v)?)));
@@ -1054,6 +1071,114 @@ mod tests {
             .await
             .expect_err("too big");
         assert!(matches!(err, StoreError::InvalidInput(_)));
+    }
+
+    /// [0.5.0 C18.2] How long a reply thought: `update_message` stores it and every query
+    /// that reads messages returns it. A message nobody timed reads `None`; a patch without
+    /// it leaves it alone; zero is a time (a moment); a time below zero is refused before
+    /// anything of the patch is written; an unknown message is not found.
+    #[tokio::test]
+    async fn update_message_stores_thinking_ms() {
+        let store = Store::open_in_memory().expect("open");
+        let c = chat(&store, "thought").await;
+        let u = store
+            .insert_message(msg(c, None, Role::User, "why is the sky blue?"))
+            .await
+            .expect("question");
+        let mut reply = msg(c, Some(u), Role::Assistant, "Light scatters.");
+        reply.reasoning = Some("Rayleigh scattering.".into());
+        let a = store.insert_message(reply).await.expect("reply");
+        let get = |id: MessageId| {
+            let store = store.clone();
+            async move { store.get_message(id).await.expect("get").expect("exists") }
+        };
+        assert_eq!(get(a).await.thinking_ms, None, "not timed yet");
+
+        store
+            .update_message(
+                a,
+                MessagePatch {
+                    thinking_ms: Some(12_000),
+                    ..MessagePatch::default()
+                },
+            )
+            .await
+            .expect("the time");
+        assert_eq!(get(a).await.thinking_ms, Some(12_000));
+        assert_eq!(get(u).await.thinking_ms, None, "the question was not timed");
+        let times = |path: Vec<Message>| path.iter().map(|m| m.thinking_ms).collect::<Vec<_>>();
+        assert_eq!(
+            times(store.current_path(c).await.expect("current")),
+            [None, Some(12_000)]
+        );
+        assert_eq!(
+            times(store.path_to(c, a).await.expect("path")),
+            [None, Some(12_000)]
+        );
+
+        // A patch without it leaves it alone.
+        store
+            .update_message(
+                a,
+                MessagePatch {
+                    status: Some(MessageStatus::Complete),
+                    completion_tokens: Some(40),
+                    ..MessagePatch::default()
+                },
+            )
+            .await
+            .expect("other fields");
+        assert_eq!(get(a).await.thinking_ms, Some(12_000));
+
+        // Under a second is still a time.
+        store
+            .update_message(
+                a,
+                MessagePatch {
+                    thinking_ms: Some(0),
+                    ..MessagePatch::default()
+                },
+            )
+            .await
+            .expect("zero");
+        assert_eq!(get(a).await.thinking_ms, Some(0));
+
+        // A time below zero is refused, and nothing of its patch is written.
+        let err = store
+            .update_message(
+                a,
+                MessagePatch {
+                    thinking_ms: Some(-1),
+                    status: Some(MessageStatus::Stopped),
+                    ..MessagePatch::default()
+                },
+            )
+            .await
+            .expect_err("below zero");
+        assert!(matches!(err, StoreError::InvalidInput(_)), "{err:?}");
+        let kept = get(a).await;
+        assert_eq!(
+            (kept.thinking_ms, kept.status),
+            (Some(0), MessageStatus::Complete)
+        );
+
+        let err = store
+            .update_message(
+                MessageId(404),
+                MessagePatch {
+                    thinking_ms: Some(5),
+                    ..MessagePatch::default()
+                },
+            )
+            .await
+            .expect_err("missing");
+        assert!(matches!(
+            err,
+            StoreError::NotFound {
+                what: "message",
+                id: 404
+            }
+        ));
     }
 
     #[tokio::test]
