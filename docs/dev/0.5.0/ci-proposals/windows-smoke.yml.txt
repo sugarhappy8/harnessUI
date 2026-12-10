@@ -1,0 +1,191 @@
+# =============================================================================================
+# PROPOSAL ONLY: THIS FILE IS TEXT, NOT A WORKFLOW. NOTHING IN IT RUNS.
+# harnessUI 0.5.0, task F5.2. Your decision: OD-45, the Windows smoke test.
+#
+# It sits in docs/dev/0.5.0/ci-proposals/, where GitHub does not look. Until you answer, the
+# answer is "no" and CI stays as it is. To answer, write "OD-45 windows-smoke: yes" (or "no",
+# or "later") in the 0.5.0 pull request. The decisions list suggests "later", for the reason
+# in the box below. On "yes", E7.2 (the Windows job of section E7) first does the work in the
+# box, by hand on your PC, and only then turns this text into a job of
+# .github/workflows/e2e.yml on a draft pull request, with a second reader; you merge it:
+# workflow files are yours. Nothing here has been run. It was parsed as YAML, its bash steps
+# were syntax-checked, and each "uses:" line was compared with ci.yml as it stood on
+# 2026-12-10 (copy the lines ci.yml has on the day this is built). The one PowerShell step was
+# only read: there is no PowerShell on the machine this was written on.
+#
+# ---------------------------------------------------------------------------------------------
+# THIS DOES NOT WORK YET. ITS TEST HELPER MUST BE ADAPTED FIRST (E7.2).
+# Run today, the job below would build the whole app and then fail at its last step, because
+# e2e/smoke_windows.py does not exist. Before it can become a real job:
+#   1. e2e/smoke_windows.py has to be written, and the helper e2e/webdriver.py has to learn
+#      Windows. Every script in e2e/ starts its driver and the app in a Linux-only way of its
+#      own: it names WebKitWebDriver, an app path with no ".exe", and it keeps off real data
+#      by setting HOME and the XDG_* variables (most also name the folder .cache/llama-linux).
+#      On Windows the driver is Microsoft's msedgedriver.exe, given to tauri-driver with
+#      --native-driver, and its version has to match the WebView2 runtime that is installed.
+#   2. A hand run on your own PC needs an answer first. On Windows the app finds its data
+#      folder by asking the system (Tauri calls the "known folder" function), not through a
+#      variable a script could set, and the app has no switch to move it. So a hand run of the
+#      smoke test on your PC would open your real data folder and add a chat to it. Make your
+#      backup first, or use a second Windows account, or ask E7.2 for a switch in the app (an
+#      app change, which is not part of this proposal). On a fresh runner this does not matter.
+#   3. Run it by hand on the PC three times in a row (E7.2 says so) before any job is added.
+# ---------------------------------------------------------------------------------------------
+#
+# WHAT IT CHECKS
+#   That the real window opens on Windows, is not blank, and that one chat works. The test
+#   that E7.2 writes starts the app, takes a screenshot and fails if the whole picture is one
+#   flat colour, checks that the page has content (the "root" element has children), starts a
+#   new chat, sends "Say hi" to the tiny test model and waits for an answer, then opens
+#   Settings and closes it. It is aimed at bugs like the blank window of 0.2.1 (CHANGELOG.md),
+#   which was reported on Windows and which a Linux webview may not show.
+#   What it cannot show: the app's own WebView2 switches (WEBVIEW2_ARGS in
+#   src-tauri/src/lib.rs, which turn the crash reporter off). The Edge driver passes its own
+#   arguments to WebView2 through an environment variable and that may replace the app's, so
+#   those stay a hand check. tauri-driver works on Windows but not on a Mac, so the Mac window
+#   stays a hand check too.
+#
+# WHAT IT COSTS IN MINUTES
+#   Windows minutes, the slowest and the most expensive kind. Every figure here is a guess,
+#   because nothing has run: about 40 to 60 minutes the first time (a debug build of the whole
+#   app, tauri-driver and the engine, all from nothing), about 15 to 30 once the caches are
+#   warm, of which the smoke test itself is perhaps 3 to 5.
+#   On a private repository GitHub counts a Windows minute as two Linux minutes. On a public
+#   repository standard runners are not charged, and the cost is waiting time and cache space.
+#   As written (the plan of E7.2) it starts on every push to a pull request. The cheaper form
+#   is in the "on:" block: by hand and once a night.
+#
+# WHAT IT NEEDS
+#   - A Windows runner (windows-2025, as the Windows build of ci.yml uses). No secrets, and a
+#     read-only token.
+#   - The pinned Windows llama.cpp (scripts/fetch_llama.py windows) and the tiny test model.
+#     Both scripts exist; ci.yml already runs them on Windows.
+#   - tauri-driver (cargo install --locked, kept in a cache) and an msedgedriver.exe whose
+#     version matches the installed WebView2 runtime. The runner image carries Microsoft Edge
+#     and probably its driver; E7.2 checks that. Whether the versions match the runtime the
+#     app uses is for the first run to show, which is why the job prints both before it does
+#     anything else.
+#   - Node 22 and the Vite dev server on port 1420: a debug build loads its pages from it.
+#   - A way for the debug app to find llama-server on Windows (APP_DEV_LLAMA_DIR pointing at
+#     src-tauri/resources/llama/main is the likely one; the Windows contract test in ci.yml
+#     points LLAMA_SERVER_BIN at the same folder). E7.2's hand run settles it.
+#   - Room in GitHub's cache (10 GB for the whole repository): a Windows debug build, probably
+#     1 to 3 GB, not measured, and the 640 MB test model again.
+#   - Nothing from E6, E7.1, E7.3 or E8 has to exist first. This file does not need the Linux
+#     job, but E7.2 puts it in the same workflow file, so the two are built together.
+#
+# YOUR ANSWER (OD-45, this file): yes / no / later
+# =============================================================================================
+
+name: Windows smoke test
+
+on:
+  workflow_dispatch:
+  pull_request:
+  # The cheaper form: delete "pull_request:" above and use this instead, so the job runs by
+  # hand ("Run workflow") and once a night, and never on a pull request.
+  # schedule:
+  #   - cron: "23 5 * * *"
+
+concurrency:
+  group: windows-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  windows-smoke:
+    name: Windows smoke test (real window)
+    runs-on: windows-2025
+    # A first guess, like the minutes above. Lower it once a warm run has been timed.
+    timeout-minutes: 60
+    env:
+      APP_BIN: ${{ github.workspace }}\target\debug\app.exe
+      E2E_OUT: ${{ github.workspace }}\e2e-out
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: windows-smoke
+          cache-on-failure: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # tauri-driver takes minutes to build, so it is built once and kept. Change the number
+      # in the key to make the next run build a newer one.
+      - name: Cache tauri-driver
+        id: tauri-driver
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/tauri-driver.exe
+          key: tauri-driver-windows-1
+      - name: Build tauri-driver
+        if: steps.tauri-driver.outputs.cache-hit != 'true'
+        run: cargo install tauri-driver --locked
+      - name: Cache the llama.cpp download and the test model
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/llama
+            .cache/models
+          key: windows-smoke-${{ hashFiles('llama.lock.json', 'scripts/fetch_llama.py', 'scripts/fetch_test_model.py') }}
+      - name: llama.cpp runtime (Windows, pinned Vulkan + CPU build)
+        run: python scripts/fetch_llama.py windows
+      - name: The tiny test model
+        shell: bash
+        run: echo "TEST_GGUF=$(python3 scripts/fetch_test_model.py .cache/models)" >> "$GITHUB_ENV"
+      # The likeliest first failure is a driver that does not match the WebView2 runtime, so
+      # both versions are printed and compared before the long build. The registry key is the
+      # one Microsoft documents for the runtime's version. The runner image's own variable
+      # for the Edge driver's folder is assumed to be EdgeWebDriver: E7.2 checks that.
+      - name: Which Edge driver, which WebView2 runtime (their main versions must match)
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $runtime = (Get-ItemProperty -Path $key -ErrorAction SilentlyContinue).pv
+          if (-not $runtime) { throw "No WebView2 runtime found in the registry." }
+          if (-not $env:EdgeWebDriver) { throw "This runner has no EdgeWebDriver variable: find the driver another way (E7.2)." }
+          $driver = Join-Path $env:EdgeWebDriver 'msedgedriver.exe'
+          $version = (& $driver --version) -join ' '
+          Write-Host "WebView2 runtime: $runtime"
+          Write-Host "Edge driver:      $version"
+          $main = ($runtime -split '\.')[0]
+          if ($version -notmatch "\b$main\.") { throw "The Edge driver and the WebView2 runtime do not match (main version $main)." }
+          # The name NATIVE_DRIVER is a placeholder: E7.2 decides how smoke_windows.py learns
+          # where the driver is.
+          "NATIVE_DRIVER=$driver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build the app (a debug build)
+        run: cargo build -p app
+      # Fails here until E7.2 has written e2e/smoke_windows.py (see the box at the top).
+      - name: Start the app and run the smoke test
+        shell: bash
+        run: |
+          mkdir -p e2e-out
+          # A debug build loads its pages from the Vite dev server, so it must be up first.
+          npm run dev > e2e-out/vite.log 2>&1 &
+          for _ in $(seq 1 60); do
+            curl -sf http://localhost:1420/ > /dev/null && break
+            sleep 1
+          done
+          curl -sf http://localhost:1420/ > /dev/null || { echo "The dev server did not answer on port 1420:"; cat e2e-out/vite.log; exit 1; }
+          python -I e2e/smoke_windows.py
+      - name: Keep the screenshots and logs of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-smoke-results
+          path: |
+            e2e-out/**/*.png
+            e2e-out/**/*.log
+          if-no-files-found: ignore
+          retention-days: 7
