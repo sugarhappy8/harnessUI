@@ -76,7 +76,8 @@ download queue* a short exchange · *Lisbon in March* several turns, a long repl
 lists, a wide table and a small one with a column set to the right, a quote, a link, inline code
 and code blocks with and without a language, a reply by a model the list no longer holds and one
 stored without its model · *Vulkan or ROCm on a 7600?* tool calls (done and failed), a reply's
-thinking, a reply that failed and then a reply cut off part-way (Continue, 0.5.0 A3.2) ·
+thinking, a reply that no longer fitted (a notice with its choices, 0.5.0 B3.3) and then a reply cut
+off part-way (Continue, 0.5.0 A3.2) ·
 *Regex for nginx access logs* what must not break the column
 (a 128-character word, a wide table, a long line of code, right-to-left and mixed text) ·
 *Summarise the release notes* messages with a picture, a document and a mention, and one with two
@@ -268,6 +269,24 @@ scrolled so that the Talk section is at the top, as it opens (`a8-pause-1200`, `
 and after a click on Long (`a8-pause-long-1200`, `-1024`, `-720`), at 1200x800, 1024x768 and
 720x480: `--only 'a8-pause-*'`. A build without the Talk section (a "before" run) is scrolled to
 its Voice engine section instead, which the Talk section sits above.
+
+## A chat that has grown too long (0.5.0)
+
+*Vulkan or ROCm on a 7600?* holds a reply that no longer fitted (`context_full`). Its notice is
+amber: *Summarise and continue in a new chat* is its one main button, *Start a new chat* and
+*Model settings* are links beside it, and *Regenerate* stays quiet under it. Summarise is offered
+under the newest reply only, and in the chat as it stands the reply cut off part-way (A3.2) comes
+after the one that no longer fitted, so two flags make the screen. `?toolong=1` ends the chat at the
+reply that no longer fitted, so that is the newest. `?loaded=long` answers `runtime_status` with the
+model that chat is on (the one with the long file name) as the loaded one, so no card asks to load
+it; left out, the loaded model is Qwen3-8B, as before. The `b3-toolong-*` screens of `shoot.mjs`
+open the chat with both flags and take it as it opens, at its bottom, at 1200x800, 1024x768 and
+720x480: `--only 'b3-*'`. With `--strict` a `b3-toolong` screen fails when the reply has no notice
+holding its buttons, the notice is cut off at a side, the one main button of the chat is not
+Summarise, the links are not Start a new chat and Model settings, or a red alert is drawn in the
+chat. Without `--strict` it is shot as it is, so the same screen can be taken from a build that
+has none of this (a "before" run). While the chat list is still shown at every size (before 0.5.0
+B1.2 folds it), the notice at 720x480 wraps and its first line is under the header.
 
 ## Run it
 
