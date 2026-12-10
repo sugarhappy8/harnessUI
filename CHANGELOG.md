@@ -4,6 +4,9 @@ All notable changes, by milestone. Dates are UTC.
 
 ## 0.5.0 (unreleased)
 
+### Added
+- **A copy of your chats before an upgrade.** When an update changes how chats are stored, the app first saves a copy named `app.db.before-<version>` next to the chat file (`app.db`), and keeps the newest two. SQLite makes the copy itself, and the chat file is left as it is. If the copy fails, the update still goes ahead, and the log says why. The copy stays on this computer.
+
 ### Changed
 - **The keyboard shortcut list is in groups.** *Keyboard shortcuts* (Ctrl+/, ⌘/ on a Mac) now has headings (*Anywhere*, *Chat*, *Studio*, *Voice and Talk*, *In Studio's viewer*) and draws each key as a key cap. It lists three keys it left out: Enter makes the picture or video in Studio, Ctrl+Enter (⌘+Enter on a Mac) makes the clip in Voice, and Esc ends Talk. The key that stops a reply from anywhere sits under *Anywhere*.
 
@@ -15,6 +18,7 @@ All notable changes, by milestone. Dates are UTC.
 - **Dark-theme borders are easier to see.** The lines around cards, panels and boxes were hard to pick out on the dark background. They are a little brighter now, and the light theme is unchanged.
 - **The Models dialog fits a small window.** Its title and close button stay on screen and its list scrolls.
 - **Talk says when it drops what it heard.** Talk drops a short sound whose only words are on its list of made-up words, such as a quick "Okay", and until now it went back to listening with nothing on screen. Now the panel says *I didn't catch that* in place of its line for 2.5 seconds, then goes back to *Listening*. It is shown, not spoken. A sound with no words shows nothing new, and so does the reply's own echo, unless its words are on the list (see Known limits).
+- **If harnessUI can't open your chats, it says so.** Before, the app closed without a word when its chat file could not be opened. Now a box explains what went wrong. For a chat file it can't open, the box offers *Try again*, *Open logs folder* and *Quit*. For a chat file that a newer harnessUI saved, it says to install the newest version, and offers *Open logs folder* and *Quit*. The box does not change your chats.
 
 ### Known limits
 - **The ⌘ hints were checked with a pretend Mac.** Tests and the preview pages set the computer's name to a Mac's; nobody has looked at the hints in the app on a real Mac yet.
@@ -25,6 +29,8 @@ All notable changes, by milestone. Dates are UTC.
 - **Allow all does not see what a script or a build does once it runs.** After the model has read a web page, an attachment or a tool result in the same turn, Allow all still asks before a command that names a network program, a share, or a web address written as a word of its own. But a script the model wrote, `npm install`, `make` or `cargo test` can still send data out without a card, so a web page could talk the model into writing a script that uploads your files and running it. SECURITY.md and the README said that sending data out asks at that point; they now say what does and does not ask. This comes from the command rules and their tests; nobody has run it in the app yet. Use *Ask first* in a chat that reads pages or files you do not trust.
 - **Versions before 0.5.0 don't check which harnessUI a catalog is for.** harnessUI 0.4.1 and earlier still take a downloaded catalog that names a newer harnessUI; only 0.5.0 and later refuse it.
 - **Talk's word list is a guess until a real microphone has tried it.** The list of words Talk drops from a short sound was chosen by reading, not by speaking into a microphone. A real *Okay* is still dropped, now with the notice; a list word heard over the reply also shows the notice, since the list drops it. Nobody has said *Okay* to Talk on a real machine yet.
+- **A copy needs free space of twice the chat file's size.** The copy is made only when the disk has at least twice the size of `app.db` and its `-wal` file free. With less room the copy is skipped, the log says so, and the update goes ahead without it.
+- **The chat file never shrinks.** Deleting chats does not make `app.db` smaller: the space they used stays inside it.
 
 ## 0.4.1 (2026-12-09)
 
