@@ -1713,6 +1713,108 @@ for (const size of TALK_SIZES) {
 }
 for (const screen of SCREENS) if (screen.id.startsWith("e83-")) NOT_STUDIO.add(screen.id);
 
+// [0.5.0 D1.1] Settings for this model with its new row, Faster replies, right under Keep the model in
+// memory. It is opened as a person opens it: the chat's "Model for this chat" menu, then the settings
+// button of the first model in it (`?modelsettings=1` gives the panel its facts, mock/modelSettings.ts).
+// The panel is scrolled so that the row is in view with Keep the model in memory above it (a build
+// without the row, the "before" run, is shot at Keep the model in memory alone):
+// - d11-settings-<size>: as it opens, the row at Same as default (Off);
+// - d11-settings-on-<size>: Faster replies chosen On, which the loaded model has to restart for:
+//   Save is on and Apply and restart is offered.
+// With --strict the run notes what is wrong (the row missing or not right under Keep the model in
+// memory, the panel or its buttons cut off at a side or at the bottom, the panel's own scroll going
+// sideways); the picture is still taken and the table fails. `--only 'd11-*'` takes all six. Drawn as
+// the owner's Windows computer draws it (the mock's graphics card is an RX 9070 XT). The panel is not
+// Studio's own screen: no body-share rule.
+async function openModelSettingsPanel(page) {
+  await open(page, "modelsettings=1");
+  await openChat(page, "Refactor the download queue");
+  await page.getByRole("button", { name: "Model for this chat" }).click();
+  await settle(page, 300);
+  await page.getByRole("menuitem", { name: /^Settings for this model: / }).first().click();
+  await page.getByRole("dialog", { name: "Settings for this model" }).waitFor({ timeout: 5000 });
+  await page.getByLabel("Keep the model in memory").waitFor({ timeout: 5000 });
+  await settle(page, 500);
+}
+
+/** The panel's scroll brought to the row, or to Keep the model in memory when this build has no row. */
+async function showFasterReplies(page) {
+  const row = page.getByLabel("Faster replies");
+  const target = (await row.count()) > 0 ? row : page.getByLabel("Keep the model in memory");
+  await target.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await settle(page, 300);
+}
+
+/** What --strict checks of the open panel (see above). */
+async function checkModelSettingsPanel(page, { expect: choice }) {
+  const panel = page.getByRole("dialog", { name: "Settings for this model" });
+  await insideWindow(page, panel, "Settings for this model");
+  for (const name of ["Reset to defaults", "Save"]) await insideWindow(page, page.getByRole("button", { name, exact: true }), name);
+  await insideWindow(page, page.getByRole("button", { name: /^(Apply and restart|Load with these settings)$/ }), "its main button");
+  const seen = await page.evaluate(() => {
+    const selects = [...document.querySelectorAll("[role='dialog'] select")];
+    const keep = selects.findIndex((el) => el.id === "model-keep-in-memory");
+    const row = selects.findIndex((el) => el.id === "model-faster-replies");
+    const field = document.getElementById("model-faster-replies");
+    const label = field?.parentElement?.querySelector("label");
+    const scroller = field?.closest(".overflow-y-auto");
+    const box = field?.getBoundingClientRect();
+    const view = scroller?.getBoundingClientRect();
+    return {
+      row: row >= 0,
+      under: row >= 0 && row === keep + 1,
+      label: label?.textContent?.trim() ?? null,
+      value: field ? field.options[field.selectedIndex].textContent : null,
+      inView: !!box && !!view && box.top >= view.top - 0.5 && box.bottom <= view.bottom + 0.5,
+      sideways: !!scroller && scroller.scrollWidth > scroller.clientWidth + 1,
+    };
+  });
+  if (!seen.row) return note(page, "Settings for this model has no Faster replies row");
+  if (!seen.under) note(page, "the Faster replies row is not right under Keep the model in memory");
+  if (seen.label !== "Faster replies") note(page, `the row's label is ${JSON.stringify(seen.label)}`);
+  if (seen.value !== choice) note(page, `the row shows ${JSON.stringify(seen.value)}, not ${JSON.stringify(choice)}`);
+  if (!seen.inView) note(page, "the Faster replies row is not wholly in view in the panel");
+  if (seen.sideways) note(page, "the panel scrolls sideways");
+}
+
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `d11-settings-${size.tag}`,
+    name: `d11-settings-${size.tag}`,
+    viewport: size.viewport,
+    platform: "Win32",
+    run: async (page) => {
+      await openModelSettingsPanel(page);
+      await showFasterReplies(page);
+      if (STRICT) await checkModelSettingsPanel(page, { expect: "Same as default (Off)" });
+    },
+  });
+  SCREENS.push({
+    id: `d11-settings-on-${size.tag}`,
+    name: `d11-settings-on-${size.tag}`,
+    viewport: size.viewport,
+    platform: "Win32",
+    run: async (page) => {
+      await openModelSettingsPanel(page);
+      // A build without the row (the "before" run) has nothing to choose: the panel is shot as it is.
+      const row = page.getByLabel("Faster replies");
+      if ((await row.count()) > 0) {
+        await row.selectOption("on");
+        // The panel asks for the facts of the unsaved choice a moment later (150 ms).
+        await settle(page, 600);
+      }
+      await showFasterReplies(page);
+      if (STRICT) {
+        await checkModelSettingsPanel(page, { expect: "On" });
+        const apply = page.getByRole("button", { name: "Apply and restart" });
+        if (!(await apply.isEnabled())) note(page, "Apply and restart is off after Faster replies was chosen On");
+        if (!(await page.getByRole("button", { name: "Save", exact: true }).isEnabled())) note(page, "Save is off after a change");
+      }
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("d11-")) NOT_STUDIO.add(screen.id);
+
 /** Sideways scroll and body share, read in the page. */
 const measure = (page) =>
   page.evaluate(() => {

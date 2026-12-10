@@ -29,8 +29,9 @@ import {
 import { pictureBytes } from "./pictures";
 import { getArtifact, listArtifacts, notFound as artifactNotFound } from "./artifacts";
 import { answerApproval, chatFor, resolveMentions, searchMentions, stopReply, writeReply } from "./chats";
-import type { MentionInput, PackInfo } from "../../../src/lib/types";
+import type { MentionInput, ModelLoadSettings, PackInfo } from "../../../src/lib/types";
 import { type ChecksMode, compareFacts, fileChecksFor, INSTALLED_CANT_OPEN, recommendedList, repoViewFor, searchPage } from "./chatModels";
+import { modelLoadInfoFor, resetModelOverrides, saveModelOverrides } from "./modelSettings";
 import type {
   SuggestedVoiceModel,
   Voice,
@@ -129,6 +130,10 @@ const artifacts = new URLSearchParams(location.search).get("artifacts") === "1";
  *  to load it. Left out, the loaded model is Qwen3-8B (`RUNTIME`). It only changes the answer of
  *  `runtime_status`. */
 const loadedFlag = new URLSearchParams(location.search).get("loaded");
+/** `?modelsettings=1` (0.5.0 D1.1): Settings for this model has its facts (mock/modelSettings.ts), so
+ *  the chat's model menu opens the panel with its Faster replies row, and Save and Reset to defaults
+ *  keep and clear the choices. Left out, `model_load_info` answers `null`, as it always did. */
+const modelSettingsOn = new URLSearchParams(location.search).get("modelsettings") === "1";
 const LONG_MODEL = MODEL_OPTIONS[2]!;
 const LOADED_LONG = { ...RUNTIME, modelPath: LONG_MODEL.ref.replace(/^local:/, ""), modelName: LONG_MODEL.label };
 const uninstalled = LOCAL_MODELS.recommended.map((e) => ({ ...e, installed: false }));
@@ -1460,6 +1465,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         saveMemory: false,
         keepInMemory: false,
         thinkingLimit: "noLimit",
+        fasterReplies: false,
       };
     case "get_model_profile":
       return { available: true, reason: null, label: "Qwen3-8B-Q4_K_M.gguf", key: "modelProfile:0123456789abcdef", profile: null };
@@ -1539,8 +1545,15 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     // Read by the chat screen; nothing on the screens taken depends on them.
     case "share_status":
     case "git_info":
-    case "model_load_info":
       return null;
+    // [0.5.0 D1.1] Settings for this model, with `?modelsettings=1`: the facts for the saved choices, or
+    // for the unsaved ones the panel asks about (`overrides`); Save keeps them, Reset forgets them.
+    case "model_load_info":
+      return modelSettingsOn ? modelLoadInfoFor(String(args?.path), (args?.overrides as ModelLoadSettings | undefined) ?? null) : null;
+    case "set_model_load_settings":
+      return modelSettingsOn ? saveModelOverrides(String(args?.path), args?.overrides as ModelLoadSettings) : null;
+    case "reset_model_load_settings":
+      return modelSettingsOn ? resetModelOverrides(String(args?.path)) : null;
     case "plugin:event|listen":
     case "plugin:event|unlisten":
     case "plugin:event|emit":

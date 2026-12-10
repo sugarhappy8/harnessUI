@@ -1,0 +1,136 @@
+// [0.5.0 D1.1] The answers of Settings for this model (`?modelsettings=1`): the panel's facts for
+// one model file, with the choices saved so far, as the backend (`model_load_info`,
+// `set_model_load_settings`, `reset_model_load_settings`) would give them for an 8B model on the
+// RX 9070 XT. Without the flag the mock answers `null` to `model_load_info`, as it always did, so
+// no other screen changes. The sample data are the app's own test fixtures (`fine.fixtures`).
+import { computerBar, fineFacts, FINE_LAUNCH_NONE, gb, graphicsBar, picture } from "../../../src/components/fine.fixtures";
+import type {
+  ModelLoadInfo,
+  ModelLoadSettings,
+  OffloadPreview,
+  ResolvedLoad,
+  Speculation,
+  Toggle,
+} from "../../../src/lib/types";
+import { RUNTIME } from "./data";
+
+/** Every choice at "Same as default (…)": what a model nobody has set anything for has. */
+export const NO_OVERRIDES: ModelLoadSettings = {
+  context: "default",
+  gpu: "default",
+  saveMemory: "default",
+  keepInMemory: "default",
+  device: "default",
+  thinkingLimit: "default",
+  fasterReplies: "default",
+};
+
+/** What was saved per model file, as the backend keeps it (the settings table). */
+const saved = new Map<string, ModelLoadSettings>();
+
+/** What an on/off choice comes to with the defaults for all models (all of them off here). */
+const toggled = (choice: Toggle): boolean => choice === "on";
+
+/** How the picture of a model that goes whole on the graphics card looks, 8B at Q4_K_M. */
+function whereItGoes(): OffloadPreview {
+  return picture({
+    key: "preview",
+    source: { kind: "estimate", why: "quick" },
+    units: 37,
+    layersOnGraphics: 37,
+    custom: false,
+    graphics: graphicsBar({ need: { model: gb(4.6), context: gb(1.5), compute: gb(0.6), imageReader: 0 } }),
+    computer: computerBar({ need: { model: gb(0.3), context: 0, compute: gb(0.2), imageReader: 0 } }),
+  });
+}
+
+/** What the choices come to at launch: Faster replies resolves to the n-gram kind when it is on. */
+function resolvedFor(overrides: ModelLoadSettings): ResolvedLoad {
+  const speculation: Speculation = toggled(overrides.fasterReplies) ? { kind: "ngram" } : { kind: "none" };
+  return {
+    ctx: 24_576,
+    ctxChoice: "auto",
+    ctxSource: "automatic",
+    gpu: "all",
+    saveMemory: toggled(overrides.saveMemory),
+    keepInMemory: toggled(overrides.keepInMemory),
+    thinkingLimit: "noLimit",
+    backend: "vulkan",
+    device: "Vulkan0",
+    mmproj: null,
+    fine: FINE_LAUNCH_NONE,
+    speculation,
+  };
+}
+
+/**
+ * The panel's facts for `path` with `overrides` (the saved choices, or the unsaved ones the panel
+ * asks about). The loaded model is the one the mock's runtime has; as with the backend's
+ * `same_launch`, its copy is older when a setting that is part of the launch differs (How long it
+ * may think is not one).
+ */
+export function modelLoadInfoFor(path: string, overrides?: ModelLoadSettings | null): ModelLoadInfo {
+  const choices = overrides ?? saved.get(path) ?? NO_OVERRIDES;
+  const loaded = path === RUNTIME.modelPath;
+  const launchChoices = Object.entries(choices).some(([key, value]) => key !== "thinkingLimit" && value !== "default");
+  return {
+    architecture: "qwen3",
+    architectureSupported: true,
+    path,
+    fileName: path.split("/").pop() ?? path,
+    sizeBytes: 4_920_000_000,
+    trainedCtx: 40_960,
+    thinking: true,
+    vision: false,
+    overrides: choices,
+    defaults: {
+      ctx: 8192,
+      backend: null,
+      device: null,
+      contextAuto: true,
+      gpu: "all",
+      saveMemory: false,
+      keepInMemory: false,
+      thinkingLimit: "noLimit",
+      fasterReplies: false,
+    },
+    resolved: resolvedFor(choices),
+    fit: "green",
+    tooLarge: false,
+    contextOptions: [
+      { choice: "auto", tokens: 24_576, fit: "green" },
+      { choice: { fixed: 4096 }, tokens: 4096, fit: "green" },
+      { choice: { fixed: 8192 }, tokens: 8192, fit: "green" },
+      { choice: { fixed: 16_384 }, tokens: 16_384, fit: "green" },
+      { choice: { fixed: 32_768 }, tokens: 32_768, fit: "yellow" },
+      { choice: { fixed: 40_960 }, tokens: 40_960, fit: "red" },
+    ],
+    gpuOptions: [
+      { gpu: "all", fit: "green" },
+      { gpu: "fit", fit: "green" },
+      { gpu: "off", fit: "yellow" },
+    ],
+    devices: [
+      { name: "Vulkan0", description: "AMD Radeon RX 9070 XT", totalMib: 16_304, freeMib: 15_000, recommended: true },
+      { name: "Vulkan1", description: "AMD Radeon(TM) Graphics", totalMib: 512, freeMib: 400, recommended: false },
+    ],
+    loaded,
+    olderSettingsLoaded: loaded && launchChoices,
+    autoCtx: loaded ? 24_576 : null,
+    fineFacts: fineFacts({ units: 37 }),
+    picture: whereItGoes(),
+  };
+}
+
+/** Save: the choices are kept for every later load; an all-default set is not kept at all. */
+export function saveModelOverrides(path: string, overrides: ModelLoadSettings): ModelLoadInfo {
+  if (Object.entries(overrides).every(([, value]) => value === "default")) saved.delete(path);
+  else saved.set(path, overrides);
+  return modelLoadInfoFor(path);
+}
+
+/** Reset to defaults: everything back to Same as default. */
+export function resetModelOverrides(path: string): ModelLoadInfo {
+  saved.delete(path);
+  return modelLoadInfoFor(path);
+}
