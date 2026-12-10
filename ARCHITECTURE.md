@@ -1102,7 +1102,7 @@ The fit is one verdict per column at the chosen size. An installed file is judge
 | Table | Holds |
 |---|---|
 | `chats` | title, model, system prompt, per-chat tool toggles, working folder |
-| `messages` | a tree (`parent_id`) so regenerate and edit-and-resend keep the earlier branch; role, content parts, token counts, tokens/s |
+| `messages` | a tree (`parent_id`) so regenerate and edit-and-resend keep the earlier branch; role, content parts, token counts, tokens/s; since 0.5.0 `thinking_ms`, how long the model thought before it answered, in milliseconds (zero or more, or NULL when it was not timed: every older message, a message with no thinking and the person's own; a step appended to `MIGRATIONS` adds the column and keeps every row) |
 | `messages_fts` | full-text index for history search |
 | `tool_calls` | linked to their message, so each branch shows only its own; server, tool, arguments, status, timings, result summary, pointer to the full result |
 | `summaries` | compaction summaries, keyed by the last message each covers; one is used only when that message is an ancestor of the current branch |
