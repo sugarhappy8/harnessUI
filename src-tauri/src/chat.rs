@@ -379,20 +379,39 @@ struct AppErrorShape {
     details: String,
 }
 
+/// [0.5.0 A6] How many chats `list_chats` returns when the webview does not say: the 500 most
+/// recent, which is all the list showed before 0.5.0.
+const DEFAULT_CHAT_LIST_LIMIT: u32 = 500;
+
+/// [0.5.0 A6] The most chats one `list_chats` call can ask for. *Show older chats* asks for 200
+/// more each press, so this is a bound on a mistake, not a place a person reaches.
+const MAX_CHAT_LIST_LIMIT: u32 = 100_000;
+
+/// [0.5.0 A6] How many chats `list_chats` returns at most: 500 unless the webview asks for another
+/// number (*Show older chats*), never none (the store reads 0 as "no limit") and never more than
+/// 100,000.
+fn list_limit(asked: Option<u32>) -> u32 {
+    asked.map_or(DEFAULT_CHAT_LIST_LIMIT, |n| n.clamp(1, MAX_CHAT_LIST_LIMIT))
+}
+
+/// What `list_chats` asks the store for: the chats not archived, the most recent first, up to the
+/// limit. A search is capped by the same number.
+fn list_request(query: Option<String>, limit: Option<u32>) -> store::ListChats {
+    store::ListChats {
+        query,
+        limit: list_limit(limit),
+        offset: 0,
+        include_archived: false,
+    }
+}
+
 #[tauri::command]
 pub async fn list_chats(
     state: State<'_, AppState>,
     query: Option<String>,
+    limit: Option<u32>,
 ) -> AppResult<Vec<ChatSummaryDto>> {
-    let rows = state
-        .store
-        .list_chats(store::ListChats {
-            query,
-            limit: 500,
-            offset: 0,
-            include_archived: false,
-        })
-        .await?;
+    let rows = state.store.list_chats(list_request(query, limit)).await?;
     Ok(rows
         .into_iter()
         .map(|c| ChatSummaryDto {
@@ -402,6 +421,18 @@ pub async fn list_chats(
             snippet: c.snippet,
         })
         .collect())
+}
+
+/// [0.5.0 A6] How many chats there are in all, the archived ones left out as the list leaves them
+/// out. The search box says the number ("Search 734 chats"), and the list ends with *Show older
+/// chats* while it is longer than what is shown.
+#[tauri::command]
+pub async fn count_chats(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> AppResult<u64> {
+    crate::commands::only_main_window(window.label())?;
+    Ok(state.store.count_chats(false).await?)
 }
 
 #[tauri::command]
@@ -963,6 +994,70 @@ pub(crate) fn turn_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [0.5.0 A6] The chat list asks for the 500 most recent chats unless the webview says how
+    /// many it wants (Show older chats), and never for none (the store reads 0 as "no limit")
+    /// nor for more than 100,000.
+    #[test]
+    fn list_limit_defaults_to_500_and_is_clamped() {
+        assert_eq!(list_limit(None), 500);
+        assert_eq!(list_limit(Some(0)), 1);
+        assert_eq!(list_limit(Some(1)), 1);
+        assert_eq!(list_limit(Some(500)), 500);
+        assert_eq!(list_limit(Some(700)), 700);
+        assert_eq!(list_limit(Some(100_000)), 100_000);
+        assert_eq!(list_limit(Some(100_001)), 100_000);
+        assert_eq!(list_limit(Some(10_000_000)), 100_000);
+        assert_eq!(list_limit(Some(u32::MAX)), 100_000);
+    }
+
+    /// [0.5.0 A6] What `list_chats` asks the store for: the clamped limit, from the newest chat,
+    /// archived chats left out, and the search text as it came.
+    #[test]
+    fn the_list_asks_the_store_for_the_clamped_limit() {
+        let all = list_request(None, None);
+        assert_eq!(all.query, None);
+        assert_eq!(
+            (all.limit, all.offset, all.include_archived),
+            (500, 0, false)
+        );
+        let more = list_request(None, Some(700));
+        assert_eq!(
+            (more.limit, more.offset, more.include_archived),
+            (700, 0, false)
+        );
+        let found = list_request(Some("ferry".into()), None);
+        assert_eq!(found.query.as_deref(), Some("ferry"));
+        assert_eq!(found.limit, 500, "a search is capped as it was");
+        assert_eq!(list_request(None, Some(0)).limit, 1);
+    }
+
+    /// [0.5.0 A6] `count_chats` is the main window's alone: granted there only, registered, and
+    /// it checks the calling window first, like its neighbours. The webview calls it by this name.
+    #[test]
+    fn count_chats_is_for_the_main_window_only() {
+        assert!(include_str!("../capabilities/main.json").contains("\"allow-count-chats\""));
+        for other in [
+            include_str!("../capabilities/overlay.json"),
+            include_str!("../capabilities/indicator.json"),
+        ] {
+            assert!(!other.contains("count-chats"));
+        }
+        assert!(
+            include_str!("../commands.list")
+                .lines()
+                .any(|l| l.trim() == "count_chats")
+        );
+        assert!(include_str!("lib.rs").contains("chat::count_chats,"));
+        let body = include_str!("chat.rs")
+            .split_once("pub async fn count_chats(")
+            .unwrap()
+            .1;
+        let body = body.split_once('{').unwrap().1;
+        let first = body.lines().map(str::trim).find(|l| !l.is_empty()).unwrap();
+        assert_eq!(first, "crate::commands::only_main_window(window.label())?;");
+        assert!(include_str!("../../src/lib/ipc.ts").contains("invoke<number>(\"count_chats\")"));
+    }
 
     /// The chat sent to the webview carries its working folder as `workingFolder`
     /// (src/lib/types.ts `Chat`).
