@@ -76,7 +76,8 @@ download queue* a short exchange · *Lisbon in March* several turns, a long repl
 lists, a wide table and a small one with a column set to the right, a quote, a link, inline code
 and code blocks with and without a language, a reply by a model the list no longer holds and one
 stored without its model · *Vulkan or ROCm on a 7600?* tool calls (done and failed), a reply's
-thinking and a reply that failed · *Regex for nginx access logs* what must not break the column
+thinking, a reply that failed and then a reply cut off part-way (Continue, 0.5.0 A3.2) ·
+*Regex for nginx access logs* what must not break the column
 (a 128-character word, a wide table, a long line of code, right-to-left and mixed text) ·
 *Summarise the release notes* messages with a picture, a document and a mention, and one with two
 versions · *Sourdough schedule* no message yet. With no chat opened the page shows the welcome

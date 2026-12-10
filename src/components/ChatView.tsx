@@ -791,6 +791,8 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
                   onRegenerate={onRegenerate}
                   onEditResend={editResend}
                   onSwitchBranch={onSwitchBranch}
+                  // [0.5.0 A3.2] Continue under the newest reply cut off part-way asks for the rest.
+                  onContinue={() => void (detail ? continueTurn(detail.chat.id) : undefined)}
                 />
               )}
               {m.toolCalls.map((c) => {
@@ -940,7 +942,7 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
                 busy
                   ? undefined
                   : {
-                      label: "Continue",
+                      label: CHAT_WORDS.continue,
                       onClick: () => void continueTurn(detail.chat.id),
                       delayMs: INPUT_DELAY_MS,
                     }

@@ -43,9 +43,16 @@ vi.mock("./MessageItem", () => ({
   MessageItem: (p: {
     message: MessageDto;
     onEditResend: (m: MessageDto, text: string, attachmentIds: number[]) => void;
+    onContinue?: () => void;
   }) => (
     <div data-message={p.message.id}>
       {p.message.text}
+      {/* [0.5.0 A3.2] A reply cut off part-way has the box's Continue (MessageItem.test.tsx draws it). */}
+      {p.message.error?.code === "cut_off" && p.onContinue && (
+        <button type="button" onClick={p.onContinue}>
+          Continue
+        </button>
+      )}
       {p.message.role === "user" && (
         <>
           <button type="button" onClick={() => p.onEditResend(p.message, "edited", [5, 7])}>
@@ -260,6 +267,31 @@ describe("a turn that stopped before it was done", () => {
     // Dismiss forgets it.
     act(() => useApp.getState().dismissStoppedTurn(1));
     expect(useApp.getState().stoppedTurns).toEqual({});
+  });
+});
+
+// [0.5.0 A3.2] A reply that broke after some text: its box's Continue goes on in its own chat.
+describe("a reply cut off part-way (0.5.0 A3.2)", () => {
+  it("Continue under the newest cut-off reply asks its own chat for the rest", async () => {
+    const cut: MessageDto = {
+      ...message(2, "assistant", "The first part of the answer"),
+      status: "error",
+      error: {
+        code: "cut_off",
+        message: "The reply was cut off: the model engine stopped.",
+        nextStep: "Choose Continue to pick up where it stopped, or regenerate to start again.",
+        details: "",
+      },
+    };
+    start(chat(1, "Install the toolchain", [message(1, "user", "Install the toolchain"), cut]));
+    const sent = ipcMock.sendMessage.mock.calls.length;
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    });
+    expect(ipcMock.sendMessage.mock.calls.length).toBe(sent + 1);
+    const last = ipcMock.sendMessage.mock.calls.at(-1)![0];
+    expect(last.chatId).toBe(1);
+    expect(last.text).toBe(CONTINUE_MESSAGE);
   });
 });
 
