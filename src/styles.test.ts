@@ -82,13 +82,47 @@ describe("the theme's colours (0.3.0 P1)", () => {
   });
 
   it("keeps the dark theme the same whether the system or the person picked it", () => {
-    for (const name of ["warning", "danger", "focus", "bg", "bg-subtle", "surface"]) {
+    for (const name of ["warning", "danger", "focus", "bg", "bg-subtle", "surface", "border", "border-strong"]) {
       expect(token(DARK_BY_SYSTEM, name), name).toBe(token(DARK, name));
     }
   });
 
   it("names the ring's colour once, for every focus ring", () => {
     expect(css).toMatch(/--color-focus-ring:\s*var\(--focus-ring\);/);
+  });
+});
+
+// [0.5.0 E1.3] The dark theme's rules were #272932 (1.32:1 on the page, 1.19:1 on a card), so a
+// card's edge hardly showed. --border and --border-strong are lifted so each shows against every
+// ground the app draws on. The grey text (--fg-muted) is pinned at 4.5:1, light and dark, so a
+// later colour change keeps it readable.
+describe("the dark theme's borders and the grey text (0.5.0 E1.3)", () => {
+  const GROUNDS = ["bg", "bg-subtle", "surface"] as const;
+
+  it("dark borders are at least 1.5:1 and strong borders 2:1 on every ground", () => {
+    for (const [picked, decls] of [
+      ["picked", DARK],
+      ["by system", DARK_BY_SYSTEM],
+    ] as const) {
+      for (const ground of GROUNDS) {
+        const on = rgb(token(decls, ground));
+        expect(ratio(rgb(token(decls, "border")), on), `${picked}: --border on --${ground}`).toBeGreaterThanOrEqual(1.5);
+        expect(ratio(rgb(token(decls, "border-strong")), on), `${picked}: --border-strong on --${ground}`).toBeGreaterThanOrEqual(2);
+      }
+    }
+  });
+
+  it("the grey text is at least 4.5:1 on every ground, light and dark", () => {
+    for (const [theme, decls] of [
+      ["light", LIGHT],
+      ["dark", DARK],
+      ["dark by system", DARK_BY_SYSTEM],
+    ] as const) {
+      const grey = rgb(token(decls, "fg-muted"));
+      for (const ground of GROUNDS) {
+        expect(ratio(grey, rgb(token(decls, ground))), `${theme}: --fg-muted on --${ground}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
   });
 });
 

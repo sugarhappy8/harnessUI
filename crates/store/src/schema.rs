@@ -664,17 +664,32 @@ pub const MIGRATIONS: Migrations = Migrations(&[
 /// Why bringing the schema up to date failed.
 #[derive(Debug, thiserror::Error)]
 pub enum MigrationError {
+    /// A newer version of the app wrote the database: its `user_version` is past every step
+    /// this app knows. Nothing was changed.
     #[error(
         "the database was written by a newer version of the app (schema {found}, this app knows {known})"
     )]
-    TooNew { found: i64, known: i64 },
+    TooNew {
+        /// The database's `user_version`.
+        found: i64,
+        /// The newest version this app knows (the number of steps in [`MIGRATIONS`]).
+        known: i64,
+    },
+    /// A step's SQL failed. That step was rolled back; the steps before it stay applied.
     #[error("schema step {step} failed: {source}")]
     Step {
+        /// The version the step would have set.
         step: usize,
+        /// What SQLite reported.
         source: rusqlite::Error,
     },
+    /// A step left rows whose foreign keys point nowhere, so it was rolled back.
     #[error("schema step {step} left broken foreign keys")]
-    ForeignKeys { step: usize },
+    ForeignKeys {
+        /// The version the step would have set.
+        step: usize,
+    },
+    /// Any other SQLite error on the way (reading the version, a step's transaction).
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
 }
@@ -688,6 +703,13 @@ impl Migrations {
     /// Whether there are no migrations.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// The first `n` migrations: what an older app knew. A test helper to build the
+    /// database such an app left.
+    #[cfg(test)]
+    pub(crate) fn first(self, n: usize) -> Migrations {
+        Migrations(&self.0[..n.min(self.0.len())])
     }
 
     /// Applies every migration newer than the database's `user_version`, each in its own

@@ -4090,6 +4090,9 @@ export const TALK = {
   thinking: "Thinking...",
   speaking: "Speaking",
   waiting: "Waiting for you to answer on screen",
+  /** [0.5.0 A8.1] Shown in place of the line for 2.5 s when Talk dropped words it heard as likely
+   *  made up (store/talk.ts). Shown on screen, never spoken. */
+  notCaught: "I didn't catch that",
   paused: "Paused. Tap the circle to talk again.",
   /** After 60 seconds with nothing said: the microphone is let go. */
   pausedIdle: "Paused. Tap the circle to talk again.",
