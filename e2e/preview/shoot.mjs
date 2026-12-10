@@ -685,6 +685,22 @@ const TALK_STATES = [
       await settle(page, 900);
     },
   })),
+  // [0.5.0 A10] Listening in a chat set to Full access, and to Allow all: the warning line and
+  // Ask first for this chat under the one line. The chat is put in the mode as the header's menu
+  // does it (`showTalk`'s second argument), so the header and the panel agree.
+  ...[
+    ["fullaccess", "fullAccess"],
+    ["allowall", "allowAll"],
+  ].map(([tag, mode]) => ({
+    id: `t-listening-${tag}`,
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.evaluate(([p, m]) => window.__preview.showTalk(p, m), ["listening", mode]);
+      await settle(page, 900);
+    },
+  })),
   {
     // [0.5.0 A8.1] Talk heard a short "Okay" and dropped it as made up: the notice shows in place
     // of the line for 2.5 s, on screen only.
