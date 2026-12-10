@@ -590,7 +590,14 @@ GitHub, on Linux, Windows and macOS.
   only while the window is visible. Nothing is sent anywhere, and the model is never told
   the figures.
 - Logs stay on your computer and contain neither prompt text nor secrets.
-- **Copies of your chats before an upgrade (0.5.0).** Before an update changes how chats are stored, the app may save a copy of the chat file as `app.db.before-<version>`, keeping the newest two. Each copy holds the chats that `app.db` held when that upgrade began, sits in the same local folder, and never leaves this computer: the app sends no copy anywhere. A chat you delete stays in these copies until newer copies push them out at later upgrades, so deleting the app's data must delete these copies too. They sit in that folder, so removing the folder removes them; deleting only `app.db` does not.
+- **Copies of your chats before an upgrade (0.5.0).** Before an update changes how chats
+  are stored, the app may save a copy of the chat file as `app.db.before-<version>`, keeping
+  the newest two. Each copy is a whole copy of `app.db` as it was when that upgrade began:
+  your chats and everything else the app keeps in that file, but no keys. It sits in the
+  same local folder and never leaves this computer: the app sends no copy anywhere. A chat
+  you delete stays in these copies until newer copies push them out at later upgrades, so
+  deleting the app's data must delete these copies too. They sit in that folder, so removing
+  the folder removes them; deleting only `app.db` does not.
 - llama-server listens only on 127.0.0.1, on a random port, with a random key per launch.
   The sharing proxy, when you switch it on, listens only on 127.0.0.1 too, and so does the
   voice engine, Voice's own llama-server (0.3.0, see Voice below).
