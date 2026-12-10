@@ -39,7 +39,7 @@ preview.useTalk = talkStore.useTalk;
 // sets the store as Talk would (its line, a level for the circle), with nothing listening. The
 // circle's tap and End act on the real store (End ends, as `end()` does from any phase).
 const { TALK } = words;
-const TALK_SHOWN: Record<string, { line: string; level?: number }> = {
+const TALK_SHOWN: Record<string, { line: string; level?: number; notice?: string }> = {
   checking: { line: TALK.checking },
   listening: { line: TALK.listening, level: 0.35 },
   hearing: { line: TALK.hearing, level: 0.86 },
@@ -49,15 +49,19 @@ const TALK_SHOWN: Record<string, { line: string; level?: number }> = {
   waiting: { line: TALK.waiting },
   paused: { line: TALK.pausedIdle },
   failed: { line: TALK.sendFailed("The model stopped while it was loading. Choose Load at the top to try again.") },
+  // [0.5.0 A8.1] Listening, with the notice for words dropped as made up.
+  notCaught: { line: TALK.listening, level: 0.35, notice: TALK.notCaught },
 };
 preview.showTalk = (phase: string) => {
   const shown = TALK_SHOWN[phase];
   if (!shown) throw new Error(`no such Talk phase: ${phase}`);
+  const talkPhase = phase === "failed" ? "paused" : phase === "notCaught" ? "listening" : phase;
   talkStore.useTalk.setState({
-    phase: phase === "failed" ? "paused" : (phase as never),
+    phase: talkPhase as never,
     line: shown.line,
     level: shown.level ?? 0,
     needs: [],
+    notice: shown.notice ?? null,
     // Why Talk paused, which decides the colour and the hint: 60 s of quiet, or a failure.
     pausedBy: phase === "paused" ? "idle" : phase === "failed" ? "failure" : null,
     chatId: appStore.useApp.getState().activeChatId,

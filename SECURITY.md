@@ -50,10 +50,10 @@ built, not by the model's good behaviour:
   go, or you brought it back) is refused.
 
 **It can use permissions you already granted.** If you allowed reads in a folder and also
-allowed an action that sends data out, data can leave without a new card. To close the
-common routes, once a turn has read untrusted content, every outbound action asks again
-(decision D9). What remains is a terminal command or external tool you explicitly allowed
-with wide scope.
+allowed an action that sends data out, data can leave without a new card. In Ask first,
+once a turn has read untrusted content, every outbound action asks again (decision D9),
+which closes the common routes. What remains is a terminal command or external tool you explicitly
+allowed with wide scope. What Allow all asks is in *Allow all and Full access* below.
 
 ## Approvals
 
@@ -103,10 +103,17 @@ chat starts in, to one of two other modes. Only you can: the switch is in the ch
 and in *Settings → Permissions*, and no tool or model output can reach it.
 
 - **Allow all** (0.0.4) answers most cards for you. Deleting, throwing away work, system
-  commands, sensitive places, paying and publishing still ask, and so does sending data
-  out after the model has read outside content in the same turn. Since 0.0.6, starting
-  Claude Code, Codex or a similar coding assistant asks too, from the terminal or with the
-  Coding apps tools. It is a guard built on the command parser, not a sandbox.
+  commands, sensitive places, paying and publishing still ask. After the model has read
+  outside content in the same turn (a web page, an attachment, a tool result; a turn lasts
+  until you send your next message), going to another site in the browser, typing into a
+  web page, using tools from added servers and a command that names a network program, a
+  share, or a web address written with `://` as a word of its own (an address inside an
+  option such as `--url=https://...` is not seen) still ask.
+  It does not see what a script or a build does once it runs: a script the model wrote,
+  `npm install`, `make` or `cargo test` can still send data out without a card. Since
+  0.0.6, starting Claude Code, Codex or a similar coding assistant asks too, from the
+  terminal or with the Coding apps tools. It is a guard built on the command parser, not a
+  sandbox.
 - **Full access** (0.0.5) asks for nothing. The model can run any command, read, change,
   move and delete any file or folder on the computer (a deleted file or folder goes to the
   Trash, and the app keeps a copy of each file the model changes or deletes, so a reply's
@@ -806,8 +813,17 @@ words go into the box for you to check; nothing is sent by itself. Recordings ar
 - **The microphone** is asked for only when you press the button or hold the keys, and let go
   as soon as the recording ends (at most 5 minutes). The app allows it only for its own main
   window's page and refuses it to anything else; your system's own switch still applies
-  (Windows: Settings > Privacy & security > Microphone; macOS asks once, with the app's
-  reason). A chat model cannot start the microphone: there is no tool for it.
+  (Windows: Settings > Privacy & security > Microphone; macOS asks, with the app's reason).
+  A chat model cannot start the microphone: there is no tool for it.
+- **On a Mac.** The app runs with macOS's hardened runtime, under which macOS refuses the
+  microphone, without asking, to a program whose signature does not declare it. The app's
+  signature declares one entitlement, the microphone (`com.apple.security.device.audio-input`),
+  and nothing else; 0.4.1 declared none, and the owner found that macOS never asked. The build
+  signs the three engines beside the app (llama-server, llama-fit-params and sd-cli) the same
+  way, though none of them uses the microphone, and macOS checks a program the app starts
+  against the app's own microphone switch: once you allow harnessUI, an engine taken over by a
+  malicious model file could listen without macOS asking. While the Mac app is ad-hoc signed,
+  macOS may ask again after each update.
 - **Nothing is written to disk.** The sound is held in memory from the press until the words
   come back, then dropped. No transcript is kept. The words stay on this computer until you
   send them as part of a message, like anything you type.

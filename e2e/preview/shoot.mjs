@@ -12,7 +12,7 @@
 // After each screen it records the commands the mock did not answer, whether the page scrolls
 // sideways, and the body share (the share of visible text characters set at 14 px or more), and
 // prints them as a table. With --strict it exits 1 on an unanswered command, any sideways
-// scroll, or a body share under 0.5 on a Studio screen (all but i, i2 and x1-x3): design 10.4.
+// scroll, or a body share under 0.5 on a Studio screen (all but i, i2 and x1-x4): design 10.4.
 import path from "node:path";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -686,6 +686,18 @@ const TALK_STATES = [
     },
   })),
   {
+    // [0.5.0 A8.1] Talk heard a short "Okay" and dropped it as made up: the notice shows in place
+    // of the line for 2.5 s, on screen only.
+    id: "t-notcaught",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.evaluate(() => window.__preview.showTalk("notCaught"));
+      await settle(page, 900);
+    },
+  },
+  {
     id: "t-hearing-still",
     still: true,
     run: async (page) => {
@@ -709,6 +721,31 @@ for (const state of TALK_STATES) {
   }
 }
 for (const screen of SCREENS) if (screen.id.startsWith("t-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 A4] The Models dialog, opened as x3 opens it, at each of the three sizes. The dialog is
+// 38rem tall; in a 720x480 window it must shrink, so that its title and Close models stay on
+// screen. The run throws when Close models is off-screen: that is a failed screen (r.error), and
+// --strict exits 1 for it.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `x4-${size.tag}`,
+    name: `x4-models-dialog-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.getByRole("button", { name: "Models" }).click();
+      await settle(page, 900);
+      const box = await page.getByRole("button", { name: "Close models" }).boundingBox();
+      if (!box) throw new Error("Close models is not visible");
+      if (box.y < 0 || box.y + box.height > size.viewport.height) {
+        throw new Error(`Close models is off-screen: top ${Math.round(box.y)}, bottom ${Math.round(box.y + box.height)}, window ${size.viewport.height} px high`);
+      }
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("x4-")) NOT_STUDIO.add(screen.id);
 
 // [0.5.0 B20.3] The shortcut sheet, opened with Ctrl+/ as a person does, as a Windows computer and
 // as a Mac, at the three sizes. The app's one Mac check (src/lib/shortcut.ts) reads
@@ -739,6 +776,71 @@ for (const { tag, platform } of SHEET_PLATFORMS) {
   }
 }
 for (const screen of SCREENS) if (screen.id.startsWith("y20-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 F3.3] Settings -> General -> Model catalog after Refresh catalog finds a release whose
+// catalog is made for a newer harnessUI (`?catalog=newer-app`), at the three sizes: the refusal's
+// two sentences in the notice under the button, scrolled into view. `--only 'f3-catalog-*'`.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `f3-catalog-newer-app-${size.tag}`,
+    name: `f3-catalog-newer-app-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "catalog=newer-app");
+      await openAppSettings(page);
+      await settle(page, 500);
+      const section = page.getByRole("region", { name: "Model catalog" });
+      await section.getByRole("button", { name: "Refresh catalog" }).click();
+      const notice = section.getByRole("alert");
+      await notice.waitFor({ timeout: 5000 });
+      await notice.scrollIntoViewIfNeeded();
+      await settle(page, 400);
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("f3-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 E1.3] The dark borders (--border, --border-strong): the chat, Settings and a card list
+// (Get models' catalog cards), at the three sizes, in both themes. `--only 'e13-*'`, before and
+// after the change, so the lines can be compared. The chat and Settings are not Studio's own.
+const E13_SCREENS = [
+  {
+    id: "e13-chat",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 1000);
+    },
+  },
+  {
+    id: "e13-settings",
+    run: async (page) => {
+      await open(page);
+      await openAppSettings(page);
+      await settle(page, 700);
+    },
+  },
+  {
+    id: "e13-cards",
+    run: async (page) => {
+      await open(page);
+      await openLocalModels(page);
+      await mainToTop(page);
+      await settle(page, 300);
+    },
+  },
+];
+for (const size of TALK_SIZES) {
+  for (const screen of E13_SCREENS) {
+    SCREENS.push({
+      id: `${screen.id}-${size.tag}`,
+      name: `${screen.id}-${size.tag}`,
+      viewport: size.viewport,
+      run: screen.run,
+    });
+  }
+}
+for (const screen of SCREENS) if (/^e13-(chat|settings)-/.test(screen.id)) NOT_STUDIO.add(screen.id);
 
 /** Sideways scroll and body share, read in the page. */
 const measure = (page) =>

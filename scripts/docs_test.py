@@ -18,6 +18,19 @@ the speech model, undo) may say only what SECURITY.md's sections on speaking ins
 and on Talk say. A failure names the sentence to correct. The owner's try-out notes
 (docs/dev/0.4.1/owner-tryout.md, 0.5.0 F1.1) keep every section, check id, grid cell and
 words-and-sounds row that the triage reads; only that structure is checked, never the answers.
+What ARCHITECTURE.md 11 says about a catalog's `minAppVersion` and tested voice and speech entries
+names the catalog's own sections and what the code has, and the 0.5.0 CHANGELOG entry says as a
+Known limit that versions before 0.5.0 ignore the key (0.5.0 F3.3).
+README.md's Signing table names every Apple secret that `.github/workflows/release.yml` reads
+(0.5.0 F4.2). README.md's macOS line says that Intel Macs are not tested on real hardware, and the
+0.5.0 CHANGELOG entry carries that as a Known limit (0.5.0 F7.3). docs/dev/0.5.0/measurements.md
+(0.5.0 F8.1) has the How to measure steps and a table per measurement, M-A to M-F, with the same
+run columns, and says where M-A's speed is read: the gauge's tooltip under a reply. The Mac build's
+entitlements (0.5.0 A11: the microphone and nothing else), the hardened runtime they are needed for
+and the Info.plist's microphone sentence are checked against the configs, and so is what
+ARCHITECTURE.md and README.md say about them. SECURITY.md, ARCHITECTURE.md, README.md and the 0.5.0
+CHANGELOG entry say what Allow all asks after outside content and that it does not see what a
+script or a build does once it runs (0.5.0 A2.1).
 
     python3 -I scripts/docs_test.py
 
@@ -25,6 +38,7 @@ Standard library only.
 """
 
 import json
+import plistlib
 import re
 import unittest
 from pathlib import Path
@@ -1850,6 +1864,11 @@ class OwnerTryout(unittest.TestCase):
         with self.subTest("the short words list"):
             self.assertIn("### Short words Talk dropped", talk)
 
+    @staticmethod
+    def bundle_id() -> str:
+        """The app's bundle id, as src-tauri/tauri.conf.json gives it."""
+        return json.loads(read("src-tauri/tauri.conf.json"))["identifier"]
+
     def test_the_mac_update_check_starts_from_the_previous_release(self):
         """M10 asks whether an update brings the microphone prompt back, so it needs an Allow that
         the previous release (0.4.0) gave: the row clears the answer first, then installs 0.4.0.
@@ -1858,11 +1877,423 @@ class OwnerTryout(unittest.TestCase):
         with self.subTest("the row exists"):
             self.assertTrue(m10, "## Microphone checks needs an M10 row")
         with self.subTest("the answer is cleared, then 0.4.0 is installed"):
-            cleared = m10.find("tccutil reset Microphone io.github.sugarhappy8.harnessui")
+            cleared = m10.find(f"tccutil reset Microphone {self.bundle_id()}")
             previous = m10.find("0.4.0")
             self.assertTrue(0 <= cleared < previous, "M10 must clear the microphone answer, then install 0.4.0")
         with self.subTest("the signing check stays named"):
             self.assertIn("(F4)", m10)
+
+    def test_the_tccutil_commands_name_the_app_bundle_id(self):
+        """M5 and M10 both run tccutil on the app's bundle id. A different id clears nothing for the
+        installed app, so both rows must name the id that src-tauri/tauri.conf.json gives."""
+        command = f"tccutil reset Microphone {self.bundle_id()}"
+        checks = self.sections(read(self.PATH)).get("## Microphone checks", [])
+        for check in ("M5", "M10"):
+            with self.subTest(check):
+                self.assertIn(command, self.row(checks, check), f"{check} must run: {command}")
+
+
+class CatalogGuardDocs(unittest.TestCase):
+    """0.5.0 F3.3: what ARCHITECTURE.md 11 says about a catalog's `minAppVersion` and about tested
+    voice and speech entries is what the catalog and the code have. The line a person follows to
+    add a `tested` mark names catalog/models.json's own sections: the app ignores a key it does not
+    read, so a mark put under a wrong one would be dropped without a word. The functions and the
+    error code the `minAppVersion` line names are in the code, and the sentence it quotes is the one
+    the refusal shows. The 0.5.0 CHANGELOG entry says, under its Known limits, that versions before
+    0.5.0 take a catalog whatever it names, for the owner choosing the first one (OD-20)."""
+
+    SECTION = "## 11. Model manager and first run"
+    CODE = ("crates/models/src/catalog.rs", "src-tauri/src/hub.rs")
+
+    def bullet(self, start: str) -> str:
+        return paragraph(section(self.SECTION), start)
+
+    def test_the_tested_mark_line_names_the_catalogs_own_sections(self):
+        line = self.bullet("- *Tested voice and speech models (0.5.0).*")
+        named = re.search(r"A `([^`]+)` or `([^`]+)` entry", line)
+        self.assertIsNotNone(named, "ARCHITECTURE.md 11: the line names the two sections, as A `...` or `...` entry")
+        sections = list(json.loads(read("catalog/models.json")))
+        for key in named.groups():
+            with self.subTest(key):
+                self.assertIn(key, sections, f"ARCHITECTURE.md 11 names `{key}`, which is not a section of catalog/models.json")
+        self.assertEqual(sorted(named.groups()), ["dictation", "voices"], "ARCHITECTURE.md 11: the voice and the speech sections")
+        for rel in ("crates/models/src/voice.rs", "crates/models/src/dictate.rs"):
+            with self.subTest(rel):
+                self.assertIn("pub tested: Option<Tested>,", read(rel), f"{rel}: its entries carry the mark the line describes")
+
+    def test_the_min_app_version_line_names_what_the_code_has(self):
+        line = self.bullet("- *The oldest app a catalog is for (0.5.0).*")
+        code = "\n".join(read(rel) for rel in self.CODE)
+        names = [name for name in backticked(line) if re.fullmatch(r"[a-z]+(?:_[a-z]+)+", name)]
+        self.assertTrue(names, "ARCHITECTURE.md 11 names no function or code here, so this check would prove nothing")
+        for name in names:
+            with self.subTest(name):
+                self.assertRegex(
+                    code,
+                    rf'fn {re.escape(name)}\(|"{re.escape(name)}"',
+                    f"ARCHITECTURE.md 11 names `{name}`, which {' and '.join(self.CODE)} do not have",
+                )
+        quotes = re.findall(r'"([^"]+)"', line)
+        self.assertTrue(quotes, "ARCHITECTURE.md 11 quotes the sentence the refusal shows")
+        for quote in quotes:
+            with self.subTest(quote):
+                self.assertIn(f'"{quote}"', read("src-tauri/src/hub.rs"), f"ARCHITECTURE.md 11 quotes {quote!r}, which hub.rs does not say")
+        # The key as a catalog writes it: the signed catalog the Rust tests refuse names it so.
+        self.assertIn("`minAppVersion`", line)
+        self.assertIn('"minAppVersion"', read("crates/models/tests/fixtures/catalog/needs-newer-app.json"))
+
+    def test_the_0_5_0_changelog_says_versions_before_it_ignore_the_key(self):
+        heading = [line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.5.0 (")]
+        self.assertEqual(len(heading), 1, "CHANGELOG.md: one entry for 0.5.0")
+        entry = doc_section("CHANGELOG.md", heading[0])
+        self.assertIn("### Known limits", entry)
+        known = entry.split("### Known limits", 1)[1]
+        self.assertIn("**Versions before 0.5.0 don't check which harnessUI a catalog is for.**", known)
+        self.assertIn("harnessUI 0.4.1 and earlier still take a downloaded catalog that names a newer harnessUI", known)
+
+
+class SigningDocs(unittest.TestCase):
+    """0.5.0 F4.2: README.md's Signing table, where the owner reads which secrets to add, names
+    every Apple secret that the release workflow reads (it exports them when they are set). A
+    secret added to the workflow without a row, or a name dropped or renamed in the table,
+    fails here, and the failure names the secret."""
+
+    WORKFLOW = ".github/workflows/release.yml"
+    APPLE_SECRET = r"APPLE_[A-Z_]+"
+
+    @staticmethod
+    def signing_table() -> str:
+        """The rows of the table in README.md's `## Signing` section: its lines that start with `|`."""
+        lines = read("README.md").splitlines()
+        if lines.count("## Signing") != 1:
+            raise AssertionError(f"README.md: expected one heading '## Signing', found {lines.count('## Signing')}")
+        start = lines.index("## Signing") + 1
+        end = next((i for i in range(start, len(lines)) if lines[i].startswith("## ")), len(lines))
+        return "\n".join(line for line in lines[start:end] if line.startswith("|"))
+
+    def test_readme_names_every_apple_secret_the_workflow_reads(self):
+        read_by_workflow = set(re.findall(self.APPLE_SECRET, read(self.WORKFLOW)))
+        # A workflow that no longer names a secret this way would pass for nothing.
+        self.assertTrue(read_by_workflow, f"{self.WORKFLOW} names no APPLE_* secret, so this check would prove nothing")
+        table = self.signing_table()
+        self.assertTrue(table, "README.md's Signing section needs the table of secrets")
+        # Whole names: APPLE_CERTIFICATE is not named by a row that has only APPLE_CERTIFICATE_PASSWORD.
+        named = set(re.findall(self.APPLE_SECRET, table))
+        for name in sorted(read_by_workflow):
+            with self.subTest(name):
+                self.assertIn(name, named, f"README.md's Signing table must name {name}, which {self.WORKFLOW} reads")
+
+
+class MacEntitlements(unittest.TestCase):
+    """0.5.0 A11 (F4.1, moved forward as a Talk fix): the Mac app runs with the hardened runtime
+    even while it is ad-hoc signed (Tauri's default), and under it macOS refuses the microphone,
+    without asking, to a program whose signature lacks the audio-input entitlement. So the Mac
+    build signs with src-tauri/entitlements.plist, which asks for the microphone and nothing
+    else; the Info.plist keeps the sentence macOS asks with; no config turns the hardened runtime
+    off; and ARCHITECTURE.md and README.md say so. ARCHITECTURE.md names the check of the built
+    bundle (scripts/fetch_llama.py), and SECURITY.md and the 0.5.0 CHANGELOG say that the engines
+    beside the app carry the entitlement too. Any other entitlement (a camera, say) is added on
+    purpose, with these tests."""
+
+    ENTITLEMENTS = "src-tauri/entitlements.plist"
+    MAC_CONFIG = "src-tauri/tauri.macos.conf.json"
+    MICROPHONE = "com.apple.security.device.audio-input"
+    SIDECARS = ("binaries/llama-server", "binaries/llama-fit-params", "binaries/sd-cli")
+
+    @staticmethod
+    def plist(rel: str) -> dict:
+        with (ROOT / rel).open("rb") as f:
+            return plistlib.load(f)
+
+    def test_the_entitlements_file_asks_for_the_microphone_only(self):
+        self.assertTrue((ROOT / self.ENTITLEMENTS).is_file(), f"{self.ENTITLEMENTS} is missing")
+        self.assertEqual(self.plist(self.ENTITLEMENTS), {self.MICROPHONE: True})
+
+    def test_the_mac_config_points_at_it(self):
+        bundle = json.loads(read(self.MAC_CONFIG)).get("bundle", {})
+        entitlements = bundle.get("macOS", {}).get("entitlements")
+        self.assertEqual(entitlements, "entitlements.plist", f"{self.MAC_CONFIG}: bundle.macOS.entitlements")
+        # Tauri runs the bundler in src-tauri, so the path is read from there.
+        self.assertTrue((ROOT / "src-tauri" / entitlements).is_file())
+        for sidecar in self.SIDECARS:
+            with self.subTest(sidecar):
+                self.assertIn(sidecar, bundle.get("externalBin", []), f"{self.MAC_CONFIG}: bundle.externalBin")
+
+    def test_no_config_turns_the_hardened_runtime_off(self):
+        configs = sorted((ROOT / "src-tauri").glob("tauri*.conf.json"))
+        self.assertIn(ROOT / self.MAC_CONFIG, configs)
+        for config in configs:
+            with self.subTest(config.name):
+                mac = json.loads(config.read_text(encoding="utf-8")).get("bundle", {}).get("macOS", {})
+                self.assertIs(mac.get("hardenedRuntime", True), True, f"{config.name}: bundle.macOS.hardenedRuntime")
+
+    def test_the_info_plist_keeps_the_sentence_macos_asks_with(self):
+        sentence = self.plist("src-tauri/Info.plist").get("NSMicrophoneUsageDescription", "")
+        self.assertTrue(sentence.strip(), "src-tauri/Info.plist: NSMicrophoneUsageDescription; without it macOS never asks")
+
+    def test_7_12_says_the_mac_build_needs_the_entitlement_today(self):
+        bullet = paragraph(section("### 7.12 Speaking instead of typing (0.4.0)"), "- **The microphone's permission**")
+        for words in (f"`{self.MICROPHONE}`", f"`{self.ENTITLEMENTS}`", "hardened runtime", "ad-hoc"):
+            with self.subTest(words):
+                self.assertIn(words, bullet)
+        self.assertNotIn("A later Developer ID build", bullet, "the ad-hoc build already needs the entitlement")
+
+    def test_the_readme_says_where_to_turn_the_microphone_on_on_a_mac(self):
+        identifier = json.loads(read("src-tauri/tauri.conf.json"))["identifier"]
+        text = doc_section("README.md", "## Speaking instead of typing")
+        for words in ("System Settings → Privacy & Security → Microphone", f"`tccutil reset Microphone {identifier}`"):
+            with self.subTest(words):
+                self.assertIn(words, text)
+
+    def engines(self) -> list[str]:
+        """The programs Tauri signs beside the app, by name: the Mac config's externalBin."""
+        return [Path(sidecar).name for sidecar in json.loads(read(self.MAC_CONFIG))["bundle"]["externalBin"]]
+
+    def test_7_12_names_the_check_of_the_built_bundle(self):
+        # The built app is checked, not only the config: a Tauri change that stopped signing an
+        # ad-hoc build with the entitlements would otherwise go unseen, as 0.4.1's lack did.
+        bullet = paragraph(section("### 7.12 Speaking instead of typing (0.4.0)"), "- **The microphone's permission**")
+        self.assertIn("`scripts/fetch_llama.py check-macos-app`", bullet)
+        check = read("scripts/fetch_llama.py").split("def check_macos_app(", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn("check_macos_entitlements(app)", check, "check_macos_app no longer checks the entitlements")
+
+    def test_security_says_the_engines_beside_the_mac_app_carry_it_too(self):
+        text = doc_section("SECURITY.md", DictationDocs.PARTS["SECURITY.md"])
+        for words in (f"`{self.MICROPHONE}`", "hardened runtime", "without macOS asking", *self.engines()):
+            with self.subTest(words):
+                self.assertIn(words, text)
+
+    def test_the_0_5_0_changelog_says_the_engines_carry_it_too(self):
+        heading = [line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.5.0 (")]
+        self.assertEqual(len(heading), 1, "CHANGELOG.md: one entry for 0.5.0")
+        known = doc_section("CHANGELOG.md", heading[0]).split("### Known limits", 1)[-1]
+        limit = [line for line in known.split("- **") if line.startswith("The engines beside the Mac app")]
+        self.assertEqual(len(limit), 1, "CHANGELOG.md 0.5.0: one Known limit about the engines beside the Mac app")
+        for engine in self.engines():
+            with self.subTest(engine):
+                self.assertIn(f"`{engine}`", limit[0])
+
+
+class IntelKnownLimit(unittest.TestCase):
+    """0.5.0 F7.3: OD-34 is unanswered, so the Intel half of the Mac build is kept and its Known
+    limit stands. README.md's macOS line says Intel Macs are not tested on real hardware, and the
+    0.5.0 CHANGELOG entry carries the same limit under its Known limits."""
+
+    def test_the_readme_says_intel_is_untested(self):
+        line = paragraph(read("README.md").splitlines(), "- **macOS:** macOS 13.3")
+        self.assertIn("Intel", line)
+        self.assertIn("not tested", line)
+
+    def test_the_0_5_0_changelog_carries_the_intel_known_limit(self):
+        heading = [line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.5.0 (")]
+        self.assertEqual(len(heading), 1, "CHANGELOG.md: one entry for 0.5.0")
+        entry = doc_section("CHANGELOG.md", heading[0])
+        self.assertIn("### Known limits", entry)
+        known = entry.split("### Known limits", 1)[1]
+        self.assertIn("**Intel Macs are not tested on real hardware.**", known)
+        self.assertIn("an Intel Mac without AVX2 cannot run the bundled engine.", known)
+
+
+class AllowAllStatesItsLimits(unittest.TestCase):
+    """0.5.0 A2.1: after outside content in the turn, Allow all asks only for a command line
+    that shows the network (rule 8 in crates/policy/src/allow_all.rs); a script the model
+    wrote, a package install or a build runs without a card
+    (`rule8_plain_local_commands_are_allowed_also_after_untrusted_content`). SECURITY.md,
+    ARCHITECTURE.md and README.md say so instead of promising that sending data out asks."""
+
+    KEY = "It does not see what a script or a build does once it runs"
+    GAP = "a script the model wrote, `npm install`, `make` or `cargo test` can still send data out without a card"
+    STILL_ASKS = "a command that names a network program, a web address or a share"
+    OVERPROMISE = "and so does sending data out"
+
+    def test_allow_all_states_its_limits(self):
+        bullet = spec_bullet("SECURITY.md", "- **Allow all** (0.0.4)")
+        self.assertIn(self.KEY, bullet)
+        self.assertIn(self.GAP, bullet)
+        self.assertIn(flat(self.ADDRESS_USER), flat(bullet))
+        self.assertIn("not a sandbox", bullet)
+        # The summary no longer says, without limits, that sending data out asks.
+        self.assertNotIn("sending data out", bullet)
+        self.assertNotIn(self.OVERPROMISE, flat(read("SECURITY.md")))
+
+    def test_architecture_limits_say_the_same(self):
+        limits = paragraph(architecture(), "Limits to state plainly (1.4):")
+        self.assertIn(self.KEY, limits)
+        self.assertIn(self.GAP, limits)
+        self.assertIn(self.STILL_ASKS, limits)
+        # The rule 8 row is `cargo test --workspace`; the list of what asks is not the whole list.
+        self.assertIn("`cargo test --workspace`", limits)
+        self.assertIn("the terminal commands that also ask include", limits)
+        # The three outcomes of Allow all: the second one is about the `network` fact, not
+        # about every action that can send data out (a script run can, and gets no card).
+        self.assertNotIn("an action that can send data out", flat(read("ARCHITECTURE.md")))
+        outcomes = paragraph(architecture(), "- an action its describer marks as able to reach the network")
+        self.assertIn("(D9)", outcomes)
+
+    def test_security_d9_paragraph_is_about_ask_first(self):
+        text = flat(read("SECURITY.md"))
+        start = text.index("**It can use permissions you already granted.**")
+        d9 = text[start : text.index("## Approvals", start)]
+        self.assertIn("In Ask first, once a turn has read untrusted content, every outbound action asks again", d9)
+        self.assertIn("What Allow all asks is in", d9)
+
+    def test_security_says_when_a_turn_ends(self):
+        bullet = spec_bullet("SECURITY.md", "- **Allow all** (0.0.4)")
+        self.assertIn("a turn lasts until you send your next message", bullet)
+
+    def test_readme_does_not_promise_more(self):
+        line = paragraph(read("README.md").splitlines(), "- **Allow all (0.0.4).**")
+        self.assertNotIn(self.OVERPROMISE, line)
+        self.assertIn(self.GAP, line)
+
+    # What counts as a web address: a word of its own that holds `://`. A word that starts
+    # with `-` is read as an option (`flag_name` in allow_all.rs) before the address test, so
+    # `--url=https://example.com` gets no card; the docs must not promise one.
+    ADDRESS_USER = (
+        "a network program, a share, or a web address written with `://` as a word of its own "
+        "(an address inside an option such as `--url=https://...` is not seen)"
+    )
+    ADDRESS_ARCH = "a web address is a word that holds `://` and does not start with `-`"
+    OPTION_ARCH = "`--url=https://example.com` is read as an option and does not ask"
+    OLD_ADDRESS = "an address written with `://`, such as `https://`"
+
+    def test_the_address_note_names_the_option_case(self):
+        security = flat(spec_bullet("SECURITY.md", "- **Allow all** (0.0.4)"))
+        readme = paragraph(read("README.md").splitlines(), "- **Allow all (0.0.4).**")
+        for name, text in (("SECURITY.md", security), ("README.md", readme)):
+            with self.subTest(doc=name):
+                self.assertIn(self.ADDRESS_USER, text)
+                # The note sits next to "web address", not after "a share".
+                self.assertNotIn(self.OLD_ADDRESS, text)
+        limits = paragraph(architecture(), "Limits to state plainly (1.4):")
+        self.assertIn(self.ADDRESS_ARCH, limits)
+        self.assertIn(self.OPTION_ARCH, limits)
+        self.assertNotIn("a web address is a word that holds `://` (", limits)
+        known = flat(read("CHANGELOG.md"))
+        self.assertIn("or a web address written as a word of its own", known)
+
+    def test_the_names_the_limits_cite_are_in_the_code(self):
+        limits = paragraph(architecture(), "Limits to state plainly (1.4):")
+        code = read("crates/policy/src/allow_all.rs")
+        for name in ("NETWORK_PROGRAMS", "GIT_NETWORK"):
+            with self.subTest(name=name):
+                self.assertIn(f"`{name}`", limits)
+                self.assertRegex(code, rf"(?m)^const {name}: &\[&str\] =")
+        # The option test comes before the address test: a word starting with `-` is a flag.
+        self.assertIn("if let Some(rest) = arg.strip_prefix('-')", code)
+        test = "rule8_plain_local_commands_are_allowed_also_after_untrusted_content"
+        self.assertIn(f"`{test}`", limits)
+        tests = read("crates/policy/src/allow_all/tests.rs")
+        found = re.search(rf"fn {test}\(\) \{{(.*?)\n\}}\n", tests, re.S)
+        self.assertIsNotNone(found, f"allow_all/tests.rs: no fn {test}")
+        body = found.group(1)
+        # Every command the paragraph says that test holds is one of its rows.
+        for row in ("python script.py", "./run.sh", "npm install", "pip install requests",
+                    "npx vitest run", "make", "cargo test --workspace"):
+            with self.subTest(row=row):
+                self.assertIn(f"`{row}`", limits)
+                self.assertIn(f'"{row}"', body)
+        self.assertIn("(`./tool`)", limits)
+        security = flat(spec_bullet("SECURITY.md", "- **Allow all** (0.0.4)"))
+        self.assertIn("using tools from added servers", security)
+
+    def test_architecture_13_5_d9_is_about_ask_first(self):
+        text = paragraph(architecture(), "**It can use permissions already granted.**")
+        self.assertIn("In Ask first, D9 closes the common routes: after untrusted content enters a turn, outbound actions ask.", text)
+        self.assertIn("Allow all asks only what its describers mark as `network` (13.3 above).", text)
+        self.assertNotIn(". D9 closes the common routes", text)
+
+    def test_the_0_5_0_changelog_states_the_gap(self):
+        heading = [line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.5.0 (")]
+        self.assertEqual(len(heading), 1, "CHANGELOG.md: one entry for 0.5.0")
+        entry = doc_section("CHANGELOG.md", heading[0])
+        self.assertIn("### Known limits", entry)
+        known = entry.split("### Known limits", 1)[1]
+        self.assertIn("**Allow all does not see what a script or a build does once it runs.**", known)
+        self.assertIn(self.GAP, known)
+        # Neither old sentence said "always"; the entry says how the limit is known.
+        self.assertNotIn("always asks", known)
+        self.assertIn("nobody has run it in the app yet", known)
+
+
+class MeasurementsSheet(unittest.TestCase):
+    """0.5.0 F8.1: the measurements sheet (docs/dev/0.5.0/measurements.md) has the How to measure
+    steps and one table per measurement, M-A to M-F. Each table has the run columns (Run 1, Run 2,
+    Run 3, Median), the lowest and highest, the app version, the model and the setting, and each
+    section names the machine block that scripts/owner_facts.py prints. M-A reads the speed from
+    the gauge's tooltip under a reply. Structure only: the numbers the owner writes are never
+    read."""
+
+    PATH = "docs/dev/0.5.0/measurements.md"
+    MEASUREMENTS = ("M-A", "M-B", "M-C", "M-D", "M-E", "M-F")
+    RUNS = ("Run 1", "Run 2", "Run 3", "Median")
+    COLUMNS = ("App version", "Model", "Setting", "Lowest", "Highest")
+    STEPS = ("close other apps", "plug the laptop in", "load fully", "warm-up run", "three runs")
+
+    @staticmethod
+    def sections(text: str) -> dict[str, list[str]]:
+        """Each `## ` heading with the lines under it, up to the next `## ` heading."""
+        found: dict[str, list[str]] = {}
+        heading = None
+        for line in text.splitlines():
+            if line.startswith("## "):
+                heading = line
+                found[heading] = []
+            elif heading is not None:
+                found[heading].append(line)
+        return found
+
+    def test_the_sheet_has_every_measurement(self):
+        self.assertTrue((ROOT / self.PATH).is_file(), f"{self.PATH} is missing")
+        sections = self.sections(read(self.PATH))
+        with self.subTest("How to measure"):
+            heading = [h for h in sections if h == "## How to measure"]
+            self.assertEqual(len(heading), 1, f"{self.PATH}: one heading '## How to measure'")
+            steps = flat("\n".join(sections[heading[0]])).lower()
+            for step in self.STEPS:
+                self.assertIn(step, steps, f"How to measure must say to: {step}")
+        texts: dict[str, str] = {}
+        for measurement in self.MEASUREMENTS:
+            with self.subTest(measurement):
+                heading = [h for h in sections if h.startswith(f"## {measurement} ")]
+                self.assertEqual(len(heading), 1, f"{self.PATH}: one heading '## {measurement} ...'")
+                lines = sections[heading[0]]
+                texts[measurement] = flat("\n".join(lines))
+                header = next((line for line in lines if line.startswith("|") and self.RUNS[0] in line), "")
+                cells = [cell.strip() for cell in header.strip().strip("|").split("|")]
+                start = cells.index(self.RUNS[0]) if self.RUNS[0] in cells else -1
+                found = cells[start : start + len(self.RUNS)] if start >= 0 else []
+                self.assertEqual(found, list(self.RUNS), f"{measurement}: the table's columns must be {self.RUNS}")
+                for column in self.COLUMNS:
+                    self.assertIn(column, cells, f"{measurement}: the table needs a {column} column")
+                self.assertIn("owner_facts.py", texts[measurement], f"{measurement}: name the machine block")
+        with self.subTest("M-A reads the speed from the gauge's tooltip"):
+            for word in ("gauge", "tooltip"):
+                self.assertIn(word, texts.get("M-A", ""), f"M-A must say where the speed is read: {word}")
+
+    CHAT_ROWS = ("M-A", "M-B", "M-C", "M-F")
+
+    def test_every_chat_row_says_thinking_is_off(self):
+        """A chat whose model can think has Thinking on, and Talk speaks through the open chat. So
+        each chat row (M-A, M-B, M-C, M-F) says in its set-up to turn Thinking off, and writes
+        thinking off in the Setting cell of every row. Otherwise a thinking model's hidden reasoning
+        is timed as speed (M-A, M-C) or as the wait for the first spoken word (M-F)."""
+        sections = self.sections(read(self.PATH))
+        for measurement in self.CHAT_ROWS:
+            with self.subTest(measurement):
+                heading = [h for h in sections if h.startswith(f"## {measurement} ")]
+                self.assertEqual(len(heading), 1, f"{self.PATH}: one heading '## {measurement} ...'")
+                lines = sections[heading[0]]
+                set_up = flat("\n".join(line for line in lines if not line.startswith("|")))
+                self.assertRegex(set_up.lower(), r"thinking:? off", f"{measurement}: the set-up must turn Thinking off")
+                header = next((line for line in lines if line.startswith("|") and self.RUNS[0] in line), "")
+                cells = [cell.strip() for cell in header.strip().strip("|").split("|")]
+                setting = cells.index("Setting")
+                rows = [line for line in lines if line.startswith("|") and "---" not in line and self.RUNS[0] not in line]
+                self.assertTrue(rows, f"{measurement}: the table has rows")
+                for row in rows:
+                    cell = [part.strip() for part in row.strip().strip("|").split("|")][setting]
+                    self.assertIn("thinking off", cell.lower(), f"{measurement}: a row's Setting must say thinking off: {row}")
 
 
 if __name__ == "__main__":

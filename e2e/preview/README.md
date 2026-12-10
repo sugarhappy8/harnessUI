@@ -199,7 +199,8 @@ the box's place. The page has no microphone, so only "needs" is driven through t
 `?dictate=none&voice=none` and the Talk button list the speech model and a voice model, each with
 Download. The phases after it are set in the store as Talk would set them, with nothing listening:
 `__preview.showTalk(phase)` (`listening`, `hearing`, `turning`, `thinking`, `speaking`,
-`waiting`, `paused`, `failed` for a pause with a reason, or `checking`); End ends it.
+`waiting`, `paused`, `failed` for a pause with a reason, `checking`, or `notCaught` for listening
+with "I didn't catch that" in place of the line, 0.5.0 A8.1); End ends it.
 `__preview.useTalk` is the store. The `t-*` screens of `shoot.mjs` take the button and each phase
 at 1200x800, 1024x768 and 720x480, with motion on (the circle at its size for the level), and
 `t-hearing-still-*` with reduced motion (colour only): `--only 't-*'`.
@@ -221,6 +222,14 @@ Chromium on a Mac says `MacIntel` by itself. No other screen sets it. The init s
 only what the page reads; the fonts and the window are the host's, so a Mac shot shows the Mac's
 words and keys, not how a real Mac draws them.
 
+## Refresh catalog refused (0.5.0)
+
+`?catalog=newer-app`: *Settings → General → Model catalog → Refresh catalog* finds a release whose
+catalog is made for a newer harnessUI, and the notice under the button says so, as the backend
+refuses it. Left out, Refresh catalog answers that the catalog is up to date. The
+`f3-catalog-newer-app-*` screens of `shoot.mjs` take the notice at 1200x800, 1024x768 and
+720x480: `--only 'f3-catalog-*'`.
+
 ## Run it
 
 From the repo, with `node_modules` installed:
@@ -240,7 +249,7 @@ After each screen the script records the **commands the mock did not answer**, w
 scrolls **sideways** (`document.scrollingElement.scrollWidth > innerWidth`), and the **body
 share**: the share of visible text characters set at 14 px or more. It prints them as a table.
 With `--strict` it exits 1 on an unanswered command, any sideways scroll, or a body share under
-0.5 on a Studio screen (every screen but `i`, `i2` and `x1`-`x3`): design 10.4, "at least half
+0.5 on a Studio screen (every screen but `i`, `i2` and `x1`-`x4`): design 10.4, "at least half
 of each screen's text is at body size" and "the 900x650 narrow window must not scroll sideways".
 
 Playwright is not a dependency: `shoot.mjs` loads a global install with its Chromium, or the
@@ -283,7 +292,7 @@ sheet's foot, with the file read · `q` the model sheet at 900x650 (a full-heigh
 `z1`, `z2` first use (empty, the model sheet) · `z3` no model on this computer and none that fits
 (`?empty=1&fits=0`): *Get models* (Task U9) · `z4` first use's button, which opens the model that fits in
 its detail panel (Task U9) · `z5` the Video tab with picture models installed and no video model
-(`?empty=1&pictures=1`): "No video models on this computer yet" (U9 fix round 1) · `x1` chat, `x2` chat model menu, `x3` Models dialog (for comparison).
+(`?empty=1&pictures=1`): "No video models on this computer yet" (U9 fix round 1) · `x1` chat, `x2` chat model menu, `x3` Models dialog (for comparison) · `x4-720` (file `x4-models-dialog-720`), `x4-1200` and `x4-1024`: the Models dialog at each size, its title and Close models on screen (A4), run with `--only 'x4-*'`.
 
 ## Updating it for a redesign
 
