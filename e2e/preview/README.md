@@ -239,6 +239,15 @@ refuses it. Left out, Refresh catalog answers that the catalog is up to date. Th
 `f3-catalog-newer-app-*` screens of `shoot.mjs` take the notice at 1200x800, 1024x768 and
 720x480: `--only 'f3-catalog-*'`.
 
+## The Panel's Artifacts tab (0.5.0)
+
+`?artifacts=1`: the Panel's Artifacts tab holds documents (`mock/artifacts.ts`): "Refactor the download
+queue" has three, with versions to step through, and "Lisbon in March" has two. Left out, the tab
+says nothing has been made yet, as it always did. The `b21-artifacts-*` screens of `shoot.mjs` open
+the Panel, open the second artifact, go to the Task tab and back to Artifacts, and take the tab at
+1200x800, 1024x768 and 720x480: `--only 'b21-*'`. The tab remembers what was open, so the second
+artifact is still open (before 0.5.0 it came back on the first).
+
 ## Run it
 
 From the repo, with `node_modules` installed:
