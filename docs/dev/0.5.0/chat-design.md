@@ -2476,6 +2476,14 @@ if (away && open) setOpen(false); // before the return, as ChatView.tsx:569-576 
   anywhere in `src`. The render-time line passes lint and `tsc` (checked in a scratch copy, as was
   the effect above), so no disable is needed. Closing sets only `open`; the mark was written
   already.
+- **A switch to Studio or Voice.** The chat stays mounted under them, hidden (`App.tsx` draws it
+  with `hidden`), and the card is in a portal, so hiding the chat would not hide the card. What
+  closes it is the switch itself: a press on whatever switches the view is a press outside, and
+  the keys and events that open Studio or Voice send the keyboard to Studio's prompt or Voice's
+  text box on the next frame (`focusStudioPrompt`, `focusVoiceText`), which is a focus outside.
+  The chat is also the view at every start (`useStudio`'s `view` begins as `"chat"` and nothing
+  saves it), so the card opens on a chat that is on screen. Read in `App.tsx` and
+  `store/studio.ts`, not run: the hand checks at the end of this block include it.
 - **Where.** `Popover.Root` with `open` and `onOpenChange={setOpen}` (Esc, and a press or focus
   elsewhere, close the card only through it), a `Popover.Anchor virtualRef={target}` (no element
   is added to the row; `target` is the Dictate button, passed with a `ref` prop: MicButton takes
@@ -3100,13 +3108,14 @@ same size, as in 0.4.1 (Risks 20), nothing clipped; the hint on one line at 720x
 folded, in Ask first, Allow all and Full access, and on two lines with the Panel open, the end part
 whole in both; Dictate keeping its place while recording (click it, then click it again without
 moving the pointer); the tip showing once on a fresh start, closing with Got it, with Esc and with a
-click, and staying closed after the app is restarted, and not showing while Talk is on; Windows
-Voice Access and macOS Voice Control saying "Click Dictate", "Click Talk" and "Click Attach"; NVDA
-and VoiceOver reading the three names, the recording and working names and the tip (Risks 14); the
-keyboard after Got it, on Windows and on the Mac (type a letter: it should land in the box; WebKit
-does not focus a button that is pressed, Risks 19); Allow all on one line at 720x480 with the list
-folded, which has only about 5 px to spare on each side here: the end part must be whole, and the
-Enter part may lose its last letters to an ellipsis (Risks 16); the smallest window at 150%: icons,
-the hint on two lines or left out while the box says it cannot send, and, on a first start, the tip
-inside the window (Risks 18); and the mention picker over the header at 720x480 on the Mac (Risks
-12).
+click, and staying closed after the app is restarted, and not showing while Talk is on; the card
+gone, with nothing left over Studio or Voice, when the person switches to either with it open, by
+key and by click; Windows Voice Access and macOS Voice Control saying "Click Dictate", "Click Talk"
+and "Click Attach"; NVDA and VoiceOver reading the three names, the recording and working names and
+the tip (Risks 14); the keyboard after Got it, on Windows and on the Mac (type a letter: it should
+land in the box; WebKit does not focus a button that is pressed, Risks 19); Allow all on one line at
+720x480 with the list folded, which has only about 5 px to spare on each side here: the end part
+must be whole, and the Enter part may lose its last letters to an ellipsis (Risks 16); the smallest
+window at 150%: icons, the hint on two lines or left out while the box says it cannot send, and, on
+a first start, the tip inside the window (Risks 18); and the mention picker over the header at
+720x480 on the Mac (Risks 12).
