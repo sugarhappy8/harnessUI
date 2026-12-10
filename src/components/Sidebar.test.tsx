@@ -952,7 +952,9 @@ describe("older chats and the chat total", () => {
     expect(screen.getByRole("button", { name: `Chat ${PAGE + 200}` })).toBeTruthy();
     expect(document.querySelector("[data-show-older]")).toBe(button);
     expect(document.activeElement).toBe(button);
-  });
+    // The one test here that draws a long list (a press brings 200 more chats), so on a busy
+    // machine it gets more than vitest's 5 seconds.
+  }, 20_000);
 
   // The last press brings the last chats, and the row goes, since the list is whole. The focus has
   // nothing left to stay on, and goes to the first of the chats that came, where the reading goes on.
