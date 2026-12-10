@@ -3029,6 +3029,7 @@ mod tests {
             prompt_tokens: None,
             completion_tokens: None,
             tokens_per_second: None,
+            thinking_ms: None,
             error: None,
             search_text: String::new(),
             created_at: 0,

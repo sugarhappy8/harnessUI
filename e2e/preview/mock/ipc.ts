@@ -26,6 +26,7 @@ import {
   zimageDownload,
 } from "./data";
 import { pictureBytes } from "./pictures";
+import { getArtifact, listArtifacts, notFound as artifactNotFound } from "./artifacts";
 import { answerApproval, chatFor, resolveMentions, searchMentions, stopReply, writeReply } from "./chats";
 import type { MentionInput } from "../../../src/lib/types";
 import { type ChecksMode, compareFacts, fileChecksFor, INSTALLED_CANT_OPEN, recommendedList, repoViewFor, searchPage } from "./chatModels";
@@ -114,6 +115,10 @@ const dropped = new URLSearchParams(location.search).get("dropped") === "1";
  *  a release whose catalog is made for a newer harnessUI, and refuses it as `hub.rs`
  *  (`refused_refresh`) does. Left out, the release's catalog is the one the app has. */
 const catalogFlag = new URLSearchParams(location.search).get("catalog");
+/** `?artifacts=1` (0.5.0 B21.2): the Panel's Artifacts tab holds documents. The first chat ("Refactor
+ *  the download queue") has three, with versions to step through, and "Lisbon in March" has two
+ *  (mock/artifacts.ts). Left out, the tab says nothing has been made yet, as it always did. */
+const artifacts = new URLSearchParams(location.search).get("artifacts") === "1";
 const uninstalled = LOCAL_MODELS.recommended.map((e) => ({ ...e, installed: false }));
 
 const state = {
@@ -1318,10 +1323,13 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return { state: "proven" };
     case "list_sources":
       return [];
-    // The panel beside the chat, one answer per tab: no artifacts and no task yet, no pinned
-    // instructions, and what the next request would hold.
+    // The panel beside the chat, one answer per tab: no artifacts (unless `?artifacts=1`) and no
+    // task yet, no pinned instructions, and what the next request would hold.
     case "list_artifacts":
-      return [];
+      return artifacts ? listArtifacts(Number(a.chatId)) : [];
+    case "get_artifact":
+      if (!artifacts) throw artifactNotFound("artifact");
+      return getArtifact(Number(a.chatId), Number(a.id), a.version === null || a.version === undefined ? null : Number(a.version));
     case "get_task":
       return null;
     case "list_pins":
