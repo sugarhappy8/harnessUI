@@ -222,7 +222,7 @@ export function Installed(props: { onClose: () => void }) {
             <FolderOpen size={12} aria-hidden /> Change folder
           </button>
           <button type="button" className="underline" onClick={() => void importFile()}>
-            Import a GGUF file…
+            {INSTALLED_WORDS.addFile}
           </button>
         </div>
       </div>

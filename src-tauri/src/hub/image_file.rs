@@ -645,7 +645,7 @@ pub async fn attach(
     save(store, &rec, &stored).await
 }
 
-/// "Look for an image file" in Models → Installed, for a model whose repository's image
+/// "Add picture reading" in Models → Installed, for a model whose repository's image
 /// files the app has not seen (downloaded before 0.0.7), and right after its image file
 /// could not be read (0.0.7 review M2: never by itself otherwise). Asks Hugging Face for
 /// the repository's listing (reused for ten minutes like Browse's), saves its image files on

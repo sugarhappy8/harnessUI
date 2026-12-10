@@ -267,8 +267,12 @@ export const IMAGE_FILE_WORDS = {
   download: "Download the image file",
   downloadAnother: "Download another image file",
   downloadAgain: "Download the image file again",
-  look: "Look for an image file",
-  looking: "Looking for an image file…",
+  /** [0.5.0 B18.2] The button for a model whose repository has not been asked yet. */
+  look: "Add picture reading",
+  /** [0.5.0 B18.2] While it looks: in place of the button and its line. */
+  looking: "Looking for picture reading…",
+  /** [0.5.0 B18.2] The one line under the button: what it does. */
+  lookWhy: "Looks in the model's repository for the small file that lets it read pictures.",
   noOther: "Its repository has no other image file.",
   none: "Its repository has no image file.",
   /** After the download: for the model loaded now, and for one that is not. */
