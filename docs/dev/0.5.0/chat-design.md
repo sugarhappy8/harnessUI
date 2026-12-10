@@ -759,3 +759,636 @@ status chip, NVDA or VoiceOver names of the icon-only approval chip and the stat
 start at 1200x800 that shows the chat list (the window is created hidden, `src-tauri/src/lib.rs:905`;
 `listFitsWindow` treats a width of 0 as wide in case the page reads it before the window shows),
 and the Linux probe.
+
+---
+
+## B3. One clear next step when something is wrong
+
+Sub-tasks in 0.5.0: B3.1 the not-loaded card, B3.2 middle-cut model names, B3.3 the too-long chat
+as a notice, B3.4 one main button in the chat column. B6 (what the model is doing while you wait)
+and B11 (the model menu) reuse ModelGate and the middle cut later; neither is designed here.
+
+### Problem
+
+A chat whose model is not loaded says so four times. The header chip names the model (grey dot),
+the header line beside it says "Not loaded · Load", a row above the box says "gemma-4-12b… is not
+loaded." with two bordered buttons of the same weight ("Load gemma-4-12b…" and "Continue with
+Qwen3-8B…"), and the box's placeholder says "gemma-4-12b… is not loaded. Use a button above." After
+Unload to free memory the placeholder points elsewhere again ("Choose Load at the top"). Nothing
+tells the person which of the three Loads to press.
+
+A long file name ends in an ellipsis in the header chip, which hides the part that tells two files
+of one model apart (`…-Q4_K_M.gguf` against `…-Q5_K_M.gguf`).
+
+A chat that no longer fits the model's memory shows a red alert, although nothing broke: the app
+stopped on purpose. Under the reply, after its tool cards and its Regenerate row, come three
+bordered buttons of equal weight (Model settings, Summarise and continue in a new chat, Start a
+new chat), so the step that keeps the work going looks no different from the others.
+
+### Today
+
+- **ModelGate** (`src/components/ModelGate.tsx:23-66`): rendered by ChatView under the column, just
+  above the box and outside the scroller (`src/components/ChatView.tsx:980`; the scroller is
+  `:747-753`, `data-chat-scroller` at `:750`). It shows when the chat is on a local model, a
+  runtime exists, the file can be opened and no switch is on its way (`:28`), and either nothing is
+  loaded (`state === "stopped"`, `:30`) or another model is ready, starting or failed (`:31-34`).
+  It is a plain row (`:42-48`, `role="group"`, `aria-label` "Model for this chat",
+  `data-model-gate`): the sentence `g.notLoaded(name)` (`:49`), a `PANEL_BUTTON` `g.load(name)`
+  with the tooltip `g.loadHint(name)` calling `pickModel(modelRef)` (`:50-52`), and, when another
+  model is ready or starting, a second `PANEL_BUTTON` `g.continueWith(keep)` calling
+  `pickModel(\`local:${keep}\`)` (`:53-62`). The tooltip `loadHint` says the loaded model is
+  unloaded, also when nothing is loaded.
+- **Words** (`src/lib/words.ts`): `CHAT_WORDS.modelGate` at `:2003-2011` (`group`, `notLoaded`,
+  `load`, `loadHint`, `continueWith`, `continueHint`); `notLoadedBox` at `:2013`; `tooLong` at
+  `:2017-2025`; `loadFailed`, `loadAgain`, `loadAnother` at `:1972-1977`.
+- **The box's placeholder** (`ChatView.tsx:452-503`, shown at `src/components/Composer.tsx:689`):
+  - another model ready, starting or failed (`otherModel`, `:445-451`): `CHAT_WORDS.notLoadedBox
+    (name)` (`:478-482`);
+  - stopped after Unload to free memory: a literal "The model was unloaded to free memory. Choose
+    Load at the top to load it again." (`:484-487`);
+  - the chat's own model failed: `CHAT_WORDS.loadFailed(...)` with the failure's next step, else
+    "Choose Try again at the top." or "Choose another model at the top." (`:490-493`). ModelGate
+    does not show then (the runtime holds this chat's model), and the header keeps Try again or
+    Choose another model;
+  - the fallback for a local model that is not ready (`:494-497`): "The model is not loaded. Pick
+    it again from the list above." It is reached when nothing was ever loaded (`stopped` with no
+    `unloadedPath`, where ModelGate does show), while a model unloads (`stopping`, where it does
+    not) and before the first runtime status (`runtime` null, where it does not).
+  - `talkChatFix` is set beside each (`:482`, `:486`, `:493`, `:496`); Talk's own Load button
+    calls `pickModel` itself (`src/components/talk/TalkPanel.tsx:282-303`), not the header's.
+- **RuntimeIndicator's not-loaded branch** (`src/components/RuntimeIndicator.tsx:583-663`): the
+  state words ("Not loaded", "Unloaded to free memory", or a can't-open reason, `:590-595`), hidden
+  under `@max-xl` (`:596`); with another model ready they are the words of the Model menu's
+  `MORE_BUTTON` (`:602-626`; the one item unloads that model); then "·" and Load, or Choose another
+  model for a file this version can't open (`:630-648`). The line's wrapper carries `title=
+  {stateWords}` (`:601`), which the Linux probe finds as `[title="Not loaded"]`. With a change
+  waiting, the waiting line and its Cancel go under it (`:651-662`). The branch is also reached
+  with no ModelGate: for a can't-open file, and while a switch to this chat's model waits for a
+  reply to end (`switching`, so the gate is hidden, but the loading line needs `!waitingLine`,
+  `:308`).
+- **The model chip's dot** (`src/components/ModelPicker.tsx:88-105`, `data-model-dot` at `:139`) is
+  already grey while the chat's model is not the one loaded and ready. The ready line removed a
+  second dot on purpose (`RuntimeIndicator.tsx:412-413`).
+- **The chip's name** (`ModelPicker.tsx:140-142`): `<span data-model-name className="line-clamp-1
+  break-all">`, cut at its end; the button's `aria-label` is "Model for this chat" (`:136`) and its
+  `title` the whole name (`:137`). `ModelPicker.test.tsx:94-128` pins the classes and the whole
+  text for a 44-character name. The probe `p_header_layout` measures `[data-model-name]` and wants
+  at least 12 characters shown (`e2e/scripted_agent.py:6732-6733`, `:6778-6781`, `:6953-6954`).
+- **The middle cut exists in Studio**: `useCutNames(container, mark, names, unmeasured)` and
+  `CutName` (`src/components/studio/CutName.tsx:17-22`, `:32-76`): the line holds the drawn name
+  (`aria-hidden` when cut) plus an `sr-only` copy of the whole name, a hidden sizer, and
+  `title={full}`. `useRoom` (`src/components/studio/useRoom.ts:45-80`) uses `unmeasured`
+  characters where nothing is laid out (jsdom).
+- **The too-long error**: MessageItem draws `<ErrorBanner error={m.error} />` with no tone and no
+  action (`src/components/MessageItem.tsx:450-454`). MemoryErrorActions is **not** drawn by
+  MessageItem: ChatView draws it after the message's tool cards and its "Undo file changes" row
+  (`ChatView.tsx:815-822`), with `newest={m.id === lastAssistantId}` (`:820`, `lastAssistantId`
+  at `:303`), the same test MessageItem gets as `isLastAssistant` (`:789`). MessageItem is
+  `memo`ised (`MessageItem.tsx:148`).
+- **MemoryErrorActions** (`src/components/MemoryErrorActions.tsx:29-83`): every button is a
+  `PANEL_BUTTON`, in this order: Model settings (its own `ModelSettingsAction`, `:13-20`, drawn
+  for a local model, `:48`), Summarise (too long and newest only; `disabled` while any chat is
+  being carried, `aria-busy` while this one is, "Summarising…" then, `:49-60`), Start a new chat
+  (`:61-70`), Choose tools (`:71-75`), Edit pinned instructions (`:76-80`). `MEMORY_ERRORS` is
+  `:10`. Its tests pin the order (`MemoryErrorActions.test.tsx:29-53`) and the busy state
+  (`:67-84`).
+- **ErrorBanner** (`src/components/ErrorBanner.tsx:14-87`): `tone="notice"` gives the amber
+  tile, the Info icon and `role="status"` (`:25`, `:38-49`); `action` is one `PRIMARY_BUTTON`
+  (`:57-66`) with a label, a click and an optional input delay, and no `disabled`, `aria-busy` or
+  `title`; `also` is a `CARD_BUTTON` (`:67-71`). The row shows only with an action, `also` or
+  details (`:55`).
+- **Main buttons in the chat's `<main>`** (`ChatView.tsx:593`) today: the stopped turn's Continue
+  (an ErrorBanner `action`, `:929-947`), the edit form's Send (`MessageItem.tsx:318-324`) and the
+  box's Send (`Composer.tsx:779`, `aria-label="Send"`). Dialogs that portal out (ReplyChanges'
+  confirm, `ReplyChanges.tsx:77`; Markdown's Open in browser, `Markdown.tsx:57`) are not in it.
+- **Style constants** (`src/components/studio/styles.ts`): `PRIMARY_BUTTON` `:19`,
+  `SECONDARY_BUTTON` `:22`, `NOTICE_CARD` `:29` (`p-4`, `rounded-2xl`), `GHOST_BUTTON` `:94-97`,
+  `PANEL_BUTTON` `:101-104`. `.btn-primary` already styles `:disabled` and `aria-busy`
+  (`src/styles.css:439-476`). Welcome's model card is the icon-tile pattern
+  (`src/components/Welcome.tsx:49-56`, `:98-131`).
+- **Preview mock**: chat 6 "Lisbon in March: 4-day plan" is on gemma-4-12b while Qwen3-8B is
+  loaded (`e2e/preview/mock/data.ts:1061`, `CHAT_MODEL`), so it already shows ModelGate with
+  Continue. Chat 5 "Vulkan or ROCm on a 7600?" is on the long-named model
+  (`Qwen3-Coder-Next-32B-Instruct-abliterated-uncensored-Q5_K_M.gguf`, `data.ts:1059`) and its
+  newest reply is a `context_full` error (`e2e/preview/mock/chats.ts:186-191`, `:258`), so it
+  shows ModelGate and the too-long error together. `runtime_status` answers the fixed `RUNTIME`
+  (`e2e/preview/mock/ipc.ts:1229-1230`); no flag makes it "nothing loaded" or another model.
+- **Tests that pin today's words**: `ModelGate.test.tsx:40-130`; `ChatView.unloaded.test.tsx:153-161`,
+  `:186-189`, `:231-250`, `:359-362`, `:388-400`; `ChatView.queue.test.tsx:184-191`;
+  `ChatView.send.test.tsx:485`; `src/lib/words.test.ts:2103-2120`.
+- **The Linux probes that read "Not loaded · Load"**: `p_model_settings` (`e2e/scripted_agent.py:
+  4530-4543`: the placeholder after Unload, then `click_in_header("Load")`), `p_fine_control`
+  (`:6372-6385`, `:6456-6463`: only when a header "Load" exists) and `p_header_layout`
+  (`:6754`, `:6978-6983`, `:7059`).
+
+### Design
+
+#### What the person sees
+
+```
+1200x800, chat on gemma-4-12b, Qwen3-8B loaded:
+header:  [● gemma-4-12b-it-Q4_K_M.gguf ▾] […]                ...
+         ┌────────────────────────────────────────────────────────────────────────────┐
+         │ [▣] This chat uses gemma-4-12b-it-Q4_K_M.gguf.  [ Load it ]  Use Qwen3-8B-Q4_K_M.gguf instead │
+         └────────────────────────────────────────────────────────────────────────────┘
+         [ Load a model to continue.                                              ]
+
+720x480, chat on the long-named model, too long, Qwen3-8B loaded:
+header:  [≡] [● Qwen3-Code…Q5_K_M.gguf ▾] […] [🛡] […]
+         ... (i) This chat no longer fits in what the model can remember.
+                 Start a new chat, or let the model remember more in Model settings.
+                 [ Summarise and continue in a new chat ]  Start a new chat  Model settings
+         ┌──────────────────────────────────────────────────────────────┐
+         │ [▣] This chat uses Qwen3-Co…Q5_K_M.gguf.  [ Load it ]  Use Qwen3-8B… instead │
+         └──────────────────────────────────────────────────────────────┘
+```
+(In the second sketch the card wins: Summarise is drawn as a secondary button, see B3.4. The
+bracketed Summarise above shows its shape, not its weight there.)
+
+- **One card** above the box when the chat's model is not loaded: an icon tile, "This chat uses
+  <name>.", the main button **Load it**, and, when another model is ready or loading, the link
+  "Use <other> instead". Load it does what Load does today; the link does what Continue does today.
+- **The header goes quiet while the card shows.** The model chip keeps its grey dot (the status
+  dot); the "Not loaded · Load" words and the header's Load are gone. When another model is ready,
+  the Model menu (three dots, no words) stays, so its memory can still be freed from here. A
+  waiting change keeps its line and Cancel.
+- **The box says "Load a model to continue."** whenever the card shows: another model loaded,
+  loading or failed, unloaded to free memory, or nothing loaded since the app started.
+- **Long names are cut in the middle** in the card (both names) and in the header chip, keeping the
+  start and the quantisation and extension at the end. The whole name is the tooltip and is what a
+  screen reader reads (the chip: as its description, see Risks 6).
+- **A too-long chat** shows an amber notice inside the reply, not a red alert, with its buttons in
+  the notice: **Summarise and continue in a new chat** as the main button (newest reply only, as
+  today), then "Start a new chat" and "Model settings" as underlined links. Tools that do not fit
+  and pinned instructions that do not fit get the same notice, with "Choose tools" or "Edit
+  pinned instructions" and "Model settings" as links (no main button: either choice can fix them).
+  Regenerate stays where it is, quiet.
+- **One main button in the column.** Not counting a Send (the box's, or an open edit's), the
+  chat's `<main>` never shows more than one `.btn-primary`. Order of precedence: the card's Load
+  it, then Summarise, then a stopped turn's Continue. A button that loses is drawn as
+  `SECONDARY_BUTTON` and keeps working.
+
+#### B3.1 How it works: the card, the quiet header, the placeholder
+
+- **`gateShows`**, exported from `ModelGate.tsx`:
+  ```ts
+  /** Whether ModelGate shows for this chat: a local model, a runtime, a file this version can
+   *  open, no switch on its way, and nothing loaded or another model ready, starting or failed. */
+  export function gateShows(
+    modelRef: string | null,
+    runtime: RuntimeStatus | null,
+    cantOpen: boolean,
+    switching: boolean,
+  ): boolean;
+  ```
+  Exactly today's test (`ModelGate.tsx:28-35`), moved. ModelGate returns null when it is false.
+  ChatView computes `const gate = detail !== null && gateShows(modelRef, runtime, cantOpen,
+  switching)` once and uses it for the header's `quiet`, the placeholder and (B3.4) the main
+  button. All hooks of ModelGate (the store reads, and B3.2's ref and `useCutNames`) are called
+  above its early return; B6.2 later adds its `pressed` state there too.
+- **The card** (same component, same `role="group"`, `aria-label={g.group}`, `data-model-gate`):
+  ```tsx
+  <div className="mx-auto w-full max-w-4xl px-4 pb-2">
+    <div role="group" aria-label={g.group} data-model-gate
+         className={`${NOTICE_CARD} flex flex-wrap items-center gap-x-3 gap-y-2`}>
+      <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent">
+        <HardDrive size={16} />
+      </span>
+      <p data-gate-text className="min-w-0 grow basis-48 text-sm">{g.uses(name)}</p>
+      <div className="flex min-w-0 items-center gap-2">
+        <button type="button" className={`${PRIMARY_BUTTON} shrink-0`}
+                title={keep ? g.loadHint(name) : g.loadHintFree(name)}
+                onClick={() => void pickModel(modelRef)}>{g.loadIt}</button>
+        {keep && (
+          <button type="button" className={LINK_BUTTON} title={g.continueHint(keepName)}
+                  onClick={() => void pickModel(`local:${keep}`)}>{g.useInstead(keepName)}</button>
+        )}
+      </div>
+    </div>
+  </div>
+  ```
+  - `keep` is today's rule (`:38-39`): the other model when it is ready or starting, none when it
+    failed or nothing is loaded. `name` and `keepName` come from `modelLabel` as today.
+  - The accent tile with the local-model icon follows Welcome's model card (`Welcome.tsx:49-56`,
+    `:103`), at the 32 px size of ErrorBanner's tile: this is a step to take, not a failure, so it
+    is not amber.
+  - `basis-48` with `grow` on the sentence: the row wraps only when the sentence would have less
+    than 12rem, and before that the sentence takes the room left (B3.2 cuts the name into it).
+    Until B3.2 the sentence wraps anywhere (`wrap-anywhere`), so a long name never pushes the
+    buttons out.
+  - Load it's tooltip no longer claims that a loaded model is unloaded when none is
+    (`loadHintFree`; Risks 13).
+  - The `pb-1` of today's wrapper becomes `pb-2`, the gap the stopped-turn notice uses above the box
+    (`ChatView.tsx:928`).
+- **`LINK_BUTTON`**, new in `src/components/studio/styles.ts`, beside `GHOST_BUTTON`:
+  ```ts
+  /** [0.5.0 B3] A choice beside a main button, drawn as an underlined link: *Use … instead*,
+   *  *Start a new chat*. A button (it acts), never a link to a place. */
+  export const LINK_BUTTON = `${GHOST_BUTTON} underline underline-offset-2`;
+  ```
+- **RuntimeIndicator** gets `quiet?: boolean` (default false), passed on to `Status`. Only the
+  not-loaded branch (`:583-663`) reads it. Quiet:
+  - the wrapper span stays, with its `title={stateWords}` and `data-header-quiet`, holding an
+    `sr-only` span with the state words ("Not loaded", or "Unloaded to free memory"), so a screen
+    reader and the probe's `[title="Not loaded"]` (`e2e/scripted_agent.py:7059`) still find the
+    state;
+  - no visible words, no "·", no Load;
+  - with another model ready, the Model menu's button with the three dots only, always the 24 x 24
+    box (the `@max-xl` form of `MORE_BUTTON`, `:159-162`, at every width), `aria-label="Model
+    menu"`, and the same one item (Unload <model> to free memory);
+  - with a change waiting, the waiting line and its Cancel under it, as today (`:651-662`).
+  No second dot is drawn: the model chip's grey dot is the status dot (Risks 8).
+  Not quiet, the branch is exactly today's. A can't-open file never has the gate, so its
+  "Choose another model" (and Open Voice) stay; so does the line with Load while a switch to this
+  chat's model waits for a reply to end.
+- **In B1.1's compact header**, `RuntimeIndicator` gets `quiet` beside `compact`. When `quiet` and
+  `compactStatus(...).kind` is `notLoaded`, it draws `<Status quiet />` inline in place of the
+  status chip (the Model menu's 24 px dots, or nothing visible), plus the two hosts as always. When
+  `kind` is `waiting` (a change waits), the chip stays as B1 designs it ("Waiting", amber), and
+  its popover's `Status` gets `quiet` too, so the popover shows the quiet line and the waiting line
+  with Cancel. The header stays one row: the quiet line is at most 24 px high.
+- **ChatView**: `<RuntimeIndicator quiet={gate} />` in the wide header (`:652`) and in B1.1's
+  compact branch (with `compact` and `extra`). The welcome screen's `<RuntimeIndicator compact />`
+  (no chat) never needs it.
+- **The placeholder** (`ChatView.tsx:478-497`). The `otherModel` branch becomes a `gate` branch
+  and the "unloaded" branch goes into it:
+  ```ts
+  else if (gate) {
+    disabledReason = CHAT_WORDS.loadToContinue;
+    talkChatFix = otherModel || runtime?.unloadedPath ? "load" : "chooseOrLoad";
+  }
+  ```
+  It sits where the `otherModel` branch is (after the can't-open branch, before "still loading").
+  By then `switching` and `cantOpen` are already handled, so `gate` is true exactly for another
+  model ready, starting or failed, and for `stopped` (unloaded or never loaded). `talkChatFix`
+  keeps today's value in each case, so Talk does not change.
+  - `:490-493` (the chat's own model failed) **stays**: no card shows there, and the header still
+    has Try again or Choose another model, so "at the top" is true (in B1.1's compact header those
+    are in the status chip's popover, which is at the top).
+  - `:494-497` **stays**, and is now reached only while a model unloads or before the first runtime
+    status, where no card shows and the list above is the way to pick the model again.
+  - `notLoadedBox`, `modelGate.notLoaded`, `modelGate.load` and `modelGate.continueWith` are
+    removed once `grep -rn` finds no use in `src` (their only users are the lines above and their
+    tests).
+- **The Linux probes** (cannot run here; edited, `py_compile`d and said so in the PR):
+  - `p_header_layout`: the `elsewhere` check (`:6978-6983`) wants the quiet line: no button whose
+    text is "Load" in the header, a `[title="Not loaded"]` element, a "Model menu" button with no
+    visible words, and `[data-model-gate]` with a "Load it" button in the column. The JS that reads
+    `notLoaded` (`:6754`) keeps working through the kept `title`. `emitting` (`:7059`) is unchanged.
+  - `p_model_settings` (`:4530-4543`): after Unload, the placeholder is "Load a model to continue."
+    and the load is the card's: `s.click_button("Load it")` in place of `click_in_header("Load")`.
+    The waits on "Unloaded to free memory" / "Not loaded" in `header()` still pass through the
+    `sr-only` words (`innerText` includes them), and keep a comment saying so.
+  - `p_fine_control` (`:6372-6385`, `:6456-6463`) already skips when the header has no "Load";
+    its comment gains one line saying the card holds Load it while the header is quiet.
+- **B2.3 agreement.** B3.1 owns the quiet form. B2.3's bordered Load applies to the line that is
+  not quiet: Load while a switch waits, Choose another model and Open Voice for a can't-open file,
+  and every RuntimeIndicator test that renders without `quiet`. B2.3 does not draw anything in the
+  quiet form. B2.0-design records the same sentence.
+
+#### B3.2 How it works: middle-cut names
+
+- **The card**: a ref on the card's group element, then
+  `const [cut] = useCutNames(cardRef, "gate", [name], 40)` and
+  `const [keepCut] = useCutNames(cardRef, "gate-other", keep ? [keepName] : [], 40)`: two marks,
+  because `useRoom` gives a list the narrowest line's room (`useRoom.ts:33-37`), and the link has
+  less room than the sentence.
+  - The sentence splits around the name: `const [before, after] = g.uses("\u0000").split("\u0000")`,
+    so the words stay one sentence in `words.ts`. It is drawn as
+    `<p className="flex min-w-0 grow basis-48 items-baseline text-sm">` with `before` in a
+    `whitespace-pre` span (keeps its trailing space in the flex row), `<CutName mark="gate"
+    full={name} shown={cut} className="font-medium" />`, and `after`.
+  - The link: the same split of `g.useInstead`, with `<CutName mark="gate-other" full={keepName}
+    shown={keepCut} />` inside the button, and `min-w-0 max-w-64` on the button, so a long other
+    name is cut at 16rem rather than wrapping the card.
+  - The accessible name of the link is "Use <whole name> instead" (CutName's `sr-only` copy); the
+    sentence reads with the whole name.
+- **The header chip** (`ModelPicker.tsx:140-142`): a ref on the button, `const [chipCut] =
+  useCutNames(buttonRef, "chip", [shownName], 40)`, and the name span becomes `<CutName
+  mark="chip" full={shownName} shown={chipCut} data-model-name />`. Its line keeps `min-w-0`, so the
+  chip's `max-w-xs` and its `min-w-[9.75rem]` (12 characters and the ellipsis, as B1 relies on)
+  stay what decide the room. `aria-label="Model for this chat"` and `title={shownTitle}` stay.
+- **Room in jsdom**: 40 characters, as the kit asked. A 44-character name is then cut in tests:
+  `ModelPicker.test.tsx:94-128` is retargeted (below).
+- **The probe** `p_header_layout`: `whole` and `twelve` read the drawn part. With CutName the
+  `[data-model-name]` line never overflows itself (its inner span clips), so `ellipsis(name)` is
+  always false; the check becomes `ellipsis(name.firstElementChild)` for a whole name, and for a
+  cut one (`name.querySelector('[aria-hidden="true"]')` present) the width of the drawn part must
+  hold at least 12 characters, measured with `widthOf` on that part's text.
+
+#### B3.3 How it works: the too-long chat
+
+- **ErrorBanner** gets `children?: ReactNode`, drawn first in its buttons row (before `action`,
+  `also` and Copy details); the row shows when any of the four is there (`:55`). Nothing else in
+  it changes.
+- **MessageItem** gets `errorActions?: ReactNode` and draws
+  ```tsx
+  <ErrorBanner error={m.error} tone={MEMORY_ERRORS.has(m.error.code) ? "notice" : "error"}>
+    {props.errorActions}
+  </ErrorBanner>
+  ```
+  So the actions are inside the amber card, under its two lines, before the reply's meta row
+  (Regenerate). `errorActions` is undefined for every message without a memory error, so `memo`
+  still skips those; a message with one re-renders with ChatView, which is cheap.
+- **ChatView** passes, for `detail && m.error && MEMORY_ERRORS.has(m.error.code)`,
+  `errorActions={<MemoryErrorActions code={...} chatId={...} localPath={localPath}
+  newest={m.id === lastAssistantId} />}` to that message's MessageItem, and drops its own block at
+  `:815-822`. The wiring stays in ChatView, which is the only place that knows the chat, the
+  model, the newest reply and (B3.4) whether the card shows. A memory error always has a
+  MessageItem (`m.error` is in its condition, `:780-786`), so no action is lost.
+- **MemoryErrorActions** gets `main?: boolean` (default true) and a new order, the main step first:
+  1. Summarise and continue in a new chat (too long, newest only): `PRIMARY_BUTTON` when `main`,
+     else `SECONDARY_BUTTON`. `disabled`, `aria-busy`, the title and "Summarising…" as today.
+  2. Start a new chat (too long), Choose tools (tools do not fit), Edit pinned instructions (pins do
+     not fit): `LINK_BUTTON`.
+  3. Model settings, last (local model): `ModelSettingsAction` drawn as `LINK_BUTTON`, its icon
+     kept.
+  Its root stays `flex flex-wrap items-center gap-2` with `data-memory-actions`; inside the
+  ErrorBanner row it sits beside Copy details.
+- **The kit's `action` prop is not used for Summarise** (Risks 5): it has no `disabled`,
+  `aria-busy` or `title`, and MessageItem does not know the carrying state.
+- **The mock already has the message** the kit asks for (Risks 9); no chats.ts change.
+
+#### B3.4 How it works: one main button
+
+- ChatView passes `main={!gate}` to MemoryErrorActions.
+- ErrorBanner's `action` gains `secondary?: boolean`: when true the action (also the delayed one)
+  is drawn with `SECONDARY_BUTTON` instead of `PRIMARY_BUTTON`, same click and delay.
+- ChatView passes `secondary: gate || summariseMain` for the stopped turn's Continue
+  (`:939-947`), where `summariseMain` is true when the newest assistant message has a
+  `context_full` or `context_overflow` error and the gate does not show. (A stopped turn and a
+  too-long newest reply are not expected together; the rule keeps the count at one if they are.)
+- Sends are not counted: the box's (`aria-label="Send"`) and an open edit's (`type="submit"` in
+  the edit form). The rule is checked in jsdom (below) and in the preview with real layout
+  (Screens).
+
+#### Offline, no account, no telemetry
+
+Nothing here talks to the network or stores anything. Load it and Use … instead call the same
+`pickModel` the card calls today; Summarise calls the same `continueInNewChat`. No new Tauri
+command, no schema step, no new dependency.
+
+### Words
+
+In `src/lib/words.ts`, `CHAT_WORDS.modelGate` (each new entry marked `[0.5.0 B3]`):
+```ts
+    /** [0.5.0 B3] The card's sentence: which model this chat uses. */
+    uses: (name: string) => `This chat uses ${name}.`,
+    /** [0.5.0 B3] The card's main button: loads the chat's own model. */
+    loadIt: "Load it",
+    /** [0.5.0 B3] The card's link: switch this chat to the model that is loaded. */
+    useInstead: (name: string) => `Use ${name} instead`,
+    /** [0.5.0 B3] Load it's tooltip when no other model is loaded or loading. */
+    loadHintFree: (name: string) => `Loads ${name} for this chat.`,
+```
+`group`, `loadHint` and `continueHint` stay. In `CHAT_WORDS`:
+```ts
+  /** [0.5.0 B3] The box's placeholder while the card above it shows: the card says which model
+   *  and has Load it. */
+  loadToContinue: "Load a model to continue.",
+```
+Removed when unused: `modelGate.notLoaded`, `modelGate.load`, `modelGate.continueWith`,
+`notLoadedBox`. No new words for the quiet header (it reuses the state words already in
+`RuntimeIndicator.tsx:590-595`) or the too-long notice (`tooLong` stays as it is).
+
+CHANGELOG.md, 0.5.0, Changed (written by the builders, one entry for B3, grown by each task):
+"**When the chat's model is not loaded, there is one place to load it.** A card above the box names
+the model the chat uses, with a Load it button and, when another model is loaded, a link to use
+that one instead; the header and the box no longer repeat it. Long model names keep their start and
+their end. A chat that has grown too long shows a calm notice whose main button summarises it into
+a new chat."
+
+### Screens
+
+What changes, light and dark:
+- **1200x800**: the card on one row (tile, sentence, Load it, the link). Header: the model chip
+  with its grey dot and, with another model ready, the Model menu's three dots; no "Not loaded ·
+  Load". The too-long notice is amber with its buttons inside it.
+- **1024x768** (list shown, column about 736 px inside): the card fits one row for the Lisbon chat;
+  with the long-named model the sentence's name is cut in the middle to keep one row.
+- **720x480** (list folded after B1.2, column about 656 px inside): the card stays one row with the
+  names cut; it is 64 px high (`NOTICE_CARD`'s 16 px padding and the 32 px tile) plus 8 px under it,
+  about 36 px more than today's row (Risks 14). The compact header (B1.1) stays one row: the quiet
+  line is at most 24 px.
+
+New preview screens in `e2e/preview/shoot.mjs`, each pushed for every size in `TALK_SIZES` (ids end
+in the size tag), opened with B1's `openChatAt(page, title)` (or `openChat` if B1.1-7 has not
+landed when B3.3 runs; the list is then shown at every size), and added to `NOT_STUDIO` by one
+`startsWith("b3-")` line (whichever B3 task adds the first screen adds it):
+- `b3-notloaded` (B3.1): `?loaded=none`, "Lisbon in March: 4-day plan": the card with Load it only.
+- `b3-other` (B3.1): "Lisbon in March: 4-day plan" (Qwen3-8B loaded, as the mock is): the card with
+  "Use Qwen3-8B-Q4_K_M.gguf instead"; the header's three dots.
+- `b3-cut` (B3.2): "Vulkan or ROCm on a 7600?" (Qwen3-8B loaded): the long name cut in the middle in
+  the card and in the header chip, the other model in the link; the too-long notice above.
+- `b3-toolong` (B3.3): `?loaded=long`, "Vulkan or ROCm on a 7600?": the chat's model is the loaded
+  one, so no card; the amber notice with Summarise as the main button and the two links.
+
+The mock flag, read in `e2e/preview/mock/ipc.ts`'s `runtime_status` case (`:1229`), not in
+`data.ts`: `?loaded=none` answers `RUNTIME` with `state: "stopped"`, `modelPath`, `modelName`,
+`nCtx` and `speedTps` null; `?loaded=long` answers it with `modelPath` the long-named model
+(`MODEL_OPTIONS[2]`'s path) and its file name as `modelName`. B3.1 adds `none`, B3.3 adds `long`;
+if both lanes run at once, the second merge keeps both values.
+
+Checks on these screens, using B1.1-7's `header: { max, see }` (B3.1 and later):
+- `header.max`: 50 px at 720 and 1024, 112 px at 1200 (B1's limits; B2.1 later lowers the wide one).
+- A new mark `gate` (B3.1, in the same mark table): `[data-model-gate]` wholly inside the viewport,
+  and the box's `textarea` visible. `see: ["gate"]` on `b3-notloaded`, `b3-other` and `b3-cut`.
+- A new screen option `oneMain: true` (B3.4): after `run`, the page counts `main .btn-primary`
+  that are not `[aria-label="Send"]` and not `[type="submit"]` inside a `form`; more than one is
+  pushed to `problems`, so `--strict` exits 1. Set on all four `b3-*` screens. B3.4 re-takes
+  `b3-cut` (Summarise now secondary) and `b3-toolong`.
+
+`e2e/preview/README.md` lists the four screens, the `loaded` flag, the `gate` mark and `oneMain`.
+
+### Tests
+
+Written first, seen failing, then the code. Names are the `it(...)` titles.
+
+B3.1:
+- `src/components/ModelGate.test.tsx`:
+  - `it("B3: says which model the chat uses, with one Load it button")`: nothing loaded; the
+    group's text is "This chat uses b.gguf." plus the button; the only button is "Load it", has
+    `btn-primary`, its `title` is `loadHintFree("b.gguf")`, and it calls `pickModel("local:/models/b.gguf")`;
+    the card has `rounded-2xl` (NOTICE_CARD) and an `aria-hidden` tile.
+  - `it("B3: offers Use X instead as a link when another model is loaded")`: A ready, then A
+    starting: buttons "Load it" and "Use a.gguf instead"; the second has `underline` and no
+    `btn-primary`; it calls `pickModel("local:/models/a.gguf")`; Load it's title is
+    `loadHint("b.gguf")`. A failed: "Load it" only.
+  - `it("B3: gateShows agrees with the card in every state")`: for each case of today's "is absent
+    ..." test and the three showing cases, `gateShows(...)` equals whether `[data-model-gate]`
+    renders.
+  - Retargeted (same cases, new words; each with a `B3:` comment): "offers Load and Continue ..."
+    becomes the second new test; "names catalog models ..." wants "This chat uses Model B." and
+    "Use Model A instead"; "offers Continue while the other model is starting, but not when it
+    failed" and "offers only Load when nothing is loaded" want "Load it"; "names hidden characters
+    as codes" reads the code in the group's text; "Continue sticks" clicks "Use a.gguf instead".
+- `src/components/RuntimeIndicator.test.tsx`:
+  - `it("B3: quiet, the not-loaded line shows no words and no Load, keeps its title, and keeps the Model menu")`:
+    another model ready, `quiet`: no button named "Load"; `[title="Not loaded"]` exists; the only
+    visible text is none (the state words are in an `sr-only` span); "Model menu" has no visible
+    words and its item unloads the loaded model. Nothing loaded: no button at all.
+  - `it("B3: quiet with a change waiting keeps the waiting line and its Cancel")`.
+  - `it("B3: compact and quiet, the header draws the quiet line in place of the status chip; a waiting change keeps the Waiting chip")`
+    (after B1.1; uses B1's ResizeObserver helper `src/lib/testing/measure.ts`).
+  - Every existing test (rendered without `quiet`) stays green unchanged.
+- `src/components/ChatView.unloaded.test.tsx`:
+  - `it("B3: the box says Load a model to continue. after Unload to free memory")`, replacing
+    the assertion at `:154-156`.
+  - `it("B3: the box says Load a model to continue. when nothing was loaded")`, replacing
+    `:159-161` (the fallback words are no longer reached there).
+  - `it("B3: while a model unloads, no card shows and the box keeps Pick it again from the list above.")`
+    (`stopping`): pins the branch that stays.
+  - `it("B3: the header is quiet exactly while the card shows")`: the file's RuntimeIndicator mock
+    becomes `(p) => <span data-testid="runtime" data-quiet={p.quiet ? "1" : "0"} />`; the chat on
+    B with A ready, starting, failed, and stopped: "1" and a card; B ready, B starting, an
+    endpoint chat, a can't-open file: "0" and no card.
+  - Retargeted to `loadToContinue`: `:188`, `:231-236` (`it.each`), `:244-250` (the file-name and
+    hidden-character cases: the name now shows in the card, which ModelGate's own test checks),
+    `:361`, `:392-399`. The failed-load tests (`:195-226`) and Talk's (`:403-433`, `talkChatFix` keeps its values) stay as they are.
+- `src/components/ChatView.queue.test.tsx:188-190`: the placeholder is `loadToContinue`; the
+  buttons are "Load it" and "Use a.gguf instead".
+- `src/components/ChatView.send.test.tsx:485`: `loadToContinue`.
+- `src/lib/words.test.ts`, the "[0.4.0 A3] no dead ends in chat" block (`:2103-2120`): the list
+  becomes `uses`, `useInstead`, `loadHint`, `loadHintFree`, `continueHint` (each names the model,
+  none says context, LLM or "!"), and
+  `it("B3: the card's button and the box's placeholder never point above or to the top")`
+  checks `loadIt` and `loadToContinue` against `/above|at the top/i`.
+- E2e (Linux only, not run on the Mac or Windows): `p_header_layout`, `p_model_settings`,
+  `p_fine_control`'s comment, as in B3.1-4.
+
+B3.2:
+- `ModelGate.test.tsx`: `it("B3: cuts a long file name in its middle, keeps the whole name as its title and for a screen reader")`:
+  a 66-character name (the mock's long one) and the room of 40: the drawn part starts with
+  "Qwen3-Co", ends with "Q5_K_M.gguf" and holds "…"; the `[data-cut="gate"]` line's `title` is the
+  whole name; the `sr-only` copy is the whole name. Also the link with a long other name.
+- `src/components/ModelPicker.test.tsx`: `it("B3: the chip cuts a long name in its middle, whole in its tooltip")`.
+  And "keeps room for about 12 characters ..." (`:94-128`) is retargeted: `min-w-[9.75rem]` and
+  the `title` assertions stay; the text and `line-clamp-1 break-all` assertions become: the
+  `[data-model-name]` line is `[data-cut="chip"]`, its drawn part starts with "Qwen3-Coder" and
+  ends with ".gguf", and its `title` is the whole name.
+  `ModelPicker.list.test.tsx:209` (a short name) stays green unchanged.
+
+B3.3:
+- `src/components/MessageItem.test.tsx`:
+  - `it("B3: a too-long chat's error shows in the notice tone")`: `context_full` gives
+    `role="status"` and the warning tile, no `role="alert"`; `network` stays an alert.
+  - `it("B3: a memory error draws the actions it is given inside its card")`: `errorActions` is
+    rendered inside the `role="status"` element.
+- `src/components/MemoryErrorActions.test.tsx`:
+  - `it("B3: Summarise is the main button; Start a new chat and Model settings are links")`.
+  - `it("B3: with main off, Summarise is a secondary button and still works")`.
+  - Retargeted orders (with a `B3:` comment): `:32` becomes `["Summarise and continue in a new
+    chat", "Start a new chat", "Model settings"]`, `:44` `["Start a new chat", "Model settings"]`,
+    `:49` `["Choose tools", "Model settings"]`. The busy tests (`:67-84`) stay unchanged.
+- `src/components/ErrorBanner.test.tsx` (exists; added to):
+  `it("B3: children are drawn first in the buttons row")`.
+- `src/components/ChatView.test.tsx`: its MessageItem mock (`:27-34`) also renders
+  `p.errorActions`, so "the Model settings button under a too-long error" (`:151-181`) keeps
+  passing unchanged.
+
+B3.4:
+- `src/components/ChatView.test.tsx`:
+  `it("B3: the chat column never shows two main buttons at once")`. Rendered with the chat on B
+  and A ready (the card shows), a `context_full` error on the newest reply, and a `stepCap` stopped
+  turn (`stoppedTurns`): in `main`, the `.btn-primary` elements that are not `[aria-label="Send"]`
+  number exactly one, and it is "Load it". Then the chat moved to A, with A ready (no card): one,
+  "Summarise and continue in a new chat". Then no error, only the stopped turn: one, "Continue".
+  (Not `[data-chat-scroller]`, as the kit wrote: the card is outside it, Risks 4.)
+- `ErrorBanner.test.tsx`: `it("B3: a secondary action is drawn as a secondary button, with its delay")`.
+- Preview: `oneMain` on the `b3-*` screens.
+
+### Steps
+
+Each step is one agent run. The plan's tasks are B3.1 (steps B3.1-1 to -5), B3.2 (B3.2-1, -2),
+B3.3 (B3.3-1, -2) and B3.4 (B3.4-1, -2).
+
+| # | Step | Tier | Effort | Done when |
+|---|---|---|---|---|
+| B3.1-1 | `gateShows`; the card (NOTICE_CARD, tile, Load it, the link); `LINK_BUTTON`; the new words; the ModelGate and words tests (new and retargeted) | T2 | S | The ModelGate and words tests pass; `gateShows` is the only show test in ModelGate |
+| B3.1-2 | RuntimeIndicator `quiet` (wide, and compact with B1.1's chip); its three tests | T2 | S | The three tests pass; every existing RuntimeIndicator test green unchanged |
+| B3.1-3 | ChatView: `gate`, `quiet={gate}` in both headers, the placeholder's `gate` branch; the ChatView.unloaded, queue and send tests; remove the four old words after grep | T2 | S | The new and retargeted tests pass; `grep -rn "notLoadedBox\|continueWith" src` finds nothing; the whole vitest suite green |
+| B3.1-4 | Linux probes: `p_header_layout`'s elsewhere check, `p_model_settings`'s placeholder and Load it, `p_fine_control`'s comment | T2 | S | `python3 -m py_compile e2e/scripted_agent.py` passes; the PR says the probes were not run (Linux only) |
+| B3.1-5 | Preview: `?loaded=none`, the `gate` mark, `b3-notloaded` and `b3-other`, the `b3-` NOT_STUDIO line, README; CHANGELOG entry (card and placeholder sentences) | T2 | S | 12 shots (2 x 3 sizes x 2 themes) with `--strict`, exit 0, looked at: one card, no "Not loaded · Load", the placeholder, header within its limit |
+| B3.2-1 | CutName in the card (two marks) and the header chip; the ModelGate and ModelPicker tests (new and retargeted) | T2 | S | The tests pass; the chip keeps `min-w-[9.75rem]`, its `aria-label` and its `title` |
+| B3.2-2 | `p_header_layout`'s name check reads the drawn part; `b3-cut` screen; CHANGELOG sentence on names | T2 | S | `py_compile` passes; 6 shots with `--strict`, the name cut in the middle in card and chip at 720 and 1024 |
+| B3.3-1 | ErrorBanner `children`; MessageItem `tone` and `errorActions`; MemoryErrorActions `main`, order and links; ChatView passes `errorActions`; the MessageItem, MemoryErrorActions, ErrorBanner tests and ChatView.test's mock | T2 | S | The new and retargeted tests pass; ChatView.test's memory-error tests green unchanged but for the mock |
+| B3.3-2 | Preview: `?loaded=long`, `b3-toolong` (and the `b3-` NOT_STUDIO line if B3.1-5 has not landed), README; CHANGELOG sentence on the notice | T2 | S | 6 shots with `--strict`, exit 0: amber notice, Summarise main, two links, Regenerate unchanged |
+| B3.4-1 | `main={!gate}`; ErrorBanner `action.secondary`; Continue's `secondary`; the ChatView and ErrorBanner tests | T1 | S | The two tests pass; the whole vitest suite green |
+| B3.4-2 | Preview: the `oneMain` option, set on every `b3-*` screen; re-take `b3-cut` and `b3-toolong` | T2 | S | `--strict` exit 0 with `oneMain` on; a deliberate second main button (tried locally, not committed) makes it exit 1 with the screen named |
+
+Tiers: T1 x1, T2 x10, T3 x0, T4 x0. B3.1 needs B1.1 (the compact header and its preview helpers);
+B3.2 needs B3.1; B3.3 needs nothing but this design; B3.4 needs B3.1 and B3.3.
+
+### Owner decisions
+
+None. B3 touches no OD and bends no app rule.
+
+### Risks and open questions
+
+Places where the planning notes and today's code differ, with the fix used above:
+
+1. **MemoryErrorActions is drawn by ChatView, not MessageItem** (`ChatView.tsx:815-822`;
+   `MessageItem.tsx:450-454` draws only the banner). Fix: ChatView builds the actions and hands
+   them to MessageItem as `errorActions`, which puts them inside the notice. The plan's question
+   "where is B3.3's main button wired" is answered: in ChatView.
+2. **Model settings is one of MemoryErrorActions' own buttons** (`ModelSettingsAction`,
+   `MemoryErrorActions.tsx:13-20`, drawn at `:48`), not a button beside them. It becomes a link
+   inside the same component, last in the row.
+3. **`:491` and `:494` also point up** (now `:492` and `:495`). `:492` stays: no card shows for a
+   failed load of the chat's own model, and the header still holds Try again or Choose another
+   model. `:495` stays for the two states where no card shows (unloading, no runtime yet); its
+   third case (nothing ever loaded) moves to the card's placeholder.
+4. **The card is not in `[data-chat-scroller]`** (`ChatView.tsx:980` against `:747-753`), so the
+   kit's test scope would never count Load it. The test and the preview check count inside `main`
+   and leave out the Sends.
+5. **ErrorBanner's `action` cannot carry Summarise**: no `disabled`, `aria-busy` or `title`
+   (`ErrorBanner.tsx:21`, `:57-66`), all three of which Summarise needs and its tests pin
+   (`MemoryErrorActions.test.tsx:67-84`), and MessageItem does not know the carrying state or the
+   card. Fix: a `children` slot in ErrorBanner, filled by MemoryErrorActions.
+6. **The header chip's accessible name is "Model for this chat"** (`ModelPicker.tsx:136`), which 24
+   places in tests and probes use. CutName's `sr-only` copy inside it is therefore not read as the
+   name; the whole name reaches a screen reader as the button's description (its `title`). The
+   kit's "what a screen reader reads" holds as a description for the chip and as the name in the
+   card. Changing the chip's name is not worth 24 edits; VoiceOver and NVDA reading it is an owner
+   hand check.
+7. **More probes than `p_header_layout` read the not-loaded line**: `p_model_settings`
+   (`e2e/scripted_agent.py:4530-4543`) and `p_fine_control` (`:6372-6385`, `:6456-6463`). B3.1-4
+   covers all three.
+8. **"Only the grey dot"**: the model chip's dot is already grey in exactly these states
+   (`ModelPicker.tsx:88-105`), and the code removed a second dot beside the chip on purpose
+   (`RuntimeIndicator.tsx:412-413`). Fix: no second dot; the chip's dot is the status dot, and the
+   state words stay for a screen reader (`sr-only`) and in the `title`.
+9. **The mock already has a too-long message** (`chats.ts:186-191`, `:258`, chat 5), so B3.3 does
+   not edit `chats.ts` (the backup-undo plan's note that B8.1 waits for B3.3's `chats.ts` edit is
+   moot). Chat 5 is on the long-named model, not loaded by default, so it shows the card too: the
+   screen with Summarise as the main button needs `?loaded=long`, and the same chat without it
+   makes the `b3-cut` screen.
+10. **Line numbers moved**: `CHAT_WORDS.modelGate` is `words.ts:2003-2011` (the kit says
+    `:1988-1996`), `notLoadedBox` `:2013` (kit `:1998`), the placeholders `ChatView.tsx:481` and
+    `:485` (kit `:480`, `:484`), the not-loaded branch `RuntimeIndicator.tsx:583-663` (kit
+    `:585-650`).
+11. **More tests pin the old words than the one the kit names** (`ChatView.unloaded.test.tsx:155`):
+    see Tests. Each is retargeted to the new words with the same case, none is dropped; the
+    file-name and hidden-character checks of the placeholder move to the card, where the name now
+    is.
+12. **ModelPicker's name test pins the end cut** (`ModelPicker.test.tsx:125-127`: `line-clamp-1`,
+    `break-all`, the whole text for a 44-character name). With a room of 40 the name is cut in
+    jsdom, so the test is retargeted to the middle cut; its width and tooltip checks stay.
+13. **Load's tooltip is wrong when nothing is loaded** (`ModelGate.tsx:50` with `words.ts:2007-2008`
+    says the loaded model is unloaded). Fixed in passing with `loadHintFree`, since the card is
+    rewritten anyway.
+14. **The card is taller than today's row**: `NOTICE_CARD` has a fixed `p-4` (`styles.ts:29`), so the
+    card is about 64 px against about 36 px, which matters at 720x480. Accepted: the card is the
+    one thing to do in that state and nothing can be sent until it is done. If the 720 shots show
+    fewer than about two lines of the last message above the card, B3.1-5 says so in its PR rather
+    than shrinking the card (a narrower card style would be a new constant the kit did not ask for).
+15. **B6.2 will widen the card's switching rule** (`docs/dev/0.5.0/added/chat-ui.md:292-299`: the
+    card stays after Load it while `switching`). It should call `gateShows(modelRef, runtime,
+    cantOpen, switching && !pressed)` inside ModelGate only; ChatView's `gate` (the header's
+    quiet, the placeholder) keeps plain `switching`, so the header shows the load while the card
+    shows its progress.
+
+Open questions: none for the owner. Hand checks only the owner can do: the real window on Windows
+and on the Mac (Unload from the Model menu, press Load it, the card goes; another model loaded,
+Use … instead switches without loading), a long file name in the chip and the card at 720x480,
+VoiceOver and NVDA on the card, the quiet header and the chip (Risks 6), and the Linux probes.
