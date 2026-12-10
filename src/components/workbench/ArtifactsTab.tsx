@@ -171,7 +171,8 @@ export function ArtifactsTab(props: { chatId: number }) {
   const drafts = useArtifacts((s) => s.drafts);
   const setDraft = useArtifacts((s) => s.setDraft);
   // What this chat had open is kept in the store, not here: the tab is drawn again from
-  // nothing after a look at another tab, another chat or Studio.
+  // nothing after a look at another Panel tab or another chat, and when the Panel is closed
+  // and opened.
   const remembered = useArtifacts((s) => s.opened[chatId] ?? null);
   const setSelected = useCallback(
     (sel: ArtifactSelection | null) => useArtifacts.getState().setOpened(chatId, sel),

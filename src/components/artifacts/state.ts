@@ -52,9 +52,10 @@ interface ArtifactsState {
   setDraft: (id: number, draft: Draft | null) => void;
   /**
    * The artifact and version each chat's panel has open, beside the drafts for the same
-   * reason: the Artifacts tab is drawn again from nothing after a look at another tab,
-   * another chat or Studio, and must open on the same one. A chat with no entry shows its
-   * first artifact. Kept while the app is open, not after a restart.
+   * reason: the Artifacts tab is drawn again from nothing after a look at another Panel tab
+   * or another chat, and when the Panel is closed and opened, and must open on the same one.
+   * A chat with no entry shows its first artifact. Kept while the app is open, not after a
+   * restart.
    */
   opened: Record<number, ArtifactSelection>;
   setOpened: (chatId: number, selection: ArtifactSelection | null) => void;
