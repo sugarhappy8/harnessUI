@@ -1924,7 +1924,10 @@ class MacEntitlements(unittest.TestCase):
     without asking, to a program whose signature lacks the audio-input entitlement. So the Mac
     build signs with src-tauri/entitlements.plist, which asks for the microphone and nothing
     else; the Info.plist keeps the sentence macOS asks with; no config turns the hardened runtime
-    off; and ARCHITECTURE.md and README.md say so. CN1.14 (0.6.0) adds the camera on purpose."""
+    off; and ARCHITECTURE.md and README.md say so. ARCHITECTURE.md names the check of the built
+    bundle (scripts/fetch_llama.py), and SECURITY.md and the 0.5.0 CHANGELOG say that the engines
+    beside the app carry the entitlement too. Any other entitlement (a camera, say) is added on
+    purpose, with these tests."""
 
     ENTITLEMENTS = "src-tauri/entitlements.plist"
     MAC_CONFIG = "src-tauri/tauri.macos.conf.json"
@@ -1975,6 +1978,34 @@ class MacEntitlements(unittest.TestCase):
         for words in ("System Settings → Privacy & Security → Microphone", f"`tccutil reset Microphone {identifier}`"):
             with self.subTest(words):
                 self.assertIn(words, text)
+
+    def engines(self) -> list[str]:
+        """The programs Tauri signs beside the app, by name: the Mac config's externalBin."""
+        return [Path(sidecar).name for sidecar in json.loads(read(self.MAC_CONFIG))["bundle"]["externalBin"]]
+
+    def test_7_12_names_the_check_of_the_built_bundle(self):
+        # The built app is checked, not only the config: a Tauri change that stopped signing an
+        # ad-hoc build with the entitlements would otherwise go unseen, as 0.4.1's lack did.
+        bullet = paragraph(section("### 7.12 Speaking instead of typing (0.4.0)"), "- **The microphone's permission**")
+        self.assertIn("`scripts/fetch_llama.py check-macos-app`", bullet)
+        check = read("scripts/fetch_llama.py").split("def check_macos_app(", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn("check_macos_entitlements(app)", check, "check_macos_app no longer checks the entitlements")
+
+    def test_security_says_the_engines_beside_the_mac_app_carry_it_too(self):
+        text = doc_section("SECURITY.md", DictationDocs.PARTS["SECURITY.md"])
+        for words in (f"`{self.MICROPHONE}`", "hardened runtime", "without macOS asking", *self.engines()):
+            with self.subTest(words):
+                self.assertIn(words, text)
+
+    def test_the_0_5_0_changelog_says_the_engines_carry_it_too(self):
+        heading = [line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.5.0 (")]
+        self.assertEqual(len(heading), 1, "CHANGELOG.md: one entry for 0.5.0")
+        known = doc_section("CHANGELOG.md", heading[0]).split("### Known limits", 1)[-1]
+        limit = [line for line in known.split("- **") if line.startswith("The engines beside the Mac app")]
+        self.assertEqual(len(limit), 1, "CHANGELOG.md 0.5.0: one Known limit about the engines beside the Mac app")
+        for engine in self.engines():
+            with self.subTest(engine):
+                self.assertIn(f"`{engine}`", limit[0])
 
 
 class IntelKnownLimit(unittest.TestCase):
