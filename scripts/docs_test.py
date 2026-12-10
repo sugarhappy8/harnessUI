@@ -30,7 +30,9 @@ entitlements (0.5.0 A11: the microphone and nothing else), the hardened runtime 
 and the Info.plist's microphone sentence are checked against the configs, and so is what
 ARCHITECTURE.md and README.md say about them. SECURITY.md, ARCHITECTURE.md, README.md and the 0.5.0
 CHANGELOG entry say what Allow all asks after outside content and that it does not see what a
-script or a build does once it runs (0.5.0 A2.1).
+script or a build does once it runs (0.5.0 A2.1). The first paragraph of ARCHITECTURE.md 13.6
+claims one network module, or a lint against other clients, only when the tree has them
+(0.5.0 E6.6).
 
     python3 -I scripts/docs_test.py
 
@@ -2294,6 +2296,67 @@ class MeasurementsSheet(unittest.TestCase):
                 for row in rows:
                     cell = [part.strip() for part in row.strip().strip("|").split("|")][setting]
                     self.assertIn("thinking off", cell.lower(), f"{measurement}: a row's Setting must say thinking off: {row}")
+
+
+def cfg_test_lines(lines: list[str]) -> set[int]:
+    """The 1-based numbers of the lines inside each `#[cfg(test)] mod name { ... }` block, found by
+    counting braces. A `#[cfg(test)]` on one function or one other item does not count."""
+    inside: set[int] = set()
+    for start, line in enumerate(lines):
+        if start > 0 and lines[start - 1].strip() == "#[cfg(test)]" and re.match(r"mod \w+ \{", line.strip()):
+            depth = 0
+            for end in range(start, len(lines)):
+                depth += lines[end].count("{") - lines[end].count("}")
+                inside.add(end + 1)
+                if depth <= 0:
+                    break
+    return inside
+
+
+BUILDER_CALL = re.compile(r"reqwest::(?:blocking::)?Client::(?:builder|new)\(|reqwest::(?:blocking::)?ClientBuilder::new\(")
+
+
+def client_builders_outside_net() -> list[str]:
+    """`path:line` of each call that builds a reqwest client in the app's own code outside
+    crates/net. Files under tests/ or named tests.rs, and `#[cfg(test)] mod` blocks, do not count:
+    they make no request the app sends. A call written as `Client::builder(` counts when the file
+    imports `reqwest::Client`."""
+    found: list[str] = []
+    paths = sorted((ROOT / "crates").rglob("*.rs")) + sorted((ROOT / "src-tauri" / "src").rglob("*.rs"))
+    for path in paths:
+        rel = path.relative_to(ROOT).as_posix()
+        if rel.startswith("crates/net/") or "/tests/" in f"/{rel}" or rel.endswith("/tests.rs"):
+            continue
+        text = read(rel)
+        pattern = BUILDER_CALL
+        if re.search(r"use reqwest::[^;]*\b(?:Client|ClientBuilder)\b", text):
+            pattern = re.compile(BUILDER_CALL.pattern + r"|(?<![\w:])(?:Client::(?:builder|new)|ClientBuilder::new)\(")
+        in_tests = cfg_test_lines(text.splitlines())
+        for number, line in enumerate(text.splitlines(), 1):
+            if number not in in_tests and pattern.search(line):
+                found.append(f"{rel}:{number}")
+    return found
+
+
+class NetworkSectionClaims(unittest.TestCase):
+    """0.5.0 E6.6: the first paragraph of ARCHITECTURE.md 13.6 says that the app's requests go
+    through one network module, or that a lint forbids other clients, only when the tree has them.
+    The module is crates/net, and no client builder may be left outside it; the lint is
+    scripts/check-net.sh. A plan is written as a plan, so the paragraph says what is true today."""
+
+    MODULE_CLAIM = re.compile(r"\bthrough (?:one|a single|the one) module\b", re.IGNORECASE)
+    LINT_CLAIM = re.compile(r"\ba (?:lint|check) (?:forbids|blocks|stops|bans|rejects)\b", re.IGNORECASE)
+
+    def test_network_section_claims_only_what_exists(self):
+        first = next(line for line in section("### 13.6 Network use") if line.strip())
+        with self.subTest("one module"):
+            if self.MODULE_CLAIM.search(first):
+                self.assertTrue((ROOT / "crates" / "net").is_dir(), "13.6 claims one network module, but crates/net does not exist")
+                outside = client_builders_outside_net()
+                self.assertEqual(outside, [], "13.6 claims one network module, but these build a client outside crates/net: " + ", ".join(outside))
+        with self.subTest("a lint"):
+            if self.LINT_CLAIM.search(first):
+                self.assertTrue((ROOT / "scripts" / "check-net.sh").is_file(), "13.6 claims a lint against other clients, but scripts/check-net.sh does not exist")
 
 
 if __name__ == "__main__":
