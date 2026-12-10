@@ -205,8 +205,10 @@ pub struct SpawnSpec {
     /// Where stderr goes.
     pub stderr: StdioMode,
     /// What the child may change and whether it has the network; `None` runs it with the
-    /// user's own rights, as every child ran before confinement. See [`SpawnSpec::confine`].
-    pub confinement: Option<Confinement>,
+    /// user's own rights, as every child ran before confinement. Boxed, so every spec without
+    /// one stays as small as before (specs are held inside other types, such as the MCP host's
+    /// server targets). See [`SpawnSpec::confine`].
+    pub confinement: Option<Box<Confinement>>,
 }
 
 impl SpawnSpec {
@@ -235,7 +237,7 @@ impl SpawnSpec {
     /// nothing. They never run a confined spec unconfined, and they do not run the self-test:
     /// ask [`crate::spawn_confine::confinement_available`] first where it matters.
     pub fn confine(mut self, confinement: Confinement) -> Self {
-        self.confinement = Some(confinement);
+        self.confinement = Some(Box::new(confinement));
         self
     }
 

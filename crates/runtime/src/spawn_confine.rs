@@ -121,7 +121,7 @@ pub fn confinement_available() -> Result<(), Unavailable> {
 /// twice), and as an [`io::ErrorKind::Unsupported`] error everywhere else, before anything
 /// starts.
 pub(crate) fn rewrite(spec: &SpawnSpec) -> io::Result<Cow<'_, SpawnSpec>> {
-    let Some(confinement) = &spec.confinement else {
+    let Some(confinement) = spec.confinement.as_deref() else {
         return Ok(Cow::Borrowed(spec));
     };
     #[cfg(target_os = "macos")]
