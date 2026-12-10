@@ -32,8 +32,8 @@ Theme: nothing lost, easier to read.
 - Never run the dev app against ~/Library/Application Support/io.github.sugarhappy8.harnessui (the
   installed app's live data), and never use ~/harnessUI (the owner's models) as a test path. Real-
   window checks that would need it are the owner's.
-- build-kit/, .claude/ and CLAUDE.local.md are never committed. Never merge, tag, release, push to
-  main or start a workflow run.
+- The local planning notes, .claude/ and CLAUDE.local.md are never committed. Never merge, tag,
+  release, push to main or start a workflow run.
 
 Agents by tier: T1 small-task (haiku/sonnet), T2 builder (sonnet), T3 heavy-builder or designer
 (opus), T4 critical-builder (opus); every task gets a T2 review. With the second review off, the
@@ -199,10 +199,10 @@ sizes look the same; the vitest and the `x4-models-dialog-720` screen pass under
 
 **A5 Screen readers: no live chat list, one status line, author headings** - T2, builder, S.
 Depends: A3.1, A3.2.
-Done when: the list, the live reply block and the "…" are no longer live regions;
-`[data-chat-status]` speaks once when this chat's reply ends; switching chats says nothing; the
-approval status line is unchanged; each author is a level-2 heading; checked with VoiceOver on the
-Mac. **WAITS ON OWNER** for the NVDA check on the PC.
+Done when: none of the message list, the reply being written or the "…" marker is announced as
+it changes; `[data-chat-status]` speaks once at the end of this chat's reply; moving to another
+chat is silent; the approval status line behaves as before; every message author is an h2-level
+heading; checked with VoiceOver on the Mac. **WAITS ON OWNER** for the NVDA check on the PC.
 
 **A6 Older chats past the 500th, and the total in the search box** - T2, builder, S. Depends: B20.3.
 Done when: with the search empty and a full page returned, the list ends with Show older chats and
@@ -308,11 +308,11 @@ Allow all, Full access and Whole computer visible; at 1200 px at most two rows a
 **B2.2 "Tools" without "(0)"** - T1, small-task, S. Depends: B1.1, B2.0-design.
 Done when: "Tools" with none on, "Tools (3)" with three, unsupported labels unchanged.
 
-**B2.3 Load as a bordered button** - T1, small-task, S. Depends: B2.0-design, B3.1.
+**B2.3 Load as a bordered button** - T1, small-task, S. Depends: B1.1, B2.0-design, B3.1.
 Done when: Load has role button, a border and the header control's height; words and
 `data-header-state` unchanged.
 
-**B2.4 Usage line at 12 px** - T1, small-task, S. Depends: B2.0-design.
+**B2.4 Usage line at 12 px** - T1, small-task, S. Depends: B1.1, B2.0-design.
 Done when: the usage line is `text-xs`, always visible, never cut (the e2e cut check still holds).
 
 **B4.1 Labelled message-box chips** - T2, builder, S. Depends: B4.0-design.
@@ -391,14 +391,15 @@ remount; CHANGELOG Fixed and Known limit (memory only); ARCHITECTURE.md §14.
 Done when: docs/dev/0.5.0/c2-export-design.md (Problem, Today, Design, Words, Screens, Tests, Steps,
 Risks) decides the Rust source of tool names and the pre-B1.1 placement; a T2 review has read it.
 
-**C2.1 chat_export.rs and its four commands** - T2, builder, M. Depends: C2.0-design.
+**C2.1 chat_export.rs and its four commands** - T2, builder, M. Depends: C2.0-design, B1.1.
 Done when: the 13 export tests and `commands_list_matches_capabilities` pass; Markdown and HTML as
 designed (CSP, no script, escaped raw HTML, http/https only, data-URL pictures); Export all saves the
 rest when one chat fails; pulldown-cmark passes cargo deny and is in THIRD-PARTY-NOTICES.md; the
 four commands in all seven places.
 
 **C2.2 Export chat item, dialog, print to PDF, Export all in Settings** - T2, builder, M.
-Depends: C2.1; B1.1 (soft: else the header fallback beside System prompt, moved by B1.1).
+Depends: C2.1, B1.1.
+Note: should B1.1's More menu still be missing, Export chat… waits beside System prompt.
 Done when: Export chat… opens the dialog with its formats and defaults; PDF prints, or the browser
 opens with its line; Settings → General → Export all chats… with progress and a result naming
 failures; `c2-export` and `c2-data` shot; the Mac print result written in the PR. **WAITS ON OWNER**

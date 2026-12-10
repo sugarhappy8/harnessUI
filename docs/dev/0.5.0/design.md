@@ -49,7 +49,7 @@ say nothing about Voice (0.3.0), the microphone (0.4.0) or Talk (0.4.1), and thr
 call the app an early "0.0.x" test build.
 
 **Today.**
-- The website repository is ~/projects/harnessUI-website, checked out on
+- The website repository (a sibling checkout named harnessUI-website) is on
   `claude/eager-cerf-crdr4e` (668118e, same as origin). A push to that branch deploys the site.
 - `public/privacy.html:44` and `public/terms.html:44` carry the date (datetime attribute and text).
 - The 0.0.x lines: `public/index.html:23` (FAQ), `public/index.html:26` (download dialog),
@@ -96,8 +96,9 @@ pinned to SECURITY.md:800-827; Hugging Face download, :819-821; sent without a c
 Website greps: no `0.0.x` in index.html and terms.html; "Talk" at least once in privacy.html and
 terms.html.
 
-**Owner decision.** OD-40 (approve the wording, including the EU AI Act Art. 50(2) and California
-SB 942 lines, and when to publish). Safe default: nothing published; the PR stays a draft.
+**Owner decision.** OD-40: the owner signs off the text (the lines written with EU AI Act Art. 50(2)
+and California SB 942 in mind among it) and picks the publishing day. Safe default: nothing
+published; the PR stays a draft.
 
 ### B20.3. One `isMac`, ⌘ in every tooltip, and a grouped shortcut sheet
 
@@ -165,8 +166,8 @@ copy to go back to.
   `configure(conn, file_backed)` (:159), which sets the pragmas and runs `MIGRATIONS.to_latest`
   (:173). No copy is made before a migration.
 - src-tauri/src/logging.rs:67-77: the `open_logs_folder` command opens the logs folder.
-- The run handler already uses `try_state` (lib.rs:769-778), and so do the helpers it calls; the two
-  `state::<AppState>()` calls (:642, :701) are inside setup, after the open.
+- The run handler already uses `try_state` (src-tauri/src/lib.rs:769-778), and so do the helpers it
+  calls; the two `state::<AppState>()` calls (:642, :701) are inside setup, after the open.
 
 **Design.**
 - A1.1 (copy before an upgrade): `Store::open_with(path, OpenOptions)`; `Store::open` stays and
@@ -190,9 +191,9 @@ copy to go back to.
   (new) holds the words, `classify`, `buttons`, `choice` and `show`; `open_logs_folder`'s body
   moves into `logging::open_logs_dir` so both use it.
 - A1.3: CHANGELOG (Fixed, Added, Known limits), ARCHITECTURE.md §12 Storage (:1096) and §15 Errors
-  (:1531), and a SECURITY.md paragraph under "Secrets and privacy" (:490): the copies hold the same
-  chats as app.db, stay in the same folder, never leave the computer, and must be deleted too when
-  someone deletes the app's data.
+  (:1531), and a SECURITY.md paragraph under "Secrets and privacy" (:490): each copy is a full
+  second set of the chats in app.db, kept beside it on this computer only, so wiping the app's
+  data means wiping these files as well.
 - Daily copies, a quick check, restore from a copy, the panic hook and a last-crash notice are
   step 2 (0.8.0).
 
@@ -527,15 +528,15 @@ message. The chat list also stays open at 720 px, leaving a narrow column.
 - App.tsx:66 starts with the list shown; the Panel fold logic is App.tsx:105-160.
 
 **Design.**
-- B1.1, compact header under 56rem of header width: one row - *Show chats* (list folded), the
-  model chip with the Cloud mark, a status chip (dot and one word, opening a popover with the full
-  model line, its actions, the meter and the speed), the approval chip (icon only in Ask first;
-  words and colour in Allow all and Full access), the folder chip only in Full access (Whole
-  computer), and *More*. More (new HeaderMoreMenu.tsx, Radix DropdownMenu) lists Tools, the folder,
-  Thinking (thinking models only), System prompt…, Panel beside the chat (checkbox), then the usage
-  line as text. The Tools popover's open state moves to a small zustand store,
-  src/store/header.ts, keeping its refresh calls when it opens; both `openToolsPanel` helpers open
-  it through the store. `useWide` moves to src/lib/useWide.ts as `useWide(ref, rem, unmeasured)`;
+- B1.1, compact header under 56rem of header width: one row - *Show chats* (list folded), the model
+  chip with the Cloud mark, a status chip (dot and one word, opening a popover with the full model
+  line, its actions, the meter and the speed), the approval chip (Ask first shows just its icon,
+  while Allow all and Full access keep their name and colour), the folder chip, shown only when Full
+  access reaches the Whole computer, and *More*. More (new HeaderMoreMenu.tsx, Radix DropdownMenu)
+  lists Tools, the folder, Thinking (thinking models only), System prompt…, Panel beside the chat
+  (checkbox), then the usage line as text. The Tools popover's open state moves to a small zustand
+  store, src/store/header.ts, keeping its refresh calls when it opens; both `openToolsPanel` helpers
+  open it through the store. `useWide` moves to src/lib/useWide.ts as `useWide(ref, rem, unmeasured)`;
   Studio passes (ref, 48, false) and looks the same. At 56rem and wider the header stays as today.
 - B1.2: the chat list starts folded in a window under 800 px and folds when the window is made
   narrower than that; a list the app folded for width comes back at 800 px or more; a list the
@@ -644,10 +645,10 @@ main buttons at once".
 **Problem.** Attach, the microphone and Talk are three round icons; nothing says which is which
 without hovering, and the hint under the box wraps to two lines in a small window.
 
-**Today.** Composer.tsx:502 the box; Attach (:715-725), MicButton (:737), TalkButton (:738).
-MicButton's label and title switch by phase (MicButton.tsx:86, :98-101). The hint (Composer.tsx
-:794-802) is centred and wraps on purpose, and shows the Talk hint while talking. `ApprovalHint`
-returns a bare fragment outside Full access (AllowAllButton.tsx:68-72).
+**Today.** src/components/Composer.tsx:502 the box; Attach (:715-725), MicButton (:737), TalkButton
+(:738). MicButton's label and title switch by phase (MicButton.tsx:86, :98-101). The hint
+(Composer.tsx:794-802) is centred and wraps on purpose, and shows the Talk hint while talking.
+`ApprovalHint` returns a bare fragment outside Full access (AllowAllButton.tsx:68-72).
 
 **Design.**
 - B4.1: the box is a size container; at 44rem or wider each chip shows its word next to the icon
@@ -691,10 +692,10 @@ failed line red; End is `absolute top-0 right-0` (:147). The pause words start w
   "words are in the chat box" sentence stays). The paused panel shows a heading *Paused*, the
   sentence in the normal text colour, and the fix button (reusing the needs list's actions); the
   screen reader hears "Paused." and the sentence once.
-- B5.2: End moves to a centred row under the line in every phase; in the needs list it stays
-  beside the line.
-- B5.3: in a window under 600 px high the circle is 64 px and a caption shows the last thing heard
-  and the start of the reply, one line each (pure `lastExchange()` in src/components/talk/
+- B5.2: *End* leaves the top-right corner for its own centred row below the panel's line, whatever
+  the phase; only the needs list keeps it next to its line.
+- B5.3: when the window is shorter than 600 px the circle shrinks to 64 px, and two truncated lines
+  show what Talk last heard and how the reply begins (pure `lastExchange()` in src/components/talk/
   caption.ts).
 
 **Words.** `TALK.pausedTitle` "Paused"; `TALK.loadModel` "Load model"; `TALK.chooseModel` "Choose a
@@ -712,8 +713,8 @@ window caption); caption.test.ts (new). Existing tests that match "Paused." are 
 
 **Problem.** In a maximised window chat lines run to well over 100 characters.
 
-**Today.** `max-w-4xl` at ChatView.tsx:756, :927, :954, :960, Composer.tsx:502, Welcome.tsx:181,
-:211 (Studio's composer, studio/Composer.tsx:232, too). Code is 13 px.
+**Today.** `max-w-4xl` at src/components/ChatView.tsx:756, :927, :954, :960, Composer.tsx:502,
+Welcome.tsx:181, :211 (Studio's composer, studio/Composer.tsx:232, too). Code is 13 px.
 
 **Design.** One `CHAT_COLUMN = "max-w-[45rem]"` (a whole literal, so Tailwind finds it) in
 src/components/chatStyles.ts sets the chat column, its notices, the message box and the welcome
@@ -766,9 +767,9 @@ button, :222-233 "After this", :234-240 Skip for now; firstRunDetails (words.ts:
 
 **Design.**
 - B18.1: the row title is the catalog's friendly name (`localModelName`, falling back to the file
-  name); beside it only size and what the model can do (tools, thinking, vision, "remembers about N
-  words"); a *Details* fold holds file name, repository, quantization, exact token count and the
-  mixture-of-experts sentence. The name's path tooltip goes.
+  name); next to it sit just the size and the abilities (tools, thinking, vision, "remembers about N
+  words"); the technical facts (file name, repository, quantization, exact token count, the
+  mixture-of-experts sentence) move into a *Details* fold. The name's path tooltip goes.
 - B18.2: *Add picture reading* with one line under it saying what it does; *Add a model file…*.
 - B18.3: first run's file button, no quantization in the details line (it moves into the chosen
   row's Details), one "after this" line under the buttons, *Skip for now* drawn as a normal second
@@ -829,9 +830,10 @@ the list would close the Panel"; artifacts/state.test.ts (new); workbench/Artifa
 px. Dark-theme borders are faint.
 
 **Today.** src-tauri/tauri.conf.json:16, :26, :41 the three windows (main, overlay, indicator), all
-built from config (lib.rs:822-835); no zoom setting. 39 `text-[10/11/13/15px]` in .tsx files outside
-tests; styles.css:148 and `.chat-text` (:539) in px. public/theme-boot.js starts with the prototype
-freeze (pinned by commands.rs:68). Dark tokens in styles.css:41-64 and :66-86.
+built from config (src-tauri/src/lib.rs:822-835); no zoom setting. 39 `text-[10/11/13/15px]` in .tsx
+files outside tests; styles.css:148 and `.chat-text` (:539) in px. public/theme-boot.js starts with
+the prototype freeze (pinned by src-tauri/src/commands.rs:68). Dark tokens in styles.css:41-64 and
+:66-86.
 
 **Design.**
 - E1.1 (after B20.3): `zoomHotkeysEnabled` on the main window only, the core
@@ -993,15 +995,16 @@ claims the module or the lint while `crates/net` is missing.
 
 ### E7.4. The checklist kept by hand
 
-**Problem.** What no tool can test (the Mac window, Talk with a real microphone, real computer-use
-clicks, Windows-only switches) lives in fifteen "Manual test" blocks across docs/MILESTONES.md
-(:30-:331).
+**Problem.** The checks only a person can do (the real Mac window, Talk through a real microphone,
+computer use clicking for real, switches that exist only on Windows) are scattered over fifteen
+"Manual test" blocks in docs/MILESTONES.md (:30-:331).
 
-**Design.** e2e/HAND-CHECKS.md (new), one page of checkboxes grouped as: the Mac window; Talk with a
-real microphone; computer use with real clicks; Windows checks no driver proves (the crash-report
-switches in `WEBVIEW2_ARGS`, src-tauri/src/lib.rs:92; a line for E5's proxy, marked "once E5
-ships"). Written in new words from MILESTONES and the release's hand checks; used before each
-release, its result going into the release PR. e2e/README.md points to it.
+**Design.** e2e/HAND-CHECKS.md (new): a single page of checkboxes in four groups - the Mac
+window, Talk through a real microphone, computer use clicking for real, and Windows checks that
+the WebDriver tests cannot cover (the crash-report switches in `WEBVIEW2_ARGS`,
+src-tauri/src/lib.rs:93; a line for E5's proxy, marked "once E5 ships"). Written in new words
+from MILESTONES and the release's hand checks; used before each release, its result going into
+the release PR. e2e/README.md points to it.
 
 ### E8.3. The "old browser" line in Settings → Browser
 
@@ -1057,8 +1060,8 @@ tokens (n-gram speculation) and may answer faster, but the app never asks for it
 **Today.** crates/runtime/src/llama/launch.rs:214 `LaunchConfig`, :433 `build_args`; Studio's
 engine keeps a flag list and a help-text test (crates/runtime/src/sd/args.rs:554); the chat engine
 has neither. src-tauri/src/load_settings.rs:188 `ModelLoadSettings`, :515 `ResolvedLoad`, :642
-`same_launch`. No llama-server is built on this Mac yet; the pinned source is in
-.cache/llama/llama.cpp-171527522610.
+`same_launch`. When this plan was written no llama-server had been built on this Mac; the pinned
+source is in .cache/llama/llama.cpp-171527522610 (git-ignored).
 
 **Design.**
 - D1.0: record the pinned build's `llama-server --help` as a fixture (first line names the build and
@@ -1151,12 +1154,12 @@ None of them stops work. The release review lists which defaults shipped.
 
 ## Risks and open questions
 
-### Where the build kit is wrong about today's code (and the fix used here)
+### Where the planning notes are wrong about today's code (and the fix used here)
 
 - A1.1: `configure` already takes `file_backed: bool` (actor.rs:159; in-memory call :69, file call
   :154). The copy options go beside it or replace it with a small struct.
-- A1.2: setup has already managed `children` (lib.rs:442) before the open; the early return must
-  leave a managed `Children` that exits cleanly on `app.exit(1)` and `app.restart()`.
+- A1.2: setup has already managed `children` (src-tauri/src/lib.rs:442) before the open; the early
+  return must leave a managed `Children` that exits cleanly on `app.exit(1)` and `app.restart()`.
 - A2.2: the rule 8 rows to move also include `npx eslint .` (allow_all/tests.rs:1215-1255), which
   the npx rule makes ask. `npx vitest run` and `npx tsc` would become the most frequent new cards.
 - A2.1: ARCHITECTURE.md:1248 already states the limit; only SECURITY.md:104-108 overclaims.
@@ -1165,8 +1168,8 @@ None of them stops work. The release review lists which defaults shipped.
   three new runner tests go there.
 - A8.1: `dropWords` also drops barge-in echoes (talk.ts:206); the default shows the notice only for
   the word-list drop (said in the PR).
-- A8.2: VoicePrefs' hand-written `Debug` (prefs.rs:101-115) must list the new field; the preview's
-  prefs come from src/components/voice/testing/fixtures.ts:196.
+- A8.2: VoicePrefs' hand-written `Debug` (src-tauri/src/voice/prefs.rs:101-115) must list the new
+  field; the preview's prefs come from src/components/voice/testing/fixtures.ts:196.
 - A10: `ApprovalHint` falls back to the default mode (AllowAllButton.tsx:55-59), `useChatMode` to
   "ask" (approvalMode.ts:61-62). The panel uses the default-mode fallback so it never shows less
   than the hint does.
@@ -1190,28 +1193,32 @@ None of them stops work. The release review lists which defaults shipped.
 - B21.2: a stale focus request (ArtifactsTab.tsx:196-205) would override the remembered selection
   after a remount; `seenFocus` moves to the store per chat.
 - C2: no Rust table of plain tool names exists; C2.0 decides. B1.1's More menu may not exist when
-  C2.2 runs (fallback placement). The kit's step 2 release is 0.8.0, not 0.7.0.
-- C19.1: the kit's guide text names controls that do not exist ("Program on this computer",
+  C2.2 runs (fallback placement). C2 step 2 ships in 0.8.0, not 0.7.0.
+- C19.1: the drafted guide text names controls that do not exist ("Program on this computer",
   Command/Arguments, Start); the guide uses the real Add servers JSON flow.
-- D1.0: no llama-server is built on this Mac; `python3 scripts/fetch_llama.py macos` builds it from
-  source (20-45 minutes, about 3 GB). The fixture's first line says it is the Mac build.
-- D1.0b: the pinned README lists more `--spec-type` values than the kit quotes (README.md:282).
+- D1.0: when this plan was written no llama-server was built on this Mac. Look in
+  src-tauri/binaries/ (llama-server-*-apple-darwin) first; only if it is missing, run
+  `python3 scripts/fetch_llama.py macos`, which builds it from source (20-45 minutes, about 3 GB).
+  The fixture's first line says it is the Mac build.
+- D1.0b: the pinned README lists more `--spec-type` values than the planning notes
+  quote (.cache/llama/llama.cpp-171527522610/tools/server/README.md:282).
 - D5.1: the preview mock has no `list_packs` case; D5.1 adds it. ROCm is Windows-only, so the line
   is seen on the Mac only in tests and the preview.
 - E1.1: the Stop window is labelled `indicator` (tauri.conf.json:41); shoot.mjs has no variant
   mechanism (sizes :652-654, colour scheme :744-747), so `zoom150` is a new option.
 - E1.2: UsageLine.tsx has a second fixed `h-[15px]` at :145.
-- E2.1: the kit renames the button to "Delete chat"; it stays "Delete" (four tests find it so).
+- E2.1: the plan proposed renaming the button to "Delete chat"; it stays "Delete" (four tests find
+  it so).
 - E8.3: a line already exists (BrowserSettings.tsx:177-182) and is replaced, not added to; the DTO
-  is in types.ts:904-911, not ipc.ts.
+  is in src/lib/types.ts:904-911, not ipc.ts.
 - E10.5: the picture estimate lives in the agent crate; the check goes in runner.rs, with no
   reverse crate dependency. context.rs already counts pictures in the context budget (:650, :675).
 - F2.1: the first-word id rule repeats ids on the real 0.1.0 checklist.
 - F3.1: a failing catalog_test.py run writes an empty file, not a JSON with a false field.
 - F3.3: hub.rs has no refresh_catalog tests and the function fetches over the network; the
   CatalogError-to-AppError mapping moves into a small testable function, and `verify_refresh`
-  (catalog.rs:499) gains an app-version parameter. F3's docs said "no words", but this adds one
-  Rust error sentence. docs/MILESTONES.md:101/:103 go stale after F3.4.
+  (crates/models/src/catalog.rs:499) gains an app-version parameter. F3's docs said "no words", but
+  this adds one Rust error sentence. docs/MILESTONES.md:101/:103 go stale after F3.4.
 - F5.1: its docs tests read ci.yml and ARCHITECTURE.md, so they ship in the CI PR, or docs_test.py
   fails on `claude/0.5.0` until the owner merges it. New script tests (owner_facts, owner_pass,
   catalog_apply_tested) do not run in CI unless ci.yml lists them; they are added to the same CI
@@ -1220,8 +1227,8 @@ None of them stops work. The release review lists which defaults shipped.
   the load-time speed test generates 24 tokens (runtime_manager.rs:293-296).
 - CHANGELOG.md has no 0.5.0 heading (the newest is 0.4.1 at :5); the first task that writes one
   creates it.
-- Several kit sections give other releases than the overview (C2 step 2, C19 full, D5.3, B20 lines)
-  and four or five places for a new command; the overview and the project rules win.
+- Several planning sections give other releases than the overview (C2 step 2, C19 full, D5.3, B20
+  lines) and four or five places for a new command; the overview and the project rules win.
 
 ### Other risks
 
