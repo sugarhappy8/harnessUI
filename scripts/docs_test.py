@@ -15,7 +15,9 @@ preview harness's Voice flags are checked against the code, and so is what they 
 (0.4.1: what it keeps, its limits, the files of its section, no new backend command). The text
 written for the website in 0.5.0 (docs/dev/0.5.0/a9-website-wording.md: the microphone, Talk,
 the speech model, undo) may say only what SECURITY.md's sections on speaking instead of typing
-and on Talk say. A failure names the sentence to correct.
+and on Talk say. A failure names the sentence to correct. The owner's try-out notes
+(docs/dev/0.4.1/owner-tryout.md, 0.5.0 F1.1) keep every section, check id, grid cell and
+words-and-sounds row that the triage reads; only that structure is checked, never the answers.
 
     python3 -I scripts/docs_test.py
 
@@ -1766,6 +1768,79 @@ class WebsiteWording0_5_0Docs(unittest.TestCase):
                 line = self.paste(heading)
                 self.assertIn("early release", line.lower(), heading)
                 self.assertNotRegex(line, r"(?i)signed|notari[sz]|0\.0\.x|test build", heading)
+
+
+class OwnerTryout(unittest.TestCase):
+    """0.5.0 F1.1: the owner's try of the microphone and Talk (docs/dev/0.4.1/owner-tryout.md)
+    has the sections, check ids, grid cells and words-and-sounds rows that the triage reads.
+    Structure only: the answers the owner writes are never read, so the test stays green while
+    the cells are empty and after the owner fills them in."""
+
+    PATH = "docs/dev/0.4.1/owner-tryout.md"
+    WORDS_ONLY = "Words only: do not paste or attach any recording."
+    MACHINE_ROWS = ("Date", "App version", "Microphone used", "Speakers or headphones used")
+    CELLS = ("Windows + speakers", "Windows + headphones", "Mac + speakers", "Mac + headphones")
+    WORDS_AND_SOUNDS = (
+        "One-word answer: Okay",
+        "One-word answer: Thanks",
+        "One-word answer: Yes",
+        "Cough",
+        "Keyboard typing nearby",
+        "TV on in the room",
+        "Fan or air conditioner switches on mid-sentence",
+        "A sentence of about 20 seconds",
+        "Silence for 60 seconds",
+        "Speak over the reply to interrupt it",
+        "Tap the circle to interrupt the reply",
+        "An approval card appears mid-reply",
+    )
+
+    @staticmethod
+    def sections(text: str) -> dict[str, list[str]]:
+        """Each `## ` heading with the lines under it, up to the next `## ` heading; `###` and
+        deeper headings stay inside their section."""
+        found: dict[str, list[str]] = {}
+        heading = None
+        for line in text.splitlines():
+            if line.startswith("## "):
+                heading = line
+                found[heading] = []
+            elif heading is not None:
+                found[heading].append(line)
+        return found
+
+    @staticmethod
+    def first_cells(lines: list[str]) -> list[str]:
+        """The first cell of each table row among `lines`, with its spaces removed."""
+        return [line.strip().strip("|").split("|")[0].strip() for line in lines if line.startswith("|")]
+
+    def test_the_notes_file_has_every_section_and_check(self):
+        self.assertTrue((ROOT / self.PATH).is_file(), f"{self.PATH} is missing")
+        text = read(self.PATH)
+        sections = self.sections(text)
+        with self.subTest("the words-only sentence"):
+            self.assertIn(self.WORDS_ONLY, text)
+        for heading in ("## Machines", "## Microphone checks", "## Talk", "## Verdict"):
+            with self.subTest(heading):
+                self.assertIn(heading, sections, f"{self.PATH} needs the heading {heading!r}")
+        machines = self.first_cells(sections.get("## Machines", []))
+        for row in self.MACHINE_ROWS:
+            with self.subTest(row):
+                self.assertIn(row, machines, "## Machines needs a table row with this item")
+        checks = self.first_cells(sections.get("## Microphone checks", []))
+        for n in range(1, 11):
+            with self.subTest(f"M{n}"):
+                self.assertIn(f"M{n}", checks, "## Microphone checks needs a table row with this id")
+        talk = sections.get("## Talk", [])
+        rows = self.first_cells(talk)
+        for cell in self.CELLS:
+            with self.subTest(cell):
+                self.assertIn(cell, rows, "## Talk needs a grid row for this computer and output")
+        for sound in self.WORDS_AND_SOUNDS:
+            with self.subTest(sound):
+                self.assertIn(sound, rows, "## Talk needs a words-and-sounds row for this")
+        with self.subTest("the short words list"):
+            self.assertIn("### Short words Talk dropped", talk)
 
 
 if __name__ == "__main__":
