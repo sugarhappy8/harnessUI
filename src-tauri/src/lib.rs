@@ -67,6 +67,7 @@ mod usage_cmd;
 // 0.3.0: Voice, speech from local voice models with its own llama-server.
 mod voice;
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -94,6 +95,54 @@ const WEBVIEW2_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScree
 
 /// File name of the app database inside the app data folder.
 const DATABASE_FILE: &str = "app.db";
+
+/// 0.5.0 A1.1: how many copies made before a schema upgrade are kept (OD-5, safe default).
+const UPGRADE_COPIES_KEPT: usize = 2;
+
+/// 0.5.0 A1.1: the size of the database file and its write-ahead log, whose pages a copy
+/// holds too; `None` when there is no database yet.
+fn database_bytes(db_path: &Path) -> Option<u64> {
+    let db = std::fs::metadata(db_path).ok()?.len();
+    let mut wal = db_path.as_os_str().to_owned();
+    wal.push("-wal");
+    let wal = std::fs::metadata(wal).map_or(0, |m| m.len());
+    Some(db.saturating_add(wal))
+}
+
+/// 0.5.0 A1.1: the copy to write before a schema upgrade, named `label` (OD-5, safe default:
+/// only when the free disk space is at least twice the database's size, and the 2 newest
+/// copies kept). The store writes it only if the database needs an upgrade.
+fn upgrade_copy(
+    db_bytes: Option<u64>,
+    free_bytes: Option<u64>,
+    label: String,
+) -> Option<store::UpgradeCopy> {
+    // No database yet, or an empty one: there is nothing to copy.
+    let db_bytes = db_bytes.filter(|&bytes| bytes > 0)?;
+    let needed = db_bytes.checked_mul(2);
+    match free_bytes {
+        Some(free) if needed.is_some_and(|needed| free >= needed) => Some(store::UpgradeCopy {
+            label,
+            keep: UPGRADE_COPIES_KEPT,
+        }),
+        Some(free) => {
+            tracing::warn!(
+                database_bytes = db_bytes,
+                free_bytes = free,
+                "less free disk space than twice the database's size: no copy is made if \
+                 its schema needs an upgrade"
+            );
+            None
+        }
+        None => {
+            tracing::warn!(
+                "the free disk space could not be read: no copy is made if the database's \
+                 schema needs an upgrade"
+            );
+            None
+        }
+    }
+}
 
 /// Starts the app. Called from `main.rs`.
 pub fn run() {
@@ -446,8 +495,16 @@ pub fn run() {
             let data_dir = app.path().app_local_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
             let db_path = data_dir.join(DATABASE_FILE);
-            let store =
-                tauri::async_runtime::block_on(store::Store::open(&db_path)).map_err(|e| {
+            // 0.5.0 A1.1: a copy of app.db before a schema upgrade, when there is room.
+            let options = store::OpenOptions {
+                copy_before_upgrade: upgrade_copy(
+                    database_bytes(&db_path),
+                    reverse::diskspace::free_bytes(&data_dir),
+                    app.package_info().version.to_string(),
+                ),
+            };
+            let store = tauri::async_runtime::block_on(store::Store::open_with(&db_path, options))
+                .map_err(|e| {
                     tracing::error!("could not open the database: {e}");
                     Box::new(e) as Box<dyn std::error::Error>
                 })?;
@@ -904,6 +961,46 @@ mod tests {
             assert!(crate::UNTRACKED_WINDOWS.contains(&label), "{label}");
         }
         assert!(!crate::UNTRACKED_WINDOWS.contains(&crate::MAIN_WINDOW));
+    }
+
+    /// 0.5.0 A1.1 (OD-5, safe default): a copy before a schema upgrade is asked for only
+    /// when the free disk space is at least twice the database's size.
+    #[test]
+    fn a_copy_before_an_upgrade_needs_twice_the_room() {
+        let copy = |db, free| super::upgrade_copy(db, free, "0.5.0".to_owned());
+        let asked = Some(store::UpgradeCopy {
+            label: "0.5.0".to_owned(),
+            keep: 2,
+        });
+        assert_eq!(copy(Some(1000), Some(2000)), asked);
+        assert_eq!(copy(Some(1000), Some(u64::MAX)), asked);
+        assert_eq!(copy(Some(1000), Some(1999)), None);
+        assert_eq!(copy(Some(u64::MAX), Some(u64::MAX)), None);
+        // Free space that can't be read is not taken to be enough.
+        assert_eq!(copy(Some(1000), None), None);
+        // No database yet, or an empty one: there is nothing to copy.
+        assert_eq!(copy(None, Some(2000)), None);
+        assert_eq!(copy(Some(0), Some(2000)), None);
+    }
+
+    /// 0.5.0 A1.1: the database's size includes its write-ahead log, whose pages a copy holds
+    /// too.
+    #[test]
+    fn the_database_size_includes_its_write_ahead_log() {
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let dir = Scratch(std::env::temp_dir().join(format!("a1-size-{}", uuid::Uuid::new_v4())));
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let db = dir.0.join("app.db");
+        assert_eq!(super::database_bytes(&db), None, "no database yet");
+        std::fs::write(&db, vec![0u8; 1000]).unwrap();
+        assert_eq!(super::database_bytes(&db), Some(1000));
+        std::fs::write(dir.0.join("app.db-wal"), vec![0u8; 500]).unwrap();
+        assert_eq!(super::database_bytes(&db), Some(1500));
     }
 
     #[test]
