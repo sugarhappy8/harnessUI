@@ -974,13 +974,16 @@ for (const screen of SCREENS) if (screen.id.startsWith("f3-")) NOT_STUDIO.add(sc
 // opened again for the picture), the chat header's Whole computer, Full access and Cloud mark, the
 // message box and its Send, Studio's and Voice's Get models and Create, the Panel's Close (and,
 // where it covers the chat, the keyboard on its tab and back on the Panel button after Close), the
-// room Studio's pictures and Voice's clips have, a tile's box in Select mode, and the first run's
-// heading and last button. The states `sysprompt`, `undo`, `confirmrun` and `reverse`
-// open the dialogs that are taller than a small zoomed window (the System prompt, the question
-// before Undo file changes with a long list, Make this video?, and Reverse engineering's download
-// question) and note that their title and both buttons are on screen. At the end of every state,
-// each open dialog is wholly inside the window and none scrolls with nothing in it to scroll to
-// (`slideover`, Studio's settings panel with Advanced open, is where that shows). `--only 'e1-*'`.
+// room Studio's pictures and Voice's clips have, a tile's box in Select mode, the room the messages
+// keep above the gate's Load and Continue and above the line that says a model's server turned the
+// tools down (`toolsrefused`, A7.2: the message box with its hint under it, Send and Try tools
+// again are in the window too), and the first run's heading and last button. The states
+// `sysprompt`, `undo`, `confirmrun` and `reverse` open the dialogs that are taller than a small
+// zoomed window (the System prompt, the question before Undo file changes with a long list, Make
+// this video?, and Reverse engineering's download question) and note that their title and both
+// buttons are on screen. At the end of every state, each open dialog is wholly inside the window
+// and none scrolls with nothing in it to scroll to (`slideover`, Studio's settings panel with
+// Advanced open, is where that shows). `--only 'e1-*'`.
 const ZOOM_150 = 1.5;
 
 /** Notes, for the table, what is wrong with the screen. */
@@ -1112,6 +1115,25 @@ const ZOOM_STATES = [
       await insideWindow(page, page.getByRole("button", { name: /^Continue with / }), "Continue");
       const room = await page.locator("[data-chat-scroller]").evaluate((el) => el.getBoundingClientRect().height);
       if (room < 32) note(page, `the messages have ${Math.round(room)} px of room above the gate, under a line (32 px)`);
+    },
+  },
+  {
+    // [0.5.0 A7.2] A chat on a model whose server turned the tools of connected servers down
+    // (`?toolsrefused=1`): the line above the message box stays until Try tools again. In a short
+    // window (28rem high or less for the page) the sentence and its button are one row, and the
+    // messages above keep a line or two of room, as for the gate.
+    id: "toolsrefused",
+    run: async (page) => {
+      await open(page, "toolsrefused=1");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 800);
+      await insideWindow(page, page.locator("#composer"), "the message box");
+      // The box with what is under it (its hint): the line must not push it past the window.
+      await insideWindow(page, page.locator("main [data-composer]"), "the message box with the line under it");
+      await insideWindow(page, page.getByRole("button", { name: "Send", exact: true }), "Send");
+      await insideWindow(page, page.getByRole("button", { name: "Try tools again", exact: true }), "Try tools again");
+      const room = await page.locator("[data-chat-scroller]").evaluate((el) => el.getBoundingClientRect().height);
+      if (room < 32) note(page, `the messages have ${Math.round(room)} px of room above the tools line, under a line (32 px)`);
     },
   },
   {
@@ -1623,6 +1645,86 @@ for (const size of TALK_SIZES) {
   });
 }
 for (const screen of SCREENS) if (screen.id.startsWith("b3-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 A7.2] The line above the message box while the server of the chat's model has turned the
+// tools of connected servers down: "Refactor the download queue", on a model of an endpoint whose
+// server did (`toolsrefused=1`), with Try tools again; and the same chat after Try tools again,
+// when the line is gone and the message box has the keyboard. With --strict the run throws when the
+// screen is not what it says (no line, no button, the line or its button cut off at a side or
+// under the header, text under 14 px, the line below the message box, a line that stays after the
+// button, the keyboard not in the message box): that is a failed screen (r.error). Without it the
+// screens are shot as they are, so the same ones can be taken on a build from before the change
+// (the "before" run: the chat is on the local model there, with no line). At the three sizes;
+// `--only 'a7-*'` takes all six. The line at 150% (one row with its button in a short window, and the
+// room the messages keep above it) is the `toolsrefused` state of the `e1-zoom150-*` screens above.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `a7-toolsoff-${size.tag}`,
+    name: `a7-toolsoff-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "toolsrefused=1");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 1000);
+      if (!STRICT) return;
+      const seen = await page.evaluate(() => {
+        const line = document.querySelector("main [data-tools-refused]");
+        if (!line) return { line: false };
+        const box = line.getBoundingClientRect();
+        const composer = document.querySelector("main [data-composer]")?.getBoundingClientRect();
+        const buttons = [...line.querySelectorAll("button")].map((b) => {
+          const r = b.getBoundingClientRect();
+          return {
+            text: b.textContent.trim(),
+            inside: r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight,
+            size: parseFloat(getComputedStyle(b).fontSize),
+          };
+        });
+        return {
+          line: true,
+          inside: box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight,
+          aboveBox: !!composer && box.bottom <= composer.top + 1,
+          inHeader: !!line.closest("header"),
+          size: parseFloat(getComputedStyle(line).fontSize),
+          buttons,
+        };
+      });
+      if (!seen.line) throw new Error("the chat on the refused model has no tools line above its message box");
+      if (seen.inHeader) throw new Error("the tools line is in the header");
+      if (!seen.inside) throw new Error("the tools line is cut off at a side, or is off the screen");
+      if (!seen.aboveBox) throw new Error("the tools line is not above the message box");
+      if (seen.size < 14) throw new Error(`the tools line is set at ${seen.size} px, under 14`);
+      if (seen.buttons.map((b) => b.text).join("|") !== "Try tools again")
+        throw new Error(`the line's one button should be Try tools again, found: ${seen.buttons.map((b) => b.text).join(", ") || "none"}`);
+      if (!seen.buttons[0].inside) throw new Error("Try tools again is cut off or off the screen");
+      if (seen.buttons[0].size < 14) throw new Error(`Try tools again is set at ${seen.buttons[0].size} px, under 14`);
+    },
+  });
+  SCREENS.push({
+    id: `a7-toolsagain-${size.tag}`,
+    name: `a7-toolsagain-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "toolsrefused=1");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 800);
+      const again = page.getByRole("button", { name: "Try tools again", exact: true });
+      // A build from before the change has no such button: the screen is shot as it is.
+      if ((await again.count()) === 0) {
+        if (STRICT) throw new Error("the chat on the refused model has no Try tools again");
+        return;
+      }
+      await again.click();
+      await settle(page, 800);
+      if (!STRICT) return;
+      if ((await page.locator("main [data-tools-refused]").count()) > 0) throw new Error("the tools line stays after Try tools again");
+      // The button went away with the line: the message box takes the keyboard's place.
+      const focused = await page.evaluate(() => document.activeElement?.id ?? "");
+      if (focused !== "composer") throw new Error(`the keyboard should be in the message box, it is in: ${focused || "elsewhere"}`);
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("a7-")) NOT_STUDIO.add(screen.id);
 
 // [0.5.0 E2.1] The delete question for a chat in the list, opened from that chat's Delete button, at
 // the three sizes: its words say what the audit log keeps. `--only 'e21-*'`. Not Studio's own
