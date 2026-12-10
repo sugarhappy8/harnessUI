@@ -146,6 +146,54 @@ describe("the crash box's Details", () => {
     }
   });
 
+  // A second press starts the 1.5 seconds again: the first press's timer must not end the second's
+  // "Copied" early (it was ended at 1.5 s after the first press, not after the second).
+  it("a second press starts the 1.5 seconds again", async () => {
+    browserClipboard();
+    vi.useFakeTimers();
+    try {
+      const { container } = render(<PanelCrash where="detail" error={ERROR} reset={() => {}} />);
+      openDetails(container);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Copy details" }));
+      });
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Copied" }));
+      });
+      act(() => {
+        vi.advanceTimersByTime(1499);
+      });
+      expect(screen.getByRole("button", { name: "Copied" })).toBeTruthy();
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(screen.getByRole("button", { name: "Copy details" })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // A press still counting down ends with the box: its timer is cleared when the box is taken away.
+  it("a press still counting down is cleared when the box goes away", async () => {
+    browserClipboard();
+    vi.useFakeTimers();
+    try {
+      const { container, unmount } = render(<PanelCrash where="detail" error={ERROR} reset={() => {}} />);
+      openDetails(container);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Copy details" }));
+      });
+      const pending = vi.getTimerCount();
+      unmount();
+      expect(vi.getTimerCount()).toBe(pending - 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("the whole window's Details copies the window's name and the cleaned error", async () => {
     const writeText = browserClipboard();
     const { container } = render(<AppCrash error={ERROR} reset={() => {}} />);

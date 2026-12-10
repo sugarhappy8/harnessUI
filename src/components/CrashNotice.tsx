@@ -27,13 +27,18 @@ const COPY_BUTTON =
  *  Copied for 1.5 seconds. */
 function CopyDetails(props: { text: string }) {
   const [copied, setCopied] = useState(false);
+  // The timer that ends "Copied": a second press starts the 1.5 seconds again, and leaving the box ends it.
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
   async function copy() {
     try {
       if (isTauri()) await writeText(props.text);
       else await navigator.clipboard.writeText(props.text);
+      window.clearTimeout(timer.current);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      timer.current = window.setTimeout(() => setCopied(false), 1500);
     } catch {
+      window.clearTimeout(timer.current);
       setCopied(false);
     }
   }
