@@ -2524,6 +2524,26 @@ mod tests {
         }
     }
 
+    /// [0.5.0 E10.5] The ids the loop makes for a call the model wrote as text, and for a
+    /// server's missing or repeated ids: `call_` and 32 hexadecimal digits, 37 characters. The
+    /// catalog's Mistral template has no rule for an id (see
+    /// `parse::tests::mistral_tool_call_ids_match_the_template`), so any shape works there. A
+    /// template that wants exactly 9 letters and digits, like Mistral Nemo 2407's, would refuse
+    /// these; CHANGELOG.md says so under Known limits, and says it again if this shape changes.
+    #[test]
+    fn the_ids_the_loop_makes_are_call_and_32_hex_digits() {
+        let (first, second) = (new_call_id(), new_call_id());
+        assert_ne!(first, second);
+        for id in [&first, &second] {
+            assert_eq!(id.len(), 37, "{id}");
+            let digits = id.strip_prefix("call_").expect("starts with call_");
+            assert!(
+                digits.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')),
+                "{id}"
+            );
+        }
+    }
+
     /// [0.5.0 E10.5] Ollama is told to think off with `reasoning_effort: "none"`. Ollama's own
     /// documentation of its OpenAI-compatible API (docs.ollama.com/api/openai-compatibility,
     /// read 2026-12) lists `reasoning_effort` (and `reasoning.effort`) as request fields of

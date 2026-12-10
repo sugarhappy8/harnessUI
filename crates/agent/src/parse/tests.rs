@@ -191,6 +191,78 @@ fn one_fixture_per_model_family() {
     }
 }
 
+/// [0.5.0 E10.5] The tool-call id rule of the catalog's Mistral chat model, against what the
+/// parser produces.
+///
+/// What the template says (read in 2026-12 from the `chat_template.jinja` of Ministral 3 14B
+/// Instruct 2512, the model of the catalog's one Mistral chat entry; the copy inside the GGUF
+/// file was not read): a call is written as `[TOOL_CALLS]`, the name, `[ARGS]` and the
+/// arguments, and a result as `[TOOL_RESULTS]`, the content and `[/TOOL_RESULTS]`. It has no
+/// tool-call id, no `[CALL_ID]`, and no check of an id's length. So there is no id rule to
+/// match for this model (no "9 letters and digits"), and the parser makes no id: a recovered
+/// call is a name and arguments, and the turn loop gives it its own id so that it can be paired
+/// with its result.
+///
+/// Older Mistral templates are not in the catalog and do have a rule: Mistral Nemo Instruct
+/// 2407's template refuses an id that is not exactly 9 characters long, and writes it as `"id"`
+/// in the call and as `call_id` in the result. Text written that way still reads: the id is
+/// read past and does not end up in the name or the arguments.
+#[test]
+fn mistral_tool_call_ids_match_the_template() {
+    let paris = json!({"city": "Paris"});
+
+    // Ministral 3, as its template writes calls: no id anywhere.
+    let ministral = "[TOOL_CALLS]get_weather[ARGS]{\"city\": \"Paris\"}[TOOL_CALLS]read_file[ARGS]{\"path\": \"a\"}";
+    let recovery = recover(ministral);
+    assert_eq!(
+        recovery.calls,
+        vec![
+            valid("get_weather", paris.clone()),
+            valid("read_file", json!({"path": "a"})),
+        ],
+        "{recovery:?}"
+    );
+    assert_eq!(recovery.text, "");
+    // A call holds a name and arguments and nothing else. The pattern names every field, so
+    // a field for an id would stop this from compiling, and whoever adds it has to read the
+    // template facts above first.
+    for call in &recovery.calls {
+        let Recovered::Valid { name, arguments } = call else {
+            panic!("a call that cannot run: {call:?}");
+        };
+        assert!(!name.is_empty() && !arguments.is_empty());
+    }
+
+    // Mistral Nemo / 7B v0.3, as their template writes calls: a JSON list after a space, and an
+    // id of 9 letters and digits on each call. The ids change neither the names nor the
+    // arguments.
+    let nemo = "[TOOL_CALLS] [{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}, \"id\": \"aB3dE5gH9\"}, {\"name\": \"read_file\", \"arguments\": {\"path\": \"a\"}, \"id\": \"x1Y2z3W4v\"}]";
+    let recovery = recover(nemo);
+    assert_eq!(
+        recovery.calls,
+        vec![
+            valid("get_weather", paris.clone()),
+            valid("read_file", json!({"path": "a"})),
+        ],
+        "{recovery:?}"
+    );
+    assert_eq!(recovery.text, "");
+
+    // The parser does not police ids: it is the template that has the rule. An id of any
+    // length, such as the 37 characters the turn loop makes, reads the same.
+    let long = "call_0123456789abcdef0123456789abcdef";
+    let recovery = recover(&format!(
+        "[TOOL_CALLS][{{\"name\": \"get_weather\", \"arguments\": {{\"city\": \"Paris\"}}, \"id\": \"{long}\"}}]"
+    ));
+    assert_eq!(recovery.calls, vec![valid("get_weather", paris.clone())]);
+
+    // The form with `[CALL_ID]` before `[ARGS]` (the parser's own note calls it newer Mistral;
+    // no template that writes it was read here): the id is not part of the name.
+    let recovery = recover("[TOOL_CALLS]get_weather[CALL_ID]aB3dE5gH9[ARGS]{\"city\": \"Paris\"}");
+    assert_eq!(recovery.calls, vec![valid("get_weather", paris)]);
+    assert_eq!(recovery.text, "");
+}
+
 #[test]
 fn arguments_are_repaired_before_validation() {
     let recovery = recover(
