@@ -303,11 +303,11 @@ describe("Models → Installed: the image file", () => {
   it("says when the repository has no other image file, or none at all (P2 review m7)", async () => {
     await show(model({ imageFileUnreadable: true, imageFileOffer: { kind: "noOther" } }));
     expect(screen.getByText("Its repository has no other image file.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Download|Look/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Download|Add picture reading/ })).toBeNull();
     cleanup();
     await show(model({ imageFileUnreadable: true, imageFileOffer: { kind: "none" } }));
     expect(screen.getByText("Its repository has no image file.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Download|Look/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Download|Add picture reading/ })).toBeNull();
   });
 
   it("asks Hugging Face by itself only after the model's image file couldn't be read, and only once", async () => {

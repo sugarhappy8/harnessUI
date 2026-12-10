@@ -27,8 +27,8 @@ const askedOnce = new Set<string>();
  * sees images, or one whose repository is known to have none.
  *
  * What the repository offers was saved on the model's row when it was downloaded, so the row
- * asks Hugging Face for nothing (P2 review M2). For a model downloaded before 0.0.7, "Look for
- * an image file" asks when clicked; the row asks by itself only once, for a model whose image
+ * asks Hugging Face for nothing (P2 review M2). For a model downloaded before 0.0.7, "Add
+ * picture reading" asks when clicked; the row asks by itself only once, for a model whose image
  * file couldn't be read.
  */
 export function ImageFileLine(props: { model: InstalledModel; onChanged: () => void }) {
