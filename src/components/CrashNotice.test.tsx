@@ -20,7 +20,7 @@ afterEach(() => {
 
 const ERROR = new TypeError("Cannot read 'x' of '/home/alice/secret.json'");
 
-/** The browser's clipboard, which the preview uses (navigator.clipboard), with a spy on it. */
+/** The browser's clipboard (navigator.clipboard), with a spy on it, for a page that has no Tauri. */
 function browserClipboard() {
   const writeText = vi.fn<(text: string) => Promise<void>>(async () => undefined);
   Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });

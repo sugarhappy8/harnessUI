@@ -23,7 +23,8 @@ const COPY_BUTTON =
   FOCUS_RING;
 
 /** Copy details under the Details: the text goes to the clipboard the way the error banner's does
- *  (Tauri's in the app, the browser's in the preview), and says Copied for 1.5 seconds. */
+ *  (Tauri's when isTauri() is true, which the preview fakes too, else the browser's), and says
+ *  Copied for 1.5 seconds. */
 function CopyDetails(props: { text: string }) {
   const [copied, setCopied] = useState(false);
   async function copy() {
