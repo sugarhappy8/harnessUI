@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 2,
+  "sequence": 7,
+  "generated": "2026-12-10",
+  "minAppVersion": "99.0.0",
+  "note": "Test fixture for minAppVersion: a catalog of a schema this build cannot read, made for a newer harnessUI. Every name, repository, hash and number is made up.",
+  "tiers": {
+    "8": {
+      "recommendedCtx": 16384,
+      "models": [
+        "sample-chat-q4km"
+      ]
+    }
+  },
+  "models": {
+    "sample-chat-q4km": {
+      "name": "Sample Chat 4B",
+      "repo": "example-quants/Sample-Chat-4B-GGUF",
+      "revision": "1111111111111111111111111111111111111111",
+      "files": [
+        {
+          "path": "Sample-Chat-4B-Q4_K_M.gguf",
+          "size": 2740937888,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "mmproj": null,
+      "quant": "Q4_K_M",
+      "capabilities": [
+        "tools",
+        "thinking"
+      ],
+      "license": {
+        "spdx": "apache-2.0"
+      },
+      "gated": false,
+      "sampling": {},
+      "minLlamaBuild": null,
+      "tested": null,
+      "memoryAtRecommendedCtx": null
+    }
+  }
+}

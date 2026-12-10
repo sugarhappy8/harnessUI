@@ -1929,14 +1929,32 @@ pub(crate) fn check_writable_folder(path: &Path) -> AppResult<()> {
 
 // ---- Catalog and first run ------------------------------------------------------
 
+/// This build's version, which a catalog's `minAppVersion` is compared with (0.5.0).
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub(crate) async fn current_catalog(app: &AppHandle) -> Catalog {
     let state = app.state::<AppState>();
-    let bundled = Catalog::bundled();
-    match state.store.get_setting::<String>(SETTING_CATALOG).await {
-        Ok(Some(json)) => match Catalog::parse(&json) {
-            Ok(c) if c.sequence > bundled.sequence => c,
-            _ => bundled,
-        },
+    let stored = state
+        .store
+        .get_setting::<String>(SETTING_CATALOG)
+        .await
+        .ok()
+        .flatten();
+    pick_catalog(stored.as_deref(), Catalog::bundled(), APP_VERSION)
+}
+
+/// The catalog to use: the one a Refresh stored (`stored`) while it reads, is newer than the
+/// bundled one and is made for an app of version `app_version` or an older one, else the
+/// bundled one. 0.5.0: the last rule keeps a stored copy that Refresh would now refuse from
+/// being used, as after going back to an older build, or when a build from before 0.5.0
+/// (which ignores `minAppVersion`) stored it.
+fn pick_catalog(stored: Option<&str>, bundled: Catalog, app_version: &str) -> Catalog {
+    match stored.map(Catalog::parse) {
+        Some(Ok(c))
+            if c.sequence > bundled.sequence && c.check_app_version(app_version).is_ok() =>
+        {
+            c
+        }
         _ => bundled,
     }
 }
@@ -2110,21 +2128,37 @@ pub async fn refresh_catalog(app: AppHandle, state: State<'_, AppState>) -> AppR
     let json = fetch(format!("{base}/models.json")).await?;
     let sig = fetch(format!("{base}/models.json.minisig")).await?;
     let current = current_catalog(&app).await.sequence;
-    let catalog = match models::catalog::verify_refresh(&json, &sig, Some(&key), current) {
-        Ok(c) => c,
-        // The release's catalog is the one this build already has: up to date, not an error.
-        Err(models::catalog::CatalogError::NotNewer) => return Ok(current),
-        Err(e) => {
-            return Err(AppError::new(
-                "catalog_rejected",
-                "The downloaded catalog was rejected.",
-                "Nothing changed; the current catalog stays.",
-                e.to_string(),
-            ));
-        }
-    };
+    let catalog =
+        match models::catalog::verify_refresh(&json, &sig, Some(&key), current, APP_VERSION) {
+            Ok(c) => c,
+            Err(e) => return refused_refresh(e, current),
+        };
     state.store.set_setting(SETTING_CATALOG, &json).await?;
     Ok(catalog.sequence)
+}
+
+/// What Refresh catalog answers when [`models::catalog::verify_refresh`] refuses a download
+/// (and nothing is stored): the current sequence when the release's catalog is the one this
+/// build has, else the error the Settings section shows.
+fn refused_refresh(e: models::catalog::CatalogError, current: u64) -> AppResult<u64> {
+    use models::catalog::CatalogError;
+    match e {
+        // The release's catalog is the one this build already has: up to date, not an error.
+        CatalogError::NotNewer => Ok(current),
+        // 0.5.0: its minAppVersion names a newer harnessUI than this one.
+        CatalogError::NeedsNewerApp(_) => Err(AppError::new(
+            "catalog_needs_newer_app",
+            "This catalog needs a newer harnessUI.",
+            "Update harnessUI, then try Refresh catalog again.",
+            e.to_string(),
+        )),
+        e => Err(AppError::new(
+            "catalog_rejected",
+            "The downloaded catalog was rejected.",
+            "Nothing changed; the current catalog stays.",
+            e.to_string(),
+        )),
+    }
 }
 
 // ---- Comparison (0.0.6 item 4, WP4a; the rules are in `compare`) ---------------------
@@ -2315,6 +2349,124 @@ mod tests {
         let v = serde_json::to_value(&dto).unwrap();
         assert!(v["goodAt"].is_array());
         assert!(v["summary"].is_string());
+    }
+
+    // ---- 0.5.0 (F3): a catalog made for a newer app ---------------------------------------
+
+    // The models crate's second test key and a catalog it signed, for harnessUI 99.0.0
+    // (crates/models/tests/fixtures/catalog/README.md).
+    const MIN_PUBKEY: &str =
+        include_str!("../../crates/models/tests/fixtures/catalog/min-app-version.pub");
+    const NEEDS_NEWER: &str =
+        include_str!("../../crates/models/tests/fixtures/catalog/needs-newer-app.json");
+    const NEEDS_NEWER_SIG: &str =
+        include_str!("../../crates/models/tests/fixtures/catalog/needs-newer-app.json.minisig");
+
+    /// Refresh catalog says so when the release's catalog is made for a newer harnessUI, apart
+    /// from a catalog refused for any other reason, and the catalog this build already has is
+    /// still "up to date", not an error. A refusal stores nothing: `refresh_catalog` returns it
+    /// before the store is written.
+    #[test]
+    fn refresh_catalog_reports_a_catalog_that_needs_a_newer_app() {
+        use models::catalog::{CatalogError, verify_refresh};
+        let refused = verify_refresh(NEEDS_NEWER, NEEDS_NEWER_SIG, Some(MIN_PUBKEY), 6, "0.5.0")
+            .expect_err("a catalog for harnessUI 99.0.0");
+        let e = refused_refresh(refused, 6).expect_err("an error to show");
+        assert_eq!(
+            (e.code.as_str(), e.message.as_str(), e.next_step.as_str()),
+            (
+                "catalog_needs_newer_app",
+                "This catalog needs a newer harnessUI.",
+                "Update harnessUI, then try Refresh catalog again."
+            )
+        );
+        assert!(e.details.contains("99.0.0"), "{}", e.details);
+        // This build refuses it too.
+        let refused = verify_refresh(
+            NEEDS_NEWER,
+            NEEDS_NEWER_SIG,
+            Some(MIN_PUBKEY),
+            6,
+            APP_VERSION,
+        )
+        .expect_err("a catalog for harnessUI 99.0.0");
+        assert_eq!(
+            refused_refresh(refused, 6).unwrap_err().code,
+            "catalog_needs_newer_app"
+        );
+        // The button the next step names is the one the message shows under (its label, read
+        // with the file's line breaks and indents as single spaces).
+        const DIALOG: &str = include_str!("../../src/components/SettingsDialog.tsx");
+        let dialog = DIALOG.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            dialog.contains("/> Refresh catalog </button>"),
+            "SettingsDialog.tsx: the button the next step names is no longer \"Refresh catalog\""
+        );
+        // Any other refusal is still "rejected"; an unreadable minAppVersion among them.
+        for other in [
+            CatalogError::BadSignature,
+            CatalogError::NoKey,
+            CatalogError::Parse("expected value".into()),
+            CatalogError::Invalid("minAppVersion \"banana\" is not a version like 1.2.3".into()),
+        ] {
+            let what = other.to_string();
+            let e = refused_refresh(other, 6).unwrap_err();
+            assert_eq!(e.code, "catalog_rejected", "{what}");
+            assert_eq!(e.details, what);
+        }
+        assert_eq!(refused_refresh(CatalogError::NotNewer, 6).unwrap(), 6);
+    }
+
+    /// A catalog kept from an earlier Refresh is used only while it is newer than the bundled
+    /// one and made for this app or an older one. After going back to an older build, or when
+    /// a build from before 0.5.0 (which ignores minAppVersion) kept it, the bundled catalog is
+    /// used instead: one that would be refused by Refresh is never used either.
+    #[test]
+    fn a_stored_catalog_made_for_a_newer_app_is_not_used() {
+        let bundled = Catalog::bundled().sequence;
+        let newer = bundled + 1;
+        let stored = |sequence: u64, min: Option<serde_json::Value>| {
+            let mut v: serde_json::Value = serde_json::from_str(models::catalog::BUNDLED).unwrap();
+            v["sequence"] = sequence.into();
+            if let Some(min) = min {
+                v["minAppVersion"] = min;
+            }
+            v.to_string()
+        };
+        let used = |json: Option<String>, app: &str| {
+            pick_catalog(json.as_deref(), Catalog::bundled(), app).sequence
+        };
+        // As before: the stored one only when it reads and is newer.
+        assert_eq!(used(None, "0.5.0"), bundled);
+        assert_eq!(used(Some("not a catalog".into()), "0.5.0"), bundled);
+        assert_eq!(used(Some(stored(bundled, None)), "0.5.0"), bundled);
+        assert_eq!(used(Some(stored(newer, None)), "0.5.0"), newer);
+        // Made for this app or an older one.
+        for min in ["0.5.0", "0.4.1", "0.0.1"] {
+            assert_eq!(
+                used(Some(stored(newer, Some(min.into()))), "0.5.0"),
+                newer,
+                "{min}"
+            );
+        }
+        assert_eq!(
+            used(Some(stored(newer, Some(APP_VERSION.into()))), APP_VERSION),
+            newer
+        );
+        // Made for a newer app, or naming something that is not a version: not used.
+        for min in [
+            serde_json::json!("0.5.1"),
+            serde_json::json!("0.10.0"),
+            serde_json::json!("99.0.0"),
+            serde_json::json!("banana"),
+            serde_json::json!(5),
+        ] {
+            assert_eq!(
+                used(Some(stored(newer, Some(min.clone()))), "0.5.0"),
+                bundled,
+                "{min}"
+            );
+        }
     }
 
     #[test]
