@@ -31,6 +31,8 @@ enum Behaviour {
     IgnoreCancel,
     /// A line of text and one image.
     Screenshot,
+    /// A line of text and this many images (0.5.0 E10.5).
+    Pictures(usize),
 }
 
 struct FakeTools {
@@ -262,6 +264,19 @@ impl ToolHost for FakeTools {
                 ],
                 ..Default::default()
             },
+            Some(Behaviour::Pictures(count)) => {
+                let mut content = vec![mcp_host::Content::Text {
+                    text: "the charts".into(),
+                }];
+                content.extend((0..count).map(|_| mcp_host::Content::Image {
+                    mime: "image/png".into(),
+                    data_base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB".into(),
+                }));
+                mcp_host::ToolOutput {
+                    content,
+                    ..Default::default()
+                }
+            }
             None => mcp_host::ToolOutput::text(format!("{name} ok")),
         }
     }
@@ -2893,6 +2908,89 @@ async fn app_notes_stay_on_the_turns_user_message() {
             .iter()
             .any(|p| p["type"] == "image_url"),
         "{last}"
+    );
+}
+
+/// The `image_url` parts of every tool message of a request.
+fn pictures_sent(request: &Value) -> usize {
+    request["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .filter_map(|m| m["content"].as_array())
+        .flatten()
+        .filter(|part| part["type"] == "image_url")
+        .count()
+}
+
+/// [0.5.0 E10.5] Runs one call of `tool`, which answers with a line of text and three
+/// pictures, in a chat that can see pictures; returns the outcome and the requests.
+async fn three_pictures_from(tool: &str, args: Value) -> (TurnOutcome, Vec<Value>) {
+    let h = Harness::new(vec![
+        reply_text(sse::tool_call("c1", tool, args)),
+        reply_text(sse::text("I looked.")),
+    ])
+    .await;
+    h.grant_files();
+    h.tools.set(tool, Behaviour::Pictures(3));
+    h.answers(vec![Approval::AllowOnce]);
+    let mut input = input("Show me the charts");
+    input.caps.vision = true;
+    let outcome = h.run(input).await;
+    assert_eq!(
+        outcome.status,
+        TurnStatus::Completed,
+        "{:?}",
+        outcome.status
+    );
+    let chats = h.chats();
+    assert_eq!(chats.len(), 2);
+    (outcome, chats)
+}
+
+#[tokio::test]
+async fn a_picture_from_a_connected_server_counts_against_the_result_cap() {
+    // `fetch` is described like a tool of a connected server (an external scope). The chat's
+    // per-result cap holds as many pictures as 1,024 tokens go into it; the rest are left
+    // out, with a note that the model and the card both read.
+    let (outcome, chats) =
+        three_pictures_from("fetch", json!({"url": "https://example.com"})).await;
+    let cap = outcome.budget.unwrap().result_cap;
+    let room = usize::try_from(cap / 1_024).unwrap();
+    assert!(
+        (1..3).contains(&room),
+        "the cap {cap} should hold one or two pictures"
+    );
+    let result = &results(&outcome)[0];
+    assert_eq!(result.images.len(), room);
+    assert!(result.text.starts_with("the charts"), "{}", result.text);
+    let note = agent::context::pictures_left_out_note(3 - room, cap);
+    assert!(result.text.ends_with(&note), "{}", result.text);
+    // What the model was sent: the kept pictures (no more than a request keeps of the older
+    // ones) in the tool message, and the note in its text.
+    assert_eq!(
+        pictures_sent(&chats[1]),
+        room.min(agent::context::KEPT_RESULT_IMAGES)
+    );
+    assert!(
+        all_text(&chats[1]).contains(&note),
+        "{}",
+        all_text(&chats[1])
+    );
+}
+
+#[tokio::test]
+async fn the_apps_own_tools_keep_all_their_pictures() {
+    // `read_file` is described as one of the app's own tools (a file scope): all three of its
+    // pictures are kept, as before; a request still sends only the newest few.
+    let (outcome, chats) = three_pictures_from("read_file", json!({"path": "/p/charts.png"})).await;
+    let result = &results(&outcome)[0];
+    assert_eq!(result.images.len(), 3);
+    assert!(!result.text.contains("left out"), "{}", result.text);
+    assert_eq!(
+        pictures_sent(&chats[1]),
+        3.min(agent::context::KEPT_RESULT_IMAGES)
     );
 }
 

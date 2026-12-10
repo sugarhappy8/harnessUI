@@ -17,8 +17,9 @@ use crate::client::ProviderKind;
 use crate::context::{
     ContextBudget, KEPT_RESULT_IMAGES, PinnedDoNotFit, SUMMARY_CHARS_PER_TOKEN, ToolsDoNotFit,
     call_groups, cut_summary, drop_old_result_images, estimate_message, estimate_request,
-    fold_instruction, group_digits, pinned_allowance, stub_results, summarisable_prefix,
-    summary_instruction, tokens_with_words, truncate_head_tail, turn_starts,
+    fold_instruction, group_digits, picture_room, pictures_left_out_note, pinned_allowance,
+    stub_results, summarisable_prefix, summary_instruction, tokens_for_chars, tokens_with_words,
+    truncate_head_tail, turn_starts,
 };
 use crate::error::{ProviderError, chat_too_long};
 use crate::estimate::{BASELINE_CHARS_PER_TOKEN, TokenCalibrator};
@@ -2044,28 +2045,10 @@ impl<'a> Turn<'a> {
         let mut full_text = None;
         let mut ui = None;
         if let Some(output) = output {
-            let mut text = String::new();
-            for block in &output.content {
-                match block {
-                    mcp_host::Content::Text { text: block } => {
-                        if !text.is_empty() {
-                            text.push('\n');
-                        }
-                        text.push_str(block);
-                    }
-                    mcp_host::Content::Image { mime, data_base64 } => {
-                        result.images.push((mime.clone(), data_base64.clone()));
-                    }
-                }
-            }
-            // The per-result cap holds for every tool; one that shortened its own output keeps
-            // its full copy for the card.
-            full_text.clone_from(&output.full_text);
-            if let Some(cut) = truncate_head_tail(&text, cap, cpt) {
-                let original = std::mem::replace(&mut text, cut.text);
-                full_text.get_or_insert(original);
-            }
-            result.text = text;
+            let shaped = shape_output(&output, cap, cpt, is_external(&action));
+            result.text = shaped.text;
+            result.images = shaped.images;
+            full_text = shaped.full_text;
             ui = output.ui;
             if !cancelled {
                 if output.is_error {
@@ -2168,6 +2151,87 @@ fn provider_failure(err: &ProviderError) -> TurnStatus {
         ProviderError::Refused { .. } => "refused",
     };
     failed(code, err.user_message())
+}
+
+/// What the model gets of one tool output, held to the per-result cap.
+#[derive(Debug, Default)]
+struct Shaped {
+    /// The text blocks joined, cut to what the cap leaves, with the note for pictures left
+    /// out at its end.
+    text: String,
+    /// The tool's whole text, when the model sees a shortened one (the card shows it).
+    full_text: Option<String>,
+    /// The pictures that stay, as `(mime, base64)` pairs.
+    images: Vec<(String, String)>,
+}
+
+/// Whether the call was to a tool of a connected MCP server (its action has an external scope,
+/// also when the model reached it through `call_tool`), not to one of the app's own tools.
+fn is_external(action: &policy::Action) -> bool {
+    matches!(
+        action.scope,
+        policy::Scope::ExternalExact { .. } | policy::Scope::ExternalAny { .. }
+    )
+}
+
+/// Holds one tool output to the per-result cap of `cap` tokens.
+///
+/// [0.5.0 E10.5] With `count_pictures` (a connected server's tool: it cannot know the cap,
+/// and a result may carry any number of pictures, up to the 1 MiB it is allowed) each picture
+/// counts as [`crate::context::IMAGE_TOKENS_ESTIMATE`] tokens of the cap. They are counted in
+/// order, after the first tokens of the text ([`picture_room`]); the ones that do not fit are
+/// left out, and one line at the end of the text says so. The text is cut to what the pictures
+/// leave. The app's own tools size their text to the cap themselves and send their one or two
+/// pictures whole, so they are cut as they always were.
+fn shape_output(
+    output: &mcp_host::ToolOutput,
+    cap: u32,
+    chars_per_token: f64,
+    count_pictures: bool,
+) -> Shaped {
+    let mut text = String::new();
+    let mut images = Vec::new();
+    for block in &output.content {
+        match block {
+            mcp_host::Content::Text { text: block } => {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(block);
+            }
+            mcp_host::Content::Image { mime, data_base64 } => {
+                images.push((mime.clone(), data_base64.clone()));
+            }
+        }
+    }
+    let mut text_tokens = cap;
+    let mut left_out = 0;
+    if count_pictures {
+        let text_tokens_in_all = tokens_for_chars(text.chars().count(), chars_per_token);
+        let room = picture_room(cap, text_tokens_in_all, images.len());
+        images.truncate(room.kept);
+        text_tokens = room.text_tokens;
+        left_out = room.left_out;
+    }
+    // The per-result cap holds for every tool; one that shortened its own output keeps its
+    // full copy for the card.
+    let mut full_text = output.full_text.clone();
+    if let Some(cut) = truncate_head_tail(&text, text_tokens, chars_per_token) {
+        let original = std::mem::replace(&mut text, cut.text);
+        full_text.get_or_insert(original);
+    }
+    // After the cut, so that the cut cannot take it.
+    if left_out > 0 {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&pictures_left_out_note(left_out, cap));
+    }
+    Shaped {
+        text,
+        full_text,
+        images,
+    }
 }
 
 /// Switches thinking off for one request, in the form the server understands
@@ -2287,4 +2351,175 @@ fn source_of(action: &policy::Action) -> Option<String> {
         .find_map(|key| action.payload.get(*key).and_then(Value::as_str))
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::IMAGE_TOKENS_ESTIMATE;
+
+    fn words(text: &str) -> mcp_host::Content {
+        mcp_host::Content::Text { text: text.into() }
+    }
+
+    fn picture(tag: &str) -> mcp_host::Content {
+        mcp_host::Content::Image {
+            mime: "image/png".into(),
+            data_base64: format!("{tag}AAAA"),
+        }
+    }
+
+    fn output(content: Vec<mcp_host::Content>) -> mcp_host::ToolOutput {
+        mcp_host::ToolOutput {
+            content,
+            ..Default::default()
+        }
+    }
+
+    fn kept(shaped: &Shaped) -> Vec<&str> {
+        shaped
+            .images
+            .iter()
+            .map(|(_, data)| data.as_str())
+            .collect()
+    }
+
+    fn action(scope: policy::Scope) -> policy::Action {
+        policy::Action {
+            server: "server".into(),
+            tool: "tool".into(),
+            summary: String::new(),
+            preview: String::new(),
+            scope,
+            risk: policy::Risk::Normal,
+            read_only: false,
+            outbound: false,
+            keep_asking: None,
+            network: false,
+            hard_limit: None,
+            payload: Value::Null,
+        }
+    }
+
+    /// [0.5.0 E10.5] A picture in the result of a connected server counts as
+    /// `IMAGE_TOKENS_ESTIMATE` tokens of the per-result cap. One that does not fit is left
+    /// out, and a note stands in its place.
+    #[test]
+    fn an_mcp_picture_over_the_cap_is_left_out_with_a_note() {
+        // An 8k window: the cap is 1,582 tokens, room for one picture.
+        let cap = ContextBudget::new(8_192, 1_300).result_cap;
+        let out = output(vec![words("Two charts."), picture("one"), picture("two")]);
+        let shaped = shape_output(&out, cap, 3.0, true);
+        assert_eq!(kept(&shaped), ["oneAAAA"]);
+        assert_eq!(
+            shaped.text,
+            format!("Two charts.\n{}", pictures_left_out_note(1, cap))
+        );
+        assert!(
+            shaped.text.contains("an image was left out"),
+            "{}",
+            shaped.text
+        );
+        // The text was not cut, so there is no other copy.
+        assert_eq!(shaped.full_text, None);
+
+        // With room for both and the line, nothing is left out and no note is written.
+        let shaped = shape_output(&out, 2 * IMAGE_TOKENS_ESTIMATE + 4, 3.0, true);
+        assert_eq!(kept(&shaped), ["oneAAAA", "twoAAAA"]);
+        assert_eq!(shaped.text, "Two charts.");
+        // The line counts too: without its four tokens the second picture does not fit, and
+        // the line is not cut to make room for it.
+        let shaped = shape_output(&out, 2 * IMAGE_TOKENS_ESTIMATE, 3.0, true);
+        assert_eq!(kept(&shaped), ["oneAAAA"]);
+        assert_eq!(
+            shaped.text,
+            format!(
+                "Two charts.\n{}",
+                pictures_left_out_note(1, 2 * IMAGE_TOKENS_ESTIMATE)
+            )
+        );
+
+        // Three pictures in a 32k window's cap of 6,553 all fit.
+        let cap = ContextBudget::new(32_768, 1_300).result_cap;
+        let many = output(vec![picture("a"), picture("b"), picture("c")]);
+        assert_eq!(shape_output(&many, cap, 3.0, true).images.len(), 3);
+    }
+
+    /// The pictures are counted first, so the text is cut to what they leave, and the note is
+    /// written after the cut, so the cut cannot take it. The card still gets the whole text.
+    #[test]
+    fn the_text_is_cut_to_what_the_pictures_leave() {
+        let cap = 1_582;
+        let long: String = (0..400)
+            .map(|i| format!("line {i} of a long text\n"))
+            .collect();
+        let out = output(vec![words(&long), picture("a"), picture("b")]);
+        let shaped = shape_output(&out, cap, 3.0, true);
+        let note = pictures_left_out_note(1, cap);
+        assert_eq!(kept(&shaped), ["aAAAA"]);
+        assert!(shaped.text.ends_with(&note), "{}", shaped.text);
+        assert!(shaped.text.contains("characters (about"), "{}", shaped.text);
+        // 558 tokens are left for the text, at 3 characters a token, and the note is extra.
+        let text_only = shaped.text.trim_end_matches(note.as_str()).trim_end();
+        assert!(
+            text_only.chars().count() <= 558 * 3,
+            "{}",
+            text_only.chars().count()
+        );
+        // What the model gets is cut harder than the cap alone would cut it.
+        let without_picture = shape_output(&output(vec![words(&long)]), cap, 3.0, true);
+        assert!(text_only.chars().count() < without_picture.text.chars().count());
+        assert_eq!(shaped.full_text.as_deref(), Some(long.as_str()));
+        assert_eq!(without_picture.full_text.as_deref(), Some(long.as_str()));
+    }
+
+    /// A cap under one picture keeps none, and a result of pictures only is just the note.
+    #[test]
+    fn a_result_of_pictures_alone_can_be_only_the_note() {
+        let out = output(vec![picture("a"), picture("b")]);
+        let shaped = shape_output(&out, 900, 3.0, true);
+        assert!(shaped.images.is_empty());
+        assert_eq!(shaped.text, pictures_left_out_note(2, 900));
+        assert!(shaped.text.starts_with("[2 images were left out"));
+    }
+
+    /// The app's own tools size their text to the cap themselves and send their pictures
+    /// whole (one screenshot, two for a captured site): they are not counted.
+    #[test]
+    fn the_apps_own_tools_keep_their_pictures_and_their_text() {
+        let long = "y".repeat(10_000);
+        let out = output(vec![words(&long), picture("a"), picture("b"), picture("c")]);
+        let shaped = shape_output(&out, 1_582, 3.0, false);
+        assert_eq!(kept(&shaped), ["aAAAA", "bAAAA", "cAAAA"]);
+        let before = truncate_head_tail(&long, 1_582, 3.0).unwrap();
+        assert_eq!(shaped.text, before.text);
+        assert!(!shaped.text.contains("left out"));
+        assert_eq!(shaped.full_text.as_deref(), Some(long.as_str()));
+    }
+
+    #[test]
+    fn only_a_connected_servers_tools_are_external() {
+        assert!(is_external(&action(policy::Scope::ExternalExact {
+            server: "s".into(),
+            tool: "s__t".into(),
+            args: "{}".into(),
+        })));
+        assert!(is_external(&action(policy::Scope::ExternalAny {
+            server: "s".into(),
+            tool: "s__t".into(),
+        })));
+        for own in [
+            policy::Scope::Screenshots,
+            policy::Scope::AppData,
+            policy::Scope::Skill,
+            policy::Scope::FileRead {
+                folder: "/p".into(),
+            },
+            policy::Scope::Site {
+                origin: "https://example.com".into(),
+            },
+        ] {
+            assert!(!is_external(&action(own)));
+        }
+    }
 }
