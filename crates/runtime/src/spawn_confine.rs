@@ -598,11 +598,12 @@ mod tests {
                 .find("(deny file-write* (subpath (param \"N0\")) (subpath (param \"N1\")))")
                 .unwrap_or_else(|| panic!("{text}"));
             // The folders above a never-write path cannot be made, removed, renamed, replaced,
-            // mounted on or unmounted; their times and mode stay writable (`touch`, `cp -a`,
-            // `tar -x` and `rsync -a` set them on the folder they copy into).
+            // mounted on or unmounted (by the operation names Apple's own profiles use); their
+            // times and mode stay writable (`touch`, `cp -a`, `tar -x` and `rsync -a` set them
+            // on the folder they copy into).
             let parents = text
                 .find(
-                    "(deny file-write-create file-write-unlink file-write-mount file-write-unmount \
+                    "(deny file-write-create file-write-unlink file-mount file-unmount \
                      (literal (param \"P0\")) (literal (param \"P1\")) (literal (param \"P2\")))",
                 )
                 .unwrap_or_else(|| panic!("{text}"));

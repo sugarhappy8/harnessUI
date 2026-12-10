@@ -105,9 +105,13 @@ pub(crate) fn profile(shape: &Shape) -> String {
     text
 }
 
-/// The rule on the folders above the never-write paths (see [`profile`]).
-const PARENT_RULE: &str =
-    "deny file-write-create file-write-unlink file-write-mount file-write-unmount";
+/// The rule on the folders above the never-write paths (see [`profile`]). Mounting and
+/// unmounting are closed on every path already, by deny-by-default (no rule allows them, and
+/// `file-write*` does not include them); naming them here keeps these folders closed even
+/// under a later rule that allowed them. `file-mount` and `file-unmount` are the names
+/// Apple's own profiles use and `sandbox_check` knows; `file-write-mount` and
+/// `file-write-unmount` are aliases that only the profile compiler accepts.
+const PARENT_RULE: &str = "deny file-write-create file-write-unlink file-mount file-unmount";
 
 /// One rule: `rule` (the action and its operations), then one `filter` per folder of the
 /// kind `letter`, each folder only as a parameter.
@@ -808,6 +812,73 @@ mod tests {
         assert_eq!(read(&file), "orig\n");
     }
 
+    /// Mounting a file system on a folder above a never-write path, or on the path itself,
+    /// would put other files under the protected name; unmounting one would uncover what lay
+    /// under it. Deny-by-default closes both on every path: no rule allows `file-mount` or
+    /// `file-unmount`, and `file-write*` does not include them. The rule on the folders above
+    /// names them as well, so those stay closed even after a rule that allowed mounting. The
+    /// sandbox is asked with `sandbox_check`, so nothing is mounted.
+    #[tokio::test]
+    async fn a_file_system_cannot_be_mounted_or_unmounted() {
+        let p = place();
+        let skills = p.w.join(".claude").join("skills");
+        std::fs::create_dir_all(&skills).expect("mkdir");
+        let plain = p.w.join("plain");
+        std::fs::create_dir(&plain).expect("mkdir");
+        let confinement = closing(&[&p.w], &[&skills]);
+        let above = [p.w.clone(), p.w.join(".claude")];
+        for path in above.iter().chain([&skills, &plain, &p.outside]) {
+            for operation in ["file-mount", "file-unmount"] {
+                let answer = probe(&ask(operation, path), Some(confinement.clone())).await;
+                assert_eq!(answer, Some(REFUSED), "{operation} on {path:?}");
+            }
+        }
+        // The answers are the sandbox's own: it allows writing a file in the plain folder, and
+        // with a rule that allows mounting in the write folder it allows that there too, but
+        // still not on the folders above the never-write path. (It answers no for a path that
+        // does not exist, so every path asked about is made first.)
+        let note = plain.join("note");
+        std::fs::write(&note, "x\n").expect("write");
+        let write = ask("file-write-data", &note);
+        assert_eq!(probe(&write, Some(confinement.clone())).await, Some(WORKED));
+        let never_write_rule = "(deny file-write* (subpath (param \"N0\"))";
+        let mounting_allowed = |shape: &Shape| {
+            profile(shape).replacen(
+                never_write_rule,
+                &format!(
+                    "(allow file-mount file-unmount (subpath (param \"W0\")))\n{never_write_rule}"
+                ),
+                1,
+            )
+        };
+        let shape = Shape {
+            write: 1,
+            never_write: 1,
+            parents: 1,
+            network: Network::Off,
+        };
+        assert_ne!(
+            mounting_allowed(&shape),
+            profile(&shape),
+            "the rule that allows mounting is there to add"
+        );
+        for operation in ["file-mount", "file-unmount"] {
+            let asked = |path: &Path| {
+                rewrite(
+                    &probe_spec(&ask(operation, path)),
+                    &confinement,
+                    &mounting_allowed,
+                )
+                .expect("rewrite")
+            };
+            assert_eq!(run(asked(&plain)).await.code, Some(WORKED), "{operation}");
+            for path in &above {
+                let answer = run(asked(path)).await.code;
+                assert_eq!(answer, Some(REFUSED), "{operation} on {path:?}");
+            }
+        }
+    }
+
     #[tokio::test]
     async fn a_hard_link_to_a_never_write_file_cannot_be_made() {
         let p = place();
@@ -1089,7 +1160,8 @@ mod tests {
 
     /// Not a test of its own: the test binary started again by [`probe`] runs only this, with
     /// `RUNTIME_CONFINE_PROBE` saying what to try, and exits with [`WORKED`], [`REFUSED`] (the
-    /// system said "operation not permitted") or [`FAILED`].
+    /// system said "operation not permitted", or the sandbox said no to a `check`) or
+    /// [`FAILED`].
     #[test]
     fn probe_mode() {
         let Ok(what) = std::env::var(PROBE) else {
@@ -1116,6 +1188,10 @@ mod tests {
                 Some((from, to)) => std::fs::rename(from, to),
                 None => Err(io::Error::other("a rename needs two paths")),
             },
+            Some(("check", asked)) => match asked.split_once('\n') {
+                Some((operation, path)) => sandbox_allows(operation, Path::new(path)),
+                None => Err(io::Error::other("a check needs an operation and a path")),
+            },
             _ => Err(io::Error::other("unknown probe")),
         };
         std::process::exit(match outcome {
@@ -1140,9 +1216,52 @@ mod tests {
         }
     }
 
+    /// Asks the sandbox this process runs in whether it allows `operation` on `path`, without
+    /// doing it (`sandbox_check`, which logs no refusal): Ok when it does, `PermissionDenied`
+    /// when it does not.
+    fn sandbox_allows(operation: &str, path: &Path) -> io::Result<()> {
+        use std::os::unix::ffi::OsStrExt;
+
+        // In libsystem_sandbox, part of libSystem; the SDK's headers do not declare it.
+        unsafe extern "C" {
+            fn sandbox_check(
+                pid: libc::pid_t,
+                operation: *const libc::c_char,
+                filter: libc::c_int,
+                ...
+            ) -> libc::c_int;
+        }
+        // The one argument after the filter is a path (`SANDBOX_FILTER_PATH`), and a refusal
+        // is not reported (`SANDBOX_CHECK_NO_REPORT`).
+        const PATH_UNREPORTED: libc::c_int = 1 | 0x4000_0000;
+
+        let operation = std::ffi::CString::new(operation)?;
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+        // SAFETY: this process's own id, a NUL-terminated operation name and a NUL-terminated
+        // path that outlive the call, and the one argument a path filter takes.
+        let answer = unsafe {
+            sandbox_check(
+                libc::getpid(),
+                operation.as_ptr(),
+                PATH_UNREPORTED,
+                path.as_ptr(),
+            )
+        };
+        match answer {
+            0 => Ok(()),
+            1 => Err(io::ErrorKind::PermissionDenied.into()),
+            other => Err(io::Error::other(format!("sandbox_check answered {other}"))),
+        }
+    }
+
     /// What [`probe_mode`] reads to `swap` or `rename` `from` and `to`.
     fn two_paths(what: &str, from: &Path, to: &Path) -> String {
         format!("{what}:{}\n{}", from.display(), to.display())
+    }
+
+    /// What [`probe_mode`] reads to ask the sandbox whether it allows `operation` on `path`.
+    fn ask(operation: &str, path: &Path) -> String {
+        format!("check:{operation}\n{}", path.display())
     }
 
     /// The test binary started again to run only [`probe_mode`], trying `what`.
