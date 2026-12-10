@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Boxes, Hand, Plus, Search, Settings, Trash2, Pencil } from "lucide-react";
 import { AlertDialog } from "radix-ui";
 import { toErrorInfo, turnChatId, useApp } from "../store/app";
@@ -199,6 +199,28 @@ export function Sidebar(props: {
   // id, or null for New chat. Undefined: Delete was not chosen there.
   const deleteAsked = useRef<HTMLElement | null>(null);
   const afterDelete = useRef<number | null | undefined>(undefined);
+
+  // [0.5.0 A6] *Show older chats* keeps the focus it was pressed with while the older chats load:
+  // it stays on the page until they are in. When the chats that come are the last, the row goes
+  // with the list whole, and the focus goes to the first of them, where the reading goes on; it
+  // never falls to the page. `olderHadFocus`: the row had the focus when it was pressed, or when
+  // the list was last drawn with it.
+  const olderRow = useRef<HTMLButtonElement>(null);
+  const olderHadFocus = useRef(false);
+  const chatsDrawn = useRef(chats.length);
+  useLayoutEffect(() => {
+    const row = olderRow.current;
+    if (row) {
+      olderHadFocus.current = document.activeElement === row;
+    } else if (olderHadFocus.current) {
+      olderHadFocus.current = false;
+      // Only when the focus fell to the page: a person who went elsewhere meanwhile stays there.
+      const onPage = !document.activeElement || document.activeElement === document.body;
+      const next = chats[chatsDrawn.current] ?? chats[chats.length - 1];
+      if (onPage && next) rowButton(listRef.current, next.id)?.focus();
+    }
+    chatsDrawn.current = chats.length;
+  });
 
   useEffect(() => {
     function onFocusSearch() {
@@ -469,12 +491,18 @@ export function Sidebar(props: {
           })}
         </ul>
         {/* [0.5.0 A6] The list asked for `chatLimit` chats and got that many: there may be older
-            ones. Not while searching (the list is then what the search found). */}
-        {!search && chats.length === chatLimit && (
+            ones, unless the total (read with the list) says it holds every chat. Not while
+            searching (the list is then what the search found); a search of only spaces is none,
+            as the store reads it. */}
+        {!search.trim() && chats.length === chatLimit && (chatTotal === null || chatTotal > chats.length) && (
           <button
+            ref={olderRow}
             type="button"
             data-show-older
-            onClick={() => loadOlderChats().catch(fail)}
+            onClick={(e) => {
+              olderHadFocus.current = document.activeElement === e.currentTarget;
+              loadOlderChats().catch(fail);
+            }}
             className={`mt-1 w-full rounded-lg px-2.5 py-1.5 text-left text-sm text-fg-muted hover:bg-bg-muted/70 hover:text-fg ${FOCUS_RING}`}
           >
             {SIDEBAR_WORDS.showOlder}

@@ -4,7 +4,7 @@ import type { RuntimeStatus } from "../lib/types";
 import type { Run } from "./studio/types";
 import { RUN } from "./studio/fixtures/models";
 
-vi.mock("../lib/ipc", () => ({ isTauri: () => false }));
+vi.mock("../lib/ipc", () => ({ isTauri: () => false, listChats: vi.fn(), countChats: vi.fn() }));
 vi.mock("./studio/api");
 // [0.5.0 B20.3] The one Mac check, switched by a test (the sidebar hands it to the words as it is).
 const platform = vi.hoisted(() => ({ mac: false }));
@@ -18,6 +18,7 @@ vi.mock("../lib/shortcut", async (importOriginal) => {
   };
 });
 
+const ipc = await import("../lib/ipc");
 const { Sidebar, SECTION_BUTTON } = await import("./Sidebar");
 const { ICON_BUTTON, SECONDARY_BUTTON } = await import("./studio/styles");
 const { useApp } = await import("../store/app");
@@ -818,11 +819,17 @@ describe("older chats and the chat total", () => {
   const loadOlderChats = vi.fn(async () => undefined);
   const many = (n: number) =>
     Array.from({ length: n }, (_, i) => ({ id: i + 1, title: `Chat ${i + 1}`, updatedAt: 0, snippet: null }));
+  // The row's rule is "as many chats came back as were asked for", whatever that number is (500 in
+  // the app, then 700, 900 ...). So a short list stands in for a full one here: drawing 500 chats
+  // takes the better part of a second, and a busy test machine turns that into a timeout.
+  const PAGE = 20;
 
   afterEach(() => {
     cleanup();
     platform.mac = false;
     loadOlderChats.mockClear();
+    vi.mocked(ipc.listChats).mockReset();
+    vi.mocked(ipc.countChats).mockReset();
     useApp.setState({ loadOlderChats: realLoadOlder, chatLimit: 500, chatTotal: null });
   });
 
@@ -830,8 +837,8 @@ describe("older chats and the chat total", () => {
     useStudio.setState({ view: "chat", live: {} });
     useApp.setState({
       runtime: null,
-      chats: many(500) as never,
-      chatLimit: 500,
+      chats: many(PAGE) as never,
+      chatLimit: PAGE,
       chatTotal: 734,
       activeChatId: null,
       search: "",
@@ -854,18 +861,18 @@ describe("older chats and the chat total", () => {
     // After the last chat, inside the list's own scrolling column.
     const nav = screen.getByRole("navigation", { name: "Chat history" });
     expect(nav.contains(button)).toBe(true);
-    const last = screen.getByRole("button", { name: "Chat 500" });
+    const last = screen.getByRole("button", { name: `Chat ${PAGE}` });
     expect(last.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(button);
     expect(loadOlderChats).toHaveBeenCalledTimes(1);
   });
 
   it("goes on offering older chats while a page comes back full, and stops when one comes back short", () => {
-    show({ chats: many(700) as never, chatLimit: 700 });
+    show({ chats: many(2 * PAGE) as never, chatLimit: 2 * PAGE });
     expect(row()).not.toBeNull();
     cleanup();
     // Fewer came back than were asked for: those were all the chats there are.
-    show({ chats: many(734) as never, chatLimit: 900 });
+    show({ chats: many(PAGE + 14) as never, chatLimit: 2 * PAGE });
     expect(row()).toBeNull();
   });
 
@@ -885,6 +892,25 @@ describe("older chats and the chat total", () => {
     expect(row()).toBeNull();
   });
 
+  it("takes a search of only spaces for no search, as the list does", () => {
+    // The store reads "   " as no search and lists the plain list, which can be full.
+    show({ search: "   " });
+    expect(row()).not.toBeNull();
+  });
+
+  it("offers no older chats when the total says that the list holds every chat", () => {
+    // Exactly as many came back as were asked for, and that is all there are: nothing is older.
+    show({ chatTotal: PAGE });
+    expect(row()).toBeNull();
+    cleanup();
+    show({ chatTotal: PAGE + 1 });
+    expect(row()).not.toBeNull();
+    cleanup();
+    // The total could not be read: the row is offered, as the list being full says.
+    show({ chatTotal: null });
+    expect(row()).not.toBeNull();
+  });
+
   it("says what failed when the older chats cannot be read", async () => {
     const failure = { code: "storage", message: "The chats could not be read.", nextStep: "Try again.", details: "x" };
     show({ loadOlderChats: vi.fn(async () => Promise.reject(failure)) as never });
@@ -896,16 +922,116 @@ describe("older chats and the chat total", () => {
     expect(row()).not.toBeNull();
   });
 
+  // Pressing the row with the keyboard leaves the focus on it. If the row left the page while the
+  // older chats loaded, the focus would fall to the page, and the next Tab would start again from
+  // the top of the window (the sidebar's rename and delete take care of the same thing).
+  it("keeps the pressed row, with the focus on it, while the older chats load", async () => {
+    let answer: (rows: unknown[]) => void = () => undefined;
+    vi.mocked(ipc.listChats).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve as (rows: unknown[]) => void;
+        }),
+    );
+    vi.mocked(ipc.countChats).mockResolvedValue(734);
+    show({ loadOlderChats: realLoadOlder });
+    const button = screen.getByRole("button", { name: "Show older chats" });
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    // The chats are on their way: the row is the same one, on the page, and has the focus.
+    expect(ipc.listChats).toHaveBeenLastCalledWith(null, PAGE + 200);
+    expect(document.querySelector("[data-show-older]")).toBe(button);
+    expect(document.activeElement).toBe(button);
+    // They come, as many as were asked for (there are more): still that row, still with the focus.
+    await act(async () => {
+      answer(many(PAGE + 200));
+    });
+    expect(screen.getByRole("button", { name: `Chat ${PAGE + 200}` })).toBeTruthy();
+    expect(document.querySelector("[data-show-older]")).toBe(button);
+    expect(document.activeElement).toBe(button);
+  });
+
+  // The last press brings the last chats, and the row goes, since the list is whole. The focus has
+  // nothing left to stay on, and goes to the first of the chats that came, where the reading goes on.
+  it("gives the focus to the first of the older chats when the last of them come and the row goes", async () => {
+    let answer: (rows: unknown[]) => void = () => undefined;
+    vi.mocked(ipc.listChats).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve as (rows: unknown[]) => void;
+        }),
+    );
+    vi.mocked(ipc.countChats).mockResolvedValue(PAGE + 14);
+    show({ loadOlderChats: realLoadOlder, chatTotal: PAGE + 14 + 100 });
+    const button = screen.getByRole("button", { name: "Show older chats" });
+    button.focus();
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    // Fewer came back than were asked for: those were all the chats there are.
+    await act(async () => {
+      answer(many(PAGE + 14));
+    });
+    expect(row()).toBeNull();
+    const first = document.querySelector(`[data-chat-row="${PAGE + 1}"]`);
+    expect(first).not.toBeNull();
+    expect(document.activeElement).toBe(first);
+  });
+
+  it("leaves the focus where it was put, when it is not on the row as the last chats come", async () => {
+    let answer: (rows: unknown[]) => void = () => undefined;
+    vi.mocked(ipc.listChats).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve as (rows: unknown[]) => void;
+        }),
+    );
+    vi.mocked(ipc.countChats).mockResolvedValue(PAGE + 14);
+    show({ loadOlderChats: realLoadOlder });
+    const button = screen.getByRole("button", { name: "Show older chats" });
+    button.focus();
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    // The person goes to the search box while the chats load.
+    const box = screen.getByRole("textbox");
+    box.focus();
+    await act(async () => {
+      answer(many(PAGE + 14));
+    });
+    expect(row()).toBeNull();
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("keeps the row, with the focus on it, when the older chats cannot be read", async () => {
+    const failure = { code: "storage", message: "The chats could not be read.", nextStep: "Try again.", details: "x" };
+    vi.mocked(ipc.listChats).mockRejectedValue(failure);
+    vi.mocked(ipc.countChats).mockResolvedValue(734);
+    show({ loadOlderChats: realLoadOlder });
+    const button = screen.getByRole("button", { name: "Show older chats" });
+    button.focus();
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(useApp.getState().error).toEqual(failure);
+    expect(document.querySelector("[data-show-older]")).toBe(button);
+    expect(document.activeElement).toBe(button);
+  });
+
   it("puts the number of chats in the search box", () => {
-    show();
+    // No chats need drawing for this.
+    show({ chats: [] });
     expect(screen.getByRole("textbox").getAttribute("placeholder")).toBe("Search 734 chats (Ctrl+K)");
     cleanup();
     platform.mac = true;
-    show();
+    show({ chats: [] });
     expect(screen.getByRole("textbox").getAttribute("placeholder")).toBe("Search 734 chats (⌘K)");
     cleanup();
     // Until it is known, the box does not guess.
-    show({ chatTotal: null });
+    show({ chats: [], chatTotal: null });
     expect(screen.getByRole("textbox").getAttribute("placeholder")).toBe("Search chats (⌘K)");
   });
 });
