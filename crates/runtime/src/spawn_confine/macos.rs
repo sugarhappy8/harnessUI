@@ -740,7 +740,9 @@ mod tests {
     /// folder (`cp -a`, `tar -x`), and `touch` and `chmod` work on them.
     #[tokio::test]
     async fn a_folder_above_a_never_write_path_can_still_be_touched_and_copied_into() {
+        use std::fs::{File, Permissions};
         use std::os::unix::fs::PermissionsExt;
+        use std::time::SystemTime;
 
         let p = place();
         let skills = p.w.join(".claude").join("skills");
@@ -769,15 +771,16 @@ mod tests {
         assert_eq!(ran.code, Some(0), "{ran:?}");
         assert_eq!(read(&p.w.join("a.txt")), "a\n");
         assert_eq!(read(&p.w.join("sub").join("b.txt")), "b\n");
-        // The never-write folder itself stays closed, its times and mode included.
-        let mode = |path: &Path| {
-            std::fs::metadata(path)
-                .expect("metadata")
-                .permissions()
-                .mode()
-                & 0o777
-        };
-        let before = mode(&skills);
+        // The never-write folder itself stays closed, its times and mode included. Both are set
+        // here first, so neither the umask nor the clock can make a change look like none.
+        let file = skills.join("skill.md");
+        let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(946_684_800);
+        std::fs::set_permissions(&skills, Permissions::from_mode(0o755)).expect("chmod");
+        for path in [&skills, &file] {
+            File::open(path)
+                .and_then(|opened| opened.set_modified(long_ago))
+                .expect("set the time");
+        }
         let ran = run(zsh(
             "touch \"$1\"; chmod 700 \"$1\"; touch \"$1/skill.md\"",
             &[&skills],
@@ -785,9 +788,16 @@ mod tests {
         ))
         .await;
         assert!(ran.refused(), "{ran:?}");
-        assert_ne!(before, 0o700, "the chmod would be seen");
-        assert_eq!(mode(&skills), before);
-        assert_eq!(read(&skills.join("skill.md")), "orig\n");
+        let metadata = |path: &Path| std::fs::metadata(path).expect("metadata");
+        assert_eq!(metadata(&skills).permissions().mode() & 0o777, 0o755);
+        for path in [&skills, &file] {
+            assert_eq!(
+                metadata(path).modified().expect("time"),
+                long_ago,
+                "{path:?}"
+            );
+        }
+        assert_eq!(read(&file), "orig\n");
     }
 
     #[tokio::test]
