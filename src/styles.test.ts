@@ -82,13 +82,47 @@ describe("the theme's colours (0.3.0 P1)", () => {
   });
 
   it("keeps the dark theme the same whether the system or the person picked it", () => {
-    for (const name of ["warning", "danger", "focus", "bg", "bg-subtle", "surface"]) {
+    for (const name of ["warning", "danger", "focus", "bg", "bg-subtle", "surface", "border", "border-strong"]) {
       expect(token(DARK_BY_SYSTEM, name), name).toBe(token(DARK, name));
     }
   });
 
   it("names the ring's colour once, for every focus ring", () => {
     expect(css).toMatch(/--color-focus-ring:\s*var\(--focus-ring\);/);
+  });
+});
+
+// [0.5.0 E1.3] The dark theme's rules were #272932 (1.32:1 on the page, 1.19:1 on a card), so a
+// card's edge hardly showed. --border and --border-strong are lifted so each shows against every
+// ground the app draws on. The grey text (--fg-muted) is pinned at 4.5:1, light and dark, so a
+// later colour change keeps it readable.
+describe("the dark theme's borders and the grey text (0.5.0 E1.3)", () => {
+  const GROUNDS = ["bg", "bg-subtle", "surface"] as const;
+
+  it("dark borders are at least 1.5:1 and strong borders 2:1 on every ground", () => {
+    for (const [picked, decls] of [
+      ["picked", DARK],
+      ["by system", DARK_BY_SYSTEM],
+    ] as const) {
+      for (const ground of GROUNDS) {
+        const on = rgb(token(decls, ground));
+        expect(ratio(rgb(token(decls, "border")), on), `${picked}: --border on --${ground}`).toBeGreaterThanOrEqual(1.5);
+        expect(ratio(rgb(token(decls, "border-strong")), on), `${picked}: --border-strong on --${ground}`).toBeGreaterThanOrEqual(2);
+      }
+    }
+  });
+
+  it("the grey text is at least 4.5:1 on every ground, light and dark", () => {
+    for (const [theme, decls] of [
+      ["light", LIGHT],
+      ["dark", DARK],
+      ["dark by system", DARK_BY_SYSTEM],
+    ] as const) {
+      const grey = rgb(token(decls, "fg-muted"));
+      for (const ground of GROUNDS) {
+        expect(ratio(grey, rgb(token(decls, ground))), `${theme}: --fg-muted on --${ground}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
   });
 });
 
@@ -200,5 +234,57 @@ describe("a solid danger button (WW2 R2-24)", () => {
     // Stop, Delete this chat, Remove, Make a new key, Delete artifact, a model's danger answer,
     // Studio's destructive confirm and the computer-use indicator's Stop.
     expect(solid.length).toBeGreaterThanOrEqual(8);
+  });
+});
+
+// [0.5.0 E1.1] A dialog the app centres on the page is never taller than the window. At 150% in the
+// smallest window the page is 480 x 320: a box that is not as tall as that and has no way to scroll
+// ran off the top and the bottom, and its title, its Close and its last button were out of reach.
+// One rule for every Radix dialog (they are `fixed`), in the base layer, so a dialog that sets its
+// own height (Models, Settings, Shortcuts, a form with its own scroller) wins with its own utility.
+describe("a dialog is never taller than the window (0.5.0 E1.1)", () => {
+  /** The text inside each `@layer base { ... }` of the file, its braces matched. */
+  function baseLayers(): string[] {
+    const found: string[] = [];
+    for (let at = css.indexOf("@layer base {"); at >= 0; at = css.indexOf("@layer base {", at + 1)) {
+      let depth = 0;
+      const from = css.indexOf("{", at);
+      for (let i = from; i < css.length; i++) {
+        if (css[i] === "{") depth += 1;
+        if (css[i] === "}" && --depth === 0) {
+          found.push(css.slice(from + 1, i));
+          break;
+        }
+      }
+    }
+    return found;
+  }
+
+  it("is a window-sized height for every fixed dialog and alert dialog, in the base layer", () => {
+    const rule = /\[role="dialog"\]\.fixed,\s*\[role="alertdialog"\]\.fixed\s*\{([^}]*)\}/.exec(baseLayers().join("\n"));
+    expect(rule, 'a rule for [role="dialog"].fixed and [role="alertdialog"].fixed in an @layer base block').toBeTruthy();
+    expect(rule![1]).toMatch(/max-height:\s*calc\(100vh - 2rem\);/);
+    // The height is all it sets for a dialog that is a column: the scroll is not (below).
+    expect(rule![1]).not.toMatch(/overflow/);
+  });
+
+  it("scrolls as a whole only a dialog that is not a column: a column has a scroller of its own", () => {
+    // A column (`flex`) keeps its header and footer and scrolls its body. Were it a scroll container
+    // too, the `sr-only` labels in that body, placed against the dialog and not the scroller, reached
+    // past its bottom and made the whole dialog scroll by their distance (the Studio settings panel
+    // did, by 178 px: the header slid away, beside the body's own scrollbar).
+    const rule = /\[role="dialog"\]\.fixed:not\(\.flex\),\s*\[role="alertdialog"\]\.fixed:not\(\.flex\)\s*\{([^}]*)\}/.exec(
+      baseLayers().join("\n"),
+    );
+    expect(rule, 'a rule for [role="dialog"].fixed:not(.flex) and [role="alertdialog"].fixed:not(.flex) in an @layer base block').toBeTruthy();
+    expect(rule![1]).toMatch(/overflow-y:\s*auto;/);
+  });
+
+  it("leaves the popovers and the inline approval card alone: only a fixed box is held to the window", () => {
+    // Radix's popovers are `role="dialog"` too, and the approval card is an `alertdialog` inside the
+    // chat's flow: neither is positioned on the page, so neither carries `fixed`.
+    const layers = baseLayers().join("\n");
+    expect(layers).not.toMatch(/\[role="dialog"\]\s*\{/);
+    expect(layers).not.toMatch(/\[role="alertdialog"\]\s*\{/);
   });
 });

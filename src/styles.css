@@ -46,8 +46,8 @@
     --surface: #191b21;
     --fg: #ecedf2;
     --fg-muted: #9a9cab;
-    --border: #272932;
-    --border-strong: #383b49;
+    --border: #373a47;
+    --border-strong: #4b4e5e;
     --switch-off: #6a6d7c;
     --accent: #8b93ff;
     --accent-2: #c084fc;
@@ -71,8 +71,8 @@
   --surface: #191b21;
   --fg: #ecedf2;
   --fg-muted: #9a9cab;
-  --border: #272932;
-  --border-strong: #383b49;
+  --border: #373a47;
+  --border-strong: #4b4e5e;
   --switch-off: #6a6d7c;
   --accent: #8b93ff;
   --accent-2: #c084fc;
@@ -346,6 +346,31 @@ button:not(:disabled):active {
 [role="dialog"][data-state="closed"],
 [role="alertdialog"][data-state="closed"] {
   animation: dialog-out 130ms ease-in forwards;
+}
+
+/* [0.5.0 E1.1] A dialog the app centres on the page (Radix's, which carry `fixed`) is never taller than
+   the window: 1rem is left above and below it, and what it holds scrolls past that. At 150% the
+   smallest window is 480 x 320 for the page, and a box with no height of its own ran off the top and
+   the bottom, its title, its Close and its last button out of reach. In the base layer, so a dialog
+   that sets its own height (Models, Settings, Shortcuts, a form with a scroller of its own) wins with
+   its utility, and a panel that fills the window's height sets `max-h-none` (SlideOver). Radix's
+   popovers are `role="dialog"` too and the approval card is an `alertdialog` in the chat's flow:
+   neither is `fixed`, so neither is held to this.
+   A dialog that is not a column scrolls as a whole. A column (`flex`) has a scroller of its own for
+   its body and keeps its header and its buttons where they are (SystemPromptDialog, ReplyChanges,
+   ConfirmRun, SlideOver, Models, Settings): it is not a scroll container too, because the `sr-only`
+   labels in its body are placed against the dialog and not against that scroller, and reached past
+   the dialog's bottom, so the whole dialog scrolled by their distance (the Studio settings panel did,
+   by 178 px: its header slid away, beside the body's own scrollbar). */
+@layer base {
+  [role="dialog"].fixed,
+  [role="alertdialog"].fixed {
+    max-height: calc(100vh - 2rem);
+  }
+  [role="dialog"].fixed:not(.flex),
+  [role="alertdialog"].fixed:not(.flex) {
+    overflow-y: auto;
+  }
 }
 
 .dialog-overlay {

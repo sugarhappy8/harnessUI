@@ -117,7 +117,7 @@ pub enum HostError {
     Connect(String),
     /// The server demands an OAuth sign-in, which v1 does not support (D16).
     #[error(
-        "this server requires signing in (OAuth), which this app does not support yet; use a URL with a static token in a header instead"
+        "this server requires signing in (OAuth), which this app does not support yet; use a URL with a static token in a header instead, or run it through the mcp-remote bridge (see the MCP guide)"
     )]
     AuthRequired,
     /// A `type: "sse"` entry that also failed as Streamable HTTP.
@@ -179,6 +179,14 @@ mod tests {
         assert_eq!(
             e.to_string(),
             "this server needs Node.js, which isn't installed (\"npx\" was not found)"
+        );
+    }
+
+    #[test]
+    fn auth_required_points_to_the_bridge() {
+        assert_eq!(
+            HostError::AuthRequired.to_string(),
+            "this server requires signing in (OAuth), which this app does not support yet; use a URL with a static token in a header instead, or run it through the mcp-remote bridge (see the MCP guide)"
         );
     }
 }

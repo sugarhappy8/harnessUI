@@ -76,6 +76,13 @@ describe("Settings: the section list stays inside the dialog and scrolls", () =>
     expect(classes(dialog)).not.toContain("h-[34rem]");
   });
 
+  // [0.5.0 E1.1] As Models (ModelsDialog.test.tsx): in a window under 28rem high, which only a zoom
+  // makes (480 px at 150% is 320), it leaves 1.5rem above and below, not 4.5rem.
+  it("leaves 1.5rem above and below in a window under 28rem high (a zoomed one)", async () => {
+    const dialog = await open();
+    expect(classes(dialog)).toContain("[@media(max-height:28rem)]:max-h-[calc(100vh-3rem)]");
+  });
+
   it("lists every section inside a list that scrolls when the window is short", async () => {
     const dialog = await open();
     const list = within(dialog).getByRole("tablist", { name: "Settings sections" });

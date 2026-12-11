@@ -14,11 +14,12 @@ members = [
     "crates/reverse",
     "crates/usage",
     "crates/voice",
+    "crates/net",
     "src-tauri",
 ]
 
 [workspace.package]
-version = "0.4.1"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -40,6 +41,7 @@ search = { path = "crates/search" }
 reverse = { path = "crates/reverse" }
 usage = { path = "crates/usage" }
 voice = { path = "crates/voice" }
+net = { path = "crates/net" }
 
 # Shell. Pinned to the 2.x line: a 3.0 alpha is published and `cargo search` shows it.
 tauri = { version = "2.12", features = [] }

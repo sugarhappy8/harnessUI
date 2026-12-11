@@ -2,13 +2,24 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const core = vi.hoisted(() => ({ invoke: vi.fn(), Channel: class {} }));
 vi.mock("@tauri-apps/api/core", () => core);
+const events = vi.hoisted(() => ({
+  listen: vi.fn<(name: string, handler: (event: { payload: unknown }) => void) => Promise<() => void>>(
+    async () => () => undefined,
+  ),
+}));
+vi.mock("@tauri-apps/api/event", () => events);
 
 import {
+  countChats,
   killCommand,
+  listChats,
   loadLocalModel,
   modelLoadInfo,
+  onToolsRefusalChanged,
   previewModelLoadSettings,
   reloadLocalModel,
+  toolsRefusalForget,
+  toolsRefusedModels,
   undoReplyChanges,
   unloadModel,
 } from "./ipc";
@@ -66,6 +77,8 @@ describe("one model's settings", () => {
       keepInMemory: "default" as const,
       device: "default" as const,
       thinkingLimit: "default" as const,
+      // 0.5.0 D1: Faster replies goes to the backend with the rest, as typed.
+      fasterReplies: "on" as const,
     };
     await previewModelLoadSettings("/m/a.gguf", draft);
     expect(core.invoke).toHaveBeenLastCalledWith("model_load_info", { path: "/m/a.gguf", overrides: draft });
@@ -107,5 +120,64 @@ describe("undoing a reply's file changes", () => {
     core.invoke.mockResolvedValue({ restored: [], removed: [], skipped: [] });
     await undoReplyChanges(4, 12);
     expect(core.invoke).toHaveBeenLastCalledWith("undo_reply_changes", { chatId: 4, firstMessageId: 12 });
+  });
+});
+
+// [0.5.0 A6] The chat list asks for as many chats as it shows, and the search box says how many
+// there are.
+describe("the chat list's size", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  it("listChats sends a limit only when it is given, and never when searching", async () => {
+    core.invoke.mockResolvedValue([]);
+    await listChats(null);
+    expect(core.invoke).toHaveBeenLastCalledWith("list_chats", { query: null });
+    await listChats("ferry");
+    expect(core.invoke).toHaveBeenLastCalledWith("list_chats", { query: "ferry" });
+    await listChats(null, 700);
+    expect(core.invoke).toHaveBeenLastCalledWith("list_chats", { query: null, limit: 700 });
+    // The key itself is absent, not a null the app would read as a number.
+    expect(core.invoke.mock.calls.at(0)?.[1]).not.toHaveProperty("limit");
+  });
+
+  it("countChats calls count_chats and gives the number", async () => {
+    core.invoke.mockResolvedValue(734);
+    await expect(countChats()).resolves.toBe(734);
+    expect(core.invoke).toHaveBeenLastCalledWith("count_chats");
+  });
+});
+
+// [0.5.0 A7] A model server that turned the tools of connected servers down is not asked again
+// until the person says so (the list is the app's, in memory).
+describe("models whose server turned the tools down", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  it("toolsRefusedModels calls tools_refused_models and gives the model references", async () => {
+    core.invoke.mockResolvedValue(["remote:3:llama3.2", "remote:4:qwen3"]);
+    await expect(toolsRefusedModels()).resolves.toEqual(["remote:3:llama3.2", "remote:4:qwen3"]);
+    expect(core.invoke).toHaveBeenLastCalledWith("tools_refused_models");
+  });
+
+  it("toolsRefusalForget calls tools_refusal_forget with the model's reference", async () => {
+    core.invoke.mockResolvedValue(null);
+    await toolsRefusalForget("remote:3:llama3.2");
+    expect(core.invoke).toHaveBeenLastCalledWith("tools_refusal_forget", { modelRef: "remote:3:llama3.2" });
+  });
+});
+
+describe("the app's word that the models whose server turned the tools down changed", () => {
+  it("onToolsRefusalChanged listens to tools-refusal-changed and hands on the list the app sends", async () => {
+    let send: (models: string[]) => void = () => undefined;
+    const unlisten = vi.fn();
+    events.listen.mockImplementationOnce(async (_name, handler) => {
+      send = (models) => handler({ payload: models });
+      return unlisten;
+    });
+    const heard = vi.fn();
+    await expect(onToolsRefusalChanged(heard)).resolves.toBe(unlisten);
+    expect(events.listen).toHaveBeenLastCalledWith("tools-refusal-changed", expect.any(Function));
+    send(["remote:3:llama3.2"]);
+    send([]);
+    expect(heard.mock.calls).toEqual([[["remote:3:llama3.2"]], [[]]]);
   });
 });

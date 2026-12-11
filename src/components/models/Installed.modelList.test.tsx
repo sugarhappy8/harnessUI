@@ -66,7 +66,7 @@ describe("Installed: the chat's model list follows imports and deletes", () => {
     await act(async () => render(<Installed onClose={() => undefined} />));
     expect(refreshModelOptions).not.toHaveBeenCalled();
     dialog.open.mockResolvedValue("/elsewhere/new.gguf");
-    await click(screen.getByRole("button", { name: "Import a GGUF file…" }));
+    await click(screen.getByRole("button", { name: "Add a model file…" }));
     expect(ipcMock.importModel).toHaveBeenCalledWith("/elsewhere/new.gguf");
     expect(refreshModelOptions).toHaveBeenCalledTimes(1);
   });

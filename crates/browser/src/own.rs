@@ -538,21 +538,15 @@ fn unpack_and_finish(
     let _ = std::fs::remove_dir_all(&final_dir);
     std::fs::rename(&tmp, &final_dir)?;
     let _ = std::fs::remove_file(archive);
-    // Builds an earlier app version installed are not used any more.
-    if let Ok(entries) = std::fs::read_dir(root) {
-        for e in entries.filter_map(Result::ok) {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name != version && version_key(&name).is_some() {
-                let _ = std::fs::remove_dir_all(e.path());
-            }
-        }
-    }
+    // An older build is left where it is: a browser that is running may have started from it.
+    // The caller removes it with `remove_older` once none runs.
     read_marker(&final_dir).ok_or_else(|| bad("the unpacked browser could not be read back"))
 }
 
 /// Downloads, verifies and unpacks `build` under `root`. A partial download is resumed;
 /// cancelling keeps it for the next attempt. Returns the installed build, at once when
-/// this version is already there.
+/// this version is already there. Builds an earlier app version left are not removed: the
+/// caller does that with [`remove_older`] once no browser runs.
 pub async fn install(
     lock: &BrowserLock,
     build: &BrowserBuild,
@@ -610,6 +604,55 @@ pub async fn remove(root: &Path) -> Result<(), PackError> {
     })
     .await
     .map_err(|e| PackError::Io(e.to_string()))?
+}
+
+/// Deletes the builds under `root` that are older than `keep`, once an update has installed
+/// `keep`, and returns how many folders went. Blocking; run it off the async runtime.
+///
+/// An older build is a folder named after a version (dotted numbers, ordered as
+/// [`installed`] orders them) that comes before `keep`: complete or not, since a half-removed
+/// one is no use either. Newer builds, the download and unpack folders and anything else under
+/// `root` are left alone, and so is a link that is named like a build.
+///
+/// Nothing is deleted
+/// - while a browser runs (`browser_running`): it reads its files from the folder it started
+///   from as it goes, so that folder stays until the browser has stopped;
+/// - unless `keep` is a complete build under `root`, so that an update which did not finish
+///   never costs the person the browser they have;
+/// - when `keep` is not a version number, so no path is ever built from it.
+///
+/// A folder that cannot be removed is logged and left; the others still go.
+pub fn remove_older(root: &Path, keep: &str, browser_running: bool) -> usize {
+    if browser_running {
+        return 0;
+    }
+    let Some(keep_key) = version_key(keep) else {
+        return 0;
+    };
+    if read_marker(&root.join(keep)).is_none() {
+        return 0;
+    }
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for e in entries.filter_map(Result::ok) {
+        // `file_type` does not follow a link: one named like a build is not a folder here.
+        if !e.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !version_key(&name).is_some_and(|key| key < keep_key) {
+            continue;
+        }
+        match std::fs::remove_dir_all(e.path()) {
+            Ok(()) => removed += 1,
+            Err(error) => {
+                tracing::warn!(%name, "an older build of the agent's browser could not be removed: {error}")
+            }
+        }
+    }
+    removed
 }
 
 #[cfg(test)]
@@ -714,6 +757,139 @@ mod tests {
         assert_eq!(version_key(".tmp-157.0"), None);
         assert_eq!(version_key("chrome"), None);
         assert_eq!(version_key(""), None);
+    }
+
+    /// What an install leaves behind: `root/<version>/` with its program file and the marker.
+    fn complete_build(root: &Path, version: &str) {
+        let dir = root.join(version);
+        std::fs::create_dir_all(dir.join("pkg")).unwrap();
+        std::fs::write(dir.join("pkg/App"), b"bin").unwrap();
+        std::fs::write(
+            dir.join(COMPLETE_MARKER),
+            format!(r#"{{"version":"{version}","exe":"pkg/App"}}"#),
+        )
+        .unwrap();
+    }
+
+    /// An agent-browser folder after an update: three older builds (one with no marker, as a
+    /// half-removed one is) and the build the update installed, with the things that are not
+    /// builds beside them.
+    fn after_an_update(root: &Path) {
+        // 99 is older than 157 by number; as text "99" sorts after "157".
+        complete_build(root, "99.0.1.2");
+        complete_build(root, "150.0.0.0");
+        std::fs::create_dir_all(root.join("156.9.9.9/junk")).unwrap();
+        complete_build(root, "157.0.8103.50");
+        std::fs::create_dir_all(root.join(".downloads")).unwrap();
+        std::fs::create_dir_all(root.join(".tmp-157.0.8103.50")).unwrap();
+        std::fs::write(root.join("notes.txt"), b"mine").unwrap();
+    }
+
+    #[test]
+    fn remove_older_keeps_the_pinned_version_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        after_an_update(root);
+
+        assert_eq!(remove_older(root, "157.0.8103.50", false), 3);
+        for gone in ["99.0.1.2", "150.0.0.0", "156.9.9.9"] {
+            assert!(!root.join(gone).exists(), "{gone} is older and must go");
+        }
+        assert!(root.join("157.0.8103.50").is_dir());
+        assert_eq!(installed(root).unwrap().version, "157.0.8103.50");
+        // Only builds are touched: not the download folder, an unpack folder or a file.
+        assert!(root.join(".downloads").is_dir());
+        assert!(root.join(".tmp-157.0.8103.50").is_dir());
+        assert!(root.join("notes.txt").is_file());
+        // Nothing is older now.
+        assert_eq!(remove_older(root, "157.0.8103.50", false), 0);
+    }
+
+    #[test]
+    fn remove_older_does_nothing_while_the_browser_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        after_an_update(root);
+
+        // A running browser reads its files from the folder it started from.
+        assert_eq!(remove_older(root, "157.0.8103.50", true), 0);
+        for kept in ["99.0.1.2", "150.0.0.0", "156.9.9.9", "157.0.8103.50"] {
+            assert!(
+                root.join(kept).is_dir(),
+                "{kept} must stay while a browser runs"
+            );
+        }
+        assert!(
+            root.join("150.0.0.0/pkg/App").is_file(),
+            "its files are all there"
+        );
+        // Once it has stopped, the same call clears them.
+        assert_eq!(remove_older(root, "157.0.8103.50", false), 3);
+        assert!(!root.join("150.0.0.0").exists());
+    }
+
+    /// A download that failed half way, or a pin that is not here, must never cost the person
+    /// the build they have.
+    #[test]
+    fn remove_older_removes_nothing_unless_the_kept_build_is_complete() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        complete_build(root, "150.0.0.0");
+        // The pinned folder exists but was never finished: no marker.
+        std::fs::create_dir_all(root.join("157.0.8103.50/pkg")).unwrap();
+        assert_eq!(remove_older(root, "157.0.8103.50", false), 0);
+        // Not there at all.
+        assert_eq!(remove_older(root, "158.0.0.0", false), 0);
+        // Not a version, so no path is built from it.
+        for bad in [
+            "",
+            "latest",
+            "..",
+            "../157.0.8103.50",
+            "157.0.8103.50/",
+            "1..2",
+        ] {
+            assert_eq!(remove_older(root, bad, false), 0, "{bad:?}");
+        }
+        assert!(
+            root.join("150.0.0.0/.complete").is_file(),
+            "the build in use is intact"
+        );
+        assert_eq!(installed(root).unwrap().version, "150.0.0.0");
+    }
+
+    #[test]
+    fn remove_older_never_removes_a_newer_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        complete_build(root, "150.0.0.0");
+        complete_build(root, "157.0.8103.50");
+        // Left by a newer app that was run first.
+        complete_build(root, "157.0.8103.100");
+        complete_build(root, "158.0.0.1");
+        assert_eq!(remove_older(root, "157.0.8103.50", false), 1);
+        assert!(!root.join("150.0.0.0").exists());
+        for kept in ["157.0.8103.50", "157.0.8103.100", "158.0.0.1"] {
+            assert!(root.join(kept).is_dir(), "{kept} is not older");
+        }
+    }
+
+    /// A link named like an older build is not a folder of ours: it is neither followed nor
+    /// removed, and what it points at is untouched.
+    #[cfg(unix)]
+    #[test]
+    fn remove_older_does_not_follow_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("agent-browser");
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("mine.txt"), b"mine").unwrap();
+        complete_build(&root, "157.0.8103.50");
+        std::os::unix::fs::symlink(&elsewhere, root.join("150.0.0.0")).unwrap();
+        assert_eq!(remove_older(&root, "157.0.8103.50", false), 0);
+        assert!(elsewhere.join("mine.txt").is_file());
+        assert!(root.join("150.0.0.0").symlink_metadata().is_ok());
     }
 
     enum E<'a> {
@@ -1027,6 +1203,13 @@ mod tests {
         assert_eq!(state(&root, Some(&build)), OwnState::Installed(found));
         assert!(!part.exists(), "the archive is deleted after unpacking");
         assert!(!root.join(".tmp-1.2.3.4").exists());
+        // Installing leaves the older build: a running browser may have started from it. The
+        // caller removes it with `remove_older` once none runs.
+        assert!(
+            root.join("1.0.0.0").exists(),
+            "unpacking never removes an older build"
+        );
+        assert_eq!(remove_older(&root, "1.2.3.4", false), 1);
         assert!(!root.join("1.0.0.0").exists(), "older builds are removed");
 
         // A folder without the marker, or whose marker names another version, is not used.

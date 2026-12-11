@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // [0.3.0 F6] The chat list's search: a search that could not be read was dropped without a word.
 vi.mock("../lib/ipc", () => ({
   listChats: vi.fn(async () => []),
+  countChats: vi.fn(async () => 0),
 }));
 
 const ipc = await import("../lib/ipc");

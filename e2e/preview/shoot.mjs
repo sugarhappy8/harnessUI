@@ -2,7 +2,7 @@
 // measures each screen.
 //
 //   node e2e/preview/shoot.mjs [--out DIR] [--base URL] [--only a,b2,t-*,...] [--themes light,dark]
-//                              [--scale 2] [--strict]
+//                              [--scale 2] [--zoom 1.5] [--strict]
 //
 // The preview dev server must be running (`npm run preview:serve`, see README.md). Each screen
 // starts from a fresh page, so one screen's clicks never leak into the next. Every screen is
@@ -12,7 +12,17 @@
 // After each screen it records the commands the mock did not answer, whether the page scrolls
 // sideways, and the body share (the share of visible text characters set at 14 px or more), and
 // prints them as a table. With --strict it exits 1 on an unanswered command, any sideways
-// scroll, or a body share under 0.5 on a Studio screen (all but i, i2 and x1-x3): design 10.4.
+// scroll, or a body share under 0.5 on a Studio screen (all but i, i2 and x1-x4): design 10.4.
+//
+// --zoom 1.5 shoots every selected screen as the app looks at 150%: the zoom keys (Ctrl or Cmd
+// with + - 0), or a person's text size, as a webview draws page zoom. The page is laid out in a
+// window `zoom` times smaller and drawn `zoom` times larger, so a screen's size (its viewport, or
+// 1280x800) is still the window's, as the picture is, and the page sees what it sees there:
+// `innerWidth`, the media queries and `vw` and `vh` follow the smaller window, and rem and px are
+// bigger on the picture. (A `zoom` style on the root element is not the same: Chromium scales
+// `vw` and `vh` with it, so a box of `92vh` is taller than the window and every dialog looks cut
+// off.) Pictures taken so get "-zoom150" at the end of their name; the E1 screens below set their
+// own zoom and are named for it.
 import path from "node:path";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -41,6 +51,8 @@ const BASE = opt("base", `http://127.0.0.1:${process.env.PREVIEW_PORT || 5199}/e
 const ONLY = opt("only", "") ? opt("only", "").split(",") : null;
 const THEMES = opt("themes", "light,dark").split(",");
 const SCALE = Number(opt("scale", "2"));
+const ZOOM = Number(opt("zoom", "1"));
+if (!(ZOOM >= 0.25 && ZOOM <= 5)) throw new Error(`--zoom ${opt("zoom", "")}: a factor from 0.25 to 5, as 1.5 for 150%`);
 const PROMPT = "A paper boat on a rain puddle, macro photo, shallow depth of field";
 /** Screens that are not Studio's own (Settings, the chat screen): no body-share rule. */
 const NOT_STUDIO = new Set(["i", "i2", "x1", "x2", "x3"]);
@@ -51,14 +63,29 @@ const settle = (page, ms = 700) => page.waitForTimeout(ms);
 
 async function open(page, query = "view=studio") {
   await page.goto(`${BASE}?${query}`, { waitUntil: "networkidle" });
-  await page.waitForSelector("[data-studio-view], nav[aria-label='Chat history']");
+  // [0.5.0 E1.1] The chat list may be folded: a window narrower than 616 px for the page (a small
+  // window at a big zoom) starts without it, and Show chats is on the chat's top bar.
+  // (`attached`: the chat is mounted, hidden, under Studio, and its Show chats comes first.)
+  await page.waitForSelector("[data-studio-view], nav[aria-label='Chat history'], button[aria-label^='Show chats']", { state: "attached" });
   // Tiles read their pictures once near the screen; the pictures are drawn on a canvas.
   await settle(page, 1200);
+}
+
+/** [0.5.0 E1.1] The chat list, shown with the button a person presses when a window too narrow for
+ *  it (a zoomed one) has folded it: Show chats on the chat's top bar, the list button of Studio's
+ *  and Voice's. Nothing happens where the list is shown. */
+async function showList(page) {
+  if (await page.locator("nav[aria-label='Chat history']").count()) return;
+  // (`:visible`: under Studio the chat is mounted, hidden, with its own Show chats.)
+  await page.locator("button[aria-label^='Show chats']:visible, button[aria-label='Show or hide the chat list']:visible").first().click();
+  await page.waitForSelector("nav[aria-label='Chat history']");
+  await settle(page, 400);
 }
 
 /** Opens a chat from the chat list. A chat's row is its own button; its Rename and Delete
  *  buttons are named after the chat too, so the row is found by its `data-chat-row`. */
 async function openChat(page, title) {
+  await showList(page);
   await page.locator("[data-chat-row]", { hasText: title }).click();
 }
 
@@ -92,7 +119,23 @@ async function openSettings(page) {
 
 /** The app's Settings, from the sidebar's gear: the first "Settings" button on the page (the
  *  composer's own Settings, which opens Studio's side panel, comes after it since Task U3). */
-const openAppSettings = (page) => page.getByRole("button", { name: "Settings", exact: true }).first().click();
+async function openAppSettings(page) {
+  // [0.5.0 E1.1] Where a zoomed window has folded the chat list there is no gear to press: the key.
+  if (!(await page.locator("nav[aria-label='Chat history']").count())) {
+    await page.keyboard.press("Control+,");
+    return;
+  }
+  await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+}
+
+/** The Models dialog, from the list's button, or by its key where a zoomed window folded the list. */
+async function openModelsDialog(page) {
+  if (!(await page.locator("nav[aria-label='Chat history']").count())) {
+    await page.keyboard.press("Control+m");
+    return;
+  }
+  await page.getByRole("button", { name: "Models" }).click();
+}
 
 /** Hugging Face searched from Get models' field, at the top of the view (Task U5). */
 async function search(page, words) {
@@ -637,7 +680,7 @@ const SCREENS = [
       await open(page, "");
       await openChat(page, "Refactor the download queue");
       await settle(page, 600);
-      await page.getByRole("button", { name: "Models" }).click();
+      await openModelsDialog(page);
       await settle(page, 900);
     },
   },
@@ -685,6 +728,49 @@ const TALK_STATES = [
       await settle(page, 900);
     },
   })),
+  // [0.5.0 A10] Listening in a chat set to Full access, and to Allow all: the warning line and
+  // Ask first for this chat under the one line. The chat is put in the mode as the header's menu
+  // does it (`showTalk`'s second argument), so the header and the panel agree.
+  ...[
+    ["fullaccess", "fullAccess"],
+    ["allowall", "allowAll"],
+  ].map(([tag, mode]) => ({
+    id: `t-listening-${tag}`,
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.evaluate(([p, m]) => window.__preview.showTalk(p, m), ["listening", mode]);
+      await settle(page, 900);
+    },
+  })),
+  // [0.5.0 A10] Talk started on the first screen, before any chat is open: the first words will make
+  // the chat, in the mode every chat starts in (`?approval=`), so the line shows that mode, with no
+  // button (there is no chat to put back in Ask first yet).
+  ...[
+    ["fullaccess", "fullAccess"],
+    ["allowall", "allowAll"],
+  ].map(([tag, mode]) => ({
+    id: `t-listening-nochat-${tag}`,
+    run: async (page) => {
+      await open(page, `approval=${mode}`);
+      await settle(page, 600);
+      await page.evaluate(() => window.__preview.showTalk("listening"));
+      await settle(page, 900);
+    },
+  })),
+  {
+    // [0.5.0 A8.1] Talk heard a short "Okay" and dropped it as made up: the notice shows in place
+    // of the line for 2.5 s, on screen only.
+    id: "t-notcaught",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.evaluate(() => window.__preview.showTalk("notCaught"));
+      await settle(page, 900);
+    },
+  },
   {
     id: "t-hearing-still",
     still: true,
@@ -709,6 +795,1215 @@ for (const state of TALK_STATES) {
   }
 }
 for (const screen of SCREENS) if (screen.id.startsWith("t-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 A4] The Models dialog, opened as x3 opens it, at each of the three sizes. The dialog is
+// 38rem tall; in a 720x480 window it must shrink, so that its title and Close models stay on
+// screen. The run throws when Close models is off-screen: that is a failed screen (r.error), and
+// --strict exits 1 for it.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `x4-${size.tag}`,
+    name: `x4-models-dialog-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await openModelsDialog(page);
+      await settle(page, 900);
+      const box = await page.getByRole("button", { name: "Close models" }).boundingBox();
+      if (!box) throw new Error("Close models is not visible");
+      // The page's own window: the screen's size, unless the run is zoomed (--zoom).
+      const high = page.viewportSize().height;
+      if (box.y < 0 || box.y + box.height > high) {
+        throw new Error(`Close models is off-screen: top ${Math.round(box.y)}, bottom ${Math.round(box.y + box.height)}, window ${high} px high`);
+      }
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("x4-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 A3.2] A reply that broke after some text (code `cut_off`): the newest reply's box offers
+// Continue and Regenerate, in a notice. Its chat is "Vulkan or ROCm on a 7600?", whose older reply
+// failed and keeps the plain box. At the three sizes, both themes. Continue ignores clicks for
+// 700 ms after it appears, so the shot waits until it is armed.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `a3-cutoff-${size.tag}`,
+    name: `a3-cutoff-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Vulkan or ROCm on a 7600?");
+      // The chat opens at its bottom, where the model gate and the message box take most of a
+      // 720x480 window: the newest reply's Continue is scrolled into view (the release branch
+      // before A3.2 has none, so its shot stays at the bottom).
+      const continueButton = page.getByRole("button", { name: "Continue", exact: true });
+      if (await continueButton.count()) await continueButton.scrollIntoViewIfNeeded();
+      await settle(page, 1000);
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("a3-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 B20.3] The shortcut sheet, opened with Ctrl+/ as a person does, as a Windows computer and
+// as a Mac, at the three sizes. The app's one Mac check (src/lib/shortcut.ts) reads
+// navigator.platform when the page loads, so each of these screens sets it with an init script,
+// which runs before the page's own scripts: "Win32" or "MacIntel". Both are set, never left to the
+// machine the shots are taken on (Chromium on a Mac says "MacIntel" by itself). No other screen
+// sets it. `--only 'y20-shortcuts-*'` takes all six; `--only 'y20-shortcuts-mac-*'` the Mac's.
+const SHEET_PLATFORMS = [
+  { tag: "", platform: "Win32" },
+  { tag: "mac-", platform: "MacIntel" },
+];
+for (const { tag, platform } of SHEET_PLATFORMS) {
+  for (const size of TALK_SIZES) {
+    SCREENS.push({
+      id: `y20-shortcuts-${tag}${size.tag}`,
+      name: `y20-shortcuts-${tag}${size.tag}`,
+      viewport: size.viewport,
+      platform,
+      run: async (page) => {
+        await open(page, "");
+        await openChat(page, "Refactor the download queue");
+        await settle(page, 600);
+        await page.keyboard.press("Control+/");
+        await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor();
+        await settle(page, 500);
+      },
+    });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("y20-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 A6] The chat list past its first 500 chats. `?chats=734` makes the mock hold that many
+// (mock/data.ts), so the sidebar asks for 500, says "Search 734 chats" in the search box, and ends
+// its list with *Show older chats*. Each press adds 200: the second one brings the last of them,
+// and the row goes. Shot as Windows ("Ctrl+K") and as a Mac ("⌘K", set as y20-shortcuts sets it)
+// at the three sizes. `--only 'a6-*'` takes all nine.
+/** The chat list (`nav`, the part of the sidebar that scrolls) at its end. */
+const chatListToEnd = (page) =>
+  page.getByRole("navigation", { name: "Chat history" }).evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+const A6_SCREENS = [
+  {
+    id: "a6-older",
+    platform: "Win32",
+    run: async (page) => {
+      await open(page, "chats=734");
+      await page.locator("[data-show-older]").waitFor();
+      await chatListToEnd(page);
+      await settle(page, 400);
+    },
+  },
+  {
+    id: "a6-older-mac",
+    platform: "MacIntel",
+    run: async (page) => {
+      await open(page, "chats=734");
+      await page.locator("[data-show-older]").waitFor();
+      await chatListToEnd(page);
+      await settle(page, 400);
+    },
+  },
+  {
+    id: "a6-all",
+    platform: "Win32",
+    run: async (page) => {
+      await open(page, "chats=734");
+      // 500 -> 700 -> all 734: the row is still there after the first press, and gone after the second.
+      for (const rows of [700, 734]) {
+        await chatListToEnd(page);
+        await page.locator("[data-show-older]").click();
+        await page.waitForFunction(
+          (n) => document.querySelectorAll("[data-chat-row]").length === n,
+          rows,
+        );
+      }
+      await page.locator("[data-show-older]").waitFor({ state: "detached" });
+      // The pointer is still where the row was; take it off so the last chat does not show as hovered.
+      await page.mouse.move(1, 1);
+      await chatListToEnd(page);
+      await settle(page, 400);
+    },
+  },
+];
+for (const state of A6_SCREENS) {
+  for (const size of TALK_SIZES) {
+    SCREENS.push({
+      id: `${state.id}-${size.tag}`,
+      name: `${state.id}-${size.tag}`,
+      viewport: size.viewport,
+      platform: state.platform,
+      run: state.run,
+    });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("a6-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 F3.3] Settings -> General -> Model catalog after Refresh catalog finds a release whose
+// catalog is made for a newer harnessUI (`?catalog=newer-app`), at the three sizes: the refusal's
+// two sentences in the notice under the button, scrolled into view. `--only 'f3-catalog-*'`.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `f3-catalog-newer-app-${size.tag}`,
+    name: `f3-catalog-newer-app-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "catalog=newer-app");
+      await openAppSettings(page);
+      await settle(page, 500);
+      const section = page.getByRole("region", { name: "Model catalog" });
+      await section.getByRole("button", { name: "Refresh catalog" }).click();
+      const notice = section.getByRole("alert");
+      await notice.waitFor({ timeout: 5000 });
+      await notice.scrollIntoViewIfNeeded();
+      await settle(page, 400);
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("f3-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 E1.1] The app at 150%, as the zoom keys (Ctrl or Cmd with + - 0) and the text size draw
+// it: the page is laid out in a window 1.5 times smaller (the smallest window, 720x480, is 480x320
+// for the page) and drawn 1.5 times larger (--zoom at the top). Each state is taken at the three
+// sizes of the plan, as `e1-zoom150-<state>-<size>`, as a Windows computer (the keys are Ctrl).
+// A run notes what a person needs and cannot reach, and the table fails for it under --strict
+// (the picture is still taken): the close button of a dialog (which is then pressed, and the dialog
+// opened again for the picture), the chat header's Whole computer, Full access and Cloud mark, the
+// message box and its Send, Studio's and Voice's Get models and Create, the Panel's Close (and,
+// where it covers the chat, the keyboard on its tab and back on the Panel button after Close), the
+// room Studio's pictures and Voice's clips have, a tile's box in Select mode, the room the messages
+// keep above the gate's Load and Continue and above the line that says a model's server turned the
+// tools down (`toolsrefused`, A7.2: the message box with its hint under it, Send and Try tools
+// again are in the window too), and the first run's heading and last button. The states
+// `sysprompt`, `undo`, `confirmrun` and `reverse` open the dialogs that are taller than a small
+// zoomed window (the System prompt, the question before Undo file changes with a long list, Make
+// this video?, and Reverse engineering's download question) and note that their title and both
+// buttons are on screen. At the end of every state, each open dialog is wholly inside the window
+// and none scrolls with nothing in it to scroll to (`slideover`, Studio's settings panel with
+// Advanced open, is where that shows). `--only 'e1-*'`.
+const ZOOM_150 = 1.5;
+
+/** Notes, for the table, what is wrong with the screen. */
+const note = (page, text) => (page.notes ??= []).push(text);
+
+/** Notes, for the table, that `locator` is not wholly inside the page's own window: what a person
+ *  needs, cut off by the edge of a zoomed one. */
+async function insideWindow(page, locator, what) {
+  const box = await locator.boundingBox();
+  if (!box) {
+    note(page, `${what} is not on screen`);
+    return;
+  }
+  const { width, height } = page.viewportSize();
+  if (box.x < -0.5 || box.y < -0.5 || box.x + box.width > width + 0.5 || box.y + box.height > height + 0.5) {
+    note(
+      page,
+      `${what} is cut off: ${Math.round(box.x)},${Math.round(box.y)} ${Math.round(box.width)}x${Math.round(box.height)} in a window of ${width}x${height}`,
+    );
+  }
+}
+
+/** Notes, for the table, that Studio's pictures have under 160 px of the window's height when
+ *  scrolled to: what scrolls them (their own scroller, or in a short window the column with the
+ *  composer) is measured, so a layout change cannot shrink it unseen. With the composer held
+ *  under them they had 31 px at 150% in the smallest window. */
+async function picturesRoom(page) {
+  const room = await page.evaluate(() => {
+    const column = document.querySelector("[data-results]");
+    if (!column) return null;
+    const box = getComputedStyle(column).overflowY !== "visible" ? column : column.querySelector("main");
+    return box ? box.clientHeight : null;
+  });
+  if (room === null) note(page, "Studio's results are not on screen");
+  else if (room < 160) note(page, `Studio's pictures have ${Math.round(room)} px of the window's height, under 160 px`);
+}
+
+/** Each dialog that is open (its own box: not a popover, which is not `fixed`) is wholly inside the
+ *  window, whatever it is: a dialog taller than the window was cut off at both edges. And none
+ *  scrolls with nothing in it to scroll to: a dialog that is a scroll container, and all of whose
+ *  children end inside its box, yet has room to scroll (the `sr-only` labels in a column's body,
+ *  placed against the dialog, reached past its bottom and made the Studio settings panel scroll by
+ *  178 px, its header sliding away, beside the scrollbar of its body). */
+async function dialogsInsideWindow(page) {
+  const open = await page.evaluate(() =>
+    [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')]
+      .filter((d) => d.getAttribute("data-state") !== "closed" && getComputedStyle(d).position === "fixed")
+      .map((d) => {
+        const r = d.getBoundingClientRect();
+        const label = d.getAttribute("aria-labelledby");
+        const name = (label && document.getElementById(label)?.textContent) || d.getAttribute("aria-label") || "a dialog";
+        const scrolls = ["auto", "scroll"].includes(getComputedStyle(d).overflowY);
+        const lowest = Math.max(0, ...[...d.children].map((k) => k.getBoundingClientRect().bottom));
+        const idle = scrolls && d.scrollHeight > d.clientHeight + 1 && lowest <= r.bottom + 1 ? d.scrollHeight - d.clientHeight : 0;
+        return { name, x: r.x, y: r.y, width: r.width, height: r.height, idle };
+      }),
+  );
+  const { width, height } = page.viewportSize();
+  for (const d of open) {
+    if (d.x < -0.5 || d.y < -0.5 || d.x + d.width > width + 0.5 || d.y + d.height > height + 0.5) {
+      note(
+        page,
+        `the dialog "${d.name}" is cut off: ${Math.round(d.x)},${Math.round(d.y)} ${Math.round(d.width)}x${Math.round(d.height)} in a window of ${width}x${height}`,
+      );
+    }
+    if (d.idle) note(page, `the dialog "${d.name}" scrolls ${d.idle} px with nothing in it to scroll to`);
+  }
+}
+
+/** A dialog's close button (or Cancel) is in the window, and pressing it closes the dialog; the
+ *  dialog is then opened again (`reopen`) for the picture. `role` is "alertdialog" for a question. */
+async function closesAndReopens(page, { close, dialog, reopen, role = "dialog" }) {
+  const button = page.getByRole("button", { name: close, exact: true });
+  await insideWindow(page, button, close);
+  try {
+    await button.click({ timeout: 3000 });
+  } catch {
+    // A person cannot press a button that is outside the window either (it is noted above): Esc
+    // closes the dialog, so the picture of what is left can still be taken.
+    note(page, `${close} could not be pressed`);
+    await page.keyboard.press("Escape");
+  }
+  await page.getByRole(role, { name: dialog }).waitFor({ state: "hidden" });
+  await reopen();
+  await page.getByRole(role, { name: dialog }).waitFor();
+  await settle(page, 600);
+}
+
+/** A dialog taller than a small zoomed window: its title and the buttons it names are on screen
+ *  (they are what a person reads and presses, the words between them may scroll), and its Cancel
+ *  (`close`) closes it; it is then opened again for the picture. */
+async function keepsItsEnds(page, { role = "dialog", title, buttons, close, reopen }) {
+  const dialog = page.getByRole(role, { name: title });
+  await dialog.waitFor();
+  await settle(page, 500);
+  await insideWindow(page, dialog.getByText(title, { exact: true }).first(), `the title "${title}"`);
+  for (const name of buttons) {
+    await insideWindow(page, dialog.getByRole("button", { name, exact: true }), `"${name}" of "${title}"`);
+  }
+  await closesAndReopens(page, { close, dialog: title, reopen, role });
+}
+
+const ZOOM_STATES = [
+  {
+    id: "chat",
+    run: async (page) => {
+      // The widest header there is: Whole computer, Full access and the Cloud mark.
+      await open(page, "approval=fullAccess&cloud=1");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 800);
+      await insideWindow(page, page.getByText("Whole computer", { exact: true }).first(), "Whole computer");
+      await insideWindow(page, page.getByText("Full access", { exact: true }).first(), "Full access");
+      await insideWindow(page, page.locator("[data-cloud-mark]"), "the Cloud mark");
+      await insideWindow(page, page.getByRole("button", { name: "Send", exact: true }), "Send");
+    },
+  },
+  {
+    // A chat whose model is not the one loaded: the gate above the message box. In a short window
+    // (28rem high or less for the page) Load and Continue are one row, and the messages above keep a
+    // line or two of room.
+    id: "gate",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Lisbon in March");
+      await settle(page, 800);
+      await insideWindow(page, page.locator("#composer"), "the message box");
+      await insideWindow(page, page.getByRole("button", { name: "Send", exact: true }), "Send");
+      await insideWindow(page, page.getByRole("button", { name: /^Load / }), "Load");
+      await insideWindow(page, page.getByRole("button", { name: /^Continue with / }), "Continue");
+      const room = await page.locator("[data-chat-scroller]").evaluate((el) => el.getBoundingClientRect().height);
+      if (room < 32) note(page, `the messages have ${Math.round(room)} px of room above the gate, under a line (32 px)`);
+    },
+  },
+  {
+    // [0.5.0 A7.2] A chat on a model whose server turned the tools of connected servers down
+    // (`?toolsrefused=1`): the line above the message box stays until Try tools again. In a short
+    // window (28rem high or less for the page) the sentence and its button are one row, and the
+    // messages above keep a line or two of room, as for the gate.
+    id: "toolsrefused",
+    run: async (page) => {
+      await open(page, "toolsrefused=1");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 800);
+      await insideWindow(page, page.locator("#composer"), "the message box");
+      // The box with what is under it (its hint): the line must not push it past the window.
+      await insideWindow(page, page.locator("main [data-composer]"), "the message box with the line under it");
+      await insideWindow(page, page.getByRole("button", { name: "Send", exact: true }), "Send");
+      await insideWindow(page, page.getByRole("button", { name: "Try tools again", exact: true }), "Try tools again");
+      const room = await page.locator("[data-chat-scroller]").evaluate((el) => el.getBoundingClientRect().height);
+      if (room < 32) note(page, `the messages have ${Math.round(room)} px of room above the tools line, under a line (32 px)`);
+    },
+  },
+  {
+    id: "tools",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Vulkan or ROCm");
+      await settle(page, 800);
+      await insideWindow(page, page.locator("#composer"), "the message box");
+      await insideWindow(page, page.getByRole("button", { name: "Send", exact: true }), "Send");
+      await insideWindow(page, page.getByRole("button", { name: /^Load / }), "Load");
+      await insideWindow(page, page.getByRole("button", { name: /^Continue with / }), "Continue");
+    },
+  },
+  {
+    id: "panel",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.getByRole("button", { name: "Panel", exact: true }).click();
+      await settle(page, 900);
+      await insideWindow(page, page.getByRole("button", { name: "Close the panel" }), "Close the panel");
+      // Where the Panel covers the chat (a page under 680 px wide), the chat under it is off the
+      // page for the keys and for a screen reader: Tab and Shift+Tab never land in it. Opening the
+      // Panel puts the keyboard on its selected tab, and Close gives it back to the Panel button,
+      // never the page, with Reduce motion on as here (the harness's default).
+      if (page.viewportSize().width < 680) {
+        const tabName = await page.evaluate(() =>
+          document.activeElement?.getAttribute("role") === "tab" ? document.activeElement.textContent : null,
+        );
+        if (!tabName) note(page, "opening the Panel over the chat left the keyboard off its tabs");
+        const inert = await page.locator("#composer").evaluate((el) => el.closest("[inert]") !== null);
+        if (!inert) note(page, "the chat under the Panel is not inert");
+        const inChat = () =>
+          page.evaluate(() => {
+            const at = document.activeElement;
+            return at?.closest("[data-composer], [data-chat-scroller]") ? (at.id || at.getAttribute("aria-label") || at.tagName) : null;
+          });
+        for (const key of ["Tab", "Shift+Tab"]) {
+          for (let i = 0; i < 14; i++) {
+            await page.keyboard.press(key);
+            const where = await inChat();
+            if (where) note(page, `${key} reached "${where}" in the chat under the Panel`);
+          }
+        }
+        await page.getByRole("button", { name: "Close the panel" }).focus();
+        await page.keyboard.press("Enter");
+        const back = await page.evaluate(() => {
+          const at = document.activeElement;
+          return at && at !== document.body ? at.getAttribute("aria-label") || at.textContent?.trim() || at.tagName : "the page";
+        });
+        if (back !== "Panel") note(page, `Close gave the keyboard to ${back}, not the Panel button`);
+        // Opened again for the picture.
+        await page.getByRole("button", { name: "Panel", exact: true }).click();
+        await settle(page, 900);
+        await page.evaluate(() => document.activeElement?.blur?.());
+      }
+    },
+  },
+  {
+    id: "welcome",
+    run: async (page) => {
+      await open(page, "");
+      await settle(page, 600);
+      await insideWindow(page, page.getByRole("button", { name: "Send", exact: true }), "Send");
+    },
+  },
+  {
+    // The list a person shows with Show chats where the window folded it.
+    id: "list",
+    run: async (page) => {
+      await open(page, "");
+      await showList(page);
+      await settle(page, 600);
+      await insideWindow(page, page.getByRole("button", { name: "Models" }), "Models");
+      await insideWindow(page, page.getByRole("button", { name: "Settings", exact: true }).first(), "Settings");
+    },
+  },
+  {
+    id: "studio",
+    run: async (page) => {
+      await open(page);
+      await settle(page, 500);
+      await insideWindow(page, page.getByRole("button", { name: "Get models" }), "Get models");
+      await insideWindow(page, page.getByRole("button", { name: "Create", exact: true }), "Create");
+      await picturesRoom(page);
+      // The newest card, scrolled to, shows at least 120 px of itself; then back to where it opened.
+      const seen = await page.evaluate(() => {
+        const cards = document.querySelectorAll("[data-run-card]");
+        const card = cards[cards.length - 1];
+        if (!card) return null;
+        // What scrolls the cards (as picturesRoom), scrolled so the card starts at its top.
+        const column = document.querySelector("[data-results]");
+        const box = getComputedStyle(column).overflowY !== "visible" ? column : column.querySelector("main");
+        const was = box.scrollTop;
+        const top = box.getBoundingClientRect().top;
+        box.scrollTop += card.getBoundingClientRect().top - top;
+        const r = card.getBoundingClientRect();
+        const shown = Math.min(r.bottom, window.innerHeight, box.getBoundingClientRect().bottom) - Math.max(r.top, top);
+        box.scrollTop = was;
+        return shown;
+      });
+      if (seen !== null && seen < 120) note(page, `the newest card shows ${Math.round(seen)} px of itself when scrolled to, under 120 px`);
+    },
+  },
+  {
+    // The grid in Select mode: the pictures have room, and a tile's box can be clicked (the bar of
+    // actions held at the top covered the strip of tiles that showed at 150% in the smallest window).
+    id: "studiogrid",
+    run: async (page) => {
+      await open(page);
+      await page.getByRole("button", { name: "Grid" }).click();
+      await settle(page, 600);
+      await picturesRoom(page);
+      await page.getByRole("button", { name: "Select", exact: true }).click();
+      await settle(page, 400);
+      for (const id of ["coast-o2", "coast-o3"]) {
+        try {
+          await page.locator(`[data-output-tile="${id}"] [role=checkbox]`).click({ timeout: 3000 });
+        } catch {
+          note(page, `the box of the tile ${id} cannot be clicked in Select mode`);
+        }
+        await settle(page, 200);
+      }
+      // In a short window the bar scrolls with the tiles: it is reached by scrolling back to it.
+      const bar = page.getByRole("toolbar", { name: "Selection" });
+      await bar.scrollIntoViewIfNeeded();
+      await settle(page, 300);
+      await insideWindow(page, bar, "the Selection bar");
+    },
+  },
+  {
+    id: "voice",
+    run: async (page) => {
+      await open(page, "");
+      await page.keyboard.press("Control+j");
+      await page.getByRole("heading", { name: "Voice", level: 1 }).waitFor();
+      await settle(page, 1000);
+      await insideWindow(page, page.getByRole("button", { name: "Get models" }), "Get models");
+      await insideWindow(page, page.getByRole("button", { name: "Create", exact: true }), "Create");
+      // The clips keep the room they have at 150% in the smallest window, 75 px (a known limit:
+      // the composer stays on screen under them, and they scroll in what is left), so a layout
+      // change cannot shrink it unseen.
+      const room = await page.locator("[data-voice-view] main").evaluate((el) => el.clientHeight);
+      if (room < 64) note(page, `Voice's clips have ${Math.round(room)} px of the window's height, under 64 px`);
+    },
+  },
+  {
+    id: "models",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      const keys = () => page.keyboard.press("Control+m");
+      await keys();
+      await page.getByRole("dialog", { name: "Models" }).waitFor();
+      await closesAndReopens(page, { close: "Close models", dialog: "Models", reopen: keys });
+    },
+  },
+  {
+    id: "settings",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      const keys = () => page.keyboard.press("Control+,");
+      await keys();
+      await page.getByRole("dialog", { name: "Settings" }).waitFor();
+      await closesAndReopens(page, { close: "Close settings", dialog: "Settings", reopen: keys });
+    },
+  },
+  {
+    id: "shortcuts",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      const keys = () => page.keyboard.press("Control+/");
+      await keys();
+      const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+      await dialog.waitFor();
+      // The three zoom rows are in the sheet (it scrolls; the picture shows its top).
+      for (const row of ["Make text bigger", "Make text smaller", "Normal text size"]) {
+        await dialog.getByText(row, { exact: true }).waitFor({ state: "attached" });
+      }
+      await closesAndReopens(page, { close: "Close", dialog: "Keyboard shortcuts", reopen: keys });
+    },
+  },
+  {
+    // The chat's System prompt: a title, a text box and two buttons; the text box gives way.
+    id: "sysprompt",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      const reopen = () => page.getByRole("button", { name: "System prompt", exact: true }).click();
+      await reopen();
+      await keepsItsEnds(page, { title: "System prompt for this chat", buttons: ["Close", "Cancel", "Save"], close: "Cancel", reopen });
+    },
+  },
+  {
+    // *Undo file changes* on a reply that changed twelve files (`?changes=12`): the question and its
+    // list; the list scrolls, the title and both buttons stay.
+    id: "undo",
+    run: async (page) => {
+      await open(page, "changes=12");
+      await openChat(page, "Vulkan or ROCm");
+      await settle(page, 800);
+      // The chat opens at its bottom, and the reply that changed the files is above the newest one
+      // (A3.2's Continue notice takes room under it): the button is scrolled to, as a person does.
+      // (It shows on hover: then pressed where it is.)
+      const reopen = async () => {
+        const undo = page.getByRole("button", { name: /Undo file changes/ });
+        await undo.scrollIntoViewIfNeeded();
+        await settle(page, 400); // (the chat scrolls smoothly: the press is where the button ends up)
+        await undo.click({ force: true });
+      };
+      await reopen();
+      await keepsItsEnds(page, {
+        role: "alertdialog",
+        title: "Undo this reply's file changes?",
+        buttons: ["Keep changes", "Undo changes"],
+        close: "Keep changes",
+        reopen,
+      });
+    },
+  },
+  {
+    // Studio's question before a cloud video: about ten lines of words and a tick box.
+    id: "confirmrun",
+    run: async (page) => {
+      await open(page);
+      await page.getByRole("tab", { name: /Video/ }).click();
+      await settle(page, 500);
+      await openSheet(page);
+      await sheetRow(page, /Veo 3.1/).click();
+      await settle(page, 500);
+      await typePrompt(page);
+      await settle(page, 400);
+      const reopen = () => page.getByRole("button", { name: "Create", exact: true }).click();
+      await reopen();
+      await keepsItsEnds(page, { role: "alertdialog", title: "Make this video?", buttons: ["Cancel", "Make video"], close: "Cancel", reopen });
+    },
+  },
+  {
+    // Studio's settings panel (a SlideOver: a column as tall as the window, its body scrolls), with
+    // Advanced opened (its long list of controls, which the `sr-only` descriptions are among): its
+    // title and Close are in the window, and it does not scroll as a whole (the check at the end of
+    // each state notes a dialog that does).
+    id: "slideover",
+    run: async (page) => {
+      await open(page);
+      await settle(page, 500);
+      const reopen = async () => {
+        await openSettings(page);
+        // (Advanced stays open once opened: it is a saved preference, and a second press closes it.)
+        const advanced = page.getByRole("button", { name: /^Advanced/ });
+        if ((await advanced.getAttribute("aria-expanded")) !== "true") await advanced.click();
+        await settle(page, 400);
+      };
+      await reopen();
+      await keepsItsEnds(page, { title: "Settings", buttons: ["Close"], close: "Close", reopen });
+    },
+  },
+  {
+    // Settings → Reverse engineering → Download: the longest of the questions (terms and four licence
+    // links), over the Settings dialog.
+    id: "reverse",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.keyboard.press("Control+,");
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await settings.waitFor();
+      await settings.getByRole("tab", { name: "Reverse engineering" }).click();
+      await settle(page, 700);
+      const reopen = () => settings.locator("li").filter({ hasText: "Ghidra" }).first().getByRole("button", { name: /Download/ }).click();
+      await reopen();
+      await keepsItsEnds(page, {
+        role: "alertdialog",
+        title: "Download rea and Ghidra?",
+        buttons: ["Cancel", "Accept and download"],
+        close: "Cancel",
+        reopen,
+      });
+    },
+  },
+  {
+    // First run is a card taller than a zoomed window: it starts at the top and scrolls.
+    id: "firstrun",
+    run: async (page) => {
+      await page.goto(`${BASE}?firstrun=models`, { waitUntil: "networkidle" });
+      await page.getByRole("heading", { level: 1 }).waitFor();
+      await settle(page, 900);
+      await insideWindow(page, page.getByRole("heading", { level: 1 }), "the first run's heading");
+      const last = page.getByRole("button", { name: "Use Ollama, LM Studio or another server" });
+      await last.scrollIntoViewIfNeeded();
+      await insideWindow(page, last, "the first run's last button");
+      await page.locator(".app-backdrop").evaluate((el) => {
+        el.scrollTop = 0;
+      });
+      await settle(page, 300);
+    },
+  },
+];
+for (const state of ZOOM_STATES) {
+  for (const size of TALK_SIZES) {
+    SCREENS.push({
+      id: `e1-zoom150-${state.id}-${size.tag}`,
+      name: `e1-zoom150-${state.id}-${size.tag}`,
+      viewport: size.viewport,
+      zoom: ZOOM_150,
+      platform: "Win32",
+      run: async (page) => {
+        await state.run(page);
+        await dialogsInsideWindow(page);
+      },
+    });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("e1-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 A8.2] Settings -> Voice -> Talk -> *How long a pause ends my turn*, at the three sizes: as
+// the page opens (Normal chosen), and after a click on Long (the mock answers voice_set_prefs). The
+// page is scrolled so that the Talk section is at the top; a build without it (the "before" run)
+// has none, and its Voice engine section, which the Talk section sits above, is at the top instead.
+// `--only 'a8-pause-*'` takes all six.
+for (const size of TALK_SIZES) {
+  const openTalkSettings = async (page) => {
+    await open(page, "");
+    await openAppSettings(page);
+    await settle(page, 500);
+    await page.getByRole("tab", { name: "Voice", exact: true }).click();
+    await settle(page, 700);
+    await page.locator("#voice-talk, #voice-engine").first().evaluate((el) => {
+      el.scrollIntoView({ block: "start" });
+      // A little of what is above it, so that the heading is not at the very edge, but only where
+      // the page can still scroll: at the end of it, the shot shows the end, as the app does.
+      let box = el.parentElement;
+      while (box && box.scrollHeight <= box.clientHeight) box = box.parentElement;
+      if (box && box.scrollTop + box.clientHeight < box.scrollHeight - 2) box.scrollTop -= 16;
+    });
+    await settle(page, 300);
+  };
+  SCREENS.push({
+    id: `a8-pause-${size.tag}`,
+    name: `a8-pause-${size.tag}`,
+    viewport: size.viewport,
+    run: openTalkSettings,
+  });
+  SCREENS.push({
+    id: `a8-pause-long-${size.tag}`,
+    name: `a8-pause-long-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await openTalkSettings(page);
+      await page.getByRole("radio", { name: "Long" }).click();
+      await settle(page, 400);
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("a8-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 E1.3] The dark borders (--border, --border-strong): the chat, Settings and a card list
+// (Get models' catalog cards), at the three sizes, in both themes. `--only 'e13-*'`, before and
+// after the change, so the lines can be compared. The chat and Settings are not Studio's own.
+const E13_SCREENS = [
+  {
+    id: "e13-chat",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 1000);
+    },
+  },
+  {
+    id: "e13-settings",
+    run: async (page) => {
+      await open(page);
+      await openAppSettings(page);
+      await settle(page, 700);
+    },
+  },
+  {
+    id: "e13-cards",
+    run: async (page) => {
+      await open(page);
+      await openLocalModels(page);
+      await mainToTop(page);
+      await settle(page, 300);
+    },
+  },
+];
+for (const size of TALK_SIZES) {
+  for (const screen of E13_SCREENS) {
+    SCREENS.push({
+      id: `${screen.id}-${size.tag}`,
+      name: `${screen.id}-${size.tag}`,
+      viewport: size.viewport,
+      run: screen.run,
+    });
+  }
+}
+for (const screen of SCREENS) if (/^e13-(chat|settings)-/.test(screen.id)) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 B21.2] The Panel's Artifacts tab remembers the open artifact. `?artifacts=1` gives the first
+// chat three documents (mock/artifacts.ts). The screen opens the Panel, opens the second artifact,
+// goes to the Task tab and back to Artifacts: the second one is still open. Before this change the
+// tab came back on the first. At the three sizes; `--only 'b21-*'` takes all three.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `b21-artifacts-${size.tag}`,
+    name: `b21-artifacts-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "artifacts=1");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 600);
+      await page.getByRole("button", { name: "Panel", exact: true }).click();
+      const artifacts = page.getByRole("list", { name: "Artifacts of this chat" });
+      await artifacts.waitFor();
+      await artifacts.getByRole("button", { name: /^Retry rules/ }).click();
+      // The artifact's own title (its document may repeat it as a heading of its own, below).
+      await page.getByRole("heading", { name: "Retry rules" }).first().waitFor();
+      await page.getByRole("tab", { name: "Task" }).click();
+      await settle(page, 300);
+      await page.getByRole("tab", { name: "Artifacts" }).click();
+      await artifacts.waitFor();
+      await settle(page, 600);
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("b21-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 D5.1] Settings → Local models → Backend downloads: the list with the CUDA and ROCm packs,
+// the ROCm line under its row, at the three sizes. The Settings dialog is opened from its sidebar
+// and its Local models tab is clicked, as a person would. `--only 'd51-*'`. Settings is not
+// Studio's own screen: no body-share rule.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `d51-downloads-${size.tag}`,
+    name: `d51-downloads-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page);
+      await openAppSettings(page);
+      await settle(page, 500);
+      await page.getByRole("tab", { name: "Local models", exact: true }).click();
+      await settle(page, 700);
+      // A build without the list (the "before" run on main) has no such heading: the tab is shot as it is.
+      const heading = page.getByRole("heading", { name: "Backend downloads", exact: true });
+      if ((await heading.count()) > 0) await heading.evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await settle(page, 400);
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("d51-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 B3.3] A chat that no longer fits the model's memory: an amber notice under its newest
+// reply, with Summarise and continue in a new chat as the one main button, Start a new chat and
+// Model settings as links, and Regenerate quiet under it. The chat is "Vulkan or ROCm on a 7600?",
+// ended at the reply that no longer fitted (`toolong=1`; its cut-off reply of A3.2 comes after it
+// otherwise) and on the model that is loaded (`loaded=long`), so no card asks to load it. With
+// --strict the run throws when the screen is not what it says (not a notice, no main Summarise, a
+// second main button, the notice cut off at a side): that is a failed screen (r.error), and --strict
+// exits 1 for it. Without it the screen is shot as it is, so the same screen can be taken on a build
+// from before the change (the "before" run). At the three sizes; `--only 'b3-*'` takes all three.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `b3-toolong-${size.tag}`,
+    name: `b3-toolong-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "loaded=long&toolong=1");
+      await openChat(page, "Vulkan or ROCm on a 7600?");
+      await page.getByText("This chat no longer fits in what the model can remember.").waitFor({ timeout: 4000 });
+      // Shot where the chat opens, at its bottom (scrolled up, the app's "Jump to the latest message"
+      // floats over the notice). A small window with the chat list shown (before 0.5.0 B1.2 folds it)
+      // shows less than the notice and its Regenerate: the notice's first line is under the header.
+      await settle(page, 1000);
+      if (!STRICT) return;
+      const seen = await page.evaluate(() => {
+        const notice = document.querySelector("main [role='status'] [data-memory-actions]")?.closest("[role='status']");
+        if (!notice) return { notice: false };
+        const box = notice.getBoundingClientRect();
+        const main = [...document.querySelectorAll("main .btn-primary")].filter(
+          (b) => b.getAttribute("aria-label") !== "Send" && !(b.getAttribute("type") === "submit" && b.closest("form")),
+        );
+        return {
+          notice: true,
+          inside: box.left >= 0 && box.right <= window.innerWidth,
+          main: main.map((b) => b.textContent.trim()),
+          links: [...notice.querySelectorAll("[data-memory-actions] button")]
+            .filter((b) => getComputedStyle(b).textDecorationLine === "underline")
+            .map((b) => b.textContent.trim()),
+          alerts: document.querySelectorAll("main [role='alert']").length,
+        };
+      });
+      if (!seen.notice) throw new Error("the too-long reply has no notice with its buttons inside it");
+      if (!seen.inside) throw new Error("the notice is cut off at a side of the window");
+      if (seen.main.join("|") !== "Summarise and continue in a new chat")
+        throw new Error(`the one main button should be Summarise, found: ${seen.main.join(", ") || "none"}`);
+      if (seen.links.join("|") !== "Start a new chat|Model settings")
+        throw new Error(`the links should be Start a new chat and Model settings, found: ${seen.links.join(", ") || "none"}`);
+      if (seen.alerts) throw new Error("a red alert is drawn in the chat");
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("b3-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 A7.2] The line above the message box while the server of the chat's model has turned the
+// tools of connected servers down: "Refactor the download queue", on a model of an endpoint whose
+// server did (`toolsrefused=1`), with Try tools again; and the same chat after Try tools again,
+// when the line is gone and the message box has the keyboard. With --strict the run throws when the
+// screen is not what it says (no line, no button, the line or its button cut off at a side or
+// under the header, text under 14 px, the line below the message box, a line that stays after the
+// button, the keyboard not in the message box): that is a failed screen (r.error). Without it the
+// screens are shot as they are, so the same ones can be taken on a build from before the change
+// (the "before" run: the chat is on the local model there, with no line). At the three sizes;
+// `--only 'a7-*'` takes all six. The line at 150% (one row with its button in a short window, and the
+// room the messages keep above it) is the `toolsrefused` state of the `e1-zoom150-*` screens above.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `a7-toolsoff-${size.tag}`,
+    name: `a7-toolsoff-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "toolsrefused=1");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 1000);
+      if (!STRICT) return;
+      const seen = await page.evaluate(() => {
+        const line = document.querySelector("main [data-tools-refused]");
+        if (!line) return { line: false };
+        const box = line.getBoundingClientRect();
+        const composer = document.querySelector("main [data-composer]")?.getBoundingClientRect();
+        const buttons = [...line.querySelectorAll("button")].map((b) => {
+          const r = b.getBoundingClientRect();
+          return {
+            text: b.textContent.trim(),
+            inside: r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight,
+            size: parseFloat(getComputedStyle(b).fontSize),
+          };
+        });
+        return {
+          line: true,
+          inside: box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight,
+          aboveBox: !!composer && box.bottom <= composer.top + 1,
+          inHeader: !!line.closest("header"),
+          size: parseFloat(getComputedStyle(line).fontSize),
+          buttons,
+        };
+      });
+      if (!seen.line) throw new Error("the chat on the refused model has no tools line above its message box");
+      if (seen.inHeader) throw new Error("the tools line is in the header");
+      if (!seen.inside) throw new Error("the tools line is cut off at a side, or is off the screen");
+      if (!seen.aboveBox) throw new Error("the tools line is not above the message box");
+      if (seen.size < 14) throw new Error(`the tools line is set at ${seen.size} px, under 14`);
+      if (seen.buttons.map((b) => b.text).join("|") !== "Try tools again")
+        throw new Error(`the line's one button should be Try tools again, found: ${seen.buttons.map((b) => b.text).join(", ") || "none"}`);
+      if (!seen.buttons[0].inside) throw new Error("Try tools again is cut off or off the screen");
+      if (seen.buttons[0].size < 14) throw new Error(`Try tools again is set at ${seen.buttons[0].size} px, under 14`);
+    },
+  });
+  SCREENS.push({
+    id: `a7-toolsagain-${size.tag}`,
+    name: `a7-toolsagain-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "toolsrefused=1");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 800);
+      const again = page.getByRole("button", { name: "Try tools again", exact: true });
+      // A build from before the change has no such button: the screen is shot as it is.
+      if ((await again.count()) === 0) {
+        if (STRICT) throw new Error("the chat on the refused model has no Try tools again");
+        return;
+      }
+      await again.click();
+      await settle(page, 800);
+      if (!STRICT) return;
+      if ((await page.locator("main [data-tools-refused]").count()) > 0) throw new Error("the tools line stays after Try tools again");
+      // The button went away with the line: the message box takes the keyboard's place.
+      const focused = await page.evaluate(() => document.activeElement?.id ?? "");
+      if (focused !== "composer") throw new Error(`the keyboard should be in the message box, it is in: ${focused || "elsewhere"}`);
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("a7-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 E2.1] The delete question for a chat in the list, opened from that chat's Delete button, at
+// the three sizes: its words say what the audit log keeps. `--only 'e21-*'`. Not Studio's own
+// screen: no body-share rule.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `e21-delete-${size.tag}`,
+    name: `e21-delete-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "");
+      await settle(page, 400);
+      await page.getByRole("button", { name: "Delete Refactor the download queue" }).click();
+      await page.getByRole("alertdialog", { name: "Delete this chat?" }).waitFor();
+      await settle(page, 500);
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("e21-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 B18.1] Models -> Installed (`?cantopen=1`: the first model is a catalog model, the third one
+// has a very long file name): each row is titled by its model's name, with only the size and what
+// it can do beside it, and the file's own facts under Details. `y18-installed-*`: the first row's
+// Details open, beside two shut ones. `y18-installed-long-*`: the third row's Details open, a
+// 75-letter file name that must wrap inside the row. At the three sizes: `--only 'y18-*'`. With
+// --strict a run throws when the screen is not what it says (no catalog name for the first row,
+// a quantization or a file name beside a size, a fold that is not open, text cut off at a side of
+// the dialog): that is a failed screen (r.error). Without it the screen is shot as it is, so the
+// same screen can be taken on a build from before the change (the "before" run). Not Studio's own
+// screens: no body-share rule.
+for (const size of TALK_SIZES) {
+  for (const which of ["", "long-"]) {
+    SCREENS.push({
+      id: `y18-installed-${which}${size.tag}`,
+      name: `y18-installed-${which}${size.tag}`,
+      viewport: size.viewport,
+      run: async (page) => {
+        await open(page, "cantopen=1");
+        await openChat(page, "Refactor the download queue");
+        await settle(page, 600);
+        await openModelsDialog(page);
+        await page.getByRole("button", { name: /^Delete / }).first().waitFor();
+        await settle(page, 600);
+        // The row whose Details is opened: the first (a catalog model), or the third (a long name).
+        // Found by its Delete button, which a build from before the change has as well.
+        const rows = page.getByRole("dialog", { name: "Models" }).locator("li:has(button[aria-label^='Delete '])");
+        const row = rows.nth(which ? 2 : 0);
+        // A build from before the change has no Details: the screen is shot as it is.
+        if ((await row.locator("[data-model-details]").count()) > 0) {
+          await row.locator("[data-model-details] summary").click();
+          await settle(page, 300);
+        }
+        await row.scrollIntoViewIfNeeded();
+        await settle(page, 300);
+        if (!STRICT) return;
+        const seen = await page.evaluate(() => {
+          const dialog = document.querySelector("[role='dialog']");
+          const box = dialog.getBoundingClientRect();
+          const list = [...dialog.querySelectorAll("li:has([data-model-name])")];
+          return {
+            titles: list.map((li) => li.querySelector("[data-model-name]").textContent),
+            beside: list.map((li) => li.querySelector("[data-model-badges]")?.textContent ?? ""),
+            open: list.map((li) => !!li.querySelector("[data-model-details]")?.open),
+            facts: list.map((li) => li.querySelector("[data-model-details]")?.textContent ?? ""),
+            cut: list.some((li) => {
+              const d = li.querySelector("[data-model-details]");
+              if (!d) return false;
+              const r = d.getBoundingClientRect();
+              return r.left < box.left || r.right > box.right;
+            }),
+          };
+        });
+        if (seen.titles[0] !== "Qwen3 8B") throw new Error(`the first row should be titled Qwen3 8B, found: ${seen.titles[0]}`);
+        if (seen.beside.some((b) => /Q\d|\.gguf|GGUF|\//.test(b))) {
+          throw new Error(`a file's facts are beside a size: ${seen.beside.join(" | ")}`);
+        }
+        const at = which ? 2 : 0;
+        if (!seen.open[at]) throw new Error("the row's Details is not open");
+        if (seen.open.filter(Boolean).length !== 1) throw new Error("more than one Details is open");
+        if (!/tokens, about/.test(seen.facts[at]) || !/\.gguf/.test(seen.facts[at])) {
+          throw new Error(`Details is missing the file name or the token count: ${seen.facts[at]}`);
+        }
+        if (seen.cut) throw new Error("Details is cut off at a side of the dialog");
+      },
+    });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("y18-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 E10.1] A panel's notice with its Details open, and Copy details under the text. The forced
+// error (`real=1&crash=detail`) makes a model's page throw while it is drawn; Details is opened as
+// a person opens it. At the three sizes, both themes. `--only 'e10-*'`, before and after the change.
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `e10-crash-details-${size.tag}`,
+    name: `e10-crash-details-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "view=studio&real=1&crash=detail");
+      await openLocalModels(page);
+      await search(page, "qwen image uncensored");
+      await openResult(page, "ChrisColeTech/qwen-image-edit-uncensored-GGUF");
+      await page.getByRole("alert", { name: "This model's page couldn't be shown." }).locator("summary").click();
+      await settle(page, 600);
+    },
+  });
+}
+
+// [0.5.0 E8.3] Settings -> Browser, the browser downloaded for the agent, at the three sizes. The mock
+// installs an older build than the app comes with (`?browser=old`, the default: 150.0.0.0 against
+// 157.0.8103.50), so the page says it is out of date and offers *Download the new version*:
+// - e83-browser-old: the line and the button, as the page opens;
+// - e83-browser-downloading: after a press, with the download held at 40% (`&browserdownload=hold`):
+//   the button reads "Downloading…" and the bar has Stop;
+// - e83-browser-done: after a press, once the download has finished: the new version is installed and
+//   the page says the new browser is ready;
+// - e83-browser-current: the build the app comes with is installed (`?browser=current`): no line.
+// The page is scrolled so that the card "A browser for the agent" is at the top. A build without the
+// button (the "before" run) shows its own line, or nothing, in it.
+// `--only 'e83-*'` takes all twelve. Settings is not Studio's own screen: no body-share rule.
+const E83_SCREENS = [
+  {
+    id: "e83-browser-old",
+    query: "",
+    run: async () => {},
+  },
+  {
+    id: "e83-browser-downloading",
+    query: "browserdownload=hold",
+    run: async (page) => {
+      await page.getByRole("button", { name: "Download the new version" }).click();
+      await page.getByRole("progressbar", { name: "Browser download" }).waitFor({ timeout: 5000 });
+      await settle(page, 400);
+    },
+  },
+  {
+    id: "e83-browser-done",
+    query: "",
+    run: async (page) => {
+      await page.getByRole("button", { name: "Download the new version" }).click();
+      await page.getByText("The new browser is ready.").waitFor({ timeout: 10000 });
+      await settle(page, 400);
+    },
+  },
+  {
+    id: "e83-browser-current",
+    query: "browser=current",
+    run: async () => {},
+  },
+];
+for (const size of TALK_SIZES) {
+  for (const screen of E83_SCREENS) {
+    SCREENS.push({
+      id: `${screen.id}-${size.tag}`,
+      name: `${screen.id}-${size.tag}`,
+      viewport: size.viewport,
+      run: async (page) => {
+        await open(page, screen.query);
+        await openAppSettings(page);
+        await settle(page, 500);
+        await page.getByRole("tab", { name: "Browser", exact: true }).click();
+        await settle(page, 700);
+        await screen.run(page);
+        await page.locator("section[aria-labelledby='own-browser-title']").evaluate((el) => {
+          el.scrollIntoView({ block: "start" });
+          // A little of what is above the card, so that its edge is not at the very edge, but only
+          // where the page can still scroll.
+          let box = el.parentElement;
+          while (box && box.scrollHeight <= box.clientHeight) box = box.parentElement;
+          if (box && box.scrollTop + box.clientHeight < box.scrollHeight - 2) box.scrollTop -= 16;
+        });
+        await settle(page, 300);
+      },
+    });
+  }
+}
+for (const screen of SCREENS) if (screen.id.startsWith("e83-")) NOT_STUDIO.add(screen.id);
+
+// [0.5.0 D1.1] Settings for this model with its new row, Faster replies, right under Keep the model in
+// memory. It is opened as a person opens it: the chat's "Model for this chat" menu, then the settings
+// button of the first model in it (`?modelsettings=1` gives the panel its facts, mock/modelSettings.ts).
+// The panel is scrolled so that the row is in view with Keep the model in memory above it (a build
+// without the row, the "before" run, is shot at Keep the model in memory alone):
+// - d11-settings-<size>: as it opens, the row at Same as default (Off);
+// - d11-settings-on-<size>: Faster replies chosen On, which the loaded model has to restart for:
+//   Save is on and Apply and restart is offered.
+// With --strict the run notes what is wrong (the row missing or not right under Keep the model in
+// memory, the panel or its buttons cut off at a side or at the bottom, the panel's own scroll going
+// sideways); the picture is still taken and the table fails. `--only 'd11-*'` takes all six. Drawn as
+// the owner's Windows computer draws it (the mock's graphics card is an RX 9070 XT). The panel is not
+// Studio's own screen: no body-share rule.
+async function openModelSettingsPanel(page) {
+  await open(page, "modelsettings=1");
+  await openChat(page, "Refactor the download queue");
+  await page.getByRole("button", { name: "Model for this chat" }).click();
+  await settle(page, 300);
+  await page.getByRole("menuitem", { name: /^Settings for this model: / }).first().click();
+  await page.getByRole("dialog", { name: "Settings for this model" }).waitFor({ timeout: 5000 });
+  await page.getByLabel("Keep the model in memory").waitFor({ timeout: 5000 });
+  await settle(page, 500);
+}
+
+/** The panel's scroll brought to the row, or to Keep the model in memory when this build has no row. */
+async function showFasterReplies(page) {
+  const row = page.getByLabel("Faster replies");
+  const target = (await row.count()) > 0 ? row : page.getByLabel("Keep the model in memory");
+  await target.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await settle(page, 300);
+}
+
+/** What --strict checks of the open panel (see above). */
+async function checkModelSettingsPanel(page, { expect: choice }) {
+  const panel = page.getByRole("dialog", { name: "Settings for this model" });
+  await insideWindow(page, panel, "Settings for this model");
+  for (const name of ["Reset to defaults", "Save"]) await insideWindow(page, page.getByRole("button", { name, exact: true }), name);
+  await insideWindow(page, page.getByRole("button", { name: /^(Apply and restart|Load with these settings)$/ }), "its main button");
+  const seen = await page.evaluate(() => {
+    const selects = [...document.querySelectorAll("[role='dialog'] select")];
+    const keep = selects.findIndex((el) => el.id === "model-keep-in-memory");
+    const row = selects.findIndex((el) => el.id === "model-faster-replies");
+    const field = document.getElementById("model-faster-replies");
+    const label = field?.parentElement?.querySelector("label");
+    const scroller = field?.closest(".overflow-y-auto");
+    const box = field?.getBoundingClientRect();
+    const view = scroller?.getBoundingClientRect();
+    return {
+      row: row >= 0,
+      under: row >= 0 && row === keep + 1,
+      label: label?.textContent?.trim() ?? null,
+      value: field ? field.options[field.selectedIndex].textContent : null,
+      inView: !!box && !!view && box.top >= view.top - 0.5 && box.bottom <= view.bottom + 0.5,
+      sideways: !!scroller && scroller.scrollWidth > scroller.clientWidth + 1,
+    };
+  });
+  if (!seen.row) return note(page, "Settings for this model has no Faster replies row");
+  if (!seen.under) note(page, "the Faster replies row is not right under Keep the model in memory");
+  if (seen.label !== "Faster replies") note(page, `the row's label is ${JSON.stringify(seen.label)}`);
+  if (seen.value !== choice) note(page, `the row shows ${JSON.stringify(seen.value)}, not ${JSON.stringify(choice)}`);
+  if (!seen.inView) note(page, "the Faster replies row is not wholly in view in the panel");
+  if (seen.sideways) note(page, "the panel scrolls sideways");
+}
+
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `d11-settings-${size.tag}`,
+    name: `d11-settings-${size.tag}`,
+    viewport: size.viewport,
+    platform: "Win32",
+    run: async (page) => {
+      await openModelSettingsPanel(page);
+      await showFasterReplies(page);
+      if (STRICT) await checkModelSettingsPanel(page, { expect: "Same as default (Off)" });
+    },
+  });
+  SCREENS.push({
+    id: `d11-settings-on-${size.tag}`,
+    name: `d11-settings-on-${size.tag}`,
+    viewport: size.viewport,
+    platform: "Win32",
+    run: async (page) => {
+      await openModelSettingsPanel(page);
+      // A build without the row (the "before" run) has nothing to choose: the panel is shot as it is.
+      const row = page.getByLabel("Faster replies");
+      if ((await row.count()) > 0) {
+        await row.selectOption("on");
+        // The panel asks for the facts of the unsaved choice a moment later (150 ms).
+        await settle(page, 600);
+      }
+      await showFasterReplies(page);
+      if (STRICT) {
+        await checkModelSettingsPanel(page, { expect: "On" });
+        const apply = page.getByRole("button", { name: "Apply and restart" });
+        if (!(await apply.isEnabled())) note(page, "Apply and restart is off after Faster replies was chosen On");
+        if (!(await page.getByRole("button", { name: "Save", exact: true }).isEnabled())) note(page, "Save is off after a change");
+      }
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("d11-")) NOT_STUDIO.add(screen.id);
 
 /** Sideways scroll and body share, read in the page. */
 const measure = (page) =>
@@ -740,18 +2035,29 @@ const measure = (page) =>
     for (const screen of SCREENS) {
       // An id ending in "*" takes every screen whose id starts with what comes before it.
       if (ONLY && !ONLY.some((o) => (o.endsWith("*") ? screen.id.startsWith(o.slice(0, -1)) : o === screen.id))) continue;
+      // [0.5.0 E1.1] A page zoomed to `zoom` in a window of `size`: laid out in a window `zoom`
+      // times smaller, drawn `zoom` times larger (see --zoom at the top).
+      const zoom = screen.zoom ?? ZOOM;
+      const size = screen.viewport ?? { width: 1280, height: 800 };
       const context = await browser.newContext({
-        viewport: screen.viewport ?? { width: 1280, height: 800 },
-        deviceScaleFactor: SCALE,
+        viewport: { width: Math.round(size.width / zoom), height: Math.round(size.height / zoom) },
+        deviceScaleFactor: SCALE * zoom,
         colorScheme: theme,
         reducedMotion: screen.motion ? "no-preference" : "reduce",
       });
+      // A screen drawn as another computer would draw it (see y20-shortcuts above).
+      if (screen.platform) {
+        await context.addInitScript((value) => {
+          Object.defineProperty(Navigator.prototype, "platform", { get: () => value, configurable: true });
+        }, screen.platform);
+      }
       const page = await context.newPage();
       page.on("pageerror", (e) => problems.push(`${screen.name} (${theme}): ${e.message}`));
       const row = { id: screen.id, theme, unhandled: [], sideways: false, share: NaN, error: null };
       try {
         await screen.run(page);
-        const file = path.join(OUT, `${screen.name}-${theme}.png`);
+        const zoomed = screen.zoom === undefined && ZOOM !== 1 ? `-zoom${Math.round(ZOOM * 100)}` : "";
+        const file = path.join(OUT, `${screen.name}${zoomed}-${theme}.png`);
         if (screen.element) await page.locator(screen.element).screenshot({ path: file });
         else await page.screenshot({ path: file });
         written.push(file);
@@ -760,6 +2066,11 @@ const measure = (page) =>
         row.sideways = m.sideways;
         row.share = m.share;
         if (row.unhandled.length) problems.push(`${screen.name} (${theme}): unhandled ${row.unhandled.join(", ")}`);
+        // [0.5.0 E1.1] What the run found wrong (note): the picture is taken, the table fails.
+        if (page.notes?.length) {
+          row.error = page.notes.join("; ");
+          problems.push(`${screen.name} (${theme}): ${row.error}`);
+        }
       } catch (e) {
         row.error = e.message.split("\n")[0];
         problems.push(`${screen.name} (${theme}): ${row.error}`);

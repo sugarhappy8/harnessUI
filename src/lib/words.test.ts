@@ -17,6 +17,7 @@ import {
   gpuHelp,
   gpuLabel,
   GPU_USE_WORDS,
+  FASTER_REPLIES_LABEL,
   HELP,
   IMAGE_FILE_WORDS,
   LOAD_FAILURE_WORDS,
@@ -332,6 +333,17 @@ describe("plain words", () => {
     expect(gpuLabel(false)).toBe("Use the graphics card");
     expect(gpuLabel(true)).toBe("Use Apple graphics");
     expect(gpuHelp(true)).not.toContain("graphics card");
+  });
+
+  // [0.5.0 D1.1] Faster replies: plain words, the row's label and its help line.
+  it("says Faster replies in plain words and says it reloads the model", () => {
+    expect(FASTER_REPLIES_LABEL).toBe("Faster replies");
+    expect(HELP.fasterReplies).toBe(
+      "Guesses the next words from text already in the chat. It can speed up rewriting a file and uses almost no extra memory. Changing it reloads the model.",
+    );
+    for (const line of [FASTER_REPLIES_LABEL, HELP.fasterReplies]) {
+      expect(line).not.toMatch(/speculat|n-gram|ngram|draft|token|mtp|Ctrl\+/i);
+    }
   });
 
   it("labels a graphics card by its own name and memory, never by its device id", () => {
@@ -1519,12 +1531,33 @@ describe("Talk's button and panel (0.4.1 T5)", () => {
       expect(text).not.toMatch(/dictat|worklet|VAD|ASR|—/);
     }
   });
+
+  it("[A10] warns in the modes' own names, as the line under the box does, and offers Ask first", async () => {
+    const { TALK } = await import("./words");
+    const { APPROVAL_HINTS, modeLabel } = await import("../components/AllowAllButton");
+    // The same opening as the line under the box, so a mode is never named two ways.
+    expect(TALK.fullAccessWarning.startsWith(`${modeLabel("fullAccess")} is on:`)).toBe(true);
+    expect(APPROVAL_HINTS.fullAccess.startsWith(`${modeLabel("fullAccess")} is on:`)).toBe(true);
+    expect(TALK.allowAllWarning.startsWith(`${modeLabel("allowAll")} is on:`)).toBe(true);
+    expect(APPROVAL_HINTS.allowAll.startsWith(`${modeLabel("allowAll")} is on:`)).toBe(true);
+    expect(TALK.askFirstHere).toBe(`${modeLabel("ask")} for this chat`);
+    // Each says what happens to what Talk hears, and that nothing (or little) asks first.
+    expect(TALK.fullAccessWarning).toMatch(/what Talk hears can run commands without asking\.$/);
+    expect(TALK.allowAllWarning).toMatch(/what Talk hears can change files and run most commands without asking\.$/);
+    for (const text of [TALK.fullAccessWarning, TALK.allowAllWarning, TALK.askFirstHere]) {
+      plain(text);
+      expect(text).not.toMatch(/Ctrl|—/);
+    }
+  });
 });
 
 describe("Voice's words (0.3.0)", () => {
   it("names Voice in the sidebar and the shortcut sheet, and in its crash notice", async () => {
     const { VOICE_NAV, CRASH } = await import("./words");
-    expect(VOICE_NAV).toEqual({ name: "Voice", title: "Voice (Ctrl+J)" });
+    expect(VOICE_NAV.name).toBe("Voice");
+    // [0.5.0 B20.3] The tooltip is a function of the computer: Ctrl+J, or ⌘J on a Mac.
+    expect(VOICE_NAV.titleFor(false)).toBe("Voice (Ctrl+J)");
+    expect(VOICE_NAV.titleFor(true)).toBe("Voice (⌘J)");
     expect(CRASH.where.voice).toBe("Voice");
     expect(CRASH.panel(CRASH.where.voice)).toBe("Voice couldn't be shown.");
     expect(CRASH.backToVoice).toBe("Back to Voice");
@@ -2025,13 +2058,36 @@ describe("the chat's words (WW2)", () => {
     for (const n of [1, 2]) plain(CHAT_WORDS.approvalsWaiting(n, "Run a command"));
   });
 
+  // [0.5.0 A5] The hidden status line says how this chat's reply ended, once: the words are said
+  // aloud by a screen reader, so they are pinned and plain.
+  it("say how a reply ended, for a screen reader (0.5.0 A5)", async () => {
+    const { CHAT_WORDS } = await import("./words");
+    expect(CHAT_WORDS.statusFinished).toBe("Reply finished.");
+    expect(CHAT_WORDS.statusStopped).toBe("Reply stopped.");
+    expect(CHAT_WORDS.statusCutOff).toBe("Reply cut off.");
+    // The error's own words follow, as the chat's error line writes them.
+    expect(CHAT_WORDS.statusError("The key was refused.")).toBe("Error: The key was refused.");
+    for (const words of [
+      CHAT_WORDS.statusFinished,
+      CHAT_WORDS.statusStopped,
+      CHAT_WORDS.statusCutOff,
+      CHAT_WORDS.statusError("The key was refused."),
+    ])
+      plain(words);
+  });
+
   it("name the button that shows the folded chat list, with its shortcut (Task WW5, Q-1)", async () => {
     const { CHAT_WORDS, STUDIO_NAV, VOICE_NAV } = await import("./words");
-    expect(CHAT_WORDS.showChats).toBe("Show chats (Ctrl+B)");
+    // [0.5.0 B20.3] Each is a function of the computer: Ctrl+B, or ⌘B on a Mac.
+    expect(CHAT_WORDS.showChatsFor(false)).toBe("Show chats (Ctrl+B)");
+    expect(CHAT_WORDS.showChatsFor(true)).toBe("Show chats (⌘B)");
     // The shortcut is written as the app's other buttons write theirs.
-    expect(STUDIO_NAV.title).toBe("Studio (Ctrl+G)");
-    expect(VOICE_NAV.title).toBe("Voice (Ctrl+J)");
-    plain(CHAT_WORDS.showChats);
+    expect(STUDIO_NAV.titleFor(false)).toBe("Studio (Ctrl+G)");
+    expect(VOICE_NAV.titleFor(false)).toBe("Voice (Ctrl+J)");
+    expect(STUDIO_NAV.titleFor(true)).toBe("Studio (⌘G)");
+    expect(VOICE_NAV.titleFor(true)).toBe("Voice (⌘J)");
+    plain(CHAT_WORDS.showChatsFor(false));
+    plain(CHAT_WORDS.showChatsFor(true));
   });
 });
 
@@ -2079,6 +2135,18 @@ describe("Read aloud's and Settings → Voice's words (0.3.0 W4)", () => {
       typeof w === "string" ? [w] : typeof w === "function" ? [w(2)] : Object.values(w),
     );
     for (const text of all) plain(text);
+  });
+
+  it("names the Talk pause's control, its choices and what they do (0.5.0 A8.2)", async () => {
+    const { VOICE_SETTINGS: v } = await import("./words");
+    expect(v.talk).toBe("Talk");
+    expect(v.talkPause).toBe("How long a pause ends my turn");
+    expect(v.talkPauseHint).toBe("Short sends sooner; Long waits for you to think.");
+    expect([v.talkPauseShort, v.talkPauseNormal, v.talkPauseLong]).toEqual(["Short", "Normal", "Long"]);
+    for (const text of [v.talk, v.talkPause, v.talkPauseHint, v.talkPauseShort, v.talkPauseNormal, v.talkPauseLong]) {
+      plain(text);
+      expect(text).not.toMatch(/Ctrl\+/);
+    }
   });
 });
 
@@ -2208,5 +2276,107 @@ describe("[0.4.0 B1] undoing a reply's file changes", () => {
       UNDO.summary(2),
     ];
     for (const t of texts) expect(t).not.toMatch(/checkpoint|manifest|blob|snapshot|\bsha\b|hash/i);
+  });
+});
+
+// [0.5.0 B20.3] The words that hold a key are functions of the computer, written with
+// shortcut() (src/lib/shortcut.ts): none holds a literal "Ctrl".
+describe("[0.5.0 B20.3] the shortcut words", () => {
+  it("writes the sidebar's hints with the computer's own keys", async () => {
+    const { SIDEBAR_WORDS } = await import("./words");
+    expect(SIDEBAR_WORDS.newChat(false)).toBe("New chat (Ctrl+N)");
+    expect(SIDEBAR_WORDS.models(false)).toBe("Models (Ctrl+M)");
+    expect(SIDEBAR_WORDS.settings(false)).toBe("Settings (Ctrl+,)");
+    expect(SIDEBAR_WORDS.search(null, false)).toBe("Search chats (Ctrl+K)");
+    expect(SIDEBAR_WORDS.newChat(true)).toBe("New chat (⌘N)");
+    expect(SIDEBAR_WORDS.models(true)).toBe("Models (⌘M)");
+    expect(SIDEBAR_WORDS.settings(true)).toBe("Settings (⌘,)");
+    expect(SIDEBAR_WORDS.search(null, true)).toBe("Search chats (⌘K)");
+  });
+
+  // [0.5.0 A6] The search box says how many chats there are, once it knows.
+  it("counts the chats in the search box's hint, and says nothing of a number it does not know", async () => {
+    const { SIDEBAR_WORDS } = await import("./words");
+    expect(SIDEBAR_WORDS.search(734, false)).toBe("Search 734 chats (Ctrl+K)");
+    expect(SIDEBAR_WORDS.search(734, true)).toBe("Search 734 chats (⌘K)");
+    expect(SIDEBAR_WORDS.search(1, false)).toBe("Search 1 chat (Ctrl+K)");
+    // A long list reads with its thousands marked, as the app's other counts do.
+    expect(SIDEBAR_WORDS.search(1234, false)).toBe("Search 1,234 chats (Ctrl+K)");
+    expect(SIDEBAR_WORDS.search(null, true)).toBe("Search chats (⌘K)");
+    // Never a literal key, never a made-up number.
+    for (const text of [SIDEBAR_WORDS.search(2, true), SIDEBAR_WORDS.search(null, true)]) expect(text).not.toContain("Ctrl");
+    expect(SIDEBAR_WORDS.search(null, false)).not.toMatch(/\d/);
+  });
+
+  it("names the row that ends a full chat list", async () => {
+    const { SIDEBAR_WORDS } = await import("./words");
+    expect(SIDEBAR_WORDS.showOlder).toBe("Show older chats");
+    plain(SIDEBAR_WORDS.showOlder);
+  });
+
+  it("names the sheet's groups and its three new rows, with no key in them", async () => {
+    const { SHORTCUT_WORDS } = await import("./words");
+    expect(SHORTCUT_WORDS.groups).toEqual({ anywhere: "Anywhere", chat: "Chat", studio: "Studio", voice: "Voice and Talk" });
+    expect(SHORTCUT_WORDS.studioCreate).toBe("Create a picture or video");
+    expect(SHORTCUT_WORDS.voiceClip).toBe("Make the clip");
+    expect(SHORTCUT_WORDS.talkEnd).toBe("End Talk");
+    const all = [...Object.values(SHORTCUT_WORDS.groups), SHORTCUT_WORDS.studioCreate, SHORTCUT_WORDS.voiceClip, SHORTCUT_WORDS.talkEnd];
+    for (const text of all) {
+      plain(text);
+      expect(text).not.toMatch(/ctrl|⌘|cmd/i);
+    }
+  });
+
+  // [0.5.0 E1.1] The sheet's three zoom rows: what each does, with no key in the words.
+  it("names the three zoom rows with no key in them", async () => {
+    const { TEXT_SIZE } = await import("./words");
+    expect(TEXT_SIZE.keys).toEqual({
+      bigger: "Make text bigger",
+      smaller: "Make text smaller",
+      normal: "Normal text size",
+    });
+    for (const text of Object.values(TEXT_SIZE.keys)) {
+      plain(text);
+      expect(text).not.toMatch(/ctrl|⌘|cmd/i);
+    }
+  });
+
+  it("asks the computer: isAppleComputer follows the platform it is asked on", async () => {
+    const { isAppleComputer } = await import("./words");
+    Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+    try {
+      expect(isAppleComputer()).toBe(true);
+      Object.defineProperty(navigator, "platform", { value: "Win32", configurable: true });
+      expect(isAppleComputer()).toBe(false);
+    } finally {
+      // The own property shadows jsdom's getter; removing it brings that back.
+      delete (navigator as { platform?: string }).platform;
+    }
+  });
+});
+
+describe("Backend downloads' words (0.5.0 D5.1)", () => {
+  it("says which engine is usually faster, in plain words", async () => {
+    const { PACKS } = await import("./words");
+    expect(PACKS.rocmVsVulkan).toBe(
+      "Vulkan is usually faster for replies on this card; ROCm mostly helps long prompts and Inkling 2.",
+    );
+    plain(PACKS.rocmVsVulkan);
+  });
+});
+
+describe("Models → Installed's words (0.5.0 B18)", () => {
+  it("says how much a model remembers in words, and names the fold Details", async () => {
+    const { INSTALLED_WORDS } = await import("./words");
+    expect(INSTALLED_WORDS.details).toBe("Details");
+    expect(INSTALLED_WORDS.addFile).toBe("Add a model file…");
+    expect(INSTALLED_WORDS.remembers(8192)).toBe("remembers about 6,000 words");
+    expect(INSTALLED_WORDS.remembers(40_960)).toBe("remembers about 30,000 words");
+    expect(INSTALLED_WORDS.remembers(1_048_576)).toBe("remembers about 786,000 words");
+    expect(INSTALLED_WORDS.remembers(512)).toBe("remembers about 300 words");
+    for (const text of [INSTALLED_WORDS.addFile, INSTALLED_WORDS.details, INSTALLED_WORDS.remembers(8192)]) {
+      plain(text);
+      expect(text).not.toMatch(/Ctrl\+|GGUF|token|context/i);
+    }
   });
 });

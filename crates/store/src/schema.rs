@@ -642,6 +642,17 @@ CREATE INDEX voice_clips_model ON voice_clips(model_id);
 CREATE INDEX voice_clips_working ON voice_clips(state) WHERE state = 'working';
 "#;
 
+/// 0.5.0 C18.2: how long the model thought before it answered, in milliseconds, kept with
+/// each message (`messages.thinking_ms`). NULL means nobody timed it: every message written
+/// before this step, a message with no thinking, and a person's own messages.
+///
+/// It only adds a nullable column at the end of `messages`, so every row is kept as it is.
+/// SQLite checks the new CHECK against each row, which is quick because every row holds
+/// NULL. An older app refuses the upgraded database as too new.
+const MESSAGES_THINKING_MS: &str = r#"
+ALTER TABLE messages ADD COLUMN thinking_ms INTEGER CHECK (thinking_ms IS NULL OR thinking_ms >= 0);
+"#;
+
 /// One schema step: the SQL that takes `user_version` from its index to index + 1.
 #[derive(Debug, Clone, Copy)]
 pub struct Migration {
@@ -659,22 +670,40 @@ pub const MIGRATIONS: Migrations = Migrations(&[
     Migration { sql: V3 },
     Migration { sql: V4 },
     Migration { sql: V5 },
+    Migration {
+        sql: MESSAGES_THINKING_MS,
+    },
 ]);
 
 /// Why bringing the schema up to date failed.
 #[derive(Debug, thiserror::Error)]
 pub enum MigrationError {
+    /// A newer version of the app wrote the database: its `user_version` is past every step
+    /// this app knows. Nothing was changed.
     #[error(
         "the database was written by a newer version of the app (schema {found}, this app knows {known})"
     )]
-    TooNew { found: i64, known: i64 },
+    TooNew {
+        /// The database's `user_version`.
+        found: i64,
+        /// The newest version this app knows (the number of steps in [`MIGRATIONS`]).
+        known: i64,
+    },
+    /// A step's SQL failed. That step was rolled back; the steps before it stay applied.
     #[error("schema step {step} failed: {source}")]
     Step {
+        /// The version the step would have set.
         step: usize,
+        /// What SQLite reported.
         source: rusqlite::Error,
     },
+    /// A step left rows whose foreign keys point nowhere, so it was rolled back.
     #[error("schema step {step} left broken foreign keys")]
-    ForeignKeys { step: usize },
+    ForeignKeys {
+        /// The version the step would have set.
+        step: usize,
+    },
+    /// Any other SQLite error on the way (reading the version, a step's transaction).
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
 }
@@ -688,6 +717,13 @@ impl Migrations {
     /// Whether there are no migrations.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// The first `n` migrations: what an older app knew. A test helper to build the
+    /// database such an app left.
+    #[cfg(test)]
+    pub(crate) fn first(self, n: usize) -> Migrations {
+        Migrations(&self.0[..n.min(self.0.len())])
     }
 
     /// Applies every migration newer than the database's `user_version`, each in its own
@@ -1300,13 +1336,26 @@ mod tests {
             .expect("rows")
     }
 
-    /// Brings `conn` up to the latest schema, version 5.
+    /// The schema version of `conn`.
+    fn user_version(conn: &rusqlite::Connection) -> i64 {
+        conn.pragma_query_value(None, "user_version", |r| r.get(0))
+            .expect("user_version")
+    }
+
+    /// The version a database has once every step of [`MIGRATIONS`] has run.
+    fn latest_version() -> i64 {
+        i64::try_from(MIGRATIONS.len()).expect("the number of steps")
+    }
+
+    /// Brings `conn` up to the latest schema, the last step of [`MIGRATIONS`].
     fn migrate_to_latest(conn: &mut rusqlite::Connection) {
-        MIGRATIONS.to_latest(conn).expect("version 5");
-        let version: i64 = conn
-            .pragma_query_value(None, "user_version", |r| r.get(0))
-            .expect("user_version");
-        assert_eq!(version, 5);
+        MIGRATIONS.to_latest(conn).expect("the latest version");
+        assert_eq!(user_version(conn), latest_version());
+    }
+
+    /// The five steps 0.3.x and 0.4.x knew. Version 5, Voice's tables, is the last of them.
+    fn to_v5() -> Migrations {
+        MIGRATIONS.first(5)
     }
 
     /// [studio 0.2.0] Version 4 rebuilds `gen_models` with a recipe per model: every row
@@ -1459,14 +1508,24 @@ mod tests {
         assert_eq!(store.list_gen_models().await.expect("list"), models);
     }
 
+    /// A database one step past the newest this app knows is refused as too new, with both
+    /// versions, and nothing in it is changed.
     #[test]
-    fn a_database_newer_than_v5_is_refused() {
+    fn a_database_newer_than_the_app_is_refused() {
         let mut conn = rusqlite::Connection::open_in_memory().expect("open");
-        conn.pragma_update(None, "user_version", 6).expect("pragma");
+        let newer = latest_version() + 1;
+        conn.pragma_update(None, "user_version", newer)
+            .expect("pragma");
         assert!(matches!(
             MIGRATIONS.to_latest(&mut conn),
-            Err(MigrationError::TooNew { found: 6, known: 5 })
+            Err(MigrationError::TooNew { found, known })
+                if found == newer && known == latest_version()
         ));
+        assert_eq!(user_version(&conn), newer);
+        assert_eq!(
+            whole_schema(&conn),
+            Vec::<Vec<rusqlite::types::Value>>::new()
+        );
     }
 
     /// The four steps 0.2.x knew.
@@ -1595,7 +1654,8 @@ mod tests {
     const VOICE_TABLES: [&str; 3] = ["voice_clips", "voice_models", "voices"];
 
     /// [voice 0.3.0] Version 5 adds Voice's three tables to a database 0.2.x left, in one
-    /// step, and keeps every row of every other table as it was.
+    /// step, and keeps every row of every other table as it was. The steps after it then
+    /// take the database on to the latest version.
     #[test]
     fn v5_adds_the_voice_tables_to_a_version_4_database() {
         let mut conn = at_v4_with_rows();
@@ -1610,13 +1670,12 @@ mod tests {
                 "{table} at version 4"
             );
         }
-        let version: i64 = conn
-            .pragma_query_value(None, "user_version", |r| r.get(0))
-            .expect("user_version");
-        assert_eq!(version, 4);
-        assert_eq!(MIGRATIONS.len(), 5, "one step from version 4");
+        assert_eq!(user_version(&conn), 4);
+        let to_v5 = to_v5();
+        assert_eq!(to_v5.len(), 5, "one step from version 4");
 
-        migrate_to_latest(&mut conn);
+        to_v5.to_latest(&mut conn).expect("version 5");
+        assert_eq!(user_version(&conn), 5);
 
         let mut after = every_table(&conn);
         for table in VOICE_TABLES {
@@ -1628,15 +1687,16 @@ mod tests {
         }
         assert_eq!(after, before, "every other table is as it was");
         // Opened again, nothing more to do.
-        MIGRATIONS
-            .to_latest(&mut conn)
-            .expect("already at version 5");
+        to_v5.to_latest(&mut conn).expect("already at version 5");
+        assert_eq!(user_version(&conn), 5);
         assert_eq!(every_table(&conn).len(), before.len() + VOICE_TABLES.len());
+
+        migrate_to_latest(&mut conn);
     }
 
     /// [voice 0.3.0] A database 0.1.x left takes version 4 first (each installed model gets
     /// its recipe, the LoRA table is added) and then version 5, and ends exactly where a
-    /// database upgraded one release at a time ends.
+    /// database upgraded one release at a time ends, at version 5 and at the latest version.
     #[test]
     fn a_version_3_database_upgrades_through_v4_then_v5() {
         let rows = [
@@ -1653,7 +1713,8 @@ mod tests {
         );
         assert!(!table_exists(&conn, "gen_loras"));
 
-        migrate_to_latest(&mut conn);
+        to_v5().to_latest(&mut conn).expect("version 5");
+        assert_eq!(user_version(&conn), 5);
 
         // Version 4's work: the same models, each with its recipe, and the LoRA table.
         assert_eq!(
@@ -1680,10 +1741,16 @@ mod tests {
         assert!(before.remove("gen_models").is_some() && after.remove("gen_models").is_some());
         assert_eq!(after, before, "every other table is as it was");
 
-        // The same database upgraded by 0.2.x first, then by this version.
+        // The same database upgraded by 0.2.x first, then by 0.3.x.
         let mut stepwise = at_v3_with_rows(&rows);
         add_rows_of_every_earlier_table(&stepwise);
         TO_V4.to_latest(&mut stepwise).expect("version 4");
+        to_v5().to_latest(&mut stepwise).expect("version 5");
+        assert_eq!(every_table(&conn), every_table(&stepwise));
+        assert_eq!(whole_schema(&conn), whole_schema(&stepwise));
+
+        // Both on to the latest version, where they still end alike.
+        migrate_to_latest(&mut conn);
         migrate_to_latest(&mut stepwise);
         assert_eq!(every_table(&conn), every_table(&stepwise));
         assert_eq!(whole_schema(&conn), whole_schema(&stepwise));
@@ -1997,5 +2064,257 @@ mod tests {
                  ('c2', 'kept', 'Kokoro 82M', 'Mira', '[\"voice\"]')"
             )
         );
+    }
+
+    // 0.5.0 C18.2: how long the model thought before it answered.
+
+    /// Where the thinking_ms step is in [`MIGRATIONS`], found by its SQL: the version a
+    /// database has just before the step runs. No number is written, so this still holds
+    /// when later steps are appended after it.
+    fn thinking_ms_step() -> usize {
+        MIGRATIONS
+            .0
+            .iter()
+            .position(|m| m.sql == MESSAGES_THINKING_MS)
+            .expect("the thinking_ms step is in MIGRATIONS")
+    }
+
+    /// The columns of `table`, in their order.
+    fn columns_of(conn: &rusqlite::Connection, table: &str) -> Vec<String> {
+        column(
+            conn,
+            &format!("SELECT name FROM pragma_table_info('{table}') ORDER BY cid"),
+        )
+    }
+
+    /// How many messages the search index finds for `word`.
+    fn search_hits(conn: &rusqlite::Connection, word: &str) -> i64 {
+        conn.query_row(
+            "SELECT count(*) FROM messages_fts WHERE messages_fts MATCH ?1",
+            [word],
+            |r| r.get(0),
+        )
+        .expect("search")
+    }
+
+    /// A database as an older app left it, just before the thinking_ms step, opened as the
+    /// app opens it: a row in every table version 4 had (`at_v4_with_rows`), then the steps
+    /// up to this one, then two chats with five messages between them. The first chat's
+    /// question has two replies on two branches, one that thought and finished and one
+    /// stopped while it was thinking; the second chat's reply failed.
+    fn just_before_thinking_ms() -> rusqlite::Connection {
+        let mut conn = at_v4_with_rows();
+        let step = thinking_ms_step();
+        MIGRATIONS
+            .first(step)
+            .to_latest(&mut conn)
+            .expect("the steps before");
+        assert_eq!(user_version(&conn), i64::try_from(step).expect("version"));
+        conn.execute_batch(
+            "INSERT INTO messages (chat_id, parent_id, role, content, reasoning, status, \
+             model_ref, prompt_tokens, completion_tokens, tokens_per_second, search_text, \
+             created_at) VALUES (1, 1, 'assistant', '[{\"type\":\"text\",\"text\":\"Dusk.\"}]', \
+             'They asked about a lighthouse.', 'complete', 'local:a.gguf', 12, 34, 56.5, \
+             'Dusk.', 20);
+             INSERT INTO messages (chat_id, parent_id, role, content, reasoning, status, \
+             model_ref, search_text, created_at) VALUES (1, 1, 'assistant', '[]', \
+             'Still thinking ü', 'stopped', 'local:a.gguf', '', 21);
+             UPDATE chats SET leaf_message_id = 3 WHERE id = 1;
+             INSERT INTO chats (title, model_ref, created_at, updated_at) \
+             VALUES ('second', 'openrouter:x/y', 22, 24);
+             INSERT INTO messages (chat_id, role, content, search_text, created_at) \
+             VALUES (2, 'user', '[{\"type\":\"text\",\"text\":\"hello\"}]', 'hello', 23);
+             INSERT INTO messages (chat_id, parent_id, role, content, status, model_ref, error, \
+             search_text, created_at) VALUES (2, 4, 'assistant', '[]', 'error', \
+             'openrouter:x/y', '{\"kind\":\"server\",\"message\":\"500\"}', '', 24);
+             UPDATE chats SET leaf_message_id = 5 WHERE id = 2;",
+        )
+        .expect("chats and messages");
+        conn
+    }
+
+    /// [0.5.0 C18.2] The thinking_ms step on a database that holds chats and messages: the
+    /// column is added last, every message reads NULL in it (nothing was timed), every row
+    /// of every table is kept as it was, nothing else in the schema changes, the search
+    /// index still matches its messages, and the database goes on to the latest version.
+    #[test]
+    fn upgrade_adds_thinking_ms_as_null() {
+        let mut conn = just_before_thinking_ms();
+        let step = thinking_ms_step();
+        let old_columns = columns_of(&conn, "messages");
+        assert!(
+            !old_columns.iter().any(|c| c == "thinking_ms"),
+            "{old_columns:?}"
+        );
+        let messages = |conn: &rusqlite::Connection| {
+            dump(
+                conn,
+                &format!(
+                    "SELECT {} FROM messages ORDER BY id",
+                    old_columns.join(", ")
+                ),
+            )
+        };
+        let thinking_ms = |conn: &rusqlite::Connection| {
+            column(conn, "SELECT quote(thinking_ms) FROM messages ORDER BY id")
+        };
+        let messages_before = messages(&conn);
+        assert_eq!(messages_before.len(), 5);
+        let mut before = every_table(&conn);
+        assert_eq!(before.get("chats").map(Vec::len), Some(2));
+        assert!(before.remove("messages").is_some());
+        // Every table, index, trigger and view but the messages table itself.
+        let rest_of_schema = |conn: &rusqlite::Connection| {
+            let mut schema = whole_schema(conn);
+            schema.retain(|row| {
+                row[..2]
+                    != [
+                        rusqlite::types::Value::Text("table".into()),
+                        rusqlite::types::Value::Text("messages".into()),
+                    ]
+            });
+            schema
+        };
+        let schema_before = rest_of_schema(&conn);
+        assert_eq!(search_hits(&conn, "lighthouse"), 1);
+
+        MIGRATIONS
+            .first(step + 1)
+            .to_latest(&mut conn)
+            .expect("the thinking_ms step");
+
+        assert_eq!(
+            user_version(&conn),
+            i64::try_from(step + 1).expect("version")
+        );
+        let mut new_columns = columns_of(&conn, "messages");
+        assert_eq!(new_columns.pop().as_deref(), Some("thinking_ms"));
+        assert_eq!(new_columns, old_columns);
+        assert_eq!(
+            messages(&conn),
+            messages_before,
+            "every message is as it was"
+        );
+        assert_eq!(thinking_ms(&conn), ["NULL"; 5], "nothing was timed");
+        let mut after = every_table(&conn);
+        assert!(after.remove("messages").is_some());
+        assert_eq!(after, before, "every other table is as it was");
+        assert_eq!(
+            rest_of_schema(&conn),
+            schema_before,
+            "only messages changed"
+        );
+        conn.execute(
+            "INSERT INTO messages_fts(messages_fts, rank) VALUES ('integrity-check', 1)",
+            [],
+        )
+        .expect("the search index matches its messages");
+        assert_eq!(search_hits(&conn, "lighthouse"), 1);
+
+        // On to the latest version: every chat and message is still there, still untimed.
+        migrate_to_latest(&mut conn);
+        assert_eq!(
+            column(&conn, "SELECT title FROM chats ORDER BY id"),
+            ["kept ü", "second"]
+        );
+        assert_eq!(thinking_ms(&conn), ["NULL"; 5]);
+    }
+
+    /// [0.5.0 C18.2] The column holds a time in milliseconds or nothing. Zero (a moment) and
+    /// more are kept; the database itself refuses a time below zero, on an update and on an
+    /// insert, and keeps what it held.
+    #[test]
+    fn thinking_ms_is_null_or_zero_or_more() {
+        let mut conn = rusqlite::Connection::open_in_memory().expect("open");
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .expect("pragma");
+        migrate_to_latest(&mut conn);
+        conn.execute_batch(
+            "INSERT INTO chats (title, created_at, updated_at) VALUES ('c', 0, 0);
+             INSERT INTO messages (chat_id, role, content, created_at) \
+             VALUES (1, 'assistant', '[]', 0);",
+        )
+        .expect("a message");
+        let held = |conn: &rusqlite::Connection| -> Option<i64> {
+            conn.query_row("SELECT thinking_ms FROM messages WHERE id = 1", [], |r| {
+                r.get(0)
+            })
+            .expect("read")
+        };
+        assert_eq!(held(&conn), None, "a new row is untimed");
+        let set = |conn: &rusqlite::Connection, ms: Option<i64>| {
+            conn.execute("UPDATE messages SET thinking_ms = ?1 WHERE id = 1", [ms])
+        };
+        for ms in [
+            Some(0),
+            Some(400),
+            Some(12_000),
+            Some(125_000),
+            None,
+            Some(7),
+        ] {
+            set(&conn, ms).expect("a time or none");
+            assert_eq!(held(&conn), ms);
+        }
+        assert!(set(&conn, Some(-1)).is_err(), "a time below zero");
+        assert_eq!(held(&conn), Some(7), "kept what it held");
+        assert!(
+            conn.execute(
+                "INSERT INTO messages (chat_id, role, content, created_at, thinking_ms) \
+                 VALUES (1, 'assistant', '[]', 0, -5)",
+                [],
+            )
+            .is_err(),
+            "a new row with a time below zero"
+        );
+        let count: i64 = conn
+            .query_row("SELECT count(*) FROM messages", [], |r| r.get(0))
+            .expect("count");
+        assert_eq!(count, 1);
+    }
+
+    /// [0.5.0 C18.2] An older app, one that knows only the steps before this one, refuses
+    /// the upgraded database as too new and leaves it as it is. 0.4.x knows fewer steps
+    /// still, so it refuses it too; A1.1's copy is the way back to it.
+    #[test]
+    fn an_app_from_before_the_thinking_ms_step_refuses_the_upgraded_database() {
+        let mut conn = just_before_thinking_ms();
+        let step = thinking_ms_step();
+        migrate_to_latest(&mut conn);
+        let rows = every_table(&conn);
+
+        let older_app = MIGRATIONS.first(step);
+        assert!(matches!(
+            older_app.to_latest(&mut conn),
+            Err(MigrationError::TooNew { found, known })
+                if found == latest_version() && known == i64::try_from(step).expect("version")
+        ));
+
+        assert_eq!(user_version(&conn), latest_version());
+        assert_eq!(every_table(&conn), rows);
+    }
+
+    /// [0.5.0 C18.2] A step that fails part way changes nothing. Here the column is already
+    /// there (as a change made by hand would leave it), so SQLite refuses to add it again:
+    /// the error names the step, the version stays where it was, and every table, row and
+    /// schema entry is as it was. A1.1's copy before the upgrade is the other half of this.
+    #[test]
+    fn a_failed_thinking_ms_step_leaves_the_database_as_it_was() {
+        let mut conn = just_before_thinking_ms();
+        let step = thinking_ms_step();
+        conn.execute_batch("ALTER TABLE messages ADD COLUMN thinking_ms TEXT")
+            .expect("in the way");
+        let rows = every_table(&conn);
+        let schema = whole_schema(&conn);
+
+        let err = MIGRATIONS.to_latest(&mut conn).expect_err("the step fails");
+
+        assert!(
+            matches!(err, MigrationError::Step { step: failed, .. } if failed == step + 1),
+            "{err:?}"
+        );
+        assert_eq!(user_version(&conn), i64::try_from(step).expect("version"));
+        assert_eq!(every_table(&conn), rows);
+        assert_eq!(whole_schema(&conn), schema);
     }
 }

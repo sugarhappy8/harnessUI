@@ -41,6 +41,7 @@ function defaults(patch: Partial<LocalModelSettings> = {}): LocalModelSettings {
     saveMemory: false,
     keepInMemory: false,
     thinkingLimit: "noLimit",
+    fasterReplies: false,
     ...patch,
   };
 }
@@ -106,6 +107,16 @@ describe("Settings → Local models: defaults for all models", () => {
     expect(ipcMock.setLocalModelSettings).toHaveBeenLastCalledWith(
       defaults({ contextAuto: false, ctx: 4096, saveMemory: true, gpu: "fit", device: "Vulkan1", backend: "vulkan" }),
     );
+  });
+
+  // [0.5.0 D1.1] Faster replies is chosen per model: no row here, and a default saved for it
+  // (by a later release, say) is kept when another default changes.
+  it("has no Faster replies row, and keeps what it was sent for it", async () => {
+    await show(defaults({ fasterReplies: true }));
+    expect(screen.queryByLabelText("Faster replies")).toBeNull();
+    expect(document.body.textContent ?? "").not.toContain("Faster replies");
+    await choose("Save memory", "on");
+    expect(ipcMock.setLocalModelSettings).toHaveBeenLastCalledWith(defaults({ fasterReplies: true, saveMemory: true }));
   });
 
   it("shows the one-time upgrade note until a change, and never stores it", async () => {

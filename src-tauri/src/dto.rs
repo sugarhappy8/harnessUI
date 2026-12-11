@@ -369,6 +369,11 @@ pub struct LocalModelSettings {
     /// 0.0.5: "How long it may think" (default: no limit, shown as "Default").
     #[serde(default)]
     pub thinking_limit: ThinkingLimit,
+    /// 0.5.0 D1: "Faster replies" for every model that follows the defaults (off by default,
+    /// and absent in JSON saved by 0.4.1, which reads as off). The defaults screen has no row
+    /// for it: it is a per-model setting.
+    #[serde(default)]
+    pub faster_replies: bool,
     /// 0.0.5, response only: the size the upgrade rule kept (D2), on the one read that
     /// should show the one-time note under Defaults for all models ("Every model now uses
     /// the size you chose before (N tokens, about M words)…"). Never stored:
@@ -389,6 +394,7 @@ impl Default for LocalModelSettings {
             save_memory: false,
             keep_in_memory: false,
             thinking_limit: ThinkingLimit::NoLimit,
+            faster_replies: false,
             upgrade_note: None,
         }
     }
@@ -1539,6 +1545,24 @@ pub struct PlannedSlotDto {
     /// Why Studio can't fill the slot, for a `missing` one the catalog lists on purpose
     /// (`companions.notCovered`); `None` for any other.
     pub why: Option<String>,
+    /// For a `missing` slot the main file's repository can fill (Ideogram 4's second model
+    /// file, D9.2), the file it offers; `None` for any other.
+    pub offer: Option<OfferedFileDto>,
+}
+
+/// A file of the main file's repository the plan offers for a slot nothing fills: taking it
+/// is choosing the slot's file as `{"hub": {repo, commit, path}}`, which pins it by the SHA-256
+/// the listing gives.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OfferedFileDto {
+    /// `owner/name` on Hugging Face.
+    pub repo: String,
+    /// The commit the listing was read at.
+    pub commit: String,
+    /// Its path in the repository.
+    pub path: String,
+    pub size_bytes: u64,
 }
 
 /// What setting a model up takes (`studio_setup_plan`, and each file of a repository): its
@@ -1780,12 +1804,52 @@ mod tests {
             }
         );
         assert!(!s.context_auto && !s.save_memory && !s.keep_in_memory);
+        assert!(!s.faster_replies, "0.5.0 D1: off until someone turns it on");
         assert_eq!(s.gpu, GpuUse::All);
         assert_eq!(s.thinking_limit, ThinkingLimit::NoLimit);
         assert_eq!(s.upgrade_note, None);
         let nulls: LocalModelSettings =
             serde_json::from_value(json!({"ctx": 8192, "backend": null, "device": null})).unwrap();
         assert_eq!(nulls, LocalModelSettings::default());
+    }
+
+    /// 0.5.0 D1: the defaults for all models saved by 0.4.1 (every field it had, none of the
+    /// new one) read with Faster replies off, whatever else they say; and one saved with it
+    /// on reads back on.
+    #[test]
+    fn json_from_0_4_1_reads_with_faster_replies_off() {
+        let saved = json!({
+            "ctx": 16384,
+            "backend": "vulkan",
+            "device": "Vulkan1",
+            "contextAuto": true,
+            "gpu": "fit",
+            "saveMemory": true,
+            "keepInMemory": true,
+            "thinkingLimit": "short"
+        });
+        let s: LocalModelSettings = serde_json::from_value(saved).unwrap();
+        assert_eq!(
+            s,
+            LocalModelSettings {
+                ctx: 16384,
+                backend: Some("vulkan".into()),
+                device: Some("Vulkan1".into()),
+                context_auto: true,
+                gpu: GpuUse::Fit,
+                save_memory: true,
+                keep_in_memory: true,
+                thinking_limit: ThinkingLimit::Short,
+                faster_replies: false,
+                ..LocalModelSettings::default()
+            }
+        );
+        let on: LocalModelSettings = serde_json::from_value(
+            json!({"ctx": 8192, "backend": null, "device": null, "fasterReplies": true}),
+        )
+        .unwrap();
+        assert!(on.faster_replies);
+        assert!(!LocalModelSettings::default().faster_replies);
     }
 
     /// JSON saved by 0.0.5 still reads in 0.0.4 (someone going back a version): the new
@@ -1814,7 +1878,8 @@ mod tests {
                 "gpu": "fit",
                 "saveMemory": true,
                 "keepInMemory": true,
-                "thinkingLimit": "short"
+                "thinkingLimit": "short",
+                "fasterReplies": false
             })
         );
         let old: LocalModelSettings004 = serde_json::from_value(v).unwrap();

@@ -1,9 +1,11 @@
 // [0.0.7 P6] Edit and resend dropped the message's images, files and mentions without a word,
 // and a message with only an image could not be resent. The edit box shows them now, each
 // with a way to remove it, and the new message keeps the rest.
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { MentionRef, MessageDto } from "../lib/types";
+import type { ErrorInfo, MentionRef, MessageDto } from "../lib/types";
+import { CHAT_WORDS } from "../lib/words";
 import { LOCAL, MODELS } from "./studio/fixtures/models";
 import type { MediaModel, RefItem } from "./studio/types";
 import type { VoiceEngineStatus } from "./voice/types";
@@ -27,6 +29,7 @@ const voiceApi = await import("./voice/api");
 const { useStudio } = await import("../store/studio");
 const { useReadAloud } = await import("../store/readAloud");
 const { useVoice } = await import("../store/voice");
+const { INPUT_DELAY_MS } = await import("../lib/useInputDelay");
 
 const mention: MentionRef = {
   attachmentId: 7,
@@ -980,5 +983,255 @@ describe("who wrote my message (WW2 R2-23)", () => {
     expect(said.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(bubble.contains(said)).toBe(false);
     expect(bubble.textContent).toBe("مرحبا");
+  });
+});
+
+// [0.5.0 A3.2] A reply that broke after some text (code `cut_off`, A3.1) offers Continue under the
+// newest reply, while no reply runs, with Regenerate beside it. Every other error keeps the plain box.
+describe("a reply cut off part-way (0.5.0 A3.2)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  const cutOff: ErrorInfo = {
+    code: "cut_off",
+    message: "The reply was cut off: the model engine stopped.",
+    nextStep: "Choose Continue to pick up where it stopped, or regenerate to start again.",
+    details: "the stream ended: connection reset",
+  };
+
+  function reply(over: Partial<MessageDto> = {}): MessageDto {
+    return user({
+      id: 13,
+      parentId: 12,
+      role: "assistant",
+      text: "It is the missing comma, and the rest of the answer",
+      modelRef: "local:/models/Qwen3-8B-Q4_K_M.gguf",
+      status: "error",
+      error: cutOff,
+      tokensPerSecond: null,
+      siblingIds: [13],
+      imageIds: [],
+      documents: [],
+      mentions: [],
+      ...over,
+    });
+  }
+
+  function shown(
+    m: MessageDto,
+    over: { isLastAssistant?: boolean; busy?: boolean; onContinue?: () => void; onRegenerate?: (id: number) => void } = {},
+  ) {
+    act(() => {
+      render(
+        <MessageItem
+          message={m}
+          isLastAssistant={over.isLastAssistant ?? true}
+          busy={over.busy ?? false}
+          onRegenerate={over.onRegenerate ?? (() => undefined)}
+          onEditResend={async () => true}
+          onSwitchBranch={() => undefined}
+          onContinue={over.onContinue}
+        />,
+      );
+    });
+  }
+
+  it("offers Continue under the newest cut-off reply", () => {
+    vi.useFakeTimers();
+    const onContinue = vi.fn();
+    shown(reply(), { onContinue });
+    // A notice, not an alert: the words say why the reply stopped, and the text that arrived stays.
+    const notice = screen.getByRole("status");
+    expect(notice.textContent).toContain("The reply was cut off: the model engine stopped.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("It is the missing comma, and the rest of the answer")).toBeTruthy();
+    // Continue ignores a click for a moment after it appears, as the other Continue buttons do.
+    const cont = screen.getByRole("button", { name: "Continue" });
+    fireEvent.click(cont);
+    expect(onContinue).not.toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(INPUT_DELAY_MS + 10);
+    });
+    fireEvent.click(cont);
+    expect(onContinue).toHaveBeenCalledTimes(1);
+    // Regenerate is beside it in the box, and only once: the reply's own row does not repeat it.
+    const again = screen.getByRole("button", { name: "Regenerate" });
+    expect(notice.contains(again)).toBe(true);
+    expect(screen.getAllByRole("button", { name: "Regenerate" })).toHaveLength(1);
+  });
+
+  it("offers no Continue while a reply is running or under an older reply", () => {
+    // A reply is running: the newest reply's box is the plain one, with no Continue or Regenerate.
+    shown(reply(), { busy: true, onContinue: vi.fn() });
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Regenerate" })).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("The reply was cut off");
+    cleanup();
+    // A newer message came after it: it is no longer the newest reply.
+    shown(reply(), { isLastAssistant: false, onContinue: vi.fn() });
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Regenerate" })).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("The reply was cut off");
+  });
+
+  it("keeps the plain error box for other errors", () => {
+    const refused: ErrorInfo = {
+      code: "unauthorized",
+      message: "The key was refused.",
+      nextStep: "Check the API key in Settings → Endpoints, then regenerate.",
+      details: "",
+    };
+    // With no text: the plain box, and Regenerate where it always was, once, under the reply.
+    shown(reply({ text: "", error: refused }), { onContinue: vi.fn() });
+    expect(screen.getByRole("alert").textContent).toContain("The key was refused.");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Regenerate" })).toHaveLength(1);
+    cleanup();
+    // With some text as well: still the plain box, with no Continue.
+    shown(reply({ error: refused }), { onContinue: vi.fn() });
+    expect(screen.getByRole("alert").textContent).toContain("The key was refused.");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+  });
+
+  it("starts the reply again from the box's Regenerate", () => {
+    const onRegenerate = vi.fn();
+    shown(reply(), { onContinue: vi.fn(), onRegenerate });
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+    expect(onRegenerate).toHaveBeenCalledWith(13);
+  });
+
+  it("offers no Continue when nothing can ask for the rest, and keeps Regenerate under the reply", () => {
+    // Without onContinue there is nothing for a Continue to do: the box stays plain, and the
+    // reply's own row keeps its Regenerate.
+    shown(reply());
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("The reply was cut off");
+    expect(screen.getAllByRole("button", { name: "Regenerate" })).toHaveLength(1);
+  });
+});
+
+// [0.5.0 B3] A chat that no longer fits the model's memory is not a failure: the app stopped on
+// purpose. Its error is the amber notice, not the red alert, and the buttons that go with it are
+// drawn inside the notice (ChatView hands them to the message as `errorActions`).
+describe("the error of a chat that is too long (0.5.0 B3)", () => {
+  afterEach(cleanup);
+
+  const tooLong: ErrorInfo = {
+    code: "context_full",
+    message: "This chat no longer fits in what the model can remember.",
+    nextStep: "Start a new chat, or let the model remember more in Model settings.",
+    details: "",
+  };
+
+  function reply(over: Partial<MessageDto> = {}): MessageDto {
+    return user({
+      id: 13,
+      parentId: 12,
+      role: "assistant",
+      text: "",
+      modelRef: "local:/models/Qwen3-8B-Q4_K_M.gguf",
+      status: "error",
+      error: tooLong,
+      tokensPerSecond: null,
+      siblingIds: [13],
+      imageIds: [],
+      documents: [],
+      mentions: [],
+      ...over,
+    });
+  }
+
+  function shown(m: MessageDto, errorActions?: ReactNode) {
+    act(() => {
+      render(
+        <MessageItem
+          message={m}
+          isLastAssistant
+          busy={false}
+          onRegenerate={() => undefined}
+          onEditResend={async () => true}
+          onSwitchBranch={() => undefined}
+          errorActions={errorActions}
+        />,
+      );
+    });
+  }
+
+  it("B3: a too-long chat's error shows in the notice tone", () => {
+    // Each of the four errors about the chat no longer fitting: a status with the warning tile.
+    for (const code of ["context_full", "context_overflow", "tools_do_not_fit", "pinned_do_not_fit"]) {
+      shown(reply({ error: { ...tooLong, code } }));
+      const notice = screen.getByRole("status");
+      expect(notice.textContent, code).toContain(tooLong.message);
+      expect(screen.queryByRole("alert"), code).toBeNull();
+      const tile = notice.querySelector("span.grid") as HTMLElement;
+      expect(tile.className, code).toContain("bg-warning/10");
+      expect(tile.className, code).not.toContain("bg-danger/10");
+      cleanup();
+    }
+    // Any other error stays the alert.
+    shown(reply({ error: { code: "network", message: "The server did not answer.", nextStep: "", details: "" } }));
+    expect(screen.getByRole("alert").textContent).toContain("The server did not answer.");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("B3: a memory error draws the actions it is given inside its card", () => {
+    shown(reply(), <button type="button">Summarise</button>);
+    const notice = screen.getByRole("status");
+    expect(notice.contains(screen.getByRole("button", { name: "Summarise" }))).toBe(true);
+    // Regenerate stays where it was, in the reply's own row under the notice.
+    expect(notice.contains(screen.getByRole("button", { name: "Regenerate" }))).toBe(false);
+  });
+});
+
+// [0.5.0 A5] A message being written drew its "…" as a live region of its own, which said the
+// reply's progress aloud twice over (ChatView's own status line says how a reply ended), and the
+// person's name above a message was text, not a heading: a screen reader's heading keys had
+// nothing to jump between.
+describe("what a screen reader hears of a message (0.5.0 A5)", () => {
+  afterEach(cleanup);
+
+  const props = {
+    isLastAssistant: true,
+    busy: true,
+    onRegenerate: () => undefined,
+    onEditResend: async () => true,
+    onSwitchBranch: () => undefined,
+  };
+
+  it("has no live region in a message being written", () => {
+    const writing = user({
+      id: 13,
+      parentId: 12,
+      role: "assistant",
+      text: "",
+      status: "streaming",
+      siblingIds: [13],
+      imageIds: [],
+      documents: [],
+      mentions: [],
+    });
+    const { container } = render(<MessageItem message={writing} {...props} />);
+    // The "…" is still there for whoever sees the message...
+    expect(screen.getByText("…")).toBeTruthy();
+    // ...and nothing in it is a live region.
+    expect(container.querySelector("[aria-live]")).toBeNull();
+    expect(container.querySelector("[aria-busy]")).toBeNull();
+  });
+
+  it("makes You a level-2 heading, out of sight, before the message", () => {
+    render(<MessageItem message={user({ text: "Hello", imageIds: [], documents: [], mentions: [] })} {...props} busy={false} />);
+    const you = screen.getByRole("heading", { level: 2, name: "You" });
+    expect(you.tagName).toBe("H2");
+    expect(you.className.split(" ")).toContain("sr-only");
+    // The same words the rest of the app uses for it, said before the message's own words.
+    expect(you.textContent).toBe(CHAT_WORDS.you);
+    expect(you.compareDocumentPosition(screen.getByText("Hello")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The message's own text is no heading, and a reply's author is ChatView's (the reply has none).
+    expect(screen.getAllByRole("heading")).toHaveLength(1);
   });
 });

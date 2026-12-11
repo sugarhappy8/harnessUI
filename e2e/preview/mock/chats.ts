@@ -2,14 +2,19 @@
 // reply that is written piece by piece when a message is sent.
 //
 // By chat (the sidebar's titles, mock/data.ts `CHATS`):
-//   7 "Refactor the download queue"   a short exchange (mock/data.ts `chatDetail`, as before)
+//   7 "Refactor the download queue"   a short exchange (mock/data.ts `chatDetail`, as before).
+//                                     `?toolsrefused=1`: it is on a model of an endpoint whose server
+//                                     turned the tools of connected servers down (0.5.0 A7.2)
 //   6 "Lisbon in March: 4-day plan"   several turns; a long reply with headings, lists, a wide
 //                                     table and a small one with a column set to the right, a
 //                                     quote, a link and inline code; code blocks with a language
 //                                     and without; a reply by a model the list does not hold, and
 //                                     one stored before replies kept their model
 //   5 "Vulkan or ROCm on a 7600?"     tool calls (done, failed), a reply's thinking, a reply that
-//                                     failed (its error and Model settings)
+//                                     no longer fitted (its notice and the choices that go with
+//                                     it), then a reply cut off part-way (Continue and
+//                                     Regenerate, 0.5.0 A3.2). `?toolong=1`: it ends at the reply
+//                                     that no longer fitted (0.5.0 B3.3)
 //   4 "Regex for nginx access logs"   what must not break the column: a very long word, a wide
 //                                     table, a long line of code, right-to-left and mixed text
 //   3 "Summarise the release notes"   the person's messages with a picture, a document and a
@@ -28,9 +33,12 @@
 // message, as it does when it cannot take one (the box keeps it, the chat says why).
 // `?agent=run`: a reply first runs a command (with `hold=1` it keeps running). `?agent=ask`: a
 // reply first asks to write a file, with an approval card, and goes on when it is answered.
+// `?changes=12` (0.5.0 E1.1): the reply of *Vulkan or ROCm on a 7600?* changed that many files (two
+// without it), so *Undo file changes* asks its question over a long list of them.
 import { emit } from "@tauri-apps/api/event";
 import type {
   ApprovalRequest,
+  ChangedFile,
   ChatDetail,
   ErrorInfo,
   MentionCheck,
@@ -191,9 +199,45 @@ const TOO_LONG: ErrorInfo = {
   details: "",
 };
 
+/** [0.5.0 A3.2] A reply that broke after some text (A3.1 stores it as `cut_off`): the text that
+ *  arrived is kept, and the error says why it stopped and that Continue picks it up from there. */
+const CUT_OFF_ANSWER = `Run the benchmark with the Vulkan build first, then with the ROCm one, and keep both logs. The two numbers that matter are the last lines of each:
+
+- the speed of the prompt, in tokens a second,
+- the speed of the answer, in tokens a second, and the`;
+
+const CUT_OFF: ErrorInfo = {
+  code: "cut_off",
+  message: "The reply was cut off: the model engine stopped.",
+  nextStep: "Choose Continue to pick up where it stopped, or regenerate to start again.",
+  details: "the model stream ended before the reply was finished",
+};
+
+/** `?toolong=1` (0.5.0 B3.3): *Vulkan or ROCm on a 7600?* ends at its reply that no longer fitted, so
+ *  that is its newest reply and offers Summarise (the notice offers it under the newest reply only).
+ *  Left out, the question and the reply cut off part-way (A3.2) come after it. */
+const TOO_LONG_LAST = new URLSearchParams(location.search).get("toolong") === "1";
+
 /** `?toolname=long`: the first tool of *Vulkan or ROCm on a 7600?* has a long name of one word,
  *  as a tool of an MCP server has, so its card's header must cut the name, not its status (WW2). */
 const NOTES_TOOL = new URLSearchParams(location.search).get("toolname") === "long" ? "github__list_pull_requests_for_repository" : "read_file";
+
+/** The files the reply of *Vulkan or ROCm on a 7600?* changed: two, or `?changes=<n>` of them (the
+ *  first two as ever, then made-up notes, created, edited and deleted in turn). */
+function changedFiles(): ChangedFile[] {
+  const wanted = Number(new URLSearchParams(location.search).get("changes") ?? 2);
+  const files: ChangedFile[] = [
+    { path: "/home/me/docs/gpu-notes.md", name: "gpu-notes.md", change: "edited", copy: true, trashed: false, undone: false },
+    { path: "/home/me/docs/old-log.txt", name: "old-log.txt", change: "deleted", copy: true, trashed: true, undone: false },
+  ];
+  const kinds = ["created", "edited", "deleted"] as const;
+  for (let i = files.length; i < wanted; i++) {
+    const name = `benchmark-notes-${i - 1}.md`;
+    const change = kinds[i % kinds.length]!;
+    files.push({ path: `/home/me/docs/benchmarks/${name}`, name, change, copy: change !== "created", trashed: change === "deleted", undone: false });
+  }
+  return files.slice(0, Math.max(1, wanted));
+}
 
 const BUILDERS: Record<number, (endsAt: number) => MessageDto[]> = {
   6: (t) =>
@@ -216,10 +260,7 @@ const BUILDERS: Record<number, (endsAt: number) => MessageDto[]> = {
         toolCalls: [{ id: "call_notes", name: NOTES_TOOL, arguments: { path: "docs/gpu-notes.md" }, recovered: false }],
         // 0.4.0 B1: what this reply changed, for the "Undo file changes" row.
         changes: {
-          files: [
-            { path: "/home/me/docs/gpu-notes.md", name: "gpu-notes.md", change: "edited", copy: true, trashed: false, undone: false },
-            { path: "/home/me/docs/old-log.txt", name: "old-log.txt", change: "deleted", copy: true, trashed: true, undone: false },
-          ],
+          files: changedFiles(),
           others: [],
           undone: false,
         },
@@ -256,6 +297,13 @@ const BUILDERS: Record<number, (endsAt: number) => MessageDto[]> = {
       },
       { id: 507, role: "user", text: "Now run the same benchmark with both and show me the full log." },
       { id: 508, role: "assistant", text: "", status: "error", error: TOO_LONG, tokensPerSecond: null },
+      ...(TOO_LONG_LAST
+        ? []
+        : [
+            // [0.5.0 A3.2] The newest reply broke after some text: its box offers Continue and Regenerate.
+            { id: 509, role: "user" as const, text: "Just the last 40 lines of each log, then." },
+            { id: 510, role: "assistant" as const, text: CUT_OFF_ANSWER, status: "error" as const, error: CUT_OFF, tokensPerSecond: null },
+          ]),
     ]),
   4: (t) =>
     thread(t, [
@@ -287,6 +335,16 @@ const BUILDERS: Record<number, (endsAt: number) => MessageDto[]> = {
   2: () => [],
 };
 
+/** `?toolsrefused=1` (0.5.0 A7.2): *Refactor the download queue* is on `llama3.2`, a model of an
+ *  endpoint on this computer's network (endpoint 3, no Cloud mark), whose server turned the tools of
+ *  connected servers down. The app then remembers the model (`tools_refused_models` answers it), so
+ *  the chat says so above its message box, with *Try tools again*. Left out, the chat is on the
+ *  local model as before and no server has refused. */
+const TOOLS_REFUSED = new URLSearchParams(location.search).get("toolsrefused") === "1";
+const REFUSED_MODEL = "remote:3:llama3.2";
+/** The models the mocked app remembers as refused to start with (`tools_refused_models`). */
+export const REFUSED_MODELS: readonly string[] = TOOLS_REFUSED ? [REFUSED_MODEL] : [];
+
 /** The chats made so far, kept so a sent message stays in its chat. */
 const made = new Map<number, ChatDetail>();
 
@@ -299,6 +357,14 @@ function kept(id: number): ChatDetail {
     const summary = CHATS.find((c) => c.id === id);
     const messages = build && summary ? build(summary.updatedAt) : plain.messages;
     detail = { ...plain, chat: { ...plain.chat, leafMessageId: messages[messages.length - 1]?.id ?? null }, messages };
+    // [0.5.0 A7.2] The chat and each reply of it name the model of the endpoint.
+    if (TOOLS_REFUSED && id === 7) {
+      detail = {
+        ...detail,
+        chat: { ...detail.chat, modelRef: REFUSED_MODEL },
+        messages: detail.messages.map((m) => (m.modelRef ? { ...m, modelRef: REFUSED_MODEL } : m)),
+      };
+    }
     made.set(id, detail);
   }
   return detail;

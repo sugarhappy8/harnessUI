@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub use agent::ThinkingLimit;
-pub use runtime::GpuUse;
+pub use runtime::{GpuUse, Speculation};
 
 use crate::dto::LocalModelSettings;
 
@@ -105,7 +105,7 @@ impl GpuChoice {
     }
 }
 
-/// An on/off setting of one model (Save memory, Keep the model in memory).
+/// An on/off setting of one model (Save memory, Keep the model in memory, Faster replies).
 /// JSON: `"default"`, `"on"`, `"off"`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -182,7 +182,8 @@ impl ThinkingChoice {
 
 /// One model's overrides (settings key [`settings_key`]). Every field defaults to
 /// "same as the defaults for all models", so `{}` and a missing key mean the same.
-/// JSON keys: `context`, `gpu`, `saveMemory`, `keepInMemory`, `device`, `thinkingLimit`.
+/// JSON keys: `context`, `gpu`, `saveMemory`, `keepInMemory`, `device`, `thinkingLimit`,
+/// `fasterReplies`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelLoadSettings {
@@ -198,6 +199,11 @@ pub struct ModelLoadSettings {
     pub device: DeviceChoice,
     #[serde(default)]
     pub thinking_limit: ThinkingChoice,
+    /// 0.5.0 D1, "Faster replies": the engine guesses a few words ahead from text already in the
+    /// chat. A launch setting like Save memory (changing it reloads the model); On resolves to
+    /// [`Speculation::Ngram`]. Absent in a row saved by 0.4.1: same as the defaults for all models.
+    #[serde(default)]
+    pub faster_replies: Toggle,
     /// Fine control (0.0.6 item 6), this model only. Left out of the JSON while every
     /// value is Automatic, so a model without Fine control is stored as before.
     #[serde(default, skip_serializing_if = "FineControl::is_default")]
@@ -539,6 +545,11 @@ pub struct ResolvedLoad {
     /// [`Self::same_launch`]. Absent in a value written before item 6: no Fine control.
     #[serde(default)]
     pub fine: FineLaunch,
+    /// Faster replies as it reaches the command line (0.5.0 D1): [`Speculation::Ngram`] when it
+    /// is on, else none; compared by [`Self::same_launch`], since it is a launch flag. Absent in
+    /// a value written before: none.
+    #[serde(default)]
+    pub speculation: Speculation,
 }
 
 /// One "How much it can remember" option with its fit mark.
@@ -648,6 +659,7 @@ impl ResolvedLoad {
             && self.device == other.device
             && self.mmproj == other.mmproj
             && self.fine == other.fine
+            && self.speculation == other.speculation
     }
 }
 
@@ -1593,6 +1605,18 @@ pub fn resolve(
         device: device_choice(overrides, defaults),
         mmproj,
         fine,
+        speculation: speculation(overrides.faster_replies.resolve(defaults.faster_replies)),
+    }
+}
+
+/// What Faster replies resolves to (0.5.0 D1, step 1): the n-gram kind when it is on, else none.
+/// The kind that uses the model's own speed-up file (`Mtp`) waits for step 2; nothing here
+/// resolves to it.
+fn speculation(faster_replies: bool) -> Speculation {
+    if faster_replies {
+        Speculation::Ngram
+    } else {
+        Speculation::None
     }
 }
 
@@ -1996,6 +2020,7 @@ mod tests {
             keep_in_memory: Toggle::Off,
             device: DeviceChoice::Named("Vulkan1".into()),
             thinking_limit: ThinkingChoice::Short,
+            faster_replies: Toggle::On,
             fine: FineControl::default(),
         };
         let v = serde_json::to_value(&all).unwrap();
@@ -2007,7 +2032,8 @@ mod tests {
                 "saveMemory": "on",
                 "keepInMemory": "off",
                 "device": {"named": "Vulkan1"},
-                "thinkingLimit": "short"
+                "thinkingLimit": "short",
+                "fasterReplies": "on"
             })
         );
         assert_eq!(serde_json::from_value::<ModelLoadSettings>(v).unwrap(), all);
@@ -2020,7 +2046,8 @@ mod tests {
                 "saveMemory": "default",
                 "keepInMemory": "default",
                 "device": "default",
-                "thinkingLimit": "default"
+                "thinkingLimit": "default",
+                "fasterReplies": "default"
             })
         );
         // A missing field follows the defaults.
@@ -2048,6 +2075,8 @@ mod tests {
             json!({"context": {"fixed": "8192"}}),
             json!({"saveMemory": true}),
             json!({"thinkingLimit": "forever"}),
+            json!({"fasterReplies": true}),
+            json!({"fasterReplies": "ngram"}),
         ] {
             assert!(
                 serde_json::from_value::<ModelLoadSettings>(bad.clone()).is_err(),
@@ -2456,6 +2485,7 @@ mod tests {
                 device: Some("Vulkan1".into()),
                 mmproj: Some("/models/mmproj.gguf".into()),
                 fine: FineLaunch::default(),
+                speculation: Speculation::None,
             }
         );
         // Its own choices win, field by field.
@@ -2466,6 +2496,7 @@ mod tests {
             keep_in_memory: Toggle::On,
             device: DeviceChoice::Auto,
             thinking_limit: ThinkingChoice::Short,
+            faster_replies: Toggle::On,
             fine: FineControl::default(),
         };
         let r = resolve(&own, &defaults, None, Some(&facts()), &machine);
@@ -2478,6 +2509,7 @@ mod tests {
             (GpuUse::Off, false, true)
         );
         assert_eq!(r.thinking_limit, ThinkingLimit::Short);
+        assert_eq!(r.speculation, Speculation::Ngram, "Faster replies: On");
         assert_eq!(r.device, None, "Auto: the app picks");
         assert_eq!(
             r.backend.as_deref(),
@@ -2789,6 +2821,116 @@ mod tests {
             None,
         );
         assert!(!info.loaded && !info.older_settings_loaded && info.auto_ctx.is_none());
+    }
+
+    /// 0.5.0 D1, Faster replies: the setting is part of the launch. Two loads that differ only
+    /// in what they speculate with are not the same launch, so "already loaded", joining a load
+    /// in progress and the panel's "older settings" flag see it; On resolves to the n-gram kind
+    /// (the speed-up file of step 2 does not exist yet), Off to none, and Same as default to the
+    /// defaults for all models (off until someone turns it on). What 0.4.1 saved still reads.
+    #[test]
+    fn faster_replies_is_part_of_the_launch() {
+        let m = Machine::from_probes(&pc(), None, None, 16 * GB, &Freed::default());
+        let plain = resolve(
+            &ModelLoadSettings::default(),
+            &auto_defaults(),
+            None,
+            Some(&facts()),
+            &m,
+        );
+        assert_eq!(plain.speculation, Speculation::None, "off by default");
+        let mut faster = plain.clone();
+        faster.speculation = Speculation::Ngram;
+        assert!(
+            !plain.same_launch(&faster) && !faster.same_launch(&plain),
+            "a load that speculates is another launch"
+        );
+        assert!(faster.same_launch(&faster.clone()));
+        // The speed-up file's kind is another launch than n-gram and than none.
+        let mut mtp = plain.clone();
+        mtp.speculation = Speculation::Mtp { file: None };
+        assert!(!mtp.same_launch(&faster) && !mtp.same_launch(&plain));
+
+        // The panel: the loaded copy runs without it, and On is saved: the loaded copy is older.
+        let on = ModelLoadSettings {
+            faster_replies: Toggle::On,
+            ..ModelLoadSettings::default()
+        };
+        let r = resolve(&on, &auto_defaults(), None, Some(&facts()), &m);
+        assert_eq!(r.speculation, Speculation::Ngram);
+        let info = build_info(
+            "/m",
+            &facts(),
+            on.clone(),
+            auto_defaults(),
+            r.clone(),
+            &m,
+            Some(&plain),
+        );
+        assert!(info.loaded && info.older_settings_loaded);
+        assert_eq!(info.resolved.speculation, Speculation::Ngram);
+        // Loaded with it on and saved on: nothing to restart.
+        let info = build_info("/m", &facts(), on, auto_defaults(), r.clone(), &m, Some(&r));
+        assert!(info.loaded && !info.older_settings_loaded);
+
+        // Resolution: the model's own choice first, then the defaults for all models.
+        let speculation = |own: Toggle, all: bool| {
+            let defaults = LocalModelSettings {
+                faster_replies: all,
+                ..auto_defaults()
+            };
+            let overrides = ModelLoadSettings {
+                faster_replies: own,
+                ..ModelLoadSettings::default()
+            };
+            resolve(&overrides, &defaults, None, Some(&facts()), &m).speculation
+        };
+        for (own, all, want) in [
+            (Toggle::Default, false, Speculation::None),
+            (Toggle::Default, true, Speculation::Ngram),
+            (Toggle::On, false, Speculation::Ngram),
+            (Toggle::On, true, Speculation::Ngram),
+            (Toggle::Off, false, Speculation::None),
+            (Toggle::Off, true, Speculation::None),
+        ] {
+            assert_eq!(speculation(own, all), want, "{own:?}, all models {all}");
+        }
+
+        // What 0.4.1 saved reads with the new choice at Same as default, as a draft and as a
+        // stored row, and nothing else changes in it.
+        let old: ModelLoadSettings = serde_json::from_value(json!({"saveMemory": "on"})).unwrap();
+        assert_eq!(old.faster_replies, Toggle::Default);
+        assert_eq!(
+            old,
+            ModelLoadSettings {
+                save_memory: Toggle::On,
+                ..ModelLoadSettings::default()
+            }
+        );
+        let stored = overrides_from_stored(Some(json!({
+            "context": {"fixed": 8192},
+            "gpu": "fit",
+            "saveMemory": "on",
+            "keepInMemory": "off",
+            "device": "auto",
+            "thinkingLimit": "short"
+        })));
+        assert_eq!(stored.faster_replies, Toggle::Default);
+        assert_eq!(stored.save_memory, Toggle::On);
+        assert_eq!(stored.context, ContextChoice::Fixed(8192));
+        // And one saved with it reads back as saved.
+        let stored = overrides_from_stored(Some(json!({"fasterReplies": "on"})));
+        assert_eq!(stored.faster_replies, Toggle::On);
+        // The defaults for all models saved by 0.4.1 have no such field: off.
+        let defaults = defaults_from_stored(Some(&json!({
+            "ctx": 8192, "backend": "vulkan", "device": null, "contextAuto": true,
+            "gpu": "all", "saveMemory": false, "keepInMemory": false, "thinkingLimit": "noLimit"
+        })));
+        assert!(!defaults.settings.faster_replies);
+        let on_for_all = defaults_from_stored(Some(&json!({
+            "ctx": 8192, "backend": null, "device": null, "contextAuto": true, "fasterReplies": true
+        })));
+        assert!(on_for_all.settings.faster_replies);
     }
 
     #[test]

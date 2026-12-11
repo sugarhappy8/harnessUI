@@ -47,6 +47,7 @@ import type {
   DownloadGroup,
   InstalledModel,
   ModelOption,
+  ReverseStatus,
   RuntimeStatus,
 } from "../../../src/lib/types";
 import type { Scene } from "./pictures";
@@ -485,6 +486,72 @@ export const USAGE: Usage = {
   bytes: 61_400_000,
   pictures: 11,
   videos: 2,
+};
+
+/** [0.5.0 E1.1] Settings → Reverse engineering on a Windows computer with nothing installed: rea,
+ *  Kuna and Ghidra each offer Download, and a decompiler's download brings rea along. */
+export const REVERSE_STATUS: ReverseStatus = {
+  components: [
+    {
+      component: "rea",
+      available: true,
+      reason: null,
+      state: { kind: "notInstalled" },
+      installedVersion: null,
+      pinnedVersion: "0.9.4",
+      parts: [
+        { name: "rea", version: "0.9.4" },
+        { name: "node", version: "22.11.0" },
+      ],
+      downloadBytes: 41_000_000,
+      diskBytes: 0,
+      update: null,
+      licenses: [
+        { part: "rea", name: "MIT", url: "https://www.npmjs.com/package/rea" },
+        { part: "node", name: "MIT", url: "https://github.com/nodejs/node/blob/main/LICENSE" },
+      ],
+    },
+    {
+      component: "kuna",
+      available: true,
+      reason: null,
+      state: { kind: "notInstalled" },
+      installedVersion: null,
+      pinnedVersion: "1.2.0",
+      parts: [{ name: "kuna", version: "1.2.0" }],
+      downloadBytes: 96_000_000,
+      diskBytes: 0,
+      update: null,
+      licenses: [{ part: "kuna", name: "Apache-2.0", url: "https://github.com/kuna/kuna/blob/main/LICENSE" }],
+    },
+    {
+      component: "ghidra",
+      available: true,
+      reason: null,
+      state: { kind: "notInstalled" },
+      installedVersion: null,
+      pinnedVersion: "11.2.1",
+      parts: [
+        { name: "ghidra", version: "11.2.1" },
+        { name: "java", version: "21.0.13+9" },
+      ],
+      downloadBytes: 520_000_000,
+      diskBytes: 0,
+      update: null,
+      licenses: [
+        { part: "ghidra", name: "Apache-2.0", url: "https://github.com/NationalSecurityAgency/ghidra/blob/master/LICENSE" },
+        { part: "java", name: "GPLv2 with Classpath Exception", url: "https://adoptium.net/about/#licenses" },
+      ],
+    },
+  ],
+  decompiler: null,
+  chosen: null,
+  appleTools: "notNeeded",
+  running: { kind: "stopped" },
+  cacheBytes: 0,
+  memoryGb: 16,
+  os: "windows",
+  partSizes: [],
 };
 
 export function estimateFor(req: { target: unknown; kind: string; params: Record<string, unknown> }): Estimate {
@@ -1050,6 +1117,42 @@ export const CHATS: ChatSummary[] = [
   { id: 3, title: "Summarise the release notes", updatedAt: now - 4 * 24 * 3600_000, snippet: "0.1.2 expands Studio's Hugging Face downloads" },
   { id: 2, title: "Sourdough schedule", updatedAt: now - 9 * 24 * 3600_000, snippet: null },
 ];
+
+/** [0.5.0 A6] `?chats=734`: that many chats in all. The six above come first; the rest are made-up
+ *  older ones, nine hours apart, so that the list is longer than the 500 the sidebar first asks
+ *  for: its end shows *Show older chats*, and the search box says the number. */
+const OLDER_TITLES = [
+  "Plan a weekend in Porto",
+  "Fix the flaky upload test",
+  "Explain the borrow checker",
+  "Birthday dinner for eight",
+  "Convert the recipe to grams",
+  "Cover letter for the library job",
+  "Why is my sourdough flat?",
+  "Compare two phone plans",
+  "Name ideas for the garden shed",
+  "Summarise the meeting notes",
+  "Fix a leaking tap",
+  "Spanish verbs for travel",
+  "Backup plan for the photo drive",
+  "Pack list for a camping trip",
+  "Review my resume bullets",
+  "Learn chess openings",
+  "Tidy the shell aliases",
+  "Quiet houseplants for a dark room",
+];
+const wantedChats = Math.min(5000, Math.floor(Number(params.get("chats")) || 0));
+const firstOlderId = Math.max(...CHATS.map((c) => c.id)) + 1;
+for (let k = 0; CHATS.length < wantedChats; k++) {
+  const title = OLDER_TITLES[k % OLDER_TITLES.length]!;
+  const round = Math.floor(k / OLDER_TITLES.length) + 1;
+  CHATS.push({
+    id: firstOlderId + k,
+    title: round === 1 ? title : `${title} (${round})`,
+    updatedAt: now - 10 * 24 * 3600_000 - k * 9 * 3600_000,
+    snippet: null,
+  });
+}
 
 const MODEL_PATH = "/home/me/models/Qwen3-8B-Q4_K_M.gguf";
 /** A second model on this computer, never the loaded one: a chat on it says "Not loaded · Load"

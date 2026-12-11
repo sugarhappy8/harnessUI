@@ -162,6 +162,24 @@ describe("ConfirmRun", () => {
     if (kind === "image") screen.getByText("Make this picture?");
   });
 
+  // [0.5.0 E1.1] About ten lines of words: 320 px high in a window of 480 px, a little more than the
+  // 288 px a page 320 px high leaves it (at 150% in the smallest window), so Cancel and Make video were
+  // under the box's edge. The box is a column no taller than the window: the title, the tick box and
+  // the two buttons keep their height, and the words between them scroll.
+  it("is a column no taller than the window: the words scroll, the title and the buttons stay", async () => {
+    await show("video", est({ usd: 0.09, reasons: ["video"] }));
+    await create();
+    const classes = (el: Element) => el.className.split(/\s+/);
+    expect(classes(dialog())).toEqual(expect.arrayContaining(["flex", "flex-col", "max-h-[calc(100vh-2rem)]"]));
+    expect(classes(screen.getByText("Make this video?"))).toContain("shrink-0");
+    expect(classes(screen.getByText("Veo 3.1 through OpenRouter").parentElement!)).toEqual(
+      expect.arrayContaining(["min-h-0", "overflow-y-auto"]),
+    );
+    const tick = screen.getByRole("checkbox", { name: "Don't ask again for videos under $1.00" });
+    expect(classes(tick.closest("label")!)).toContain("shrink-0");
+    expect(classes(screen.getByRole("button", { name: "Cancel" }).parentElement!)).toContain("shrink-0");
+  });
+
   it("does not ask for a $0.99 picture run", async () => {
     await show("image", est({ usd: 0.99, reasons: [] }));
     await create();

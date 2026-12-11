@@ -1219,7 +1219,8 @@ pub fn use_local_model(
 }
 
 /// The launch of `model` on candidate `first` as `settings` resolved it: the context,
-/// "Use the graphics card" (always off on the processor), Save memory and Keep in memory.
+/// "Use the graphics card" (always off on the processor), Save memory, Keep in memory and
+/// Faster replies.
 /// The old `gpu_layers` field is left at its default: the arguments read `gpu` only.
 fn launch_config(
     settings: &ResolvedLoad,
@@ -1246,6 +1247,8 @@ fn launch_config(
         fine: settings.fine.clone(),
         // 0.0.7 review M2: sized for this computer when the load was resolved.
         ctx_checkpoints: settings.ctx_checkpoints,
+        // 0.5.0 D1: Faster replies, on the processor as on a graphics card.
+        speculation: settings.speculation.clone(),
         ..LaunchConfig::new(model, settings.ctx, port, api_key)
     }
 }
@@ -2082,6 +2085,7 @@ mod tests {
             device: None,
             mmproj: None,
             fine: Default::default(),
+            speculation: Default::default(),
         }
     }
 
@@ -2128,6 +2132,50 @@ mod tests {
                     args.windows(2).any(|w| w == ["--ctx-checkpoints", word]),
                     "{args:?}"
                 );
+            }
+        }
+    }
+
+    /// 0.5.0 D1, Faster replies: what the load resolved to reaches the command line as the
+    /// last words (`--spec-type ngram-mod`), on a graphics card and on the processor alike,
+    /// and a load that resolved to none adds nothing.
+    #[test]
+    fn the_launch_carries_faster_replies() {
+        let found = vec![
+            usable(
+                BackendKind::Vulkan,
+                vec![device("Vulkan0", "AMD Radeon RX 9070 XT", 16304)],
+            ),
+            usable(BackendKind::Cpu, vec![device("CPU", "CPU", 0)]),
+        ];
+        let candidates = RuntimeManager::candidates(&found, None);
+        let model = PathBuf::from("/m/model.gguf");
+        for candidate in &candidates {
+            for speculation in [
+                runtime::Speculation::None,
+                runtime::Speculation::Ngram,
+                runtime::Speculation::Mtp { file: None },
+            ] {
+                let r = ResolvedLoad {
+                    speculation: speculation.clone(),
+                    ..resolved(GpuUse::All, false, false)
+                };
+                let l = launch_config(&r, candidate, model.clone(), None, 4242, "key".into());
+                assert_eq!(l.speculation, speculation);
+                let args = runtime::build_args(&l);
+                match speculation {
+                    runtime::Speculation::None => {
+                        assert!(!args.iter().any(|a| a.starts_with("--spec")), "{args:?}");
+                    }
+                    runtime::Speculation::Ngram => {
+                        let end = args.len();
+                        assert_eq!(args[end - 2..], ["--spec-type", "ngram-mod"]);
+                        assert_eq!(args[end - 4], "--cache-ram", "{args:?}");
+                    }
+                    runtime::Speculation::Mtp { .. } => {
+                        assert_eq!(args[args.len() - 2..], ["--spec-type", "draft-mtp"]);
+                    }
+                }
             }
         }
     }

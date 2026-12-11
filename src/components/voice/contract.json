@@ -122,6 +122,13 @@
         "sound": "\"removed\" | \"noSound\" | \"notFound\" | \"notRemoved\""
       }
     },
+    "TalkPausePref": {
+      "enum": [
+        "short",
+        "normal",
+        "long"
+      ]
+    },
     "VoicePrefs": {
       "fields": {
         "prefsVersion": "number",
@@ -131,7 +138,8 @@
         "readSpeed": "number",
         "keepLoadedMinutes": "number",
         "runOn": "\"auto\" | \"processor\"",
-        "folder": "string | null"
+        "folder": "string | null",
+        "talkPause": "TalkPausePref"
       }
     },
     "VoicePrefsPatch": {

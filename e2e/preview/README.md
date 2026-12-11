@@ -23,6 +23,7 @@ never committed: they go to `.cache/preview/` (ignored).
 | `mock/data.ts` | The records, built from `src/components/studio/fixtures/models.ts`: its cloud models, installed models (a generic SDXL model, an untested one, one that needs set-up) and a LoRA; plus an SDXL inpainting model, a second and a third LoRA (one of an unknown model type), Hugging Face hits and repositories (a supported one, an OpenRAIL one, a Lumina 2 one that cannot run, a Wan 2.2 A14B one with 15 quantisations, a LoRA one), set-up plans, finished runs, one local run in progress, chats and a loaded chat model. |
 | `mock/pictures.ts` | Sample pictures, drawn on a canvas per output id (PNG full size, JPEG thumbnails). |
 | `mock/chats.ts` | The chats, one per state of the chat screen (0.3.0), and the reply that is written piece by piece when a message is sent. |
+| `mock/modelSettings.ts` | The facts of Settings for this model (0.5.0 D1.1), answered with `?modelsettings=1`: one model file's choices, what they come to at launch, the fit marks and the picture of where it goes; Save keeps the choices and Reset to defaults forgets them. |
 | `shoot.mjs` | The Playwright script: each screen from a fresh page, driven by clicks and typing; measures each screen. |
 | `pairs.mjs` | One HTML page with each screen's before and after, side by side, in both themes: first the five pairs design 10.5 names for the owner (main view `a`, model sheet `b`, Get models `c`, a result's detail panel `d2`, grid `g`), then every screen. |
 
@@ -59,6 +60,16 @@ MCP server's tool has (`github__list_pull_requests_for_repository`).
 file dropped on the window (`window.__preview.emit("tauri://drag-drop", { paths, position })`)
 goes into the message box with a note to turn the group on, and a second one gets a note with
 *Add a folder…*.
+`?approval=fullAccess` (or `allowAll`) starts every chat in that approval mode, so the chat header
+shows *Whole computer* and *Full access* in words, its widest buttons. `?cloud=1` (0.5.0) makes
+every chat go to a server on the internet, so the header shows the Cloud mark beside the model's
+name: the two together are the widest header there is.
+`?modelsettings=1` (0.5.0 D1.1) gives Settings for this model its facts (`mock/modelSettings.ts`): the
+chat's *Model for this chat* menu then opens the panel, from the settings button of a model, with its
+*Faster replies* row right under *Keep the model in memory*; Save and Reset to defaults keep and
+forget the choices, and a change the loaded model has to restart for turns *Apply and restart* on.
+Left out, the mock answers nothing for the panel, as it always did, so no other screen changes.
+`shoot.mjs --only 'd11-*'` shoots it at the three sizes: as it opens, and with Faster replies On.
 `?real=1` answers Get models with real backend answers captured from Hugging Face
 (`src/components/studio/fixtures/real/`: the search for "qwen image uncensored" and the
 repositories saved there), and `&crash=detail` with it takes the parts out of their plans, so a
@@ -76,7 +87,9 @@ download queue* a short exchange · *Lisbon in March* several turns, a long repl
 lists, a wide table and a small one with a column set to the right, a quote, a link, inline code
 and code blocks with and without a language, a reply by a model the list no longer holds and one
 stored without its model · *Vulkan or ROCm on a 7600?* tool calls (done and failed), a reply's
-thinking and a reply that failed · *Regex for nginx access logs* what must not break the column
+thinking, a reply that no longer fitted (a notice with its choices, 0.5.0 B3.3) and then a reply cut
+off part-way (Continue, 0.5.0 A3.2) ·
+*Regex for nginx access logs* what must not break the column
 (a 128-character word, a wide table, a long line of code, right-to-left and mixed text) ·
 *Summarise the release notes* messages with a picture, a document and a mention, and one with two
 versions · *Sourdough schedule* no message yet. With no chat opened the page shows the welcome
@@ -94,6 +107,15 @@ it cannot take one: the box keeps it and the line above says why. `?agent=run`: 
 runs a command, whose output comes line by line (with `hold=1` it keeps running). `?agent=ask`: a
 reply first asks to write a file, with an approval card, and goes on once the card is answered.
 The local model of the mock reads no pictures, so a picture in the box shows why Send is off.
+
+The chat list (0.5.0, A6): `?chats=734` makes the mock hold that many chats, the ones above first and
+then older made-up ones (at most 5000). The sidebar asks for its first 500 and says "Search 734
+chats" in the search box; because the list came back full, it ends with *Show older chats*, which
+adds 200 a press. The mock's `list_chats` slices to the `limit` the page sends (500 when none) and
+`count_chats` answers how many it holds. A full page gets no row when the total says that it holds every
+chat: `?chats=500` has none, and `?chats=700` loses its row at the first press. `shoot.mjs --only
+'a6-*'` shoots it: the end of the list as Windows and as a Mac, and the list after two presses,
+when the row is gone.
 
 Reading aloud (0.3.0): a finished reply's *Read aloud* speaks it a piece at a time; the flags
 are under Voice's states below (`&speak=`, `&readaloud=1`, `&voiceengine=processor`).
@@ -199,10 +221,193 @@ the box's place. The page has no microphone, so only "needs" is driven through t
 `?dictate=none&voice=none` and the Talk button list the speech model and a voice model, each with
 Download. The phases after it are set in the store as Talk would set them, with nothing listening:
 `__preview.showTalk(phase)` (`listening`, `hearing`, `turning`, `thinking`, `speaking`,
-`waiting`, `paused`, `failed` for a pause with a reason, or `checking`); End ends it.
+`waiting`, `paused`, `failed` for a pause with a reason, `checking`, or `notCaught` for listening
+with "I didn't catch that" in place of the line, 0.5.0 A8.1); End ends it.
+`__preview.showTalk(phase, mode)` with a second argument (`ask`, `allowAll` or `fullAccess`, 0.5.0
+A10) first puts the open chat in that approval mode, as the header's menu does (the mock keeps it),
+so the panel's warning line, its *Ask first for this chat* button and the header agree; without it
+the chat keeps the mode it has (`?approval=fullAccess` or `?approval=allowAll` starts every chat
+in one).
 `__preview.useTalk` is the store. The `t-*` screens of `shoot.mjs` take the button and each phase
 at 1200x800, 1024x768 and 720x480, with motion on (the circle at its size for the level), and
-`t-hearing-still-*` with reduced motion (colour only): `--only 't-*'`.
+`t-hearing-still-*` with reduced motion (colour only): `--only 't-*'`. `t-listening-fullaccess-*`
+and `t-listening-allowall-*` take listening in a chat set to Full access and to Allow all;
+`t-listening-nochat-fullaccess-*` and `t-listening-nochat-allowall-*` take Talk on the first
+screen, with no chat open, and the mode every chat starts in set by `?approval=` (the line shows
+it, with no button).
+
+## The shortcut sheet (0.5.0)
+
+`Ctrl+/` opens the sheet: five groups, each a heading and a table, keys drawn as key caps. It is
+taller than a small window, so it scrolls inside its dialog; the screens show its top. The mock's
+stop hotkey is the app's own default (`Control+Alt+Backspace`), the longest row the sheet draws.
+
+The `y20-shortcuts-*` screens of `shoot.mjs` take it as a Windows computer
+(`y20-shortcuts-1200`, `-1024`, `-720`) and as a Mac (`y20-shortcuts-mac-1200`, `-1024`, `-720`),
+at 1200x800, 1024x768 and 720x480: `--only 'y20-shortcuts-*'`, or `'y20-shortcuts-mac-*'` for the
+Mac's. The app asks the computer once, when the page loads, whether it is a Mac
+(`src/lib/shortcut.ts` reads `navigator.platform`), so a screen with a `platform` sets it with an
+init script (`context.addInitScript`, which runs before the page's own scripts) to `"Win32"` or
+`"MacIntel"`. Both are set, never left to the machine the shots are taken on: Playwright's
+Chromium on a Mac says `MacIntel` by itself. No other screen sets it. The init script changes
+only what the page reads; the fonts and the window are the host's, so a Mac shot shows the Mac's
+words and keys, not how a real Mac draws them.
+
+## Refresh catalog refused (0.5.0)
+
+`?catalog=newer-app`: *Settings → General → Model catalog → Refresh catalog* finds a release whose
+catalog is made for a newer harnessUI, and the notice under the button says so, as the backend
+refuses it. Left out, Refresh catalog answers that the catalog is up to date. The
+`f3-catalog-newer-app-*` screens of `shoot.mjs` take the notice at 1200x800, 1024x768 and
+720x480: `--only 'f3-catalog-*'`.
+
+## The app at 150% (0.5.0)
+
+Ctrl or ⌘ with + and - zoom the main window (`zoomHotkeysEnabled` in `tauri.conf.json`), and a
+zoomed page is a smaller window for its layout: at 150% the smallest window, 720x480, is 480x320
+for the page, and `innerWidth`, the media queries, `vw` and `vh` follow that. `shoot.mjs
+--zoom 1.5` shoots any screen so: the page is laid out in a window 1.5 times smaller and drawn 1.5
+times larger (`deviceScaleFactor` is the scale times the zoom), so a picture has the size of the
+window it stands for. A `zoom` style on the root element does not do it: Chromium scales `vw` and
+`vh` with it, so a box of `92vh` is taller than the window and every dialog looks cut off, and the
+media queries see the unzoomed width. Pictures shot with the option get `-zoom150` at the end of
+their name; `--zoom` takes any factor from 0.25 to 5.
+
+The `e1-zoom150-*` screens set their own zoom and take the app at 150% in the three sizes of the
+plan, as a Windows computer: `chat` (the widest header: *Whole computer*, *Full access* and the
+Cloud mark, with `?approval=fullAccess&cloud=1`), `gate` (a chat on another model than the loaded
+one: Load and Continue above the message box), `tools` (the same with a long model name, and the
+tool cards), `toolsrefused` (a chat on a model whose server turned the tools down,
+`?toolsrefused=1`: the line above the message box, which is one row with *Try tools again* in a
+short window), `panel`, `welcome`, `list` (the chat list shown with *Show chats*, where a window
+too narrow for it has folded it), `studio`, `studiogrid`, `voice`, `models`, `settings`,
+`shortcuts` (with its three zoom rows), `sysprompt` (the chat's System prompt), `undo` (the
+question before *Undo file changes* over a reply that changed twelve files, `?changes=12`),
+`confirmrun` (Studio's *Make this video?*), `reverse` (Settings → Reverse engineering → Download, `reverse_status` in the mock: nothing
+installed), `slideover` (Studio's settings panel with Advanced open) and `firstrun`
+(`?firstrun=models`): `--only 'e1-*'`, or `'e1-zoom150-chat-*'`.
+Each run notes what a person needs and cannot reach, and the table fails for it under `--strict`
+while the picture is still taken: the close button of every dialog (which is then pressed, and the
+dialog opened again for the picture), the chat header's three marks, the message box and its
+Send, the gate's Load and Continue and the tools line's *Try tools again* (each with a line of
+room, 32 px, for the messages above it; for the tools line also the message box with its hint
+under it, wholly in the window), Get models and Create in Studio and Voice, the Panel's Close,
+the first run's heading and its last button.
+The four dialogs of `sysprompt`, `undo`, `confirmrun` and `reverse` are taller than a small
+zoomed window, so each also notes that its title and its buttons are on screen; at the end of
+every state each open dialog is wholly inside the window, whichever it is, and none scrolls with
+nothing in it to scroll to (a dialog that is a scroll container whose children all end inside its
+box, yet has room to scroll: what the `sr-only` labels in the settings panel's body did to the
+base-layer rule before it left the columns alone; `slideover` is where it shows). Where the Panel
+covers the chat (a page under 680 px wide, `panel` at 720x480) the run notes that the keyboard is
+not on one of its tabs as it opens, that the chat under it is not `inert`, a stop of Tab or
+Shift+Tab in that chat, and, after Enter on *Close the panel*, that the keyboard is not back on
+the *Panel* button (the harness runs with Reduce motion on, where a transition held it back once).
+`studio` notes that Studio's pictures have under 160 px of the window's height in what scrolls
+them, and that its newest card shows under 120 px of itself when scrolled to; `studiogrid` (the
+grid in Select mode) notes the same room, a tile's box that cannot be clicked, and a Selection
+bar that cannot be scrolled into the window; `voice` notes that its clips have under 64 px.
+A window under 616 px for the page starts without the chat list (Show chats shows it), so the
+helpers of `shoot.mjs` show it themselves where a screen picks a chat from it (`showList`), and
+open Settings and Models by their keys where there is no list to press.
+
+`?changes=12` gives the reply of *Vulkan or ROCm on a 7600?* that many changed files (two without
+it), so *Undo file changes* asks its question over a long list.
+
+## The Panel's Artifacts tab (0.5.0)
+
+`?artifacts=1`: the Panel's Artifacts tab holds documents (`mock/artifacts.ts`): "Refactor the download
+queue" has three, with versions to step through, and "Lisbon in March" has two. Left out, the tab
+says nothing has been made yet, as it always did. The `b21-artifacts-*` screens of `shoot.mjs` open
+the Panel, open the second artifact, go to the Task tab and back to Artifacts, and take the tab at
+1200x800, 1024x768 and 720x480: `--only 'b21-*'`. The tab remembers what was open, so the second
+artifact is still open (before 0.5.0 it came back on the first).
+
+## Talk's pause setting (0.5.0)
+
+*Settings → Voice → Talk → How long a pause ends my turn* (Short, Normal, Long; Normal until it is
+chosen) is saved through `voice_set_prefs`, which the mock answers by merging the change into the
+prefs, so a click on Long shows Long chosen. The prefs start from `PREFS` in
+`src/components/voice/testing/fixtures.ts`. The `a8-pause-*` screens of `shoot.mjs` take the page
+scrolled so that the Talk section is at the top, as it opens (`a8-pause-1200`, `-1024`, `-720`)
+and after a click on Long (`a8-pause-long-1200`, `-1024`, `-720`), at 1200x800, 1024x768 and
+720x480: `--only 'a8-pause-*'`. A build without the Talk section (a "before" run) is scrolled to
+its Voice engine section instead, which the Talk section sits above.
+
+## A chat that has grown too long (0.5.0)
+
+*Vulkan or ROCm on a 7600?* holds a reply that no longer fitted (`context_full`). Its notice is
+amber: *Summarise and continue in a new chat* is its one main button, *Start a new chat* and
+*Model settings* are links beside it, and *Regenerate* stays quiet under it. Summarise is offered
+under the newest reply only, and in the chat as it stands the reply cut off part-way (A3.2) comes
+after the one that no longer fitted, so two flags make the screen. `?toolong=1` ends the chat at the
+reply that no longer fitted, so that is the newest. `?loaded=long` answers `runtime_status` with the
+model that chat is on (the one with the long file name) as the loaded one, so no card asks to load
+it; left out, the loaded model is Qwen3-8B, as before. The `b3-toolong-*` screens of `shoot.mjs`
+open the chat with both flags and take it as it opens, at its bottom, at 1200x800, 1024x768 and
+720x480: `--only 'b3-*'`. With `--strict` a `b3-toolong` screen fails when the reply has no notice
+holding its buttons, the notice is cut off at a side, the one main button of the chat is not
+Summarise, the links are not Start a new chat and Model settings, or a red alert is drawn in the
+chat. Without `--strict` it is shot as it is, so the same screen can be taken from a build that
+has none of this (a "before" run). While the chat list is still shown at every size (before 0.5.0
+B1.2 folds it), the notice at 720x480 wraps and its first line is under the header.
+
+## A model server that turned the tools down (0.5.0)
+
+`?toolsrefused=1` puts *Refactor the download queue* on `llama3.2`, a model of an endpoint on this
+computer's network (`remote:3:llama3.2`), and makes the app remember that this model's server
+turned the tools of connected servers down: `tools_refused_models` answers that model, so the chat
+shows a line above its message box, "This model's server turned down the tools from your connected
+servers, so they are off for this model until you quit or try again.", with *Try tools again*.
+`tools_refusal_forget` forgets the model and sends `tools-refusal-changed` with the list as it is
+then, as the app does, so pressing the button in the preview makes the line go and puts the keyboard
+in the message box. Left out, no server has refused and `tools_refused_models` answers an empty
+list. The `a7-toolsoff-*` screens of `shoot.mjs` take the chat with the line, and the `a7-toolsagain-*`
+screens press *Try tools again* and take the chat after it, at 1200x800, 1024x768 and 720x480:
+`--only 'a7-*'`. With `--strict` an `a7-toolsoff` screen fails when the chat has no line, the line is
+in the header, cut off at a side or not above the message box, is set under 14 px, or its one button
+is not *Try tools again*; an `a7-toolsagain` screen fails when the line stays after the button or the
+keyboard is not in the message box. Without `--strict` they are shot as they are, so the same screens
+can be taken from a build that has none of this (a "before" run: the chat is on the local model there,
+with its own header, and no line). The line is meant to stand until *Try tools again*, so it must
+not take the window from the messages: in a short window (under 28rem high for the page: the
+smallest window at 150%, 480x320) its sentence is cut with an ellipsis and shares one row with the
+button, as the gate's buttons do, and the `toolsrefused` state of the `e1-zoom150-*` screens above
+fails when the messages are left under 32 px or the message box is cut off at the window's edge.
+
+## Models → Installed rows (0.5.0)
+
+Each row of *Models → Installed* is titled by its model's name (B18.1): a catalog model by its
+catalog name, any other by its file name. Beside the size sit only what the model can do (*tools*,
+*thinking*, *vision*, *remembers about N words*). The file name, repository, quantization, exact
+token count, *uses part of itself at a time* and *imported* are under a *Details* fold on the row,
+shut until it is pressed. `?cantopen=1` gives the first model its catalog name (*Qwen3 8B*) and
+adds a third row with a 75-letter file name; the second row keeps its file name as its title. The
+`y18-installed-*` screens of `shoot.mjs` open Models on Installed and press the first row's
+*Details* (`y18-installed-1200`, `-1024`, `-720`); the `y18-installed-long-*` screens press the
+third row's, whose file name must fit or wrap inside the row (`y18-installed-long-1200`, `-1024`,
+`-720`). At 1200x800, 1024x768 and 720x480: `--only 'y18-*'`. With `--strict` a screen fails when the
+first row is not titled *Qwen3 8B*, a quantization or file name sits beside a size, the pressed
+*Details* is not open (or another one is), it lacks the file name or the token count, or it is cut
+off at a side of the dialog. Without `--strict` a screen is shot as it is, so the same screens can be
+taken from a build from before the change (a "before" run, where no row has a *Details*).
+
+## The browser downloaded for the agent (0.5.0)
+
+*Settings → Browser → A browser for the agent*, on a Mac. `?browser=old` (the default) has a build
+older than the app's installed (150.0.0.0 against 157.0.8103.50), so the card says "The agent's
+browser is out of date (...)" and has *Download the new version*. `?browser=current` has the pinned
+build installed and the card says nothing about it. `?browser=none` has nothing downloaded and no
+browser found, which is the first download's offer. A press on the button moves a pretend download
+by itself in about a second, then installs the pinned build and the card says "The new browser is
+ready."; `&browserdownload=hold` stops it at 40% until `window.__preview.finishBrowserDownload()`
+is called (or Stop is pressed). `browser_status`, `download_agent_browser`,
+`cancel_agent_browser_download`, `remove_agent_browser`, `set_browser_settings` and
+`choose_browser_path` are answered by `mock/ipc.ts`. The `e83-browser-*` screens of `shoot.mjs` take
+the card at the top of the page, as it opens (`e83-browser-old-1200`, `-1024`, `-720`), with the
+download held (`e83-browser-downloading-*`), once it is done (`e83-browser-done-*`) and with the
+current build (`e83-browser-current-*`), at 1200x800, 1024x768 and 720x480: `--only 'e83-*'`. A
+build without the button (a "before" run) shows its own paragraph about the newer build instead.
 
 ## Run it
 
@@ -215,7 +420,7 @@ npm run preview:pairs -- .cache/preview/before .cache/preview/after   # -> .cach
 pkill -f "e2e/preview/vite.config.ts"
 ```
 
-`shoot.mjs [--only ids] [--themes light,dark] [--scale 2] [--out DIR] [--base URL] [--strict]`
+`shoot.mjs [--only ids] [--themes light,dark] [--scale 2] [--zoom 1.5] [--out DIR] [--base URL] [--strict]`
 (an id ending in `*` takes every screen whose id starts with what comes before it).
 The default output is `.cache/preview/after`, at 1280x800 and scale 2.
 
@@ -223,7 +428,7 @@ After each screen the script records the **commands the mock did not answer**, w
 scrolls **sideways** (`document.scrollingElement.scrollWidth > innerWidth`), and the **body
 share**: the share of visible text characters set at 14 px or more. It prints them as a table.
 With `--strict` it exits 1 on an unanswered command, any sideways scroll, or a body share under
-0.5 on a Studio screen (every screen but `i`, `i2` and `x1`-`x3`): design 10.4, "at least half
+0.5 on a Studio screen (every screen but `i`, `i2` and `x1`-`x4`): design 10.4, "at least half
 of each screen's text is at body size" and "the 900x650 narrow window must not scroll sideways".
 
 Playwright is not a dependency: `shoot.mjs` loads a global install with its Chromium, or the
@@ -266,7 +471,7 @@ sheet's foot, with the file read · `q` the model sheet at 900x650 (a full-heigh
 `z1`, `z2` first use (empty, the model sheet) · `z3` no model on this computer and none that fits
 (`?empty=1&fits=0`): *Get models* (Task U9) · `z4` first use's button, which opens the model that fits in
 its detail panel (Task U9) · `z5` the Video tab with picture models installed and no video model
-(`?empty=1&pictures=1`): "No video models on this computer yet" (U9 fix round 1) · `x1` chat, `x2` chat model menu, `x3` Models dialog (for comparison).
+(`?empty=1&pictures=1`): "No video models on this computer yet" (U9 fix round 1) · `x1` chat, `x2` chat model menu, `x3` Models dialog (for comparison) · `x4-720` (file `x4-models-dialog-720`), `x4-1200` and `x4-1024`: the Models dialog at each size, its title and Close models on screen (A4), run with `--only 'x4-*'` · `e1-zoom150-<state>-<size>`, the app at 150% in each of the three sizes (E1.1), the states above, run with `--only 'e1-*'`. `e10-crash-details-1200`, `-1024` and `-720`: a model's page that cannot be drawn (`?real=1&crash=detail`), with its Details open and Copy details under the text (E10.1), run with `--only 'e10-*'`.
 
 ## Updating it for a redesign
 

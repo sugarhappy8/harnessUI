@@ -16,11 +16,12 @@ import { PanelBoundary } from "./components/CrashNotice";
 import { StudioBoundary } from "./components/studio/StudioBoundary";
 import { VoiceView } from "./components/voice/VoiceView";
 import { VoiceBoundary } from "./components/voice/VoiceBoundary";
-import { followApprovals, followRunningTurn, turnChatId, useApp, toErrorInfo } from "./store/app";
+import { followApprovals, followRunningTurn, followToolsRefused, turnChatId, useApp, toErrorInfo } from "./store/app";
 import { followStudio, useStudio } from "./store/studio";
 import { followVoice, useVoice } from "./store/voice";
 import * as ipc from "./lib/ipc";
-import { listFitsBesidePanel, RESIZE_SETTLE_MS } from "./lib/layout";
+import { listFitsBesidePanel, RESIZE_SETTLE_MS, tooNarrowForList } from "./lib/layout";
+import { usePanelCovers } from "./lib/usePanelCovers";
 import { listenInEffect } from "./lib/listen";
 
 /** Puts the cursor in Studio's prompt once Studio is shown (the next frame): the chat's message
@@ -63,7 +64,8 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<string | undefined>(undefined);
   const [modelsOpen, setModelsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  // [0.5.0 E1.1] A window too narrow for the list and a 360 px column (below) starts without it.
+  const [sidebarOpen, setSidebarOpen] = useState(() => !tooNarrowForList(window.innerWidth));
   // Whether the list shows, for the key and event handlers (they keep the first drawing's
   // functions), set before any of them can run.
   const listShownRef = useRef(sidebarOpen);
@@ -101,6 +103,9 @@ export default function App() {
   // where the window can no longer hold all three, that Panel gives way instead (WW6, below).
   const panelOpen = useApp((s) => s.workbench.open && s.activeChatId !== null);
   const panelShown = panelOpen && chatShown;
+  // [0.5.0 E1.1] The chat under a Panel that covers it (a page under 680 px) is inert (below).
+  const panelCovers = usePanelCovers();
+  const chatCovered = panelOpen && panelCovers;
   const [panelWas, setPanelWas] = useState(panelShown);
   const [foldedForPanel, setFoldedForPanel] = useState(false);
   const [movedBesidePanel, setMovedBesidePanel] = useState(false);
@@ -158,6 +163,44 @@ export default function App() {
       window.clearTimeout(timer);
     };
   }, [panelShown, sidebarOpen, movedBesidePanel]);
+  // [0.5.0 E1.1] A window too narrow for the list and a 360 px column even with no Panel (a small
+  // window at a big zoom: the page's width is the window's divided by the zoom, 480 px for 720 px
+  // at 150%) folds the list: beside it the chat's column was 224 px and its messages had no room.
+  // Whatever shows the list there (the Panel closing, a resize) is folded again in the same drawing,
+  // unless the person asked for it (Show chats, Ctrl/⌘ B or K, Studio's and Voice's buttons) while
+  // the window was this narrow: that list stays until the window is wide enough and then narrow
+  // again. The width is measured once the size has settled, as the Panel's is (above), and a resize
+  // never shows the list: Show chats does. At 100% the window is never under 720 px, so none of this
+  // happens there. (B1.2, docs/dev/0.5.0/chat-design.md, plans the same fold for every window under
+  // 800 px, with its own states for the list the app folded and the list the person showed; when it
+  // is built it covers this one, and the width rule here can go.)
+  const [narrow, setNarrow] = useState(() => tooNarrowForList(window.innerWidth));
+  const [listAskedWhenNarrow, setListAskedWhenNarrow] = useState(false);
+  if (!narrow && listAskedWhenNarrow) setListAskedWhenNarrow(false);
+  if (narrow && sidebarOpen && !listAskedWhenNarrow) setSidebarOpen(false);
+  // A chat picked from that list (or a new one made) folds it again, as a drawer closes: the chat
+  // is what the person came for, and beside the list its column is 224 px at 150% in the smallest
+  // window, with no button on screen to fold the list (Ctrl/⌘ B does).
+  const [chatWas, setChatWas] = useState(activeChatId);
+  if (activeChatId !== chatWas) {
+    setChatWas(activeChatId);
+    if (activeChatId !== null && narrow && sidebarOpen) {
+      setSidebarOpen(false);
+      setListAskedWhenNarrow(false);
+    }
+  }
+  useEffect(() => {
+    let timer: number | undefined;
+    const onResize = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setNarrow(tooNarrowForList(window.innerWidth)), RESIZE_SETTLE_MS);
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.clearTimeout(timer);
+    };
+  }, []);
   // When the person moves the list, it is theirs: not the Panel's to bring back, and (moved
   // while the Panel shows) not the Panel's to fold again. [WW6 R-1] Where the window cannot hold
   // the list, the Panel and a 360 px column side by side, the two take turns: the list shown by
@@ -174,6 +217,8 @@ export default function App() {
       if (panelShownNow()) setMovedBesidePanel(true);
       return;
     }
+    // [E1.1] Shown in a window too narrow for it: the person's list, not folded again (above).
+    if (tooNarrowForList(window.innerWidth)) setListAskedWhenNarrow(true);
     const room = makeRoomForList();
     if (room === "beside") setMovedBesidePanel(true);
     // The keyboard was in the Panel that closed: to the message box, never the page (as the
@@ -187,6 +232,7 @@ export default function App() {
     if (!listShownRef.current) {
       setSidebarOpen(true);
       setFoldedForPanel(false);
+      if (tooNarrowForList(window.innerWidth)) setListAskedWhenNarrow(true);
       if (makeRoomForList() === "beside") setMovedBesidePanel(true);
     }
     setSearchAsked((n) => n + 1);
@@ -205,6 +251,13 @@ export default function App() {
   useEffect(() => {
     if (!ipc.isTauri()) return;
     return followRunningTurn();
+  }, []);
+
+  // [0.5.0 A7] Which models' servers turned the tools of connected servers down (the app keeps the
+  // list in memory): a chat on one of them says so above its message box.
+  useEffect(() => {
+    if (!ipc.isTauri()) return;
+    return followToolsRefused();
   }, []);
 
   // Studio's runs: their progress, also of runs that went on while this window reloaded.
@@ -407,10 +460,22 @@ export default function App() {
           <div className="flex min-h-0 flex-1">
             <div className="relative flex min-w-0 flex-1" hidden={!chatShown}>
               {/* Each pane has its own error boundary: one that fails to draw shows a notice with
-                  Try again in its place, and the sidebar and the other panes keep working. */}
-              <PanelBoundary where="chat" fill resetKeys={[activeChatId]}>
-                <ChatView chatListFolded={!sidebarOpen} onShowChatList={showList} />
-              </PanelBoundary>
+                  Try again in its place, and the sidebar and the other panes keep working.
+                  [0.5.0 E1.1] Under 42.5rem (680 px: PANEL_COVERS_BELOW in lib/layout.ts) the Panel
+                  covers the chat (Workbench.tsx), and the chat is inert while it does: out of the
+                  tab order and not read by a screen reader, where Shift+Tab from the Panel's first
+                  control landed in a message box nobody could see. Not `invisible`: under Reduce
+                  motion every element has a 0.01 ms transition (styles.css), so a `visibility`
+                  coming back was still hidden when Close gave the focus back, and the focus fell
+                  to the page; `inert` comes off at once. The wrapper has no box of its own
+                  (`contents`), so the chat's column is as it was. The Panel and the "video is
+                  ready" notice are its siblings, not in it. Workbench's Close takes the Panel off
+                  the page before it gives the focus back. */}
+              <div className="contents" inert={chatCovered}>
+                <PanelBoundary where="chat" fill resetKeys={[activeChatId]}>
+                  <ChatView chatListFolded={!sidebarOpen} onShowChatList={showList} />
+                </PanelBoundary>
+              </div>
               {/* The workbench has its boundary inside, around the tab it shows. */}
               <Workbench />
               {/* A video that finished while the chat was shown. */}

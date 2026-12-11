@@ -1,9 +1,13 @@
 // What the error boundaries show (0.2.1): the whole window's notice and a panel's.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { AppCrash, AppRoot, PanelBoundary, PanelCrash } from "./CrashNotice";
 import { CRASH } from "../lib/words";
 import { APP_NAME } from "../lib/app";
+
+// The app's clipboard (the Details button uses it inside the app, as the error banner does).
+const tauriClipboard = vi.hoisted(() => ({ writeText: vi.fn<(text: string) => Promise<void>>(async () => undefined) }));
+vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: tauriClipboard.writeText }));
 
 let quiet: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
@@ -15,6 +19,18 @@ afterEach(() => {
 });
 
 const ERROR = new TypeError("Cannot read 'x' of '/home/alice/secret.json'");
+
+/** The browser's clipboard (navigator.clipboard), with a spy on it, for a page that has no Tauri. */
+function browserClipboard() {
+  const writeText = vi.fn<(text: string) => Promise<void>>(async () => undefined);
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  return writeText;
+}
+
+/** The collapsed Details of a notice, opened as a person would open it. */
+function openDetails(container: HTMLElement) {
+  container.querySelector("details")!.open = true;
+}
 
 describe("the whole window's notice", () => {
   it("says what happened and that nothing is lost, in plain words, as an alert", () => {
@@ -98,6 +114,110 @@ describe("a panel's notice", () => {
       cleanup();
       render(<PanelCrash where={where} error={ERROR} reset={() => {}} />);
       expect(screen.getByRole("alert", { name: CRASH.panel(CRASH.where[where]) })).toBeTruthy();
+    }
+  });
+});
+
+// [0.5.0 E10.1] Details has Copy details: the panel's name, then the error's name and its cleaned
+// message, the text the notice shows (never the path or the key), then Copied for 1.5 seconds.
+describe("the crash box's Details", () => {
+  it("Details has Copy details, which copies the cleaned error", async () => {
+    const writeText = browserClipboard();
+    vi.useFakeTimers();
+    try {
+      const { container } = render(<PanelCrash where="detail" error={ERROR} reset={() => {}} />);
+      openDetails(container);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Copy details" }));
+      });
+      expect(writeText).toHaveBeenCalledWith("This model's page\nTypeError: Cannot read 'x' of '…'");
+      expect(writeText.mock.calls.map((c) => c[0]).join("\n")).not.toMatch(/alice|secret/);
+      expect(screen.getByRole("button", { name: "Copied" })).toBeTruthy();
+      act(() => {
+        vi.advanceTimersByTime(1499);
+      });
+      expect(screen.getByRole("button", { name: "Copied" })).toBeTruthy();
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(screen.getByRole("button", { name: "Copy details" })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // A second press starts the 1.5 seconds again: the first press's timer must not end the second's
+  // "Copied" early (it was ended at 1.5 s after the first press, not after the second).
+  it("a second press starts the 1.5 seconds again", async () => {
+    browserClipboard();
+    vi.useFakeTimers();
+    try {
+      const { container } = render(<PanelCrash where="detail" error={ERROR} reset={() => {}} />);
+      openDetails(container);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Copy details" }));
+      });
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Copied" }));
+      });
+      act(() => {
+        vi.advanceTimersByTime(1499);
+      });
+      expect(screen.getByRole("button", { name: "Copied" })).toBeTruthy();
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(screen.getByRole("button", { name: "Copy details" })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // A press still counting down ends with the box: its timer is cleared when the box is taken away.
+  it("a press still counting down is cleared when the box goes away", async () => {
+    browserClipboard();
+    vi.useFakeTimers();
+    try {
+      const { container, unmount } = render(<PanelCrash where="detail" error={ERROR} reset={() => {}} />);
+      openDetails(container);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Copy details" }));
+      });
+      const pending = vi.getTimerCount();
+      unmount();
+      expect(vi.getTimerCount()).toBe(pending - 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the whole window's Details copies the window's name and the cleaned error", async () => {
+    const writeText = browserClipboard();
+    const { container } = render(<AppCrash error={ERROR} reset={() => {}} />);
+    openDetails(container);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Copy details" }));
+    });
+    expect(writeText).toHaveBeenCalledWith(`${APP_NAME}\nTypeError: Cannot read 'x' of '…'`);
+  });
+
+  it("in the app, copies with Tauri's clipboard and not the browser's", async () => {
+    const browser = browserClipboard();
+    tauriClipboard.writeText.mockClear();
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
+    try {
+      const { container } = render(<PanelCrash where="chat" error={ERROR} reset={() => {}} />);
+      openDetails(container);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Copy details" }));
+      });
+      expect(tauriClipboard.writeText).toHaveBeenCalledWith("This chat\nTypeError: Cannot read 'x' of '…'");
+      expect(browser).not.toHaveBeenCalled();
+    } finally {
+      delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
     }
   });
 });

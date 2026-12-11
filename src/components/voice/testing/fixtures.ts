@@ -202,6 +202,7 @@ export const PREFS: VoicePrefs = {
   keepLoadedMinutes: 5,
   runOn: "auto",
   folder: null,
+  talkPause: "normal",
 };
 
 /** The voice engine at rest. */

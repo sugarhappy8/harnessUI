@@ -74,6 +74,13 @@ const PROGRESS_LIMIT = 8000;
 
 interface AppState {
   chats: ChatSummary[];
+  /** [0.5.0 A6] How many chats the list asks for while no search is typed: the 500 most recent to
+   *  start, 200 more for each press of *Show older chats*, taken when those chats arrive. A search
+   *  asks for its text alone, and typing one does not change this. */
+  chatLimit: number;
+  /** [0.5.0 A6] How many chats there are in all (the archived ones left out), as the search box
+   *  says it. Null until it is known, and when it could not be read. */
+  chatTotal: number | null;
   search: string;
   activeChatId: number | null;
   detail: ChatDetail | null;
@@ -92,6 +99,11 @@ interface AppState {
   runningTurn: number | null;
   /** [0.4.0 A3] The chat being summarised into a new one (`continueInNewChat`). Null: none. */
   carrying: number | null;
+  /** [0.5.0 A7] The models (as model references, `remote:<endpoint>:<model>`) whose server turned
+   *  down the tools of connected servers since the app started, as the app says them
+   *  (`followToolsRefused`). The app keeps them in memory only. A chat on one of them says so above
+   *  its message box (ToolsRefusedLine). */
+  toolsRefused: string[];
   error: ErrorInfo | null;
   /** The panel beside the chat (artifacts, task, sources, context). */
   workbench: { open: boolean; tab: WorkbenchTab };
@@ -102,6 +114,11 @@ interface AppState {
 
   setSearch: (q: string) => void;
   refreshChats: () => Promise<void>;
+  /** [0.5.0 A6] Shows 200 more chats, the next older ones: the end of a full list offers it. The
+   *  number the list asks for rises together with the chats it asked for, so the row that was
+   *  pressed stays on the page, with the focus, while they load. When they cannot be read the list
+   *  and the number stay as they were and this rejects. */
+  loadOlderChats: () => Promise<void>;
   openChat: (chatId: number | null) => Promise<void>;
   newChat: () => Promise<void>;
   renameChat: (chatId: number, title: string) => Promise<void>;
@@ -137,6 +154,13 @@ interface AppState {
   stop: (chatId?: number | null) => Promise<void>;
   /** [0.0.7 P6] What the app says about which chat's reply it is writing. */
   setRunningTurn: (chatId: number | null) => void;
+  /** [0.5.0 A7] What the app says about which models' servers turned the tools down. */
+  setToolsRefused: (models: string[]) => void;
+  /** [0.5.0 A7] *Try tools again*: asks the app to forget that this model's server turned the tools
+   *  down, so its next reply asks with them once more. The model leaves `toolsRefused` once the app
+   *  has done it (true). Never rejects: a refusal the app could not forget stays, its error shows
+   *  (`error`), and this answers false. */
+  forgetToolsRefusal: (modelRef: string) => Promise<boolean>;
   switchBranch: (messageId: number) => Promise<void>;
   setRuntime: (s: RuntimeStatus) => void;
   refreshModelOptions: () => Promise<void>;
@@ -255,6 +279,26 @@ export type WorkbenchTab = "artifacts" | "task" | "sources" | "context";
 
 /** [0.0.6 item 8] Counts reads of the chat's model list, so an older answer never replaces a newer one. */
 let modelOptionsRead = 0;
+
+/** [0.5.0 A6] The same for the chat list: two presses of *Show older chats* in a row, or a search
+ *  typed quickly, can send reads that cross and come back in either order, and the older answer
+ *  must not take the place of the newer. */
+let chatsRead = 0;
+
+/** [0.5.0 A6] How many chats the list asks for to start with, and how many more each press of
+ *  *Show older chats* adds. */
+const CHATS_AT_FIRST = 500;
+const CHATS_MORE = 200;
+
+/** [0.5.0 A6] How many chats there are, for the search box. Null when that cannot be read: the
+ *  list itself still shows, and the box says "Search chats". Never rejects. */
+async function readChatTotal(): Promise<number | null> {
+  try {
+    return await ipc.countChats();
+  } catch {
+    return null;
+  }
+}
 
 /** A chat's pick that switches it to a model that must load (pickModel). */
 interface SwitchOf {
@@ -526,8 +570,28 @@ export const useApp = create<AppState>((set, get) => {
     return chatId;
   };
 
+  /** [0.5.0 A6] Reads the chat list: the chats a search finds, or the most recent `limit` of them
+   *  when no search is typed, and how many chats there are in all (for the search box). `patch` is
+   *  what the store takes together with the answer, and not before: *Show older chats* raises the
+   *  number of chats the list asks for that way, because the row at the list's end shows while the
+   *  list is as long as that number, and a number that rose at the press would take the row (and
+   *  the focus on it) off the page until the older chats came. Of two reads that cross, the newer
+   *  one is kept. When the chats cannot be read, nothing changes and this rejects. */
+  const readChats = async (limit: number, patch: Partial<AppState> = {}): Promise<void> => {
+    const q = get().search.trim();
+    const read = ++chatsRead;
+    // A search asks for its text alone (the app answers with at most 500 chats, as before).
+    const [chats, chatTotal] = await Promise.all([
+      q.length > 0 ? ipc.listChats(q) : ipc.listChats(null, limit),
+      readChatTotal(),
+    ]);
+    if (read === chatsRead) set({ chats, chatTotal, ...patch });
+  };
+
   return {
     chats: [],
+    chatLimit: CHATS_AT_FIRST,
+    chatTotal: null,
     search: "",
     activeChatId: null,
     detail: null,
@@ -538,6 +602,7 @@ export const useApp = create<AppState>((set, get) => {
     stoppedTurns: {},
     runningTurn: null,
     carrying: null,
+    toolsRefused: [],
     error: null,
     workbench: { open: false, tab: "artifacts" },
     openWorkbench: (tab) => set({ workbench: { open: true, tab: tab ?? get().workbench.tab } }),
@@ -552,10 +617,11 @@ export const useApp = create<AppState>((set, get) => {
         .catch((err: unknown) => set({ error: toErrorInfo(err) }));
     },
 
-    refreshChats: async () => {
-      const q = get().search.trim();
-      const chats = await ipc.listChats(q.length > 0 ? q : null);
-      set({ chats });
+    refreshChats: () => readChats(get().chatLimit),
+
+    loadOlderChats: () => {
+      const more = get().chatLimit + CHATS_MORE;
+      return readChats(more, { chatLimit: more });
     },
 
     openChat: async (chatId) => {
@@ -771,6 +837,21 @@ export const useApp = create<AppState>((set, get) => {
       }
     },
 
+    setToolsRefused: (models) => set({ toolsRefused: models }),
+
+    forgetToolsRefusal: async (modelRef) => {
+      try {
+        await ipc.toolsRefusalForget(modelRef);
+      } catch (err) {
+        set({ error: toErrorInfo(err) });
+        return false;
+      }
+      // The app also says the list changed (`tools-refusal-changed`); this is that same change, so
+      // the line goes even if that word is late.
+      set({ toolsRefused: get().toolsRefused.filter((ref) => ref !== modelRef) });
+      return true;
+    },
+
     switchBranch: async (messageId) => {
       const chatId = get().activeChatId;
       if (chatId === null) return;
@@ -944,6 +1025,41 @@ export function followRunningTurn(): () => void {
         .runningTurn()
         .then((chatId) => {
           if (!heard && !stopped) useApp.getState().setRunningTurn(chatId);
+        })
+        .catch(() => undefined);
+    }
+    return unlisten;
+  });
+  return () => {
+    stopped = true;
+    stopListening();
+  };
+}
+
+/** [0.5.0 A7] Follows which models' servers turned the tools of connected servers down: the list
+ *  once (a window that reloaded missed what was said before it), and the list the app sends in its
+ *  `tools-refusal-changed` event each time it changes. A list that cannot be read leaves the line
+ *  out; the app keeps to its own tools for those models all the same. Returns the function that
+ *  stops following; outside the app it follows nothing. */
+export function followToolsRefused(): () => void {
+  if (!ipc.isTauri()) return () => undefined;
+  let heard = false;
+  // As `followRunningTurn`: React's development mode starts every effect, stops it and starts it
+  // again, and the follower it stopped must not apply a late answer.
+  let stopped = false;
+  const stopListening = listenInEffect(async () => {
+    const unlisten = await ipc.onToolsRefusalChanged((models) => {
+      if (stopped) return;
+      heard = true;
+      useApp.getState().setToolsRefused(models);
+    });
+    // Asked once listening has started, so nothing said in between is missed; what is heard while
+    // the answer is on its way is newer than it.
+    if (!stopped) {
+      ipc
+        .toolsRefusedModels()
+        .then((models) => {
+          if (!heard && !stopped) useApp.getState().setToolsRefused(models);
         })
         .catch(() => undefined);
     }

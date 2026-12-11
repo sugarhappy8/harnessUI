@@ -1,5 +1,6 @@
 import { type RefObject, useEffect, useRef } from "react";
 import { Loader2, Mic, Square, X } from "lucide-react";
+import { isMac } from "../lib/shortcut";
 import { DICTATE } from "../lib/words";
 import { type DictateNotice, type DictateWhere, useDictate } from "../store/dictate";
 import { COMPOSER_CHIP } from "./studio/styles";
@@ -9,8 +10,6 @@ import { FOCUS_RING } from "./ui/styles";
 // the line under the box while it listens or after, and the hold-to-talk keys (Ctrl+Shift+Space,
 // ⌘+Shift+Space on a Mac, held while the box has the keyboard). The words heard go into the box
 // at the caret, for the person to check; nothing is ever sent by itself.
-
-const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 
 /** "0:07" for 7.4 seconds. */
 export function clock(seconds: number): string {

@@ -6,6 +6,9 @@
 //! - [`spawn`](mod@spawn): the only module allowed to create processes. Every child lands in a Job
 //!   Object with kill-on-close (Windows) or leads its own process group (Unix), starts with
 //!   a scrubbed environment and never opens a console window.
+//! - [`spawn_confine`]: what a confined child may change and whether it has the network
+//!   (`sandbox-exec` with a deny-by-default profile on macOS; refused elsewhere), and the
+//!   self-test [`confinement_available`].
 //! - [`registry`]: a file of child PIDs used at the next launch to kill children that
 //!   survived a crash of the previous run.
 //! - [`reaper`]: the macOS crash-safety helper process (a no-op on Windows).
@@ -26,6 +29,7 @@ pub mod reaper;
 pub mod registry;
 pub mod sd;
 pub mod spawn;
+pub mod spawn_confine;
 
 pub use llama::asr::{AsrError, clean_transcript, transcribe};
 pub use llama::backend::{
@@ -42,8 +46,8 @@ pub use llama::fit_params::{
     measurable, measure, parse_measure_output,
 };
 pub use llama::launch::{
-    ExpertsOnCpu, FineLaunch, FlashAttn, GpuUse, LaunchConfig, MODEL_ALIAS, build_args, build_env,
-    free_loopback_port, random_api_key,
+    ExpertsOnCpu, FineLaunch, FlashAttn, GpuUse, LaunchConfig, MODEL_ALIAS, Speculation,
+    build_args, build_env, free_loopback_port, random_api_key,
 };
 pub use llama::lock::{LlamaLock, PackFile, PackSpec};
 pub use llama::props::{Modalities, Props, TemplateCaps};
@@ -67,4 +71,6 @@ pub use sd::progress::LocalProgress;
 pub use sd::run::run_job;
 pub use spawn::{
     EnvSpec, ManagedChild, SpawnSpec, StdioMode, command_wrap, resolve_program, spawn,
+    try_command_wrap,
 };
+pub use spawn_confine::{Confinement, Network, Unavailable, confinement_available};
