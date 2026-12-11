@@ -2,8 +2,9 @@
 //! tier, a ranked list of models with pinned commits, files, sizes and SHA-256.
 //!
 //! No model name appears in code; everything comes from the JSON. A newer catalog is
-//! accepted only if its minisign signature verifies against the updater's public key
-//! and its sequence number is higher than the current one.
+//! accepted only if its minisign signature verifies against the updater's public key,
+//! it is not made for a newer app than this one (`minAppVersion`, 0.5.0), and its
+//! sequence number is higher than the current one.
 
 use std::collections::BTreeMap;
 
@@ -27,6 +28,13 @@ pub struct Catalog {
     pub generated: String,
     #[serde(default)]
     pub note: Option<String>,
+    /// 0.5.0: the oldest harnessUI the catalog is for, as three numbers (`0.6.0`); none for
+    /// any. A downloaded catalog that names a newer app than the one running, or something
+    /// that is not a version, is refused ([`verify_refresh`]). Builds before 0.5.0 ignore
+    /// the key. Set only when a change needs a newer app, and in the bundled catalog never
+    /// above the release it ships in (OD-20).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_app_version: Option<String>,
     /// Keyed by memory size in GB ("8", "12", …).
     pub tiers: BTreeMap<String, Tier>,
     pub models: BTreeMap<String, Entry>,
@@ -358,6 +366,9 @@ pub enum CatalogError {
     NotNewer,
     #[error("no updater key is configured, so catalogs cannot be verified")]
     NoKey,
+    /// The catalog's `minAppVersion` (given here) is newer than this app.
+    #[error("the catalog needs harnessUI {0} or newer")]
+    NeedsNewerApp(String),
 }
 
 /// Whether `s` is exactly `len` lowercase hex digits.
@@ -493,14 +504,16 @@ pub fn first_run(catalog: &Catalog, usable_bytes: u64) -> FirstRunPick {
     FirstRunPick { pick, suggestions }
 }
 
-/// Verifies a downloaded catalog with the updater key and checks it is newer.
-/// `public_key` is the minisign public key as Tauri's updater stores it (the
-/// base64 of the key file) or the key file text itself.
+/// Verifies a downloaded catalog with the updater key, checks that it is not made for a
+/// newer app than `app_version` (this one's), and that it is newer. `public_key` is the
+/// minisign public key as Tauri's updater stores it (the base64 of the key file) or the
+/// key file text itself.
 pub fn verify_refresh(
     json: &str,
     signature: &str,
     public_key: Option<&str>,
     current_sequence: u64,
+    app_version: &str,
 ) -> Result<Catalog, CatalogError> {
     let key_text = public_key
         .filter(|k| !k.trim().is_empty())
@@ -511,11 +524,102 @@ pub fn verify_refresh(
         minisign_verify::Signature::decode(&sig_text).map_err(|_| CatalogError::BadSignature)?;
     pk.verify(json.as_bytes(), &sig, false)
         .map_err(|_| CatalogError::BadSignature)?;
+    // Nothing in the bytes was read before this line. What app they are for is read first,
+    // on its own: a catalog made for a newer app may be one this app cannot read in other
+    // ways too (a newer schema), and the newer app is what the person can do something about.
+    check_needs(json, app_version)?;
     let catalog = Catalog::parse(json)?;
     if catalog.sequence <= current_sequence {
         return Err(CatalogError::NotNewer);
     }
     Ok(catalog)
+}
+
+/// A version as harnessUI numbers its releases: exactly three numbers, `MAJOR.MINOR.PATCH`,
+/// each plain ASCII digits without a leading zero (semver's core version). Anything else (a
+/// `v`, a space, a fourth number, a pre-release or build suffix) is not one.
+fn version_numbers(text: &str) -> Option<[u64; 3]> {
+    let mut parts = text.split('.');
+    let mut numbers = [0; 3];
+    for number in &mut numbers {
+        let part = parts.next()?;
+        let digits = !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        if !digits || (part.len() > 1 && part.starts_with('0')) {
+            return None;
+        }
+        *number = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(numbers)
+}
+
+/// Whether an app of version `app_version` may use a catalog whose `minAppVersion` is `min`:
+/// the two compared number by number. A `min` that is not a version is a refusal
+/// (`Invalid`), never ignored, because ignoring it would turn the guard off; so is an
+/// `app_version` that is not one (a test holds this build's to be one).
+fn check_min_app_version(min: &str, app_version: &str) -> Result<(), CatalogError> {
+    let needed = version_numbers(min).ok_or_else(|| {
+        CatalogError::Invalid(format!(
+            "minAppVersion {} is not a version like 1.2.3",
+            quoted(min)
+        ))
+    })?;
+    let running = version_numbers(app_version).ok_or_else(|| {
+        CatalogError::Invalid(format!(
+            "this app's version {} cannot be compared with minAppVersion",
+            quoted(app_version)
+        ))
+    })?;
+    if needed > running {
+        return Err(CatalogError::NeedsNewerApp(min.to_string()));
+    }
+    Ok(())
+}
+
+/// `text` as a log may show it: quoted with its control characters escaped, and cut after 40
+/// characters. A catalog's text is signed, but it is still not written to the log raw.
+fn quoted(text: &str) -> String {
+    const MOST: usize = 40;
+    let start: String = text.chars().take(MOST).collect();
+    let more = if text.chars().nth(MOST).is_some() {
+        "..."
+    } else {
+        ""
+    };
+    format!("{start:?}{more}")
+}
+
+/// The one key of a catalog that is read before the rest (see [`verify_refresh`]).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Needs {
+    /// Raw, so that a value that is not text is refused here rather than read as none.
+    #[serde(default)]
+    min_app_version: Option<serde_json::Value>,
+}
+
+/// [`check_min_app_version`] on the `minAppVersion` of the catalog `json`, read on its own:
+/// left out or `null` is none, and anything but text is a refusal. Only ever called on bytes
+/// whose signature has verified.
+fn check_needs(json: &str, app_version: &str) -> Result<(), CatalogError> {
+    let needs: Needs =
+        serde_json::from_str(json).map_err(|e| CatalogError::Parse(e.to_string()))?;
+    match needs.min_app_version {
+        None => Ok(()),
+        Some(serde_json::Value::String(min)) => check_min_app_version(&min, app_version),
+        Some(_) => Err(CatalogError::Invalid("minAppVersion is not text".into())),
+    }
+}
+
+impl Catalog {
+    /// Whether an app of version `app_version` may use this catalog: it names no newer app,
+    /// and what it names is a version. [`verify_refresh`] holds a download to the same rule;
+    /// this is for a catalog read back later (a stored copy that another build kept).
+    pub fn check_app_version(&self, app_version: &str) -> Result<(), CatalogError> {
+        match &self.min_app_version {
+            Some(min) => check_min_app_version(min, app_version),
+            None => Ok(()),
+        }
+    }
 }
 
 /// Tauri stores keys and signatures base64-encoded; accept both forms.
@@ -624,14 +728,26 @@ mod tests {
     const TEST_CATALOG: &str = include_str!("../tests/fixtures/catalog/models.json");
     const TEST_SIG: &str = include_str!("../tests/fixtures/catalog/models.json.minisig");
 
+    /// The version of this build: the workspace's, which the app crate shares.
+    const THIS_BUILD: &str = env!("CARGO_PKG_VERSION");
+
     #[test]
     fn refresh_accepts_a_signed_newer_catalog() {
-        let c = verify_refresh(TEST_CATALOG, TEST_SIG, Some(TEST_PUBKEY), 1).unwrap();
+        let c = verify_refresh(TEST_CATALOG, TEST_SIG, Some(TEST_PUBKEY), 1, THIS_BUILD).unwrap();
         assert_eq!(c.sequence, 2);
         // Tauri-style base64 forms work too.
         use base64::Engine;
         let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
-        assert!(verify_refresh(TEST_CATALOG, &b64(TEST_SIG), Some(&b64(TEST_PUBKEY)), 1).is_ok());
+        assert!(
+            verify_refresh(
+                TEST_CATALOG,
+                &b64(TEST_SIG),
+                Some(&b64(TEST_PUBKEY)),
+                1,
+                THIS_BUILD
+            )
+            .is_ok()
+        );
     }
 
     // ---- 0.0.6 item 4: comparison fields ---------------------------------------------
@@ -1129,20 +1245,295 @@ mod tests {
     fn refresh_rejects_tampering_old_sequence_and_missing_key() {
         let tampered = TEST_CATALOG.replace("\"sequence\": 2", "\"sequence\": 3");
         assert!(matches!(
-            verify_refresh(&tampered, TEST_SIG, Some(TEST_PUBKEY), 1),
+            verify_refresh(&tampered, TEST_SIG, Some(TEST_PUBKEY), 1, THIS_BUILD),
             Err(CatalogError::BadSignature)
         ));
         assert!(matches!(
-            verify_refresh(TEST_CATALOG, TEST_SIG, Some(TEST_PUBKEY), 2),
+            verify_refresh(TEST_CATALOG, TEST_SIG, Some(TEST_PUBKEY), 2, THIS_BUILD),
             Err(CatalogError::NotNewer)
         ));
         assert!(matches!(
-            verify_refresh(TEST_CATALOG, TEST_SIG, None, 1),
+            verify_refresh(TEST_CATALOG, TEST_SIG, None, 1, THIS_BUILD),
             Err(CatalogError::NoKey)
         ));
         assert!(matches!(
-            verify_refresh(TEST_CATALOG, "garbage", Some(TEST_PUBKEY), 1),
+            verify_refresh(TEST_CATALOG, "garbage", Some(TEST_PUBKEY), 1, THIS_BUILD),
             Err(CatalogError::BadSignature)
         ));
+    }
+
+    // ---- 0.5.0 (F3): minAppVersion, the oldest app a catalog is for --------------------------
+
+    // A second throwaway key and the catalogs it signed (tests/fixtures/catalog/README.md).
+    const MIN_PUBKEY: &str = include_str!("../tests/fixtures/catalog/min-app-version.pub");
+    /// A catalog this build can read, for harnessUI 99.0.0, at sequence 7.
+    const NEEDS_NEWER: &str = include_str!("../tests/fixtures/catalog/needs-newer-app.json");
+    const NEEDS_NEWER_SIG: &str =
+        include_str!("../tests/fixtures/catalog/needs-newer-app.json.minisig");
+    /// The same, but its `minAppVersion` is "banana".
+    const UNREADABLE_MIN: &str =
+        include_str!("../tests/fixtures/catalog/unreadable-min-version.json");
+    const UNREADABLE_MIN_SIG: &str =
+        include_str!("../tests/fixtures/catalog/unreadable-min-version.json.minisig");
+    /// Schema version 2, for harnessUI 99.0.0.
+    const NEWER_SCHEMA: &str = include_str!("../tests/fixtures/catalog/newer-schema.json");
+    const NEWER_SCHEMA_SIG: &str =
+        include_str!("../tests/fixtures/catalog/newer-schema.json.minisig");
+
+    /// Refresh of a fixture signed with the second key, by an app of version `app` whose
+    /// catalog is at sequence 6.
+    fn refresh_signed(json: &str, sig: &str, app: &str) -> Result<Catalog, CatalogError> {
+        verify_refresh(json, sig, Some(MIN_PUBKEY), 6, app)
+    }
+
+    /// A downloaded catalog that names a newer harnessUI than the one running is refused for
+    /// that reason, and the same signed catalog is taken by an app as new as it names. Its
+    /// signature is checked before the version is read: a copy whose version was changed, or
+    /// left out, is refused for its signature, whatever it now says.
+    #[test]
+    fn a_catalog_that_needs_a_newer_app_is_refused() {
+        match refresh_signed(NEEDS_NEWER, NEEDS_NEWER_SIG, "0.5.0") {
+            Err(CatalogError::NeedsNewerApp(v)) => assert_eq!(v, "99.0.0"),
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            refresh_signed(NEEDS_NEWER, NEEDS_NEWER_SIG, THIS_BUILD),
+            Err(CatalogError::NeedsNewerApp(_))
+        ));
+        for app in ["99.0.0", "99.0.1", "99.1.0", "100.0.0"] {
+            let c = refresh_signed(NEEDS_NEWER, NEEDS_NEWER_SIG, app)
+                .unwrap_or_else(|e| panic!("{app}: {e}"));
+            assert_eq!(c.sequence, 7);
+            assert_eq!(c.min_app_version.as_deref(), Some("99.0.0"));
+        }
+        // The signature first: any change to the bytes is a bad signature.
+        for tampered in [
+            NEEDS_NEWER.replace("\"99.0.0\"", "\"0.0.1\""),
+            NEEDS_NEWER.replace("\"99.0.0\"", "\"banana\""),
+            NEEDS_NEWER.replace("  \"minAppVersion\": \"99.0.0\",\n", ""),
+        ] {
+            assert_ne!(tampered, NEEDS_NEWER);
+            assert!(
+                matches!(
+                    refresh_signed(&tampered, NEEDS_NEWER_SIG, "0.5.0"),
+                    Err(CatalogError::BadSignature)
+                ),
+                "{tampered}"
+            );
+        }
+        // Another key's (the 0.0.5 fixture's), or none: never read either.
+        assert!(matches!(
+            verify_refresh(NEEDS_NEWER, NEEDS_NEWER_SIG, Some(TEST_PUBKEY), 6, "0.5.0"),
+            Err(CatalogError::BadSignature)
+        ));
+        assert!(matches!(
+            verify_refresh(NEEDS_NEWER, NEEDS_NEWER_SIG, None, 6, "0.5.0"),
+            Err(CatalogError::NoKey)
+        ));
+        // Made for a newer app and no newer than the current catalog: the app is what to
+        // change. For an app as new as it names, it is only not newer.
+        assert!(matches!(
+            verify_refresh(NEEDS_NEWER, NEEDS_NEWER_SIG, Some(MIN_PUBKEY), 7, "0.5.0"),
+            Err(CatalogError::NeedsNewerApp(_))
+        ));
+        assert!(matches!(
+            verify_refresh(NEEDS_NEWER, NEEDS_NEWER_SIG, Some(MIN_PUBKEY), 7, "99.0.0"),
+            Err(CatalogError::NotNewer)
+        ));
+    }
+
+    /// A catalog that names no app (every catalog before 0.5.0, the signed 0.0.5 test catalog
+    /// among them) is taken by any app, as before; so is one whose `minAppVersion` is `null`,
+    /// the catalog's way of writing "none".
+    #[test]
+    fn a_catalog_with_no_min_version_is_accepted() {
+        for app in ["0.5.0", "0.0.1", THIS_BUILD, "99.0.0"] {
+            let c = verify_refresh(TEST_CATALOG, TEST_SIG, Some(TEST_PUBKEY), 1, app)
+                .unwrap_or_else(|e| panic!("{app}: {e}"));
+            assert_eq!(c.sequence, 2);
+            assert_eq!(c.min_app_version, None);
+            assert!(c.check_app_version(app).is_ok());
+        }
+        let nulled = TEST_CATALOG.replacen(
+            "\"sequence\": 2,",
+            "\"sequence\": 2,\n  \"minAppVersion\": null,",
+            1,
+        );
+        assert_ne!(nulled, TEST_CATALOG);
+        assert!(check_needs(&nulled, "0.5.0").is_ok());
+        let c = Catalog::parse(&nulled).unwrap();
+        assert_eq!(c.min_app_version, None);
+        // Written back without the key, as before.
+        let written = serde_json::to_value(&c).unwrap();
+        assert!(written.get("minAppVersion").is_none());
+    }
+
+    /// Three numbers, compared as numbers: 0.10.0 is newer than 0.9.0, though as text it sorts
+    /// first (and 100.0.0 is newer than 99.0.0, though as text it sorts first too).
+    #[test]
+    fn the_min_version_compare_is_numeric_not_text() {
+        assert!(matches!(
+            check_min_app_version("0.10.0", "0.9.0"),
+            Err(CatalogError::NeedsNewerApp(v)) if v == "0.10.0"
+        ));
+        assert!(check_min_app_version("0.9.0", "0.10.0").is_ok());
+        for (newer, older) in [
+            ("0.5.10", "0.5.9"),
+            ("0.5.1", "0.5.0"),
+            ("0.6.0", "0.5.99"),
+            ("1.0.0", "0.99.99"),
+            ("10.0.0", "9.9.9"),
+            ("2.0.0", "1.10.10"),
+        ] {
+            assert!(
+                matches!(
+                    check_min_app_version(newer, older),
+                    Err(CatalogError::NeedsNewerApp(_))
+                ),
+                "{newer} needs more than {older}"
+            );
+            assert!(
+                check_min_app_version(older, newer).is_ok(),
+                "{older} by {newer}"
+            );
+        }
+        // The same version is enough.
+        for same in ["0.0.0", "0.5.0", "12.34.56"] {
+            assert!(check_min_app_version(same, same).is_ok(), "{same}");
+        }
+        // Through a signed catalog too: 100.0.0 takes a catalog for 99.0.0.
+        assert!(refresh_signed(NEEDS_NEWER, NEEDS_NEWER_SIG, "100.0.0").is_ok());
+        assert!(refresh_signed(NEEDS_NEWER, NEEDS_NEWER_SIG, "9.0.0").is_err());
+    }
+
+    /// A `minAppVersion` that is not a version is a refusal, never ignored: ignoring it would
+    /// turn the guard off for exactly the catalogs it is there for.
+    #[test]
+    fn an_unreadable_min_version_is_refused_not_ignored() {
+        for app in ["0.5.0", THIS_BUILD, "999.0.0"] {
+            match refresh_signed(UNREADABLE_MIN, UNREADABLE_MIN_SIG, app) {
+                Err(CatalogError::Invalid(why)) => {
+                    assert!(why.contains("minAppVersion \"banana\""), "{why}")
+                }
+                other => panic!("{app}: {other:?}"),
+            }
+        }
+        for odd in [
+            "banana",
+            "",
+            "1",
+            "1.2",
+            "1.2.3.4",
+            "v1.2.3",
+            " 1.2.3",
+            "1.2.3 ",
+            "1.2.3\n",
+            "1.2.3-beta",
+            "1.2.3+build",
+            "01.2.3",
+            "1.02.3",
+            "1.2.03",
+            "-1.2.3",
+            "+1.2.3",
+            "1..3",
+            "1.2.",
+            ".1.2",
+            "1.2.x",
+            "1,2,3",
+            "\u{ff11}.2.3",
+            "99999999999999999999.0.0",
+        ] {
+            assert!(
+                matches!(
+                    check_min_app_version(odd, "0.5.0"),
+                    Err(CatalogError::Invalid(_))
+                ),
+                "{odd:?}"
+            );
+        }
+        // A value that is not text at all: refused before the rest is read, and a stored copy
+        // with it does not parse (so it is never used).
+        for odd in [
+            serde_json::json!(5),
+            serde_json::json!(0.5),
+            serde_json::json!(true),
+            serde_json::json!([0, 5, 0]),
+            serde_json::json!({ "major": 0 }),
+        ] {
+            let mut v: serde_json::Value = serde_json::from_str(TEST_CATALOG).unwrap();
+            v["minAppVersion"] = odd.clone();
+            let json = v.to_string();
+            assert!(
+                matches!(check_needs(&json, "0.5.0"), Err(CatalogError::Invalid(_))),
+                "{odd}"
+            );
+            assert!(Catalog::parse(&json).is_err(), "{odd}");
+        }
+        // Two of them: refused, so no reader takes the one another passed over.
+        let twice = TEST_CATALOG.replacen(
+            "\"sequence\": 2,",
+            "\"sequence\": 2,\n  \"minAppVersion\": \"0.0.1\",\n  \"minAppVersion\": \"99.0.0\",",
+            1,
+        );
+        assert!(check_needs(&twice, "0.5.0").is_err());
+        assert!(Catalog::parse(&twice).is_err());
+        // This build's own version must be one as well, or no catalog that names one is taken.
+        assert!(matches!(
+            check_min_app_version("0.5.0", "0.6.0-rc.1"),
+            Err(CatalogError::Invalid(_))
+        ));
+        // The reason quotes the value escaped and cut short: it goes to the log.
+        let long = format!("1.2.3\n{}", "x".repeat(500));
+        let Err(CatalogError::Invalid(why)) = check_min_app_version(&long, "0.5.0") else {
+            panic!("not refused")
+        };
+        assert!(!why.contains('\n') && why.len() < 200, "{why}");
+    }
+
+    /// A catalog this app cannot read in other ways too (a newer schema), that names the newer
+    /// app it is for, is refused for needing that app, not as unreadable: once the signature
+    /// has verified, the version is read before the rest.
+    #[test]
+    fn a_catalog_of_a_newer_schema_says_it_needs_a_newer_app() {
+        assert!(matches!(
+            refresh_signed(NEWER_SCHEMA, NEWER_SCHEMA_SIG, "0.5.0"),
+            Err(CatalogError::NeedsNewerApp(v)) if v == "99.0.0"
+        ));
+        // To an app as new as it names, the rest is still checked.
+        assert!(matches!(
+            refresh_signed(NEWER_SCHEMA, NEWER_SCHEMA_SIG, "99.0.0"),
+            Err(CatalogError::Invalid(why)) if why.contains("schema version 2")
+        ));
+    }
+
+    /// Apps before 0.5.0 read the catalog with no `minAppVersion` field and no
+    /// `deny_unknown_fields` (the 0.0.5 copy above, field for field; 0.4.1's `Catalog` has no
+    /// `deny_unknown_fields` either), so a catalog that has the field still reads in them, and
+    /// they take it whatever it says. The guard protects 0.5.0 and later only.
+    #[test]
+    fn an_old_style_reader_ignores_min_app_version() {
+        for json in [NEEDS_NEWER, UNREADABLE_MIN] {
+            let old: v005::Catalog = serde_json::from_str(json).unwrap();
+            assert_eq!(old.schema_version, 1);
+            assert_eq!(old.sequence, 7);
+            assert_eq!(old.tiers["8"].models, ["sample-chat-q4km"]);
+            assert_eq!(old.models["sample-chat-q4km"].name, "Sample Chat 4B");
+        }
+        let c = Catalog::parse(NEEDS_NEWER).unwrap();
+        assert_eq!(c.min_app_version.as_deref(), Some("99.0.0"));
+        // Kept, and written back as it came.
+        let written = serde_json::to_value(&c).unwrap();
+        assert_eq!(written["minAppVersion"], "99.0.0");
+        assert_eq!(Catalog::parse(&written.to_string()).unwrap(), c);
+    }
+
+    /// The bundled catalog never names a newer app than the build it ships in (OD-20): the
+    /// release signs that same file for Refresh, so the release would refuse its own catalog.
+    /// The workspace's version, which the app shares, is one the guard can compare.
+    #[test]
+    fn the_bundled_catalog_needs_no_newer_app_than_its_build() {
+        assert!(version_numbers(THIS_BUILD).is_some(), "{THIS_BUILD}");
+        assert!(check_needs(BUNDLED, THIS_BUILD).is_ok());
+        assert!(Catalog::bundled().check_app_version(THIS_BUILD).is_ok());
     }
 }

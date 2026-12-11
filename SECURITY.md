@@ -50,10 +50,10 @@ built, not by the model's good behaviour:
   go, or you brought it back) is refused.
 
 **It can use permissions you already granted.** If you allowed reads in a folder and also
-allowed an action that sends data out, data can leave without a new card. To close the
-common routes, once a turn has read untrusted content, every outbound action asks again
-(decision D9). What remains is a terminal command or external tool you explicitly allowed
-with wide scope.
+allowed an action that sends data out, data can leave without a new card. In Ask first,
+once a turn has read untrusted content, every outbound action asks again (decision D9),
+which closes the common routes. What remains is a terminal command or external tool you explicitly
+allowed with wide scope. What Allow all asks is in *Allow all and Full access* below.
 
 ## Approvals
 
@@ -103,10 +103,17 @@ chat starts in, to one of two other modes. Only you can: the switch is in the ch
 and in *Settings → Permissions*, and no tool or model output can reach it.
 
 - **Allow all** (0.0.4) answers most cards for you. Deleting, throwing away work, system
-  commands, sensitive places, paying and publishing still ask, and so does sending data
-  out after the model has read outside content in the same turn. Since 0.0.6, starting
-  Claude Code, Codex or a similar coding assistant asks too, from the terminal or with the
-  Coding apps tools. It is a guard built on the command parser, not a sandbox.
+  commands, sensitive places, paying and publishing still ask. After the model has read
+  outside content in the same turn (a web page, an attachment, a tool result; a turn lasts
+  until you send your next message), going to another site in the browser, typing into a
+  web page, using tools from added servers and a command that names a network program, a
+  share, or a web address written with `://` as a word of its own (an address inside an
+  option such as `--url=https://...` is not seen) still ask.
+  It does not see what a script or a build does once it runs: a script the model wrote,
+  `npm install`, `make` or `cargo test` can still send data out without a card. Since
+  0.0.6, starting Claude Code, Codex or a similar coding assistant asks too, from the
+  terminal or with the Coding apps tools. It is a guard built on the command parser, not a
+  sandbox.
 - **Full access** (0.0.5) asks for nothing. The model can run any command, read, change,
   move and delete any file or folder on the computer (a deleted file or folder goes to the
   Trash, and the app keeps a copy of each file the model changes or deletes, so a reply's
@@ -508,7 +515,7 @@ GitHub, on Linux, Windows and macOS.
   up the models you add on Hugging Face, and Settings → Reverse engineering downloads what
   you click. 0.0.7 adds one more, also only when you ask: Models → Installed offers a
   model's image file from the file list saved when you downloaded the model, without asking
-  Hugging Face; it asks for that model's file list when you click *Look for an image file*
+  Hugging Face; it asks for that model's file list when you click *Add picture reading*
   (models downloaded before 0.0.7) or *Download the image file*, and by itself only once:
   the next time Installed shows that model after its image file couldn't be read. *Download the image file* downloads it
   like any model file (checked against its published size and checksum, saved only in the
@@ -583,6 +590,14 @@ GitHub, on Linux, Windows and macOS.
   only while the window is visible. Nothing is sent anywhere, and the model is never told
   the figures.
 - Logs stay on your computer and contain neither prompt text nor secrets.
+- **Copies of your chats before an upgrade (0.5.0).** Before an update changes how chats
+  are stored, the app may save a copy of the chat file as `app.db.before-<version>`, keeping
+  the newest two. Each copy is a whole copy of `app.db` as it was when that upgrade began:
+  your chats and everything else the app keeps in that file, but no keys. It sits in the
+  same local folder and never leaves this computer: the app sends no copy anywhere. A chat
+  you delete stays in these copies until newer copies push them out at later upgrades, so
+  deleting the app's data must delete these copies too. They sit in that folder, so removing
+  the folder removes them; deleting only `app.db` does not.
 - llama-server listens only on 127.0.0.1, on a random port, with a random key per launch.
   The sharing proxy, when you switch it on, listens only on 127.0.0.1 too, and so does the
   voice engine, Voice's own llama-server (0.3.0, see Voice below).
@@ -806,8 +821,17 @@ words go into the box for you to check; nothing is sent by itself. Recordings ar
 - **The microphone** is asked for only when you press the button or hold the keys, and let go
   as soon as the recording ends (at most 5 minutes). The app allows it only for its own main
   window's page and refuses it to anything else; your system's own switch still applies
-  (Windows: Settings > Privacy & security > Microphone; macOS asks once, with the app's
-  reason). A chat model cannot start the microphone: there is no tool for it.
+  (Windows: Settings > Privacy & security > Microphone; macOS asks, with the app's reason).
+  A chat model cannot start the microphone: there is no tool for it.
+- **On a Mac.** The app runs with macOS's hardened runtime, under which macOS refuses the
+  microphone, without asking, to a program whose signature does not declare it. The app's
+  signature declares one entitlement, the microphone (`com.apple.security.device.audio-input`),
+  and nothing else; 0.4.1 declared none, and the owner found that macOS never asked. The build
+  signs the three engines beside the app (llama-server, llama-fit-params and sd-cli) the same
+  way, though none of them uses the microphone, and macOS checks a program the app starts
+  against the app's own microphone switch: once you allow harnessUI, an engine taken over by a
+  malicious model file could listen without macOS asking. While the Mac app is ad-hoc signed,
+  macOS may ask again after each update.
 - **Nothing is written to disk.** The sound is held in memory from the press until the words
   come back, then dropped. No transcript is kept. The words stay on this computer until you
   send them as part of a message, like anything you type.
@@ -852,8 +876,16 @@ keeps no audio and no transcript.
 - **Words are sent without a check.** Unlike the mic button, which puts the words in the box for
   you to check, Talk sends what it heard. Anything said near the computer while Talk listens can
   reach the chat's model, which is a cloud company if the chat uses one. A tool the reply then
-  calls still asks as the chat's approval mode says.
+  calls still asks as the chat's approval mode says. While the chat is in Allow all or Full
+  access, where few questions or none come before a command, the panel says so in a line of its
+  own, with a button that puts the chat back in *Ask first* (0.5.0); Talk still starts in those
+  modes. Started before any chat is open, Talk has no chat to switch yet: the line then shows the
+  mode new chats start in, without the button, since the chat its first words make starts in that
+  mode.
 - **The reply's own sound.** With speakers, the microphone can hear the reply. While it plays,
   and for 300 ms after, Talk needs a louder and longer sound to start hearing, and drops a short
   sound (under 0.8 s, fewer than two words) heard then, so the reply rarely sends itself as a
   message. Headphones avoid this. Talk has not yet been tried with a real microphone.
+- **The pause setting.** *How long a pause ends my turn* (Settings → Voice, since 0.5.0) is stored
+  on this computer with Voice's other settings and holds no audio: it only sets how long Talk
+  waits in quiet before it sends what you said.

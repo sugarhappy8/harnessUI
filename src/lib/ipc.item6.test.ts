@@ -18,6 +18,7 @@ describe("0.0.6 item 6 wrappers (commands of WP10d)", () => {
       keepInMemory: "default",
       device: "default",
       thinkingLimit: "default",
+      fasterReplies: "default",
       fine: { layers: { count: 20 }, experts: "auto", kv: "computerMemory", threads: { count: 2 }, fastAttention: "off", leaveFree: { mib: 2048 } },
     };
     await offloadMeasure("/m/a.gguf", overrides);

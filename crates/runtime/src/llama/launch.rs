@@ -14,6 +14,9 @@
 //! the memory As much as fits leaves free). Nothing a user or a model types reaches the
 //! command line: every value is a fixed word or a number from a typed choice.
 //!
+//! Faster replies (0.5.0 D1) is one more typed field, [`LaunchConfig::speculation`]
+//! ([`Speculation`]): the last words of the list, none when it is off.
+//!
 //! The fit estimate before a load is [`super::fit_params`] (item 6); As much as fits still
 //! leaves the split to llama-server's own `--fit on` at load time.
 
@@ -207,6 +210,59 @@ impl FineLaunch {
     }
 }
 
+/// Faster replies (speculative decoding, 0.5.0 D1): whether the engine guesses a few words
+/// ahead and checks the guesses in one go. A wrong guess is dropped; replies only come sooner
+/// when the guesses are right, which they can be when the reply repeats text that is already in
+/// the chat (rewriting a file, summing it up). Never a number: the pinned build's own
+/// defaults are what runs (`--spec-ngram-mod-n-min`, `-n-max` and `-n-match` are not passed), so
+/// what is measured is what ships. Changing it needs a new launch ([`build_args`]).
+///
+/// JSON: `{"kind":"none"}`, `{"kind":"ngram"}`, `{"kind":"mtp","file":null}`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum Speculation {
+    /// No flag: llama.cpp's default (`none`), the launch of 0.4.1.
+    #[default]
+    None,
+    /// `--spec-type ngram-mod`: guesses from text already in the chat. No file, and about 16 MiB
+    /// of memory for its table.
+    Ngram,
+    /// `--spec-type draft-mtp` [`-md <file>`]: the model's own multi-token head. The speed-up
+    /// file (`-md`) is only for a model whose own file lacks the head (D1 step 2); nothing in
+    /// step 1 resolves to this kind.
+    Mtp {
+        /// The model's separate speed-up file, when it has one.
+        file: Option<PathBuf>,
+    },
+}
+
+impl Speculation {
+    /// The speed-up file's path, when this kind names one.
+    pub(crate) fn file(&self) -> Option<&PathBuf> {
+        match self {
+            Self::Mtp { file } => file.as_ref(),
+            Self::None | Self::Ngram => None,
+        }
+    }
+
+    /// The arguments this adds at the end of the list: none for [`Speculation::None`].
+    fn args(&self) -> Vec<String> {
+        let mut args = Vec::new();
+        match self {
+            Self::None => {}
+            Self::Ngram => args.extend(["--spec-type", "ngram-mod"].map(str::to_owned)),
+            Self::Mtp { file } => {
+                args.extend(["--spec-type", "draft-mtp"].map(str::to_owned));
+                if let Some(file) = file {
+                    args.push("-md".to_owned());
+                    args.push(file.to_string_lossy().into_owned());
+                }
+            }
+        }
+        args
+    }
+}
+
 /// Everything that varies between launches.
 ///
 /// `Debug` shows the API key as `<redacted>`, so a logged config never leaks it.
@@ -256,6 +312,10 @@ pub struct LaunchConfig {
     /// default adds nothing.
     #[serde(default)]
     pub fine: FineLaunch,
+    /// Speculative decoding (0.5.0 D1, Faster replies). Absent in a value written before:
+    /// none, which adds nothing.
+    #[serde(default)]
+    pub speculation: Speculation,
 }
 
 fn default_alias() -> String {
@@ -288,6 +348,7 @@ impl Default for LaunchConfig {
             keep_in_memory: false,
             alias: default_alias(),
             fine: FineLaunch::default(),
+            speculation: Speculation::None,
         }
     }
 }
@@ -347,6 +408,7 @@ impl std::fmt::Debug for LaunchConfig {
             .field("keep_in_memory", &self.keep_in_memory)
             .field("alias", &self.alias)
             .field("fine", &self.fine)
+            .field("speculation", &self.speculation)
             .finish()
     }
 }
@@ -395,6 +457,42 @@ pub const MAX_CTX_CHECKPOINTS: u32 = 8;
 /// Longest alias passed to `-a`.
 const MAX_ALIAS_LEN: usize = 64;
 
+/// Every flag [`build_args`] can emit. The test `every_flag_is_in_the_help_text` checks each one
+/// against the pinned build's `--help` (`tests/fixtures/llama_server_help.txt`).
+pub const LLAMA_FLAGS: &[&str] = &[
+    "--host",
+    "--port",
+    "--no-webui",
+    "--no-slots",
+    "--offline",
+    "--jinja",
+    "--cors-origins",
+    "--no-context-shift",
+    "--video-ffmpeg-dir",
+    "-a",
+    "-m",
+    "--mmproj",
+    "-c",
+    "-np",
+    "--ctx-checkpoints",
+    "--device",
+    "-ngl",
+    "--fit",
+    "-fitt",
+    "--cpu-moe",
+    "--n-cpu-moe",
+    "-nkvo",
+    "-t",
+    "-fa",
+    "-ctk",
+    "-ctv",
+    "-lm",
+    "--cache-ram",
+    "--reasoning-budget",
+    "--spec-type",
+    "-md",
+];
+
 /// The exact argument list for `cfg`:
 ///
 /// ```text
@@ -403,7 +501,14 @@ const MAX_ALIAS_LEN: usize = 64;
 /// -c C -np 1 --ctx-checkpoints N --device D <placement> [--cpu-moe | --n-cpu-moe K]
 /// [-nkvo] [-t T] [-fa on | -fa off | -fa on -ctk q8_0 -ctv q8_0] [-lm mmap+mlock]
 /// --cache-ram R [--reasoning-budget B]
+/// [--spec-type ngram-mod | --spec-type draft-mtp [-md F]]
 /// ```
+///
+/// The last line is Faster replies ([`Speculation`], 0.5.0 D1): nothing for `None`,
+/// `--spec-type ngram-mod` for `Ngram`, and `--spec-type draft-mtp` with `-md F` only when the
+/// model has a speed-up file of its own for `Mtp`. No other `--spec-*` option is passed, so the
+/// pinned build's numbers (`--spec-ngram-mod-n-min` 48, `-n-max` 64, `-n-match` 24) are the ones
+/// that run.
 ///
 /// `D` is the device, or `none` for the processor and for [`GpuUse::Off`]. The placement
 /// and its extras (item 6, section 3.1; [`placement_args`]):
@@ -505,6 +610,7 @@ pub fn build_args(cfg: &LaunchConfig) -> Vec<String> {
         args.push("--reasoning-budget".to_owned());
         args.push(budget.to_string());
     }
+    args.extend(cfg.speculation.args());
     args
 }
 
@@ -622,6 +728,7 @@ pub fn free_loopback_port() -> io::Result<u16> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::ffi::OsString;
 
     use super::*;
@@ -665,7 +772,15 @@ mod tests {
     fn old_json_reads_with_defaults() {
         let mut v = serde_json::to_value(config()).expect("json");
         let obj = v.as_object_mut().expect("object");
-        for key in ["gpu", "save_memory", "keep_in_memory", "alias"] {
+        // 0.5.0 D1: `speculation` is the newest of them; a config written by 0.4.1 has none,
+        // and reads as no speculation.
+        for key in [
+            "gpu",
+            "save_memory",
+            "keep_in_memory",
+            "alias",
+            "speculation",
+        ] {
             assert!(obj.remove(key).is_some(), "{key}");
         }
         assert!(obj.get("gpu_layers").is_none(), "no longer a field");
@@ -1054,6 +1169,368 @@ mod tests {
             }
         }
         assert_eq!(seen, 3 * 2 * 2 * 3 * 2 * 2);
+    }
+
+    /// 0.5.0 D1, Faster replies: [`Speculation`] adds its words at the very end of the list,
+    /// after `--cache-ram R [--reasoning-budget B]`, and changes nothing before them. `None`
+    /// is the launch of 0.4.1 to the word; no `--spec-*` number is ever passed, so the build's
+    /// own defaults are what runs.
+    #[test]
+    fn args_are_exact_for_every_speculation() {
+        let model = PathBuf::from("/models/mtp-m.gguf");
+        let modes: [(Speculation, Vec<&str>); 4] = [
+            (Speculation::None, vec![]),
+            (Speculation::Ngram, vec!["--spec-type", "ngram-mod"]),
+            (
+                Speculation::Mtp { file: None },
+                vec!["--spec-type", "draft-mtp"],
+            ),
+            (
+                Speculation::Mtp {
+                    file: Some(model.clone()),
+                },
+                vec!["--spec-type", "draft-mtp", "-md", "/models/mtp-m.gguf"],
+            ),
+        ];
+        // Today's exact list, whatever the other choices are (every combination of
+        // `args_are_exact_for_every_combination`'s branches that reach the tail).
+        let mut seen = 0;
+        for gpu in [GpuUse::All, GpuUse::Fit, GpuUse::Off] {
+            for save_memory in [false, true] {
+                for keep_in_memory in [false, true] {
+                    for mmproj in [false, true] {
+                        for budget in [None, Some(0), Some(-1)] {
+                            let base = LaunchConfig {
+                                gpu,
+                                save_memory,
+                                keep_in_memory,
+                                mmproj: mmproj.then(|| PathBuf::from("/models/p.gguf")),
+                                reasoning_budget: budget,
+                                ..config()
+                            };
+                            let plain = build_args(&base);
+                            assert!(
+                                !plain.iter().any(|a| a.starts_with("--spec")),
+                                "None adds no --spec word: {plain:?}"
+                            );
+                            for (speculation, words) in &modes {
+                                let cfg = LaunchConfig {
+                                    speculation: speculation.clone(),
+                                    ..base.clone()
+                                };
+                                let args = build_args(&cfg);
+                                assert_eq!(
+                                    args[..plain.len()],
+                                    plain[..],
+                                    "the arguments before are today's: {cfg:?}"
+                                );
+                                assert_eq!(args[plain.len()..], words[..], "{cfg:?}");
+                                // The newest word is last; a thinking budget comes before it.
+                                let spec_at = args.iter().filter(|a| *a == "--spec-type").count();
+                                assert_eq!(spec_at, usize::from(!words.is_empty()), "{args:?}");
+                                if budget.is_some() {
+                                    let at = args
+                                        .iter()
+                                        .position(|a| a == "--reasoning-budget")
+                                        .expect("--reasoning-budget");
+                                    assert_eq!(args[at + 2..], words[..], "{args:?}");
+                                }
+                                seen += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(seen, 3 * 2 * 2 * 2 * 3 * 4);
+        // The plain default launch is the exact list of `args_are_exact`, with nothing after
+        // --cache-ram 512; Ngram adds exactly the two words after it.
+        let default_args = build_args(&config());
+        assert_eq!(
+            default_args[default_args.len() - 2..],
+            ["--cache-ram", "512"]
+        );
+        let ngram = build_args(&LaunchConfig {
+            speculation: Speculation::Ngram,
+            ..config()
+        });
+        assert_eq!(
+            ngram[ngram.len() - 4..],
+            ["--cache-ram", "512", "--spec-type", "ngram-mod"]
+        );
+    }
+
+    /// [`Speculation`] is stored and sent as a word with a `kind` (`{"kind":"ngram"}`), and a
+    /// value without it reads as none; the model's own file of the MTP kind is a path or null.
+    #[test]
+    fn speculation_is_a_tagged_word_and_none_by_default() {
+        assert_eq!(Speculation::default(), Speculation::None);
+        assert_eq!(LaunchConfig::default().speculation, Speculation::None);
+        for (speculation, json) in [
+            (Speculation::None, serde_json::json!({"kind": "none"})),
+            (Speculation::Ngram, serde_json::json!({"kind": "ngram"})),
+            (
+                Speculation::Mtp { file: None },
+                serde_json::json!({"kind": "mtp", "file": null}),
+            ),
+            (
+                Speculation::Mtp {
+                    file: Some(PathBuf::from("/models/mtp-m.gguf")),
+                },
+                serde_json::json!({"kind": "mtp", "file": "/models/mtp-m.gguf"}),
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(&speculation).expect("json"), json);
+            let back: Speculation = serde_json::from_value(json).expect("reads");
+            assert_eq!(back, speculation);
+        }
+        // A config that names it reads it; one that does not (0.4.1) reads as none.
+        let mut v = serde_json::to_value(LaunchConfig {
+            speculation: Speculation::Ngram,
+            ..config()
+        })
+        .expect("json");
+        assert_eq!(v["speculation"], serde_json::json!({"kind": "ngram"}));
+        let back: LaunchConfig = serde_json::from_value(v.clone()).expect("reads");
+        assert_eq!(back.speculation, Speculation::Ngram);
+        v.as_object_mut().expect("object").remove("speculation");
+        let old: LaunchConfig = serde_json::from_value(v).expect("reads");
+        assert_eq!(old.speculation, Speculation::None);
+        // An MTP file of another kind than text is refused when the config is read.
+        let bad = serde_json::json!({"kind": "mtp", "file": 7});
+        assert!(serde_json::from_value::<Speculation>(bad).is_err());
+    }
+
+    /// The configurations the flag test runs [`build_args`] on: every combination of
+    /// `args_are_exact_for_every_combination`, then each Fine control choice with each card
+    /// use (on the device, where the choice has its words), then each kind of speculation. A
+    /// branch none of them reaches is not checked by that test.
+    fn configs_reaching_every_branch() -> Vec<LaunchConfig> {
+        let mut configs = Vec::new();
+        for gpu in [GpuUse::All, GpuUse::Fit, GpuUse::Off] {
+            for save_memory in [false, true] {
+                for keep_in_memory in [false, true] {
+                    for device in [Some("Vulkan0"), None, Some("")] {
+                        for mmproj in [false, true] {
+                            for budget in [None, Some(0)] {
+                                configs.push(LaunchConfig {
+                                    gpu,
+                                    save_memory,
+                                    keep_in_memory,
+                                    device: device.map(str::to_owned),
+                                    mmproj: mmproj.then(|| PathBuf::from("/models/p.gguf")),
+                                    reasoning_budget: budget,
+                                    ..config()
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let choices = [
+            FineLaunch {
+                flash_attn: FlashAttn::On,
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                flash_attn: FlashAttn::Off,
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                threads: Some(4),
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                kv_in_computer_memory: true,
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                fit_margin_mib: Some(1024),
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                experts_on_cpu: ExpertsOnCpu::All,
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                experts_on_cpu: ExpertsOnCpu::FirstLayers(3),
+                ..FineLaunch::default()
+            },
+            FineLaunch {
+                gpu_layers: Some(20),
+                ..FineLaunch::default()
+            },
+        ];
+        for gpu in [GpuUse::All, GpuUse::Fit] {
+            for fine in &choices {
+                configs.push(LaunchConfig {
+                    gpu,
+                    fine: fine.clone(),
+                    ..config()
+                });
+            }
+        }
+        // 0.5.0 D1: each kind of speculation, the MTP one with and without its own file.
+        for speculation in [
+            Speculation::Ngram,
+            Speculation::Mtp { file: None },
+            Speculation::Mtp {
+                file: Some(PathBuf::from("/models/mtp-m.gguf")),
+            },
+        ] {
+            configs.push(LaunchConfig {
+                speculation,
+                ..config()
+            });
+        }
+        configs
+    }
+
+    /// One entry of `llama-server --help`: its option names (`-h`, `--help`, `--usage`) and its
+    /// text, the entry's first line and the indented lines after it.
+    struct HelpEntry<'a> {
+        names: Vec<&'a str>,
+        text: String,
+    }
+
+    /// The entries of the help text. An entry starts with a dash in the first column and runs
+    /// on through the indented lines after it; a blank line or another unindented line ends it.
+    /// The section headers (`----- common params -----`) are entries with no name a flag has.
+    fn help_entries(help: &str) -> Vec<HelpEntry<'_>> {
+        let mut entries: Vec<HelpEntry<'_>> = Vec::new();
+        let mut open = false;
+        for line in help.lines() {
+            if line.starts_with('-') {
+                entries.push(HelpEntry {
+                    names: option_names(line),
+                    text: line.to_owned(),
+                });
+                open = true;
+            } else if open && line.starts_with(char::is_whitespace) && !line.trim().is_empty() {
+                if let Some(entry) = entries.last_mut() {
+                    entry.text.push(' ');
+                    entry.text.push_str(line.trim());
+                }
+            } else {
+                open = false;
+            }
+        }
+        entries
+    }
+
+    /// The names at the start of an entry's first line: `-h,    --help, --usage` names `-h`,
+    /// `--help` and `--usage`. The list ends at the first word that is not a name, or that no
+    /// comma follows, so a value (`N`) and the description are never names.
+    fn option_names(line: &str) -> Vec<&str> {
+        let mut names = Vec::new();
+        for word in line.split_whitespace() {
+            if !word.starts_with('-') {
+                break;
+            }
+            names.push(word.trim_end_matches(','));
+            if !word.ends_with(',') {
+                break;
+            }
+        }
+        names
+    }
+
+    /// The option names the help offers: the names of every entry whose text does not say its
+    /// argument "has been removed". The pinned engine refuses such a flag at start-up, so a flag
+    /// that is only named on such an entry is not in the help.
+    fn live_options(help: &str) -> BTreeSet<&str> {
+        help_entries(help)
+            .into_iter()
+            .filter(|entry| !entry.text.contains("has been removed"))
+            .flat_map(|entry| entry.names)
+            .collect()
+    }
+
+    /// `build_args` emits only the flags of [`LLAMA_FLAGS`], and each one is an option the
+    /// pinned build's `--help` offers (the fixture, whose first line names the build). An
+    /// option is read from its own entry, so a description that mentions a flag does not offer
+    /// it, and an entry that says the argument "has been removed" offers nothing (the engine
+    /// refuses such a flag at start-up). The configurations are those of
+    /// [`configs_reaching_every_branch`]: a flag added to `build_args` on a branch they reach
+    /// fails here until it is in the list, and a listed flag they never emit fails too. A value
+    /// is never a flag: a flag is a dash and then a letter (`-np`, `--host`), so `-1` or a path
+    /// is not one.
+    #[test]
+    fn every_flag_is_in_the_help_text() {
+        let help = include_str!("../../tests/fixtures/llama_server_help.txt");
+        assert!(
+            help.starts_with("# llama-server --help, build b12774 (171527522)"),
+            "the fixture names the pinned build on its first line"
+        );
+        let offered = live_options(help);
+        let mut emitted = BTreeSet::new();
+        for cfg in configs_reaching_every_branch() {
+            for arg in build_args(&cfg) {
+                if arg.starts_with('-')
+                    && arg
+                        .trim_start_matches('-')
+                        .starts_with(|c: char| c.is_ascii_alphabetic())
+                {
+                    emitted.insert(arg);
+                }
+            }
+        }
+        for flag in &emitted {
+            assert!(
+                offered.contains(flag.as_str()),
+                "{flag} is in build_args but the pinned --help does not offer it (no entry names \
+                 it, or its entry says it was removed)"
+            );
+        }
+        let listed: BTreeSet<String> = LLAMA_FLAGS.iter().map(|f| (*f).to_owned()).collect();
+        assert_eq!(listed.len(), LLAMA_FLAGS.len(), "a flag is listed twice");
+        assert_eq!(
+            emitted, listed,
+            "LLAMA_FLAGS is exactly the flags build_args emits"
+        );
+    }
+
+    /// The help check reads option names from entries, not from words: a flag only described
+    /// (`--ghost`), a flag only on a withdrawn entry's indented line (`--spec-ngram-mod-n-max`)
+    /// and a withdrawn flag (`--draft-max`) are not offered; every name on an entry's first line
+    /// is (`-h`, `--help` and `--usage` all are).
+    #[test]
+    fn the_help_check_reads_option_names_and_withdrawn_entries_whole() {
+        let help = r#"# llama-server --help, build test
+----- common params -----
+
+-h,    --help, --usage                  print usage and exit
+--mmproj FILE                           path to a projector (see --ghost)
+--mmproj-auto, --no-mmproj-auto         use a projector (default: on)
+--draft-max N                           the argument has been removed. use --spec-draft-n-max or
+                                        --spec-ngram-mod-n-max
+--spec-draft-n-max N                    tokens to draft (default: 3)
+--fit [on|off]                          fit the model (default: on)
+"#;
+        let offered = live_options(help);
+        for flag in [
+            "-h",
+            "--help",
+            "--usage",
+            "--mmproj",
+            "--mmproj-auto",
+            "--no-mmproj-auto",
+            "--spec-draft-n-max",
+            "--fit",
+        ] {
+            assert!(offered.contains(flag), "{flag} is not offered: {offered:?}");
+        }
+        for word in [
+            "--ghost",
+            "--draft-max",
+            "--spec-ngram-mod-n-max",
+            "FILE",
+            "N",
+            "print",
+        ] {
+            assert!(!offered.contains(word), "{word} is offered: {offered:?}");
+        }
     }
 
     /// Fine control (item 6, section 3.1): every row of the table, as the exact words

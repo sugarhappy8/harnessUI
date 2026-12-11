@@ -453,7 +453,7 @@ def main() -> int:
         # 0.0.7 (P2 review M2): Models → Installed with a model from Hugging Face asks it for
         # nothing. What it offers as an image file is what was saved when the model was
         # downloaded; a model with none saved (as if downloaded before 0.0.7, here: imported
-        # and given a repository) shows "Look for an image file", which asks only when clicked.
+        # and given a repository) shows "Add picture reading", which asks only when clicked.
         installed = s.invoke("import_model", {"path": MODEL})
         con = sqlite3.connect(home / "data" / IDENTIFIER / "app.db")
         con.execute("UPDATE models SET repo = ? WHERE id = ?", (REPO, installed["id"]))
@@ -465,10 +465,10 @@ def main() -> int:
         s.click_button("Models")
         s.wait_text("Installed", 10)
         s.click_button("Installed")
-        s.wait_text("Look for an image file", 15)
+        s.wait_text("Add picture reading", 15)
         time.sleep(2)
         s.execute("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));")
-        s.wait_for(lambda: "Look for an image file" not in s.page_text(), 10, "Models closed")
+        s.wait_for(lambda: "Add picture reading" not in s.page_text(), 10, "Models closed")
         s.click_button("Settings")
         for tab in SETTINGS_PAGES:
             settings_tab(s, tab)

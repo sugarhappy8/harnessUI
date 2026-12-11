@@ -1547,6 +1547,7 @@ pub(crate) mod tests {
                     required: true,
                     source: PartSource::Repo,
                     file: Some(file),
+                    offer: None,
                 })
                 .collect(),
             untested: false,

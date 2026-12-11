@@ -6,6 +6,11 @@
 //! - A tool error (`isError: true`) stays a result the model can read.
 //! - At most [`MAX_RESULT_BYTES`] of content is accepted from one call. Anything beyond is
 //!   discarded, including from the stored copy, and the result says so.
+//! - Pictures also count against the per-result token cap of the chat (8.4), at the estimate
+//!   the agent uses for a picture, when the model can see pictures. That is done where the
+//!   result enters the turn (`agent::turn::runner`), because the cap and the estimate live in
+//!   the `agent` crate, which depends on this one; a picture that does not fit is left out
+//!   there, with a note.
 
 use rmcp::model::{CallToolResult, ContentBlock, ResourceContents};
 use serde_json::json;

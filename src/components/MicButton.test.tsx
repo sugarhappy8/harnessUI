@@ -10,6 +10,18 @@ import { setDictateApi, setRecorderFactory, useDictate, type DictateApi } from "
 import { APACHE } from "./voice/testing/fixtures";
 import { clock, DictateLine, insertSpoken, isDictateChord, MicButton, useDictateKeys } from "./MicButton";
 
+// [0.5.0 B20.3] The one Mac check (src/lib/shortcut.ts), switched by a test.
+const platform = vi.hoisted(() => ({ mac: false }));
+vi.mock("../lib/shortcut", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../lib/shortcut")>();
+  return {
+    ...real,
+    get isMac() {
+      return platform.mac;
+    },
+  };
+});
+
 const OFFER = {
   catalogId: "qwen3-asr-0.6b-q8",
   name: "Qwen3-ASR 0.6B",
@@ -69,6 +81,7 @@ let api: { status: ReturnType<typeof vi.fn>; download: ReturnType<typeof vi.fn>;
 let recorders: { stop: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn> }[];
 
 beforeEach(() => {
+  platform.mac = false;
   api = {
     status: vi.fn(() => Promise.resolve(READY)),
     transcribe: vi.fn(() => Promise.resolve({ text: "and goodbye" })),
@@ -114,6 +127,20 @@ describe("MicButton", () => {
     expect(screen.getByText(DICTATE.checkIt)).toBeTruthy();
     expect(onSend).not.toHaveBeenCalled();
     await waitFor(() => expect(document.activeElement).toBe(box));
+  });
+
+  // [0.5.0 B20.3] The button asks the app's one Mac check, not a copy of its own.
+  it("names the keys with ⌘ on a Mac and Ctrl elsewhere", () => {
+    render(<Box />);
+    expect(screen.getByRole("button", { name: DICTATE.button.speak }).title).toBe(
+      `${DICTATE.button.speak} (Hold Ctrl Shift Space to speak)`,
+    );
+    cleanup();
+    platform.mac = true;
+    render(<Box />);
+    expect(screen.getByRole("button", { name: DICTATE.button.speak }).title).toBe(
+      `${DICTATE.button.speak} (Hold ⌘ Shift Space to speak)`,
+    );
   });
 
   it("with no speech model, says what it is and gets it in place, not in Voice", async () => {

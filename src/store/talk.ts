@@ -44,7 +44,7 @@
 import { create } from "zustand";
 import { RecorderError } from "../lib/dictate/recorder";
 import { makeListener, type Listener } from "../lib/talk/listener";
-import type { VadEvent } from "../lib/talk/vad";
+import { talkPauseVad, type VadEvent } from "../lib/talk/vad";
 import type { ErrorInfo } from "../lib/types";
 import { formatBytes } from "../lib/format";
 import { DICTATE, TALK } from "../lib/words";
@@ -94,6 +94,9 @@ export interface TalkState {
   level: number;
   /** The panel's one line: what it is doing, or why it paused. */
   line: string;
+  /** Shown in place of `line` while set (A8.1): "I didn't catch that" for `NOTICE_MS` after words
+   *  the engine made up from a short sound were dropped. Shown, never spoken; `null` otherwise. */
+  notice: string | null;
   /** What is missing while `phase` is "needs" (`[]` otherwise). */
   needs: TalkNeed[];
   /** The chat Talk talks in; `null` while off (or until a first send makes the chat). */
@@ -123,6 +126,8 @@ export const STRICT_TAIL_MS = 300;
 export const QUIET_WAIT_MS = 10_000;
 /** A transcription that has not answered after this long pauses Talk. */
 export const TURNING_TIMEOUT_MS = 60_000;
+/** "I didn't catch that" stays this long after words are dropped as made up (A8.1). */
+export const NOTICE_MS = 2_500;
 
 /** Counts Talks begun, paused and ended: an answer for an earlier count acts on nothing. */
 let epoch = 0;
@@ -134,6 +139,7 @@ let lastId = 0;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let turningTimer: ReturnType<typeof setTimeout> | null = null;
 let strictTimer: ReturnType<typeof setTimeout> | null = null;
+let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 /** The phase an approval card interrupted. */
 let before: TalkPhase | null = null;
 /** What ends Talk and what it follows, from `start()` (from off) to `end()`. */
@@ -197,14 +203,23 @@ export function normaliseWords(text: string): string {
   return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
-/** Whether words `text` heard in an utterance of `ms` are not to be sent: none, made up from a
- *  short sound, or (`strictStart`: it began under the higher bar) a short one of under two words. */
-export function dropWords(text: string, ms: number, strictStart: boolean): boolean {
+/** Why words are dropped: none heard, made up from a short sound (`HALLUCINATIONS`), or an echo
+ *  (the barge-in rule: a short sound of under two words that began under the higher bar). */
+export type DropReason = "none" | "made-up" | "echo";
+
+/** Why the words `text` heard in an utterance of `ms` are not to be sent, or `null` when they are
+ *  sent. `strictStart`: the utterance began under the higher bar. */
+export function dropReason(text: string, ms: number, strictStart: boolean): DropReason | null {
   const words = cleanWords(text);
-  if (words === "") return true;
-  if (ms < SHORT_UTTERANCE_MS && HALLUCINATIONS.includes(normaliseWords(words))) return true;
-  if (strictStart && ms < SHORT_BARGE_IN_MS && normaliseWords(words).split(" ").length < 2) return true;
-  return false;
+  if (words === "") return "none";
+  if (ms < SHORT_UTTERANCE_MS && HALLUCINATIONS.includes(normaliseWords(words))) return "made-up";
+  if (strictStart && ms < SHORT_BARGE_IN_MS && normaliseWords(words).split(" ").length < 2) return "echo";
+  return null;
+}
+
+/** Whether words `text` heard in an utterance of `ms` are not to be sent (`dropReason`). */
+export function dropWords(text: string, ms: number, strictStart: boolean): boolean {
+  return dropReason(text, ms, strictStart) !== null;
 }
 
 /** The sounds the speech engine writes for no words, as the whole of its text. */
@@ -238,6 +253,12 @@ function clearStrict(): void {
   strictTimer = null;
 }
 
+/** Takes the timer of the notice down (the state is set by whoever calls this). */
+function clearNotice(): void {
+  if (noticeTimer !== null) clearTimeout(noticeTimer);
+  noticeTimer = null;
+}
+
 function strict(on: boolean): void {
   clearStrict();
   strictOn = on;
@@ -253,6 +274,7 @@ function hear(on: boolean): void {
 function letGo(): void {
   clearIdle();
   clearStrict();
+  clearNotice();
   ctrl?.abort();
   ctrl = null;
   listener?.close();
@@ -374,7 +396,8 @@ function keepWords(chatId: number | null, words: string): void {
 }
 
 export const useTalk = create<TalkState>()((set, get) => {
-  /** Moves to `phase` with its line; listening (re)starts the 60 s without speech. */
+  /** Moves to `phase` with its line; listening (re)starts the 60 s without speech. The notice
+   *  belongs to the listening that follows a drop: any other phase takes it down (A8.1). */
   function go(phase: TalkPhase, line?: string): void {
     clearIdle();
     if (phase === "listening") {
@@ -384,7 +407,19 @@ export const useTalk = create<TalkState>()((set, get) => {
         if (epoch === mine && get().phase === "listening") pause(TALK.pausedIdle, "idle");
       }, IDLE_MS);
     }
-    set({ phase, pausedBy: null, line: line ?? lineOf(phase) });
+    const notice = phase === "listening" ? get().notice : null;
+    if (notice === null) clearNotice();
+    set({ phase, pausedBy: null, line: line ?? lineOf(phase), notice });
+  }
+
+  /** Shows `text` in place of the line for `NOTICE_MS`, on screen only (A8.1). */
+  function showNotice(text: string): void {
+    clearNotice();
+    set({ notice: text });
+    noticeTimer = setTimeout(() => {
+      noticeTimer = null;
+      set({ notice: null });
+    }, NOTICE_MS);
   }
 
   function lineOf(phase: TalkPhase): string {
@@ -422,7 +457,7 @@ export const useTalk = create<TalkState>()((set, get) => {
     // Off first, so the reading stopped here is not taken for the turn's end.
     talkFollow(false);
     if (phase !== "needs" && phase !== "checking") useReadAloud.getState().stop();
-    set({ phase: "paused", pausedBy: by, line, level: 0 });
+    set({ phase: "paused", pausedBy: by, line, level: 0, notice: null });
   }
 
   /** Listening again (or, under an approval card, once it is answered). */
@@ -512,9 +547,18 @@ export const useTalk = create<TalkState>()((set, get) => {
     talkFollow(true);
     const c = new AbortController();
     ctrl = c;
+    // [0.5.0 A8.2] Settings → Voice not read yet (the read made when the chat was drawn failed, or
+    // is still on its way): once more here, so a saved Short or Long is not forgotten. If it
+    // cannot be read, the pause is Normal and Talk listens all the same.
+    const voice = useVoice.getState();
+    if (voice.prefs === null) await voice.refreshPrefs().catch((e: unknown) => console.warn("Talk: Settings → Voice could not be read", e));
+    if (c.signal.aborted || epoch !== mine) return;
     let l: Listener;
     try {
       l = await makeListener((e) => onEvent(mine, e), {
+        // [0.5.0 A8.2] *How long a pause ends my turn*, as Settings → Voice has it now: read each
+        // time Talk starts listening, so a change is used the next time and never mid-listening.
+        vad: talkPauseVad(useVoice.getState().prefs?.talkPause ?? "normal"),
         signal: c.signal,
         onLost: (err) => {
           if (epoch === mine) pause(TALK.micFailed(micWords(err)));
@@ -596,10 +640,16 @@ export const useTalk = create<TalkState>()((set, get) => {
     if (!current()) return;
     turned();
     const ms = (audio.length / SAMPLE_RATE) * 1000;
-    if (dropWords(text, ms, strictStart)) {
+    const drop = dropReason(text, ms, strictStart);
+    if (drop !== null) {
       toListening();
       // A card that came meanwhile is waited for.
       approvalsChanged();
+      // Words the engine made up from a short sound are said on screen, not sent (A8.1). An echo
+      // drop shows nothing: the app heard its own reply, and nobody said anything to answer.
+      // The phase check: a card that came meanwhile has just taken Talk to waiting (above), and
+      // the notice must not take the card's line.
+      if (drop === "made-up" && get().phase === "listening") showNotice(TALK.notCaught);
       return;
     }
     // A card came while the words were turned into text: nothing is sent while it is open.
@@ -815,6 +865,7 @@ export const useTalk = create<TalkState>()((set, get) => {
     pausedBy: null,
     level: 0,
     line: "",
+    notice: null,
     needs: [],
     chatId: null,
 
@@ -828,7 +879,7 @@ export const useTalk = create<TalkState>()((set, get) => {
       const mine = epoch;
       letGo();
       stopNeedWatch();
-      set({ phase: "checking", pausedBy: null, line: TALK.checking, needs: [], level: 0, chatId: phase === "off" ? useApp.getState().activeChatId : get().chatId });
+      set({ phase: "checking", pausedBy: null, line: TALK.checking, needs: [], level: 0, notice: null, chatId: phase === "off" ? useApp.getState().activeChatId : get().chatId });
       const voice = useVoice.getState();
       /** The voice models, read after Settings → Voice when Voice has not read it yet, so the
        *  model the store chooses as it reads them is the saved default (and a model that arrives
@@ -860,7 +911,7 @@ export const useTalk = create<TalkState>()((set, get) => {
       stopWatching();
       talkFollow(false);
       if (phase !== "needs" && phase !== "checking" && phase !== "paused") useReadAloud.getState().stop();
-      set({ phase: "off", pausedBy: null, level: 0, line: "", needs: [], chatId: null });
+      set({ phase: "off", pausedBy: null, level: 0, line: "", notice: null, needs: [], chatId: null });
     },
 
     tap() {

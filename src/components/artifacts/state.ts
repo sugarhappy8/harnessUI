@@ -26,6 +26,12 @@ export interface Draft {
   text: string;
 }
 
+/** The artifact and version the panel shows. `version: null` is the newest. */
+export interface ArtifactSelection {
+  id: number;
+  version: number | null;
+}
+
 /** A tool waits four seconds for a report; after this long nobody is listening. */
 const REPORT_EXPIRES_MS = 8000;
 
@@ -44,6 +50,23 @@ interface ArtifactsState {
    */
   drafts: Record<number, Draft>;
   setDraft: (id: number, draft: Draft | null) => void;
+  /**
+   * The artifact and version each chat's panel has open, beside the drafts for the same
+   * reason: the Artifacts tab is drawn again from nothing after a look at another Panel tab
+   * or another chat, and when the Panel is closed and opened, and must open on the same one.
+   * A chat with no entry shows its first artifact. Kept while the app is open, not after a
+   * restart.
+   */
+  opened: Record<number, ArtifactSelection>;
+  setOpened: (chatId: number, selection: ArtifactSelection | null) => void;
+  /**
+   * The newest request to show an artifact (`focus`) that each chat's panel has dealt with,
+   * whether it showed it or left it alone for unsaved edits. `focus` is never cleared, so
+   * without this a panel drawn again would show an old request over the artifact the person
+   * had chosen since.
+   */
+  focusSeen: Record<number, number>;
+  markFocusSeen: (chatId: number, seq: number) => void;
   /** Counts the changes to each chat's artifacts, so that lists reload. */
   changes: Record<number, number>;
   /** A tool created an artifact or saved a version (the `artifact-changed` event). */
@@ -76,6 +99,15 @@ export const useArtifacts = create<ArtifactsState>((set, get) => ({
     else delete drafts[id];
     set({ drafts });
   },
+  opened: {},
+  setOpened: (chatId, selection) => {
+    const opened = { ...get().opened };
+    if (selection) opened[chatId] = selection;
+    else delete opened[chatId];
+    set({ opened });
+  },
+  focusSeen: {},
+  markFocusSeen: (chatId, seq) => set({ focusSeen: { ...get().focusSeen, [chatId]: seq } }),
   changes: {},
   noteChange: (c) => {
     const changes = { ...get().changes, [c.chatId]: (get().changes[c.chatId] ?? 0) + 1 };

@@ -593,12 +593,13 @@ mod tests {
 
     use models::gen_catalog::GenRole;
     use models::sd::setup::PartSource;
-    use models::sd::testing::{file_of, fixture};
+    use models::sd::testing::{file_of, fixture, index_of};
     use serde_json::json;
     use store::GenSource;
 
     use super::*;
     use crate::downloads::{GroupMeta, finish_gen_group};
+    use crate::dto::{SlotFile, SlotOverride};
     use crate::studio::local_cmd::tests::{
         RepoHub, bundled_lacking, gpu, hub, repo_deps, with_catalog,
     };
@@ -1439,6 +1440,161 @@ mod tests {
             (Some("flux1-dev"), "unknown")
         );
         assert_eq!(part_in(row, "diffusion")["file"], src.display().to_string());
+    }
+
+    /// The prefix of the tensor names in an Ideogram 4 file made the documented way, which is the
+    /// same for either of its two files: none. The engine's own conversion writes the source's
+    /// names unchanged, and gives the second file its prefix itself when it loads it
+    /// (`src/model_loader.cpp:405-411`).
+    const BARE: &str = "";
+
+    /// The prefix the engine gives the second file's tensors when it loads it: a file that
+    /// already carries it says it is the second file by its tensors alone.
+    const UNCOND: &str = "model.diffusion_model.uncond.";
+
+    /// A GGUF file whose header holds an Ideogram 4 transformer's tensors, no tensor data,
+    /// named under `prefix` ([`BARE`] or [`UNCOND`]).
+    fn ideogram_bytes(prefix: &str) -> Vec<u8> {
+        let names = [
+            format!("{prefix}embed_image_indicator.weight"),
+            format!("{prefix}layers.0.attention.o.weight"),
+        ];
+        let names: Vec<(&str, &[u64])> = names
+            .iter()
+            .map(|n| (n.as_str(), &[3072_u64, 3072][..]))
+            .collect();
+        file_of(&index_of(models::sd::index::FileFormat::Gguf, &names))
+    }
+
+    /// Ideogram 4's second model file (D9.2): a file chosen for it on this computer must read as
+    /// an Ideogram 4 transformer, which the second file is whether its tensors carry the prefix
+    /// the engine gives it or are named bare like the main file's (it is the same architecture),
+    /// and must not be the model's own file; else the import is refused before anything is read
+    /// through or copied. With such a file the plan can run and the import goes on.
+    #[tokio::test]
+    async fn a_chosen_second_file_must_have_the_uncond_tensors() {
+        let mut t = harness().await;
+        let main = t.outside_file("ideogram4-Q4_0.gguf", ideogram_bytes(BARE));
+        let choose = |path: &Path| SetupChoice {
+            recipe: None,
+            overrides: vec![SlotOverride {
+                role: GenRole::UncondDiffusion,
+                file: SlotFile::Disk {
+                    path: path.display().to_string(),
+                },
+            }],
+        };
+        // Alone, the plan misses its second file.
+        let e = t.import(&main, ImportMode::Copy, None).await.unwrap_err();
+        assert_eq!(
+            (e.code.as_str(), e.details.as_str()),
+            ("studio_setup_incomplete", "no file for: uncond-diffusion")
+        );
+
+        // A file that is not the second file is refused, whatever it is called: another kind of
+        // model, a file whose header does not read, the model's own file chosen again.
+        let wrong = [
+            (
+                "another kind of model, named for the second file",
+                t.outside_file("ideogram4-uncond.safetensors", fixture_bytes("sd15")),
+            ),
+            (
+                "a file that does not read",
+                t.outside_file("ideogram4-uncond.gguf", b"not a model".to_vec()),
+            ),
+            ("the model's own file", main.clone()),
+        ];
+        for (what, file) in &wrong {
+            let e = t
+                .import(&main, ImportMode::Copy, Some(choose(file)))
+                .await
+                .unwrap_err();
+            assert_eq!(e.code, "studio_not_second_file", "{what}");
+            assert_eq!(
+                e.message, "That file is not the second file Ideogram 4 needs.",
+                "{what}"
+            );
+            assert!(!e.next_step.is_empty(), "{what}");
+            assert!(
+                t.imported_files().is_empty() && t.events().is_empty(),
+                "{what}"
+            );
+            assert!(
+                t.store().list_gen_models().await.unwrap().is_empty(),
+                "{what}"
+            );
+        }
+        // The check is the same for the dialog's plan: a file for the slot that is no second
+        // file never gives a plan that can run.
+        let source = crate::studio::local_models::LocalSource::Disk {
+            path: main.display().to_string(),
+        };
+        t.refresh().await;
+        for (what, file) in &wrong {
+            let e = crate::studio::setup_cmd::setup_plan(&t.deps, &source, &choose(file))
+                .await
+                .unwrap_err();
+            assert_eq!(e.code, "studio_not_second_file", "{what}");
+        }
+
+        // An Ideogram 4 transformer is taken in either naming: its tensors under the prefix, or
+        // bare (the way the documented conversion writes both files), whatever it is called.
+        // Nothing in a bare header says which of the two it is, so a bare file with no word of
+        // `uncond` in its name is taken on the person's word.
+        let second = t.outside_file("ideogram4-uncond-Q4_0.gguf", ideogram_bytes(BARE));
+        let taken = [
+            ("bare names, a name that says uncond", second.clone()),
+            (
+                "the second file's prefix",
+                t.outside_file("second-Q4_0.gguf", ideogram_bytes(UNCOND)),
+            ),
+            (
+                "bare names, a name that says nothing",
+                t.outside_file("ideogram4-Q8_0.gguf", ideogram_bytes(BARE)),
+            ),
+        ];
+        for (what, file) in &taken {
+            let plan = crate::studio::setup_cmd::setup_plan(&t.deps, &source, &choose(file))
+                .await
+                .unwrap();
+            assert!(plan.can_download, "{what}: {plan:?}");
+        }
+
+        // The second transformer's own file is used where it is: the plan can run, and only the
+        // parts the table has fetch.
+        let plan = crate::studio::setup_cmd::setup_plan(&t.deps, &source, &choose(&second))
+            .await
+            .unwrap();
+        assert!(plan.can_download, "{plan:?}");
+        let slot = plan
+            .slots
+            .iter()
+            .find(|s| s.role == GenRole::UncondDiffusion)
+            .unwrap();
+        assert_eq!(slot.source, PartSource::Chosen);
+        let part = slot.part.as_ref().unwrap();
+        assert!(part.local && part.already_here);
+        assert_eq!(part.path, second.display().to_string());
+        let r = t
+            .import(&main, ImportMode::InPlace, Some(choose(&second)))
+            .await
+            .unwrap();
+        let group = r.download_group.expect("its companions download");
+        assert!(
+            t.rows(&group)
+                .await
+                .iter()
+                .all(|row| !row.file.contains("uncond")),
+            "the second file is used where it is"
+        );
+        t.complete(&group).await;
+        let rows = t.store().list_gen_models().await.unwrap();
+        let row = rows.iter().find(|m| m.source == GenSource::Import).unwrap();
+        assert_eq!(row.recipe_id.as_deref(), Some("ideogram4"));
+        assert_eq!(
+            part_in(row, "uncond-diffusion")["file"],
+            second.display().to_string()
+        );
     }
 
     /// A file that is not the size it was when it was checked (still being written) is

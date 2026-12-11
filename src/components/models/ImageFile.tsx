@@ -27,8 +27,8 @@ const askedOnce = new Set<string>();
  * sees images, or one whose repository is known to have none.
  *
  * What the repository offers was saved on the model's row when it was downloaded, so the row
- * asks Hugging Face for nothing (P2 review M2). For a model downloaded before 0.0.7, "Look for
- * an image file" asks when clicked; the row asks by itself only once, for a model whose image
+ * asks Hugging Face for nothing (P2 review M2). For a model downloaded before 0.0.7, "Add
+ * picture reading" asks when clicked; the row asks by itself only once, for a model whose image
  * file couldn't be read.
  */
 export function ImageFileLine(props: { model: InstalledModel; onChanged: () => void }) {
@@ -208,9 +208,13 @@ export function ImageFileLine(props: { model: InstalledModel; onChanged: () => v
           {IMAGE_FILE_WORDS.looking}
         </span>
       ) : (
-        <button key="look" type="button" onClick={() => void look()} className={link}>
-          {IMAGE_FILE_WORDS.look}
-        </button>
+        // [0.5.0 B18.2] The button, and one line under it saying what it does.
+        <div key="look" className="flex flex-col items-start gap-0.5">
+          <button type="button" onClick={() => void look()} className={link}>
+            {IMAGE_FILE_WORDS.look}
+          </button>
+          <span>{IMAGE_FILE_WORDS.lookWhy}</span>
+        </div>
       ),
     );
   }

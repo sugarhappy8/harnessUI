@@ -23,6 +23,7 @@ import type { CantRunReason, ProcessorNote, VoicePair } from "../components/voic
 import { goodAtWords, joinWords, licenseWords } from "./abilities";
 import { APP_NAME } from "./app";
 import { formatBytes, formatCount, formatEta } from "./format";
+import { isMacNow, shortcut } from "./shortcut";
 import type {
   BackendKind,
   CantOpenWhy,
@@ -266,8 +267,12 @@ export const IMAGE_FILE_WORDS = {
   download: "Download the image file",
   downloadAnother: "Download another image file",
   downloadAgain: "Download the image file again",
-  look: "Look for an image file",
-  looking: "Looking for an image file…",
+  /** [0.5.0 B18.2] The button for a model whose repository has not been asked yet. */
+  look: "Add picture reading",
+  /** [0.5.0 B18.2] While it looks: in place of the button and its line. */
+  looking: "Looking for picture reading…",
+  /** [0.5.0 B18.2] The one line under the button: what it does. */
+  lookWhy: "Looks in the model's repository for the small file that lets it read pictures.",
   noOther: "Its repository has no other image file.",
   none: "Its repository has no image file.",
   /** After the download: for the model loaded now, and for one that is not. */
@@ -294,6 +299,16 @@ export const PACK_OLDER = {
   leftover: (size: string) => `An older download from before the update still takes up ${size}.`,
   remove: "Remove the old download",
   removeLabel: (title: string) => `Remove the old ${title} download`,
+} as const;
+
+/**
+ * [0.5.0 D5.1] Settings → Local models → Backend downloads: one line under the ROCm download, in
+ * every state of that download. It repeats other people's reports on this card
+ * (docs/research/rocm-amd-runtime.md) until the owner's own measurements are in.
+ */
+export const PACKS = {
+  /** Under the ROCm row, never under CUDA's. */
+  rocmVsVulkan: "Vulkan is usually faster for replies on this card; ROCm mostly helps long prompts and Inkling 2.",
 } as const;
 
 /**
@@ -554,8 +569,14 @@ export const HELP = {
   saveMemory: "Lets the model remember more in the same memory. Answers may be slightly less accurate.",
   keepInMemory:
     "Stops the computer from moving the model out of memory, so replies don't pause after a break. Other programs get less memory. Not recommended with 16 GB or less.",
+  // [0.5.0 D1.1] Faster replies (n-gram speculation), the row after Keep the model in memory.
+  fasterReplies:
+    "Guesses the next words from text already in the chat. It can speed up rewriting a file and uses almost no extra memory. Changing it reloads the model.",
   thinking: "Longer thinking can give better answers but takes more time.",
 } as const;
+
+// [0.5.0 D1.1] Faster replies: the row's label in Settings for this model (help line: HELP.fasterReplies).
+export const FASTER_REPLIES_LABEL = "Faster replies";
 
 /** The label of the graphics setting; Macs say "Use Apple graphics" (D4). */
 export function gpuLabel(apple: boolean): string {
@@ -568,9 +589,10 @@ export function gpuHelp(apple: boolean): string {
     : "The graphics card is much faster than the processor. As much as fits puts the rest on the processor, which is slower.";
 }
 
-/** Whether this computer is a Mac (the label "Use Apple graphics"). */
+/** Whether this computer is a Mac (the label "Use Apple graphics"). Asked each time, through the
+ *  app's one Mac check (src/lib/shortcut.ts). */
 export function isAppleComputer(): boolean {
-  return typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+  return isMacNow();
 }
 
 const GIB = 1024 * 1024 * 1024;
@@ -1191,7 +1213,9 @@ export const USAGE_MENU = {
 /** Studio's place in the app: the sidebar button and the shortcut sheet. */
 export const STUDIO_NAV = {
   name: "Studio",
-  title: "Studio (Ctrl+G)",
+  /** [0.5.0 B20.3] The tab's tooltip, with its key as this computer writes it: "Studio (Ctrl+G)",
+   *  or "Studio (⌘G)" on a Mac. */
+  titleFor: (mac: boolean) => `Studio (${shortcut("Mod+G", mac)})`,
 } as const;
 
 /** The sidebar's section tabs: Chat, Studio and Voice, switched like tabs. Studio's and Voice's
@@ -1200,6 +1224,34 @@ export const SECTION_TABS = {
   label: "Sections",
   chat: "Chat",
   chatTitle: "Chat (open the chat you were in)",
+} as const;
+
+/** [0.5.0 B20.3] The sidebar's other tooltips and the search box's hint, each with its key as this
+ *  computer writes it ("New chat (Ctrl+N)", "New chat (⌘N)" on a Mac). */
+export const SIDEBAR_WORDS = {
+  newChat: (mac: boolean) => `New chat (${shortcut("Mod+N", mac)})`,
+  models: (mac: boolean) => `Models (${shortcut("Mod+M", mac)})`,
+  settings: (mac: boolean) => `Settings (${shortcut("Mod+,", mac)})`,
+  /** [0.5.0 A6] The search box's placeholder, with the number of chats when it is known: "Search
+   *  734 chats (Ctrl+K)", "Search 734 chats (⌘K)" on a Mac, "Search 1,234 chats (Ctrl+K)". */
+  search: (total: number | null, mac: boolean) =>
+    total === null
+      ? `Search chats (${shortcut("Mod+K", mac)})`
+      : `Search ${count(total)} ${total === 1 ? "chat" : "chats"} (${shortcut("Mod+K", mac)})`,
+  /** [0.5.0 A6] The row at the end of a full chat list: it loads 200 older chats. */
+  showOlder: "Show older chats",
+} as const;
+
+// 0.5.0 (E2.1), changed in 0.6.0 (E2.5): the delete question in the chat list.
+export const DELETE_CHAT = {
+  title: "Delete this chat?",
+  /** What goes and what stays: the messages go, and the audit log keeps the record of each tool
+   *  the chat used, with what each tool was given. */
+  body:
+    "Its messages are removed from this computer. The audit log in Settings keeps a record of every tool this chat used, including what each tool was given. This cannot be undone.",
+  cancel: "Cancel",
+  /** Stays "Delete" in 0.5.0: the chat tests find the button by that name. */
+  confirm: "Delete",
 } as const;
 
 /** The sidebar button's name, with how many runs are working ("Studio (2 working)"). */
@@ -1970,9 +2022,16 @@ export const CHAT_WORDS = {
       ? `The reply is waiting for your approval: ${what}. The question is at the end of the chat.`
       : `The reply is waiting for ${n} approvals. The newest is ${what}. The questions are at the end of the chat.`;
   },
-  /** [R2-23] Read before each message's text, for a screen reader: who wrote it. */
+  /** [R2-23] Read before each message's text, for a screen reader: who wrote it. [0.5.0 A5] Each
+   *  is a level-2 heading, so the heading keys of a screen reader jump from message to message. */
   you: "You",
   app: APP_NAME,
+  /** [0.5.0 A5] The hidden status line, said once, politely, when this chat's own reply ends: how
+   *  it ended, by the newest reply's own status and error. Opening another chat says nothing. */
+  statusFinished: "Reply finished.",
+  statusStopped: "Reply stopped.",
+  statusCutOff: "Reply cut off.",
+  statusError: (message: string) => `Error: ${message}`,
   /** [R2-21] The names of the blocks that scroll, which the keyboard can reach and scroll. */
   code: "Code",
   /** [WW4] A code block's name with its fence's language, as its head line shows it ("Code,
@@ -1982,8 +2041,9 @@ export const CHAT_WORDS = {
   /** An approval card's action as the app will run it. */
   action: "The action in full",
   /** [WW5 Q-1] The button at the start of the chat's top bar while the chat list is folded: its
-   *  name and tooltip, with the shortcut that does the same (written as the sidebar's are). */
-  showChats: "Show chats (Ctrl+B)",
+   *  name and tooltip, with the shortcut that does the same (written as the sidebar's are).
+   *  [0.5.0 B20.3] A function of the computer: "Show chats (Ctrl+B)", "Show chats (⌘B)" on a Mac. */
+  showChatsFor: (mac: boolean) => `Show chats (${shortcut("Mod+B", mac)})`,
   /** [0.4.0 A3] Above the message box when the chat's model is not the one loaded. */
   modelGate: {
     group: "Model for this chat",
@@ -1998,6 +2058,9 @@ export const CHAT_WORDS = {
   notLoadedBox: (name: string) => `${name} is not loaded. Use a button above.`,
   /** [0.4.0 A3] The visible word on the Regenerate button. */
   regenerate: "Regenerate",
+  /** [0.5.0 A3.2] The visible word on the Continue button under the newest reply that was cut off
+   *  part-way (and on the chat's own step-limit notice): it asks the model for the rest. */
+  continue: "Continue",
   /** [0.4.0 A3] What the memory errors offer besides Model settings. */
   tooLong: {
     summarise: "Summarise and continue in a new chat",
@@ -2013,6 +2076,14 @@ export const CHAT_WORDS = {
    *  chat's search (`carry_over.rs`, tested word for word). */
   carriedNote: (title: string) =>
     `This chat carries on from “${title}”. The earlier messages were summarised.`,
+} as const;
+
+/** [0.5.0 A7] The line above the message box while a model's server has turned down the tools of
+ *  the connected servers (the app remembers it until it quits, so each reply does not ask again),
+ *  and its button, which makes the next reply ask with them once more. */
+export const TOOLS_REFUSED = {
+  line: "This model's server turned down the tools from your connected servers, so they are off for this model until you quit or try again.",
+  again: "Try tools again",
 } as const;
 
 /** [0.4.0 A2] The kinds of tool a card has an icon for. The first 14 are exactly the `group`
@@ -2382,6 +2453,29 @@ export const STUDIO_VIEWER_KEYS = {
     ["Space", "Play or pause a video"],
     ["Esc", "Close the viewer (never stops a Studio job)"],
   ] as const satisfies readonly (readonly [string, string])[],
+} as const;
+
+/** [0.5.0 B20.3] The shortcut sheet's group headings (the fifth, In Studio's viewer, is
+ *  STUDIO_VIEWER_KEYS.title) and the rows the sheet gained: what Enter does in Studio's box,
+ *  what Ctrl or ⌘ with Enter does in Voice's, and what Esc does in Talk. The keys themselves are
+ *  written by shortcutKeys() (src/lib/shortcut.ts), so no word here holds one. */
+export const SHORTCUT_WORDS = {
+  groups: { anywhere: "Anywhere", chat: "Chat", studio: "Studio", voice: "Voice and Talk" },
+  studioCreate: "Create a picture or video",
+  voiceClip: "Make the clip",
+  talkEnd: "End Talk",
+} as const;
+
+// 0.5.0 (E1.2): Settings → General → Text size, and the zoom keys in the Shortcuts dialog. E1.1
+// wrote `keys`, the words of the sheet's three rows; E1.2 adds the Settings words to this block.
+// The sheet writes the keys themselves with shortcutKeys() (src/lib/shortcut.ts), so none of
+// these holds one.
+export const TEXT_SIZE = {
+  keys: {
+    bigger: "Make text bigger",
+    smaller: "Make text smaller",
+    normal: "Normal text size",
+  },
 } as const;
 
 /** Settings → Studio (Task B10): the local block first, then the gallery, cloud spending and
@@ -3224,6 +3318,18 @@ export const INSTALLED_STUDIO_LINE = {
   manage: "Manage in Studio",
 } as const;
 
+/** [0.5.0 B18] Models → Installed: a row is titled by the model's name, with what it can do beside
+ *  its size, and the file's own facts (file name, repository, quantization, exact token count)
+ *  under a *Details* fold. `addFile` is the import button's label, which B18.2 puts in place of
+ *  "Import a GGUF file…". */
+export const INSTALLED_WORDS = {
+  addFile: "Add a model file…",
+  details: "Details",
+  /** The badge beside the size: how much the model can keep in mind, in words ("remembers about
+   *  6,000 words"). The exact count is under Details. */
+  remembers: (tokens: number) => `remembers about ${count(aboutWords(tokens))} words`,
+} as const;
+
 /** What an endpoint card says it can do (Settings → Endpoints, 0.1.0): "Chat · Pictures ·
  *  Video" for OpenRouter, "Chat · Pictures" for OpenAI, "Chat" for the others. */
 export function abilitiesWords(media: { image: boolean; video: boolean } | undefined): string {
@@ -3238,7 +3344,9 @@ export function abilitiesWords(media: { image: boolean; video: boolean } | undef
 /** Voice's place in the app: the sidebar button and the shortcut sheet. */
 export const VOICE_NAV = {
   name: "Voice",
-  title: "Voice (Ctrl+J)",
+  /** [0.5.0 B20.3] The tab's tooltip, with its key as this computer writes it: "Voice (Ctrl+J)",
+   *  or "Voice (⌘J)" on a Mac. */
+  titleFor: (mac: boolean) => `Voice (${shortcut("Mod+J", mac)})`,
 } as const;
 
 /** Models → Browse (0.4.0): what it leads with, and what a search row says about a model it has
@@ -3837,6 +3945,14 @@ export const VOICE_SETTINGS = {
   count: (n: number) => (n === 0 ? VOICE.voices.none : n === 1 ? "1 voice" : `${n} voices`),
   manage: VOICE.picker.manage,
   make: VOICE.picker.make,
+  // [0.5.0 A8.2] *How long a pause ends my turn*: how long Talk waits in quiet before it sends what
+  // was said. A section of its own, named as the panel is (`TALK.panel`).
+  talk: "Talk",
+  talkPause: "How long a pause ends my turn",
+  talkPauseHint: "Short sends sooner; Long waits for you to think.",
+  talkPauseShort: "Short",
+  talkPauseNormal: "Normal",
+  talkPauseLong: "Long",
 } as const;
 
 /** Speaking instead of typing (0.4.0, roadmap B2): the microphone button in the chat box and in
@@ -3950,12 +4066,31 @@ export const CRASH = {
   },
 } as const;
 
+// 0.5.0 (E10.1): Copy details, in the crash box's Details and in the error banner. "Copied" shows
+// for 1.5 seconds after the text is on the clipboard.
+export const COPY_DETAILS = {
+  label: "Copy details",
+  done: "Copied",
+} as const;
+
 // 0.4.0 (A5): Settings -> General -> Notifications. The system notices themselves are made in
 // Rust (src-tauri/src/attention.rs) and never reach the page.
 export const NOTIFY_WORDS = {
   heading: "Notifications",
   label: "Tell me when something finishes",
   help: "While harnessUI is behind other windows, a small notice says when a picture, a video or a download is ready, and when something is waiting for your approval. The notice never shows your chats, prompts or file names. Nothing is sent anywhere.",
+} as const;
+
+// 0.5.0 (E8.3): Settings -> Browser, when the browser downloaded for the agent is older than the one
+// this app comes with (a Mac only: that is where the download is offered). The line gives both
+// version numbers; one button downloads the new one, the old one is removed once that has finished
+// and no browser is running.
+export const OLD_BROWSER = {
+  line: (installed: string, pinned: string) =>
+    `The agent's browser is out of date (version ${installed}; this app comes with ${pinned}).`,
+  download: "Download the new version",
+  downloading: "Downloading…",
+  done: "The new browser is ready.",
 } as const;
 
 /** The terminal card's button that ends one command (0.4.0 A6). */
@@ -4056,6 +4191,9 @@ export const TALK = {
   thinking: "Thinking...",
   speaking: "Speaking",
   waiting: "Waiting for you to answer on screen",
+  /** [0.5.0 A8.1] Shown in place of the line for 2.5 s when Talk dropped words it heard as likely
+   *  made up (store/talk.ts). Shown on screen, never spoken. */
+  notCaught: "I didn't catch that",
   paused: "Paused. Tap the circle to talk again.",
   /** After 60 seconds with nothing said: the microphone is let go. */
   pausedIdle: "Paused. Tap the circle to talk again.",
@@ -4105,4 +4243,11 @@ export const TALK = {
   load: "Load",
   chooseOrLoad: "Choose or load a model",
   openVoice: "Open Voice",
+  /** [0.5.0 A10] Under the Talk panel's line while the chat is in Full access: Talk sends what it
+   *  hears without a check, and nothing asks before a command runs. */
+  fullAccessWarning: "Full access is on: what Talk hears can run commands without asking.",
+  /** [0.5.0 A10] Under the Talk panel's line while the chat is in Allow all. */
+  allowAllWarning: "Allow all is on: what Talk hears can change files and run most commands without asking.",
+  /** [0.5.0 A10] The button beside either warning: puts this chat back in Ask first. */
+  askFirstHere: "Ask first for this chat",
 } as const;

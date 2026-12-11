@@ -3,7 +3,9 @@
 
 The macOS build itself needs a Mac. These tests check what does not: how the lock file
 turns into two builds, the file names Tauri expects, how `otool` output is read, and a
-dry run of the whole macOS command with stand-ins for git, cmake, lipo and otool.
+dry run of the whole macOS command, and of the check of a built app bundle (its programs'
+processors and libraries, and the app's entitlements), with stand-ins for git, cmake, lipo,
+otool, arch and codesign.
 
     python3 scripts/fetch_llama_test.py
 
@@ -13,6 +15,8 @@ Standard library only.
 import copy
 import json
 import os
+import plistlib
+import shutil
 import stat
 import sys
 import tempfile
@@ -132,6 +136,24 @@ fi
 shift
 exec "$@"
 """
+
+# `codesign -d --entitlements - --xml <app>` prints the entitlements of the app's own program as
+# an XML plist, and prints nothing for a program signed without any (the 0.4.1 Mac app). The
+# stand-in prints the file FAKE_ENTITLEMENTS names, or nothing when it is empty; FAKE_UNSIGNED
+# answers as codesign does for a program with no signature at all.
+FAKE_CODESIGN = """#!/bin/sh
+echo "codesign $*" >> "$FAKE_LOG"
+for last; do :; done
+if [ -n "$FAKE_UNSIGNED" ]; then
+  echo "$last: code object is not signed at all" >&2
+  exit 1
+fi
+if [ -n "$FAKE_ENTITLEMENTS" ]; then
+  cat "$FAKE_ENTITLEMENTS"
+fi
+exit 0
+"""
+MICROPHONE = "com.apple.security.device.audio-input"
 
 
 class VulkanRuntime(unittest.TestCase):
@@ -367,7 +389,10 @@ class DryRun(unittest.TestCase):
         self.root = Path(self.tmp.name)
         tools = self.root / "tools"
         tools.mkdir()
-        stand_ins = (("git", FAKE_GIT), ("cmake", FAKE_CMAKE), ("lipo", FAKE_LIPO), ("otool", FAKE_OTOOL), ("arch", FAKE_ARCH))
+        stand_ins = (
+            ("git", FAKE_GIT), ("cmake", FAKE_CMAKE), ("lipo", FAKE_LIPO), ("otool", FAKE_OTOOL), ("arch", FAKE_ARCH),
+            ("codesign", FAKE_CODESIGN),
+        )
         for name, text in stand_ins:
             tool = tools / name
             tool.write_text(text, encoding="utf-8")
@@ -377,6 +402,8 @@ class DryRun(unittest.TestCase):
         os.environ["PATH"] = f"{tools}{os.pathsep}{os.environ['PATH']}"
         os.environ["FAKE_LOG"] = str(self.log)
         os.environ["FAKE_COMMIT"] = fetch_llama.LOCK["llama_cpp"]["commit"]
+        # By default the app is signed as the repository's entitlements file says.
+        os.environ["FAKE_ENTITLEMENTS"] = str(REPO / "src-tauri" / "entitlements.plist")
         fetch_llama.ROOT = self.root
         fetch_llama.CACHE = self.root / "cache"
         fetch_llama.platform.machine = lambda: "x86_64"
@@ -471,12 +498,55 @@ class DryRun(unittest.TestCase):
         folder.mkdir(parents=True)
         for name, archs in programs.items():
             (folder / name).write_text(f"#!/bin/sh\n# archs: {archs}\n", encoding="utf-8")
+        # The check reads the entitlements the app should carry from the repository it runs in.
+        config = self.root / "src-tauri"
+        config.mkdir(exist_ok=True)
+        shutil.copyfile(REPO / "src-tauri" / "entitlements.plist", config / "entitlements.plist")
         return self.root / "Demo.app"
 
-    def test_app_check_passes_a_universal_bundle(self):
+    def universal_app(self):
         both = "arm64 x86_64"
-        fetch_llama.check_macos_app(self.app({"Demo": both, "llama-server": both, "llama-fit-params": both, "sd-cli": both}))
+        return self.app({"Demo": both, "llama-server": both, "llama-fit-params": both, "sd-cli": both})
+
+    def test_app_check_passes_a_universal_bundle(self):
+        app = self.universal_app()
+        fetch_llama.check_macos_app(app)
         self.assertEqual(len([c for c in self.commands() if c.startswith("otool -arch") and " -L " in c]), 8)
+        self.assertIn(f"codesign -d --entitlements - --xml {app}", self.commands())
+
+    def test_app_check_fails_an_app_signed_without_the_microphone_entitlement(self):
+        # The 0.4.1 Mac app: the hardened runtime and no entitlements, so macOS refused the
+        # microphone without asking, and nothing in the build noticed.
+        os.environ["FAKE_ENTITLEMENTS"] = ""
+        with self.assertRaises(SystemExit) as raised:
+            fetch_llama.check_macos_app(self.universal_app())
+        self.assertIn("Demo.app is not signed with the entitlements of src-tauri/entitlements.plist", str(raised.exception))
+        self.assertIn(f"missing {MICROPHONE}", str(raised.exception))
+
+    def test_app_check_fails_an_app_with_an_entitlement_the_file_does_not_ask_for(self):
+        signed = self.root / "signed.plist"
+        with signed.open("wb") as f:
+            plistlib.dump({MICROPHONE: True, "com.apple.security.device.camera": True}, f)
+        os.environ["FAKE_ENTITLEMENTS"] = str(signed)
+        with self.assertRaises(SystemExit) as raised:
+            fetch_llama.check_macos_app(self.universal_app())
+        self.assertIn("extra com.apple.security.device.camera", str(raised.exception))
+        self.assertNotIn("missing", str(raised.exception))
+
+    def test_app_check_fails_an_app_whose_microphone_entitlement_is_off(self):
+        signed = self.root / "signed.plist"
+        with signed.open("wb") as f:
+            plistlib.dump({MICROPHONE: False}, f)
+        os.environ["FAKE_ENTITLEMENTS"] = str(signed)
+        with self.assertRaises(SystemExit) as raised:
+            fetch_llama.check_macos_app(self.universal_app())
+        self.assertIn(f"missing {MICROPHONE}", str(raised.exception))
+
+    def test_app_check_fails_an_unsigned_app(self):
+        os.environ["FAKE_UNSIGNED"] = "1"
+        with self.assertRaises(SystemExit) as raised:
+            fetch_llama.check_macos_app(self.universal_app())
+        self.assertIn("code object is not signed at all", str(raised.exception))
 
     def test_app_check_fails_a_one_processor_program(self):
         both = "arm64 x86_64"

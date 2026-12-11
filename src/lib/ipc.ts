@@ -79,7 +79,12 @@ export function isTauri(): boolean {
 export const appInfo = () => invoke<AppInfo>("app_info");
 
 // Chats
-export const listChats = (query: string | null) => invoke<ChatSummary[]>("list_chats", { query });
+/** The most recent chats, or the chats a search finds. [0.5.0 A6] `limit` is how many of them to
+ *  list (the app lists 500 when it is left out); a search is called without it. */
+export const listChats = (query: string | null, limit?: number) =>
+  invoke<ChatSummary[]>("list_chats", limit === undefined ? { query } : { query, limit });
+/** [0.5.0 A6] How many chats there are in all, the archived ones left out: the search box says it. */
+export const countChats = () => invoke<number>("count_chats");
 export const createChat = (modelRef: string | null) => invoke<Chat>("create_chat", { modelRef });
 export const getChat = (chatId: number) => invoke<ChatDetail>("get_chat", { chatId });
 export const renameChat = (chatId: number, title: string) =>
@@ -256,6 +261,17 @@ export const saveProvider = (p: {
 }) => invoke<Provider>("save_provider", { provider: p });
 export const deleteProvider = (id: number) => invoke<void>("delete_provider", { id });
 export const testProvider = (id: number) => invoke<ModelOption[]>("test_provider", { id });
+/** [0.5.0 A7] The models (as model references) whose server turned down the tools of connected servers
+ *  since the app started. The app keeps the list in memory only, and sends `tools-refusal-changed`
+ *  with the list as it is now whenever it changes. */
+export const toolsRefusedModels = () => invoke<string[]>("tools_refused_models");
+/** [0.5.0 A7] "Try tools again": the next reply for this model asks with the tools of connected servers once more. */
+export const toolsRefusalForget = (modelRef: string) => invoke<void>("tools_refusal_forget", { modelRef });
+/** [0.5.0 A7] Sent each time that list changes (a reply found a server turning the tools down,
+ *  *Try tools again*, an endpoint saved or deleted): the list as it is now, in order. */
+export function onToolsRefusalChanged(handler: (models: string[]) => void): Promise<UnlistenFn> {
+  return listen<string[]>("tools-refusal-changed", (e) => handler(e.payload));
+}
 
 // Settings
 export const getSetting = <T>(key: string) => invoke<T | null>("get_setting", { key });

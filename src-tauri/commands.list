@@ -1,5 +1,6 @@
 app_info
 list_chats
+count_chats
 create_chat
 get_chat
 rename_chat
@@ -27,6 +28,8 @@ list_providers
 save_provider
 delete_provider
 test_provider
+tools_refused_models
+tools_refusal_forget
 get_search_settings
 set_search_settings
 set_search_key

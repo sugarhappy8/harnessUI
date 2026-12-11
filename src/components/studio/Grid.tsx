@@ -170,11 +170,13 @@ export function Grid(props: { onOpen(outputId: string): void }) {
           </button>
         )}
       </div>
+      {/* [0.5.0 E1.1] In a short window (under 28rem) the bar scrolls with the tiles: held at the
+          top it covered the strip of them that showed, and a tile's box could not be reached. */}
       {selecting && (
         <div
           role="toolbar"
           aria-label={STUDIO_RESULTS.selection}
-          className="enter sticky top-2 z-10 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2 shadow-float"
+          className="enter sticky top-2 z-10 [@media(max-height:28rem)]:static flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2 shadow-float"
         >
           <span className="mr-auto text-sm font-medium tabular-nums">{STUDIO_RESULTS.selected(chosen.length)}</span>
           {chosen.length > 0 && (

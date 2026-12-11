@@ -51,7 +51,7 @@ const { noticeText, setDictateApi, useDictate } = await import("./dictate");
 const { useStudio } = await import("./studio");
 const { useVoice } = await import("./voice");
 const { useReadAloud } = await import("./readAloud");
-const { cleanWords, HALLUCINATIONS, IDLE_MS, QUIET_WAIT_MS, STRICT_TAIL_MS, TURNING_TIMEOUT_MS, useTalk } = await import("./talk");
+const { cleanWords, HALLUCINATIONS, IDLE_MS, NOTICE_MS, QUIET_WAIT_MS, STRICT_TAIL_MS, TURNING_TIMEOUT_MS, useTalk } = await import("./talk");
 const { draftOf, editDraft, useDrafts } = await import("./drafts");
 
 const OFFER = {
@@ -416,6 +416,176 @@ describe("what a short sound makes up", () => {
     await talk();
     await utter("Yes", 0.5);
     expect(send).toHaveBeenCalledWith("Yes");
+  });
+});
+
+describe("what Talk says when it drops words (A8.1)", () => {
+  it("shows I didn't catch that when words are dropped", async () => {
+    await talk();
+    await utter("Okay.", 0.9);
+    expect(send).not.toHaveBeenCalled();
+    expect(useTalk.getState()).toMatchObject({ phase: "listening", line: TALK.listening, notice: TALK.notCaught });
+    vi.advanceTimersByTime(2_499);
+    expect(useTalk.getState().notice).toBe(TALK.notCaught);
+    vi.advanceTimersByTime(1);
+    expect(useTalk.getState()).toMatchObject({ phase: "listening", line: TALK.listening, notice: null });
+  });
+
+  it("shows nothing new for a sound with no words", async () => {
+    await talk();
+    await utter("", 2);
+    await utter("[BLANK_AUDIO]", 0.9);
+    expect(useTalk.getState().notice).toBeNull();
+    // The engine's "nothing heard" answer: back to listening, nothing shown, nothing sent.
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(0.6) });
+    await flush();
+    asked[asked.length - 1]!.refuse(NOTHING_HEARD);
+    await flush();
+    expect(useTalk.getState()).toMatchObject({ phase: "listening", notice: null });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("an echo drop (a short sound of one word over the reply) shows nothing new: the app heard itself", async () => {
+    await untilSpeaking();
+    useApp.setState({ generation: null });
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(0.5) });
+    await flush();
+    asked[1]!.answer("Right.");
+    await flush();
+    expect(phase()).toBe("listening");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(useTalk.getState().notice).toBeNull();
+  });
+
+  it("the notice gives way at once when someone speaks, and goes when Talk ends", async () => {
+    await talk();
+    await utter("Okay.", 0.9);
+    expect(useTalk.getState().notice).toBe(TALK.notCaught);
+    fake().emit({ type: "start" });
+    expect(useTalk.getState()).toMatchObject({ phase: "hearing", line: TALK.hearing, notice: null });
+    fake().emit({ type: "cancel" });
+    await utter("Okay.", 0.9);
+    expect(useTalk.getState().notice).toBe(TALK.notCaught);
+    useTalk.getState().end();
+    expect(useTalk.getState()).toMatchObject({ phase: "off", notice: null });
+    vi.advanceTimersByTime(NOTICE_MS);
+    expect(useTalk.getState().notice).toBeNull();
+  });
+
+  it("a card that comes while the words are turned into text: waiting with its line, no notice, then listening with none", async () => {
+    await talk();
+    fake().emit({ type: "start" });
+    fake().emit({ type: "end", audio: audio(0.9) });
+    await flush();
+    useApp.getState().addApproval(approval("a1", 1));
+    expect(phase()).toBe("turning");
+    asked[0]!.answer("Okay.");
+    await flush();
+    // The words are dropped as made up, but the card has taken Talk to waiting: its line stays.
+    expect(useTalk.getState()).toMatchObject({ phase: "waiting", line: TALK.waiting, notice: null });
+    vi.advanceTimersByTime(NOTICE_MS);
+    expect(useTalk.getState().notice).toBeNull();
+    useApp.getState().removeApproval("a1");
+    expect(useTalk.getState()).toMatchObject({ phase: "listening", line: TALK.listening, notice: null });
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
+// [0.5.0 A8.2] *How long a pause ends my turn* (Settings → Voice) is read when Talk opens the
+// microphone: the detector is made with the pause's end timings (`talkPauseVad`).
+describe("the pause that ends a turn (A8.2)", () => {
+  it("starts listening with the chosen pause", async () => {
+    useVoice.setState({ prefs: { ...PREFS, talkPause: "long" } });
+    await talk();
+    expect(fakes).toHaveLength(1);
+    expect(fake().opts.vad).toEqual({ endMs: 1400, endWindowMs: 1500 });
+  });
+
+  it("gives Short its own timings, and Normal none, so the detector's own stay", async () => {
+    useVoice.setState({ prefs: { ...PREFS, talkPause: "short" } });
+    await talk();
+    expect(fake().opts.vad).toEqual({ endMs: 600, endWindowMs: 700 });
+    useTalk.getState().end();
+    useVoice.setState({ prefs: { ...PREFS, talkPause: "normal" } });
+    await talk();
+    expect(fakes).toHaveLength(2);
+    expect(fake().opts.vad).toEqual({});
+  });
+
+  it("reads Settings → Voice when they have not been read, so the saved choice is used", async () => {
+    // Voice's models were read, its settings were not (the read made when the chat was drawn
+    // failed): Talk reads them itself before it listens.
+    vi.mocked(voiceApi.voicePrefs).mockClear();
+    vi.mocked(voiceApi.voicePrefs).mockResolvedValue({ ...PREFS, talkPause: "long" });
+    expect(useVoice.getState().prefs).toBeNull();
+    await talk();
+    expect(voiceApi.voicePrefs).toHaveBeenCalledTimes(1);
+    expect(useVoice.getState().prefs?.talkPause).toBe("long");
+    expect(fake().opts.vad).toEqual({ endMs: 1400, endWindowMs: 1500 });
+  });
+
+  it("does not read Settings → Voice again when they have been read", async () => {
+    useVoice.setState({ prefs: { ...PREFS, talkPause: "short" } });
+    vi.mocked(voiceApi.voicePrefs).mockClear();
+    await talk();
+    expect(voiceApi.voicePrefs).not.toHaveBeenCalled();
+    expect(fake().opts.vad).toEqual({ endMs: 600, endWindowMs: 700 });
+  });
+
+  it("uses the normal pause, and still listens, when Settings → Voice cannot be read", async () => {
+    vi.mocked(voiceApi.voicePrefs).mockClear();
+    vi.mocked(voiceApi.voicePrefs).mockRejectedValue(new Error("the settings could not be read"));
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      await talk();
+      expect(voiceApi.voicePrefs).toHaveBeenCalledTimes(1);
+      expect(useVoice.getState().prefs).toBeNull();
+      expect(fake().opts.vad).toEqual({});
+      expect(warned).toHaveBeenCalledTimes(1);
+    } finally {
+      warned.mockRestore();
+    }
+  });
+
+  it("opens no microphone for a Talk that ended while Settings → Voice was being read", async () => {
+    let answer!: (prefs: typeof PREFS) => void;
+    vi.mocked(voiceApi.voicePrefs).mockReturnValue(new Promise<typeof PREFS>((resolve) => (answer = resolve)));
+    const started = useTalk.getState().start();
+    await flush();
+    expect(phase()).toBe("checking");
+    useTalk.getState().end();
+    answer({ ...PREFS, talkPause: "long" });
+    await started;
+    await flush();
+    expect(phase()).toBe("off");
+    expect(fakes).toHaveLength(0);
+  });
+
+  it("uses the normal pause for saved settings that name none (an older build's)", async () => {
+    const { talkPause, ...old } = PREFS;
+    void talkPause;
+    useVoice.setState({ prefs: old as typeof PREFS });
+    await talk();
+    expect(fake().opts.vad).toEqual({});
+  });
+
+  it("uses a choice made since the next time it starts listening, not before", async () => {
+    useVoice.setState({ prefs: { ...PREFS, talkPause: "short" } });
+    await talk();
+    useVoice.setState({ prefs: { ...PREFS, talkPause: "long" } });
+    // The listener Talk has is the one it made: nothing is made again by the change.
+    expect(fakes).toHaveLength(1);
+    expect(fake().opts.vad).toEqual({ endMs: 600, endWindowMs: 700 });
+    // Paused for 60 s of silence, then started again from the circle.
+    vi.advanceTimersByTime(IDLE_MS);
+    expect(phase()).toBe("paused");
+    useTalk.getState().tap();
+    await flush();
+    expect(phase()).toBe("listening");
+    expect(fakes).toHaveLength(2);
+    expect(fake().opts.vad).toEqual({ endMs: 1400, endWindowMs: 1500 });
   });
 });
 

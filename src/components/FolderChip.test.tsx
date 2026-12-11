@@ -596,6 +596,9 @@ describe("FolderChip", () => {
     await show();
     const menu = await openMenu();
     await choose(menu, "Make /tmp/scratch the working folder");
+    // Radix gives the focus back to the chip a turn after its menu closes. A Tools panel opened
+    // before that turn takes the focus move as an outside click and closes, so wait for it.
+    await waitFor(() => expect(document.activeElement).toBe(chip()));
     await act(async () => {
       fireEvent.click(screen.getByTitle("Tools for this chat"));
     });

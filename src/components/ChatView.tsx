@@ -1,6 +1,7 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Brain, ChevronRight, FileText, PanelLeft, PanelRight } from "lucide-react";
 import * as ipc from "../lib/ipc";
+import { isMac } from "../lib/shortcut";
 import { aboutWords, CANT_OPEN, CHAT_WORDS, COMPOSER_WORDS, retryCanWork, switchWaitingReason } from "../lib/words";
 import { NO_REPLY, useApp, toErrorInfo, turnChatId } from "../store/app";
 import { followReplies } from "../store/readAloud";
@@ -14,6 +15,7 @@ import { RuntimeIndicator } from "./RuntimeIndicator";
 import { UsageLine } from "./UsageLine";
 import { MEMORY_ERRORS, MemoryErrorActions, ModelSettingsAction } from "./MemoryErrorActions";
 import { ModelGate, modelLabel } from "./ModelGate";
+import { ToolsRefusedLine } from "./ToolsRefusedLine";
 import { SystemPromptDialog } from "./SystemPromptDialog";
 import { ErrorBanner } from "./ErrorBanner";
 import { ToolCallCard, type ToolCallView } from "./ToolCallCard";
@@ -59,14 +61,17 @@ export function replyModelName(modelRef: string | null, options: ModelOption[]):
  *  screen reader) and, when the stored reply says which model wrote it, that model's name. A reply still being written, and one stored before replies
  *  kept their model, has the mark alone: never the chat's model of now, which may not be the one
  *  that wrote it (a chat can change models, also while a reply is written). Memoised: it is not
- *  drawn again for each piece of a reply being written. */
+ *  drawn again for each piece of a reply being written.
+ *  [0.5.0 A5] A level-2 heading, below the window's title, so the heading keys of a screen reader
+ *  jump from message to message (the person's own are `You`, in MessageItem). The headings a reply
+ *  writes itself in Markdown are headings too (Markdown.tsx). */
 const ReplyAuthor = memo(function ReplyAuthor(props: { modelRef: string | null }) {
   const options = useApp((s) => s.modelOptions);
   const name = replyModelName(props.modelRef, options);
   // The file name, as the tooltip, when a catalog name is shown instead.
   const fileTitle = modelRefName(props.modelRef, options)?.title ?? null;
   return (
-    <div data-reply-author className="enter flex min-w-0 items-center gap-2">
+    <div data-reply-author role="heading" aria-level={2} className="enter flex min-w-0 items-center gap-2">
       <BrandMark size={18} />
       {/* [WW2 R2-23] Who wrote it, for a screen reader: the mark above is not read. */}
       <span className="sr-only">{name !== null ? `${CHAT_WORDS.app}, ` : CHAT_WORDS.app}</span>
@@ -78,6 +83,18 @@ const ReplyAuthor = memo(function ReplyAuthor(props: { modelRef: string | null }
     </div>
   );
 });
+
+/** [0.5.0 A5] What the chat's hidden status line says when this chat's own reply ends, by the
+ *  newest reply's own status and error: it stopped, it was cut off part-way (A3), it failed with
+ *  these words, or it finished. Nothing for a chat with no reply, and nothing for a reply the chat
+ *  still holds as being written: its end is not stored yet, so it is not said. */
+function replyEndWords(newest: MessageDto | undefined): string {
+  if (!newest || newest.status === "streaming") return "";
+  if (newest.status === "stopped") return CHAT_WORDS.statusStopped;
+  if (newest.error?.code === "cut_off") return CHAT_WORDS.statusCutOff;
+  if (newest.error) return CHAT_WORDS.statusError(newest.error.message);
+  return CHAT_WORDS.statusFinished;
+}
 
 /** [0.3.0 C2] Whether the shown message `i` is a step of the reply the message above it began:
  *  a reply that calls tools is stored as one message for each of its steps. */
@@ -527,6 +544,37 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
   const summary = detail?.summary ?? null;
   const dividerAfter = summary ? summaryDividerAfter(messages, summary.lastMessageId) : null;
 
+  // [0.5.0 A5] The hidden status line (`data-chat-status`) says once how this chat's own reply
+  // ended: the reply this window sent here (`live`) was being written a moment ago, is not now, and
+  // the chat is still the same one. The store clears `live` only after it has read the chat again,
+  // so the newest reply is the one that ended. It is not `busyHere`: that is also true while the app
+  // writes a reply this window did not start (the window reloaded while it ran, and reads the chat
+  // again only after the reply ends, so the newest reply is still an older one) and while
+  // "Summarise and continue in a new chat" holds the turn (the newest reply is the one that was too
+  // long). Neither is a reply that just ended, so neither says anything: the chat says the first is
+  // still being written, and the second has its own button and error line. `seen` is what the last
+  // render knew, so a change is caught as it happens (state set while rendering, the way React's
+  // guide writes "adjusting state when a prop changes", not a second render after an effect).
+  // Another chat opening, or a new reply starting, empties the line: nothing is said for those, and
+  // the next end is a change a screen reader hears, also when its words are the same. A reply that
+  // ends in a chat that is not open is not said here. Nothing is said either when something else
+  // says how the turn ended: a new error line (the app refused the message, or the reply broke off
+  // before its end was stored: nothing was written, the alert says why, and "finished" would be
+  // untrue), or the notice of a turn that stopped for a reason of its own (`stopped`: the step limit,
+  // too many invalid tool calls, a repeated call).
+  const writing = live !== null;
+  const [seen, setSeen] = useState({ chatId: chatKey, writing, error });
+  const [chatStatus, setChatStatus] = useState("");
+  const moved = seen.chatId !== chatKey || seen.writing !== writing;
+  if (moved || seen.error !== error) {
+    setSeen({ chatId: chatKey, writing, error });
+    if (moved) {
+      const ended =
+        seen.chatId === chatKey && seen.writing && !writing && (error === null || error === seen.error) && stopped === null;
+      setChatStatus(ended ? replyEndWords(lastAssistant) : "");
+    }
+  }
+
   // Stable callbacks, so the memoised messages are not rendered again for every token.
   // [0.0.7 P6] The new message keeps the attachments left in the edit box. [0.3.0 F3] The edit
   // box hears whether the app took the message, and stays open with the edit when it did not.
@@ -587,6 +635,15 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
     [regenerate, askAgain, messages],
   );
   const onSwitchBranch = useCallback((id: number) => void switchBranch(id), [switchBranch]);
+  // [0.5.0 A3.2] Continue under the newest reply cut off part-way asks this chat for the rest. A
+  // stable callback, as the ones above: MessageItem is memoised and must not redraw per render.
+  // Continue goes away while the reply is written, so the message box takes the keyboard's
+  // place, as Regenerate's does (WW2 R2-19).
+  const continueHere = useCallback(() => {
+    if (chatKey === null) return;
+    window.dispatchEvent(new Event("app:focus-input"));
+    void continueTurn(chatKey);
+  }, [chatKey, continueTurn]);
 
   return (
     <main className="studio-page flex min-w-0 flex-1 flex-col">
@@ -626,11 +683,11 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
         {/* [WW5 Q-1] While the chat list is folded, the one way back to it on screen (Ctrl/⌘ B
             does the same): with the Panel open too, as the person asks for it. */}
         {props.chatListFolded && (
-          <Tip content={CHAT_WORDS.showChats} side="bottom">
+          <Tip content={CHAT_WORDS.showChatsFor(isMac)} side="bottom">
             <button
               type="button"
               data-show-chats
-              aria-label={CHAT_WORDS.showChats}
+              aria-label={CHAT_WORDS.showChatsFor(isMac)}
               onClick={props.onShowChatList}
               className={SHOW_CHATS_BUTTON}
             >
@@ -748,8 +805,6 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
         onScroll={onScroll}
         data-chat-scroller
         className="app-backdrop h-full overflow-y-auto"
-        aria-live="polite"
-        aria-busy={busyHere}
       >
         {!detail && <Welcome />}
         {detail && messages.length === 0 && !live && <EmptyChat />}
@@ -790,6 +845,19 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
                   onRegenerate={onRegenerate}
                   onEditResend={editResend}
                   onSwitchBranch={onSwitchBranch}
+                  onContinue={continueHere}
+                  // [0.5.0 B3] A chat that no longer fits the model's memory: its choices are in
+                  // the notice under the reply, the newest reply's with Summarise as the main step.
+                  errorActions={
+                    detail && m.error && MEMORY_ERRORS.has(m.error.code) ? (
+                      <MemoryErrorActions
+                        code={m.error.code}
+                        chatId={detail.chat.id}
+                        localPath={localPath}
+                        newest={m.id === lastAssistantId}
+                      />
+                    ) : undefined
+                  }
                 />
               )}
               {m.toolCalls.map((c) => {
@@ -811,21 +879,13 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
               {detail && !busyHere && m.role === "assistant" && shown[i + 1]?.role !== "assistant" && (
                 <ReplyChangesUnder chatId={detail.chat.id} steps={messages.slice(0, hidden + i + 1)} busy={busy} />
               )}
-              {detail && m.error && MEMORY_ERRORS.has(m.error.code) && (
-                <MemoryErrorActions
-                  code={m.error.code}
-                  chatId={detail.chat.id}
-                  localPath={localPath}
-                  newest={m.id === lastAssistantId}
-                />
-              )}
               {summary && dividerAfter === m.id && <SummaryDivider text={summary.text} />}
             </div>
           ))}
           {live && (
             // As tall as a stored message's row (its 3 px above and below), so nothing moves
             // when the reply is stored.
-            <div className={"enter-fade space-y-2 py-[3px]" + (liveContinues ? CONTINUES : "")} aria-live="polite">
+            <div className={"enter-fade space-y-2 py-[3px]" + (liveContinues ? CONTINUES : "")}>
               {!liveContinues && <ReplyAuthor modelRef={null} />}
               {live.tools
                 .filter((t) => !messages.some((m) => m.toolCalls.some((c) => c.id === t.callId)))
@@ -913,12 +973,24 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
           </button>
         )}
       </div>
-      {/* [WW2 R2-18] The cards above sit in the reply's live region, which says nothing while
-          the reply is written (aria-busy): a reply that waits for an answer is said here,
-          politely, without moving anyone's focus. Always there, so a change is heard. [WW4] It
-          names what waits by the newest card's own title. */}
+      {/* [WW2 R2-18] A reply that waits for an answer is said here, politely, without moving
+          anyone's focus: its cards are at the end of the chat, and nothing else says they came.
+          Always there, so a change is heard. [WW4] It names what waits by the newest card's own
+          title.
+          [0.5.0 A5] The messages are not a live region (a screen reader read a whole chat aloud
+          each time another was opened, and parts of a reply twice while it was written), so this
+          line and the next are the only live regions of the messages and the reply. The message
+          box's notices (`data-composer-notices`), and the notice and error lines under the chat,
+          are live by their own `aria-live` or `role`. */}
       <p data-approval-status aria-live="polite" aria-atomic="true" className="sr-only">
         {newestApproval ? CHAT_WORDS.approvalsWaiting(chatApprovals.length, newestApproval.summary) : ""}
+      </p>
+      {/* [0.5.0 A5] How this chat's own reply ended, said once (`replyEndWords`), as the line above
+          says an approval waits: always there, empty until then. Like that line it has no `role`
+          of its own: aria-live and aria-atomic make it a live region, and a second `status` in the
+          chat is one more to tell from the notices that have that role (the stopped-turn box). */}
+      <p data-chat-status aria-live="polite" aria-atomic="true" className="sr-only">
+        {chatStatus}
       </p>
 
       {detail && stopped && (
@@ -939,7 +1011,7 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
                 busy
                   ? undefined
                   : {
-                      label: "Continue",
+                      label: CHAT_WORDS.continue,
                       onClick: () => void continueTurn(detail.chat.id),
                       delayMs: INPUT_DELAY_MS,
                     }
@@ -977,6 +1049,9 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
         </div>
       )}
       {detail && <ModelGate modelRef={modelRef} cantOpen={cantOpen} switching={switching} />}
+      {/* [0.5.0 A7] The server of this chat's model turned the tools of connected servers down: said
+          with the notices above the message box, with Try tools again. */}
+      {detail && <ToolsRefusedLine modelRef={modelRef} />}
       <Composer
         busy={busyHere}
         disabledReason={disabledReason}

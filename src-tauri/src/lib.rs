@@ -55,11 +55,15 @@ mod settings;
 mod share;
 mod skills_cmd;
 mod state;
+// 0.5.0 A1.2: the system box when the chat database can't be opened at start-up.
+mod startup_failure;
 mod studio;
 mod subagent;
 mod task;
 mod tool_catalog;
 mod tool_select;
+// 0.5.0 A7: the models whose server turned the tools of connected servers down.
+mod tools_refused;
 mod toolset;
 mod turns;
 mod updates;
@@ -67,6 +71,7 @@ mod usage_cmd;
 // 0.3.0: Voice, speech from local voice models with its own llama-server.
 mod voice;
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -95,6 +100,54 @@ const WEBVIEW2_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScree
 /// File name of the app database inside the app data folder.
 const DATABASE_FILE: &str = "app.db";
 
+/// 0.5.0 A1.1: how many copies made before a schema upgrade are kept (OD-5, safe default).
+const UPGRADE_COPIES_KEPT: usize = 2;
+
+/// 0.5.0 A1.1: the size of the database file and its write-ahead log, whose pages a copy
+/// holds too; `None` when there is no database yet.
+fn database_bytes(db_path: &Path) -> Option<u64> {
+    let db = std::fs::metadata(db_path).ok()?.len();
+    let mut wal = db_path.as_os_str().to_owned();
+    wal.push("-wal");
+    let wal = std::fs::metadata(wal).map_or(0, |m| m.len());
+    Some(db.saturating_add(wal))
+}
+
+/// 0.5.0 A1.1: the copy to write before a schema upgrade, named `label` (OD-5, safe default:
+/// only when the free disk space is at least twice the database's size, and the 2 newest
+/// copies kept). The store writes it only if the database needs an upgrade.
+fn upgrade_copy(
+    db_bytes: Option<u64>,
+    free_bytes: Option<u64>,
+    label: String,
+) -> Option<store::UpgradeCopy> {
+    // No database yet, or an empty one: there is nothing to copy.
+    let db_bytes = db_bytes.filter(|&bytes| bytes > 0)?;
+    let needed = db_bytes.checked_mul(2);
+    match free_bytes {
+        Some(free) if needed.is_some_and(|needed| free >= needed) => Some(store::UpgradeCopy {
+            label,
+            keep: UPGRADE_COPIES_KEPT,
+        }),
+        Some(free) => {
+            tracing::warn!(
+                database_bytes = db_bytes,
+                free_bytes = free,
+                "less free disk space than twice the database's size: no copy is made if \
+                 its schema needs an upgrade"
+            );
+            None
+        }
+        None => {
+            tracing::warn!(
+                "the free disk space could not be read: no copy is made if the database's \
+                 schema needs an upgrade"
+            );
+            None
+        }
+    }
+}
+
 /// Starts the app. Called from `main.rs`.
 pub fn run() {
     runtime::spawn::init_parent_error_mode();
@@ -110,6 +163,11 @@ pub fn run() {
                     let _ = window.show();
                     let _ = window.set_focus();
                 }
+                // 0.5.0 A1.2: the start-up box is open (the database could not be opened);
+                // it has no window to bring forward, and ending the app would close it.
+                None if app
+                    .try_state::<startup_failure::StartupFailed>()
+                    .is_some() => {}
                 // A copy without its main window is on its way out; make sure it goes, so
                 // the next start is a fresh one.
                 None => app.exit(0),
@@ -142,6 +200,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             chat::list_chats,
+            chat::count_chats,
             chat::create_chat,
             chat::get_chat,
             chat::rename_chat,
@@ -172,6 +231,8 @@ pub fn run() {
             providers::save_provider,
             providers::delete_provider,
             providers::test_provider,
+            tools_refused::tools_refused_models,
+            tools_refused::tools_refusal_forget,
             search_cmd::get_search_settings,
             search_cmd::set_search_settings,
             search_cmd::set_search_key,
@@ -446,11 +507,27 @@ pub fn run() {
             let data_dir = app.path().app_local_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
             let db_path = data_dir.join(DATABASE_FILE);
+            // 0.5.0 A1.1: a copy of app.db before a schema upgrade, when there is room.
+            let options = store::OpenOptions {
+                copy_before_upgrade: upgrade_copy(
+                    database_bytes(&db_path),
+                    reverse::diskspace::free_bytes(&data_dir),
+                    app.package_info().version.to_string(),
+                ),
+            };
+            // 0.5.0 A1.2: when the database can't be opened, a system box says so instead of
+            // the app vanishing. No window is made and nothing more is managed; the box's
+            // buttons restart or end the app (startup_failure.rs).
             let store =
-                tauri::async_runtime::block_on(store::Store::open(&db_path)).map_err(|e| {
-                    tracing::error!("could not open the database: {e}");
-                    Box::new(e) as Box<dyn std::error::Error>
-                })?;
+                match tauri::async_runtime::block_on(store::Store::open_with(&db_path, options)) {
+                    Ok(store) => store,
+                    Err(e) => {
+                        tracing::error!("could not open the database: {e}");
+                        app.manage(startup_failure::StartupFailed);
+                        startup_failure::show(app.handle(), startup_failure::classify(&e));
+                        return Ok(());
+                    }
+                };
             let secrets: Arc<dyn store::secrets::SecretStore> =
                 Arc::from(store::secrets::platform_default(&app.config().identifier));
             let runtime = Arc::new(runtime_manager::RuntimeManager::new(
@@ -632,6 +709,7 @@ pub fn run() {
                 offload: Default::default(),
                 usage: Default::default(),
                 checkpoints,
+                tools_refused: Default::default(),
             });
             app.manage(turns::PendingApprovals::default());
             app.manage(attention::Attention::default());
@@ -904,6 +982,46 @@ mod tests {
             assert!(crate::UNTRACKED_WINDOWS.contains(&label), "{label}");
         }
         assert!(!crate::UNTRACKED_WINDOWS.contains(&crate::MAIN_WINDOW));
+    }
+
+    /// 0.5.0 A1.1 (OD-5, safe default): a copy before a schema upgrade is asked for only
+    /// when the free disk space is at least twice the database's size.
+    #[test]
+    fn a_copy_before_an_upgrade_needs_twice_the_room() {
+        let copy = |db, free| super::upgrade_copy(db, free, "0.5.0".to_owned());
+        let asked = Some(store::UpgradeCopy {
+            label: "0.5.0".to_owned(),
+            keep: 2,
+        });
+        assert_eq!(copy(Some(1000), Some(2000)), asked);
+        assert_eq!(copy(Some(1000), Some(u64::MAX)), asked);
+        assert_eq!(copy(Some(1000), Some(1999)), None);
+        assert_eq!(copy(Some(u64::MAX), Some(u64::MAX)), None);
+        // Free space that can't be read is not taken to be enough.
+        assert_eq!(copy(Some(1000), None), None);
+        // No database yet, or an empty one: there is nothing to copy.
+        assert_eq!(copy(None, Some(2000)), None);
+        assert_eq!(copy(Some(0), Some(2000)), None);
+    }
+
+    /// 0.5.0 A1.1: the database's size includes its write-ahead log, whose pages a copy holds
+    /// too.
+    #[test]
+    fn the_database_size_includes_its_write_ahead_log() {
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let dir = Scratch(std::env::temp_dir().join(format!("a1-size-{}", uuid::Uuid::new_v4())));
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let db = dir.0.join("app.db");
+        assert_eq!(super::database_bytes(&db), None, "no database yet");
+        std::fs::write(&db, vec![0u8; 1000]).unwrap();
+        assert_eq!(super::database_bytes(&db), Some(1000));
+        std::fs::write(dir.0.join("app.db-wal"), vec![0u8; 500]).unwrap();
+        assert_eq!(super::database_bytes(&db), Some(1500));
     }
 
     #[test]

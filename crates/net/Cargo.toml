@@ -1,0 +1,30 @@
+[package]
+name = "net"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# The one door for everything the app sends to another computer (ARCHITECTURE.md 13.6).
+# Every dependency is already in the lock and compiled for the app through reqwest.
+[dependencies]
+# The app's HTTP client, with the workspace's features (the system's TLS, system proxy).
+reqwest = { workspace = true }
+url = { workspace = true }
+# The proxy rules as reqwest reads them (its system-proxy feature turns both features on),
+# for `system_proxy_applies`.
+hyper-util = { version = "0.1.21", default-features = false, features = ["client-proxy", "client-proxy-system"] }
+# The `Uri` those proxy rules take, and the error type in `user_agent`'s bound (as reqwest's).
+http = { workspace = true }
+# Debug lines: the reason and the host, never a path or a query.
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+# Reads the debug lines a test makes, to check that they name no path, query or key.
+tracing-subscriber = { workspace = true }
+
+[lints]
+workspace = true

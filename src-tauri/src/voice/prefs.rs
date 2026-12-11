@@ -3,7 +3,8 @@
 //!
 //! - **Defaults**: no default model, the model's own voice, replies are not read aloud, the
 //!   read-aloud speed is 1×, the voice engine stays loaded for 5 minutes after its last use,
-//!   it runs where it fits ([`RunOn::Auto`]), and the Voice folder is `<home>/<app name>/voice`.
+//!   it runs where it fits ([`RunOn::Auto`]), a pause of normal length ends what a person says
+//!   to Talk ([`TalkPause::Normal`]), and the Voice folder is `<home>/<app name>/voice`.
 //! - **Reading** ([`load`], Task RW3): each preference is read alone; one that is missing,
 //!   cannot be read or breaks a rule reads as its default, and the others as saved.
 //! - **Saving** ([`save_fields`], Task RW3): only the preferences a change names are written
@@ -21,6 +22,10 @@
 //!   default, with a built-in voice of it.
 //! - **One change at a time** ([`changing`]): what loads the preferences to save them again
 //!   holds it from the load to the save, so two changes never write over each other.
+//! - **Talk's pause** (0.5.0 A8.2, *How long a pause ends my turn*): kept here with Voice's other
+//!   settings and used by the webview alone, which turns it into the detector's end timings
+//!   (`src/lib/talk/vad.ts`); the backend holds the choice and no audio. A row saved before it
+//!   existed reads as Normal, and [`PREFS_VERSION`] is not raised for it.
 //! - **Privacy**: the folder is a path of the person's, so `Debug` never prints it and no log
 //!   line or error names it.
 
@@ -60,6 +65,21 @@ pub enum RunOn {
     Processor,
 }
 
+/// *How long a pause ends my turn* (Talk, 0.5.0 A8.2): `"short"`, `"normal"` or `"long"`. The
+/// webview turns each into how long a quiet gap must last before what was said is sent; the
+/// backend only keeps the choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TalkPause {
+    /// Sends sooner.
+    Short,
+    /// The wait Talk has always had.
+    #[default]
+    Normal,
+    /// Waits for a person who stops to think.
+    Long,
+}
+
 /// Voice's settings.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -81,6 +101,8 @@ pub struct VoicePrefs {
     pub run_on: RunOn,
     /// The folder Voice keeps clips and voices in; `None` for the default one.
     pub folder: Option<String>,
+    /// *How long a pause ends my turn* in Talk. Normal for settings saved before it existed.
+    pub talk_pause: TalkPause,
 }
 
 impl Default for VoicePrefs {
@@ -94,6 +116,7 @@ impl Default for VoicePrefs {
             keep_loaded_minutes: DEFAULT_KEEP_LOADED_MINUTES,
             run_on: RunOn::Auto,
             folder: None,
+            talk_pause: TalkPause::Normal,
         }
     }
 }
@@ -110,6 +133,7 @@ impl std::fmt::Debug for VoicePrefs {
             .field("keep_loaded_minutes", &self.keep_loaded_minutes)
             .field("run_on", &self.run_on)
             .field("folder", &self.folder.as_ref().map(|_| "<a folder>"))
+            .field("talk_pause", &self.talk_pause)
             .finish()
     }
 }
@@ -136,6 +160,8 @@ pub struct VoicePrefsPatch {
     /// See [`VoicePrefs::folder`]; `Some(None)` goes back to the default folder.
     #[serde(default, with = "store::double_option")]
     pub folder: Option<Option<String>>,
+    /// See [`VoicePrefs::talk_pause`].
+    pub talk_pause: Option<TalkPause>,
 }
 
 impl VoicePrefsPatch {
@@ -149,6 +175,7 @@ impl VoicePrefsPatch {
             self.keep_loaded_minutes.is_some(),
             self.run_on.is_some(),
             self.folder.is_some(),
+            self.talk_pause.is_some(),
         ];
         FIELDS
             .into_iter()
@@ -183,6 +210,7 @@ impl VoicePrefs {
             keep_loaded_minutes,
             run_on,
             folder,
+            talk_pause,
         } = patch;
         let keep_loaded_minutes = match keep_loaded_minutes {
             Some(minutes) => {
@@ -199,6 +227,7 @@ impl VoicePrefs {
             keep_loaded_minutes,
             run_on: run_on.unwrap_or(self.run_on),
             folder: folder.unwrap_or_else(|| self.folder.clone()),
+            talk_pause: talk_pause.unwrap_or(self.talk_pause),
         };
         next.validate()?;
         Ok(next)
@@ -213,7 +242,7 @@ fn whole_minutes(minutes: f64) -> Option<u32> {
 }
 
 /// The name of each preference as it is saved (`prefsVersion` aside), in [`VoicePrefs`]'s order.
-pub(crate) const FIELDS: [&str; 7] = [
+pub(crate) const FIELDS: [&str; 8] = [
     "defaultModelId",
     "defaultVoice",
     "readAloud",
@@ -221,6 +250,7 @@ pub(crate) const FIELDS: [&str; 7] = [
     "keepLoadedMinutes",
     "runOn",
     "folder",
+    "talkPause",
 ];
 
 /// The saved preferences, read one by one (Task RW3): one that is missing, cannot be read (a
@@ -302,6 +332,7 @@ fn read_fields(saved: &serde_json::Map<String, serde_json::Value>) -> VoicePrefs
         ),
         run_on: field(saved, "runOn", |_: &RunOn| true, d.run_on),
         folder: field(saved, "folder", |_: &Option<String>| true, d.folder),
+        talk_pause: field(saved, "talkPause", |_: &TalkPause| true, d.talk_pause),
     }
 }
 
@@ -500,6 +531,7 @@ mod tests {
         assert_eq!(p.read_speed, 1.0);
         assert_eq!(p.keep_loaded_minutes, 5);
         assert_eq!(p.run_on, RunOn::Auto);
+        assert_eq!(p.talk_pause, TalkPause::Normal);
         assert_eq!(p.folder, None);
         assert_eq!(p.validate(), Ok(()));
     }
@@ -512,7 +544,7 @@ mod tests {
             json!({
                 "prefsVersion": 1, "defaultModelId": null, "defaultVoice": {"kind": "default"},
                 "readAloud": false, "readSpeed": 1.0, "keepLoadedMinutes": 5, "runOn": "auto",
-                "folder": null
+                "talkPause": "normal", "folder": null
             })
         );
         let p = VoicePrefs {
@@ -524,11 +556,13 @@ mod tests {
             read_speed: 1.25,
             keep_loaded_minutes: 0,
             run_on: RunOn::Processor,
+            talk_pause: TalkPause::Long,
             folder: Some("/voices".into()),
             ..VoicePrefs::default()
         };
         let v = serde_json::to_value(&p).unwrap();
         assert_eq!(v["runOn"], json!("processor"));
+        assert_eq!(v["talkPause"], json!("long"));
         assert_eq!(
             v["defaultVoice"],
             json!({"kind": "builtIn", "name": "af_heart"})
@@ -631,6 +665,7 @@ mod tests {
                 "readSpeed": 0.75,
                 "keepLoadedMinutes": 0,
                 "runOn": "processor",
+                "talkPause": "long",
                 "folder": "/voices"
             })))
             .unwrap();
@@ -646,6 +681,7 @@ mod tests {
                 read_speed: 0.75,
                 keep_loaded_minutes: 0,
                 run_on: RunOn::Processor,
+                talk_pause: TalkPause::Long,
                 folder: Some("/voices".into()),
             }
         );
@@ -664,6 +700,132 @@ mod tests {
         let shown = format!("{:?}", with_folder(Path::new("/home/mira/my voices")));
         assert!(!shown.contains("mira"), "{shown}");
         assert!(shown.contains("<a folder>"), "{shown}");
+    }
+
+    /// 0.5.0 A8.2: `Debug` is written by hand (it hides the folder), so a field it does not list
+    /// is a field no log line can show.
+    #[test]
+    fn debug_lists_the_talk_pause() {
+        let p = VoicePrefs {
+            talk_pause: TalkPause::Long,
+            ..with_folder(Path::new("/home/mira/my voices"))
+        };
+        let shown = format!("{p:?}");
+        assert!(shown.contains("talk_pause: Long"), "{shown}");
+        assert!(!shown.contains("mira"), "{shown}");
+    }
+
+    /// 0.5.0 A8.2: every saved name but the version is a field a change can name, so a
+    /// preference that is added to the struct and not to `FIELDS` is found here.
+    #[test]
+    fn every_saved_name_but_the_version_is_a_field() {
+        let serde_json::Value::Object(all) = serde_json::to_value(VoicePrefs::default()).unwrap()
+        else {
+            panic!("the preferences are an object");
+        };
+        let mut saved: Vec<&str> = all
+            .keys()
+            .map(String::as_str)
+            .filter(|name| *name != "prefsVersion")
+            .collect();
+        let mut named = FIELDS.to_vec();
+        saved.sort_unstable();
+        named.sort_unstable();
+        assert_eq!(saved, named);
+    }
+
+    /// 0.5.0 A8.2: *How long a pause ends my turn* is Normal until it is chosen; a row saved
+    /// before it existed (0.4.1's) reads as Normal with everything else as saved, and the
+    /// version stays 1; a patch sets it alone, and it is saved beside what was there; a saved
+    /// choice that is none of the three reads as Normal and nothing else.
+    #[tokio::test]
+    async fn talk_pause_defaults_to_normal_and_reads_old_files() {
+        assert_eq!(TalkPause::default(), TalkPause::Normal);
+        assert_eq!(VoicePrefs::default().talk_pause, TalkPause::Normal);
+
+        // A row as 0.4.1 saved it: no `talkPause` in it.
+        let store = store::Store::open_in_memory().unwrap();
+        let old = json!({
+            "prefsVersion": 1, "defaultModelId": "catalog:kokoro-82m",
+            "defaultVoice": {"kind": "default"}, "readAloud": true, "readSpeed": 1.25,
+            "keepLoadedMinutes": 0, "runOn": "processor", "folder": null
+        });
+        store.set_setting(PREFS_KEY, &old).await.unwrap();
+        let read = load(&store).await;
+        assert_eq!(read.talk_pause, TalkPause::Normal);
+        assert_eq!(
+            read,
+            VoicePrefs {
+                default_model_id: Some("catalog:kokoro-82m".into()),
+                read_aloud: true,
+                read_speed: 1.25,
+                keep_loaded_minutes: 0,
+                run_on: RunOn::Processor,
+                ..VoicePrefs::default()
+            }
+        );
+        assert_eq!(read.prefs_version, PREFS_VERSION);
+
+        // A patch that names it sets it alone.
+        let short = patch(json!({"talkPause": "short"}));
+        assert_eq!(short.fields(), vec!["talkPause"]);
+        let next = read.apply(short).unwrap();
+        assert_eq!(
+            next,
+            VoicePrefs {
+                talk_pause: TalkPause::Short,
+                ..read.clone()
+            }
+        );
+
+        // Saved with the change's own names: it lands in the row beside what was there, and the
+        // version is the one it was.
+        save_fields(&store, &next, &["talkPause"]).await.unwrap();
+        let saved: Value = store.get_setting(PREFS_KEY).await.unwrap().unwrap();
+        assert_eq!(saved["talkPause"], json!("short"));
+        assert_eq!(saved["prefsVersion"], json!(1));
+        for kept in [
+            "defaultModelId",
+            "readAloud",
+            "readSpeed",
+            "keepLoadedMinutes",
+            "runOn",
+        ] {
+            assert_eq!(saved[kept], old[kept], "{kept} stays as saved");
+        }
+        assert_eq!(load(&store).await, next);
+
+        // Every choice is read back as it was saved.
+        for choice in [TalkPause::Short, TalkPause::Normal, TalkPause::Long] {
+            let chosen = VoicePrefs {
+                talk_pause: choice,
+                ..VoicePrefs::default()
+            };
+            save(&store, &chosen).await.unwrap();
+            assert_eq!(load(&store).await, chosen);
+        }
+
+        // A saved choice that is none of the three reads as Normal alone, the rest as saved;
+        // so does one that is not a word.
+        for bad in [json!("forever"), json!("Short"), json!(2), json!(null)] {
+            store
+                .set_setting(PREFS_KEY, &json!({"readAloud": true, "talkPause": bad}))
+                .await
+                .unwrap();
+            assert_eq!(
+                load(&store).await,
+                VoicePrefs {
+                    read_aloud: true,
+                    ..VoicePrefs::default()
+                },
+                "{bad}"
+            );
+        }
+
+        // Words the backend cannot use are refused when they are sent, not turned into Normal.
+        assert!(
+            serde_json::from_value::<VoicePrefsPatch>(json!({"talkPause": "forever"})).is_err()
+        );
     }
 
     #[test]

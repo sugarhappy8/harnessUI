@@ -31,6 +31,11 @@ enum Behaviour {
     IgnoreCancel,
     /// A line of text and one image.
     Screenshot,
+    /// This text and this many images (0.5.0 E10.5).
+    Pictures {
+        text: String,
+        count: usize,
+    },
 }
 
 struct FakeTools {
@@ -262,6 +267,17 @@ impl ToolHost for FakeTools {
                 ],
                 ..Default::default()
             },
+            Some(Behaviour::Pictures { text, count }) => {
+                let mut content = vec![mcp_host::Content::Text { text }];
+                content.extend((0..count).map(|_| mcp_host::Content::Image {
+                    mime: "image/png".into(),
+                    data_base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB".into(),
+                }));
+                mcp_host::ToolOutput {
+                    content,
+                    ..Default::default()
+                }
+            }
             None => mcp_host::ToolOutput::text(format!("{name} ok")),
         }
     }
@@ -2118,6 +2134,191 @@ async fn a_400_that_is_not_about_tools_is_not_retried() {
     assert_eq!(h.chats().len(), 1);
 }
 
+// ---- 0.5.0 A7: a server that turned the tools down is not asked again -------------------
+
+/// A turn that starts without the connected server's tools, as the app starts one for a model
+/// whose server turned them down before.
+fn turn_without_external_tools() -> TurnInput {
+    let mut turn = input("Hi");
+    turn.tool_guide = Some(guide_with_the_server());
+    turn.start_without_external_tools = true;
+    turn
+}
+
+/// Whether the turn told the person that the model's server turned the tools down. (Not
+/// "said nothing at all": the fake server always reports a prompt of 100 tokens, which makes
+/// the loop note that the server reported a shorter prompt than the app sent, another matter.)
+fn said_the_server_turned_the_tools_down(h: &Harness) -> bool {
+    app_notes(h)
+        .iter()
+        .any(|note| note == agent::turn::TOOLS_REJECTED_NOTE)
+}
+
+#[tokio::test]
+async fn starting_without_external_tools_skips_the_first_request() {
+    // One reply only: a first request with the connected server's tools would be answered by
+    // nothing, and the turn would fail.
+    let mut h = Harness::new(vec![reply_text(sse::text("ok"))]).await;
+    h.tools = tools_with_a_server();
+    let outcome = h.run(turn_without_external_tools()).await;
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    let chats = h.chats();
+    assert_eq!(chats.len(), 1, "a failing first request was made");
+    assert_eq!(tool_names(&chats[0]), ["read_file", "write_file", "fetch"]);
+    // The system message's tool list and guide stop naming the server's tool too.
+    assert!(!system_of(&chats[0]).contains("docs__search"));
+    // No note: the person was told when the server first turned the tools down.
+    assert!(
+        !said_the_server_turned_the_tools_down(&h),
+        "{:?}",
+        app_notes(&h)
+    );
+    // Nothing was learned that the app did not know: no refusal to report.
+    assert!(!outcome.external_tools_rejected);
+    assert!(h.tools.executed().is_empty());
+}
+
+#[tokio::test]
+async fn outcome_reports_a_tools_refusal() {
+    let mut h = Harness::new(vec![rejects_tools(), reply_text(sse::text("ok"))]).await;
+    h.tools = tools_with_a_server();
+    let outcome = h.run(input("Hi")).await;
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    assert_eq!(h.chats().len(), 2);
+    assert!(app_notes(&h).contains(&agent::turn::TOOLS_REJECTED_NOTE.to_owned()));
+    assert!(outcome.external_tools_rejected);
+}
+
+/// The retry ran, so the refusal is reported, whatever the second answer was: the server
+/// turned down the request with the connected server's tools.
+#[tokio::test]
+async fn outcome_reports_a_tools_refusal_when_the_retry_fails_too() {
+    let mut h = Harness::new(vec![rejects_tools(), rejects_tools()]).await;
+    h.tools = tools_with_a_server();
+    let outcome = h.run(input("Hi")).await;
+    assert!(matches!(outcome.status, TurnStatus::Failed { .. }));
+    assert_eq!(h.chats().len(), 2);
+    assert!(outcome.external_tools_rejected);
+}
+
+#[tokio::test]
+async fn outcome_reports_no_refusal_when_nothing_was_turned_down() {
+    // Tools of a connected server, and a server that takes them: nothing to report.
+    let mut h = Harness::new(vec![reply_text(sse::text("ok"))]).await;
+    h.tools = tools_with_a_server();
+    let outcome = h.run(input("Hi")).await;
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    assert_eq!(h.chats().len(), 1);
+    assert!(!outcome.external_tools_rejected);
+    // A turn with no tools of a connected server cannot be retried, so it reports nothing
+    // either, even when the server turns the request down.
+    let h = Harness::new(vec![rejects_tools()]).await;
+    let outcome = h.run(input("Hi")).await;
+    assert!(matches!(outcome.status, TurnStatus::Failed { .. }));
+    assert!(!outcome.external_tools_rejected);
+}
+
+#[tokio::test]
+async fn local_model_never_starts_without_external_tools() {
+    let mut h = Harness::new(vec![reply_text(sse::text("ok"))]).await;
+    h.tools = tools_with_a_server();
+    let mut turn = turn_without_external_tools();
+    turn.caps.local = true;
+    let outcome = h.run(turn).await;
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    let chats = h.chats();
+    assert_eq!(chats.len(), 1);
+    // The flag is ignored: the tools and the system message are as they always are.
+    assert_eq!(
+        tool_names(&chats[0]),
+        ["read_file", "write_file", "fetch", "docs__search"]
+    );
+    assert!(system_of(&chats[0]).contains("docs__search"));
+    assert!(
+        !said_the_server_turned_the_tools_down(&h),
+        "{:?}",
+        app_notes(&h)
+    );
+    assert!(!outcome.external_tools_rejected);
+}
+
+/// Never every tool: with only the server's tools, or only the app's own, the flag changes
+/// nothing, as the retry never leaves a request with no tools.
+#[tokio::test]
+async fn starting_without_external_tools_never_leaves_no_tools() {
+    for builtin in [
+        &["read_file", "write_file", "fetch", "docs__search"][..],
+        &[][..],
+    ] {
+        let mut h = Harness::new(vec![reply_text(sse::text("ok"))]).await;
+        h.tools = tools_with_a_server().with_builtin(builtin);
+        let outcome = h.run(turn_without_external_tools()).await;
+        assert_eq!(
+            outcome.status,
+            TurnStatus::Completed,
+            "built in: {builtin:?}"
+        );
+        let chats = h.chats();
+        assert_eq!(chats.len(), 1, "built in: {builtin:?}");
+        assert_eq!(
+            tool_names(&chats[0]),
+            ["read_file", "write_file", "fetch", "docs__search"],
+            "built in: {builtin:?}"
+        );
+        assert!(
+            !said_the_server_turned_the_tools_down(&h),
+            "built in: {builtin:?}: {:?}",
+            app_notes(&h)
+        );
+    }
+}
+
+/// A server that turns tools down even without the connected server's: there is nothing
+/// left to leave out, so the request is made once and fails as it always did.
+#[tokio::test]
+async fn a_request_started_without_external_tools_is_not_retried() {
+    let mut h = Harness::new(vec![rejects_tools(), reply_text(sse::text("ok"))]).await;
+    h.tools = tools_with_a_server();
+    let outcome = h.run(turn_without_external_tools()).await;
+    assert!(
+        matches!(&outcome.status, TurnStatus::Failed { code, .. } if code == "http"),
+        "{:?}",
+        outcome.status
+    );
+    let chats = h.chats();
+    assert_eq!(chats.len(), 1);
+    assert_eq!(tool_names(&chats[0]), ["read_file", "write_file", "fetch"]);
+    assert!(app_notes(&h).is_empty(), "{:?}", app_notes(&h));
+    assert!(!outcome.external_tools_rejected);
+}
+
+/// The Context tab shows the request the next turn sends: for a model whose server turned
+/// the tools down, that is the request without them.
+#[tokio::test]
+async fn the_preview_leaves_out_the_tools_a_server_turned_down() {
+    let mut h = Harness::new(vec![reply_text(sse::text("ok"))]).await;
+    h.tools = tools_with_a_server();
+    let turn = turn_without_external_tools();
+    let preview = preview_of(&h, turn.clone()).await;
+    assert!(h.chats().is_empty(), "the preview sent a request");
+    assert_eq!(
+        tool_names(&serde_json::to_value(&preview.request).unwrap()),
+        ["read_file", "write_file", "fetch"]
+    );
+    let outcome = h.run(turn).await;
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    assert_eq!(
+        serde_json::to_value(&preview.request).unwrap(),
+        h.chats()[0]
+    );
+    // And without the flag it lists the server's tool, as before.
+    let preview = preview_of(&h, input("Hi")).await;
+    assert!(
+        tool_names(&serde_json::to_value(&preview.request).unwrap())
+            .contains(&"docs__search".to_owned())
+    );
+}
+
 /// Waits for the turn and checks it ended within one second of the cancel.
 async fn assert_stops_within_a_second(
     h: &Harness,
@@ -2709,6 +2910,197 @@ async fn app_notes_stay_on_the_turns_user_message() {
             .any(|p| p["type"] == "image_url"),
         "{last}"
     );
+}
+
+/// The `image_url` parts of every tool message of a request.
+fn pictures_sent(request: &Value) -> usize {
+    request["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .filter_map(|m| m["content"].as_array())
+        .flatten()
+        .filter(|part| part["type"] == "image_url")
+        .count()
+}
+
+/// [0.5.0 E10.5] Runs one call of `tool`, which answers with `text` and three pictures, in a
+/// chat whose model can see pictures (`vision`) or cannot; returns the outcome and the
+/// requests.
+async fn three_pictures_from(
+    tool: &str,
+    args: Value,
+    text: &str,
+    vision: bool,
+) -> (TurnOutcome, Vec<Value>) {
+    let h = Harness::new(vec![
+        reply_text(sse::tool_call("c1", tool, args)),
+        reply_text(sse::text("I looked.")),
+    ])
+    .await;
+    h.grant_files();
+    h.tools.set(
+        tool,
+        Behaviour::Pictures {
+            text: text.to_owned(),
+            count: 3,
+        },
+    );
+    h.answers(vec![Approval::AllowOnce]);
+    let mut input = input("Show me the charts");
+    input.caps.vision = vision;
+    let outcome = h.run(input).await;
+    assert_eq!(
+        outcome.status,
+        TurnStatus::Completed,
+        "{:?}",
+        outcome.status
+    );
+    let chats = h.chats();
+    assert_eq!(chats.len(), 2);
+    (outcome, chats)
+}
+
+#[tokio::test]
+async fn a_picture_from_a_connected_server_counts_against_the_result_cap() {
+    // `fetch` is described like a tool of a connected server (an external scope). The chat's
+    // per-result cap holds as many pictures as 1,024 tokens go into it; the rest are left
+    // out, with a note that the model and the card both read.
+    let (outcome, chats) = three_pictures_from(
+        "fetch",
+        json!({"url": "https://example.com"}),
+        "the charts",
+        true,
+    )
+    .await;
+    let cap = outcome.budget.unwrap().result_cap;
+    let room = usize::try_from(cap / 1_024).unwrap();
+    assert!(
+        (1..3).contains(&room),
+        "the cap {cap} should hold one or two pictures"
+    );
+    let result = &results(&outcome)[0];
+    assert_eq!(result.images.len(), room);
+    assert!(result.text.starts_with("the charts"), "{}", result.text);
+    let note = agent::context::pictures_left_out_note(3 - room, cap);
+    assert!(result.text.ends_with(&note), "{}", result.text);
+    // What the model was sent: the kept pictures (no more than a request keeps of the older
+    // ones) in the tool message, and the note in its text.
+    assert_eq!(
+        pictures_sent(&chats[1]),
+        room.min(agent::context::KEPT_RESULT_IMAGES)
+    );
+    assert!(
+        all_text(&chats[1]).contains(&note),
+        "{}",
+        all_text(&chats[1])
+    );
+}
+
+#[tokio::test]
+async fn the_apps_own_tools_keep_all_their_pictures() {
+    // `read_file` is described as one of the app's own tools (a file scope): all three of its
+    // pictures are kept, as before; a request still sends only the newest few.
+    let (outcome, chats) = three_pictures_from(
+        "read_file",
+        json!({"path": "/p/charts.png"}),
+        "the charts",
+        true,
+    )
+    .await;
+    let result = &results(&outcome)[0];
+    assert_eq!(result.images.len(), 3);
+    assert!(!result.text.contains("left out"), "{}", result.text);
+    assert_eq!(
+        pictures_sent(&chats[1]),
+        3.min(agent::context::KEPT_RESULT_IMAGES)
+    );
+}
+
+#[tokio::test]
+async fn a_model_that_cannot_see_pictures_keeps_the_text_and_every_picture() {
+    // [0.5.0 E10.5] A model without vision is sent a line of text for each picture (about 70
+    // tokens each, prompt.rs), not the picture. The picture's 1,024 tokens are not counted
+    // against the cap for it: its text is not cut to make room for pictures it is never
+    // sent, and none is left out.
+    let url = json!({"url": "https://example.com"});
+    // About 1,000 tokens of text, a little less than the chat's cap: whole when pictures do
+    // not count, cut when one picture of 1,024 tokens does.
+    let report = "The report says a good deal. ".repeat(100);
+
+    let (outcome, chats) = three_pictures_from("fetch", url.clone(), &report, false).await;
+    let result = &results(&outcome)[0];
+    // Nothing was cut or left out of the result, and the card has its three pictures.
+    assert!(
+        result.text == report,
+        "the text of {} characters was cut to {}",
+        report.chars().count(),
+        result.text.chars().count()
+    );
+    assert_eq!(result.images.len(), 3);
+    // The model was sent no picture and all of the text. A request keeps the newest few
+    // pictures of a chat, as pictures or, for this model, as lines of text; the third is
+    // only said to have been removed.
+    assert_eq!(pictures_sent(&chats[1]), 0);
+    let sent = all_text(&chats[1]);
+    assert_eq!(
+        sent.matches("[image, 1×1; ").count(),
+        agent::context::KEPT_RESULT_IMAGES
+    );
+    assert!(sent.contains(report.trim_end()));
+    assert!(sent.contains("1 older image from this result was removed"));
+    assert!(!sent.contains("left out"));
+
+    // The same result for a model that can see: the pictures take room, so the text is cut
+    // and pictures are left out. This is what makes the case above worth testing.
+    let (outcome, _) = three_pictures_from("fetch", url, &report, true).await;
+    let seen = &results(&outcome)[0];
+    assert!(
+        seen.text.chars().count() < report.chars().count(),
+        "{}",
+        seen.text.chars().count()
+    );
+    assert!(seen.images.len() < 3, "{}", seen.images.len());
+}
+
+#[tokio::test]
+async fn ollama_is_told_reasoning_effort_none_when_thinking_goes_off() {
+    // [0.5.0 E10.5] An empty reply from a thinking model is asked again with thinking off. For
+    // Ollama the request says it with `reasoning_effort`, the field of its OpenAI-compatible
+    // API, and not with llama-server's `chat_template_kwargs` (shaped away for Ollama).
+    let h = Harness::with_kind(
+        vec![reply_text(sse::empty()), reply_text(sse::text("Hello!"))],
+        ProviderKind::Ollama,
+    )
+    .await;
+    let outcome = h.run(thinking_input("Hi")).await;
+    assert_eq!(
+        outcome.status,
+        TurnStatus::Completed,
+        "{:?}",
+        outcome.status
+    );
+    let chats = h.chats();
+    assert_eq!(chats.len(), 2);
+    assert!(chats[0].get("reasoning_effort").is_none(), "{}", chats[0]);
+    assert_eq!(chats[1]["reasoning_effort"], json!("none"));
+    for chat in &chats {
+        assert!(chat.get("chat_template_kwargs").is_none(), "{chat}");
+    }
+
+    // The chat's Thinking switch is off: every request says so, from the first.
+    let h = Harness::with_kind(vec![reply_text(sse::text("Hello!"))], ProviderKind::Ollama).await;
+    let mut input = thinking_input("Hi");
+    input.thinking = false;
+    let outcome = h.run(input).await;
+    assert_eq!(
+        outcome.status,
+        TurnStatus::Completed,
+        "{:?}",
+        outcome.status
+    );
+    assert_eq!(h.chats()[0]["reasoning_effort"], json!("none"));
 }
 
 #[tokio::test]

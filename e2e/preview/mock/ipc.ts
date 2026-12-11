@@ -17,6 +17,7 @@ import {
   filesOf,
   planFor,
   repoFor,
+  REVERSE_STATUS,
   RUNS,
   RUNTIME,
   sameNamedDownloads,
@@ -26,9 +27,11 @@ import {
   zimageDownload,
 } from "./data";
 import { pictureBytes } from "./pictures";
-import { answerApproval, chatFor, resolveMentions, searchMentions, stopReply, writeReply } from "./chats";
-import type { MentionInput } from "../../../src/lib/types";
+import { getArtifact, listArtifacts, notFound as artifactNotFound } from "./artifacts";
+import { answerApproval, chatFor, REFUSED_MODELS, resolveMentions, searchMentions, stopReply, writeReply } from "./chats";
+import type { MentionInput, ModelLoadSettings, PackInfo } from "../../../src/lib/types";
 import { type ChecksMode, compareFacts, fileChecksFor, INSTALLED_CANT_OPEN, recommendedList, repoViewFor, searchPage } from "./chatModels";
+import { modelLoadInfoFor, resetModelOverrides, saveModelOverrides } from "./modelSettings";
 import type {
   SuggestedVoiceModel,
   Voice,
@@ -105,12 +108,40 @@ const picturesOnly = new URLSearchParams(location.search).get("pictures") === "1
 /** `?approval=fullAccess` (or `allowAll`): every chat starts in that approval mode, so the chat
  *  header shows "Whole computer" and "Full access" in words, its widest buttons. */
 const approval = new URLSearchParams(location.search).get("approval") ?? "ask";
+/** `?cloud=1` (0.5.0 E1.1): every chat goes to a server on the internet, so the chat header shows
+ *  the Cloud mark beside the model's name: with `?approval=fullAccess`, the widest header there is,
+ *  for the screens that look at a zoomed window. */
+const cloudChats = new URLSearchParams(location.search).get("cloud") === "1";
 /** `?dropped=1`: rea is installed and the chat's Reverse engineering group is off, so a program
  *  file dropped on the window (`window.__preview.emit("tauri://drag-drop", { paths, position })`)
  *  is put in the message box with a note to turn the group on, and a second one, outside the
  *  chat's folders, gets a note with *Add a folder…* (0.3.0 Task P1, item 9). */
 const dropped = new URLSearchParams(location.search).get("dropped") === "1";
+/** `?catalog=newer-app` (0.5.0 F3.3): Settings -> General -> Model catalog's Refresh catalog finds
+ *  a release whose catalog is made for a newer harnessUI, and refuses it as `hub.rs`
+ *  (`refused_refresh`) does. Left out, the release's catalog is the one the app has. */
+const catalogFlag = new URLSearchParams(location.search).get("catalog");
+/** `?artifacts=1` (0.5.0 B21.2): the Panel's Artifacts tab holds documents. The first chat ("Refactor
+ *  the download queue") has three, with versions to step through, and "Lisbon in March" has two
+ *  (mock/artifacts.ts). Left out, the tab says nothing has been made yet, as it always did. */
+const artifacts = new URLSearchParams(location.search).get("artifacts") === "1";
+/** `?loaded=long` (0.5.0 B3.3): the model that is loaded is the one with the long file name, which
+ *  *Vulkan or ROCm on a 7600?* is on, so that chat's own model is the loaded one and no card asks
+ *  to load it. Left out, the loaded model is Qwen3-8B (`RUNTIME`). It only changes the answer of
+ *  `runtime_status`. */
+const loadedFlag = new URLSearchParams(location.search).get("loaded");
+/** `?modelsettings=1` (0.5.0 D1.1): Settings for this model has its facts (mock/modelSettings.ts), so
+ *  the chat's model menu opens the panel with its Faster replies row, and Save and Reset to defaults
+ *  keep and clear the choices. Left out, `model_load_info` answers `null`, as it always did. */
+const modelSettingsOn = new URLSearchParams(location.search).get("modelsettings") === "1";
+const LONG_MODEL = MODEL_OPTIONS[2]!;
+const LOADED_LONG = { ...RUNTIME, modelPath: LONG_MODEL.ref.replace(/^local:/, ""), modelName: LONG_MODEL.label };
 const uninstalled = LOCAL_MODELS.recommended.map((e) => ({ ...e, installed: false }));
+
+/** [0.5.0 A7.2] The models whose server turned the tools of connected servers down, as the app keeps
+ *  them: in memory, none to start with (`?toolsrefused=1`: the model of *Refactor the download queue*). */
+const refused = new Set<string>(REFUSED_MODELS);
+const refusedList = () => [...refused].sort();
 
 const state = {
   prefs: (empty ? { ...PREFS, lastModel: {}, setups: [] } : { ...PREFS }) as StudioPrefs,
@@ -595,6 +626,40 @@ function voiceFilesChosen(): string[] {
   }
 }
 
+// [0.5.0 D5.1] Settings → Local models → Backend downloads: the CUDA and ROCm packs, both offered
+// and nothing downloaded yet, as a PC with an NVIDIA card and an RX 9000 card lists them
+// (llama.lock.json has the titles, requirements, licences and sizes).
+const PACK_OFFERS: PackInfo[] = [
+  {
+    id: "cuda",
+    title: "NVIDIA CUDA 13",
+    backend: "cuda",
+    requirements: "NVIDIA RTX 30 series or newer, driver 580 or newer. RTX 20 and GTX 16 cards may need driver 620 or newer.",
+    licenseName: "NVIDIA CUDA Toolkit End User License Agreement (runtime libraries); llama.cpp MIT",
+    licenseUrl: "https://docs.nvidia.com/cuda/eula/index.html",
+    downloadBytes: 653_269_378,
+    state: "notInstalled",
+    bytesDone: 0,
+    olderBytes: 0,
+    available: true,
+    reason: null,
+  },
+  {
+    id: "rocm",
+    title: "AMD ROCm (RX 9000 series)",
+    backend: "rocm",
+    requirements: "AMD Radeon RX 9000 series (gfx1200/gfx1201) on Windows 11 25H2 with a current Adrenalin driver",
+    licenseName: "llama.cpp MIT; ROCm components MIT, BSD-2-Clause, Apache-2.0 with LLVM exception, NCSA",
+    licenseUrl: "https://rocm.docs.amd.com/en/latest/about/license.html",
+    downloadBytes: 697_776_569,
+    state: "notInstalled",
+    bytesDone: 0,
+    olderBytes: 0,
+    available: true,
+    reason: null,
+  },
+];
+
 const unhandled = new Set<string>();
 
 function matches(run: Run, filter: RunsFilter): boolean {
@@ -663,6 +728,91 @@ function finishDictateDownload() {
   state.downloads = state.downloads.map((g) => (g.id === groupId ? { ...g, status: "done", bytesDone: g.bytesTotal, bytesPerSecond: null } : g));
   const done = state.downloads.find((g) => g.id === groupId);
   if (done) void emit("download-progress", done);
+}
+
+// ---- Settings → Browser: the browser downloaded for the agent (0.5.0 E8.3) ----------------------
+// `?browser=old` (the default): the browser downloaded for the agent is older than the one this
+// app comes with (150.0.0.0 against 157.0.8103.50), so the page says it is out of date and offers
+// *Download the new version*. `?browser=current`: the build the app comes with is installed, so the
+// page says nothing about it. `?browser=none`: nothing is downloaded and no browser is found (the
+// first download's offer). A download moves by itself, in about a second, then the new build is
+// installed and the old one is gone (as the backend leaves it when no browser runs);
+// `&browserdownload=hold` stops it at 40% until the page calls `__preview.finishBrowserDownload()`
+// (or presses Stop).
+const browserQuery = new URLSearchParams(location.search);
+const BROWSER_PINNED = "157.0.8103.50";
+const BROWSER_OLD = "150.0.0.0";
+const BROWSER_BYTES = 196_583_703;
+const browserFlag = browserQuery.get("browser");
+const agentBrowser = {
+  installed: (browserFlag === "none" ? null : browserFlag === "current" ? BROWSER_PINNED : BROWSER_OLD) as string | null,
+  downloading: false,
+  /** Stop was pressed while the download moved. */
+  stopped: false,
+  /** What lets a held download go on (`&browserdownload=hold`). */
+  release: null as (() => void) | null,
+  settings: { path: null as string | null, loopbackPort: false, allowPrivateNetworks: false, strictSites: [] as string[] },
+};
+
+/** `browser_status` as the backend answers it on a Mac: while a newer build downloads over an older
+ *  one, the status still says "installed" with the older version (`own_status`, browser_cmd.rs). */
+function browserStatus() {
+  const version = agentBrowser.installed;
+  return {
+    settings: agentBrowser.settings,
+    found: version
+      ? `/Users/me/Library/Application Support/io.github.sugarhappy8.harnessui/agent-browser/${version}/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`
+      : null,
+    kind: version ? "The agent's own browser (Chrome for Testing)" : null,
+    unavailable: version
+      ? null
+      : "The browser tool needs Chrome, Edge, Brave, Vivaldi or Chromium, and none was found. Install Google Chrome or Microsoft Edge, or download a browser for the agent in Settings → Browser.",
+    running: false,
+    own: {
+      offered: true,
+      state: version ? "installed" : agentBrowser.downloading ? "downloading" : "notInstalled",
+      version,
+      pinnedVersion: BROWSER_PINNED,
+      downloadBytes: BROWSER_BYTES,
+      bytesDone: 0,
+      inUse: version !== null,
+    },
+  };
+}
+
+/** The browser's download, in the steps the backend sends (`agent-browser-progress`): the bytes, then
+ *  "Checking and unpacking…", then finished with the new build installed. */
+async function downloadAgentBrowser() {
+  if (agentBrowser.downloading) return;
+  agentBrowser.downloading = true;
+  agentBrowser.stopped = false;
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  const send = (done: number, unpacking: boolean, finished: boolean) =>
+    emit("agent-browser-progress", { done, total: BROWSER_BYTES, unpacking, finished, error: null });
+  for (const share of [0.15, 0.4, 0.7]) {
+    if (agentBrowser.stopped) break;
+    await send(Math.round(BROWSER_BYTES * share), false, false);
+    if (share === 0.4 && browserQuery.get("browserdownload") === "hold") {
+      await new Promise<void>((resolve) => {
+        agentBrowser.release = resolve;
+      });
+    }
+    await sleep(250);
+  }
+  if (!agentBrowser.stopped) {
+    await send(BROWSER_BYTES, true, false);
+    await sleep(400);
+    agentBrowser.installed = BROWSER_PINNED;
+  }
+  agentBrowser.downloading = false;
+  await send(0, false, true);
+}
+
+/** Stop, or the page letting a held download go on. */
+function releaseBrowserDownload(stop: boolean) {
+  if (stop) agentBrowser.stopped = true;
+  agentBrowser.release?.();
+  agentBrowser.release = null;
 }
 
 async function handle(cmd: string, args: Args): Promise<unknown> {
@@ -1163,17 +1313,34 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         ], catalogSequence: 1, refreshDisabledReason: null };
       }
       return { done: true, hardware: { target: "gpu", gpuName: "Radeon RX 7600", gpuFreeBytes: 7e9, ramTotalBytes: 34359738368, ramAvailableBytes: 2e10, usableBytes: 7e9, backend: "vulkan", intelMac: false }, pick: null, suggestions: [], catalogSequence: 1, refreshDisabledReason: null };
+    case "refresh_catalog":
+      if (catalogFlag === "newer-app") {
+        throw {
+          code: "catalog_needs_newer_app",
+          message: "This catalog needs a newer harnessUI.",
+          nextStep: "Update harnessUI, then try Refresh catalog again.",
+          details: "the catalog needs harnessUI 0.6.0 or newer",
+        };
+      }
+      // Up to date: the release's catalog is the one `first_run_info` reports.
+      return 1;
     case "import_model":
       // As studio/errors.rs `voice_model` says it (`hub.rs` refuses a voice model's file).
       throw { code: "voice_model", message: "This is a voice model.", nextStep: "Get it in Voice.", details: "" };
     case "complete_first_run":
       return null;
-    case "list_chats":
-      return a.query ? CHATS.filter((c) => c.title.toLowerCase().includes(String(a.query).toLowerCase())) : CHATS;
+    case "list_chats": {
+      const found = a.query ? CHATS.filter((c) => c.title.toLowerCase().includes(String(a.query).toLowerCase())) : CHATS;
+      // [0.5.0 A6] As the app answers: the most recent `limit` chats, 500 when none is given.
+      return found.slice(0, typeof a.limit === "number" ? a.limit : 500);
+    }
+    case "count_chats":
+      // [0.5.0 A6] How many chats there are in all (`?chats=734` makes the list that long).
+      return CHATS.length;
     case "get_chat": {
       const id = Number(a.chatId ?? a.id);
       const detail = chatFor(id);
-      return { ...detail, chat: { ...detail.chat, thinking: state.thinking[id] ?? false } };
+      return { ...detail, chat: { ...detail.chat, thinking: state.thinking[id] ?? false, ...(cloudChats ? { cloudHost: "openrouter.ai" } : {}) } };
     }
     case "set_chat_thinking":
       state.thinking[Number(a.chatId)] = Boolean(a.on);
@@ -1212,7 +1379,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return `data:image/jpeg;base64,${btoa(binary)}`;
     }
     case "runtime_status":
-      return RUNTIME;
+      return loadedFlag === "long" ? LOADED_LONG : RUNTIME;
     case "list_model_options":
       // [0.4.0] `?cantopen=1`: the first model is a catalog model and has its catalog's name.
       return cantOpen ? MODEL_OPTIONS.map((o, i) => (i === 0 ? { ...o, friendlyName: "Qwen3 8B" } : o)) : MODEL_OPTIONS;
@@ -1252,6 +1419,23 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return cantOpen ? (a.items as Record<string, string>[]).map(compareFacts) : null;
     case "catalog_list":
       return cantOpen ? recommendedList() : null;
+    // [0.5.0 E8.3] Settings → Browser (see agentBrowser above).
+    case "browser_status":
+      return browserStatus();
+    case "download_agent_browser":
+      void downloadAgentBrowser();
+      return null;
+    case "cancel_agent_browser_download":
+      releaseBrowserDownload(true);
+      return null;
+    case "remove_agent_browser":
+      agentBrowser.installed = null;
+      return null;
+    case "set_browser_settings":
+      agentBrowser.settings = { ...agentBrowser.settings, ...a.settings };
+      return null;
+    case "choose_browser_path":
+      return null;
     case "disk_usage":
       return { modelsDir: "/home/me/models", totalBytes: 12_327_783_488 };
     case "set_setting":
@@ -1262,8 +1446,36 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return [
         { id: 1, name: "OpenRouter", kind: "openrouter", baseUrl: "https://openrouter.ai/api/v1", hasApiKey: true, enabled: true, cloud: true },
       ];
+    // [0.5.0 A7] No server in the preview turns the tools down unless `?toolsrefused=1` says so (that
+    // chat's model); forgetting one that is not remembered changes nothing, as in the app. *Try tools
+    // again* forgets the model and the app says the list changed, as `tools_refused.rs` does.
+    case "tools_refused_models":
+      return refusedList();
+    case "tools_refusal_forget":
+      if (refused.delete(String(a.modelRef))) void emit("tools-refusal-changed", refusedList());
+      return null;
     case "list_backends":
       return [];
+    // [0.5.0 D5.1] The downloads list under Settings → Local models (see PACK_OFFERS above).
+    case "list_packs":
+      return PACK_OFFERS;
+    // [0.5.0 D5.1] The same tab's two other answers, which the screens of D5.1 open: the defaults for
+    // every model as a fresh install has them (Automatic context, all of the graphics card, nothing
+    // saved), and the tested-settings box for the loaded model, not checked yet.
+    case "get_local_model_settings":
+      return {
+        ctx: 8192,
+        backend: null,
+        device: null,
+        contextAuto: true,
+        gpu: "all",
+        saveMemory: false,
+        keepInMemory: false,
+        thinkingLimit: "noLimit",
+        fasterReplies: false,
+      };
+    case "get_model_profile":
+      return { available: true, reason: null, label: "Qwen3-8B-Q4_K_M.gguf", key: "modelProfile:0123456789abcdef", profile: null };
     case "list_chat_tools":
     case "list_tool_titles":
       return [];
@@ -1283,7 +1495,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "update_status":
       return { checking: false, checked: true, downloading: null, available: null, ready: null, error: null, configured: true, autoCheck: true, currentVersion: "0.1.2" };
     case "stop_hotkey_status":
-      return { accelerator: "Ctrl+Shift+Escape", registered: true, error: null };
+      // The app's own default (src-tauri/src/hotkey.rs), which the shortcut sheet's row draws as keys.
+      return { accelerator: "Control+Alt+Backspace", registered: true, error: null };
     case "usage_now":
       return {
         graphics: { kind: "value", value: { name: "Radeon RX 7600", busyPercent: { kind: "value", value: 4 }, memoryUsedBytes: { kind: "value", value: 5.6e9 }, memoryTotalBytes: 8589934592 } },
@@ -1296,10 +1509,13 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return { state: "proven" };
     case "list_sources":
       return [];
-    // The panel beside the chat, one answer per tab: no artifacts and no task yet, no pinned
-    // instructions, and what the next request would hold.
+    // The panel beside the chat, one answer per tab: no artifacts (unless `?artifacts=1`) and no
+    // task yet, no pinned instructions, and what the next request would hold.
     case "list_artifacts":
-      return [];
+      return artifacts ? listArtifacts(Number(a.chatId)) : [];
+    case "get_artifact":
+      if (!artifacts) throw artifactNotFound("artifact");
+      return getArtifact(Number(a.chatId), Number(a.id), a.version === null || a.version === undefined ? null : Number(a.version));
     case "get_task":
       return null;
     case "list_pins":
@@ -1316,6 +1532,10 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         refusal: null,
         notes: [],
       };
+    // [0.5.0 E1.1] Settings → Reverse engineering with nothing installed: each row has Download, and
+    // Download asks its question (the longest words of the Settings dialogs, with licence links).
+    case "reverse_status":
+      return REVERSE_STATUS;
     case "reverse_dropped": {
       if (!dropped) return null;
       const paths = (a.paths as string[] | undefined) ?? [];
@@ -1332,8 +1552,15 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     // Read by the chat screen; nothing on the screens taken depends on them.
     case "share_status":
     case "git_info":
-    case "model_load_info":
       return null;
+    // [0.5.0 D1.1] Settings for this model, with `?modelsettings=1`: the facts for the saved choices, or
+    // for the unsaved ones the panel asks about (`overrides`); Save keeps them, Reset forgets them.
+    case "model_load_info":
+      return modelSettingsOn ? modelLoadInfoFor(String(args?.path), (args?.overrides as ModelLoadSettings | undefined) ?? null) : null;
+    case "set_model_load_settings":
+      return modelSettingsOn ? saveModelOverrides(String(args?.path), args?.overrides as ModelLoadSettings) : null;
+    case "reset_model_load_settings":
+      return modelSettingsOn ? resetModelOverrides(String(args?.path)) : null;
     case "plugin:event|listen":
     case "plugin:event|unlisten":
     case "plugin:event|emit":
@@ -1386,6 +1613,8 @@ export function installMocks() {
     dropFiles: (paths: string[]) => emit("tauri://drag-drop", { paths, position: { x: 0, y: 0 } }),
     /** Speaking instead of typing (0.4.0): the speech model's download finished at once. */
     finishDictateDownload,
+    /** Settings → Browser (0.5.0 E8.3): a held download of the agent's browser goes on. */
+    finishBrowserDownload: () => releaseBrowserDownload(false),
     /** Sends an app event, as the backend would (`studio-progress`, `download-progress`…). */
     emit: (event: string, payload: unknown) => emit(event, payload),
   };

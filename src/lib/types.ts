@@ -340,6 +340,9 @@ export interface LocalModelSettings {
   saveMemory: boolean;
   keepInMemory: boolean;
   thinkingLimit: ThinkingLimit;
+  /** 0.5.0 D1: Faster replies for the models that follow these defaults. Off, and no row on
+   *  the defaults screen: the choice is made per model (Settings for this model). */
+  fasterReplies: boolean;
   /** Response only: show the one-time upgrade note with this size (D2). Never stored. */
   upgradeNote?: number;
 }
@@ -1008,7 +1011,7 @@ export type ContextChoice = "default" | "auto" | { fixed: number };
 /** A context choice after the defaults: Automatic or a size. */
 export type ContextSize = "auto" | { fixed: number };
 export type GpuChoice = "default" | GpuUse;
-/** An on/off setting of one model (Save memory, Keep the model in memory). */
+/** An on/off setting of one model (Save memory, Keep the model in memory, Faster replies). */
 export type Toggle = "default" | "on" | "off";
 /** "Which graphics card": `named` holds the probe's device name (never shown). */
 export type DeviceChoice = "default" | "auto" | { named: string };
@@ -1022,6 +1025,8 @@ export interface ModelLoadSettings {
   keepInMemory: Toggle;
   device: DeviceChoice;
   thinkingLimit: ThinkingChoice;
+  /** 0.5.0 D1: Faster replies, a launch setting like Save memory (changing it reloads the model). */
+  fasterReplies: Toggle;
   /** 0.0.6 item 6: Fine control; absent means every field "auto". */
   fine?: FineControl;
 }
@@ -1044,7 +1049,13 @@ export interface ResolvedLoad {
   mmproj: string | null;
   /** 0.0.6 item 6: the Fine control values that reach the command line. */
   fine: FineLaunch;
+  /** 0.5.0 D1: what Faster replies comes to. `ngram` guesses from text already in the chat;
+   *  `mtp` (a model's own guessing head, with or without a separate file) is for a later step. */
+  speculation: Speculation;
 }
+
+/** How the engine guesses ahead (src-tauri: `runtime::Speculation`, tagged by `kind`). */
+export type Speculation = { kind: "none" } | { kind: "ngram" } | { kind: "mtp"; file: string | null };
 
 export interface ContextOption {
   choice: ContextSize;

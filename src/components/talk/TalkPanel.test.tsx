@@ -3,6 +3,7 @@
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useApprovalMode, type ApprovalModeName } from "../../lib/approvalMode";
 import type { DownloadGroup } from "../../lib/types";
 import { DICTATE, TALK } from "../../lib/words";
 import { useDictate } from "../../store/dictate";
@@ -15,6 +16,8 @@ import { TalkPanel, talkHint } from "./TalkPanel";
 const INITIAL = useTalk.getState();
 const INITIAL_VOICE = useVoice.getState();
 const INITIAL_DOWNLOADS = useDownloads.getState();
+const INITIAL_MODES = useApprovalMode.getState();
+const INITIAL_APP = useApp.getState();
 
 let end: Mock<() => void>;
 let getNeed: Mock<(need: TalkNeedKind) => Promise<void>>;
@@ -34,6 +37,8 @@ afterEach(() => {
   useTalk.setState(INITIAL, true);
   useVoice.setState(INITIAL_VOICE, true);
   useDownloads.setState(INITIAL_DOWNLOADS, true);
+  useApprovalMode.setState(INITIAL_MODES, true);
+  useApp.setState(INITIAL_APP, true);
 });
 
 function show(phase: TalkPhase, line: string, needs: TalkNeed[] = [], pausedBy: TalkPause | null = null) {
@@ -89,6 +94,18 @@ describe("TalkPanel", () => {
     expect(said()).toBe(TALK.listening);
     show("listening", TALK.listening);
     expect(said()).toBe(TALK.listening);
+  });
+
+  it("shows the not-caught notice in place of the line, without speaking it", () => {
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    act(() => useTalk.setState({ notice: TALK.notCaught }));
+    expect(screen.getByText(TALK.notCaught, { selector: "[data-talk-line]" })).toBeTruthy();
+    expect(screen.queryByText(TALK.listening, { selector: "[data-talk-line]" })).toBeNull();
+    // Shown, not said: the live region keeps what it was told (A8.1).
+    expect(said()).toBe(TALK.listening);
+    act(() => useTalk.setState({ notice: null }));
+    expect(screen.getByText(TALK.listening, { selector: "[data-talk-line]" })).toBeTruthy();
   });
 
   it("puts the keyboard on the circle when it opens", () => {
@@ -373,5 +390,349 @@ describe("TalkPanel", () => {
     window.removeEventListener("app:open-voice", opened);
     expect(opened).toHaveBeenCalledTimes(1);
     expect((opened.mock.calls[0]![0] as CustomEvent).detail).toBe("models");
+  });
+});
+
+// [0.5.0 A10] While Talk is on in a chat that asks less than Ask first, the panel says what that
+// means for what Talk hears, with a button back to Ask first; the first Listening says it aloud, once.
+describe("TalkPanel: the chat's approval mode (0.5.0 A10)", () => {
+  const CHAT_ID = 7;
+
+  /** Talk is in `chatId`, whose mode the window knows as `mode` (`null`: not read yet, so the mode
+   *  every chat starts in, `fallback`, stands for it). The returned `setMode` writes the mirror as
+   *  the real one does once the app says yes. */
+  function talkIn(chatId: number | null, mode: ApprovalModeName | null, fallback: ApprovalModeName = "ask") {
+    const setMode = vi.fn((id: number, next: ApprovalModeName) => {
+      useApprovalMode.setState((s) => ({ modes: { ...s.modes, [id]: next } }));
+      return Promise.resolve();
+    });
+    act(() => {
+      useTalk.setState({ chatId });
+      useApprovalMode.setState({ modes: chatId !== null && mode !== null ? { [chatId]: mode } : {}, defaultMode: fallback, setMode });
+    });
+    return setMode;
+  }
+
+  const warning = () => document.querySelector("[data-talk-mode-warning]");
+  const askFirst = () => screen.queryByRole("button", { name: TALK.askFirstHere });
+
+  it("warns in Full access and offers Ask first", () => {
+    const setMode = talkIn(CHAT_ID, "fullAccess");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    expect(warning()?.textContent).toBe(TALK.fullAccessWarning);
+    // In the danger colour, as the line under the box is while the chat is in Full access.
+    expect(warning()?.className).toContain("text-danger");
+    fireEvent.click(screen.getByRole("button", { name: TALK.askFirstHere }));
+    expect(setMode).toHaveBeenCalledTimes(1);
+    expect(setMode).toHaveBeenCalledWith(CHAT_ID, "ask");
+  });
+
+  it("warns in Allow all with its own words", () => {
+    const setMode = talkIn(CHAT_ID, "allowAll");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    expect(warning()?.textContent).toBe(TALK.allowAllWarning);
+    expect(TALK.allowAllWarning).not.toBe(TALK.fullAccessWarning);
+    // The warning colour, not Full access's red.
+    expect(warning()?.className).toContain("text-warning");
+    expect(warning()?.className).not.toContain("text-danger");
+    fireEvent.click(screen.getByRole("button", { name: TALK.askFirstHere }));
+    expect(setMode).toHaveBeenCalledWith(CHAT_ID, "ask");
+  });
+
+  it("shows no warning in Ask first", () => {
+    talkIn(CHAT_ID, "ask");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    expect(warning()).toBeNull();
+    expect(askFirst()).toBeNull();
+    // Nor in what it says: only the line.
+    expect(said()).toBe(TALK.listening);
+  });
+
+  it("says the warning once with the first Listening", () => {
+    talkIn(CHAT_ID, "fullAccess");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+    // It stays on screen, and is not said again: not with another line, not with a second Listening.
+    show("hearing", TALK.hearing);
+    show("speaking", TALK.speaking);
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+    show("waiting", TALK.waiting);
+    expect(said()).toBe(TALK.waiting);
+    show("listening", TALK.listening);
+    expect(said()).toBe(TALK.listening);
+    expect(warning()?.textContent).toBe(TALK.fullAccessWarning);
+  });
+
+  it("says Allow all's own warning with the first Listening", () => {
+    talkIn(CHAT_ID, "allowAll");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    expect(said()).toBe(`${TALK.listening} ${TALK.allowAllWarning}`);
+    show("paused", TALK.pausedIdle, [], "idle");
+    show("listening", TALK.listening);
+    expect(said()).toBe(TALK.listening);
+  });
+
+  it("says the warning with the first Listening, not with what came before it", () => {
+    talkIn(CHAT_ID, "fullAccess");
+    show("checking", TALK.checking);
+    render(<TalkPanel />);
+    expect(said()).toBe("");
+    show("needs", TALK.needs, [CHAT]);
+    expect(said()).toBe(TALK.needs);
+    show("listening", TALK.listening);
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+  });
+
+  it("says it once when StrictMode mounts the panel twice", () => {
+    talkIn(CHAT_ID, "fullAccess");
+    show("listening", TALK.listening);
+    render(
+      <StrictMode>
+        <TalkPanel />
+      </StrictMode>,
+    );
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+    show("waiting", TALK.waiting);
+    show("listening", TALK.listening);
+    expect(said()).toBe(TALK.listening);
+  });
+
+  it("says it again to a new Talk: once for each Talk, not once for the whole run of the app", () => {
+    talkIn(CHAT_ID, "fullAccess");
+    show("listening", TALK.listening);
+    const first = render(<TalkPanel />);
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+    first.unmount();
+    render(<TalkPanel />);
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+  });
+
+  it("says the warning, once, when the chat is switched to Full access while Talk listens", () => {
+    talkIn(CHAT_ID, "ask");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    expect(said()).toBe(TALK.listening);
+    // The header's menu switches the chat: the line shows, and the screen reader is told with the Listening it is in.
+    act(() => useApprovalMode.setState({ modes: { [CHAT_ID]: "fullAccess" } }));
+    expect(warning()?.textContent).toBe(TALK.fullAccessWarning);
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+    // Not again with a later Listening.
+    show("waiting", TALK.waiting);
+    show("listening", TALK.listening);
+    expect(said()).toBe(TALK.listening);
+  });
+
+  it("takes the warning out of what it said once the chat is back in Ask first, and says it again if one comes back", () => {
+    talkIn(CHAT_ID, "fullAccess");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+    // Nothing is left to be read that says Full access is on.
+    act(() => useApprovalMode.setState({ modes: { [CHAT_ID]: "ask" } }));
+    expect(said()).toBe(TALK.listening);
+    // A warning that comes back is said again, with the Listening it comes to; a different one too.
+    act(() => useApprovalMode.setState({ modes: { [CHAT_ID]: "allowAll" } }));
+    expect(said()).toBe(`${TALK.listening} ${TALK.allowAllWarning}`);
+    act(() => useApprovalMode.setState({ modes: { [CHAT_ID]: "fullAccess" } }));
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+    // The same one is not said twice.
+    show("hearing", TALK.hearing);
+    show("listening", TALK.listening);
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+  });
+
+  it("says it with the next Listening when the chat is switched while Talk is not listening", () => {
+    talkIn(CHAT_ID, "ask");
+    show("speaking", TALK.speaking);
+    render(<TalkPanel />);
+    act(() => useApprovalMode.setState({ modes: { [CHAT_ID]: "fullAccess" } }));
+    expect(warning()?.textContent).toBe(TALK.fullAccessWarning);
+    expect(said()).toBe("");
+    show("listening", TALK.listening);
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+  });
+
+  it("takes the line and the button away once the chat is in Ask first", () => {
+    talkIn(CHAT_ID, "fullAccess");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    fireEvent.click(screen.getByRole("button", { name: TALK.askFirstHere }));
+    expect(warning()).toBeNull();
+    expect(askFirst()).toBeNull();
+  });
+
+  it("keeps the line and shows the app's refusal when it does not switch the chat", async () => {
+    talkIn(CHAT_ID, "fullAccess");
+    const refused = { code: "refused", message: "The app said no.", nextStep: "Try again.", details: "" };
+    const setMode = vi.fn(() => Promise.reject(refused));
+    const showError = vi.fn();
+    act(() => {
+      useApprovalMode.setState({ setMode });
+      useApp.setState({ showError });
+    });
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    fireEvent.click(screen.getByRole("button", { name: TALK.askFirstHere }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(showError).toHaveBeenCalledWith(refused);
+    expect(warning()?.textContent).toBe(TALK.fullAccessWarning);
+  });
+
+  // Talk started on the first screen has no chat until its first send makes one, in the mode every
+  // chat starts in. Talk's hint takes the place of the line under the box that says that mode, and the
+  // header's chip needs an open chat, so the panel's line is the only place the mode shows.
+  it("warns while Talk has no chat yet, in the mode every chat starts in, with no button", () => {
+    talkIn(null, null, "fullAccess");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    expect(warning()?.textContent).toBe(TALK.fullAccessWarning);
+    expect(warning()?.className).toContain("text-danger");
+    // There is no chat to put back in Ask first, and the mode every chat starts in is not "this chat".
+    expect(askFirst()).toBeNull();
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+  });
+
+  it("warns in Allow all while Talk has no chat yet, with its own words and no button", () => {
+    talkIn(null, null, "allowAll");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    expect(warning()?.textContent).toBe(TALK.allowAllWarning);
+    expect(warning()?.className).toContain("text-warning");
+    expect(askFirst()).toBeNull();
+    expect(said()).toBe(`${TALK.listening} ${TALK.allowAllWarning}`);
+  });
+
+  it("shows no warning while Talk has no chat yet and every chat starts in Ask first", () => {
+    talkIn(null, null, "ask");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    expect(warning()).toBeNull();
+    expect(askFirst()).toBeNull();
+    expect(said()).toBe(TALK.listening);
+  });
+
+  it("follows the mode every chat starts in while Talk has no chat yet", () => {
+    talkIn(null, null, "ask");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    // The window reads the mode every chat starts in a moment after Talk began: the line shows, and is said.
+    act(() => useApprovalMode.setState({ defaultMode: "fullAccess" }));
+    expect(warning()?.textContent).toBe(TALK.fullAccessWarning);
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+    act(() => useApprovalMode.setState({ defaultMode: "allowAll" }));
+    expect(warning()?.textContent).toBe(TALK.allowAllWarning);
+    act(() => useApprovalMode.setState({ defaultMode: "ask" }));
+    expect(warning()).toBeNull();
+    expect(said()).toBe(TALK.listening);
+  });
+
+  it("goes on from a Talk without a chat to the chat its first send makes: the button comes, nothing is said again", () => {
+    talkIn(null, null, "fullAccess");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+    const told: MutationRecord[] = [];
+    const watching = new MutationObserver((records) => told.push(...records));
+    watching.observe(document.querySelector("[data-talk-said]")!, { childList: true, characterData: true, subtree: true });
+    // The chat is made, and its own mode not read yet: it starts in the mode every chat starts in.
+    act(() => useTalk.setState({ chatId: CHAT_ID }));
+    expect(warning()?.textContent).toBe(TALK.fullAccessWarning);
+    expect(askFirst()).not.toBeNull();
+    // The line it has, the same words, no change in what the screen reader has: it is not told again.
+    expect(said()).toBe(`${TALK.listening} ${TALK.fullAccessWarning}`);
+    told.push(...watching.takeRecords());
+    watching.disconnect();
+    expect(told).toHaveLength(0);
+  });
+
+  it("puts the chat its first send made back in Ask first with the button that came after the line", () => {
+    const setMode = talkIn(null, null, "fullAccess");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    act(() => useTalk.setState({ chatId: CHAT_ID }));
+    fireEvent.click(screen.getByRole("button", { name: TALK.askFirstHere }));
+    expect(setMode).toHaveBeenCalledWith(CHAT_ID, "ask");
+    expect(warning()).toBeNull();
+    expect(askFirst()).toBeNull();
+  });
+
+  it("leaves the keyboard on the circle when the button that came after the line goes away", async () => {
+    talkIn(null, null, "fullAccess");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    act(() => useTalk.setState({ chatId: CHAT_ID }));
+    const button = screen.getByRole("button", { name: TALK.askFirstHere });
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    act(() => useApprovalMode.setState({ modes: { [CHAT_ID]: "ask" } }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: TALK.listening }));
+  });
+
+  it("reads the mode every chat starts in for a chat whose own mode is not read yet, as the hint under the box does", () => {
+    talkIn(CHAT_ID, null, "allowAll");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    expect(warning()?.textContent).toBe(TALK.allowAllWarning);
+    // Once the chat's own mode is read, that is the one.
+    act(() => useApprovalMode.setState({ modes: { [CHAT_ID]: "ask" } }));
+    expect(warning()).toBeNull();
+  });
+
+  it("follows the chat's mode while Talk is on", () => {
+    talkIn(CHAT_ID, "ask");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    expect(warning()).toBeNull();
+    act(() => useApprovalMode.setState({ modes: { [CHAT_ID]: "fullAccess" } }));
+    expect(warning()?.textContent).toBe(TALK.fullAccessWarning);
+    act(() => useApprovalMode.setState({ modes: { [CHAT_ID]: "allowAll" } }));
+    expect(warning()?.textContent).toBe(TALK.allowAllWarning);
+    act(() => useApprovalMode.setState({ modes: { [CHAT_ID]: "ask" } }));
+    expect(warning()).toBeNull();
+    // Another chat's mode is not this chat's.
+    act(() => useApprovalMode.setState({ modes: { [CHAT_ID]: "ask", 9: "fullAccess" } }));
+    expect(warning()).toBeNull();
+  });
+
+  it("leaves the keyboard in the panel, on the circle, when the button goes away with the line", async () => {
+    talkIn(CHAT_ID, "fullAccess");
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    const button = screen.getByRole("button", { name: TALK.askFirstHere });
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    act(() => useApprovalMode.setState({ modes: { [CHAT_ID]: "ask" } }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: TALK.listening }));
+  });
+
+  it("does not move the keyboard when it is elsewhere as the line goes away", async () => {
+    talkIn(CHAT_ID, "fullAccess");
+    show("listening", TALK.listening);
+    render(
+      <>
+        <input aria-label="Elsewhere" />
+        <TalkPanel />
+      </>,
+    );
+    const elsewhere = screen.getByRole("textbox", { name: "Elsewhere" });
+    elsewhere.focus();
+    act(() => useApprovalMode.setState({ modes: { [CHAT_ID]: "ask" } }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(document.activeElement).toBe(elsewhere);
   });
 });

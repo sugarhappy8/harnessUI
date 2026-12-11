@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useId, useState } from "react";
+import clsx from "clsx";
 import { Check, FolderOpen, Plus, Settings2, Trash2 } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { confirmBox } from "../../lib/confirm";
 import * as ipc from "../../lib/ipc";
+import { localModelName } from "../../lib/modelName";
 import type { DiskUsage, ErrorInfo, InstalledModel, ModelLoadInfo, Verdict } from "../../lib/types";
 import { formatBytes } from "../../lib/format";
-import { CANT_OPEN, FIT_WORDS, INSTALLED_STUDIO_LINE, tokensWithWords } from "../../lib/words";
+import { CANT_OPEN, FIT_WORDS, INSTALLED_STUDIO_LINE, INSTALLED_WORDS, tokensWithWords } from "../../lib/words";
 import { toErrorInfo, useApp } from "../../store/app";
 import { COMPARE_FULL, COMPARE_LIMIT, sameEntry, useAddToComparison, useCompare } from "../../store/compare";
 import { askTooLarge, isLoadedNow, unloadModel } from "../../store/modelChange";
 import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
 import { ModelSettings } from "../ModelSettings";
+import { FOCUS_RING } from "../ui/styles";
 import { Badge } from "./Badge";
 import { CantOpenLine } from "./CantOpen";
 import { tokenAction } from "./gated";
@@ -219,7 +222,7 @@ export function Installed(props: { onClose: () => void }) {
             <FolderOpen size={12} aria-hidden /> Change folder
           </button>
           <button type="button" className="underline" onClick={() => void importFile()}>
-            Import a GGUF file…
+            {INSTALLED_WORDS.addFile}
           </button>
         </div>
       </div>
@@ -284,28 +287,25 @@ function Row(props: {
   // File names, folders and what the file says about itself can hold any character: shown
   // with invisible and direction-changing characters as codes, so one file cannot pose as another.
   const name = visiblePath(m.fileName);
+  // [0.5.0 B18.1] The title is the model's name, as the header, the sidebar and the chat's model
+  // list say it: its catalog name when the list gives one that no other file shares, else the file
+  // name. The file name itself is under Details.
+  const options = useApp((s) => s.modelOptions);
+  const title = visiblePath(localModelName(m.path, m.fileName, options)?.text ?? m.fileName);
+  const contextLength = m.summary?.contextLength || null;
   return (
     <li className="flex items-center gap-3 rounded-md border border-border px-3 py-2 text-sm">
       <div className="min-w-0 flex-1">
-        <p className="truncate font-medium" title={visiblePath(m.path)}>
-          <bdi dir="ltr">{name}</bdi>
+        <p data-model-name className="truncate font-medium">
+          <bdi dir="ltr">{title}</bdi>
         </p>
-        <div className="mt-1 flex flex-wrap items-center gap-1">
-          {m.repo && <Badge>{visiblePath(m.repo)}</Badge>}
+        {/* Beside the size, only what the model can do. */}
+        <div data-model-badges className="mt-1 flex flex-wrap items-center gap-1">
           <Badge>{formatBytes(m.sizeBytes)}</Badge>
-          {m.summary?.quantization && <Badge>{visiblePath(m.summary.quantization)}</Badge>}
-          {m.summary?.contextLength && (
-            <Badge title="The most this model can remember">remembers up to {tokensWithWords(m.summary.contextLength)}</Badge>
-          )}
           {m.summary?.templateTools && <Badge>tools</Badge>}
           {m.summary?.templateThinking && <Badge>thinking</Badge>}
           {seesImages(m) && <Badge>vision</Badge>}
-          {m.summary?.isMoe && (
-            <Badge title="It uses only part of itself at a time, so it runs faster than its size suggests.">
-              uses part of itself at a time
-            </Badge>
-          )}
-          {m.source === "import" && <Badge>imported</Badge>}
+          {contextLength !== null && <Badge title="The most this model can remember">{INSTALLED_WORDS.remembers(contextLength)}</Badge>}
         </div>
         {cantOpen && <CantOpenLine id={whyId} architecture={m.summary?.architecture} why={m.cantOpenWhy} />}
         {!cantOpen && <ImageFileLine model={m} onChanged={props.onChanged} />}
@@ -341,6 +341,28 @@ function Row(props: {
             </button>
           )}
         </div>
+        {/* [0.5.0 B18.1] The file's own facts, shut until asked for. */}
+        <details data-model-details className="mt-1 text-xs text-fg-muted">
+          <summary className={clsx("w-fit cursor-pointer rounded select-none hover:text-fg", FOCUS_RING)}>
+            {INSTALLED_WORDS.details}
+          </summary>
+          <div className="mt-1.5 space-y-1.5">
+            <p className="break-all text-fg">
+              <bdi dir="ltr">{name}</bdi>
+            </p>
+            <div className="flex flex-wrap items-center gap-1">
+              {m.repo && <Badge>{visiblePath(m.repo)}</Badge>}
+              {m.summary?.quantization && <Badge>{visiblePath(m.summary.quantization)}</Badge>}
+              {contextLength !== null && <Badge>{tokensWithWords(contextLength)}</Badge>}
+              {m.summary?.isMoe && (
+                <Badge title="It uses only part of itself at a time, so it runs faster than its size suggests.">
+                  uses part of itself at a time
+                </Badge>
+              )}
+              {m.source === "import" && <Badge>imported</Badge>}
+            </div>
+          </div>
+        </details>
       </div>
       <button
         type="button"

@@ -1,9 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Download, Trash2, X } from "lucide-react";
 import { confirmBox } from "../lib/confirm";
 import * as ipc from "../lib/ipc";
-import type { AgentBrowserProgress, BrowserSettings as Settings, BrowserStatus, ErrorInfo } from "../lib/types";
+import type {
+  AgentBrowserProgress,
+  BrowserSettings as Settings,
+  BrowserStatus,
+  ErrorInfo,
+  OwnBrowserStatus,
+} from "../lib/types";
 import { formatBytes } from "../lib/format";
+import { OLD_BROWSER } from "../lib/words";
 import { toErrorInfo } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
 import { visiblePath } from "./FolderChip";
@@ -11,6 +18,32 @@ import { visiblePath } from "./FolderChip";
 /** "about 200 MB": the download size to the nearest 10 MB. */
 function roughSize(bytes: number): string {
   return `about ${Math.round(bytes / 1e7) * 10} MB`;
+}
+
+/**
+ * Whether version `have` is older than `want`. Both are dotted numbers ("157.0.8103.50"),
+ * compared number by number, as the app orders its own browser folders: "99.0.1.2" is older
+ * than "157.0.8103.50" and "157.0.8103.100" is newer than "157.0.8103.50", which a comparison
+ * of the text gets the wrong way round. Anything that is not dotted numbers is never called
+ * older, so the page says nothing rather than something wrong.
+ */
+function isOlderVersion(have: string, want: string): boolean {
+  const numbers = (v: string) => (/^\d+(\.\d+)*$/.test(v) ? v.split(".").map(Number) : null);
+  const a = numbers(have);
+  const b = numbers(want);
+  if (!a || !b) return false;
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (a[i] !== b[i]) return (a[i] ?? 0) < (b[i] ?? 0);
+  }
+  return a.length < b.length;
+}
+
+/** The downloaded browser's version when it is older than the one this app comes with and the
+ *  app can download the new one (a Mac); otherwise `null`. */
+function olderBuild(own: OwnBrowserStatus): string | null {
+  return own.state === "installed" && own.offered && own.version !== null && isOlderVersion(own.version, own.pinnedVersion)
+    ? own.version
+    : null;
 }
 
 /**
@@ -23,11 +56,22 @@ export function BrowserSettings() {
   const [strict, setStrict] = useState("");
   const [error, setError] = useState<ErrorInfo | null>(null);
   const [progress, setProgress] = useState<AgentBrowserProgress | null>(null);
+  // The person pressed "Download the new version": the download is on its way before the first
+  // progress arrives, and until it ends.
+  const [starting, setStarting] = useState(false);
+  // The new browser has arrived: said where the old browser's line was.
+  const [updated, setUpdated] = useState(false);
+  // Whether the last status showed an older build. When the next one does not and a browser is
+  // installed, the new one has come in.
+  const wasOld = useRef(false);
 
   const refresh = useCallback(() => {
     void ipc
       .browserStatus()
       .then((s) => {
+        const old = olderBuild(s.own) !== null;
+        if (wasOld.current && !old && s.own.state === "installed") setUpdated(true);
+        wasOld.current = old;
         setStatus(s);
         setStrict(s.settings.strictSites.join("\n"));
       })
@@ -43,6 +87,7 @@ export function BrowserSettings() {
         if (!alive) return;
         if (p.finished) {
           setProgress(null);
+          setStarting(false);
           if (p.error) setError(p.error);
           refresh();
         } else {
@@ -69,6 +114,19 @@ export function BrowserSettings() {
     }
   }
 
+  async function updateOwn() {
+    try {
+      setError(null);
+      setUpdated(false);
+      setStarting(true);
+      await ipc.downloadAgentBrowser();
+      refresh();
+    } catch (e) {
+      setStarting(false);
+      setError(toErrorInfo(e));
+    }
+  }
+
   async function removeOwn(question: string) {
     if (!(await confirmBox(question))) return;
     try {
@@ -91,11 +149,46 @@ export function BrowserSettings() {
   if (!status) return error ? <ErrorBanner error={error} onDismiss={() => setError(null)} /> : null;
   const s = status.settings;
   const own = status.own;
-  const downloading = own.state === "downloading" || progress !== null;
+  // While a newer build downloads, the older one is still the one installed, so the status says
+  // "installed" and only the events (or the press) tell that a download is on its way.
+  const downloading = own.state === "downloading" || progress !== null || starting;
+  const oldFrom = olderBuild(own);
   // Offered only when nothing else can be used; an installed or half-downloaded one always
   // shows, so it can be removed.
   const showOwn = own.state !== "notInstalled" || (own.offered && !status.found && !s.path);
   const pct = progress && progress.total > 0 ? Math.min(100, (progress.done / progress.total) * 100) : 0;
+  // The download's bar, with Stop: shown in place of the first download's button, and under the
+  // old browser's line while the new version comes in.
+  const bar = (
+    <div>
+      <div
+        className="h-1.5 overflow-hidden rounded bg-bg-muted"
+        role="progressbar"
+        aria-label="Browser download"
+        aria-valuenow={Math.round(pct)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
+        <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
+      </div>
+      <div className="mt-1 flex items-center justify-between text-xs text-fg-muted">
+        <span>
+          {progress?.unpacking
+            ? "Checking and unpacking…"
+            : `${formatBytes(progress?.done ?? own.bytesDone)} of ${formatBytes(own.downloadBytes)}`}
+        </span>
+        {!progress?.unpacking && (
+          <button
+            type="button"
+            onClick={() => void ipc.cancelAgentBrowserDownload().catch((e) => setError(toErrorInfo(e)))}
+            className="flex items-center gap-1 hover:text-danger"
+          >
+            <X size={13} aria-hidden /> Stop
+          </button>
+        )}
+      </div>
+    </div>
+  );
   return (
     <div className="space-y-4 text-sm">
       <h2 className="text-lg font-medium">Browser</h2>
@@ -169,54 +262,48 @@ export function BrowserSettings() {
               download one here.
             </p>
           )}
+          {oldFrom !== null && (
+            <div className="space-y-2">
+              <p>{OLD_BROWSER.line(oldFrom, own.pinnedVersion)}</p>
+              {downloading ? (
+                <>
+                  <button
+                    type="button"
+                    disabled
+                    className="flex items-center gap-1 rounded-md bg-accent px-3 py-1 text-accent-fg disabled:opacity-60"
+                  >
+                    <Download size={13} aria-hidden /> {OLD_BROWSER.downloading}
+                  </button>
+                  {progress !== null && bar}
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void updateOwn()}
+                  className="flex items-center gap-1 rounded-md bg-accent px-3 py-1 text-accent-fg"
+                >
+                  <Download size={13} aria-hidden /> {OLD_BROWSER.download}
+                </button>
+              )}
+            </div>
+          )}
+          {updated && oldFrom === null && own.state === "installed" && <p role="status">{OLD_BROWSER.done}</p>}
           <p className="text-xs text-fg-muted">
             It is Google&apos;s &ldquo;Chrome for Testing&rdquo; build, used only by the agent with its own profile. It
             does not update itself. The alternative that stays up to date is to install Google Chrome or Microsoft
             Edge: the agent then uses that instead.
           </p>
-          {own.state === "installed" && own.offered && own.version !== own.pinnedVersion && (
-            <p className="text-xs text-fg-muted">
-              This version of the app comes with a newer build (version {own.pinnedVersion}). To get it, remove this
-              one and download again.
-            </p>
-          )}
           {own.state === "installed" ? (
             <button
               type="button"
+              disabled={downloading}
               onClick={() => void removeOwn("Remove the agent's browser? You can download it again later.")}
-              className="flex items-center gap-1 rounded-md border border-border px-3 py-1 hover:bg-bg-muted"
+              className="flex items-center gap-1 rounded-md border border-border px-3 py-1 hover:bg-bg-muted disabled:opacity-60"
             >
               <Trash2 size={13} aria-hidden /> Remove
             </button>
           ) : downloading ? (
-            <div>
-              <div
-                className="h-1.5 overflow-hidden rounded bg-bg-muted"
-                role="progressbar"
-                aria-label="Browser download"
-                aria-valuenow={Math.round(pct)}
-                aria-valuemin={0}
-                aria-valuemax={100}
-              >
-                <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
-              </div>
-              <div className="mt-1 flex items-center justify-between text-xs text-fg-muted">
-                <span>
-                  {progress?.unpacking
-                    ? "Checking and unpacking…"
-                    : `${formatBytes(progress?.done ?? own.bytesDone)} of ${formatBytes(own.downloadBytes)}`}
-                </span>
-                {!progress?.unpacking && (
-                  <button
-                    type="button"
-                    onClick={() => void ipc.cancelAgentBrowserDownload().catch((e) => setError(toErrorInfo(e)))}
-                    className="flex items-center gap-1 hover:text-danger"
-                  >
-                    <X size={13} aria-hidden /> Stop
-                  </button>
-                )}
-              </div>
-            </div>
+            bar
           ) : (
             <div className="flex flex-wrap items-center gap-3">
               {own.offered && (

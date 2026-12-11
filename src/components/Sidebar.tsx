@@ -1,11 +1,12 @@
-import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Boxes, Hand, Plus, Search, Settings, Trash2, Pencil } from "lucide-react";
 import { AlertDialog } from "radix-ui";
 import { toErrorInfo, turnChatId, useApp } from "../store/app";
 import { runningCount, useStudio } from "../store/studio";
 import { APP_NAME } from "../lib/app";
 import { dayGroup } from "../lib/format";
-import { SECTION_TABS, STUDIO_NAV, VOICE_NAV, backendWords, studioButtonLabel } from "../lib/words";
+import { isMac } from "../lib/shortcut";
+import { DELETE_CHAT, SECTION_TABS, SIDEBAR_WORDS, STUDIO_NAV, VOICE_NAV, backendWords, studioButtonLabel } from "../lib/words";
 import { localModelName, runtimeModelText } from "../lib/modelName";
 import { BrandMark } from "./Brand";
 import { visiblePath } from "./FolderChip";
@@ -142,9 +143,12 @@ export function Sidebar(props: {
 }) {
   const {
     chats,
+    chatLimit,
+    chatTotal,
     activeChatId,
     search,
     setSearch,
+    loadOlderChats,
     openChat,
     newChat,
     renameChat,
@@ -196,6 +200,34 @@ export function Sidebar(props: {
   const deleteAsked = useRef<HTMLElement | null>(null);
   const afterDelete = useRef<number | null | undefined>(undefined);
 
+  // [0.5.0 A6] *Show older chats* keeps the focus it was pressed with while the older chats load:
+  // it stays on the page until they are in. When the chats that come are the last, the row goes
+  // with the list whole, and the focus goes to the first of them, where the reading goes on; it
+  // never falls to the page. `olderHadFocus`: the row had the focus when it was pressed, or when
+  // the list was last drawn with it.
+  const olderRow = useRef<HTMLButtonElement>(null);
+  const olderHadFocus = useRef(false);
+  const chatsDrawn = useRef(chats.length);
+  useLayoutEffect(() => {
+    const row = olderRow.current;
+    if (row) {
+      olderHadFocus.current = document.activeElement === row;
+    } else if (olderHadFocus.current) {
+      olderHadFocus.current = false;
+      // Only when the focus fell to the page: a person who went elsewhere meanwhile stays there.
+      const onPage = !document.activeElement || document.activeElement === document.body;
+      const next = chats[chatsDrawn.current] ?? chats[chats.length - 1];
+      if (onPage && next) rowButton(listRef.current, next.id)?.focus();
+    }
+    chatsDrawn.current = chats.length;
+  });
+  // [0.5.0 A6] Whether the list ends with *Show older chats*: it asked for `chatLimit` chats and
+  // got that many, so there may be older ones, unless the total (read with the list) says it holds
+  // every chat. Not while searching (the list is then what the search found); a search of only
+  // spaces is none, as the store reads it.
+  const offerOlder =
+    !search.trim() && chats.length === chatLimit && (chatTotal === null || chatTotal > chats.length);
+
   useEffect(() => {
     function onFocusSearch() {
       searchRef.current?.focus();
@@ -219,7 +251,7 @@ export function Sidebar(props: {
             type="button"
             className={SECTION_BUTTON}
             aria-label="Models"
-            title="Models (Ctrl+M)"
+            title={SIDEBAR_WORDS.models(isMac)}
             onClick={props.onOpenModels}
           >
             <Boxes size={16} aria-hidden />
@@ -228,7 +260,7 @@ export function Sidebar(props: {
             type="button"
             className={SECTION_BUTTON}
             aria-label="Settings"
-            title="Settings (Ctrl+,)"
+            title={SIDEBAR_WORDS.settings(isMac)}
             onClick={props.onOpenSettings}
           >
             <Settings size={16} aria-hidden />
@@ -259,7 +291,7 @@ export function Sidebar(props: {
           tabIndex={studioShown ? 0 : -1}
           className={SECTION_TAB}
           aria-label={studioButtonLabel(working)}
-          title={STUDIO_NAV.title}
+          title={STUDIO_NAV.titleFor(isMac)}
           onClick={() => showStudio()}
         >
           {STUDIO_NAV.name}
@@ -278,7 +310,7 @@ export function Sidebar(props: {
           aria-selected={voiceShown}
           tabIndex={voiceShown ? 0 : -1}
           className={SECTION_TAB}
-          title={VOICE_NAV.title}
+          title={VOICE_NAV.titleFor(isMac)}
           onClick={() => showVoice()}
         >
           {VOICE_NAV.name}
@@ -297,7 +329,7 @@ export function Sidebar(props: {
           className={`flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium ${
             studioShown || voiceShown ? "border border-border bg-surface text-fg shadow-soft hover:border-border-strong hover:bg-bg-muted" : "btn-primary"
           }`}
-          title="New chat (Ctrl+N)"
+          title={SIDEBAR_WORDS.newChat(isMac)}
         >
           <Plus size={16} aria-hidden />
           New chat
@@ -309,7 +341,7 @@ export function Sidebar(props: {
             ref={searchRef}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search chats (Ctrl+K)"
+            placeholder={SIDEBAR_WORDS.search(chatTotal, isMac)}
             className="w-full bg-transparent text-sm outline-none"
           />
         </label>
@@ -464,6 +496,20 @@ export function Sidebar(props: {
             );
           })}
         </ul>
+        {offerOlder && (
+          <button
+            ref={olderRow}
+            type="button"
+            data-show-older
+            onClick={(e) => {
+              olderHadFocus.current = document.activeElement === e.currentTarget;
+              loadOlderChats().catch(fail);
+            }}
+            className={`mt-1 w-full rounded-lg px-2.5 py-1.5 text-left text-sm text-fg-muted hover:bg-bg-muted/70 hover:text-fg ${FOCUS_RING}`}
+          >
+            {SIDEBAR_WORDS.showOlder}
+          </button>
+        )}
       </nav>
       <div className="border-t border-border p-2">
         <RuntimeChip onOpenModels={props.onOpenModels} />
@@ -489,15 +535,14 @@ export function Sidebar(props: {
             }}
           >
             <AlertDialog.Title className="mb-2 text-base font-semibold">
-              Delete this chat?
+              {DELETE_CHAT.title}
             </AlertDialog.Title>
             <AlertDialog.Description className="mb-4 text-fg-muted">
-              Its messages are removed from this computer. This cannot be
-              undone.
+              {DELETE_CHAT.body}
             </AlertDialog.Description>
             <div className="flex justify-end gap-2">
               <AlertDialog.Cancel className={SECONDARY_BUTTON}>
-                Cancel
+                {DELETE_CHAT.cancel}
               </AlertDialog.Cancel>
               <AlertDialog.Action
                 className={`rounded-lg bg-danger px-3 py-1.5 text-sm font-medium text-danger-fg hover:bg-danger-hover ${FOCUS_RING}`}
@@ -508,7 +553,7 @@ export function Sidebar(props: {
                   deleteChat(confirmDelete).catch(fail);
                 }}
               >
-                Delete
+                {DELETE_CHAT.confirm}
               </AlertDialog.Action>
             </div>
           </AlertDialog.Content>
