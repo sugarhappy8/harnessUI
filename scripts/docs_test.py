@@ -150,6 +150,13 @@ def jobs(workflow: str) -> set[str]:
     return set(re.findall(r"^  ([a-z0-9-]+):\s*$", text, re.MULTILINE))
 
 
+def job_blocks(workflow: str) -> dict[str, str]:
+    """The text of each job of a workflow, by job id: from its id line to the next job's id line."""
+    text = (WORKFLOWS / workflow).read_text(encoding="utf-8").split("\njobs:\n", 1)[1]
+    parts = re.split(r"^  ([a-z0-9-]+):\s*$", text, flags=re.MULTILINE)
+    return {parts[i]: parts[i + 1] for i in range(1, len(parts), 2)}
+
+
 class NoMarkersLeft(unittest.TestCase):
     def test_architecture_holds_no_lead_markers(self):
         left = [f"line {n}: {line[:120]}" for n, line in enumerate(architecture(), 1) if "TODO(lead)" in line]
@@ -2568,6 +2575,63 @@ class McpSignInGuideDocs(unittest.TestCase):
         for link in links:
             with self.subTest(link):
                 self.assertIn(link, anchors, f"{self.GUIDE} links to #{link}, which is no heading in the guide")
+
+
+class CiRunsTheSpeechTest(unittest.TestCase):
+    """The speech-model contract test runs in CI (0.5.0, F5.1). ci.yml runs its script test in
+    the Linux contract job; it fetches and caches the speech model in that job and in the
+    per-target llama job, before the workspace tests, with the script named in both cache keys;
+    it runs the contract test once more after them with its output shown (cargo hides a passing
+    test's output); ARCHITECTURE.md's 0.4.0 entry no longer says CI does not set the two
+    variables; and the 0.5.0 CHANGELOG entry says what the test does not check. The steps are
+    matched as live lines, so a commented-out line does not count."""
+
+    SCRIPT_TEST = r"\n +- run: python3 -I scripts/fetch_test_asr_test\.py\n"
+    FETCH = r'\n +python3 scripts/fetch_test_asr\.py \.cache/models/asr >> "\$GITHUB_ENV"\n'
+    SHOWN = r"\n +run: cargo test -p runtime --test llama_dictate[^\n]* -- --nocapture\n"
+    WORKSPACE = "cargo test --workspace"
+
+    def setUp(self):
+        self.blocks = job_blocks("ci.yml")
+
+    def live(self, job: str, pattern: str, what: str) -> re.Match:
+        found = re.search(pattern, self.blocks[job])
+        self.assertIsNotNone(found, f"{job}: no live line for {what} (a commented-out line does not count)")
+        return found
+
+    def test_ci_runs_the_asr_script_test(self):
+        self.live("checks", self.SCRIPT_TEST, "the speech model's script test")
+
+    def test_ci_fetches_the_asr_model_in_both_jobs(self):
+        for job in ("checks", "build"):
+            fetch = self.live(job, self.FETCH, "the speech model's fetch into $GITHUB_ENV")
+            self.assertLess(fetch.start(), self.blocks[job].index(self.WORKSPACE), f"{job}: the fetch comes before the workspace tests")
+
+    def test_both_cache_keys_name_the_asr_script(self):
+        text = read(".github/workflows/ci.yml")
+        for key in ("contract-linux-", "llama-${{ matrix.target }}-"):
+            lines = re.findall(rf"^ +key: {re.escape(key)}.*$", text, re.MULTILINE)
+            self.assertEqual(len(lines), 1, key)
+            self.assertIn("hashFiles(", lines[0])
+            self.assertIn("'scripts/fetch_test_asr.py'", lines[0])
+
+    def test_the_speech_test_runs_again_with_its_output_shown(self):
+        for job in ("checks", "build"):
+            shown = self.live(job, self.SHOWN, "the speech-model contract test with --nocapture")
+            self.assertGreater(shown.start(), self.blocks[job].index(self.WORKSPACE), f"{job}: after the workspace tests")
+        self.assertIn("--target ${{ matrix.test-target }}", self.live("build", self.SHOWN, "the per-target run").group(0))
+
+    def test_architecture_no_longer_says_ci_skips_the_speech_test(self):
+        text = read("ARCHITECTURE.md")
+        self.assertNotIn("CI does not set them yet", text)
+        self.assertIn("CI sets them since 0.5.0", text)
+
+    def test_the_changelog_says_the_speech_test_hears_a_tone_not_words(self):
+        heading = next(line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.5.0 ("))
+        entry = doc_section("CHANGELOG.md", heading)
+        self.assertIn("### Known limits", entry)
+        self.assertIn("listens to a tone, not to words", entry)
+        self.assertIn("clean_transcript", entry)
 
 
 if __name__ == "__main__":
