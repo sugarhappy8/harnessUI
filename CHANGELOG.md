@@ -2,7 +2,7 @@
 
 All notable changes, by milestone. Dates are UTC.
 
-## 0.5.0 (unreleased)
+## 0.5.0 (2026-12-11)
 
 Fixes and small additions after 0.4.1. The Mac app can now ask for the microphone, so Talk and dictation should be able to hear you there (still to try on a real Mac). The chat list no longer stops at 500 chats, a reply that breaks part-way can be continued, and the app says so when it can't open your chats. New: Ctrl or ⌘ with + and - zooms the window, harnessUI makes a copy of your chats before an upgrade changes how they are stored, you choose how long a pause ends your turn in Talk, and *Faster replies* can be switched on for each model.
 
