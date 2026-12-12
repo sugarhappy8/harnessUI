@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Tests for scripts/release_notes.py, which release.yml runs for every release.
 
-They check that the version's CHANGELOG.md entry is found and shortened as release.yml
-needs, that the app's text (latest.json `notes`, shown under *What's new*) is plain text
+They check that the version's CHANGELOG.md entry is found in full for both
+outputs, that the app's text (latest.json `notes`, shown under *What's new*) is plain text
 without the download paragraph, that the release page gets the entry as written plus that
 paragraph, and that release.yml runs it that way.
 
@@ -63,13 +63,13 @@ class TheEntry(unittest.TestCase):
                     rn.entry(text, version)
                 self.assertIn(version, str(e.exception))
 
-    def test_a_long_entry_is_shortened_at_a_line_end(self):
-        lines = [f"- line {i} " + "x" * 90 for i in range(400)]
-        notes = rn.entry("## 1.0.0\n\n" + "\n".join(lines) + "\n", "1.0.0")
-        self.assertTrue(notes.endswith("\n\n" + rn.SHORTENED))
-        kept = notes[: -len(rn.SHORTENED)].rstrip()
-        self.assertLessEqual(len(kept), rn.LIMIT)
-        self.assertTrue(kept.splitlines()[-1] in lines, "it is cut after a whole line")
+    def test_the_real_050_entry_reaches_the_end_in_both_formats(self):
+        changelog = rn.CHANGELOG.read_text(encoding="utf-8")
+        original = changelog.split("## 0.5.0 (", 1)[1].split("\n", 1)[1].split("\n## ", 1)[0].strip()
+        self.assertGreater(len(original), 32767)
+        self.assertEqual(rn.app_notes(changelog, "0.5.0"), rn.plain(original))
+        self.assertEqual(rn.page_notes(changelog, "0.5.0", "win", "mac"),
+                         original + "\n\n" + rn.download_paragraph("win", "mac") + "\n")
 
 
 class TheAppsText(unittest.TestCase):
@@ -151,6 +151,31 @@ class CommandLine(unittest.TestCase):
         delim = start[len("body<<") :]
         self.assertEqual(rest, rn.app_notes(CHANGELOG, "9.8.7") + "\n" + delim + "\n")
 
+    def test_long_app_notes_bypass_the_windows_input_limit_and_keep_all_manifest_fields(self):
+        # Even fewer than 20,000 Unicode characters can exceed the Windows UTF-16 limit.
+        notes = "🌍" * 18000 + "\n### Known limits\n- **Last line.**"
+        rn.CHANGELOG.write_text("## 9.8.7\n" + notes, encoding="utf-8")
+        output = self.dir / "github_output"
+        code, out = self.run_main(["app"], {"GITHUB_OUTPUT": str(output)})
+        self.assertEqual(code, 0, out)
+        self.assertLess(len(output.read_text(encoding="utf-8").encode("utf-16-le")) // 2, 32767)
+        manifest = self.dir / "latest.json"
+        data = {"version": "9.8.7", "notes": "draft", "pub_date": "today",
+                "platforms": {"windows-x86_64": {"signature": "abc", "url": "https://example.org/x"}}}
+        manifest.write_text(json.dumps(data), encoding="utf-8")
+        code, out = self.run_main(["manifest", str(manifest)], {})
+        self.assertEqual(code, 0, out)
+        self.assertEqual(json.loads(manifest.read_text(encoding="utf-8")), {**data, "notes": rn.plain(notes)})
+
+    def test_manifest_refuses_another_version_and_leaves_a_correct_file_untouched(self):
+        manifest = self.dir / "latest.json"
+        for version, expected in (("9.8.6", 1), ("9.8.7", 0)):
+            original = json.dumps({"version": version, "notes": rn.app_notes(CHANGELOG, "9.8.7")}, indent=4)
+            manifest.write_text(original, encoding="utf-8")
+            code, out = self.run_main(["manifest", str(manifest)], {})
+            self.assertEqual(code, expected, out)
+            self.assertEqual(manifest.read_text(encoding="utf-8"), original)
+
     def test_page_writes_the_file(self):
         target = self.dir / "notes.md"
         env = {"STABLE_WINDOWS": "a-setup.exe", "STABLE_MAC": "b.dmg"}
@@ -188,6 +213,14 @@ class TheWorkflow(unittest.TestCase):
         publish_lines = [line.strip() for line in verify.splitlines() if "--draft=false" in line]
         self.assertEqual(len(publish_lines), 1)
         self.assertIn("--notes-file", publish_lines[0])
+
+    def test_verify_checks_the_uploaded_manifest_before_publishing(self):
+        verify = self.workflow.split("\n  verify:\n", 1)[1]
+        steps = ["stays a draft", "scripts/release_notes.py manifest",
+                 "gh release upload", "gh release download", "cmp release-check/latest.json", "--draft=false"]
+        end = 0
+        for step in steps:
+            end = verify.index(step, end) + len(step)
 
     def test_no_doc_gives_app_a_version(self):
         # Final review, area 4, M11: `app` takes no argument; it reads tauri.conf.json.

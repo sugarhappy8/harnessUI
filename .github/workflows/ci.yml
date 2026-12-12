@@ -270,6 +270,8 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             echo "LLAMA_SERVER_BIN=$(cygpath -w "$PWD/src-tauri/resources/llama/main/llama-server.exe")" >> "$GITHUB_ENV"
           else
+            # Exercise the public DNS control in the Mac sandbox test on this online runner.
+            echo "HARNESS_TEST_PUBLIC_DNS=1" >> "$GITHUB_ENV"
             mkdir -p .cache/llama-mac
             cp src-tauri/binaries/llama-server-universal-apple-darwin .cache/llama-mac/llama-server
             cp src-tauri/binaries/llama-fit-params-universal-apple-darwin .cache/llama-mac/llama-fit-params

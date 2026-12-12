@@ -22,7 +22,7 @@ vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 
 const api = await import("./api");
 const { KOKORO, models, PREFS, QWEN } = await import("./testing/fixtures");
-const { click, downloadListener, flush, showVoice, wait } = await import("./testing/voice");
+const { click, downloadListener, showVoice, wait } = await import("./testing/voice");
 const { useStudio } = await import("../../store/studio");
 const { FOCUS_RING } = await import("../ui/styles");
 const { useVoice } = await import("../../store/voice");
@@ -171,16 +171,45 @@ describe("the model sheet", () => {
     expect(sheet.queryByRole("button", { name: "Delete Qwen3-TTS 1.7B Base" })).toBeNull();
   });
 
+  it("a late focus change after deletion cannot close a newly opened sheet", async () => {
+    await showVoice({ models: models([KOKORO, QWEN]) });
+    vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
+    vi.mocked(api.voiceModels).mockResolvedValue(models([KOKORO]));
+    const sheet = await openSheet();
+    // Hold the frame until Voice has been closed and opened again, as can happen between tests.
+    const pending: FrameRequestCallback[] = [];
+    const frame = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => pending.push(cb));
+    try {
+      await click(sheet.getByRole("button", { name: "Delete Qwen3-TTS 1.7B Base" }));
+      expect(api.voiceModelDelete).toHaveBeenCalledExactlyOnceWith(QWEN.id);
+    } finally {
+      frame.mockRestore();
+    }
+    cleanup();
+    await showVoice({ models: models([KOKORO, QWEN]) });
+    const reopened = await openSheet();
+    const pick = reopened.getByRole("button", { name: /^Kokoro 82M/ });
+    expect(document.activeElement).toBe(pick);
+    await act(async () => {
+      for (const callback of pending) callback(performance.now());
+    });
+    expect(screen.queryByRole("dialog", { name: "Voice models" })).not.toBeNull();
+    expect(document.activeElement).toBe(pick);
+  });
+
   it("waits for the answer of a confirm box that answers later, as the app's does", async () => {
     await showVoice({ models: models([KOKORO, QWEN]) });
     vi.mocked(api.voiceModelDelete).mockResolvedValue(undefined);
-    let answer: (ok: boolean) => void = () => undefined;
+    let answer!: (ok: boolean) => void;
     confirm.mockReturnValue(new Promise<boolean>((resolve) => (answer = resolve)) as unknown as boolean);
     const sheet = await openSheet();
-    await click(sheet.getByRole("button", { name: "Delete Qwen3-TTS 1.7B Base" }));
+    const remove = sheet.getByRole<HTMLButtonElement>("button", { name: "Delete Qwen3-TTS 1.7B Base" });
+    await click(remove);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(remove.disabled).toBe(true);
     expect(api.voiceModelDelete).not.toHaveBeenCalled();
     await act(async () => answer(false));
-    await flush();
+    expect(remove.disabled).toBe(false);
     expect(api.voiceModelDelete).not.toHaveBeenCalled();
   });
 

@@ -28,19 +28,13 @@ Each item says which roadmap item it belongs to.
   speech model rides along; otherwise bump it when you sign 0.4.0 and update the test
   `the_bundled_catalog_has_voices_at_sequence_5` in `crates/models/src/catalog.rs`.
 
-### CI step to add (not done: workflow edits are yours)
+### Speech test in CI
 
-Done in 0.5.0: see ci.yml.
-
-The contract test `crates/runtime/tests/llama_dictate.rs` skips while `TEST_ASR_GGUF` and
-`TEST_ASR_MMPROJ` are unset. To run it in CI, mirror the voice model's lines in
-`.github/workflows/ci.yml`:
-
-- in the job that runs `python3 -I scripts/fetch_test_voice_test.py`, beside it:
-  `python3 -I scripts/fetch_test_asr_test.py`;
-- in the contract job and the per-target llama job, add `scripts/fetch_test_asr.py` to the cache
-  key's `hashFiles(...)` list, and beside the `fetch_test_voice.py` step:
-  `python3 scripts/fetch_test_asr.py .cache/models/asr >> "$GITHUB_ENV"` (about 1.02 GB).
+Starting with 0.5.1, `.github/workflows/ci.yml` runs the download script tests and
+caches the speech model in the Linux and per-target jobs. The jobs use
+`scripts/fetch_test_asr.py` to set `TEST_ASR_GGUF` and `TEST_ASR_MMPROJ` before running
+`crates/runtime/tests/llama_dictate.rs`. A local run without those variables skips the
+engine check. The test uses a tone. Spoken words still need a microphone check.
 
 ### Still to check by hand (needs a microphone)
 

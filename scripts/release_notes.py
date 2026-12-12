@@ -8,17 +8,19 @@ The same entry gives two texts:
   this is the entry with its Markdown marks taken out (a heading becomes a plain line; bold,
   italics, backticks and link addresses go) and nothing else. The download paragraph is not
   in it: it is for someone on the release page, not for someone updating inside the app.
-  Written to $GITHUB_OUTPUT as `body` (the publish job, before the build).
+  The publish job passes a short placeholder for oversized drafts. The verify job writes
+  the complete text to latest.json before publication.
 - `page`: what the release page shows: the entry as written (GitHub shows the Markdown),
   then where to download and how to open the builds, which are not code-signed. The verify
-  job sets it when it publishes the release, so latest.json keeps the app's text.
+  job sets it when it publishes the release, separately from the app's text.
 
     python3 -I scripts/release_notes.py app          (needs GITHUB_OUTPUT)
+    python3 -I scripts/release_notes.py manifest FILE (the draft latest.json)
     python3 -I scripts/release_notes.py page FILE    (needs STABLE_WINDOWS and STABLE_MAC)
 
 The version is the one in src-tauri/tauri.conf.json. A version without an entry stops with
-an error. An entry longer than 20,000 characters is shortened at a line end: an action's
-input must fit in one environment variable, which Windows limits to 32,767 characters.
+an error. Only the draft action input must fit in one Windows environment variable.
+The published page and manifest both use files.
 
 Standard library only.
 """
@@ -35,8 +37,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CHANGELOG = ROOT / "CHANGELOG.md"
 APP_CONFIG = ROOT / "src-tauri" / "tauri.conf.json"
-LIMIT = 20000
-SHORTENED = "(Shortened here: the whole list is in CHANGELOG.md.)"
+# Leave room below the Windows limit of 32,767 UTF-16 code units.
+DRAFT_LIMIT = 30_000
 
 HEADING = re.compile(r"^#{1,6}\s+(.*?)(?:\s+#+)?\s*$")
 CODE = re.compile(r"`([^`\n]+)`")
@@ -52,7 +54,7 @@ ESCAPED = re.compile(r"\\([!-/:-@\[-`{-~])")
 
 def entry(changelog: str, version: str) -> str:
     """The version's entry: the lines under `## <version>` or `## <version> (date)` up to the
-    next `## ` heading, shortened past LIMIT characters. ValueError when there is none."""
+    next `## ` heading. ValueError when there is none."""
     lines = changelog.splitlines()
     start = next((i for i, line in enumerate(lines) if line == f"## {version}" or line.startswith(f"## {version} (")), None)
     if start is None:
@@ -64,9 +66,6 @@ def entry(changelog: str, version: str) -> str:
     notes = "\n".join(lines[start + 1 : end]).strip()
     if not notes:
         raise ValueError(f"CHANGELOG.md's entry for {version} is empty. It is what the release page and the app's What's new show.")
-    if len(notes) > LIMIT:
-        cut = notes.rfind("\n", 0, LIMIT)
-        notes = notes[: cut if cut > 0 else LIMIT].rstrip() + "\n\n" + SHORTENED
     return notes
 
 
@@ -130,6 +129,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="A release's notes from its CHANGELOG.md entry.")
     sub = parser.add_subparsers(dest="text", required=True)
     sub.add_parser("app", help="the plain text for latest.json and What's new, into $GITHUB_OUTPUT as body")
+    manifest = sub.add_parser("manifest", help="put the full plain text into the draft latest.json")
+    manifest.add_argument("file", type=Path)
     page = sub.add_parser("page", help="the release page's text, into FILE")
     page.add_argument("file")
     args = parser.parse_args(argv)
@@ -144,10 +145,21 @@ def main(argv: list[str] | None = None) -> int:
                 print("::error::GITHUB_OUTPUT is not set; this runs in a GitHub Actions step.")
                 return 1
             text = app_notes(changelog, version)
+            if len(text.encode("utf-16-le")) // 2 > DRAFT_LIMIT:
+                text = f"Draft for {version}. Full notes will be added before publication."
             delim = "EOF_" + os.urandom(8).hex()
             with open(output, "a", encoding="utf-8", newline="\n") as out:
                 out.write(f"body<<{delim}\n{text}\n{delim}\n")
-            print(f"What's new for {version}: its CHANGELOG.md entry as plain text ({len(text)} characters).")
+            print(f"Draft notes for {version} ({len(text)} characters).")
+        elif args.text == "manifest":
+            data = json.loads(args.file.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or data.get("version") != version:
+                raise ValueError(f"Expected a latest.json for {version}.")
+            text = app_notes(changelog, version)
+            if data.get("notes") != text:
+                data["notes"] = text
+                args.file.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            print(f"What's new for {version} ({len(text)} characters).")
         else:
             windows, mac = os.environ.get("STABLE_WINDOWS", ""), os.environ.get("STABLE_MAC", "")
             if not windows or not mac:

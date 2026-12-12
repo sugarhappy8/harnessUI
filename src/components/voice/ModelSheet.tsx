@@ -136,10 +136,12 @@ function SheetBody(props: { onClose(): void; onHandOff(): void }) {
   // before it, else the sheet's heading. The last model deleted takes the composer, and the sheet
   // with it: focus then goes to the top bar's Get models.
   const body = useRef<HTMLDivElement>(null);
-  const focusAfterDelete = (ids: string[]) => {
+  const focusAfterDelete = (ids: string[], getModels: HTMLElement | null) => {
     const sheet = body.current;
     if (!shown.current || sheet === null || !sheet.isConnected) {
-      document.querySelector<HTMLElement>("[data-voice-get-models-button]")?.focus();
+      // Only deleting the last model should move focus out of the sheet. A late frame
+      // must never focus a different Voice view and dismiss its newly opened popover.
+      if (getModels?.isConnected && useVoice.getState().models?.installed.length === 0) getModels.focus();
       return;
     }
     const picks = Array.from(sheet.querySelectorAll<HTMLElement>("[data-sheet-pick]"));
@@ -149,6 +151,7 @@ function SheetBody(props: { onClose(): void; onHandOff(): void }) {
   const remove = (model: VoiceModel) => {
     setError(null);
     setDeleting(model.id);
+    const getModels = document.querySelector<HTMLElement>("[data-voice-get-models-button]");
     const ids = installed.map((m) => m.id);
     const at = ids.indexOf(model.id);
     const after = [ids[at + 1], ids[at - 1]].filter((id): id is string => id !== undefined);
@@ -156,7 +159,7 @@ function SheetBody(props: { onClose(): void; onHandOff(): void }) {
       .then(async (yes) => {
         if (!yes) return;
         await useVoice.getState().deleteModel(model.id);
-        requestAnimationFrame(() => focusAfterDelete(after));
+        requestAnimationFrame(() => focusAfterDelete(after, getModels));
       })
       .catch((e: unknown) => {
         if (shown.current) setError(toErrorInfo(e));

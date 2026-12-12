@@ -1985,6 +1985,35 @@ async fn switching_on_starts_from_zero_even_when_the_kept_port_is_taken() {
     sharing.shutdown().await;
 }
 
+/// A concurrent fork on macOS can hold a copy of a listener until exec, even
+/// after the test has dropped it. Run port-release assertions in their own process
+/// so that no other test can inherit the socket. Keep the original retry deadlines.
+#[cfg(target_os = "macos")]
+async fn run_port_test_in_child(test: &str) -> bool {
+    const MARKER: &str = "HARNESS_PORT_TEST_CHILD";
+    if std::env::var(MARKER).as_deref() == Ok(test) {
+        return false;
+    }
+    let spec = runtime::SpawnSpec::new(std::env::current_exe().unwrap(), std::env::temp_dir())
+        .args(["--exact", test, "--test-threads=1"])
+        .env(runtime::EnvSpec::minimal().set(MARKER, test));
+    let mut child = runtime::spawn(spec).unwrap();
+    let mut out = child.take_stdout().unwrap();
+    let mut err = child.take_stderr().unwrap();
+    let (mut stdout, mut stderr) = (String::new(), String::new());
+    let (status, _, _) = tokio::try_join!(
+        child.wait(),
+        out.read_to_string(&mut stdout),
+        err.read_to_string(&mut stderr)
+    )
+    .unwrap();
+    assert!(
+        status.success() && stdout.contains("1 passed"),
+        "{test}: {status}\n{stdout}\n{stderr}"
+    );
+    true
+}
+
 /// Ports only [`a_kept_port_freed_within_the_tries_is_bound`] binds: below every system's
 /// ephemeral range (Linux hands out 32768 and up, macOS and Windows 49152 and up) and
 /// outside [`PORT_RANGE`], so no other test can be handed one by the system or pick one at
@@ -2000,6 +2029,10 @@ const PORTS_ONLY_ONE_TEST_BINDS: RangeInclusive<u16> = 23_000..=23_999;
 /// be held then. The port is one no other test can be given meanwhile.
 #[tokio::test]
 async fn a_kept_port_freed_within_the_tries_is_bound() {
+    #[cfg(target_os = "macos")]
+    if run_port_test_in_child("share::tests::a_kept_port_freed_within_the_tries_is_bound").await {
+        return;
+    }
     let mut held = None;
     for port in PORTS_ONLY_ONE_TEST_BINDS {
         if let Ok(listener) = TcpListener::bind(("127.0.0.1", port)).await {
@@ -2167,6 +2200,10 @@ async fn the_status_shows_the_loaded_models_context_and_use() {
 /// waiting by a request the user has cut off).
 #[tokio::test]
 async fn switching_off_ends_a_running_request() {
+    #[cfg(target_os = "macos")]
+    if run_port_test_in_child("share::tests::switching_off_ends_a_running_request").await {
+        return;
+    }
     use futures_util::StreamExt;
     let llama = FakeLlama::default();
     let addr = llama.start().await;
