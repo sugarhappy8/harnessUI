@@ -5,7 +5,7 @@ crates/runtime/tests/llama_dictate.rs listens with. They run without the network
 They check the pins (one revision, a size and a SHA-256 for each of the two files, the same as
 the catalog's `dictation` entry), that a file already there with the right bytes is not
 fetched again, that a fetched file is checked before it gets its name, and what is printed.
-CI fetches it too (ci.yml, since 0.5.0: the Linux contract job and the per-target llama job).
+CI fetches it too (ci.yml, since 0.5.1: the Linux contract job and the per-target llama job).
 
     python3 -I scripts/fetch_test_asr_test.py
 

@@ -2578,12 +2578,12 @@ class McpSignInGuideDocs(unittest.TestCase):
 
 
 class CiRunsTheSpeechTest(unittest.TestCase):
-    """The speech-model contract test runs in CI (0.5.0, F5.1). ci.yml runs its script test in
+    """The speech-model contract test runs in CI (0.5.1, F5.1). ci.yml runs its script test in
     the Linux contract job; it fetches and caches the speech model in that job and in the
     per-target llama job, before the workspace tests, with the script named in both cache keys;
     it runs the contract test once more after them with its output shown (cargo hides a passing
     test's output); ARCHITECTURE.md's 0.4.0 entry no longer says CI does not set the two
-    variables; and the 0.5.0 CHANGELOG entry says what the test does not check. The steps are
+    variables; and the 0.5.1 CHANGELOG entry says what the test does not check. The steps are
     matched as live lines, so a commented-out line does not count."""
 
     SCRIPT_TEST = r"\n +- run: python3 -I scripts/fetch_test_asr_test\.py\n"
@@ -2624,14 +2624,19 @@ class CiRunsTheSpeechTest(unittest.TestCase):
     def test_architecture_no_longer_says_ci_skips_the_speech_test(self):
         text = read("ARCHITECTURE.md")
         self.assertNotIn("CI does not set them yet", text)
-        self.assertIn("CI sets them since 0.5.0", text)
+        self.assertIn("CI has set both since 0.5.1", text)
 
     def test_the_changelog_says_the_speech_test_hears_a_tone_not_words(self):
-        heading = next(line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.5.0 ("))
+        heading = next(line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.5.1 ("))
         entry = doc_section("CHANGELOG.md", heading)
+        old = next(line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.5.0 ("))
+        for phrase in ("The speech-to-text contract test now runs in CI", "listens to a tone, not to words"):
+            self.assertIn(phrase, entry)
+            self.assertNotIn(phrase, doc_section("CHANGELOG.md", old))
         self.assertIn("### Known limits", entry)
-        self.assertIn("listens to a tone, not to words", entry)
-        self.assertIn("clean_transcript", entry)
+        known = entry.split("### Known limits", 1)[1]
+        self.assertIn("listens to a tone, not to words", known)
+        self.assertIn("clean_transcript", known)
 
 
 if __name__ == "__main__":

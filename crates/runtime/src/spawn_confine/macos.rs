@@ -1177,9 +1177,13 @@ mod tests {
                 .map(drop),
             Some(("listen", _)) => std::net::TcpListener::bind("127.0.0.1:0").map(drop),
             Some(("unix", path)) => std::os::unix::net::UnixStream::connect(path).map(drop),
-            Some(("lookup", name)) => {
-                std::net::ToSocketAddrs::to_socket_addrs(&(name, 80)).map(drop)
-            }
+            Some(("lookup", name)) => std::net::ToSocketAddrs::to_socket_addrs(&(name, 80))
+                .and_then(|mut addrs| {
+                    addrs
+                        .next()
+                        .map(drop)
+                        .ok_or_else(|| io::Error::other("no address"))
+                }),
             Some(("swap", paths)) => match paths.split_once('\n') {
                 Some((from, to)) => swap_places(Path::new(from), Path::new(to)),
                 None => Err(io::Error::other("a swap needs two paths")),
@@ -1357,15 +1361,24 @@ mod tests {
 
     #[tokio::test]
     async fn confined_dns_lookup_fails_when_off() {
-        let mut checked = 0;
-        // Every name lookup goes to mDNSResponder over this socket, and from there out.
+        // An answer from the local directory cannot substitute for this socket check.
         let socket = "unix:/var/run/mDNSResponder";
-        if Path::new("/var/run/mDNSResponder").exists() {
-            assert_eq!(probe(socket, None).await, Some(WORKED), "unconfined");
-            assert_eq!(probe(socket, off()).await, Some(REFUSED));
-            checked += 1;
-        } else {
-            eprintln!("no /var/run/mDNSResponder on this Mac; the socket check is passed over");
+        assert_eq!(probe(socket, None).await, Some(WORKED), "unconfined");
+        assert_eq!(probe(socket, off()).await, Some(REFUSED));
+        assert_eq!(probe(socket, on()).await, Some(WORKED));
+
+        // Keep ordinary local test runs offline. On macOS CI, also require a public
+        // name to resolve with networking enabled and to fail with it disabled.
+        // Try Off first, before the two positive controls can prime the DNS cache.
+        if std::env::var("HARNESS_TEST_PUBLIC_DNS").as_deref() == Ok("1") {
+            let lookup = "lookup:example.com.";
+            let blocked = probe(lookup, off()).await;
+            assert!(
+                matches!(blocked, Some(REFUSED | FAILED)),
+                "{lookup}: {blocked:?}"
+            );
+            assert_eq!(probe(lookup, None).await, Some(WORKED), "unconfined");
+            assert_eq!(probe(lookup, on()).await, Some(WORKED), "{lookup}");
         }
         match local_name().await {
             Some(name) => {
@@ -1384,7 +1397,6 @@ mod tests {
                         assert!(matches!(off, Some(REFUSED | FAILED)), "{name}: {off:?}");
                         // With the network the same lookup works: the confinement stopped it.
                         assert_eq!(probe(&lookup, on()).await, Some(WORKED), "{name}");
-                        checked += 1;
                     }
                 } else {
                     eprintln!("{name} does not resolve here; the lookup check is passed over");
@@ -1392,7 +1404,6 @@ mod tests {
             }
             None => eprintln!("no local host name on this Mac; the lookup check is passed over"),
         }
-        assert!(checked > 0, "nothing could be checked on this Mac");
     }
 
     #[tokio::test]

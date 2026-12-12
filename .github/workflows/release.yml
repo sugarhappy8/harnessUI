@@ -117,8 +117,8 @@ jobs:
       # latest.json as `notes`, which the app shows as plain text under "What's new" in its
       # update box. The release page gets the entry as written and where to download from the
       # verify job, when it publishes the release. A missing entry stops the run here, before
-      # the build. A long entry is shortened: an action's input must fit in one environment
-      # variable, which Windows limits to 32,767 characters.
+      # the build. Oversized notes use a placeholder in this draft only, to fit Windows.
+      # Verify fills in the complete text from a file before publication.
       - name: Release notes from CHANGELOG.md
         id: notes
         shell: bash
@@ -399,8 +399,14 @@ jobs:
             echo "::error::$tag stays a draft: fix the problems above, then run this workflow again."
             exit 1
           fi
-          # The page's notes: the CHANGELOG.md entry as written, then where to download.
-          # latest.json keeps the plain text the build gave it (publish job, Release notes).
+          # Use files for both formats. Only replace the draft manifest if its notes differ.
           python3 -I scripts/release_notes.py page "$RUNNER_TEMP/release-notes.md"
+          cp release-check/latest.json release-check/original.json
+          python3 -I scripts/release_notes.py manifest release-check/latest.json
+          if ! cmp -s release-check/original.json release-check/latest.json; then
+            gh release upload "$tag" release-check/latest.json --repo "$GITHUB_REPOSITORY" --clobber
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir release-check/verify
+            cmp release-check/latest.json release-check/verify/latest.json
+          fi
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --notes-file "$RUNNER_TEMP/release-notes.md"
           echo "Published $tag."

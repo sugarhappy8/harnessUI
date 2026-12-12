@@ -2636,28 +2636,27 @@ async fn stop_ends_the_run_at_once() {
     let action = describe(&s, CLAUDE_TOOL, json!({"task": "x"}), &chat(&work)).await;
     let cancel = CancellationToken::new();
     let stopper = cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(600)).await;
-        stopper.cancel();
-    });
-    let started = std::time::Instant::now();
-    let out = s
-        .call(
+    // A busy Mac can take more than 600 ms to start the script. Stop as soon as
+    // its first message arrives, so the partial-output assertion has a known input.
+    let out = tokio::time::timeout(
+        Duration::from_secs(5),
+        s.call(
             CLAUDE_TOOL,
             &Map::new(),
             &action,
             CallContext {
                 chat: chat(&work),
                 cancel,
-                progress: None,
+                progress: Some(Arc::new(move |line: String| {
+                    if line.contains("halfway there") {
+                        stopper.cancel();
+                    }
+                })),
             },
-        )
-        .await;
-    assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "{:?}",
-        started.elapsed()
-    );
+        ),
+    )
+    .await
+    .expect("the coding app should report progress and stop within five seconds");
     assert!(out.is_error);
     let text = out.joined_text();
     assert!(
