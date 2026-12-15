@@ -44,6 +44,16 @@ export function listFitsAlone(width: number): boolean {
   return width - CHAT_LIST_WIDTH >= MIN_CHAT_COLUMN;
 }
 
+/** [0.5.0 B1.2] Under this window width (800 px) the chat list folds by itself so the chat, Studio
+ *  and Voice keep room for their content. */
+export const LIST_FOLD_WIDTH = 800;
+
+/** [0.5.0 B1.2] Whether the chat list fits in a window `width` wide: 800 px or more, and 0 (not
+ *  laid out yet, so the list never starts folded in a normal window whose first frame reported 0). */
+export function listFitsWindow(width: number): boolean {
+  return width === 0 || width >= LIST_FOLD_WIDTH;
+}
+
 /** [0.5.0 E1.1] Whether a window `width` wide is too narrow for the chat list and a column beside
  *  it, as the app measures it: `listFitsAlone` for a width it has, and not narrow for one it has not
  *  (0). The main window is made hidden, and a webview that has not been laid out may report no width

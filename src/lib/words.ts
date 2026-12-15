@@ -4258,3 +4258,34 @@ export const TALK = {
   /** [0.5.0 A10] The button beside either warning: puts this chat back in Ask first. */
   askFirstHere: "Ask first for this chat",
 } as const;
+
+/** [0.5.0 B1] The chat header in a narrow window: one row, the rest in More. */
+export const HEADER = {
+  more: "More for this chat",
+  /** B2.2 gives the wide Tools chip the same words. */
+  tools: (n: number | null) => (n !== null && n > 0 ? `Tools (${n})` : "Tools"),
+  toolsUnavailable: "Tools (unavailable)",
+  folder: (name: string) => `Folder: ${name}`,
+  chooseFolder: "Choose a folder…",
+  thinking: (word: "on" | "off" | "low") => `Thinking ${word}`,
+  systemPrompt: "System prompt…",
+  panel: "Panel beside the chat",
+  /** The approval chip's name when it shows only its icon. */
+  approvalAskFirst: "Approval mode: Ask first",
+  status: {
+    /** The popover's name. */
+    title: "Model status",
+    ready: "Model ready",
+    readyNote: "Model ready, with a note",
+    loading: (pct: number | null) => (pct === null ? "Loading" : `${pct}%`),
+    loadingName: (pct: number | null) => (pct === null ? "Loading the model" : `Loading the model, ${pct}%`),
+    failed: "Didn't load",
+    cantOpen: "Can't open",
+    notLoaded: "Not loaded",
+    unloading: "Unloading",
+    waiting: "Waiting",
+    /** An endpoint chat's chip, which holds only the meter. */
+    memory: "How much it can remember",
+  },
+} as const;
+

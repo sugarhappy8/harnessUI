@@ -1213,3 +1213,44 @@ describe("ToolsPanel: a model that can't use tools (0.3.0)", () => {
     expect(ipcMock.setChatTools).toHaveBeenCalledWith(CHAT, ["read_file", "ask_claude_code", "git_commit"]);
   });
 });
+
+describe("ToolsPanel: header store integration (0.5.0 B1.1)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.listChatTools.mockImplementation(async () => [tool("files", "read_file", { enabledInChat: true })]);
+    ipcMock.listApprovedFolders.mockImplementation(async () => []);
+    ipcMock.loadedSkills.mockImplementation(async () => []);
+  });
+  afterEach(cleanup);
+
+  it("B1: opened through the header store, the panel reads the chat's tools and folders again", async () => {
+    const { openToolsPanel, useHeader } = await import("../store/header");
+    await act(async () => {
+      render(<ToolsPanel chatId={CHAT} nCtx={8192} compact />);
+    });
+    expect(useHeader.getState().panelMounted).toBe(true);
+    expect(useHeader.getState().toolCount).toBe(1);
+    const toolCallsBefore = ipcMock.listChatTools.mock.calls.length;
+    const folderCallsBefore = ipcMock.listApprovedFolders.mock.calls.length;
+    await act(async () => {
+      openToolsPanel();
+    });
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(ipcMock.listChatTools.mock.calls.length).toBeGreaterThan(toolCallsBefore);
+    expect(ipcMock.listApprovedFolders.mock.calls.length).toBeGreaterThan(folderCallsBefore);
+  });
+
+  it("B1: a panel that goes with its chat leaves the header store closed", async () => {
+    const { openToolsPanel, useHeader } = await import("../store/header");
+    const { unmount } = render(<ToolsPanel chatId={CHAT} nCtx={8192} compact />);
+    await act(async () => {});
+    await act(async () => {
+      openToolsPanel();
+    });
+    expect(useHeader.getState().toolsOpen).toBe(true);
+    unmount();
+    expect(useHeader.getState().panelMounted).toBe(false);
+    expect(useHeader.getState().toolsOpen).toBe(false);
+    expect(useHeader.getState().toolCount).toBeNull();
+  });
+});

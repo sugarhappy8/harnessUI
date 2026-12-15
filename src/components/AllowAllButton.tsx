@@ -4,6 +4,7 @@ import { Check, ShieldAlert, ShieldCheck, ShieldOff, type LucideIcon } from "luc
 import * as ipc from "../lib/ipc";
 import type { ApprovalModeName } from "../lib/ipc";
 import { useApprovalMode, useChatMode } from "../lib/approvalMode";
+import { HEADER } from "../lib/words";
 import { toErrorInfo, useApp } from "../store/app";
 import { HEADER_CONTROL, HEADER_CONTROL_BOX } from "./ui/styles";
 
@@ -84,8 +85,8 @@ const MODE_TITLE: Record<ApprovalModeName, string> = {
  * for as long as they are on. The button opens a menu of the three modes; a choice applies
  * at once.
  */
-export function ApprovalModeMenu(props: { chatId: number }) {
-  const { chatId } = props;
+export function ApprovalModeMenu(props: { chatId: number; compact?: boolean }) {
+  const { chatId, compact = false } = props;
   const mode = useChatMode(chatId);
 
   useEffect(() => {
@@ -120,6 +121,7 @@ export function ApprovalModeMenu(props: { chatId: number }) {
   const look = MODE_LOOK[mode];
   const Icon = look.icon;
   const label = modeLabel(mode);
+  const compactAsk = compact && mode === "ask";
 
   return (
     <>
@@ -127,14 +129,14 @@ export function ApprovalModeMenu(props: { chatId: number }) {
         <DropdownMenu.Trigger asChild>
           <button
             type="button"
-            aria-label={label}
+            aria-label={compactAsk ? HEADER.approvalAskFirst : label}
             title={MODE_TITLE[mode]}
             // [0.3.0 C4] Ask first is the header's quiet ghost button; Allow all and Full access lay
             // their warning and danger grounds on the header's same box.
             className={`${mode === "ask" ? HEADER_CONTROL : `${HEADER_CONTROL_BOX} ${look.button}`} px-2`}
           >
             <Icon size={15} aria-hidden />
-            <span className={mode === "ask" ? "hidden @3xl:inline" : ""}>{label}</span>
+            {!compactAsk && <span className={mode === "ask" ? "hidden @3xl:inline" : ""}>{label}</span>}
           </button>
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>

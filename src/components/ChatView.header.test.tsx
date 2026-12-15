@@ -1,0 +1,391 @@
+// [0.5.0 B1.1] Compact chat header under 56rem, More menu, status chip popover, and wide header.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ApprovedFolder, ChatDetail, ModelOption, RuntimeStatus, ToolDto, UsageNow } from "../lib/types";
+import type { ApprovalModeName } from "../lib/ipc";
+import { stubMeasure, type MeasureStub } from "../lib/testing/measure";
+import { placement, usage } from "./fine.fixtures";
+
+const USAGE: UsageNow = usage();
+
+const ipcMock = vi.hoisted(() => ({
+  isTauri: () => false,
+  listChatTools: vi.fn<() => Promise<ToolDto[]>>(async () => []),
+  setChatTools: vi.fn(async () => undefined),
+  listApprovedFolders: vi.fn<() => Promise<ApprovedFolder[]>>(async () => []),
+  approveFolder: vi.fn(async () => null),
+  removeApprovedFolder: vi.fn(async () => undefined),
+  setChatWorkingFolder: vi.fn(async () => undefined),
+  loadedSkills: vi.fn(async () => []),
+  getChatApprovalMode: vi.fn<() => Promise<ApprovalModeName>>(async () => "ask"),
+  setChatApprovalMode: vi.fn(async (_id: number, mode: ApprovalModeName) => mode),
+  getDefaultApprovalMode: vi.fn<() => Promise<ApprovalModeName>>(async () => "ask"),
+  onApprovalModeChanged: vi.fn(async () => () => undefined),
+  onDownloadProgress: vi.fn(async () => () => undefined),
+  usageNow: vi.fn<() => Promise<UsageNow>>(async () => USAGE),
+  modelBusy: vi.fn(async () => ({ chatTurns: 0, modelChecks: 0, otherApps: 0 })),
+  shareStatus: vi.fn(async () => ({
+    enabled: false,
+    port: null,
+    listening: false,
+    error: null,
+    refused: 0,
+    inUse: false,
+    modelCtx: null,
+  })),
+  loadLocalModel: vi.fn(async () => true),
+  reloadLocalModel: vi.fn(async () => true),
+  unloadModel: vi.fn(async () => true),
+  cancelPendingReload: vi.fn(async () => undefined),
+  modelLoadInfo: vi.fn(async () => new Promise(() => undefined)),
+  setChatModel: vi.fn(async () => undefined),
+  setChatThinking: vi.fn(async () => undefined),
+  getChat: vi.fn(async (id: number) => ({ chat: { id, modelRef: "local:/models/a.gguf" }, messages: [] })),
+  listModelOptions: vi.fn(async () => MODELS),
+  listChats: vi.fn(async () => []),
+  toolsRefusalForget: vi.fn(async () => undefined),
+  gitInfo: vi.fn(async () => ({ notice: null })),
+  onMcpChanged: vi.fn(async () => () => undefined),
+  getToolSelection: vi.fn(async () => ({ auto: false })),
+  codingAppsStatus: vi.fn(async () => []),
+}));
+vi.mock("../lib/ipc", () => ipcMock);
+vi.mock("./studio/api");
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
+vi.mock("./Composer", () => ({ Composer: () => null }));
+
+Element.prototype.scrollTo = () => undefined;
+
+const { useApp } = await import("../store/app");
+const { useHeader, openToolsPanel } = await import("../store/header");
+const { useApprovalMode } = await import("../lib/approvalMode");
+const { useChatFolders } = await import("./FolderChip");
+const { useRestartNote, useWaiting } = await import("../store/modelChange");
+const { UiProviders } = await import("./ui/UiProviders");
+const { ChatView } = await import("./ChatView");
+
+const A_MODEL = "local:/models/a.gguf";
+const B_MODEL = "local:/models/b.gguf";
+const CLOUD_MODEL = "provider:2:anthropic/claude-sonnet-4.5";
+
+function runtimeReady(over: Partial<RuntimeStatus> = {}): RuntimeStatus {
+  return {
+    state: "ready",
+    backend: "vulkan",
+    device: "Vulkan0",
+    modelPath: "/models/a.gguf",
+    modelName: "a.gguf",
+    progress: 1,
+    stage: null,
+    nCtx: 32768,
+    supportsTools: true,
+    preserveReasoning: false,
+    thinking: false,
+    speedTps: null,
+    slow: false,
+    vision: true,
+    offloadedLayers: null,
+    totalLayers: null,
+    error: null,
+    loadStage: null,
+    adjustments: [],
+    ctxSource: null,
+    settingsChanged: false,
+    reloadWaiting: false,
+    unloadedPath: null,
+    waitingForStudio: false,
+    placement: placement(),
+    ...over,
+  };
+}
+
+function chatDetail(over: Partial<ChatDetail["chat"]> = {}): ChatDetail {
+  return {
+    chat: {
+      id: 1,
+      title: "Test chat",
+      modelRef: A_MODEL,
+      systemPrompt: null,
+      leafMessageId: null,
+      thinking: false,
+      workingFolder: null,
+      cloudHost: null,
+      endpointThinking: false,
+      endpointThinkingLow: false,
+      createdAt: 0,
+      updatedAt: 0,
+      ...over,
+    },
+    messages: [],
+  };
+}
+
+const MODELS: ModelOption[] = [
+  { ref: A_MODEL, label: "a.gguf", source: "local", contextLength: 32768 },
+  { ref: B_MODEL, label: "b.gguf", source: "local", contextLength: 32768 },
+  { ref: CLOUD_MODEL, label: "claude-sonnet-4.5", source: "provider", contextLength: 200000 },
+];
+
+function tool(name: string, enabledInChat: boolean): ToolDto {
+  return {
+    exposed: name,
+    server: "files",
+    original: name,
+    description: name,
+    builtin: true,
+    enabledInChat,
+    available: true,
+    changed: false,
+    allowAnyArgs: false,
+    alwaysAsk: false,
+    destructive: false,
+    ready: true,
+    schemaError: null,
+    tokenEstimate: 100,
+    shown: true,
+    companion: false,
+    guideTokens: 0,
+  };
+}
+
+async function openMore() {
+  const trigger = screen.getByRole("button", { name: "More for this chat" });
+  await act(async () => {
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+  });
+  return screen.getByRole("menu");
+}
+
+describe("ChatView header (0.5.0 B1.1)", () => {
+  let measure: MeasureStub;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    measure = stubMeasure(700, "header[data-chat-header]");
+    ipcMock.listChatTools.mockResolvedValue([tool("read_file", true), tool("write_file", false)]);
+    ipcMock.listApprovedFolders.mockResolvedValue([]);
+    ipcMock.getChatApprovalMode.mockResolvedValue("ask");
+    ipcMock.usageNow.mockResolvedValue(USAGE);
+    useApprovalMode.setState({ modes: {}, defaultMode: "ask" });
+    useChatFolders.setState({ byChat: {} });
+    useHeader.setState({ toolsOpen: false, toolCount: null, panelMounted: false });
+    useWaiting.setState({ change: null, kind: null, path: null });
+    useRestartNote.setState({ shown: false });
+    useApp.setState({
+      detail: chatDetail(),
+      runtime: runtimeReady(),
+      modelOptions: MODELS,
+      generation: null,
+      workbench: { open: false, tab: "artifacts" },
+      error: null,
+      chats: [],
+      approvals: [],
+      stoppedTurns: {},
+      openChat: vi.fn(async () => undefined),
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    measure.restore();
+    useHeader.setState({ toolsOpen: false, toolCount: null, panelMounted: false });
+  });
+
+  const renderChat = async (props: { chatListFolded?: boolean } = {}) => {
+    let res!: ReturnType<typeof render>;
+    await act(async () => {
+      res = render(
+        <UiProviders>
+          <ChatView {...props} />
+        </UiProviders>,
+      );
+    });
+    return res;
+  };
+
+  it("B1: under 56rem the header is one row: model, status chip, approval icon, More; no Tools, folder, System prompt or Panel buttons", async () => {
+    await renderChat();
+    const header = document.querySelector("header[data-chat-header]") as HTMLElement;
+    expect(header).toBeTruthy();
+    expect(within(header).getByRole("button", { name: "Model for this chat" })).toBeTruthy();
+    expect(within(header).getByRole("button", { name: "Model ready" })).toBeTruthy();
+    expect(within(header).getByRole("button", { name: "Approval mode: Ask first" })).toBeTruthy();
+    expect(within(header).getByRole("button", { name: "More for this chat" })).toBeTruthy();
+    expect(within(header).queryByTitle("Tools for this chat")).toBeNull();
+    expect(header.querySelector("[data-folder-chip]")).toBeNull();
+    expect(within(header).queryByRole("button", { name: "System prompt" })).toBeNull();
+    expect(within(header).queryByRole("button", { name: "Panel" })).toBeNull();
+  });
+
+  it("B1: a compact header keeps Allow all and Full access in words, Whole computer, and the Cloud mark", async () => {
+    ipcMock.getChatApprovalMode.mockResolvedValue("allowAll");
+    useApprovalMode.setState({ modes: { 1: "allowAll" }, defaultMode: "ask" });
+    useApp.setState({ detail: chatDetail({ modelRef: CLOUD_MODEL, cloudHost: "openrouter.ai" }) });
+    await renderChat();
+    const header = document.querySelector("header[data-chat-header]") as HTMLElement;
+    expect(within(header).getByRole("button", { name: "Allow all" }).textContent).toContain("Allow all");
+    expect(header.querySelector("[data-cloud-mark]")).toBeTruthy();
+    expect(header.querySelector("[data-folder-chip]")).toBeNull();
+
+    cleanup();
+    ipcMock.getChatApprovalMode.mockResolvedValue("fullAccess");
+    useApprovalMode.setState({ modes: { 1: "fullAccess" }, defaultMode: "ask" });
+    await renderChat();
+    const header2 = document.querySelector("header[data-chat-header]") as HTMLElement;
+    expect(within(header2).getByRole("button", { name: "Full access" }).textContent).toContain("Full access");
+    expect(header2.querySelector("[data-folder-chip]")?.textContent).toContain("Whole computer");
+    expect(header2.querySelector("[data-cloud-mark]")).toBeTruthy();
+  });
+
+  it("B1: More lists Tools, the folder, Thinking only for a thinking model, System prompt and Panel, then the usage line", async () => {
+    await renderChat();
+    let menu = await openMore();
+    expect(within(menu).getByRole("menuitem", { name: "Tools (1)" })).toBeTruthy();
+    expect(within(menu).getByRole("menuitem", { name: "Choose a folder…" })).toBeTruthy();
+    expect(within(menu).queryByRole("menuitemcheckbox", { name: /Thinking/ })).toBeNull();
+    expect(within(menu).getByRole("menuitem", { name: "System prompt…" })).toBeTruthy();
+    expect(within(menu).getByRole("menuitemcheckbox", { name: "Panel beside the chat" })).toBeTruthy();
+    await waitFor(() => expect(menu.textContent).toContain("Processor"));
+
+    // With a thinking-capable model, Thinking appears.
+    cleanup();
+    useApp.setState({ runtime: runtimeReady({ thinking: true }), detail: chatDetail({ thinking: true }) });
+    await renderChat();
+    menu = await openMore();
+    const thinking = within(menu).getByRole("menuitemcheckbox", { name: "Thinking on" });
+    expect(thinking.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("B1: More leaves the folder out in Full access, where the folder chip is in the row", async () => {
+    ipcMock.getChatApprovalMode.mockResolvedValue("fullAccess");
+    useApprovalMode.setState({ modes: { 1: "fullAccess" }, defaultMode: "ask" });
+    await renderChat();
+    expect(document.querySelector("[data-folder-chip]")?.textContent).toContain("Whole computer");
+    const menu = await openMore();
+    expect(within(menu).queryByRole("menuitem", { name: /Folder:|Choose a folder/ })).toBeNull();
+  });
+
+  it("B1: Tools in More, and openToolsPanel, open the Tools panel and read its tools again", async () => {
+    await renderChat();
+    const callsBefore = ipcMock.listChatTools.mock.calls.length;
+    const menu = await openMore();
+    await act(async () => {
+      fireEvent.click(within(menu).getByRole("menuitem", { name: "Tools (1)" }));
+    });
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
+    expect(ipcMock.listChatTools.mock.calls.length).toBeGreaterThan(callsBefore);
+
+    // Close and reopen via openToolsPanel().
+    await act(async () => {
+      useHeader.getState().setToolsOpen(false);
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const callsBefore2 = ipcMock.listChatTools.mock.calls.length;
+    await act(async () => {
+      openToolsPanel();
+    });
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
+    expect(ipcMock.listChatTools.mock.calls.length).toBeGreaterThan(callsBefore2);
+  });
+
+  it("B1: the status chip opens the model line with Load, Try again and Model settings…", async () => {
+    // Not loaded -> Load
+    useApp.setState({ detail: chatDetail({ modelRef: B_MODEL }) });
+    await renderChat();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Not loaded" }));
+    });
+    expect(screen.getByRole("button", { name: "Load" })).toBeTruthy();
+
+    // Failed -> Try again and Model settings…
+    cleanup();
+    useApp.setState({
+      detail: chatDetail({ modelRef: A_MODEL }),
+      runtime: runtimeReady({
+        state: "failed",
+        error: { code: "load_failed", message: "Out of memory.", nextStep: "", details: "" },
+      }),
+    });
+    await renderChat();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Didn't load" }));
+    });
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Model settings…" })).toBeTruthy();
+  });
+
+  it("B1: Panel beside the chat and Thinking in More act as the wide buttons do", async () => {
+    useApp.setState({ runtime: runtimeReady({ thinking: true }), detail: chatDetail({ thinking: false }) });
+    await renderChat();
+    let menu = await openMore();
+    await act(async () => {
+      fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Panel beside the chat" }));
+    });
+    expect(useApp.getState().workbench.open).toBe(true);
+
+    menu = await openMore();
+    await act(async () => {
+      fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Thinking off" }));
+    });
+    expect(ipcMock.setChatThinking).toHaveBeenCalledWith(1, true);
+  });
+
+  it("B1: at 56rem and wider the header is as before", async () => {
+    measure.setWidth(1000);
+    await renderChat();
+    const header = document.querySelector("header[data-chat-header]") as HTMLElement;
+    expect(within(header).getByRole("button", { name: "Panel" })).toBeTruthy();
+    expect(within(header).getByRole("button", { name: "System prompt" })).toBeTruthy();
+    expect(within(header).getByTitle("Tools for this chat")).toBeTruthy();
+    expect(within(header).queryByRole("button", { name: "More for this chat" })).toBeNull();
+  });
+
+  it("B1: with no chat open the compact header is Show chats, the model chip and the usage line, with no More and no status chip", async () => {
+    useApp.setState({ detail: null });
+    await renderChat({ chatListFolded: true });
+    const header = document.querySelector("header[data-chat-header]") as HTMLElement;
+    expect(within(header).getByRole("button", { name: /Show chats/ })).toBeTruthy();
+    expect(within(header).getByRole("button", { name: "Model for this chat" })).toBeTruthy();
+    expect(within(header).getByRole("button", { name: "Computer usage" })).toBeTruthy();
+    expect(within(header).queryByRole("button", { name: "More for this chat" })).toBeNull();
+    expect(header.querySelector("[data-header-status]")).toBeNull();
+  });
+
+  it("B1: More's folder item names the chat's folder as soon as the compact header shows, before More is opened", async () => {
+    ipcMock.listApprovedFolders.mockResolvedValue([{ id: 1, path: "/work/harnessUI", chatId: 1 }]);
+    await renderChat();
+    // Loaded on mount before More is opened.
+    await waitFor(() => expect(ipcMock.listApprovedFolders).toHaveBeenCalledWith(1));
+    const menu = await openMore();
+    expect(within(menu).getByRole("menuitem", { name: "Folder: harnessUI" })).toBeTruthy();
+  });
+
+  it("B1: openToolsPanel with no chat open does nothing, and the next chat's panel opens closed", async () => {
+    useApp.setState({ detail: null });
+    await renderChat();
+    act(() => openToolsPanel());
+    expect(useHeader.getState().toolsOpen).toBe(false);
+    await act(async () => {
+      useApp.setState({ detail: chatDetail() });
+    });
+    expect(useHeader.getState().toolsOpen).toBe(false);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("B1: with no chat open the compact header still mounts the model settings host: Settings for this model in the model menu opens its dialog", async () => {
+    useApp.setState({ detail: null });
+    await renderChat();
+    const picker = screen.getByRole("button", { name: "Model for this chat" });
+    await act(async () => {
+      fireEvent.pointerDown(picker, { button: 0, ctrlKey: false });
+    });
+    const settingsBtn = screen.getAllByRole("menuitem", { name: /Settings for this model/ })[0] as HTMLElement;
+    await act(async () => {
+      fireEvent.click(settingsBtn);
+    });
+    await waitFor(() => expect(ipcMock.modelLoadInfo).toHaveBeenCalledWith("/models/a.gguf"));
+  });
+});

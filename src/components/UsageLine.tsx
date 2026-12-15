@@ -126,6 +126,20 @@ function UsageMenu(props: { now: UsageNow; localPath: string | null }) {
   );
 }
 
+/** [0.5.0 B1.1] Plain-text computer usage line shown inside the compact header's More menu while
+ *  the menu is open; nothing while the first reading is on its way. */
+export function UsageText() {
+  const visible = usePageVisible();
+  const now = usePoll<UsageNow>(visible, readUsage, usageDelay);
+  if (!now) return null;
+  const text = usageLine(now, "wide");
+  return (
+    <span data-usage-text title={text} className="block truncate text-xs text-fg-muted tabular-nums">
+      {text}
+    </span>
+  );
+}
+
 /**
  * This computer's usage under the model name in the chat header (item 6, 6.1): how busy the
  * graphics card and the processor are and how much memory is in use, read on this computer

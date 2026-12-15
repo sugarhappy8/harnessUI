@@ -134,18 +134,16 @@ describe("MemoryErrorActions", () => {
     expect(button.getAttribute("aria-busy")).toBe("false");
   });
 
-  it("Choose tools clicks the header's Tools button", () => {
-    const tools = vi.fn();
-    render(
-      <header>
-        <button type="button" title="Tools for this chat" onClick={tools}>
-          Tools
-        </button>
-      </header>,
-    );
-    actions("tools_do_not_fit");
-    fireEvent.click(screen.getByRole("button", { name: "Choose tools" }));
-    expect(tools).toHaveBeenCalledTimes(1);
+  it("Choose tools opens the Tools panel through the header store", async () => {
+    const { useHeader } = await import("../store/header");
+    useHeader.setState({ panelMounted: true, toolsOpen: false });
+    try {
+      actions("tools_do_not_fit");
+      fireEvent.click(screen.getByRole("button", { name: "Choose tools" }));
+      expect(useHeader.getState().toolsOpen).toBe(true);
+    } finally {
+      useHeader.setState({ panelMounted: false, toolsOpen: false });
+    }
   });
 
   it("Edit pinned instructions opens the Context tab", () => {

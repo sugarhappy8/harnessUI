@@ -416,7 +416,7 @@ describe("Studio", () => {
     });
 
     it("folds away as Ctrl+B folds it when the Panel opens in a window too narrow for both and a 360 px column, and comes back when it closes", async () => {
-      at(720);
+      at(1024);
       await renderApp();
       screen.getByTestId("chat-list");
       openPanel();
@@ -435,7 +435,7 @@ describe("Studio", () => {
     });
 
     it("stays folded when the Panel closes if the person folded it themselves meanwhile, and Ctrl+K still shows it", async () => {
-      at(720);
+      at(1024);
       await renderApp();
       openPanel();
       expect(screen.queryByTestId("chat-list")).toBeNull();
@@ -463,7 +463,7 @@ describe("Studio", () => {
     });
 
     it("comes back when the chat gives way to Studio, where there is no Panel, and folds again back in the chat", async () => {
-      at(720);
+      at(1024);
       await renderApp();
       openPanel();
       expect(screen.queryByTestId("chat-list")).toBeNull();
@@ -476,7 +476,7 @@ describe("Studio", () => {
     // Task WW5 (Q-1): nothing on screen brought a folded list back, so a person who uses only the
     // mouse was stuck without their chats.
     it("is offered back by the chat's Show chats whenever it is folded, which shows it as Ctrl+B does, also where the Panel folded it (Task WW5, Q-1)", async () => {
-      at(720);
+      at(1024);
       await renderApp();
       const showChats = () => screen.queryByRole("button", { name: "Show chats" });
       expect(showChats()).toBeNull();
@@ -586,7 +586,7 @@ describe("Studio", () => {
       });
 
       it("folding the list never closes the Panel, and the list shown without a Panel closes nothing", async () => {
-        at(720);
+        at(1024);
         await renderApp();
         // No Panel: Ctrl+B folds and shows the list alone.
         fireEvent.keyDown(window, { key: "b", ctrlKey: true });
@@ -604,7 +604,7 @@ describe("Studio", () => {
       });
 
       it("Studio's and Voice's top bars show the list there without closing the Panel, which folds the list again back in the chat", async () => {
-        at(720);
+        at(1024);
         await renderApp();
         openPanel();
         expect(listShown()).toBe(false);
@@ -671,7 +671,7 @@ describe("Studio", () => {
         screen.getByTestId("chat-list");
       });
 
-      it("leaves the list where there is still room, and folds nothing without the Panel", async () => {
+      it("leaves the list where there is still room beside the Panel", async () => {
         at(1400);
         await renderApp();
         openPanel();
@@ -681,7 +681,8 @@ describe("Studio", () => {
         closePanel();
         resize(720);
         wait(400);
-        screen.getByTestId("chat-list");
+        // B1.2: under 800 px the app folds a list it placed, Panel or not.
+        expect(screen.queryByTestId("chat-list")).toBeNull();
       });
 
       // Task WW6 (R-1, fix round 1): a list the person showed beside the Panel in a wide window
@@ -790,11 +791,13 @@ describe("Studio", () => {
           expect(listShown()).toBe(false);
           expect(panelIsOpen()).toBe(true);
           closePanel();
-          expect(listShown()).toBe(true);
+          // B1.2: folded for width at 720, the Panel's close does not bring it back.
+          expect(listShown()).toBe(false);
           // The person showed the list beside the Panel: it stays, the Panel gives way and opens
           // again on its tab.
           resize(1280);
           wait(400);
+          expect(listShown()).toBe(true);
           act(() => useApp.getState().openWorkbench("sources"));
           fireEvent.keyDown(window, { key: "b", ctrlKey: true });
           fireEvent.keyDown(window, { key: "b", ctrlKey: true });
@@ -829,7 +832,7 @@ describe("Studio", () => {
       });
 
       it("never shows a list the person folded", async () => {
-        at(720);
+        at(1024);
         await renderApp();
         fireEvent.keyDown(window, { key: "b", ctrlKey: true });
         openPanel();
@@ -872,52 +875,98 @@ describe("Studio", () => {
       expect(listShown()).toBe(true);
     });
 
-    it("starts shown from 616 px", async () => {
-      at(616);
+    it("B1: starts with the chat list folded in a window under 800 px", async () => {
+      at(800);
       await renderApp();
       expect(listShown()).toBe(true);
       cleanup();
-      at(615);
+      at(799);
       await renderApp();
       expect(listShown()).toBe(false);
     });
 
-    it("folds once the size settles when the window is made narrower (a zoom), and a resize never shows it again", async () => {
+    it("B1: folds the list when the window is made narrower than 800 px, and shows it again at 800 px", async () => {
       at(1200);
       await renderApp();
       expect(listShown()).toBe(true);
-      // Zoomed step by step: nothing moves at every step, only once the size has settled.
+      // Zoomed/dragged step by step: nothing moves at every step, only once the size has settled.
       resize(1000);
       wait(50);
-      resize(600);
+      resize(700);
       expect(listShown()).toBe(true);
       wait(400);
       expect(listShown()).toBe(false);
       screen.getByRole("button", { name: "Show chats" });
-      // Zoomed back: the list stays folded (a resize never shows it), Show chats is there.
-      resize(1200);
+      // Widened back to 800 px: the list the app folded comes back.
+      resize(800);
       wait(400);
-      expect(listShown()).toBe(false);
-      showChats();
       expect(listShown()).toBe(true);
     });
 
-    it("leaves a list the person shows in a narrow window, until the window is made narrow again", async () => {
-      at(480);
+    it("B1: a list the person showed in a narrow window stays shown on resize", async () => {
+      at(700);
       await renderApp();
+      expect(listShown()).toBe(false);
       showChats();
       expect(listShown()).toBe(true);
-      // Still narrow: a resize in the narrow range does not fold what the person asked for.
-      resize(470);
+      resize(750);
       wait(400);
       expect(listShown()).toBe(true);
-      // Wide enough and narrow again: that is a window made too narrow.
       resize(1000);
       wait(400);
       expect(listShown()).toBe(true);
-      resize(480);
+      resize(700);
+      wait(400);
+      expect(listShown()).toBe(true);
+    });
+
+    it("B1: the Panel closing in a window under 800 px does not bring back a list the app folded", async () => {
+      useApp.setState({ activeChatId: 1, workbench: { open: false, tab: "artifacts" } });
+      at(900);
+      await renderApp();
+      act(() => useApp.getState().openWorkbench("artifacts"));
+      expect(listShown()).toBe(false);
+      resize(700);
+      wait(400);
+      act(() => useApp.getState().closeWorkbench());
+      expect(listShown()).toBe(false);
+      // Widened back: the width-folded list returns.
+      resize(1400);
+      wait(400);
+      expect(listShown()).toBe(true);
+    });
+
+    it("B1: a list folded for width in Studio or Voice stays folded back in the chat", async () => {
+      at(1200);
+      await renderApp();
+      act(() => useStudio.getState().showStudio());
+      resize(700);
       wait(400);
       expect(listShown()).toBe(false);
+      act(() => useStudio.getState().showChat());
+      expect(listShown()).toBe(false);
+      resize(1200);
+      wait(400);
+      expect(listShown()).toBe(true);
+      act(() => useStudio.getState().showVoice());
+      resize(700);
+      wait(400);
+      expect(listShown()).toBe(false);
+      act(() => useStudio.getState().showChat());
+      expect(listShown()).toBe(false);
+    });
+
+    it("B1: a list folded for width while the Panel shows comes back when the Panel closes in a wide window", async () => {
+      useApp.setState({ activeChatId: 1, workbench: { open: false, tab: "artifacts" } });
+      at(700);
+      await renderApp();
+      expect(listShown()).toBe(false);
+      act(() => useApp.getState().openWorkbench("artifacts"));
+      resize(1400);
+      wait(400);
+      expect(listShown()).toBe(false);
+      act(() => useApp.getState().closeWorkbench());
+      expect(listShown()).toBe(true);
     });
 
     it("folds again once a chat is opened from it, as a drawer does, and stays in a window that holds it", async () => {
@@ -942,7 +991,7 @@ describe("Studio", () => {
 
     // [0.5.0 E1.1, review] The main window is made hidden, and a webview that has not been laid out
     // reports a width of 0 for its first frame: not a window too narrow for the list, which would
-    // start folded and stay folded (a resize never shows it). A real width, once it is known, folds.
+    // start folded and stay folded. A real width, once it is known, folds.
     it("starts with the list where the window reports no width yet, and folds it for a real narrow width", async () => {
       at(0);
       await renderApp();
@@ -962,28 +1011,6 @@ describe("Studio", () => {
       act(() => {
         window.dispatchEvent(new Event("app:toggle-sidebar"));
       });
-      expect(listShown()).toBe(true);
-    });
-
-    it("keeps the list folded when the Panel closes in a window that is still too narrow for it", async () => {
-      useApp.setState({ activeChatId: 1, workbench: { open: false, tab: "artifacts" } });
-      at(900); // wide enough for the list alone, not for the list, the Panel and a 360 px column
-      await renderApp();
-      act(() => useApp.getState().openWorkbench("artifacts"));
-      expect(listShown()).toBe(false);
-      resize(480);
-      wait(400);
-      act(() => useApp.getState().closeWorkbench());
-      expect(listShown()).toBe(false);
-      // Wide again: the resize does not show the list, Show chats does, and it stays through a Panel
-      // that fits beside it, opened and closed.
-      resize(1400);
-      wait(400);
-      expect(listShown()).toBe(false);
-      showChats();
-      act(() => useApp.getState().openWorkbench("artifacts"));
-      expect(listShown()).toBe(true);
-      act(() => useApp.getState().closeWorkbench());
       expect(listShown()).toBe(true);
     });
   });

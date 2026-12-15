@@ -20,7 +20,7 @@ import { followApprovals, followRunningTurn, followToolsRefused, turnChatId, use
 import { followStudio, useStudio } from "./store/studio";
 import { followVoice, useVoice } from "./store/voice";
 import * as ipc from "./lib/ipc";
-import { listFitsBesidePanel, RESIZE_SETTLE_MS, tooNarrowForList } from "./lib/layout";
+import { listFitsBesidePanel, listFitsWindow, RESIZE_SETTLE_MS, tooNarrowForList } from "./lib/layout";
 import { usePanelCovers } from "./lib/usePanelCovers";
 import { listenInEffect } from "./lib/listen";
 
@@ -64,8 +64,12 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<string | undefined>(undefined);
   const [modelsOpen, setModelsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  // [0.5.0 E1.1] A window too narrow for the list and a 360 px column (below) starts without it.
-  const [sidebarOpen, setSidebarOpen] = useState(() => !tooNarrowForList(window.innerWidth));
+  // [0.5.0 B1.2] A window under 800 px starts with the chat list folded and folds a list the app
+  // placed when resized narrower (covering E1.1's 616 px threshold too).
+  const [sidebarOpen, setSidebarOpen] = useState(() => listFitsWindow(window.innerWidth));
+  const [foldedForWidth, setFoldedForWidth] = useState(() => !listFitsWindow(window.innerWidth));
+  const [shownByPerson, setShownByPerson] = useState(false);
+  const [shownWhenFolded, setShownWhenFolded] = useState(false);
   // Whether the list shows, for the key and event handlers (they keep the first drawing's
   // functions), set before any of them can run.
   const listShownRef = useRef(sidebarOpen);
@@ -120,9 +124,16 @@ export default function App() {
     if (panelShown && sidebarOpen && !movedBesidePanel && !listFitsBesidePanel(window.innerWidth)) {
       setSidebarOpen(false);
       setFoldedForPanel(true);
+      setShownWhenFolded(shownByPerson);
+      setShownByPerson(false);
     } else if (!panelShown && foldedForPanel) {
-      setSidebarOpen(true);
       setFoldedForPanel(false);
+      if (listFitsWindow(window.innerWidth) || shownWhenFolded) {
+        setSidebarOpen(true);
+        setShownWhenFolded(false);
+      } else {
+        setFoldedForWidth(true);
+      }
     }
   }
   // [WW6 R-1, fix round 1] The chat's column never falls under 360 px, also where the person put
@@ -155,6 +166,8 @@ export default function App() {
         }
         setSidebarOpen(false);
         setFoldedForPanel(true);
+        setShownWhenFolded(shownByPerson);
+        setShownByPerson(false);
       }, RESIZE_SETTLE_MS);
     };
     window.addEventListener("resize", onResize);
@@ -162,45 +175,54 @@ export default function App() {
       window.removeEventListener("resize", onResize);
       window.clearTimeout(timer);
     };
-  }, [panelShown, sidebarOpen, movedBesidePanel]);
-  // [0.5.0 E1.1] A window too narrow for the list and a 360 px column even with no Panel (a small
-  // window at a big zoom: the page's width is the window's divided by the zoom, 480 px for 720 px
-  // at 150%) folds the list: beside it the chat's column was 224 px and its messages had no room.
-  // Whatever shows the list there (the Panel closing, a resize) is folded again in the same drawing,
-  // unless the person asked for it (Show chats, Ctrl/⌘ B or K, Studio's and Voice's buttons) while
-  // the window was this narrow: that list stays until the window is wide enough and then narrow
-  // again. The width is measured once the size has settled, as the Panel's is (above), and a resize
-  // never shows the list: Show chats does. At 100% the window is never under 720 px, so none of this
-  // happens there. (B1.2, docs/dev/0.5.0/chat-design.md, plans the same fold for every window under
-  // 800 px, with its own states for the list the app folded and the list the person showed; when it
-  // is built it covers this one, and the width rule here can go.)
-  const [narrow, setNarrow] = useState(() => tooNarrowForList(window.innerWidth));
-  const [listAskedWhenNarrow, setListAskedWhenNarrow] = useState(false);
-  if (!narrow && listAskedWhenNarrow) setListAskedWhenNarrow(false);
-  if (narrow && sidebarOpen && !listAskedWhenNarrow) setSidebarOpen(false);
-  // A chat picked from that list (or a new one made) folds it again, as a drawer closes: the chat
-  // is what the person came for, and beside the list its column is 224 px at 150% in the smallest
-  // window, with no button on screen to fold the list (Ctrl/⌘ B does).
-  const [chatWas, setChatWas] = useState(activeChatId);
-  if (activeChatId !== chatWas) {
-    setChatWas(activeChatId);
-    if (activeChatId !== null && narrow && sidebarOpen) {
-      setSidebarOpen(false);
-      setListAskedWhenNarrow(false);
-    }
-  }
+  }, [panelShown, sidebarOpen, movedBesidePanel, shownByPerson]);
+  // [0.5.0 B1.2] Under 800 px the app folds a list it placed (in Chat, Studio and Voice) once
+  // the window's size settles, and brings it back at 800 px or more. A list the person showed
+  // stays until the person folds it. While the Panel shows, a resize never shows the list (WW5);
+  // widening to 800 px or more turns foldedForWidth into foldedForPanel so closing the Panel
+  // brings it back.
   useEffect(() => {
     let timer: number | undefined;
     const onResize = () => {
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => setNarrow(tooNarrowForList(window.innerWidth)), RESIZE_SETTLE_MS);
+      timer = window.setTimeout(() => {
+        const fits = listFitsWindow(window.innerWidth);
+        if (panelShown) {
+          if (fits && foldedForWidth) {
+            setFoldedForWidth(false);
+            setFoldedForPanel(true);
+            setShownWhenFolded(false);
+          }
+          return;
+        }
+        if (!fits) {
+          if (sidebarOpen && !shownByPerson) {
+            setSidebarOpen(false);
+            setFoldedForWidth(true);
+          }
+        } else if (foldedForWidth) {
+          setSidebarOpen(true);
+          setFoldedForWidth(false);
+        }
+      }, RESIZE_SETTLE_MS);
     };
     window.addEventListener("resize", onResize);
     return () => {
       window.removeEventListener("resize", onResize);
       window.clearTimeout(timer);
     };
-  }, []);
+  }, [panelShown, sidebarOpen, shownByPerson, foldedForWidth]);
+  // [0.5.0 E1.1] In a window too narrow for the list and a 360 px column (under 616 px, e.g.
+  // 720 px at 150% zoom), picking a chat from the list folds it again as a drawer closes.
+  const [chatWas, setChatWas] = useState(activeChatId);
+  if (activeChatId !== chatWas) {
+    setChatWas(activeChatId);
+    if (activeChatId !== null && tooNarrowForList(window.innerWidth) && sidebarOpen) {
+      setSidebarOpen(false);
+      setShownByPerson(false);
+      setFoldedForWidth(true);
+    }
+  }
   // When the person moves the list, it is theirs: not the Panel's to bring back, and (moved
   // while the Panel shows) not the Panel's to fold again. [WW6 R-1] Where the window cannot hold
   // the list, the Panel and a 360 px column side by side, the two take turns: the list shown by
@@ -213,12 +235,14 @@ export default function App() {
     const shown = listShownRef.current;
     setSidebarOpen(!shown);
     setFoldedForPanel(false);
+    setFoldedForWidth(false);
+    setShownWhenFolded(false);
     if (shown) {
+      setShownByPerson(false);
       if (panelShownNow()) setMovedBesidePanel(true);
       return;
     }
-    // [E1.1] Shown in a window too narrow for it: the person's list, not folded again (above).
-    if (tooNarrowForList(window.innerWidth)) setListAskedWhenNarrow(true);
+    setShownByPerson(true);
     const room = makeRoomForList();
     if (room === "beside") setMovedBesidePanel(true);
     // The keyboard was in the Panel that closed: to the message box, never the page (as the
@@ -232,7 +256,9 @@ export default function App() {
     if (!listShownRef.current) {
       setSidebarOpen(true);
       setFoldedForPanel(false);
-      if (tooNarrowForList(window.innerWidth)) setListAskedWhenNarrow(true);
+      setFoldedForWidth(false);
+      setShownWhenFolded(false);
+      setShownByPerson(true);
       if (makeRoomForList() === "beside") setMovedBesidePanel(true);
     }
     setSearchAsked((n) => n + 1);

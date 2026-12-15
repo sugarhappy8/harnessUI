@@ -39,7 +39,7 @@ vi.mock("../lib/ipc", () => ipcMock);
 // 0.1.0 Studio: Stop Studio job stops the local run holding the graphics card.
 vi.mock("./studio/api");
 
-const { RuntimeIndicator, runtimeNotes, partOnProcessor } = await import("./RuntimeIndicator");
+const { RuntimeIndicator, runtimeNotes, partOnProcessor, compactStatus, chipMeter } = await import("./RuntimeIndicator");
 const { useApp } = await import("../store/app");
 const { useRestartNote, useWaiting } = await import("../store/modelChange");
 const { useApprovalMode } = await import("../lib/approvalMode");
@@ -1251,5 +1251,243 @@ describe("RuntimeIndicator: the waiting states' lines (0.3.0 P1)", () => {
       expect(sentence.hasAttribute("title")).toBe(false);
       cleanup();
     }
+  });
+});
+
+describe("RuntimeIndicator: compact status chip (0.5.0 B1.1)", () => {
+  const A = "local:/models/a.gguf";
+  const B = "local:/models/b.gguf";
+  const CLOUD = "provider:2:anthropic/claude-sonnet-4.5";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.modelBusy.mockResolvedValue(IDLE);
+    ipcMock.shareStatus.mockResolvedValue(SHARE_OFF);
+    useWaiting.setState({ change: null, kind: null, path: null });
+    useRestartNote.setState({ shown: false });
+    useStudio.setState({ live: {} });
+  });
+  afterEach(() => {
+    cleanup();
+    useApp.setState({ generation: null, detail: null, runtime: null, modelOptions: [] });
+    useWaiting.setState({ change: null, kind: null, path: null });
+    useRestartNote.setState({ shown: false });
+  });
+
+  it("B1: compactStatus gives each state its dot, word and name", () => {
+    const base = {
+      runtime: status(),
+      modelRef: A,
+      waiting: false,
+      switchPath: null,
+      cantOpen: false,
+      hasNotes: false,
+      hasExtra: false,
+    };
+    // ready, nothing under it (including no usage number)
+    expect(compactStatus(base)).toEqual({ kind: "ready", dot: null, word: null, label: "Model ready" });
+    // ready with a note
+    expect(compactStatus({ ...base, hasNotes: true })).toEqual({
+      kind: "readyNote",
+      dot: "amber",
+      word: null,
+      label: "Model ready, with a note",
+    });
+    // loading with percentage and before percentage
+    expect(compactStatus({ ...base, runtime: status({ state: "starting", progress: 0.45 }) })).toEqual({
+      kind: "loading",
+      dot: "spinner",
+      word: "45%",
+      label: "Loading the model, 45%",
+    });
+    expect(compactStatus({ ...base, runtime: status({ state: "starting", progress: null }) })).toEqual({
+      kind: "loading",
+      dot: "spinner",
+      word: "Loading",
+      label: "Loading the model",
+    });
+    // failed
+    expect(compactStatus({ ...base, runtime: status({ state: "failed" }) })).toEqual({
+      kind: "failed",
+      dot: "red",
+      word: "Didn't load",
+      label: "Didn't load",
+    });
+    // can't open
+    expect(compactStatus({ ...base, modelRef: B, cantOpen: true })).toEqual({
+      kind: "cantOpen",
+      dot: "red",
+      word: "Can't open",
+      label: "Can't open",
+    });
+    // not loaded (another chat's model ready)
+    expect(compactStatus({ ...base, modelRef: B })).toEqual({
+      kind: "notLoaded",
+      dot: null,
+      word: "Not loaded",
+      label: "Not loaded",
+    });
+    // unloading
+    expect(compactStatus({ ...base, runtime: status({ state: "stopping" }) })).toEqual({
+      kind: "unloading",
+      dot: "spinner",
+      word: "Unloading",
+      label: "Unloading",
+    });
+    // waiting wins over ready, ready with a note, and not loaded
+    expect(compactStatus({ ...base, waiting: true })).toEqual({
+      kind: "waiting",
+      dot: "amber",
+      word: "Waiting",
+      label: "Waiting",
+    });
+    expect(compactStatus({ ...base, hasNotes: true, waiting: true })).toEqual({
+      kind: "waiting",
+      dot: "amber",
+      word: "Waiting",
+      label: "Waiting",
+    });
+    expect(compactStatus({ ...base, modelRef: B, waiting: true })).toEqual({
+      kind: "waiting",
+      dot: "amber",
+      word: "Waiting",
+      label: "Waiting",
+    });
+    // waiting for Studio
+    expect(compactStatus({ ...base, modelRef: B, runtime: status({ waitingForStudio: true }) })).toEqual({
+      kind: "waiting",
+      dot: "amber",
+      word: "Waiting",
+      label: "Waiting",
+    });
+    // endpoint chat with/without extra
+    expect(compactStatus({ ...base, modelRef: CLOUD, hasExtra: true })).toEqual({
+      kind: "endpoint",
+      dot: null,
+      word: null,
+      label: "How much it can remember",
+    });
+    expect(compactStatus({ ...base, modelRef: CLOUD, hasExtra: false })).toBeNull();
+  });
+
+  it("B1: the chip draws the bar only with both a usage number and a context size; otherwise the empty track or the Gauge icon, never an empty button", () => {
+    expect(chipMeter(4000, 16000)).toEqual({ kind: "bar", pct: 25, tone: "bg-accent" });
+    expect(chipMeter(12000, 16000)).toEqual({ kind: "bar", pct: 75, tone: "bg-warning" });
+    expect(chipMeter(15000, 16000)).toEqual({ kind: "bar", pct: 94, tone: "bg-danger" });
+    expect(chipMeter(null, 16000)).toEqual({ kind: "empty" });
+    expect(chipMeter(4000, null)).toEqual({ kind: "gauge" });
+    expect(chipMeter(null, null)).toEqual({ kind: "gauge" });
+
+    // Drawn chip: used + nCtx -> bar
+    useApp.setState({ runtime: status(), detail: chat(A), modelOptions: [] });
+    const { rerender } = render(
+      <RuntimeIndicator compact used={4000} nCtx={16000} meterTitle="How much it can remember: 4,000 of 16,000 tokens used" />,
+    );
+    let btn = screen.getByRole("button", { name: "Model ready" });
+    expect(btn.querySelector("[data-chip-meter='bar']")).toBeTruthy();
+
+    // used null + nCtx known -> empty track
+    rerender(<RuntimeIndicator compact used={null} nCtx={16000} meterTitle={null} />);
+    btn = screen.getByRole("button", { name: "Model ready" });
+    expect(btn.querySelector("[data-chip-meter='empty']")).toBeTruthy();
+
+    // used known + nCtx null -> Gauge, tooltip, no "tokens" text
+    rerender(
+      <RuntimeIndicator compact used={4000} nCtx={null} meterTitle="How much it can remember: 4,000 tokens used (about 3,000 words)" />,
+    );
+    btn = screen.getByRole("button", { name: "Model ready" });
+    expect(btn.querySelector("[data-chip-meter='gauge']")).toBeTruthy();
+    expect(btn.title).toBe("How much it can remember: 4,000 tokens used (about 3,000 words)");
+    expect(btn.textContent).not.toContain("tokens");
+
+    // both null -> Gauge
+    rerender(<RuntimeIndicator compact used={null} nCtx={null} meterTitle={null} />);
+    btn = screen.getByRole("button", { name: "Model ready" });
+    expect(btn.querySelector("[data-chip-meter='gauge']")).toBeTruthy();
+
+    // endpoint chat with used known and nCtx null -> Gauge named "How much it can remember"
+    act(() => {
+      useApp.setState({ runtime: status(), detail: chat(CLOUD), modelOptions: [] });
+    });
+    rerender(
+      <RuntimeIndicator
+        compact
+        extra={<span>4,000 tokens</span>}
+        used={4000}
+        nCtx={null}
+        meterTitle="How much it can remember: 4,000 tokens used"
+      />,
+    );
+    const ep = screen.getByRole("button", { name: "How much it can remember" });
+    expect(ep.querySelector("[data-chip-meter='gauge']")).toBeTruthy();
+    expect(ep.textContent).not.toContain("tokens");
+  });
+
+  it("B1: the compact chip keeps the model settings host mounted while its popover is closed", async () => {
+    const { openModelSettings } = await import("./ModelSettings");
+    useApp.setState({ runtime: status(), detail: chat(A), modelOptions: [] });
+    render(<RuntimeIndicator compact used={null} nCtx={16000} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => {
+      openModelSettings("/models/a.gguf");
+    });
+    expect(ipcMock.modelLoadInfo).toHaveBeenCalledWith("/models/a.gguf");
+  });
+
+  it("B1: after a restart the chip shows its note, and once a reply ends the note and the amber dot go with the popover closed", () => {
+    const withMsg: ChatDetail = {
+      ...chat(A),
+      messages: [
+        {
+          id: 1,
+          parentId: null,
+          role: "user",
+          text: "hi",
+          reasoning: null,
+          status: "complete",
+          modelRef: null,
+          promptTokens: null,
+          completionTokens: null,
+          tokensPerSecond: null,
+          error: null,
+          createdAt: 0,
+          siblingIds: [1],
+          imageIds: [],
+          documents: [],
+          toolCalls: [],
+          toolResult: null,
+        },
+      ],
+    };
+    useRestartNote.setState({ shown: true });
+    useApp.setState({ runtime: status(), detail: withMsg, modelOptions: [], generation: null });
+    render(<RuntimeIndicator compact used={1000} nCtx={32768} />);
+    expect(document.querySelector("[data-header-status='readyNote']")).toBeTruthy();
+
+    // Start then finish a generation without ever opening the popover.
+    act(() => {
+      useApp.setState({
+        generation: {
+          chatId: 1,
+          text: "hello",
+          reasoning: "",
+          tools: [],
+          notes: [],
+          step: 0,
+          since: null,
+          contextUsed: null,
+          promptTokens: null,
+          completionTokens: null,
+          nCtx: null,
+          tokensPerSecond: null,
+        },
+      });
+    });
+    act(() => {
+      useApp.setState({ generation: null });
+    });
+    expect(useRestartNote.getState().shown).toBe(false);
+    expect(document.querySelector("[data-header-status='ready']")).toBeTruthy();
+    expect(document.querySelector("[data-header-status='readyNote']")).toBeNull();
   });
 });

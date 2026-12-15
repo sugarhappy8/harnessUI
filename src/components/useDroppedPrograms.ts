@@ -2,6 +2,7 @@ import { type Dispatch, type RefObject, type SetStateAction, useCallback, useEff
 import * as ipc from "../lib/ipc";
 import type { DroppedProgram } from "../lib/types";
 import { toErrorInfo, useApp } from "../store/app";
+import { openToolsPanel as openHeaderToolsPanel } from "../store/header";
 import { useChatFolders, visiblePath } from "./FolderChip";
 
 /**
@@ -51,9 +52,9 @@ export function dropNoteText(note: DropNote): string {
   }
 }
 
-/** Opens the chat's Tools panel, as a click on its button in the chat header would. */
+/** Opens the chat's Tools panel through the header store (0.5.0 B1.1). */
 function openToolsPanel() {
-  document.querySelector<HTMLButtonElement>('button[title="Tools for this chat"]')?.click();
+  openHeaderToolsPanel();
 }
 
 /** A path as it goes into the message box: in double quotes, or single ones if it holds a double quote. */

@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
-import { DropdownMenu } from "radix-ui";
-import { Ellipsis, RotateCcw, Settings2, PowerOff } from "lucide-react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { DropdownMenu, Popover } from "radix-ui";
+import { Ellipsis, Gauge, Loader2, RotateCcw, Settings2, PowerOff } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import type { LoadStage, ModelBusy, RuntimeStatus, ShareStatus } from "../lib/types";
 import {
@@ -8,6 +8,7 @@ import {
   backendWords,
   CANT_OPEN,
   cantOpenReason,
+  HEADER,
   loadStageWords,
   readyLineParts,
   retryCanWork,
@@ -34,7 +35,7 @@ import { useStudio } from "../store/studio";
 import { openVoiceModels } from "../lib/openVoice";
 import { visiblePath } from "./FolderChip";
 import { ModelSettingsHost, openModelSettings, QuestionHost } from "./ModelSettings";
-import { FOCUS_RING } from "./ui/styles";
+import { FOCUS_RING, HEADER_CONTROL } from "./ui/styles";
 import { Tip } from "./ui/Tip";
 
 /** What a note's one button does ([0.0.7 P2] "installed": Models → Installed, for the image file). */
@@ -162,6 +163,105 @@ const MORE_BUTTON =
   FOCUS_RING;
 const MENU_LIST = "z-50 max-w-sm min-w-64 rounded-xl border border-border bg-surface p-1.5 shadow-pop";
 
+/** [0.5.0 B1.1] What the compact status chip shows for the open chat's model. */
+export type CompactStatusKind =
+  | "ready"
+  | "readyNote"
+  | "loading"
+  | "failed"
+  | "cantOpen"
+  | "notLoaded"
+  | "unloading"
+  | "waiting"
+  | "endpoint";
+
+export type CompactStatusDot = "amber" | "red" | "spinner" | null;
+
+export interface CompactStatus {
+  kind: CompactStatusKind;
+  dot: CompactStatusDot;
+  word: string | null;
+  label: string;
+}
+
+/** [0.5.0 B1.1] Pure mapping from runtime/chat state to the compact status chip's dot, word and
+ *  accessible name (`docs/dev/0.5.0/chat-design.md`, B1.1). */
+export function compactStatus(input: {
+  runtime: RuntimeStatus | null;
+  modelRef: string | null;
+  waiting: boolean;
+  switchPath: string | null;
+  cantOpen: boolean;
+  hasNotes: boolean;
+  hasExtra: boolean;
+}): CompactStatus | null {
+  const { runtime, modelRef, waiting, switchPath, cantOpen, hasNotes, hasExtra } = input;
+  if (modelRef === null) return null;
+  const s = HEADER.status;
+  if (!modelRef.startsWith("local:")) {
+    return hasExtra ? { kind: "endpoint", dot: null, word: null, label: s.memory } : null;
+  }
+  if (!runtime) return null;
+  const chatPath = modelRef.slice(6);
+  const mine = holdsModel(runtime, chatPath);
+  const ready = mine && runtime.state === "ready";
+  const switching = switchingTo(runtime, chatPath, switchPath);
+  if (runtime.waitingForStudio === true && !ready) {
+    return { kind: "waiting", dot: "amber", word: s.waiting, label: s.waiting };
+  }
+  const loading = mine ? runtime.state === "starting" : switching && !waiting;
+  if (loading) {
+    const pct = mine && runtime.progress !== null ? Math.round(runtime.progress * 100) : null;
+    return { kind: "loading", dot: "spinner", word: s.loading(pct), label: s.loadingName(pct) };
+  }
+  if (mine && runtime.state === "failed") {
+    return { kind: "failed", dot: "red", word: s.failed, label: s.failed };
+  }
+  if (mine && runtime.state === "stopping") {
+    return { kind: "unloading", dot: "spinner", word: s.unloading, label: s.unloading };
+  }
+  // Waiting wins over ready, ready with a note, and not loaded.
+  if (waiting) {
+    return { kind: "waiting", dot: "amber", word: s.waiting, label: s.waiting };
+  }
+  if (ready) {
+    return hasNotes
+      ? { kind: "readyNote", dot: "amber", word: null, label: s.readyNote }
+      : { kind: "ready", dot: null, word: null, label: s.ready };
+  }
+  if (cantOpen) {
+    return { kind: "cantOpen", dot: "red", word: s.cantOpen, label: s.cantOpen };
+  }
+  return { kind: "notLoaded", dot: null, word: s.notLoaded, label: s.notLoaded };
+}
+
+/** [0.5.0 B1.1] What meter graphic the compact status chip draws from `used` and `nCtx`. */
+export type ChipMeter =
+  | { kind: "bar"; pct: number; tone: "bg-danger" | "bg-warning" | "bg-accent" }
+  | { kind: "empty" }
+  | { kind: "gauge" };
+
+export function chipMeter(used: number | null, nCtx: number | null): ChipMeter {
+  if (nCtx !== null && nCtx > 0) {
+    if (used === null) return { kind: "empty" };
+    const pct = Math.min(100, Math.round((used / nCtx) * 100));
+    const tone = pct >= 90 ? "bg-danger" : pct >= 75 ? "bg-warning" : "bg-accent";
+    return { kind: "bar", pct, tone };
+  }
+  return { kind: "gauge" };
+}
+
+/** [0.5.0 B1.1] Clears the post-restart note once a reply ends, even while the compact status
+ *  popover (which mounts `Status`) is closed. */
+function useClearRestartNoteAfterReply(): void {
+  const generating = useApp((s) => s.generation !== null);
+  const wasGenerating = useRef(generating);
+  useEffect(() => {
+    if (wasGenerating.current && !generating) useRestartNote.setState({ shown: false });
+    wasGenerating.current = generating;
+  }, [generating]);
+}
+
 /**
  * The local model's state in the chat header (0.0.6 D1, D3, D4): loading in plain words,
  * the ready line with a menu (Reload, Model settings…, Unload to free memory), the slow
@@ -173,13 +273,112 @@ const MENU_LIST = "z-50 max-w-sm min-w-64 rounded-xl border border-border bg-sur
  * words are a Model menu that can unload that model. A chat says its model loads from the
  * moment a switch to it is asked for, before the runtime does.
  */
-export function RuntimeIndicator() {
+export function RuntimeIndicator(props: {
+  /** [0.5.0 B1.1] Compact header: renders one slim chip opening the full status in a popover. */
+  compact?: boolean;
+  /** [0.5.0 B1.1] Extra content drawn inside the compact popover (context meter and speed). */
+  extra?: ReactNode;
+  /** [0.5.0 B1.1] Used tokens for the compact chip's meter bar. */
+  used?: number | null;
+  /** [0.5.0 B1.1] Context size for the compact chip's meter bar. */
+  nCtx?: number | null;
+  /** [0.5.0 B1.1] Tooltip for the chip's meter/gauge when `used` is known. */
+  meterTitle?: string | null;
+}) {
+  useClearRestartNoteAfterReply();
   return (
     <>
-      <Status />
+      {props.compact ? (
+        <StatusChip
+          extra={props.extra}
+          used={props.used ?? null}
+          nCtx={props.nCtx ?? null}
+          meterTitle={props.meterTitle ?? null}
+        />
+      ) : (
+        <Status />
+      )}
       <ModelSettingsHost />
       <QuestionHost />
     </>
+  );
+}
+
+/** [0.5.0 B1.1] Compact status chip: dot, optional short word, and mini bar or Gauge icon; opens a
+ *  popover containing the full `Status` line plus `extra` (meter and speed). */
+function StatusChip(props: {
+  extra?: ReactNode;
+  used: number | null;
+  nCtx: number | null;
+  meterTitle: string | null;
+}) {
+  const runtime = useApp((s) => s.runtime);
+  const detail = useApp((s) => s.detail);
+  const waiting = useWaiting((s) => s.change);
+  const switchPath = useWaiting((s) => s.path);
+  const restarted = useRestartNote((s) => s.shown);
+  const modelRef = detail?.chat.modelRef ?? null;
+  const cantOpen = useApp((s) => s.modelOptions.some((o) => o.ref === modelRef && o.cantOpen === true));
+  const isLocal = modelRef?.startsWith("local:") ?? false;
+  const chatPath = isLocal && modelRef ? modelRef.slice(6) : null;
+  const mine = chatPath !== null && holdsModel(runtime, chatPath);
+  const ready = mine && runtime?.state === "ready";
+  const hasNotes =
+    ready && runtime !== null && runtimeNotes(runtime, { restarted, hasMessages: (detail?.messages.length ?? 0) > 0 }).length > 0;
+  const status = compactStatus({
+    runtime,
+    modelRef,
+    waiting: isLocal && changeWaits(runtime, waiting),
+    switchPath,
+    cantOpen,
+    hasNotes,
+    hasExtra: Boolean(props.extra),
+  });
+  if (!status) return null;
+  const meter = chipMeter(props.used, props.nCtx);
+  const showMeter = status.word === null || meter.kind === "bar";
+  const tipTitle = props.meterTitle ?? status.label;
+
+  return (
+    <Popover.Root>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          data-header-status={status.kind}
+          aria-label={status.label}
+          title={tipTitle}
+          className={`${HEADER_CONTROL} min-w-7 justify-center px-2`}
+        >
+          {status.dot === "amber" && <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />}
+          {status.dot === "red" && <span aria-hidden className="size-2 shrink-0 rounded-full bg-danger" />}
+          {status.dot === "spinner" && <Loader2 size={13} aria-hidden className="shrink-0 animate-spin text-fg-muted" />}
+          {status.word !== null && <span className="whitespace-nowrap">{status.word}</span>}
+          {showMeter &&
+            (meter.kind === "bar" ? (
+              <span data-chip-meter="bar" aria-hidden className="h-1.5 w-12 overflow-hidden rounded-full bg-bg-muted">
+                <span className={`block h-full rounded-full ${meter.tone}`} style={{ width: `${meter.pct}%` }} />
+              </span>
+            ) : meter.kind === "empty" ? (
+              <span data-chip-meter="empty" aria-hidden className="h-1.5 w-12 overflow-hidden rounded-full bg-bg-muted" />
+            ) : (
+              <Gauge data-chip-meter="gauge" size={14} aria-hidden className="shrink-0 text-fg-muted" />
+            ))}
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          align="start"
+          sideOffset={6}
+          aria-label={HEADER.status.title}
+          className="enter z-50 rounded-xl border border-border bg-surface p-2 text-sm shadow-pop"
+        >
+          <div className="@container w-[36rem] max-w-[calc(100vw-2rem)] space-y-2">
+            {isLocal && <Status />}
+            {props.extra}
+          </div>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 
@@ -247,7 +446,6 @@ function Status() {
   const runtime = useApp((s) => s.runtime);
   const modelOptions = useApp((s) => s.modelOptions);
   const detail = useApp((s) => s.detail);
-  const generating = useApp((s) => s.generation !== null);
   const showError = useApp((s) => s.showError);
   const waiting = useWaiting((s) => s.change);
   const running = useWaiting((s) => s.kind);
@@ -268,13 +466,6 @@ function Status() {
   // A switch to this chat's model is on its way (a pick gives the chat its model, then asks
   // for the load): the runtime still holds another model, or none.
   const switching = chatPath !== null && switchingTo(runtime, chatPath, switchPath);
-
-  // The first reply after a restart is slower; the note goes once a reply has ended.
-  const wasGenerating = useRef(generating);
-  useEffect(() => {
-    if (wasGenerating.current && !generating) useRestartNote.setState({ shown: false });
-    wasGenerating.current = generating;
-  }, [generating]);
 
   // Polled only while a line needs them (no push event for these counts).
   const busy = usePoll<ModelBusy>(waitingLine && visible, ipc.modelBusy, busyDelay);

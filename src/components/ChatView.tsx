@@ -36,6 +36,9 @@ import { usePageVisible, usePoll } from "../lib/usePoll";
 import { modelRefName } from "../lib/modelName";
 import type { MessageDto, ModelBusy, ModelOption, ToolResultDto } from "../lib/types";
 import { changesToReplace, type Replaced } from "../lib/replyChanges";
+import { useWide } from "../lib/useWide";
+import { useChatMode } from "../lib/approvalMode";
+import { HeaderMoreMenu } from "./HeaderMoreMenu";
 import { AgainDialog, ReplyChangesRow } from "./ReplyChanges";
 
 // The chat's page since 0.3.0 Task C2: the section's grey page (`studio-page` on the root, as
@@ -645,9 +648,100 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
     void continueTurn(chatKey);
   }, [chatKey, continueTurn]);
 
+  const headerRef = useRef<HTMLElement>(null);
+  // [0.5.0 B1.1] Wide at 56rem (896 px) and wider, or while unmeasured (jsdom); compact below.
+  const wide = useWide(headerRef, 56, true);
+  const chatMode = useChatMode(detail?.chat.id ?? -1);
+  const fullAccess = chatMode === "fullAccess";
+  const toolsUnsupported = loadedHere && runtime?.state === "ready" && !runtime.supportsTools;
+  const compactExtra =
+    used !== null || live?.tokensPerSecond != null ? (
+      <div className="flex flex-wrap items-center gap-2">
+        {used !== null && <ContextMeter used={used} nCtx={nCtx} />}
+        {live?.tokensPerSecond != null && (
+          <span data-speed className="shrink-0 text-xs whitespace-nowrap text-fg-muted tabular-nums">
+            {live.tokensPerSecond.toFixed(1)} tokens/s
+          </span>
+        )}
+      </div>
+    ) : null;
+
+  const showChatsButton = props.chatListFolded && (
+    <Tip content={CHAT_WORDS.showChatsFor(isMac)} side="bottom">
+      <button
+        type="button"
+        data-show-chats
+        aria-label={CHAT_WORDS.showChatsFor(isMac)}
+        onClick={props.onShowChatList}
+        className={SHOW_CHATS_BUTTON}
+      >
+        <PanelLeft size={16} aria-hidden />
+      </button>
+    </Tip>
+  );
+
   return (
     <main className="studio-page flex min-w-0 flex-1 flex-col">
-      {/* [0.0.6 header-layout] Two groups that share one row while they fit and wrap onto two
+      {!wide ? (
+        <header
+          ref={headerRef}
+          data-chat-header
+          className="glass @container z-10 flex flex-wrap items-center gap-1 border-b border-border px-3 py-2"
+        >
+          {showChatsButton}
+          {detail ? (
+            <>
+              <div className="flex min-w-0 grow basis-[9.75rem] items-center gap-1">
+                <ModelPicker />
+                <CloudMark host={detail.chat.cloudHost} />
+                <RuntimeIndicator
+                  compact
+                  extra={compactExtra}
+                  used={used}
+                  nCtx={nCtx}
+                  meterTitle={used !== null ? contextMeterTitle(used, nCtx) : null}
+                />
+              </div>
+              <div className="ml-auto flex shrink-0 items-center gap-1">
+                <ApprovalModeMenu chatId={detail.chat.id} compact />
+                {fullAccess && (
+                  <FolderChip chatId={detail.chat.id} workingFolder={detail.chat.workingFolder ?? null} />
+                )}
+                <span className="relative inline-flex">
+                  <HeaderMoreMenu
+                    chatId={detail.chat.id}
+                    toolsUnsupported={toolsUnsupported}
+                    fullAccess={fullAccess}
+                    thinking={
+                      thinkingSwitch ? { on: detail.chat.thinking, word: detail.chat.thinking ? "on" : offWord } : null
+                    }
+                    onSystemPrompt={() => setPromptOpen(true)}
+                    panelOpen={workbench.open}
+                    onPanel={(open) => (open ? openWorkbench() : closeWorkbench())}
+                  />
+                  <ToolsPanel
+                    key={detail.chat.id}
+                    chatId={detail.chat.id}
+                    nCtx={nCtx}
+                    workingFolder={detail.chat.workingFolder ?? null}
+                    unsupported={toolsUnsupported}
+                    compact
+                  />
+                </span>
+              </div>
+            </>
+          ) : (
+            <>
+              <ModelPicker />
+              <RuntimeIndicator compact />
+              <div className="min-w-0 flex-1">
+                <UsageLine />
+              </div>
+            </>
+          )}
+        </header>
+      ) : (
+      /* [0.0.6 header-layout] Two groups that share one row while they fit and wrap onto two
           when they do not: the model with what is known about it (its state or ready line, the
           meter, the reply's speed, Thinking, and this computer's usage under its name, item 6),
           then the chat's buttons. The model's group asks only for its parts at their shortest
@@ -678,23 +772,15 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
           less room: the header's parts sit 4 pixels apart, the chat's buttons too in a header
           under 48rem (6 from there), and the grid's column gap is kept only while the meter, the
           speed or Thinking stand in its second column, so the name at its narrowest, a "Not
-          loaded · Load" state and the five buttons still share one row beside Show chats. */}
-      <header className="glass @container z-10 flex flex-wrap items-center gap-x-1 gap-y-1 border-b border-border px-3 py-2">
+          loaded · Load" state and the five buttons still share one row beside Show chats. */
+      <header
+        ref={headerRef}
+        data-chat-header
+        className="glass @container z-10 flex flex-wrap items-center gap-x-1 gap-y-1 border-b border-border px-3 py-2"
+      >
         {/* [WW5 Q-1] While the chat list is folded, the one way back to it on screen (Ctrl/⌘ B
             does the same): with the Panel open too, as the person asks for it. */}
-        {props.chatListFolded && (
-          <Tip content={CHAT_WORDS.showChatsFor(isMac)} side="bottom">
-            <button
-              type="button"
-              data-show-chats
-              aria-label={CHAT_WORDS.showChatsFor(isMac)}
-              onClick={props.onShowChatList}
-              className={SHOW_CHATS_BUTTON}
-            >
-              <PanelLeft size={16} aria-hidden />
-            </button>
-          </Tip>
-        )}
+        {showChatsButton}
         <div
           data-header-model
           className="flex w-min min-w-0 grow flex-col @2xl:grid @2xl:grid-cols-[auto_min-content] @2xl:items-center @2xl:has-[[data-model-status]]:gap-x-1.5 @2xl:has-[[data-lines-below]]:items-start"
@@ -771,7 +857,7 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
               chatId={detail.chat.id}
               nCtx={nCtx}
               workingFolder={detail.chat.workingFolder ?? null}
-              unsupported={loadedHere && runtime?.state === "ready" && !runtime.supportsTools}
+              unsupported={toolsUnsupported}
             />
             <FolderChip chatId={detail.chat.id} workingFolder={detail.chat.workingFolder ?? null} />
             <ApprovalModeMenu chatId={detail.chat.id} />
@@ -798,6 +884,7 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
           </div>
         )}
       </header>
+      )}
 
       <div className="relative min-h-0 flex-1">
       <div

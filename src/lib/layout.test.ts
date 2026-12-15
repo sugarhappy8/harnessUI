@@ -6,8 +6,10 @@ import app from "../App.tsx?raw";
 import workbench from "../components/Workbench.tsx?raw";
 import {
   CHAT_LIST_WIDTH,
+  LIST_FOLD_WIDTH,
   listFitsAlone,
   listFitsBesidePanel,
+  listFitsWindow,
   MIN_CHAT_COLUMN,
   PANEL_COVERS_BELOW,
   PANEL_COVERS_QUERY,
@@ -96,5 +98,16 @@ describe("whether the window is too narrow for the chat list (E1.1)", () => {
     expect(tooNarrowForList(615)).toBe(true);
     expect(tooNarrowForList(616)).toBe(false);
     expect(tooNarrowForList(1200)).toBe(false);
+  });
+});
+
+describe("chat list fold width (B1.2)", () => {
+  it("B1: the list fits a window of 800 px or more, and a window not laid out yet (0 px)", () => {
+    expect(LIST_FOLD_WIDTH).toBe(800);
+    expect(listFitsWindow(0)).toBe(true);
+    expect(listFitsWindow(720)).toBe(false);
+    expect(listFitsWindow(799)).toBe(false);
+    expect(listFitsWindow(800)).toBe(true);
+    expect(listFitsWindow(1200)).toBe(true);
   });
 });
