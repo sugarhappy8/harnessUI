@@ -2648,7 +2648,7 @@ mod tests {
             "{}",
             err.next_step
         );
-        assert!(err.next_step.contains("653 MB"), "{}", err.next_step);
+        assert!(err.next_step.contains("661 MB"), "{}", err.next_step);
         assert!(err.next_step.contains("pick Auto"), "{}", err.next_step);
 
         // An install that never ended is not "the download from before".

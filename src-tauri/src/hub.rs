@@ -2644,34 +2644,43 @@ mod tests {
             .collect()
     }
 
-    /// The pages the Settings dialog has, read from the dialog itself: the label of each of
-    /// its tabs.
+    /// The pages the Settings dialog has, read from `sections.ts` (the single list of tabs
+    /// `SettingsDialog.tsx` renders from) and checked against `SettingsDialog.tsx`'s panels.
     fn settings_pages() -> Vec<&'static str> {
         const DIALOG: &str = include_str!("../../src/components/SettingsDialog.tsx");
-        let pages: Vec<&str> = DIALOG
+        const SECTIONS: &str = include_str!("../../src/components/settings/sections.ts");
+        let list = SECTIONS
+            .split_once("export const SETTINGS_SECTIONS")
+            .expect("sections.ts has SETTINGS_SECTIONS")
+            .1
+            .split_once("\n];")
+            .expect("SETTINGS_SECTIONS ends")
+            .0;
+        let pages: Vec<&str> = list
             .lines()
             .filter_map(|line| {
-                let tab = line.trim().strip_prefix("<Tabs.Trigger value=\"")?;
-                let label = tab.split_once('>')?.1.strip_suffix("</Tabs.Trigger>")?;
-                // A section's own name in the words (`{STUDIO_NAV.name}`, `{VOICE_NAV.name}`).
-                let nav = label
-                    .strip_prefix('{')
-                    .and_then(|l| l.strip_suffix(".name}"))
-                    .filter(|block| block.ends_with("_NAV"));
-                Some(match nav {
-                    Some(block) => words_block(block)
-                        .into_iter()
-                        .find_map(|(key, value)| (key == "name").then_some(value))
-                        .unwrap_or_else(|| panic!("{block} has no name")),
-                    None => {
-                        assert!(!label.contains(['{', '<']), "a tab's label: {label}");
-                        label
-                    }
-                })
+                let raw = line.trim().strip_prefix("label: ")?.strip_suffix(',')?;
+                if let Some(quoted) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+                    Some(quoted)
+                } else {
+                    let (block, field) = raw
+                        .split_once('.')
+                        .unwrap_or_else(|| panic!("a section's label: {raw}"));
+                    Some(
+                        words_block(block)
+                            .into_iter()
+                            .find_map(|(k, v)| (k == field).then_some(v))
+                            .unwrap_or_else(|| panic!("{block} has no {field}")),
+                    )
+                }
             })
             .collect();
-        // No tab was skipped for being written another way.
-        assert_eq!(pages.len(), DIALOG.matches("<Tabs.Trigger").count());
+        // Every section in `sections.ts` has a panel in `SettingsDialog.tsx` and vice versa.
+        assert_eq!(
+            pages.len(),
+            DIALOG.matches("<Tabs.Content value=\"").count()
+        );
+        assert!(DIALOG.contains("<Tabs.Trigger key={s.value} value={s.value}"));
         assert!(pages.contains(&"General") && pages.contains(&"Hugging Face"));
         assert!(pages.contains(&"Studio") && pages.contains(&"Voice"));
         pages

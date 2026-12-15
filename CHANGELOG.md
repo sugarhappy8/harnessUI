@@ -2,6 +2,39 @@
 
 All notable changes, by milestone. Dates are UTC.
 
+## 0.6.0 (2026-12-15)
+
+Adds **My computers** (encrypted local-network pairing and model sharing between your own computers), a **What this app contacted** network-contact log backed by a single network door (`crates/net`), **Settings search**, **chat folders**, **saved prompts**, **draft-model speed-up (`mtp-*.gguf`)**, **engine speed comparison** with saved per-model speed measurements, **live words while you speak in Talk**, upgraded AI engines (`llama.cpp` `b12977` and `stable-diffusion.cpp` `master-1247-bb5af6a`), stricter macOS tool confinement, and automated E7/E8 CI workflows. Drops Intel Mac builds (Apple silicon only from 0.6.0 onward).
+
+### Added
+- **My computers (LAN pairing and encrypted sharing).** *Settings → My computers* lets one computer on your home or office network share its loaded local chat model with another computer you pair with it. Off by default; nothing listens until you turn sharing on. Pairing uses a short-lived QR code or six-digit code over a SPAKE2 handshake with a six-digit check code, encrypted peer-to-peer QUIC (`iroh` with `tls-ring`, no relay, no UPnP/portmapper), blinded mDNS discovery (`_harnessui._udp`), per-device loopback HTTP tunnels on the chatting computer, optional remote model loading (off by default), per-peer rate limiting, automatic stop after idle (1,440 minutes by default), optional keep-awake while serving, and audit rows under server `my-computers`. Paired computers appear as a second group in the model picker, show a chip in the chat header, and show a *"Used by `<name>`"* bar on the sharing computer while a reply runs.
+- **What this app contacted (*Settings → Network*).** Every outbound HTTP client in the app now goes through `crates/net` (enforced in CI by `scripts/check-net.sh`), logging every host contacted, when, why, and how many times—with no paths, query strings, prompts, or tokens—with a *Refresh* button (kept in memory only and cleared when harnessUI closes).
+- **Settings search, calmer settings layout, and keyboard polish.** *Settings* now has a search box across all sections, a quieter narrow picker, and cleaner visual hierarchy. *Approval* cards style **Allow once** as the primary button while preserving the 700 ms input guard and keeping Enter from approving.
+- **Chat folders and saved prompts.** Organise chats into named folders in the sidebar, and create, search, and insert reusable prompt templates directly from the composer (and manage them in Settings).
+- **Draft-model speed-up (`mtp-*.gguf`) and measured model speeds.** Models with a compatible `mtp-*.gguf` draft file offer *Download speed-up* in *Settings for this model* and use `--spec-type mtp` when *Faster replies* is on. harnessUI now records each local model's measured reply and prompt speed (tokens/s) per engine backend, marks measurements stale when the engine build or speed settings change, and adds **Compare engines** in *Settings → Local models* to test installed backends side by side.
+- **Live words in Talk.** While you speak in Talk, streaming speech-to-text shows words live in the Talk panel as they are heard (falling back quietly to the batch transcription path if the streaming socket is unavailable).
+- **Stricter macOS tool confinement and Linux namespace offline checks.** Terminal and MCP child processes on macOS run inside a Seatbelt profile restricting filesystem writes to approved folders and blocking network when disallowed. `e2e/m8_offline.py --namespace` adds an isolated Linux network namespace and local DNS recorder (`e2e/dns_recorder.py`) to catch non-localhost DNS lookups as well as proxy traffic.
+- **Automated E7/E8 test tooling and CI workflows (for developers).** Adds `e2e/run_set.py` (`pr` set), `e2e/smoke_windows.py` (with pure-Python PNG blank-window detection and `%LOCALAPPDATA%` installed-data guard), `scripts/gguf_header.py`, `scripts/catalog_test.py --shapes-only`, and `scripts/engine_coverage.py`. Adds `.github/workflows/e2e.yml` (Linux click-through set, isolated offline namespace check, and Windows smoke test), `.github/workflows/catalog.yml` (template-shape checks on catalog pull requests), `.github/workflows/engine-coverage.yml` (nightly Hugging Face GGUF architecture sweep), plus `check-net.sh` and `connect` offline namespace tests in `ci.yml`.
+
+### Changed
+- **Upgraded bundled AI engines.** Updated `llama.cpp` to `b12977` (ROCm pack `b1409`) and `stable-diffusion.cpp` to `master-1247-bb5af6a`, with refreshed architecture lists and Studio recipe definitions.
+- **Apple silicon macOS builds.** macOS builds now target `aarch64-apple-darwin` only. The versionless download filename remains `harnessUI-universal.dmg` so existing website and README links continue to work.
+
+### Removed
+- **Intel Mac builds.** Starting with 0.6.0, harnessUI builds for Apple silicon Macs (M1 or newer) only. The last version for Intel Macs is **0.5.2**.
+
+### Known limits
+- **Same network only.** This build has no relay.
+- **One reply at a time on the sharing computer.** Its `llama-server` runs one slot (`-np 1`). When both computers chat at once, one waits. Switching between the two conversations also makes each turn start slower, because the prompt is read again.
+- **Thinking follows the sharing computer's setting.** The share proxy rebuilds every request and drops `chat_template_kwargs`, so the chatting computer's thinking switch never reaches the other model.
+- **macOS may ask again.** While the Mac build is ad-hoc signed, macOS may ask again for Local Network and the camera after an update, or act as if access was denied until harnessUI restarts.
+- **A Windows network marked Public hides the computer.** Set the network to Private, or allow Public in the firewall question.
+- **A sleeping computer can't be woken from the other one.** Wake it by hand.
+- **Only chat travels.** Studio, reading aloud and speech to text still run on the computer the user is sitting at.
+- **Not tried on two real computers yet.** It was built and tested on one computer, with two copies of Connect talking over loopback: two instances in one test process, and two processes of a small test program. The no-network CI job (`CN1.17-ci`) has not run yet, nobody has tried two real computers, and H-1 to H-10 are the owner's checks. Before release, this bullet is rewritten to say what H-1 to H-10 and the CI job actually showed.
+- **The Mac window, Talk with a real microphone, and GPU speedups are still checked by hand.** Live words in Talk, `mtp-*.gguf` draft speed-ups, engine speed comparisons, macOS Seatbelt confinement, and the new CI workflows (`e2e.yml`, `catalog.yml`, `engine-coverage.yml`, and the Windows smoke test) were verified through automated unit/integration tests and the browser preview harness on Linux, not on live Windows or macOS hardware yet.
+- **Catalog template-shape checks prove a template renders, not that a model answers well.** Full tool-call round-trip runs of `scripts/catalog_test.py` remain manual.
+
 ## 0.5.2 (2026-12-15)
 
 Completes the remaining 0.5.0 polish and export items: chat export (Markdown, offline web page, PDF and Export all chats), calmer narrow and wide chat headers, an in-column *Not loaded* card, labelled message-box buttons with a first-use tip, a Text size setting (90–150%), month groups in the chat list, a clearer Talk pause screen and headphones tip, plainer first-run wording, preview fake data for four Settings pages, and the speculative-decoding speed benchmark.

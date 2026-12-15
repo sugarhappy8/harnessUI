@@ -124,7 +124,8 @@ export function PairDialog() {
   const refreshNearby = useCallback(async () => {
     setLoadingNearby(true);
     try {
-      const list = await ipc.connectPairListNearby();
+      const raw = await ipc.connectPairListNearby();
+      const list = Array.isArray(raw) ? raw : [];
       setNearby(list);
       setSelectedId((prev) => (prev && list.some((c) => c.id === prev) ? prev : (list[0]?.id ?? "")));
     } catch {
@@ -238,7 +239,11 @@ export function PairDialog() {
                     <p className="text-sm font-medium text-success">
                       {CONNECT.pairedSuccess(activeResult.name ?? "your other computer")}
                     </p>
-                    <button type="button" onClick={handleClose} className="btn-primary">
+                    <button
+                      type="button"
+                      onClick={handleClose}
+                      className="btn-primary inline-flex items-center justify-center rounded-lg px-3.5 py-1.5 text-sm font-medium disabled:opacity-50"
+                    >
                       {CONNECT.done}
                     </button>
                   </div>
@@ -247,7 +252,11 @@ export function PairDialog() {
                     <p role="alert" className="text-sm text-danger">
                       {windowError}
                     </p>
-                    <button type="button" onClick={handleClose} className="btn-secondary">
+                    <button
+                      type="button"
+                      onClick={handleClose}
+                      className="inline-flex items-center justify-center rounded-lg border border-border px-3.5 py-1.5 text-sm text-fg hover:bg-bg-muted"
+                    >
                       {CONNECT.cancel}
                     </button>
                   </div>
@@ -271,7 +280,7 @@ export function PairDialog() {
                           <button
                             type="button"
                             onClick={() => void openShowWindow()}
-                            className="btn-primary"
+                            className="btn-primary inline-flex items-center justify-center rounded-lg px-3.5 py-1.5 text-sm font-medium disabled:opacity-50"
                           >
                             {CONNECT.showNewCode}
                           </button>
@@ -288,7 +297,11 @@ export function PairDialog() {
                         </p>
                       )}
                       <div className="pt-1">
-                        <button type="button" onClick={handleClose} className="btn-secondary">
+                        <button
+                          type="button"
+                          onClick={handleClose}
+                          className="inline-flex items-center justify-center rounded-lg border border-border px-3.5 py-1.5 text-sm text-fg hover:bg-bg-muted"
+                        >
                           {CONNECT.cancel}
                         </button>
                       </div>
@@ -307,7 +320,11 @@ export function PairDialog() {
                     <p className="text-sm font-medium text-success">
                       {CONNECT.pairedSuccess(activeResult.name ?? selectedName)}
                     </p>
-                    <button type="button" onClick={handleClose} className="btn-primary">
+                    <button
+                      type="button"
+                      onClick={handleClose}
+                      className="btn-primary inline-flex items-center justify-center rounded-lg px-3.5 py-1.5 text-sm font-medium disabled:opacity-50"
+                    >
                       {CONNECT.done}
                     </button>
                   </div>
@@ -418,11 +435,15 @@ export function PairDialog() {
                             type="button"
                             disabled={!selectedId || digitCount !== 6}
                             onClick={() => void handleSubmitCode()}
-                            className="btn-primary"
+                            className="btn-primary inline-flex items-center justify-center rounded-lg px-3.5 py-1.5 text-sm font-medium disabled:opacity-50"
                           >
                             {CONNECT.pairAction}
                           </button>
-                          <button type="button" onClick={handleClose} className="btn-secondary">
+                          <button
+                            type="button"
+                            onClick={handleClose}
+                            className="inline-flex items-center justify-center rounded-lg border border-border px-3.5 py-1.5 text-sm text-fg hover:bg-bg-muted"
+                          >
                             {CONNECT.cancel}
                           </button>
                         </div>
@@ -481,10 +502,18 @@ export function HostPairRequestDialog() {
             </div>
           )}
           <div className="flex justify-end gap-2 pt-1">
-            <button type="button" onClick={() => void answer(false)} className="btn-secondary">
+            <button
+              type="button"
+              onClick={() => void answer(false)}
+              className="inline-flex items-center justify-center rounded-lg border border-border px-3.5 py-1.5 text-sm text-fg hover:bg-bg-muted"
+            >
               {CONNECT.dontPairAction}
             </button>
-            <button type="button" onClick={() => void answer(true)} className="btn-primary">
+            <button
+              type="button"
+              onClick={() => void answer(true)}
+              className="btn-primary inline-flex items-center justify-center rounded-lg px-3.5 py-1.5 text-sm font-medium disabled:opacity-50"
+            >
               {CONNECT.pairAction}
             </button>
           </div>

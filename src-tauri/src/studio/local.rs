@@ -4830,8 +4830,8 @@ pub(crate) mod tests {
             j.high_noise,
             Some(HighNoise {
                 steps: -1,
-                cfg: 4.0,
-                sampler: Some(Sampler::Euler)
+                cfg: 7.0,
+                sampler: None,
             })
         );
         assert_eq!(

@@ -146,7 +146,7 @@ const OTHER_KINDS = [
 const SAID_WITH_AN = [
   ...["mpt", "orion", "internlm2", "xverse", "olmo", "olmo2", "olmoe", "openelm", "arctic"],
   ...["exaone", "exaone4", "exaone-moe", "rwkv6", "rwkv6qwen2", "rwkv7", "arwkv7", "arcee", "afmoe"],
-  ...["ernie4_5", "ernie4_5-moe", "hy_v3", "hy_v4", "hy_v4_flash", "lfm2", "lfm2moe", "lfm3", "apertus"],
+  ...["ernie4_5", "ernie4_5-moe", "ergo", "hy_v3", "hy_v4", "hy_v4_flash", "lfm2", "lfm2moe", "lfm3", "apertus"],
   ...["hrm_text", "rnd1", "eagle3", "inkling2", "inkling2_loop"],
   ...["sd1", "sdxl", "sd3", "ltxv", "audiocpp", "asr", "omnivoice-lm"],
 ];

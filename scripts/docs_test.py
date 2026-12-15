@@ -2746,6 +2746,23 @@ class ConnectReadme(unittest.TestCase):
             with self.subTest(phrase):
                 self.assertIn(phrase, text)
 
+    def test_changelog_has_all_eight_connect_known_limit_leads(self):
+        heading = next(line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.6.0 ("))
+        entry = doc_section("CHANGELOG.md", heading)
+        known = entry.split("### Known limits", 1)[1]
+        for lead in (
+            "**Same network only.**",
+            "**One reply at a time on the sharing computer.**",
+            "**Thinking follows the sharing computer's setting.**",
+            "**macOS may ask again.**",
+            "**A Windows network marked Public hides the computer.**",
+            "**A sleeping computer can't be woken from the other one.**",
+            "**Only chat travels.**",
+            "**Not tried on two real computers yet.**",
+        ):
+            with self.subTest(lead):
+                self.assertIn(lead, known)
+
 
 class ConnectDocs(unittest.TestCase):
     """Connect Part 1 (CN1.16b, CN1.19): ARCHITECTURE, SECURITY, SPEC, and security checklist record match code."""

@@ -196,7 +196,12 @@ export function ModelPicker() {
   const shownName = visiblePath(named.text);
   const shownTitle = visiblePath(named.title);
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const [contentEl, setContentEl] = useState<HTMLDivElement | null>(null);
+  const setMenuRef = useCallback((el: HTMLDivElement | null) => {
+    contentRef.current = el;
+    setContentEl(el);
+  }, []);
   const [chipCut = shownName] = useCutNames(buttonRef, "chip", [shownName], 40);
 
   // [0.6.0 B11.3] Middle-cut names for every model row inside the fixed-width menu.
@@ -205,7 +210,7 @@ export function ModelPicker() {
   const networkNames = network.map((o) => visiblePath(o.label));
   const onlineNames = online.map((o) => visiblePath(o.label));
   const allMenuNames = [...localNames, ...computerNames, ...networkNames, ...onlineNames];
-  const cutMenuNames = useCutNames(contentRef, "picker", open ? allMenuNames : [], 34);
+  const cutMenuNames = useCutNames(contentRef, "picker", open && contentEl ? allMenuNames : [], 34);
   const localCuts = cutMenuNames.slice(0, localNames.length);
   const computerStart = localNames.length;
   const computerCuts = cutMenuNames.slice(computerStart, computerStart + computerNames.length);
@@ -273,7 +278,7 @@ export function ModelPicker() {
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          ref={contentRef}
+          ref={setMenuRef}
           align="start"
           sideOffset={4}
           collisionPadding={8}
@@ -301,7 +306,7 @@ export function ModelPicker() {
             const hintPart = o.hint ? visiblePath(o.hint) : null;
             const hasSecondLine = headFacts.length > 0 || verdict !== null || hintPart !== null;
             return (
-              <div key={o.ref} className="flex items-center gap-0.5">
+              <div key={o.ref} className="flex items-center gap-1">
                 <DropdownMenu.Item
                   onSelect={() => void choose(o.ref)}
                   // A model this version cannot open is not picked: a pick would stop the model
@@ -319,7 +324,7 @@ export function ModelPicker() {
                   <HardDrive size={14} className="mt-0.5 shrink-0 text-fg-muted" aria-hidden />
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="flex min-w-0 items-baseline gap-1">
-                      <CutName mark="picker" full={fullName} shown={cutName} className="min-w-0 flex-1" />
+                      <CutName mark="picker" full={fullName} shown={cutName} className="min-w-0 flex-1 pr-2" />
                       {o.cantOpen && (
                         <span className="shrink-0 text-xs text-fg-muted">· {CANT_OPEN.picker.short}</span>
                       )}

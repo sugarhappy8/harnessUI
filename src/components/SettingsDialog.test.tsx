@@ -15,7 +15,7 @@ vi.mock("../lib/ipc", async (importOriginal) => {
   return {
     ...actual,
     isTauri: () => tauriMode,
-    appInfo: vi.fn(async () => ({ name: "harnessUI", version: "0.5.2", commit: "", os: "linux", arch: "x86_64" })),
+    appInfo: vi.fn(async () => ({ name: "harnessUI", version: "0.6.0", commit: "", os: "linux", arch: "x86_64" })),
     getSetting: vi.fn(async () => null),
     setSetting: vi.fn(async () => undefined),
     firstRunInfo: vi.fn(async () => ({ catalogDate: null, catalogBuiltIn: true, catalogStale: false })),

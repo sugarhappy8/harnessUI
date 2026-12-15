@@ -199,10 +199,15 @@ const state = {
   browserKeepSignins: {} as Record<number, boolean>,
   /** The approval mode the chat header's menu last set, by chat. */
   approval: {} as Record<number, string>,
+  /** Model ref last chosen for a chat in preview mode. */
+  chatModel: {} as Record<number, string | null>,
+  /** Chats created during preview interaction (e.g. picking a model from the Welcome screen). */
+  createdChats: [] as { id: number; title: string; updatedAt: number; modelRef: string | null }[],
 };
 
 // ---- Connect Part 1 (0.6.0 CN1) ----------------------------------------------------------------
 const connectFlag = new URLSearchParams(location.search).get("connect");
+let pairRequestEmitted = false;
 
 function previewQrMatrix(): { size: number; cells: string } {
   // Deterministic 21x21 QR-like finder pattern so QrPicture draws crisp SVG rects in preview.
@@ -1526,30 +1531,84 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return null;
     case "list_chats": {
       const q = a.query ? String(a.query).toLowerCase() : "";
-      const found = q
-        ? CHATS.filter((c) => c.title.toLowerCase().includes(q))
-        : CHATS.map((c) => ({ ...c, snippet: null }));
+      const all = [
+        ...state.createdChats.map((c) => ({ id: c.id, title: c.title, updatedAt: c.updatedAt, snippet: null })),
+        ...CHATS.map((c) => ({ ...c, snippet: null })),
+      ];
+      const found = q ? all.filter((c) => c.title.toLowerCase().includes(q)) : all;
       // [0.5.0 A6] As the app answers: the most recent `limit` chats, 500 when none is given.
       return found.slice(0, typeof a.limit === "number" ? a.limit : 500);
     }
     case "count_chats":
       // [0.5.0 A6] How many chats there are in all (`?chats=734` makes the list that long).
-      return CHATS.length;
+      return CHATS.length + state.createdChats.length;
+    case "create_chat": {
+      const now = Date.now();
+      const id = 9000 + state.createdChats.length + 1;
+      const modelRef = typeof a.modelRef === "string" ? a.modelRef : null;
+      const created = { id, title: "New chat", updatedAt: now, modelRef };
+      state.createdChats.unshift(created);
+      state.chatModel[id] = modelRef;
+      const computer =
+        modelRef && modelRef.startsWith("provider:9")
+          ? { name: connectState.devices.find((d) => d.iUseTheirs)?.name ?? "Desk PC", route: "lan" as const }
+          : undefined;
+      return {
+        id,
+        title: created.title,
+        modelRef,
+        systemPrompt: null,
+        leafMessageId: null,
+        createdAt: now,
+        updatedAt: now,
+        thinking: true,
+        thinkingLevel: null,
+        ...(computer ? { computer } : {}),
+      };
+    }
+    case "set_chat_model": {
+      const id = Number(a.chatId);
+      state.chatModel[id] = typeof a.modelRef === "string" ? a.modelRef : null;
+      return null;
+    }
     case "get_chat": {
       const id = Number(a.chatId ?? a.id);
-      const detail = chatFor(id);
+      const created = state.createdChats.find((c) => c.id === id);
+      const detail = created
+        ? {
+            chat: {
+              id: created.id,
+              title: created.title,
+              modelRef: created.modelRef,
+              systemPrompt: null,
+              leafMessageId: null,
+              createdAt: created.updatedAt,
+              updatedAt: created.updatedAt,
+              thinking: true,
+              thinkingLevel: null,
+            },
+            messages: [],
+          }
+        : chatFor(id);
+      const modelRef = id in state.chatModel ? state.chatModel[id] : detail.chat.modelRef;
       const thinking = state.thinking[id] ?? detail.chat.thinking ?? true;
       const thinkingLevel =
         id in state.thinkingLevel ? state.thinkingLevel[id] : (detail.chat.thinkingLevel ?? null);
+      const isComputerRef = typeof modelRef === "string" && modelRef.startsWith("provider:9");
+      const computer =
+        isComputerRef || (connectFlag === "paired" && !(id in state.chatModel))
+          ? { name: connectState.devices.find((d) => d.iUseTheirs)?.name ?? "Desk PC", route: "lan" as const }
+          : undefined;
       return {
         ...detail,
         chat: {
           ...detail.chat,
+          modelRef,
           thinking,
           thinkingLevel: thinking ? thinkingLevel : null,
           browserKeepSignins: Boolean(state.browserKeepSignins[id]),
           ...(cloudChats ? { cloudHost: "openrouter.ai" } : {}),
-          ...(connectFlag === "paired" ? { computer: { name: "Desk PC", route: "lan" as const } } : {}),
+          ...(computer ? { computer } : {}),
         },
       };
     }
@@ -2155,6 +2214,15 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return { chatTurns: 1, modelChecks: 0, otherApps: 0, pairedComputers: connectFlag === "busy" ? 1 : 0 };
     // Read by the chat screen; nothing on the screens taken depends on them.
     case "share_status":
+      return {
+        enabled: false,
+        port: null,
+        listening: false,
+        error: null,
+        refused: 0,
+        inUse: false,
+        modelCtx: 32768,
+      };
     case "git_info":
       return null;
     // [0.5.0 D1.1] Settings for this model, with `?modelsettings=1`: the facts for the saved choices, or
@@ -2235,13 +2303,19 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     }
     // [0.6.0 CN1] Connect Part 1 commands (Settings → My computers, pairing, remote load).
     case "connect_status":
+      if (connectFlag === "pair-request" && !pairRequestEmitted) {
+        pairRequestEmitted = true;
+        window.setTimeout(() => {
+          void emit("connect:pair-request", { name: "MacBook Air", check: "42 91" });
+        }, 120);
+      }
       return connectStatusSnapshot();
     case "set_connect_sharing": {
       connectState.sharing = Boolean(a.on);
       connectState.firstNoticeSeen = true;
       if (!connectState.sharing) connectState.usingNow = [];
       const snap = connectStatusSnapshot();
-      void emit("connect-status", snap);
+      void emit("connect:status", snap);
       return snap;
     }
     case "set_connect_name": {
@@ -2251,23 +2325,23 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       }
       connectState.name = cleaned;
       const snap = connectStatusSnapshot();
-      void emit("connect-status", snap);
+      void emit("connect:status", snap);
       return snap;
     }
     case "set_connect_options": {
-      const patch = (a.options ?? {}) as { allowRemoteLoad?: boolean; autoStopMinutes?: number; keepAwake?: boolean };
+      const patch = (a.options ?? a) as { allowRemoteLoad?: boolean; autoStopMinutes?: number; keepAwake?: boolean };
       if (typeof patch.allowRemoteLoad === "boolean") connectState.allowRemoteLoad = patch.allowRemoteLoad;
       if (typeof patch.autoStopMinutes === "number") connectState.autoStopMinutes = patch.autoStopMinutes;
       if (typeof patch.keepAwake === "boolean") connectState.keepAwake = patch.keepAwake;
       const snap = connectStatusSnapshot();
-      void emit("connect-status", snap);
+      void emit("connect:status", snap);
       return snap;
     }
     case "connect_stop_now": {
       connectState.sharing = false;
       connectState.usingNow = [];
       const snap = connectStatusSnapshot();
-      void emit("connect-status", snap);
+      void emit("connect:status", snap);
       return snap;
     }
     case "connect_pair_open": {
@@ -2278,29 +2352,29 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         expiresAt: Math.floor(Date.now() / 1000) + 300,
       };
       const snap = connectStatusSnapshot();
-      void emit("connect-status", snap);
+      void emit("connect:status", snap);
       return connectState.window;
     }
     case "connect_pair_cancel": {
       connectState.window = undefined;
       const snap = connectStatusSnapshot();
-      void emit("connect-status", snap);
+      void emit("connect:status", snap);
       return null;
     }
     case "connect_pair_answer": {
       const accepted = Boolean(a.accept);
-      void emit("connect-pair-result", {
+      void emit("connect:pair-result", {
         ok: accepted,
         ...(accepted ? { name: "MacBook Air" } : { reason: "declined" }),
       });
       return null;
     }
-    case "connect_list_nearby":
+    case "connect_pair_list_nearby":
       return [{ id: PREVIEW_HOST_ID, name: "Desk PC" }];
     case "connect_pair_with_qr":
     case "connect_pair_with_code": {
       const res = { ok: true, name: "Desk PC", check: "42 91" };
-      void emit("connect-pair-result", res);
+      void emit("connect:pair-result", res);
       return res;
     }
     case "connect_scan_begin":
@@ -2312,7 +2386,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       const id = String(a.id ?? "");
       connectState.devices = connectState.devices.filter((d) => d.id !== id);
       const snap = connectStatusSnapshot();
-      void emit("connect-status", snap);
+      void emit("connect:status", snap);
       return snap;
     }
     case "connect_set_device_allowed": {
@@ -2327,7 +2401,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
           : d,
       );
       const snap = connectStatusSnapshot();
-      void emit("connect-status", snap);
+      void emit("connect:status", snap);
       return snap;
     }
     case "connect_load_on": {
@@ -2337,7 +2411,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       const chosen = dev?.link.canLoad?.find((c) => c.key === key);
       if (dev && chosen && dev.link.state === "connected") {
         dev.link = { ...dev.link, model: { name: chosen.name, ctx: 32768 } };
-        void emit("connect-status", connectStatusSnapshot());
+        void emit("connect:status", connectStatusSnapshot());
         return { ok: true };
       }
       return { ok: false, reason: "not_allowed" };
@@ -2357,11 +2431,6 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
 export function installMocks() {
   mockWindows("main");
   mockIPC((cmd, args) => handle(cmd, args as Args), { shouldMockEvents: true });
-  if (connectFlag === "pair-request") {
-    window.setTimeout(() => {
-      void emit("connect-pair-request", { name: "MacBook Air", check: "42 91" });
-    }, 250);
-  }
   (window as unknown as { __preview: unknown }).__preview = {
     unhandled,
     state,

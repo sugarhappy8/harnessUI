@@ -3192,10 +3192,11 @@ mod tests {
         }
     }
 
-    /// [0.0.6] "How long it may think" is read in the shared assembly (so the Context tab
-    /// shows the request a turn sends), for a local model only, from its load settings,
-    /// before its tested settings are applied; a helper's input is a copy of the turn's.
-    /// (The assembly needs the running app, so this reads its source.)
+    /// [0.0.6, 0.6.0 C18] "How long it may think" is read in the shared assembly (so the Context
+    /// tab shows the request a turn sends) via `resolve_turn_thinking_limit` (per-chat level wins,
+    /// else a local model's load settings), before its tested settings are applied; a helper's
+    /// input is a copy of the turn's. (The assembly needs the running app, so this reads its
+    /// source.)
     #[test]
     fn the_thinking_limit_is_read_for_every_turn_of_a_local_model() {
         let source = include_str!("turns.rs").replace("\r\n", "\n");
@@ -3205,16 +3206,25 @@ mod tests {
         let end = start + source[start..].find("\n}\n").expect("end of assemble");
         let body = &source[start..end];
         let at = body
-            .find("input.thinking_limit = crate::load_settings::thinking_for(&state, path).await;")
+            .find("resolve_turn_thinking_limit(&state.store, &req.model_ref, &chat_prefs).await;")
             .expect("the limit is filled in the assembly");
-        let guard = body[..at]
-            .rfind("if let Some(path) = req.model_ref.strip_prefix(\"local:\") {")
-            .expect("for a local model");
-        assert!(!body[guard..at].contains('}'), "outside the local branch");
         let profile = body
             .find("crate::evals::profile::apply_to_turn(")
             .expect("tested settings");
         assert!(at < profile, "read after the tested settings");
+        let helper_start = source
+            .find("\npub(crate) async fn resolve_turn_thinking_limit(")
+            .expect("resolve_turn_thinking_limit");
+        let helper_end = helper_start
+            + source[helper_start..]
+                .find("\n}\n")
+                .expect("end of resolve_turn_thinking_limit");
+        let helper = &source[helper_start..helper_end];
+        assert!(
+            helper.contains("model_ref.strip_prefix(\"local:\")")
+                && helper.contains("crate::load_settings::thinking_with(store, path).await"),
+            "local models fall back to their load settings"
+        );
         let run = source.find("pub async fn run(").expect("run");
         let run = &source[run..run + source[run..].find("\n}\n").expect("end of run")];
         assert!(run.contains("let mut helper_input = input.clone();"));

@@ -231,14 +231,14 @@ export function MyComputers() {
                 <button
                   type="button"
                   onClick={() => void toggleSharing(true)}
-                  className="btn-primary text-xs"
+                  className="btn-primary inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50"
                 >
                   {CONNECT.noticeContinue}
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowSystemNotice(false)}
-                  className="btn-secondary text-xs"
+                  className={SECONDARY_BUTTON}
                 >
                   {CONNECT.cancel}
                 </button>
@@ -337,7 +337,7 @@ export function MyComputers() {
           <button
             type="button"
             onClick={openPairDialog}
-            className="btn-primary inline-flex items-center gap-1.5 text-xs"
+            className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50"
           >
             <Plus size={14} aria-hidden />
             {CONNECT.pairButton}
@@ -404,14 +404,14 @@ export function MyComputers() {
                           <button
                             type="button"
                             onClick={() => void confirmRemove(dev.id)}
-                            className="rounded-md bg-danger px-2.5 py-1 text-xs font-medium text-white hover:opacity-90"
+                            className="rounded-md bg-danger px-2.5 py-1 text-xs font-medium text-danger-fg hover:bg-danger-hover"
                           >
                             {CONNECT.removeConfirmButton}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmRemoveId(null)}
-                            className="btn-secondary text-xs"
+                            className={SECONDARY_BUTTON}
                           >
                             {CONNECT.cancel}
                           </button>
