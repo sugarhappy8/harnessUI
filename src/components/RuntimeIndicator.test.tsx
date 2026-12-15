@@ -761,7 +761,7 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
       const shown = screen.getByText(words);
       expect(shown.className).toContain("@max-xl:hidden");
       expect((shown.nextElementSibling as HTMLElement).className).toContain("@max-xl:hidden");
-      expect(load.className).not.toContain("hidden");
+      expect(load.className.split(" ").filter((c) => c === "hidden" || c.endsWith(":hidden"))).toEqual([]);
       cleanup();
     }
   });
@@ -1120,7 +1120,7 @@ describe("RuntimeIndicator: freeing the loaded model's memory from a chat on ano
     // The grey dot it replaces is gone: the model's own dot is on its name now.
     expect(menu.querySelector(".rounded-full")).toBeNull();
     expect(menu.getAttribute("aria-label")).toBe("Model menu");
-    expect(load.className).not.toContain("hidden");
+    expect(load.className.split(" ").filter((c) => c === "hidden" || c.endsWith(":hidden"))).toEqual([]);
     expect((load.previousElementSibling as HTMLElement).className).toContain("@max-xl:hidden");
   });
 
@@ -1208,10 +1208,16 @@ describe("RuntimeIndicator: the waiting states' lines (0.3.0 P1)", () => {
     const box = load.closest("[data-lines-below]") as HTMLElement;
     expect(box).not.toBeNull();
     expect(box.contains(screen.getByRole("status"))).toBe(true);
-    // The first line is 24 pixels high (the menu's button), 4 pixels down: its centre is the chip's.
-    expect(classes(box)).toContain("@min-[22.25rem]:pt-1");
+    // [0.5.0 B2.3] Non-quiet Load is a 32 px button (LOAD_BUTTON), so no 4 px top offset;
+    // the 24 px quiet line keeps @min-[22.25rem]:pt-1.
+    expect(classes(box)).not.toContain("@min-[22.25rem]:pt-1");
     expect(classes(box)).not.toContain("pt-1");
     expect(classes(load.parentElement)).toContain("min-h-6");
+    cleanup();
+    useApp.setState({ runtime: status({ reloadWaiting: true }), detail: chat(B), modelOptions: [] });
+    render(<RuntimeIndicator quiet />);
+    const quietBox = document.querySelector("[data-lines-below]") as HTMLElement;
+    expect(classes(quietBox)).toContain("@min-[22.25rem]:pt-1");
   });
 
   it("puts Studio's wait beside a chat whose model is not loaded on the chip's centre line, Stop on its first line", async () => {
@@ -1548,5 +1554,39 @@ describe("RuntimeIndicator: compact status chip (0.5.0 B1.1)", () => {
     await click(chip);
     expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  });
+
+  it("B2: Load in the not-loaded line is a bordered button", async () => {
+    const { HEADER_CONTROL } = await import("./ui/styles");
+    const pickModel = vi.fn(async () => undefined);
+    useApp.setState({ runtime: status(), detail: chat(B), modelOptions: [], pickModel });
+    render(<RuntimeIndicator />);
+    const load = screen.getByRole("button", { name: "Load" });
+    const cls = load.className.split(" ");
+    for (const c of [...HEADER_CONTROL.split(" "), "border", "border-border", "bg-surface", "px-2.5"]) {
+      expect(cls, c).toContain(c);
+    }
+    expect(cls).not.toContain("underline");
+    expect(load.closest("[title='Not loaded']")).toBeTruthy();
+    await click(load);
+    expect(pickModel).toHaveBeenCalledWith(B);
+  });
+
+  it("B2: Choose another model for a file this version can't open is the same bordered button, and Open Voice stays a link", async () => {
+    const { HEADER_CONTROL } = await import("./ui/styles");
+    useApp.setState({
+      runtime: status(),
+      detail: chat(B),
+      modelOptions: [{ ref: B, label: "b.gguf", source: "local", contextLength: null, cantOpen: true, cantOpenWhy: "voice" }],
+    });
+    render(<RuntimeIndicator />);
+    const choose = screen.getByRole("button", { name: "Choose another model" });
+    const cls = choose.className.split(" ");
+    for (const c of [...HEADER_CONTROL.split(" "), "border", "border-border", "bg-surface", "px-2.5"]) {
+      expect(cls, c).toContain(c);
+    }
+    expect(cls).not.toContain("underline");
+    const voice = screen.getByRole("button", { name: "Open Voice" });
+    expect(voice.className.split(" ")).toContain("underline");
   });
 });

@@ -161,6 +161,9 @@ const MORE_BUTTON =
   "flex h-6 max-w-full min-w-6 items-center gap-1 overflow-hidden rounded-md px-1 hover:bg-bg-muted hover:text-fg " +
   "@max-xl:size-6 @max-xl:justify-center @max-xl:px-0 " +
   FOCUS_RING;
+/** [0.5.0 B2] The not-loaded line's one step, Load (or Choose another model): a real button
+ *  in the header's control height, with a border and the surface, as Thinking's box. */
+const LOAD_BUTTON = `${HEADER_CONTROL} border border-border bg-surface px-2.5`;
 const MENU_LIST = "z-50 max-w-sm min-w-64 rounded-xl border border-border bg-surface p-1.5 shadow-pop";
 
 /** [0.5.0 B1.1] What the compact status chip shows for the open chat's model. */
@@ -875,7 +878,7 @@ function Status(props: { quiet?: boolean } = {}) {
       <button
         type="button"
         onClick={() => (cantOpen ? chooseAnotherModel() : chatPath && void useApp.getState().pickModel(`local:${chatPath}`))}
-        className="underline hover:text-fg"
+        className={LOAD_BUTTON}
       >
         {cantOpen ? CANT_OPEN.chooseAnother : "Load"}
       </button>
@@ -884,11 +887,13 @@ function Status(props: { quiet?: boolean } = {}) {
   if (!waitingLine) return notLoaded;
   // A change still waits for the model that is loaded (this chat picked its own while a reply
   // was being written): the waiting line and its Cancel stay in sight under the state.
-  // [0.3.0 P1] The state's line (24 pixels high) 4 pixels down, its centre on the chip's, as a
-  // failed load's first line; the waiting line right under it (no gap: the line's box already
-  // has 4 pixels below its words). 110 pixels high at 720 pixels wide.
+  // [0.5.0 B2.3] With LOAD_BUTTON (32 px), only the 24 px quiet line needs the 4 px offset
+  // (`@min-[22.25rem]:pt-1`) to centre its first line on the model chip.
   return (
-    <div data-lines-below className="flex min-w-[12rem] flex-1 flex-col justify-center text-xs leading-tight @min-[22.25rem]:pt-1">
+    <div
+      data-lines-below
+      className={`flex min-w-[12rem] flex-1 flex-col justify-center text-xs leading-tight${quiet ? " @min-[22.25rem]:pt-1" : ""}`}
+    >
       {notLoaded}
       <WaitingLine words={waitingWords(waiting ?? running ?? "reload", busy)} onError={fail} />
     </div>

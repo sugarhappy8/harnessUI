@@ -1,5 +1,5 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, Brain, ChevronRight, FileText, PanelLeft, PanelRight } from "lucide-react";
+import { ArrowDown, Brain, ChevronRight, PanelLeft } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { isMac } from "../lib/shortcut";
 import { aboutWords, CANT_OPEN, CHAT_WORDS, COMPOSER_WORDS, retryCanWork, switchWaitingReason } from "../lib/words";
@@ -39,6 +39,7 @@ import { changesToReplace, type Replaced } from "../lib/replyChanges";
 import { useWide } from "../lib/useWide";
 import { useChatMode } from "../lib/approvalMode";
 import { HeaderMoreMenu } from "./HeaderMoreMenu";
+import { setThinking } from "./chatThinking";
 import { AgainDialog, ReplyChangesRow } from "./ReplyChanges";
 
 // The chat's page since 0.3.0 Task C2: the section's grey page (`studio-page` on the root, as
@@ -148,14 +149,8 @@ function LiveReply(props: { text: string }) {
  *  while off: a border, the surface and the soft shadow (its padding 0.375rem, with the border the
  *  0.5rem of its neighbours); pressed, the accent's border, ground and words. */
 const THINKING_BUTTON = `${HEADER_CONTROL} border border-border bg-surface px-1.5 shadow-soft hover:border-border-strong`;
-/** System prompt opens a dialog and holds no state: a bare icon, with its name from @5xl. */
-const PROMPT_BUTTON = `${HEADER_CONTROL} justify-center @max-5xl:w-7 @5xl:px-2`;
-/** Panel is bare until pressed. Its border is there but clear, so the accent's border it takes
- *  while the panel is open does not move its icon. */
-const HEADER_PANEL_BUTTON = `${HEADER_CONTROL} w-7 justify-center border border-transparent`;
-/** [WW5 Q-1] Show chats, at the start of the bar while the chat list is folded: a bare icon, the
- *  Panel button's size on the other side, level with the model's name (`self-start`) as the
- *  chat's buttons are. */
+/** [WW5 Q-1] Show chats, at the start of the bar while the chat list is folded: a bare icon,
+ *  level with the model's name (`self-start`) as the chat's buttons are. */
 const SHOW_CHATS_BUTTON = `${HEADER_CONTROL} w-7 justify-center self-start`;
 
 /** [0.0.5 memory] The meter's title: how much of what the model can remember the last
@@ -793,9 +788,9 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
               the usage line fills its row without widening a column (`w-0 min-w-full`). */}
           <div data-model-below className="flex min-w-0 items-center gap-x-1.5 @max-2xs:flex-wrap @2xl:contents">
             <div className="min-w-0 grow @2xl:col-span-2 @2xl:col-start-1 @2xl:row-start-2 @2xl:w-0 @2xl:min-w-full">
-              <UsageLine />
+              <UsageLine crowded={detail !== null} />
             </div>
-            {(used !== null || live?.tokensPerSecond != null || thinkingSwitch) && (
+            {(used !== null || live?.tokensPerSecond != null) && (
               <div
                 data-model-status
                 className="ml-auto flex shrink-0 items-center gap-1.5 @2xl:col-start-2 @2xl:row-start-1 @2xl:min-h-8"
@@ -809,43 +804,38 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
                     {live.tokensPerSecond.toFixed(1)} tokens/s
                   </span>
                 )}
-                {detail && thinkingSwitch && (
-                  <button
-                    type="button"
-                    aria-pressed={detail.chat.thinking}
-                    aria-label={`Thinking ${detail.chat.thinking ? "on" : offWord}`}
-                    title={
-                      detail.chat.thinking
-                        ? "Thinking is on: slower, often better answers"
-                        : offWord === "low"
-                          ? "Thinking is low: this model always thinks a little; faster answers"
-                          : "Thinking is off: faster answers"
-                    }
-                    onClick={() =>
-                      void ipc
-                        .setChatThinking(detail.chat.id, !detail.chat.thinking)
-                        .then(() => openChat(detail.chat.id))
-                        .catch((e) => showError(toErrorInfo(e)))
-                    }
-                    // Lower on the usage line's row (under @2xl) than on the name's row.
-                    className={`${THINKING_BUTTON} @max-2xl:h-6`}
-                  >
-                    <Brain size={15} aria-hidden />
-                    {/* [0.4.0] The same words at every width: "Thinking on", "Thinking off" or
-                        "Thinking low"; the header wraps before it cuts anything. */}
-                    <span>Thinking {detail.chat.thinking ? "on" : offWord}</span>
-                  </button>
-                )}
               </div>
             )}
           </div>
         </div>
         {detail && (
-          // [0.3.0 C4] Level with the model's name (`self-start`): both are 32 pixels high, and
-          // the usage line under the name no longer pushes the buttons half a row down. Beside
-          // the model's group they sit at the row's right end (the group takes the rest of the
-          // row); on rows of their own (fix 1) they start at the left edge, in line with the name.
+          // [0.5.0 B2.1] Calmer wide controls: Folder, Thinking (when supported), Approval, Tools,
+          // and More (System prompt and Panel beside the chat). Level with the model's name
+          // (`self-start`) on the first row, wrapping together under it when needed.
           <div data-header-controls className="flex max-w-full flex-wrap items-center gap-1 self-start @3xl:gap-1.5">
+            <FolderChip chatId={detail.chat.id} workingFolder={detail.chat.workingFolder ?? null} />
+            {thinkingSwitch && (
+              <button
+                type="button"
+                aria-pressed={detail.chat.thinking}
+                aria-label={`Thinking ${detail.chat.thinking ? "on" : offWord}`}
+                title={
+                  detail.chat.thinking
+                    ? "Thinking is on: slower, often better answers"
+                    : offWord === "low"
+                      ? "Thinking is low: this model always thinks a little; faster answers"
+                      : "Thinking is off: faster answers"
+                }
+                onClick={() => setThinking(detail.chat.id, !detail.chat.thinking)}
+                className={THINKING_BUTTON}
+              >
+                <Brain size={15} aria-hidden />
+                {/* [0.4.0] The same words at every width: "Thinking on", "Thinking off" or
+                    "Thinking low"; the header wraps before it cuts anything. */}
+                <span>Thinking {detail.chat.thinking ? "on" : offWord}</span>
+              </button>
+            )}
+            <ApprovalModeMenu chatId={detail.chat.id} />
             {/* [0.0.7 P6a review] A panel of its own for each chat: nothing it held for the
                 previous chat (its tools, its folders, a lookup on its way) can be saved here. */}
             <ToolsPanel
@@ -855,28 +845,16 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
               workingFolder={detail.chat.workingFolder ?? null}
               unsupported={toolsUnsupported}
             />
-            <FolderChip chatId={detail.chat.id} workingFolder={detail.chat.workingFolder ?? null} />
-            <ApprovalModeMenu chatId={detail.chat.id} />
-            <button
-              type="button"
-              onClick={() => setPromptOpen(true)}
-              className={PROMPT_BUTTON}
-              title="System prompt"
-              aria-label="System prompt"
-            >
-              <FileText size={15} aria-hidden />
-              <span className="hidden @5xl:inline">System prompt</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => (workbench.open ? closeWorkbench() : openWorkbench())}
-              aria-pressed={workbench.open}
-              aria-label="Panel"
-              title="Artifacts, task, sources and context beside the chat"
-              className={HEADER_PANEL_BUTTON}
-            >
-              <PanelRight size={16} aria-hidden />
-            </button>
+            <HeaderMoreMenu
+              chatId={detail.chat.id}
+              items={["systemPrompt", "panel"]}
+              toolsUnsupported={toolsUnsupported}
+              fullAccess={fullAccess}
+              thinking={thinkingSwitch ? { on: detail.chat.thinking, word: detail.chat.thinking ? "on" : offWord } : null}
+              onSystemPrompt={() => setPromptOpen(true)}
+              panelOpen={workbench.open}
+              onPanel={(open) => (open ? openWorkbench() : closeWorkbench())}
+            />
           </div>
         )}
       </header>

@@ -7,6 +7,7 @@ import type { ApprovedFolder, CodingAppsStatus, ToolDto } from "../lib/types";
 import { useApp, toErrorInfo } from "../store/app";
 import { useHeader } from "../store/header";
 import { useChatMode } from "../lib/approvalMode";
+import { HEADER } from "../lib/words";
 import { visiblePath } from "./FolderChip";
 import { HEADER_CONTROL } from "./ui/styles";
 
@@ -384,7 +385,7 @@ export function ToolsPanel(props: {
                 </span>
               </>
             ) : (
-              `Tools (${enabled.length})`
+              HEADER.tools(enabled.length)
             )}
           </button>
         </Popover.Trigger>

@@ -271,7 +271,7 @@ export function FolderChip(props: { chatId: number; workingFolder: string | null
             <span>{WHOLE_COMPUTER}</span>
           ) : working ? (
             <>
-              <bdi dir="ltr" className="max-w-[5rem] truncate @3xl:max-w-[14rem]">
+              <bdi dir="ltr" className="max-w-[5rem] truncate @3xl:max-w-[8rem]">
                 {name}
               </bdi>
               {list.length > 1 && (

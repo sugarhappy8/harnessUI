@@ -654,4 +654,15 @@ describe("the message box names the working folder", () => {
       "Choose a model above to start chatting",
     );
   });
+
+  it("B2: shows a folder's name up to 8rem in the row and the whole name in its label", async () => {
+    const longName = "harnessUI-design-notes-for-the-header";
+    folders = [own(1, `/work/${longName}`)];
+    await show();
+    const trigger = chip();
+    const bdi = trigger.querySelector("bdi") as HTMLElement;
+    expect(bdi.className).toBe("max-w-[5rem] truncate @3xl:max-w-[8rem]");
+    expect(trigger.getAttribute("aria-label")).toContain(longName);
+    expect(trigger.getAttribute("title")).toContain(longName);
+  });
 });

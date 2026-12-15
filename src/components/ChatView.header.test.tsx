@@ -334,14 +334,119 @@ describe("ChatView header (0.5.0 B1.1)", () => {
     expect(ipcMock.setChatThinking).toHaveBeenCalledWith(1, true);
   });
 
-  it("B1: at 56rem and wider the header is as before", async () => {
+  it("B1: at 56rem and wider the header is the wide one: the Tools trigger and More, no status chip", async () => {
     measure.setWidth(1000);
     await renderChat();
     const header = document.querySelector("header[data-chat-header]") as HTMLElement;
-    expect(within(header).getByRole("button", { name: "Panel" })).toBeTruthy();
-    expect(within(header).getByRole("button", { name: "System prompt" })).toBeTruthy();
     expect(within(header).getByTitle("Tools for this chat")).toBeTruthy();
-    expect(within(header).queryByRole("button", { name: "More for this chat" })).toBeNull();
+    expect(within(header).getByRole("button", { name: "More for this chat" })).toBeTruthy();
+    expect(header.querySelector("[data-header-status]")).toBeNull();
+    expect(within(header).queryByRole("button", { name: "System prompt" })).toBeNull();
+    expect(within(header).queryByRole("button", { name: "Panel" })).toBeNull();
+  });
+
+  it("B2: a wide header has the folder, Thinking, the approval chip, Tools and More on the right, and no System prompt or Panel button", async () => {
+    measure.setWidth(1000);
+    useApp.setState({
+      runtime: runtimeReady({ thinking: true }),
+      detail: {
+        ...chatDetail({ thinking: true }),
+        messages: [
+          {
+            id: 1,
+            parentId: null,
+            role: "assistant",
+            text: "ok",
+            reasoning: null,
+            status: "complete",
+            modelRef: A_MODEL,
+            promptTokens: 50,
+            completionTokens: 10,
+            tokensPerSecond: null,
+            error: null,
+            createdAt: 0,
+            siblingIds: [1],
+            imageIds: [],
+            documents: [],
+            toolCalls: [],
+            toolResult: null,
+          },
+        ],
+      },
+    });
+    await renderChat();
+    const header = document.querySelector("header[data-chat-header]") as HTMLElement;
+    const controls = header.querySelector("[data-header-controls]") as HTMLElement;
+    const buttons = [...controls.querySelectorAll("button")];
+    expect(buttons.map((b) => b.getAttribute("data-folder-chip") !== null ? "folder" : b.getAttribute("title") === "Tools for this chat" ? "tools" : b.getAttribute("data-header-more") !== null ? "more" : b.getAttribute("aria-label"))).toEqual([
+      "folder",
+      "Thinking on",
+      "Ask first",
+      "tools",
+      "more",
+    ]);
+    expect(within(header).queryByRole("button", { name: "System prompt" })).toBeNull();
+    expect(within(header).queryByRole("button", { name: "Panel" })).toBeNull();
+    const status = header.querySelector("[data-model-status]") as HTMLElement;
+    expect(status.querySelector("[title^='How much it can remember']")).toBeTruthy();
+    expect(within(status).queryByRole("button", { name: /Thinking/ })).toBeNull();
+  });
+
+  it("B2: More in a wide header opens System prompt and toggles the Panel", async () => {
+    measure.setWidth(1000);
+    useApp.setState({ runtime: runtimeReady({ thinking: true }), detail: chatDetail({ thinking: true }) });
+    await renderChat();
+    let menu = await openMore();
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent?.trim())).toEqual(["System prompt…"]);
+    const panelItem = within(menu).getByRole("menuitemcheckbox", { name: "Panel beside the chat" });
+    expect(panelItem.getAttribute("aria-checked")).toBe("false");
+    expect(within(menu).queryByRole("menuitem", { name: /Tools|Folder|Choose a folder/ })).toBeNull();
+    expect(within(menu).queryByRole("menuitemcheckbox", { name: /Thinking/ })).toBeNull();
+    expect(menu.querySelector("[data-usage-text]")).toBeNull();
+
+    // Toggle Panel on and check ticked on reopen.
+    await act(async () => {
+      fireEvent.click(panelItem);
+    });
+    expect(useApp.getState().workbench.open).toBe(true);
+    menu = await openMore();
+    expect(within(menu).getByRole("menuitemcheckbox", { name: "Panel beside the chat" }).getAttribute("aria-checked")).toBe("true");
+
+    // System prompt… opens the dialog.
+    await act(async () => {
+      fireEvent.click(within(menu).getByRole("menuitem", { name: "System prompt…" }));
+    });
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
+  });
+
+  it("B2: a wide header keeps Allow all, Full access, Whole computer and the Cloud mark in the row", async () => {
+    measure.setWidth(1000);
+    ipcMock.getChatApprovalMode.mockResolvedValue("allowAll");
+    useApprovalMode.setState({ modes: { 1: "allowAll" }, defaultMode: "ask" });
+    useApp.setState({ detail: chatDetail({ modelRef: CLOUD_MODEL, cloudHost: "openrouter.ai" }) });
+    await renderChat();
+    const header = document.querySelector("header[data-chat-header]") as HTMLElement;
+    expect(within(header).getByRole("button", { name: "Allow all" }).textContent).toContain("Allow all");
+    expect(header.querySelector("[data-cloud-mark]")).toBeTruthy();
+
+    cleanup();
+    ipcMock.getChatApprovalMode.mockResolvedValue("fullAccess");
+    useApprovalMode.setState({ modes: { 1: "fullAccess" }, defaultMode: "ask" });
+    await renderChat();
+    const header2 = document.querySelector("header[data-chat-header]") as HTMLElement;
+    expect(within(header2).getByRole("button", { name: "Full access" }).textContent).toContain("Full access");
+    expect(header2.querySelector("[data-folder-chip]")?.textContent).toContain("Whole computer");
+    expect(header2.querySelector("[data-cloud-mark]")).toBeTruthy();
+  });
+
+  it("B2: a wide header's usage line is crowded only while the chat's buttons are there", async () => {
+    measure.setWidth(1000);
+    await renderChat();
+    expect(document.querySelector('[data-usage="medium"]')?.className).toBe("hidden @6xl:inline @7xl:hidden");
+    cleanup();
+    useApp.setState({ detail: null });
+    await renderChat();
+    expect(document.querySelector('[data-usage="medium"]')?.className).toBe("hidden @3xl:inline @5xl:hidden");
   });
 
   it("B1: with no chat open the compact header is Show chats, the model chip and the usage line, with no More and no status chip", async () => {
