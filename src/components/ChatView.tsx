@@ -1,8 +1,9 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, Brain, ChevronRight, PanelLeft } from "lucide-react";
+import { DropdownMenu } from "radix-ui";
+import { ArrowDown, Brain, ChevronRight, Download, PanelLeft } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { isMac } from "../lib/shortcut";
-import { aboutWords, CANT_OPEN, CHAT_WORDS, COMPOSER_WORDS, retryCanWork, switchWaitingReason } from "../lib/words";
+import { aboutWords, CANT_OPEN, CHAT_WORDS, COMPOSER_WORDS, EXPORT_WORDS, retryCanWork, switchWaitingReason } from "../lib/words";
 import { NO_REPLY, useApp, toErrorInfo, turnChatId } from "../store/app";
 import { followReplies } from "../store/readAloud";
 import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
@@ -17,6 +18,7 @@ import { MEMORY_ERRORS, MemoryErrorActions, ModelSettingsAction } from "./Memory
 import { ModelGate, gateShows } from "./ModelGate";
 import { ToolsRefusedLine } from "./ToolsRefusedLine";
 import { SystemPromptDialog } from "./SystemPromptDialog";
+import { ExportChatDialog } from "./ExportChatDialog";
 import { ErrorBanner } from "./ErrorBanner";
 import { ToolCallCard, type ToolCallView } from "./ToolCallCard";
 import { ToolsPanel } from "./ToolsPanel";
@@ -38,7 +40,7 @@ import type { MessageDto, ModelBusy, ModelOption, ToolResultDto } from "../lib/t
 import { changesToReplace, type Replaced } from "../lib/replyChanges";
 import { useWide } from "../lib/useWide";
 import { useChatMode } from "../lib/approvalMode";
-import { HeaderMoreMenu } from "./HeaderMoreMenu";
+import { HeaderMoreMenu, MORE_MENU_ITEM } from "./HeaderMoreMenu";
 import { CHAT_COLUMN } from "./chatStyles";
 import { setThinking } from "./chatThinking";
 import { AgainDialog, ReplyChangesRow } from "./ReplyChanges";
@@ -291,6 +293,7 @@ export function ChatView(
   const switchPath = useWaiting((s) => s.path);
   const visible = usePageVisible();
   const [promptOpen, setPromptOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   // [0.3.0 W4] Reading aloud follows the chat: the reply being written, with *Read replies
   // aloud* on, and what stops reading (a new send, Stop, another chat, leaving the chat).
   useEffect(() => followReplies(), []);
@@ -716,7 +719,12 @@ export function ChatView(
                     onSystemPrompt={() => setPromptOpen(true)}
                     panelOpen={workbench.open}
                     onPanel={(open) => (open ? openWorkbench() : closeWorkbench())}
-                  />
+                  >
+                    <DropdownMenu.Item className={MORE_MENU_ITEM} onSelect={() => setExportOpen(true)}>
+                      <Download size={14} aria-hidden className="shrink-0 text-fg-muted" />
+                      <span className="min-w-0 truncate">{EXPORT_WORDS.menuItem}</span>
+                    </DropdownMenu.Item>
+                  </HeaderMoreMenu>
                   <ToolsPanel
                     key={detail.chat.id}
                     chatId={detail.chat.id}
@@ -861,7 +869,12 @@ export function ChatView(
               onSystemPrompt={() => setPromptOpen(true)}
               panelOpen={workbench.open}
               onPanel={(open) => (open ? openWorkbench() : closeWorkbench())}
-            />
+            >
+              <DropdownMenu.Item className={MORE_MENU_ITEM} onSelect={() => setExportOpen(true)}>
+                <Download size={14} aria-hidden className="shrink-0 text-fg-muted" />
+                <span className="min-w-0 truncate">{EXPORT_WORDS.menuItem}</span>
+              </DropdownMenu.Item>
+            </HeaderMoreMenu>
           </div>
         )}
       </header>
@@ -1145,6 +1158,15 @@ export function ChatView(
         onOpenChange={setPromptOpen}
         onSave={(t) => void setSystemPrompt(t)}
       />
+      {detail && (
+        <ExportChatDialog
+          mode="single"
+          open={exportOpen}
+          onOpenChange={setExportOpen}
+          chatId={detail.chat.id}
+          chatTitle={detail.chat.title}
+        />
+      )}
       {again && <AgainDialog kind={again.kind} files={again.files} others={again.others} commands={again.commands} onAnswer={again.answer} />}
     </main>
   );

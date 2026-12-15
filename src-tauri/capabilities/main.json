@@ -312,6 +312,10 @@
     "allow-dictate-download",
     "allow-dictate-remove",
     "allow-dictate-transcribe",
-    "allow-dictate-cancel"
+    "allow-dictate-cancel",
+    "allow-export-chat",
+    "allow-export-chat-html",
+    "allow-export-all-chats",
+    "allow-open-export-in-browser"
   ]
 }

@@ -181,3 +181,76 @@ describe("the app's word that the models whose server turned the tools down chan
     expect(heard.mock.calls).toEqual([[["remote:3:llama3.2"]], [[]]]);
   });
 });
+
+// [0.5.0 C2.1] Chat export commands and export-progress event.
+describe("chat export commands (0.5.0 C2.1)", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  const opts = { attachments: true, reasoning: false, tools: false };
+  const words = {
+    you: "You",
+    assistant: "Assistant",
+    thinking: "Thinking",
+    tool: "Tool",
+    sources: "Sources",
+    artifacts: "Artifacts",
+    model: "Model:",
+    started: "Started",
+    attached: "Attached:",
+    notKept: "(no longer kept)",
+    pictureTooBig: "Picture left out (too big):",
+    appFolder: "(the app's folder)",
+    untitled: "Chat",
+    allFolder: "harnessUI chats",
+    toolNames: {},
+  };
+
+  it("calls export_chat, export_chat_html, export_all_chats and open_export_in_browser", async () => {
+    const { exportAllChats, exportChat, exportChatHtml, openExportInBrowser } = await import("./ipc");
+    core.invoke.mockResolvedValueOnce("/out/Trip plans.md");
+    await expect(exportChat(7, "markdown", opts, words, "/out/Trip plans.md")).resolves.toBe("/out/Trip plans.md");
+    expect(core.invoke).toHaveBeenLastCalledWith("export_chat", {
+      chatId: 7,
+      format: "markdown",
+      options: opts,
+      words,
+      path: "/out/Trip plans.md",
+    });
+
+    core.invoke.mockResolvedValueOnce("<!DOCTYPE html>");
+    await expect(exportChatHtml(7, opts, words)).resolves.toBe("<!DOCTYPE html>");
+    expect(core.invoke).toHaveBeenLastCalledWith("export_chat_html", { chatId: 7, options: opts, words });
+
+    core.invoke.mockResolvedValueOnce({ folder: "/out/all", saved: 2, failed: [] });
+    await expect(exportAllChats("html", opts, words, "/out")).resolves.toEqual({
+      folder: "/out/all",
+      saved: 2,
+      failed: [],
+    });
+    expect(core.invoke).toHaveBeenLastCalledWith("export_all_chats", {
+      format: "html",
+      options: opts,
+      words,
+      folder: "/out",
+    });
+
+    core.invoke.mockResolvedValueOnce(undefined);
+    await expect(openExportInBrowser(7, opts, words)).resolves.toBeUndefined();
+    expect(core.invoke).toHaveBeenLastCalledWith("open_export_in_browser", { chatId: 7, options: opts, words });
+  });
+
+  it("onExportProgress listens to export-progress and forwards done/total", async () => {
+    const { onExportProgress } = await import("./ipc");
+    let send: (p: { done: number; total: number }) => void = () => undefined;
+    const unlisten = vi.fn();
+    events.listen.mockImplementationOnce(async (_name, handler) => {
+      send = (p) => handler({ payload: p });
+      return unlisten;
+    });
+    const heard = vi.fn();
+    await expect(onExportProgress(heard)).resolves.toBe(unlisten);
+    expect(events.listen).toHaveBeenLastCalledWith("export-progress", expect.any(Function));
+    send({ done: 12, total: 40 });
+    expect(heard).toHaveBeenCalledWith({ done: 12, total: 40 });
+  });
+});

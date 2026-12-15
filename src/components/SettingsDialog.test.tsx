@@ -1,9 +1,39 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
+import type { ExportProgress } from "../lib/types";
+
+let tauriMode = false;
+const exportAllChatsMock = vi.fn();
+let progressHandler: ((p: ExportProgress) => void) | null = null;
+const dialogOpenMock = vi.fn();
+
 // The sections' own pages are not under test here: each is a stub, so only the dialog's
 // frame (its size, the section list and its scrolling) is rendered.
-vi.mock("../lib/ipc", () => ({ isTauri: () => false }));
+vi.mock("../lib/ipc", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/ipc")>();
+  return {
+    ...actual,
+    isTauri: () => tauriMode,
+    appInfo: vi.fn(async () => ({ name: "harnessUI", version: "0.5.2", commit: "", os: "linux", arch: "x86_64" })),
+    getSetting: vi.fn(async () => null),
+    setSetting: vi.fn(async () => undefined),
+    firstRunInfo: vi.fn(async () => ({ catalogDate: null, catalogBuiltIn: true, catalogStale: false })),
+    updateState: vi.fn(async () => ({ kind: "idle" })),
+    onUpdateState: vi.fn(async () => () => {}),
+    exportAllChats: (...args: unknown[]) => exportAllChatsMock(...args),
+    onExportProgress: vi.fn(async (cb: (p: ExportProgress) => void) => {
+      progressHandler = cb;
+      return () => {
+        if (progressHandler === cb) progressHandler = null;
+      };
+    }),
+  };
+});
+vi.mock("@tauri-apps/plugin-dialog", () => ({
+  open: (...args: unknown[]) => dialogOpenMock(...args),
+  save: vi.fn(async () => null),
+}));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn(async () => undefined) }));
 vi.mock("./PermissionsSettings", () => ({ PermissionsSettings: () => <p>permissions page</p>, AuditLogView: () => <p>audit page</p> }));
 vi.mock("./McpSettings", () => ({ McpSettings: () => <p>mcp page</p> }));
@@ -17,6 +47,8 @@ vi.mock("./evals/ModelCheck", () => ({ ModelCheck: () => <p>model check page</p>
 vi.mock("./settings/LocalModels", () => ({ LocalModels: () => <p>local models page</p> }));
 vi.mock("./settings/OtherApps", () => ({ OtherApps: () => <p>other apps page</p> }));
 vi.mock("./settings/Reverse", () => ({ Reverse: () => <p>reverse page</p> }));
+vi.mock("./settings/Notifications", () => ({ Notifications: () => null }));
+vi.mock("./settings/SameCallLimit", () => ({ SameCallLimit: () => null }));
 vi.mock("./settings/StudioSettings", () => ({ StudioSettings: () => <p>studio page</p> }));
 // Voice's page, with a voice's name box open as *Manage voices* opens it.
 vi.mock("./settings/VoiceSettings", () => ({
@@ -31,6 +63,8 @@ vi.mock("./settings/VoiceSettings", () => ({
 }));
 
 const { SettingsDialog } = await import("./SettingsDialog");
+const { useExportAll } = await import("../lib/chatExport");
+const { EXPORT_WORDS } = await import("../lib/words");
 
 const SECTIONS = [
   "General",
@@ -220,5 +254,131 @@ describe("Settings: opening on a section shows its row in the list", () => {
       window.localStorage.removeItem("textSize");
       document.documentElement.style.fontSize = "";
     }
+  });
+});
+
+describe("[0.5.0 C2.2] General → Your chats and data", () => {
+  beforeEach(() => {
+    tauriMode = true;
+    exportAllChatsMock.mockReset();
+    dialogOpenMock.mockReset();
+    progressHandler = null;
+    useExportAll.setState({ running: false, progress: null, report: null, error: null });
+  });
+
+  afterEach(() => {
+    tauriMode = false;
+    cleanup();
+    useExportAll.setState({ running: false, progress: null, report: null, error: null });
+  });
+
+  it("exports all chats into the chosen folder and says how many", async () => {
+    dialogOpenMock.mockResolvedValue("/home/me/Documents");
+    exportAllChatsMock.mockResolvedValue({
+      folder: "/home/me/Documents/harnessUI chats 2026-12-15",
+      saved: 40,
+      failed: [],
+    });
+
+    await open("general");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: EXPORT_WORDS.exportAll }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: EXPORT_WORDS.chooseFolder }));
+    });
+
+    expect(dialogOpenMock).toHaveBeenCalledWith({ directory: true, multiple: false });
+    expect(exportAllChatsMock).toHaveBeenCalledWith(
+      "markdown",
+      { attachments: true, reasoning: false, tools: false },
+      expect.objectContaining({ allFolder: EXPORT_WORDS.file.allFolder }),
+      "/home/me/Documents",
+    );
+    expect(await screen.findByText("Saved 40 chats to /home/me/Documents/harnessUI chats 2026-12-15.")).toBeTruthy();
+  });
+
+  it("names a chat that could not be exported", async () => {
+    dialogOpenMock.mockResolvedValue("/home/me/Documents");
+    exportAllChatsMock.mockResolvedValue({
+      folder: "/home/me/Documents/harnessUI chats 2026-12-15",
+      saved: 39,
+      failed: [{ chatId: 7, title: "Trip plans" }],
+    });
+
+    await open("general");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: EXPORT_WORDS.exportAll }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: EXPORT_WORDS.chooseFolder }));
+    });
+
+    expect(await screen.findByText("Saved 39 chats to /home/me/Documents/harnessUI chats 2026-12-15.")).toBeTruthy();
+    expect(screen.getByText("These could not be saved: Trip plans.")).toBeTruthy();
+  });
+
+  it("shows the progress while all chats are exported", async () => {
+    dialogOpenMock.mockResolvedValue("/home/me/Documents");
+    let resolveExport!: (v: unknown) => void;
+    exportAllChatsMock.mockReturnValue(
+      new Promise((resolve) => {
+        resolveExport = resolve;
+      }),
+    );
+
+    await open("general");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: EXPORT_WORDS.exportAll }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: EXPORT_WORDS.chooseFolder }));
+    });
+
+    await act(async () => {
+      progressHandler?.({ done: 12, total: 40 });
+    });
+
+    expect(await screen.findByText("Saving chats: 12 of 40")).toBeTruthy();
+    expect((screen.getByRole("button", { name: EXPORT_WORDS.exportAll }) as HTMLButtonElement).disabled).toBe(true);
+
+    await act(async () => {
+      resolveExport({ folder: "/home/me/Documents/harnessUI chats 2026-12-15", saved: 40, failed: [] });
+    });
+    expect(await screen.findByText("Saved 40 chats to /home/me/Documents/harnessUI chats 2026-12-15.")).toBeTruthy();
+  });
+
+  it("shows the running export or its result again when Settings is reopened", async () => {
+    useExportAll.setState({
+      running: true,
+      progress: { done: 30, total: 40 },
+      report: null,
+      error: null,
+    });
+    const { rerender } = render(<SettingsDialog open onOpenChange={() => {}} initialTab="general" />);
+    expect(screen.getByText("Saving chats: 30 of 40")).toBeTruthy();
+
+    // Close and reopen while still running.
+    rerender(<SettingsDialog open={false} onOpenChange={() => {}} initialTab="general" />);
+    rerender(<SettingsDialog open onOpenChange={() => {}} initialTab="general" />);
+    expect(screen.getByText("Saving chats: 30 of 40")).toBeTruthy();
+
+    // Finish, close and reopen: shows saved line and failed titles.
+    await act(async () => {
+      useExportAll.setState({
+        running: false,
+        progress: null,
+        report: {
+          folder: "/home/me/Documents/harnessUI chats 2026-12-15",
+          saved: 39,
+          failed: [{ chatId: 7, title: "Trip plans" }],
+        },
+        error: null,
+      });
+    });
+    rerender(<SettingsDialog open={false} onOpenChange={() => {}} initialTab="general" />);
+    rerender(<SettingsDialog open onOpenChange={() => {}} initialTab="general" />);
+    expect(screen.getByText("Saved 39 chats to /home/me/Documents/harnessUI chats 2026-12-15.")).toBeTruthy();
+    expect(screen.getByText("These could not be saved: Trip plans.")).toBeTruthy();
   });
 });

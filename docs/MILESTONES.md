@@ -344,3 +344,20 @@ Automated: `e2e/scripted_agent.py` check `subagent` (fresh context, the helper's
 
 **Dependencies:** none new (`zip`, already used for skills, is now also used by the browser crate).
 
+---
+
+## 0.5.0 Export — Save and print chats
+
+**Works:** *More → Export chat…* in any chat exports the current branch as Markdown (with a `<name> files` folder when attached files and artifacts are included), a self-contained offline `.html` web page (with embedded `data:` pictures, strict `default-src 'none'` CSP, and escaped HTML), or PDF (via a hidden sandboxed iframe and the `harnessui-export-print` Trusted Types policy on Windows/Linux, falling back to the system browser; opening the system browser directly on macOS). *Settings → General → Your chats and data → Export all chats…* exports every chat (including archived chats) into a dated folder with live progress and a summary of any chat that could not be saved.
+
+Automated: 19 Rust unit tests in `src-tauri/src/chat_export_tests.rs`, `commands_list_matches_capabilities`, and Vitest suites for `ExportChatDialog`, `printPage`, `chatExport`, `trustedTypes` (`srcdoc`), `SettingsDialog`, `ChatView`, `ipc`, and `words`.
+
+**Manual test — both machines:**
+1. Open a chat with a picture attachment, a code block, a web citation `[1]`, thinking, and a tool call. Open *More → Export chat…*, save as **Markdown**, and confirm the `.md` file opens cleanly and its `<name> files` folder holds the attachment.
+2. Export the same chat as **Web page** (`.html`), disconnect from the internet, and open it in a browser: verify the picture renders, code blocks show their language, `[1]` jumps to the source list, and light/dark mode follows the OS.
+3. Choose **PDF**: on Windows, confirm the system print dialog opens and *Save as PDF* produces a clean document; on macOS, confirm the default browser opens the page from `~/Library/Caches/<identifier>/exports` and *File → Print → Save as PDF* works.
+4. Open *Settings → General → Your chats and data → Export all chats…*, choose a folder, and confirm all chats are written into a `harnessUI chats YYYY-MM-DD` folder with progress shown while running.
+
+**Dependencies:** `pulldown-cmark` 0.13 (`default-features = false, features = ["html"]`), pure Rust Markdown-to-HTML parser.
+
+

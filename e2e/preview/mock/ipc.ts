@@ -944,6 +944,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       state.local = { ...state.local, installed: state.local.installed.filter((m) => m.id !== a.genModelId) };
       return null;
     case "plugin:dialog|open":
+      if (a.options?.directory) return "/home/me/Documents";
       // *Make a voice* asks for recordings (its filter names WAV): two, one unreadable.
       if (JSON.stringify(a.options?.filters ?? []).includes('"wav"')) {
         return ["/home/me/Recordings/mira-reading.wav", "/home/me/Recordings/voice-memo.ogg"];
@@ -1152,8 +1153,43 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "voice_clip_save_as":
       return null;
     // *Save as…* and *Copy text*: the save dialog answers a path, and the clipboard takes the text.
-    case "plugin:dialog|save":
+    case "plugin:dialog|save": {
+      const filters = JSON.stringify(a.options?.filters ?? []);
+      const defaultPath = typeof a.options?.defaultPath === "string" ? a.options.defaultPath : null;
+      if (filters.includes('"md"')) {
+        return `/home/me/Documents/${defaultPath ?? "Refactor the download queue.md"}`;
+      }
+      if (filters.includes('"html"')) {
+        return `/home/me/Documents/${defaultPath ?? "Refactor the download queue.html"}`;
+      }
       return "/home/me/Music/Chapter one.wav";
+    }
+    case "export_chat":
+      return String(a.path ?? "/home/me/Documents/Refactor the download queue.md");
+    case "export_chat_html":
+      return (
+        '<!DOCTYPE html>\n<html lang="en">\n<meta charset="utf-8">\n' +
+        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'">\n' +
+        '<meta name="referrer" content="no-referrer">\n<title>Exported chat</title><body><main><h1>Exported chat</h1></main></body></html>\n'
+      );
+    case "open_export_in_browser":
+      return null;
+    case "export_all_chats": {
+      const slow = new URLSearchParams(location.search).get("export") === "slow";
+      if (slow) {
+        void emit("export-progress", { done: 12, total: 40 });
+        return await new Promise(() => undefined);
+      }
+      for (let done = 0; done <= 40; done += 10) {
+        void emit("export-progress", { done, total: 40 });
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      return {
+        folder: "/home/me/Documents/harnessUI chats 2026-12-10",
+        saved: 39,
+        failed: [{ chatId: 7, title: "Trip plans" }],
+      };
+    }
     case "plugin:clipboard-manager|write_text":
       return null;
     case "voice_speak": {

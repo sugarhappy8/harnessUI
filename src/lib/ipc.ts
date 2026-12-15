@@ -60,7 +60,14 @@ import type {
   ShareSetup,
   ShareStatus,
 } from "./types";
-import type { UndoReport } from "./types";
+import type {
+  ExportAllReport,
+  ExportFormat,
+  ExportOptions,
+  ExportProgress,
+  ExportWords,
+  UndoReport,
+} from "./types";
 
 export interface AppInfo {
   name: string;
@@ -153,6 +160,32 @@ export const killCommand = (chatId: number, callId: string) => invoke<boolean>("
  *  written now (null: none). */
 export function onTurnRunning(handler: (chatId: number | null) => void): Promise<UnlistenFn> {
   return listen<number | null>("turn-running", (e) => handler(e.payload));
+}
+
+// Chat export (0.5.0 C2.1)
+export const exportChat = (
+  chatId: number,
+  format: ExportFormat,
+  options: ExportOptions,
+  words: ExportWords,
+  path: string,
+) => invoke<string>("export_chat", { chatId, format, options, words, path });
+
+export const exportChatHtml = (chatId: number, options: ExportOptions, words: ExportWords) =>
+  invoke<string>("export_chat_html", { chatId, options, words });
+
+export const exportAllChats = (
+  format: ExportFormat,
+  options: ExportOptions,
+  words: ExportWords,
+  folder: string,
+) => invoke<ExportAllReport>("export_all_chats", { format, options, words, folder });
+
+export const openExportInBrowser = (chatId: number, options: ExportOptions, words: ExportWords) =>
+  invoke<void>("open_export_in_browser", { chatId, options, words });
+
+export function onExportProgress(handler: (progress: ExportProgress) => void): Promise<UnlistenFn> {
+  return listen<ExportProgress>("export-progress", (e) => handler(e.payload));
 }
 
 // Mentions

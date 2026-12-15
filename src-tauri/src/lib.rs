@@ -10,6 +10,7 @@ mod attention;
 mod browser_cmd;
 mod carry_over;
 mod chat;
+mod chat_export;
 mod checkpoints;
 mod children;
 mod commands;
@@ -492,6 +493,10 @@ pub fn run() {
             dictate::commands::dictate_remove,
             dictate::commands::dictate_transcribe,
             dictate::commands::dictate_cancel,
+            chat_export::export_chat,
+            chat_export::export_chat_html,
+            chat_export::export_all_chats,
+            chat_export::open_export_in_browser,
         ])
         .setup(|app| {
             let handle = app.handle().clone();

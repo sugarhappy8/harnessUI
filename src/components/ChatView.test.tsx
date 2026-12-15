@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ChatDetail, ErrorInfo, MessageDto, ModelOption, RuntimeStatus, ToolCallDto } from "../lib/types";
 import { CHAT_WORDS, TOOLS_REFUSED } from "../lib/words";
+import { stubMeasure } from "../lib/testing/measure";
 import { HEADER_CONTROL } from "./ui/styles";
 
 // The header's own components talk to the backend; the chat's layout is what is tested here.
@@ -1586,5 +1587,45 @@ describe("the line about tools a model's server turned down (0.5.0 A7)", () => {
     expect(screen.getAllByRole("tooltip")[0]!.textContent).toBe(
       "Show chats (Ctrl+B). The Panel closes to make room.",
     );
+  });
+
+  it("More has Export chat… in both layouts", async () => {
+    const measure = stubMeasure(1100);
+    try {
+      const chat = {
+        id: 1,
+        title: "Trip plans",
+        modelRef: "local:/models/a.gguf",
+        systemPrompt: null,
+        leafMessageId: 2,
+        createdAt: 0,
+        updatedAt: 0,
+        thinking: false,
+        workingFolder: null,
+      };
+      useApp.setState({
+        detail: { chat, messages: [message(1, "user", "hi"), message(2, "assistant", "hello")], summary: null },
+      });
+
+      for (const width of [1100, 700]) {
+        measure.setWidth(width);
+        const { unmount } = render(
+          <UiProviders>
+            <ChatView />
+          </UiProviders>,
+        );
+        await act(async () => {
+          fireEvent.pointerDown(screen.getByRole("button", { name: "More for this chat" }), { button: 0, ctrlKey: false });
+        });
+        const item = await screen.findByRole("menuitem", { name: "Export chat…" });
+        await act(async () => {
+          fireEvent.click(item);
+        });
+        expect(await screen.findByRole("heading", { name: "Export this chat" })).toBeTruthy();
+        unmount();
+      }
+    } finally {
+      measure.restore();
+    }
   });
 });

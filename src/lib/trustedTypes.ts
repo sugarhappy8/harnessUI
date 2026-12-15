@@ -1,12 +1,14 @@
-// The app's one Trusted Types policy (0.2.1: the blank window of 0.2.0).
+// The app's default Trusted Types policy (0.2.1: the blank window of 0.2.0). A second, named
+// policy (`harnessui-export-print` in src/lib/printPage.ts, 0.5.0 C2.2) accepts only offline
+// exported chat pages starting with the app's fixed CSP head, for printing to PDF.
 //
 // The Content-Security-Policy in src-tauri/tauri.conf.json ends with
 // `require-trusted-types-for 'script'`. Chromium (WebView2 on Windows) enforces it: writing a
-// plain string to an HTML sink such as `innerHTML` throws. The app writes none itself, but Radix
-// Select draws its list's viewport with a fixed `<style>` through React's
-// `dangerouslySetInnerHTML`, which React writes with `innerHTML`. Refused, that throw unmounted
-// the whole app in 0.2.0 as soon as any Studio menu was drawn (a model with more than one type,
-// Studio's settings), and the window went blank.
+// plain string to an HTML sink such as `innerHTML` or `iframe.srcdoc` throws. The app writes none
+// itself except the print page through its named policy, and Radix Select draws its list's
+// viewport with a fixed `<style>` through React's `dangerouslySetInnerHTML`, which React writes
+// with `innerHTML`. Refused, that throw unmounted the whole app in 0.2.0 as soon as any Studio
+// menu was drawn (a model with more than one type, Studio's settings), and the window went blank.
 //
 // The `default` policy below lets exactly the library's fixed strings through, and refuses
 // every other string as before, so the rule keeps guarding the page. It makes no scripts or

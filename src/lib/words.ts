@@ -4325,3 +4325,53 @@ export const HEADER = {
   },
 } as const;
 
+/** [0.5.0 C2] Export a chat and export all chats (step 1). The `file` words are written into the
+ *  exported files; the app sends them to chat_export.rs with each export. */
+export const EXPORT_WORDS = {
+  menuItem: "Export chat…",
+  title: "Export this chat",
+  titleAll: "Export all chats",
+  format: "Format",
+  markdown: "Markdown",
+  markdownHint: "A text file that most apps open.",
+  webPage: "Web page",
+  webPageHint: "One file that opens in any browser, without the internet.",
+  pdf: "PDF",
+  pdfHint: "Opens the page so you can print it. Choose Save as PDF there.",
+  attachments: "Include attached files and artifacts",
+  reasoning: "Include the model's thinking",
+  tools: "Include tool details",
+  toolsHint: "One line for each tool the model used.",
+  export: "Export…",
+  chooseFolder: "Choose a folder…",
+  cancel: "Cancel",
+  close: "Close",
+  saved: (path: string) => `Saved to ${path}`,
+  browserOpened: "Your browser opened the chat. Print it from there to save a PDF.",
+  sectionTitle: "Your chats and data",
+  exportAll: "Export all chats…",
+  exportAllHint: "Saves every chat as a file you can open anywhere.",
+  exportingAll: (done: number, total: number) => `Saving chats: ${done} of ${total}`,
+  exportedAll: (n: number, folder: string) =>
+    n === 1 ? `Saved 1 chat to ${folder}.` : `Saved ${n} chats to ${folder}.`,
+  exportAllFailed: (titles: string) => `These could not be saved: ${titles}.`,
+  andMore: (n: number) => `and ${n} more`,
+  noChats: "There are no chats to export yet.",
+  file: {
+    you: "You",
+    assistant: "Assistant",
+    thinking: "Thinking",
+    tool: "Tool",
+    sources: "Sources",
+    artifacts: "Artifacts",
+    model: "Model:",
+    started: "Started",
+    attached: "Attached:",
+    notKept: "(no longer kept)",
+    pictureTooBig: "Picture left out (too big):",
+    appFolder: "(the app's folder)",
+    untitled: "Chat",
+    allFolder: "harnessUI chats",
+  },
+} as const;
+

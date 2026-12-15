@@ -9,6 +9,7 @@ const htmlSinks = [
   { property: "innerHTML", message: "Never assign HTML strings; render React elements." },
   { property: "outerHTML", message: "Never assign HTML strings; render React elements." },
   { property: "insertAdjacentHTML", message: "Never insert HTML strings." },
+  { property: "srcdoc", message: "Never assign HTML strings; render React elements." },
 ];
 
 // In the app tauri-plugin-dialog replaces window.confirm with an async function and

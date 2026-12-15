@@ -8,12 +8,14 @@ import * as ipc from "../lib/ipc";
 import type { AppInfo } from "../lib/ipc";
 import type { FirstRunInfo, UpdateStatus } from "../lib/types";
 import { APP_NAME } from "../lib/app";
-import { STUDIO_NAV, TEXT_SIZE, updateLine, VOICE_NAV } from "../lib/words";
+import { failedTitles, useExportAll } from "../lib/chatExport";
+import { EXPORT_WORDS, STUDIO_NAV, TEXT_SIZE, updateLine, VOICE_NAV } from "../lib/words";
 import { toErrorInfo, turnChatId, useApp } from "../store/app";
 import { listenInEffect } from "../lib/listen";
 import { PanelBoundary } from "./CrashNotice";
 import { askBeforeChange, backendWhenIdle, runChange } from "../store/modelChange";
 import { ErrorBanner } from "./ErrorBanner";
+import { ExportChatDialog } from "./ExportChatDialog";
 import { visibleLines, visiblePath } from "./FolderChip";
 import { AuditLogView, PermissionsSettings } from "./PermissionsSettings";
 import { McpSettings } from "./McpSettings";
@@ -32,6 +34,7 @@ import { Notifications } from "./settings/Notifications";
 import { SameCallLimit } from "./settings/SameCallLimit";
 import { StudioSettings } from "./settings/StudioSettings";
 import { VoiceSettings } from "./settings/VoiceSettings";
+import { SECONDARY_BUTTON } from "./studio/styles";
 import type { DiagnosticsReport, ErrorInfo } from "../lib/types";
 
 const THEMES: { value: ThemeChoice; label: string }[] = [
@@ -130,6 +133,7 @@ function General() {
           THIRD-PARTY-NOTICES.md next to the app.
         </p>
       </section>
+      {ipc.isTauri() && <YourChatsAndData />}
       {ipc.isTauri() && <StepsPerTurn />}
       {ipc.isTauri() && <SameCallLimit />}
       {ipc.isTauri() && <Notifications />}
@@ -137,6 +141,63 @@ function General() {
       {ipc.isTauri() && <Updates />}
       {ipc.isTauri() && <ModelCatalog />}
     </div>
+  );
+}
+
+/**
+ * [0.5.0 C2.2] Export all chats (and room for later backup/restore rows) in Settings -> General.
+ * Kept in its own component with the export row first so later data actions add below it cleanly.
+ */
+function YourChatsAndData() {
+  const [open, setOpen] = useState(false);
+  const running = useExportAll((s) => s.running);
+  const progress = useExportAll((s) => s.progress);
+  const report = useExportAll((s) => s.report);
+  const error = useExportAll((s) => s.error);
+  const start = useExportAll((s) => s.start);
+  const clearError = useExportAll((s) => s.clearError);
+
+  return (
+    <section aria-label={EXPORT_WORDS.sectionTitle} className="space-y-2">
+      <h3 className="text-sm font-medium">{EXPORT_WORDS.sectionTitle}</h3>
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={running}
+            onClick={() => setOpen(true)}
+            className={SECONDARY_BUTTON}
+          >
+            {EXPORT_WORDS.exportAll}
+          </button>
+          <span className="min-w-0 text-xs text-fg-muted">{EXPORT_WORDS.exportAllHint}</span>
+        </div>
+        {running && progress && (
+          <p role="status" className="text-xs text-fg-muted tabular-nums">
+            {EXPORT_WORDS.exportingAll(progress.done, progress.total)}
+          </p>
+        )}
+        {!running && report && (
+          <div role="status" className="space-y-1 text-xs text-fg-muted break-words">
+            <p>
+              {report.saved === 0 && report.failed.length === 0
+                ? EXPORT_WORDS.noChats
+                : EXPORT_WORDS.exportedAll(report.saved, report.folder)}
+            </p>
+            {report.failed.length > 0 && (
+              <p className="text-danger">{EXPORT_WORDS.exportAllFailed(failedTitles(report.failed))}</p>
+            )}
+          </div>
+        )}
+        {error && <ErrorBanner error={error} onDismiss={clearError} />}
+      </div>
+      <ExportChatDialog
+        mode="all"
+        open={open}
+        onOpenChange={setOpen}
+        onStartAll={(format, options, folder) => void start(format, options, folder)}
+      />
+    </section>
   );
 }
 

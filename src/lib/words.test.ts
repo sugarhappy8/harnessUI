@@ -2470,3 +2470,33 @@ describe("the message box's words (0.5.0 B4)", () => {
     }
   });
 });
+
+describe("[0.5.0 C2] the export words", () => {
+  it("contains no Ctrl+ and every file label is non-empty and within 200 characters", async () => {
+    const { EXPORT_WORDS } = await import("./words");
+    for (const v of Object.values(EXPORT_WORDS)) {
+      if (typeof v === "string") {
+        expect(v).not.toContain("Ctrl+");
+      }
+    }
+    for (const [k, label] of Object.entries(EXPORT_WORDS.file)) {
+      expect(label.length, `file.${k}`).toBeGreaterThan(0);
+      expect(label.length, `file.${k}`).toBeLessThanOrEqual(200);
+      expect(label, `file.${k}`).not.toContain("Ctrl+");
+    }
+  });
+
+  it("reads plainly for 1, 2, and many chats, failed titles, and saved paths", async () => {
+    const { EXPORT_WORDS } = await import("./words");
+    expect(EXPORT_WORDS.exportingAll(1, 1)).toBe("Saving chats: 1 of 1");
+    expect(EXPORT_WORDS.exportingAll(12, 40)).toBe("Saving chats: 12 of 40");
+    expect(EXPORT_WORDS.exportedAll(1, "/tmp/chats")).toBe("Saved 1 chat to /tmp/chats.");
+    expect(EXPORT_WORDS.exportedAll(2, "/tmp/chats")).toBe("Saved 2 chats to /tmp/chats.");
+    expect(EXPORT_WORDS.exportedAll(40, "/tmp/chats")).toBe("Saved 40 chats to /tmp/chats.");
+    expect(EXPORT_WORDS.exportAllFailed("Trip plans")).toBe("These could not be saved: Trip plans.");
+    expect(EXPORT_WORDS.exportAllFailed("Trip plans, Old notes")).toBe(
+      "These could not be saved: Trip plans, Old notes.",
+    );
+    expect(EXPORT_WORDS.saved("/tmp/chat.md")).toBe("Saved to /tmp/chat.md");
+  });
+});

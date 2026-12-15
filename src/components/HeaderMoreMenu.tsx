@@ -13,8 +13,9 @@ export type HeaderMoreItem = "tools" | "folder" | "thinking" | "systemPrompt" | 
 
 const ALL_ITEMS: readonly HeaderMoreItem[] = ["tools", "folder", "thinking", "systemPrompt", "panel", "usage"];
 
-const ITEM =
+export const MORE_MENU_ITEM =
   "flex cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[highlighted]:bg-bg-muted";
+const ITEM = MORE_MENU_ITEM;
 
 export function HeaderMoreMenu(props: {
   chatId: number;
@@ -75,11 +76,14 @@ export function HeaderMoreMenu(props: {
           sideOffset={4}
           onCloseAutoFocus={(e) => {
             const action = pending.current;
-            if (action === null) return;
-            pending.current = null;
-            e.preventDefault();
-            if (action === "tools") openToolsPanel();
-            else if (action === "prompt") onSystemPrompt();
+            if (action !== null) {
+              pending.current = null;
+              e.preventDefault();
+              if (action === "tools") openToolsPanel();
+              else if (action === "prompt") onSystemPrompt();
+              return;
+            }
+            if (document.querySelector('[role="dialog"]')) e.preventDefault();
           }}
           className="z-50 w-72 max-w-[92vw] rounded-xl border border-border bg-surface p-1.5 text-sm shadow-pop"
         >

@@ -134,4 +134,42 @@ describe("the app's Trusted Types policy", () => {
       tt.stop();
     }
   });
+
+  it("refuses a plain string set on an iframe's srcdoc", () => {
+    const tt = enforceTrustedTypes();
+    const before = tt.violations.length;
+    try {
+      const frame = document.createElement("iframe");
+      /* eslint-disable no-restricted-properties -- the test checks this write is refused. */
+      expect(() => (frame.srcdoc = "<p>plain</p>")).toThrow(TypeError);
+      expect(frame.srcdoc).toBe("");
+      /* eslint-enable no-restricted-properties */
+      // Clear any violation recorded when no default policy was installed yet.
+      tt.violations.length = before;
+    } finally {
+      tt.stop();
+    }
+  });
+
+  it("accepts on srcdoc only what a policy's createHTML returned", () => {
+    const tt = enforceTrustedTypes();
+    const before = tt.violations.length;
+    try {
+      const g = globalThis as unknown as {
+        trustedTypes: { createPolicy(name: string, rules: { createHTML: (s: string) => string }): { createHTML: (s: string) => string } };
+      };
+      const policy = g.trustedTypes.createPolicy("test-srcdoc-policy", { createHTML: (s) => s });
+      const frame = document.createElement("iframe");
+      const fakeObj = { toString: () => "<p>fake</p>" } as unknown as string;
+      /* eslint-disable no-restricted-properties -- the test checks srcdoc enforcement. */
+      expect(() => (frame.srcdoc = fakeObj)).toThrow(TypeError);
+      tt.violations.length = before;
+      frame.srcdoc = policy.createHTML("<p>trusted</p>");
+      expect(frame.srcdoc).toBe("<p>trusted</p>");
+      /* eslint-enable no-restricted-properties */
+      expect(tt.violations.slice(before)).toEqual([]);
+    } finally {
+      tt.stop();
+    }
+  });
 });

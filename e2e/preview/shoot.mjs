@@ -2005,6 +2005,106 @@ for (const size of TALK_SIZES) {
 }
 for (const screen of SCREENS) if (screen.id.startsWith("d11-")) NOT_STUDIO.add(screen.id);
 
+// [0.5.0 C2.2] Chat export screens: More -> Export chat…, Export this chat, PDF browser fallback on
+// Mac, and Settings -> General -> Your chats and data (idle, running with ?export=slow, done).
+for (const size of TALK_SIZES) {
+  SCREENS.push({
+    id: `c2-header-${size.tag}`,
+    name: `c2-header-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 500);
+      await page.getByRole("button", { name: "More for this chat" }).click();
+      await settle(page, 300);
+    },
+  });
+  SCREENS.push({
+    id: `c2-export-${size.tag}`,
+    name: `c2-export-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 500);
+      await page.getByRole("button", { name: "More for this chat" }).click();
+      await settle(page, 250);
+      await page.getByRole("menuitem", { name: "Export chat…" }).click();
+      await settle(page, 350);
+    },
+  });
+  SCREENS.push({
+    id: `c2-export-pdf-${size.tag}`,
+    name: `c2-export-pdf-${size.tag}`,
+    viewport: size.viewport,
+    platform: "MacIntel",
+    run: async (page) => {
+      await open(page, "");
+      await openChat(page, "Refactor the download queue");
+      await settle(page, 500);
+      await page.getByRole("button", { name: "More for this chat" }).click();
+      await settle(page, 250);
+      await page.getByRole("menuitem", { name: "Export chat…" }).click();
+      await settle(page, 300);
+      await page.getByRole("radio", { name: /^PDF/ }).click();
+      await page.getByRole("button", { name: "Export…" }).click();
+      await settle(page, 400);
+    },
+  });
+  SCREENS.push({
+    id: `c2-data-${size.tag}`,
+    name: `c2-data-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "");
+      await openAppSettings(page);
+      await settle(page, 400);
+      await page.getByRole("tab", { name: "General" }).click();
+      await settle(page, 300);
+      await page.locator('section[aria-label="Your chats and data"]').scrollIntoViewIfNeeded();
+      await settle(page, 300);
+    },
+  });
+  SCREENS.push({
+    id: `c2-data-running-${size.tag}`,
+    name: `c2-data-running-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "export=slow");
+      await openAppSettings(page);
+      await settle(page, 400);
+      await page.getByRole("tab", { name: "General" }).click();
+      await settle(page, 300);
+      await page.getByRole("button", { name: "Export all chats…" }).click();
+      await settle(page, 250);
+      await page.getByRole("button", { name: "Choose a folder…" }).click();
+      await settle(page, 800);
+      await page.locator('section[aria-label="Your chats and data"]').scrollIntoViewIfNeeded();
+      await settle(page, 250);
+    },
+  });
+  SCREENS.push({
+    id: `c2-data-done-${size.tag}`,
+    name: `c2-data-done-${size.tag}`,
+    viewport: size.viewport,
+    run: async (page) => {
+      await open(page, "");
+      await openAppSettings(page);
+      await settle(page, 400);
+      await page.getByRole("tab", { name: "General" }).click();
+      await settle(page, 300);
+      await page.getByRole("button", { name: "Export all chats…" }).click();
+      await settle(page, 250);
+      await page.getByRole("button", { name: "Choose a folder…" }).click();
+      await settle(page, 2400);
+      await page.locator('section[aria-label="Your chats and data"]').scrollIntoViewIfNeeded();
+      await settle(page, 250);
+    },
+  });
+}
+for (const screen of SCREENS) if (screen.id.startsWith("c2-")) NOT_STUDIO.add(screen.id);
+
 /** Sideways scroll and body share, read in the page. */
 const measure = (page) =>
   page.evaluate(() => {
