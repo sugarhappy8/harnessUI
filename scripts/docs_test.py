@@ -302,6 +302,9 @@ class OfflineCoverAsItIs(unittest.TestCase):
     def setUp(self):
         self.test = reverse_sentences()["13.6 test"]
         self.ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        e2e = WORKFLOWS / "e2e.yml"
+        if e2e.is_file():
+            self.ci += "\n" + e2e.read_text(encoding="utf-8")
 
     def test_n6_names_the_cover_that_exists(self):
         n6 = spec_bullet("docs/dev/0.0.6/item5-spec.md", "- **N6.")
@@ -2803,6 +2806,50 @@ class E2eReadmeDocs(unittest.TestCase):
         for name in scenarios:
             with self.subTest(name):
                 self.assertIn(name, readme, f"e2e/{name} is not named in e2e/README.md")
+
+
+class CiRunsConnectOffline(unittest.TestCase):
+    """0.6.0 (CN1.17-ci, E6.7, E7, E8, F7.1c): CI enforces net door, runs connect in a network namespace,
+    builds Apple silicon only on macOS, and wires e2e, catalog, and engine-coverage workflows."""
+
+    def test_ci_yml_runs_net_check_connect_namespace_and_apple_silicon(self):
+        ci = read(".github/workflows/ci.yml")
+        self.assertIn("bash scripts/check-net.sh", ci)
+        self.assertIn("python3 -I scripts/check_net_test.py", ci)
+        self.assertIn("ip link set lo multicast on", ci)
+        self.assertIn("cargo test -p connect -- --include-ignored", ci)
+        self.assertNotIn("intel-mac:", ci)
+        self.assertNotIn("universal-apple-darwin", ci)
+
+    def test_release_yml_uses_aarch64_dmg_while_keeping_stable_mac_name(self):
+        rel = read(".github/workflows/release.yml")
+        self.assertIn("STABLE_MAC: harnessUI-universal.dmg", rel)
+        self.assertIn("aarch64-apple-darwin", rel)
+        self.assertIn(r"_${v}_aarch64\.dmg$", rel)
+        self.assertNotIn("darwin-x86_64", rel)
+        self.assertNotIn("universal-apple-darwin", rel)
+
+    def test_e2e_catalog_and_engine_coverage_workflows_exist_and_pin_actions(self):
+        for wf in ("e2e.yml", "catalog.yml", "engine-coverage.yml"):
+            text = read(f".github/workflows/{wf}")
+            uses = re.findall(r"uses:\s*([^\s#]+)", text)
+            self.assertTrue(uses, f"{wf} should use pinned actions")
+            for ref in uses:
+                self.assertRegex(
+                    ref,
+                    r"@[0-9a-f]{40}$",
+                    f"{wf}: action {ref} must be pinned to a full 40-char commit SHA",
+                )
+        e2e = read(".github/workflows/e2e.yml")
+        self.assertIn("python3 -I e2e/run_set.py pr", e2e)
+        self.assertIn("unshare -rnm python3 -I e2e/m8_offline.py --namespace", e2e)
+        self.assertIn("python -I e2e/smoke_windows.py", e2e)
+        cat = read(".github/workflows/catalog.yml")
+        self.assertIn("scripts/catalog_test.py --shapes-only", cat)
+        cov = read(".github/workflows/engine-coverage.yml")
+        self.assertIn("issues: write", cov)
+        self.assertIn("actions: read", cov)
+        self.assertIn("scripts/engine_coverage.py", cov)
 
 
 if __name__ == "__main__":

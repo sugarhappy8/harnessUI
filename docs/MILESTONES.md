@@ -96,7 +96,7 @@ ROCm and CUDA backend packs downloaded on demand and verified by SHA-256.
 **Known issues:**
 - The catalog's entries are not yet marked tested on your machines, so first run never preselects one (run `scripts/catalog_test.py`, see below).
 - *Refresh catalog* (*Settings → General → Model catalog*) is disabled until the updater key exists. With the key, each release attaches the signed catalog.
-- CI does not run the catalog's template-shape and tool round-trip tests; `scripts/catalog_test.py` is run by hand.
+- Template shapes for every catalog chat model are checked in CI (`catalog.yml`, `scripts/catalog_test.py --shapes-only`, reading only GGUF headers) and a nightly sweep (`engine-coverage.yml`) tracks Hugging Face GGUF architectures against llama.cpp; full tool-call round-trip runs of `scripts/catalog_test.py` remain manual.
 - The bundled `llama-fit-params` is not run yet, so the fit verdict stays the estimate from the GGUF header even once the file is local.
 - The ROCm and CUDA license texts are not shown in the app before download or saved beside the pack; the dialog names the license and links to it.
 

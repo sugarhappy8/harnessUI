@@ -461,12 +461,13 @@ class DryRun(unittest.TestCase):
 
     def test_app_check_fails_an_app_with_an_entitlement_the_file_does_not_ask_for(self):
         signed = self.root / "signed.plist"
+        extra = "com.apple.security.cs.disable-library-validation"
         with signed.open("wb") as f:
-            plistlib.dump({MICROPHONE: True, "com.apple.security.device.camera": True}, f)
+            plistlib.dump({MICROPHONE: True, "com.apple.security.device.camera": True, extra: True}, f)
         os.environ["FAKE_ENTITLEMENTS"] = str(signed)
         with self.assertRaises(SystemExit) as raised:
             fetch_llama.check_macos_app(self.arm64_app())
-        self.assertIn("extra com.apple.security.device.camera", str(raised.exception))
+        self.assertIn(f"extra {extra}", str(raised.exception))
         self.assertNotIn("missing", str(raised.exception))
 
     def test_app_check_fails_an_app_whose_microphone_entitlement_is_off(self):

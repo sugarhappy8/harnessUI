@@ -1,0 +1,119 @@
+name: Engine coverage (nightly)
+
+on:
+  schedule:
+    # A minute that is not on the hour, and not the minute reverse.yml uses (03:41).
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: engine-coverage
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sweep:
+    name: Which Hugging Face chat models the pinned engine cannot open
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # Only this job may write issues or read previous workflow artifacts.
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that scripts/engine_coverage.py is present
+        id: guard
+        run: |
+          if [ -f scripts/engine_coverage.py ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::scripts/engine_coverage.py is not present on this branch; skipping."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Run engine coverage unit tests
+        if: steps.guard.outputs.present == 'true'
+        run: python3 -I scripts/engine_coverage_test.py
+      - name: Find the last good run, to compare with
+        id: last
+        if: steps.guard.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/engine-coverage.yml/runs?status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+      - name: Download that run's summary
+        if: steps.guard.outputs.present == 'true' && steps.last.outputs.id != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engine-coverage-summary
+          path: previous
+          run-id: ${{ steps.last.outputs.id }}
+          github-token: ${{ github.token }}
+      - name: Count the models the engine cannot open
+        id: sweep
+        if: steps.guard.outputs.present == 'true'
+        run: |
+          set +e
+          if [ -f previous/engine-coverage.json ]; then
+            python3 -I scripts/engine_coverage.py --out engine-coverage.json --compare previous/engine-coverage.json
+          else
+            python3 -I scripts/engine_coverage.py --out engine-coverage.json
+          fi
+          code=$?
+          set -e
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+      - name: Keep tonight's summary
+        if: always() && steps.guard.outputs.present == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-coverage-summary
+          path: engine-coverage.json
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Report summary and open or update the "Engine coverage" issue when a number grew
+        if: steps.guard.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SWEEP_CODE: ${{ steps.sweep.outputs.code }}
+        run: |
+          set -euo pipefail
+          if [ "$SWEEP_CODE" != "0" ] && [ "$SWEEP_CODE" != "3" ]; then
+            echo "::error::engine_coverage.py exited with unexpected status $SWEEP_CODE"
+            exit "$SWEEP_CODE"
+          fi
+          count() { jq -r --arg key "$2" '.[$key] | if type == "array" then length else . end' "$1"; }
+          unknown=$(count engine-coverage.json unknown_to_llama_cpp)
+          newer=$(count engine-coverage.json known_to_master_not_pinned)
+          unreadable=$(count engine-coverage.json unreadable)
+          {
+            echo "Unknown to llama.cpp itself: $unknown"
+            echo "Known to llama.cpp's newest code, not to the pinned engine: $newer"
+            echo "Unreadable repositories: $unreadable"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$SWEEP_CODE" != "3" ] || [ ! -f previous/engine-coverage.json ]; then
+            echo "No growth to report."
+            exit 0
+          fi
+          old_unknown=$(count previous/engine-coverage.json unknown_to_llama_cpp)
+          old_newer=$(count previous/engine-coverage.json known_to_master_not_pinned)
+          {
+            echo "The nightly count of Hugging Face chat models the pinned engine cannot open went up."
+            echo
+            echo "- Unknown to llama.cpp itself: $old_unknown, now $unknown."
+            echo "- Known to llama.cpp's newest code but not to the pinned engine: $old_newer, now $newer. A newer engine would open these."
+            echo
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } > issue.md
+          number=$(gh api -X GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f per_page=100 --jq '[.[] | select(.title == "Engine coverage" and (has("pull_request") | not))][0].number // empty')
+          if [ -n "$number" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$number" -F body=@issue.md > /dev/null
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues" -f title="Engine coverage" -F body=@issue.md > /dev/null
+          fi

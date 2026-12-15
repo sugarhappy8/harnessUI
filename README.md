@@ -168,6 +168,12 @@ npm run lint && npm run typecheck && npm test
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
 
+To verify every catalog chat model's template against the agent's message shapes without downloading full model weights (reads only GGUF headers via HTTP Range requests and caches `.jinja` files under `.cache/catalog-templates/`):
+
+```bash
+TEST_GGUF=.cache/models/Qwen3-0.6B-Q8_0.gguf python3 -I scripts/catalog_test.py --shapes-only --server .cache/llama-linux/llama-server
+```
+
 For development without an installer on Linux, unpack the pinned CPU build of `llama-server` (it goes to `.cache/llama-linux/`, and the script prints that path), then point the app at it (Voice's engine is the same program, so this covers Voice too):
 
 ```bash
