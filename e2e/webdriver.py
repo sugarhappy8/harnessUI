@@ -3,9 +3,87 @@ tauri-driver. See e2e/README.md."""
 
 import http.client
 import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def app_path(
+    env: dict[str, str] | None = None,
+    root: pathlib.Path = ROOT,
+    platform: str | None = None,
+) -> str:
+    """Returns the debug app path (`APP_BIN`, else `target/debug/app` or `app.exe` on Windows)."""
+    source = os.environ if env is None else env
+    explicit = source.get("APP_BIN", "").strip()
+    if explicit:
+        return explicit
+    plat = sys.platform if platform is None else platform
+    binary = "app.exe" if plat.startswith("win") else "app"
+    return str(root / "target" / "debug" / binary)
+
+
+def native_driver(
+    env: dict[str, str] | None = None,
+    platform: str | None = None,
+    which=shutil.which,
+) -> str:
+    """Finds the OS WebDriver binary for `tauri-driver --native-driver`."""
+    source = os.environ if env is None else env
+    plat = sys.platform if platform is None else platform
+    if plat.startswith("win"):
+        for key in ("MSEDGEDRIVER", "NATIVE_DRIVER"):
+            val = source.get(key, "").strip()
+            if val:
+                return val
+        found = which("msedgedriver.exe") or which("msedgedriver")
+        if found:
+            return found
+        for key in ("EDGEWEBDRIVER", "EdgeWebDriver"):
+            folder = source.get(key, "").strip()
+            if folder:
+                return str(pathlib.Path(folder) / "msedgedriver.exe")
+        return "msedgedriver.exe"
+    explicit = source.get("WEBKIT_WEBDRIVER", "").strip()
+    if explicit:
+        return explicit
+    return which("WebKitWebDriver") or "WebKitWebDriver"
+
+
+def tauri_capabilities(
+    application: str | None = None,
+    *,
+    env: dict[str, str] | None = None,
+    root: pathlib.Path = ROOT,
+    platform: str | None = None,
+) -> dict:
+    """Builds the WebDriver `alwaysMatch` capabilities naming the Tauri application."""
+    return {"tauri:options": {"application": application or app_path(env=env, root=root, platform=platform)}}
+
+
+def start_driver(
+    port: int,
+    env: dict[str, str],
+    log,
+    *,
+    native: str | None = None,
+    driver_bin: str | None = None,
+) -> subprocess.Popen:
+    """Starts `tauri-driver` on `port` wired to the OS native WebDriver."""
+    exe = driver_bin or shutil.which("tauri-driver") or ("tauri-driver.exe" if sys.platform.startswith("win") else "tauri-driver")
+    return subprocess.Popen(
+        [exe, "--port", str(port), "--native-driver", native or native_driver(env)],
+        env=env,
+        stdout=log,
+        stderr=subprocess.STDOUT,
+    )
 
 
 class WebDriverError(Exception):

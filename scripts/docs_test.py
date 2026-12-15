@@ -2787,5 +2787,23 @@ class ConnectDocs(unittest.TestCase):
             self.assertIn(f"\n{i}. ", checklist, f"missing threat row {i}")
 
 
+class E2eReadmeDocs(unittest.TestCase):
+    """0.6.0 (E7.1a): every scenario file in e2e/ is named in e2e/README.md."""
+
+    HELPERS = frozenset({"webdriver.py", "fake_rea.py", "dns_recorder.py", "run_set.py"})
+
+    def test_e2e_readme_names_every_scenario(self):
+        readme = read("e2e/README.md")
+        scenarios = sorted(
+            p.name
+            for p in (ROOT / "e2e").glob("*.py")
+            if p.name not in self.HELPERS and not p.name.endswith("_test.py")
+        )
+        self.assertTrue(scenarios, "e2e/ should contain scenario scripts")
+        for name in scenarios:
+            with self.subTest(name):
+                self.assertIn(name, readme, f"e2e/{name} is not named in e2e/README.md")
+
+
 if __name__ == "__main__":
     unittest.main()
