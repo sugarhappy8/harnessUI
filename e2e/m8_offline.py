@@ -57,23 +57,23 @@ GENERIC_PROMPT = "a paper boat on a pond, soft light"
 # Where the stand-in engine records its starts (e2e/fake_sd/sd-cli): `$HOME/fake-sd-record`.
 RECORD_FOLDER = "fake-sd-record"
 
-# Every tab of the settings dialog, in the order src/components/SettingsDialog.tsx shows them.
+# Every tab of the settings dialog, in the order src/components/settings/sections.ts shows them.
 SETTINGS_PAGES = [
     "General",
     "Local models",
-    "Reverse engineering",
-    "Other apps",
     "Endpoints",
+    "Hugging Face",
     "Studio",
     "Voice",
-    "Hugging Face",
-    "MCP servers",
-    "Skills",
-    "Git",
+    "Permissions",
     "Browser",
     "Computer use",
+    "Git",
     "Search",
-    "Permissions",
+    "MCP servers",
+    "Skills",
+    "Reverse engineering",
+    "Other apps",
     "Audit log",
     "Diagnostics",
 ]

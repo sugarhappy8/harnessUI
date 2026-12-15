@@ -15,6 +15,7 @@ const ipcMock = vi.hoisted(() => ({
   isTauri: vi.fn(() => true),
   onDownloadProgress: vi.fn<(h: (g: DownloadGroup) => void) => Promise<() => void>>(),
   listModelOptions: vi.fn<(chatModel?: string | null) => Promise<ModelOption[]>>(),
+  modelLoadInfo: vi.fn(async () => null),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
@@ -123,12 +124,13 @@ describe("ModelPicker: On this computer", () => {
     await act(async () => render(<ModelPicker />));
     await openMenu();
     const items = screen.getAllByRole("menuitem", { name: new RegExp(`^${NAME.replace(/\./g, "\\.")}`) });
-    expect(items.map((i) => i.textContent?.trim())).toEqual([
-      `${NAME} · Downloads\\models`,
-      `${NAME} · harnessUI\\models`,
-    ]);
-    // The hint is small text beside the name, and the full path is in the item's tooltip.
-    expect(screen.getByText("· Downloads\\models").className).toContain("text-xs");
+    expect(items).toHaveLength(2);
+    expect(items[0]?.textContent).toContain(NAME);
+    expect(items[0]?.textContent).toContain("Downloads\\models");
+    expect(items[1]?.textContent).toContain(NAME);
+    expect(items[1]?.textContent).toContain("harnessUI\\models");
+    // The hint sits on the small second line, and the full path is in the item's tooltip.
+    expect(screen.getByText("Downloads\\models").closest("[data-model-facts]")?.className).toContain("text-xs");
     expect(items[1]?.getAttribute("title")).toBe(`C:\\Users\\Me\\AppData\\Roaming\\harnessUI\\models\\${NAME}`);
     // Each gear says which copy it is for.
     expect(
@@ -146,7 +148,9 @@ describe("ModelPicker: On this computer", () => {
     await act(async () => render(<ModelPicker />));
     await openMenu();
     await act(async () => {
-      fireEvent.click(screen.getByRole("menuitem", { name: `${NAME} · harnessUI\\models` }));
+      fireEvent.click(
+        screen.getByRole("menuitem", { name: new RegExp(`^${NAME.replace(/\./g, "\\.")}.*harnessUI\\\\models`) }),
+      );
     });
     expect(pickModel).toHaveBeenCalledWith(COPIES[1]?.ref);
   });
@@ -163,7 +167,8 @@ describe("ModelPicker: On this computer", () => {
     await act(async () => render(<ModelPicker />));
     await openMenu();
     const item = screen.getByRole("menuitem", { name: /^x/ });
-    expect(item.textContent).toBe(" x\\u{202E}fug.gguf · <b>a</b>\\u{200B}/models");
+    expect(item.textContent).toContain("x\\u{202E}fug.gguf");
+    expect(item.textContent).toContain("<b>a</b>\\u{200B}/models");
     expect(item.querySelector("b")).toBeNull();
     expect(item.getAttribute("title")).toBe("/models/x\\u{202E}fug.gguf");
   });
@@ -179,7 +184,43 @@ describe("ModelPicker: On this computer", () => {
     await act(async () => render(<ModelPicker />));
     await openMenu();
     const item = screen.getByRole("menuitem", { name: /^bad/ });
-    expect(item.textContent).toBe(" bad\\u{202E}ledom\\u{2066}\\u{200B}");
+    expect(item.textContent).toBe("bad\\u{202E}ledom\\u{2066}\\u{200B}");
+  });
+
+  it("B11: groups endpoints under On your network and Online models (need the internet), with their icons", async () => {
+    const list: ModelOption[] = [
+      { ref: "local:/models/a.gguf", label: "a.gguf", source: "local", contextLength: null },
+      { ref: "provider:1:local-srv", label: "llama3.1:8b", source: "provider", contextLength: null, place: "thisComputer" },
+      { ref: "provider:2:lan-srv", label: "qwen-lan", source: "provider", contextLength: null, place: "localNetwork" },
+      { ref: "provider:3:cloud", label: "claude-sonnet", source: "provider", contextLength: null, place: "internet" },
+    ];
+    ipcMock.listModelOptions.mockResolvedValue(list);
+    await act(async () => render(<ModelPicker />));
+    await openMenu();
+    const menu = screen.getByRole("menu");
+    expect(menu.textContent).toContain("On this computer");
+    expect(menu.textContent).toContain("On your network");
+    expect(menu.textContent).toContain("Online models (need the internet)");
+    expect(menu.querySelectorAll("[data-group-icon='network']")).toHaveLength(2);
+    expect(menu.querySelectorAll("[data-group-icon='online']")).toHaveLength(1);
+    const networkIdx = menu.textContent!.indexOf("On your network");
+    const onlineIdx = menu.textContent!.indexOf("Online models (need the internet)");
+    expect(menu.textContent!.indexOf("llama3.1:8b")).toBeGreaterThan(networkIdx);
+    expect(menu.textContent!.indexOf("llama3.1:8b")).toBeLessThan(onlineIdx);
+    expect(menu.textContent!.indexOf("claude-sonnet")).toBeGreaterThan(onlineIdx);
+  });
+
+  it("B11: an endpoint with no place is listed as online", async () => {
+    const list: ModelOption[] = [
+      { ref: "provider:1:unknown", label: "mystery-model", source: "provider", contextLength: null },
+    ];
+    ipcMock.listModelOptions.mockResolvedValue(list);
+    await act(async () => render(<ModelPicker />));
+    await openMenu();
+    const menu = screen.getByRole("menu");
+    expect(menu.querySelector("[data-model-group='network']")).toBeNull();
+    expect(menu.querySelector("[data-model-group='online']")?.textContent).toBe("Online models (need the internet)");
+    expect(menu.querySelectorAll("[data-group-icon='online']")).toHaveLength(1);
   });
 
   it("stops at the window's edge and scrolls when the list is long", async () => {

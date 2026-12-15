@@ -324,6 +324,12 @@ export interface ModelOption {
   /** [0.3.0 F7] With `cantOpen`: why no update would change it (a speech or picture model, an
    *  early layout). Left out for a kind the runner has not learned yet. */
   cantOpenWhy?: CantOpenWhy;
+  /** [0.6.0 B11] Installed file size in bytes, shown on the model menu's second line. */
+  sizeBytes?: number;
+  /** [0.6.0 B11] Quantisation label from the installed file's GGUF summary. */
+  quant?: string;
+  /** [0.6.0 B11] Where an endpoint sits, by its address alone: near or internet. */
+  place?: "thisComputer" | "localNetwork" | "internet";
 }
 
 /**

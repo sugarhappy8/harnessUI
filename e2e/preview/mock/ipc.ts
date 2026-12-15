@@ -130,6 +130,12 @@ const artifacts = new URLSearchParams(location.search).get("artifacts") === "1";
  *  to load it. Left out, the loaded model is Qwen3-8B (`RUNTIME`). It only changes the answer of
  *  `runtime_status`. */
 const loadedFlag = new URLSearchParams(location.search).get("loaded");
+/** `?load=progress` (0.6.0 B6.2): starts unloaded and holds any load at 45% with a stage. */
+const loadFlag = new URLSearchParams(location.search).get("load");
+let previewRuntime =
+  loadFlag === "progress"
+    ? { ...RUNTIME, state: "stopped" as const, modelPath: null, modelName: null, progress: null, loadStage: null }
+    : null;
 /** `?modelsettings=1` (0.5.0 D1.1): Settings for this model has its facts (mock/modelSettings.ts), so
  *  the chat's model menu opens the panel with its Faster replies row, and Save and Reset to defaults
  *  keep and clear the choices. Left out, `model_load_info` answers `null`, as it always did. */
@@ -1418,7 +1424,22 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return `data:image/jpeg;base64,${btoa(binary)}`;
     }
     case "runtime_status":
-      return loadedFlag === "long" ? LOADED_LONG : RUNTIME;
+      return previewRuntime ?? (loadedFlag === "long" ? LOADED_LONG : RUNTIME);
+    case "load_local_model":
+      if (loadFlag === "progress") {
+        const path = String(a.path ?? "");
+        const opt = MODEL_OPTIONS.find((o) => o.ref === `local:${path}`);
+        previewRuntime = {
+          ...RUNTIME,
+          state: "starting" as const,
+          modelPath: path,
+          modelName: opt?.label ?? path.split("/").pop() ?? path,
+          progress: 0.45,
+          loadStage: { kind: "readingModel" as const },
+        };
+        void emit("runtime-status", previewRuntime);
+      }
+      return null;
     case "list_model_options":
       // [0.4.0] `?cantopen=1`: the first model is a catalog model and has its catalog's name.
       return cantOpen ? MODEL_OPTIONS.map((o, i) => (i === 0 ? { ...o, friendlyName: "Qwen3 8B" } : o)) : MODEL_OPTIONS;

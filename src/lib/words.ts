@@ -2074,6 +2074,22 @@ export const CHAT_WORDS = {
     /** [0.5.0 B3] The card's link: switch this chat to the model that is loaded. */
     useInstead: (name: string) => `Use ${name} instead`,
     continueHint: (name: string) => `Switches this chat to ${name} from now on. Nothing is loaded.`,
+    /** [0.6.0 B6] Shown in the card after Load it is pressed while the model loads. */
+    loadingTitle: (name: string) => `Loading ${name}`,
+    loadingPct: (pct: number) => `${pct}%`,
+  },
+  /** [0.6.0 B6] One short line beside the dots saying what the model is doing, and time left under the box. */
+  wait: {
+    loading: "Loading the model",
+    left: (s: number) => {
+      if (s < 60) return `About ${s} seconds left`;
+      const m = Math.round(s / 60);
+      return m === 1 ? "About 1 minute left" : `About ${m} minutes left`;
+    },
+    reading: "Reading your message",
+    toolOne: "Reading what the tool found",
+    toolMany: (n: number) => `Reading the results of ${n} tools`,
+    thinking: "Thinking",
   },
   /** [0.5.0 B3] The box's placeholder while the card above it shows: the card says which model
    *  and has Load it. */
@@ -3430,6 +3446,22 @@ export const REPO_PAGE = {
 
 /** The chat header's model button with nothing loaded and no chat open. */
 export const MODEL_PICKER = { choose: "Choose a model" } as const;
+
+/** [0.6.0 B11] Group headings and fact formatting in the chat's model menu. */
+export const MODEL_MENU = {
+  local: "On this computer",
+  network: "On your network",
+  online: "Online models (need the internet)",
+  facts: (parts: string[]) => parts.join(" · "),
+} as const;
+
+/** [0.6.0 B15] Settings' list of pages: headings, the search box and the small-window drop-down. */
+export const SETTINGS_NAV_WORDS = {
+  groups: { basics: "Basics", models: "Models and media", agent: "Agent tools", advanced: "Advanced" },
+  search: "Search settings",
+  noMatch: (q: string) => `Nothing in Settings matches "${q}".`,
+  sectionPicker: "Settings section",
+} as const;
 
 /** Every sentence the Voice section shows (design 6; each task of Voice adds its own here).
  *  Task W1: the section's shell and its first run. A download's own words (how far it got,

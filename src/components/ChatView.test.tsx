@@ -1624,8 +1624,148 @@ describe("the line about tools a model's server turned down (0.5.0 A7)", () => {
         expect(await screen.findByRole("heading", { name: "Export this chat" })).toBeTruthy();
         unmount();
       }
-    } finally {
+      } finally {
       measure.restore();
     }
+  });
+
+  it("B9: a call waiting for an answer shows only its approval card, not its tool card", () => {
+    const chat = {
+      id: 1,
+      title: "Approval test",
+      modelRef: "local:/models/a.gguf",
+      systemPrompt: null,
+      leafMessageId: 2,
+      createdAt: 0,
+      updatedAt: 0,
+      thinking: false,
+      workingFolder: null,
+    };
+    const call = { id: "call-1", name: "write_file", arguments: { path: "a.txt" }, recovered: false };
+    const assistant = { ...message(2, "assistant", ""), toolCalls: [call] };
+    useApp.setState({
+      activeChatId: 1,
+      detail: { chat, messages: [message(1, "user", "write a.txt"), assistant], summary: null },
+      generation: {
+        chatId: 1,
+        since: 1,
+        text: "",
+        reasoning: "",
+        tools: [
+          {
+            callId: "call-1",
+            name: "write_file",
+            arguments: call.arguments,
+            recovered: false,
+            status: "running",
+            decision: null,
+            text: "",
+            durationMs: null,
+            progress: "",
+          },
+        ],
+        notes: [],
+        step: 1,
+        promptTokens: null,
+        completionTokens: null,
+        tokensPerSecond: null,
+        contextUsed: null,
+        nCtx: null,
+      },
+      approvals: [
+        {
+          id: "req-1",
+          chatId: 1,
+          callId: "call-1",
+          server: "files",
+          tool: "write_file",
+          summary: "Create a.txt",
+          preview: "+hi",
+          card: "grantable",
+          reason: "normal",
+        },
+      ],
+    });
+    render(
+      <UiProviders>
+        <ChatView />
+      </UiProviders>,
+    );
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Write a file|write_file/ })).toBeNull();
+  });
+
+  it("B9: once answered, the tool card shows again with its status", () => {
+    const chat = {
+      id: 1,
+      title: "Approval test",
+      modelRef: "local:/models/a.gguf",
+      systemPrompt: null,
+      leafMessageId: 2,
+      createdAt: 0,
+      updatedAt: 0,
+      thinking: false,
+      workingFolder: null,
+    };
+    const call = { id: "call-1", name: "write_file", arguments: { path: "a.txt" }, recovered: false };
+    const assistant = { ...message(2, "assistant", ""), toolCalls: [call] };
+    const resultMsg = {
+      ...message(3, "tool", ""),
+      toolResult: { callId: "call-1", name: "write_file", status: "ok" as const, text: "saved", imageCount: 0 },
+    };
+    useApp.setState({
+      activeChatId: 1,
+      detail: { chat, messages: [message(1, "user", "write a.txt"), assistant, resultMsg], summary: null },
+      generation: null,
+      approvals: [],
+    });
+    render(
+      <UiProviders>
+        <ChatView />
+      </UiProviders>,
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByRole("button", { name: /Write a file|Wrote a file|write_file/i })).toBeTruthy();
+  });
+
+  it("B6: the dots carry the wait line as their name and show it beside them", () => {
+    const chat = {
+      id: 1,
+      title: "Wait test",
+      modelRef: "local:/models/a.gguf",
+      systemPrompt: null,
+      leafMessageId: 1,
+      createdAt: 0,
+      updatedAt: 0,
+      thinking: false,
+      workingFolder: null,
+    };
+    useApp.setState({
+      activeChatId: 1,
+      detail: { chat, messages: [message(1, "user", "hello")], summary: null },
+      generation: {
+        chatId: 1,
+        since: 1,
+        text: "",
+        reasoning: "",
+        tools: [],
+        notes: [],
+        step: 0,
+        promptTokens: null,
+        completionTokens: null,
+        tokensPerSecond: null,
+        contextUsed: null,
+        nCtx: null,
+      },
+      approvals: [],
+    });
+    render(
+      <UiProviders>
+        <ChatView />
+      </UiProviders>,
+    );
+    const status = screen.getByRole("status", { name: "Reading your message" });
+    expect(status.classList.contains("typing-dots")).toBe(true);
+    expect(document.querySelector("[data-wait-line]")?.textContent).toBe("Reading your message");
   });
 });

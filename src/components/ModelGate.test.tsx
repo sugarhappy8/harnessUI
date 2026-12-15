@@ -182,4 +182,37 @@ describe("ModelGate (0.5.0 B3.1, B3.2)", () => {
     expect(tipHost.tagName).toBe("BUTTON");
     expect(tipHost.getAttribute("title")).toBe(CHAT_WORDS.modelGate.continueHint(fullA));
   });
+
+  it("B6: after Load it, the card shows the load's stage and percent until the model is ready", async () => {
+    useApp.setState({ runtime: runtime("stopped", null), activeChatId: 1 });
+    const view = gate();
+    fireEvent.click(screen.getByRole("button", { name: "Load it" }));
+    // Switching before runtime enters starting: card stays without blinking.
+    view.rerender(<ModelGate modelRef={`local:${B}`} cantOpen={false} switching={true} />);
+    expect(document.querySelector("[data-gate-loading]")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Model for this chat" }).textContent).toContain("Loading b.gguf");
+
+    // Runtime enters starting with stage and progress.
+    useApp.setState({
+      runtime: { state: "starting", modelPath: B, progress: 0.45, loadStage: { kind: "readingModel" } } as RuntimeStatus,
+    });
+    view.rerender(<ModelGate modelRef={`local:${B}`} cantOpen={false} switching={false} />);
+    expect(document.querySelector("[data-gate-loading]")).toBeTruthy();
+    expect(document.querySelector("[data-gate-stage]")?.textContent).toContain("45%");
+    expect(document.querySelector("[data-gate-stage]")?.textContent).toContain("Reading the model file");
+
+    // Ready: card goes away.
+    useApp.setState({ runtime: runtime("ready", B) });
+    view.rerender(<ModelGate modelRef={`local:${B}`} cantOpen={false} switching={false} />);
+    expect(document.querySelector("[data-model-gate]")).toBeNull();
+  });
+
+  it("B6: a load started elsewhere does not bring the card back", () => {
+    useApp.setState({
+      runtime: { state: "starting", modelPath: B, progress: 0.45, loadStage: { kind: "readingModel" } } as RuntimeStatus,
+      activeChatId: 1,
+    });
+    gate();
+    expect(document.querySelector("[data-model-gate]")).toBeNull();
+  });
 });

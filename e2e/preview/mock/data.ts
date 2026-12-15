@@ -1230,11 +1230,55 @@ export const RUNTIME: RuntimeStatus = {
 };
 
 export const MODEL_OPTIONS: ModelOption[] = [
-  { ref: `local:${MODEL_PATH}`, label: "Qwen3-8B-Q4_K_M.gguf", source: "local", contextLength: 40960, recent: true },
-  { ref: `local:${OTHER_MODEL_PATH}`, label: "gemma-4-12b-it-Q4_K_M.gguf", source: "local", contextLength: 131072, recent: true },
-  { ref: `local:${LONG_MODEL_PATH}`, label: "Qwen3-Coder-Next-32B-Instruct-abliterated-uncensored-Q5_K_M.gguf", source: "local", contextLength: 262144 },
-  { ref: "provider:2:anthropic/claude-sonnet-4.5", label: "anthropic/claude-sonnet-4.5", source: "provider", contextLength: 200000 },
-  { ref: "provider:2:openai/gpt-5.1", label: "openai/gpt-5.1", source: "provider", contextLength: 400000 },
+  {
+    ref: `local:${MODEL_PATH}`,
+    label: "Qwen3-8B-Q4_K_M.gguf",
+    friendlyName: "Qwen3 8B",
+    source: "local",
+    contextLength: 40960,
+    recent: true,
+    quant: "Q4_K_M",
+    sizeBytes: 5_200_000_000,
+  },
+  {
+    ref: `local:${OTHER_MODEL_PATH}`,
+    label: "gemma-4-12b-it-Q4_K_M.gguf",
+    friendlyName: "Gemma 4 12B",
+    source: "local",
+    contextLength: 131072,
+    recent: true,
+    quant: "Q4_K_M",
+    sizeBytes: 7_800_000_000,
+  },
+  {
+    ref: `local:${LONG_MODEL_PATH}`,
+    label: "Qwen3-Coder-Next-32B-Instruct-abliterated-uncensored-Q5_K_M.gguf",
+    source: "local",
+    contextLength: 262144,
+    quant: "Q5_K_M",
+    sizeBytes: 22_100_000_000,
+  },
+  {
+    ref: "provider:1:llama3.1:8b",
+    label: "llama3.1:8b",
+    source: "provider",
+    contextLength: 131072,
+    place: "localNetwork",
+  },
+  {
+    ref: "provider:2:anthropic/claude-sonnet-4.5",
+    label: "anthropic/claude-sonnet-4.5",
+    source: "provider",
+    contextLength: 200000,
+    place: "internet",
+  },
+  {
+    ref: "provider:2:openai/gpt-5.1",
+    label: "openai/gpt-5.1",
+    source: "provider",
+    contextLength: 400000,
+    place: "internet",
+  },
 ];
 
 /** A chat as `get_chat` answers it. `thinking`: what the header's Thinking button last set for

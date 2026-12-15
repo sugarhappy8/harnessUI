@@ -8,10 +8,14 @@ globalThis.ResizeObserver ??= class {
   disconnect() {}
 } as unknown as typeof ResizeObserver;
 
-vi.mock("../lib/ipc", () => ({ isTauri: () => false }));
+const ipcMock = vi.hoisted(() => ({
+  isTauri: () => false,
+  modelLoadInfo: vi.fn(),
+}));
+vi.mock("../lib/ipc", () => ipcMock);
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 
-const { ModelPicker } = await import("./ModelPicker");
+const { ModelPicker, clearModelFitCache } = await import("./ModelPicker");
 const { useApp } = await import("../store/app");
 
 async function openMenu() {
@@ -408,5 +412,125 @@ describe("ModelPicker: a model this version can't open yet", () => {
     expect(asked).toHaveBeenCalledTimes(1);
     expect((asked.mock.calls[0]![0] as CustomEvent).detail).toBe("models");
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+});
+
+describe("ModelPicker: facts, fit cache and fixed width (0.6.0 B11)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearModelFitCache();
+    ipcMock.modelLoadInfo.mockReset();
+    useApp.setState({
+      detail: null,
+      pickModel: vi.fn(async () => undefined),
+      refreshModelOptions: async () => undefined,
+      modelOptions: [],
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    clearModelFitCache();
+    vi.useRealTimers();
+  });
+
+  const fitResponse = (verdict: "green" | "yellow" | "red", tooLarge = false) => ({
+    fit: verdict,
+    tooLarge,
+  });
+
+  it("B11: a local row's second line says Q4_K_M · 5.2 GB and the fit once read", async () => {
+    ipcMock.modelLoadInfo.mockResolvedValue(fitResponse("green"));
+    useApp.setState({
+      modelOptions: [
+        {
+          ref: "local:/models/qwen.gguf",
+          label: "qwen.gguf",
+          friendlyName: "Qwen3-8B",
+          source: "local",
+          contextLength: null,
+          quant: "Q4_K_M",
+          sizeBytes: 5_200_000_000,
+        },
+      ],
+    });
+    await openMenu();
+    await vi.waitFor(() => {
+      const facts = document.querySelector("[data-model-facts]");
+      expect(facts?.textContent).toContain("Q4_K_M · 5.2 GB");
+      expect(facts?.textContent).toContain("Fits");
+      expect(facts?.querySelector("[data-fit-pip='green']")).toBeTruthy();
+    });
+  });
+
+  it("B11: fits are read once when the menu opens and kept for 60 seconds", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(100_000));
+    ipcMock.modelLoadInfo.mockResolvedValue(fitResponse("yellow"));
+    useApp.setState({
+      modelOptions: [
+        {
+          ref: "local:/models/a.gguf",
+          label: "a.gguf",
+          source: "local",
+          contextLength: null,
+          quant: "Q4_K_M",
+          sizeBytes: 4_000_000_000,
+        },
+      ],
+    });
+    await openMenu();
+    expect(ipcMock.modelLoadInfo).toHaveBeenCalledTimes(1);
+
+    // Close and reopen within 60 s: cached, no second read.
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    });
+    vi.advanceTimersByTime(30_000);
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole("button", { name: "Model for this chat" }), { key: "Enter" });
+    });
+    expect(ipcMock.modelLoadInfo).toHaveBeenCalledTimes(1);
+
+    // Close and reopen after 60 s: cache expired, reads again.
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    });
+    vi.advanceTimersByTime(31_000);
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole("button", { name: "Model for this chat" }), { key: "Enter" });
+    });
+    expect(ipcMock.modelLoadInfo).toHaveBeenCalledTimes(2);
+  });
+
+  it("B11: no fit is read for a file this version can't open", async () => {
+    ipcMock.modelLoadInfo.mockResolvedValue(fitResponse("green"));
+    useApp.setState({
+      modelOptions: [
+        { ref: "local:/models/ok.gguf", label: "ok.gguf", source: "local", contextLength: null },
+        { ref: "local:/models/bad.gguf", label: "bad.gguf", source: "local", contextLength: null, cantOpen: true },
+      ],
+    });
+    await openMenu();
+    expect(ipcMock.modelLoadInfo).toHaveBeenCalledTimes(1);
+    expect(ipcMock.modelLoadInfo).toHaveBeenCalledWith("/models/ok.gguf");
+  });
+
+  it("B11: the menu is 22.5rem wide and a long name is cut in its middle with the full name as its title", async () => {
+    const longName = "Qwen3-Coder-Next-32B-Instruct-abliterated-uncensored-Q5_K_M.gguf";
+    ipcMock.modelLoadInfo.mockResolvedValue(fitResponse("red", true));
+    useApp.setState({
+      modelOptions: [{ ref: `local:/models/${longName}`, label: longName, source: "local", contextLength: null }],
+    });
+    await openMenu();
+    const menu = screen.getByRole("menu");
+    expect(menu.className).toContain("w-[22.5rem]");
+    expect(menu.className).toContain("max-w-[calc(100vw-1rem)]");
+    const cut = menu.querySelector("[data-cut='picker']") as HTMLElement;
+    expect(cut).toBeTruthy();
+    expect(cut.getAttribute("title")).toBe(longName);
+    const drawn = cut.querySelector('[aria-hidden="true"]:not([data-cut-sizer])') as HTMLElement;
+    expect(drawn.textContent).toContain("…");
+    expect(drawn.textContent).toMatch(/Q5_K_M\.gguf$/);
+    expect(cut.querySelector(".sr-only")?.textContent).toBe(longName);
   });
 });

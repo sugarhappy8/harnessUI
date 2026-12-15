@@ -43,6 +43,7 @@ import { useChatMode } from "../lib/approvalMode";
 import { HeaderMoreMenu, MORE_MENU_ITEM } from "./HeaderMoreMenu";
 import { CHAT_COLUMN } from "./chatStyles";
 import { setThinking } from "./chatThinking";
+import { toolsJustRun, waitLine } from "../lib/waitWords";
 import { AgainDialog, ReplyChangesRow } from "./ReplyChanges";
 
 // The chat's page since 0.3.0 Task C2: the section's grey page (`studio-page` on the root, as
@@ -959,8 +960,10 @@ export function ChatView(
                   status: r?.status ?? (busyHere && m.id > lastUserId ? "running" : "cancelled"),
                   text: r?.text ?? "",
                 };
-                const view = waiting && stored.status === "running" ? { ...stored, status: "waiting" } : stored;
-                return <ToolCallCard key={c.id} call={view} />;
+                // [0.6.0 B9.1] While an approval card is open for this call, hide the waiting tool
+                // card so the action shows once; once answered, its status moves on and it returns.
+                if (waiting && stored.status === "running") return null;
+                return <ToolCallCard key={c.id} call={stored} />;
               })}
               {detail && !busyHere && m.role === "assistant" && shown[i + 1]?.role !== "assistant" && (
                 <ReplyChangesUnder chatId={detail.chat.id} steps={messages.slice(0, hidden + i + 1)} busy={busy} />
@@ -975,16 +978,12 @@ export function ChatView(
               {!liveContinues && <ReplyAuthor modelRef={null} />}
               {live.tools
                 .filter((t) => !messages.some((m) => m.toolCalls.some((c) => c.id === t.callId)))
-                .map((t) => (
-                  <ToolCallCard
-                    key={t.callId}
-                    call={
-                      t.status === "running" && chatApprovals.some((a) => a.callId === t.callId)
-                        ? { ...t, status: "waiting" }
-                        : t
-                    }
-                  />
-                ))}
+                .map((t) =>
+                  // [0.6.0 B9.1] Same rule for live tool calls waiting on an open approval card.
+                  t.status === "running" && chatApprovals.some((a) => a.callId === t.callId) ? null : (
+                    <ToolCallCard key={t.callId} call={t} />
+                  ),
+                )}
               {live.reasoning && (
                 // The same look as a stored reply's thinking (MessageItem.tsx), open while written.
                 <details className="group/thinking rounded-xl border border-border bg-surface text-sm" open>
@@ -1001,13 +1000,26 @@ export function ChatView(
                 <LiveReply text={live.text} />
               ) : (
                 live.tools.every((t) => t.status !== "running") &&
-                chatApprovals.length === 0 && (
-                  <div className="typing-dots enter-fade" role="status" aria-label="The model is working">
-                    <span />
-                    <span />
-                    <span />
-                  </div>
-                )
+                chatApprovals.length === 0 && (() => {
+                  const waitText = waitLine({
+                    loading: false,
+                    secondsLeft: null,
+                    reasoning: Boolean(live.reasoning),
+                    toolsDone: toolsJustRun(detail?.messages ?? [], live.since ?? null, live.tools),
+                  });
+                  return (
+                    <div className="enter-fade flex items-center gap-2.5">
+                      <div className="typing-dots shrink-0" role="status" aria-label={waitText}>
+                        <span />
+                        <span />
+                        <span />
+                      </div>
+                      <span data-wait-line className="min-w-0 truncate text-meta">
+                        {waitText}
+                      </span>
+                    </div>
+                  );
+                })()
               )}
               {/* [0.3.0 W4] Read aloud as it is written: getting ready, Stop reading, or why not. */}
               <LiveReadAloud />

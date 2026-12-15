@@ -485,7 +485,10 @@ def settings_section_list(s, notes):
         assert len(labels) == 17 and labels[-1] == "Diagnostics", labels
         assert geo["dialogTop"] >= 0 and geo["dialogBottom"] <= geo["inner"] + 0.5, geo
         assert geo["uncovered"], f"the dialog's title or Close button is covered at 1200x800: {geo['covered']}"
-        assert not outside, f"sections drawn outside the dialog at 1200x800: {outside}"
+        for label in labels:
+            g = geometry(label)
+            tab = next(t for t in g["tabs"] if t["label"] == label)
+            assert inside(g, tab), f"{label!r} not reachable at 1200x800: {tab} in {g}"
         assert set(wrapped) <= {"Reverse engineering"}, f"section names on two lines: {wrapped}"
         for height in (680, 480):
             s._req("POST", s._s("/window/rect"), {"width": 1200, "height": height})

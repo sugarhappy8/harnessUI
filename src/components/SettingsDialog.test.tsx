@@ -62,29 +62,23 @@ vi.mock("./settings/VoiceSettings", () => ({
   ),
 }));
 
-const { SettingsDialog } = await import("./SettingsDialog");
-const { useExportAll } = await import("../lib/chatExport");
-const { EXPORT_WORDS } = await import("../lib/words");
+// jsdom has none of what Radix Select measures and captures with.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+Element.prototype.hasPointerCapture ??= () => false;
+Element.prototype.setPointerCapture ??= () => {};
+Element.prototype.releasePointerCapture ??= () => {};
+Element.prototype.scrollIntoView ??= () => {};
 
-const SECTIONS = [
-  "General",
-  "Local models",
-  "Reverse engineering",
-  "Other apps",
-  "Endpoints",
-  "Studio",
-  "Voice",
-  "Hugging Face",
-  "MCP servers",
-  "Skills",
-  "Git",
-  "Browser",
-  "Computer use",
-  "Search",
-  "Permissions",
-  "Audit log",
-  "Diagnostics",
-];
+const { SettingsDialog } = await import("./SettingsDialog");
+const { SETTINGS_GROUPS, SETTINGS_SECTIONS } = await import("./settings/sections");
+const { useExportAll } = await import("../lib/chatExport");
+const { EXPORT_WORDS, SETTINGS_NAV_WORDS } = await import("../lib/words");
+
+const SECTIONS = SETTINGS_SECTIONS.map((s) => s.label);
 
 const classes = (el: HTMLElement) => el.className.split(/\s+/);
 
@@ -100,7 +94,7 @@ describe("Settings: the section list stays inside the dialog and scrolls", () =>
 
   it("bounds the dialog to the window's height", async () => {
     const dialog = await open();
-    // Tall enough for every section at the default window size (1200 x 800). In a shorter
+    // Tall enough for the dialog at the default window size (1200 x 800). In a shorter
     // window it shrinks, leaving 4.5rem above and below: nothing is drawn past its bottom
     // edge. (The chat's header bar is drawn under every dialog: `#root` is its own stacking
     // layer in styles.css, checked by the settings-pages end-to-end scenario.)
@@ -121,25 +115,44 @@ describe("Settings: the section list stays inside the dialog and scrolls", () =>
     const dialog = await open();
     const list = within(dialog).getByRole("tablist", { name: "Settings sections" });
     expect(within(list).getAllByRole("tab").map((t) => t.textContent)).toEqual(SECTIONS);
-    // The list may shrink below its content's height (min-h-0) and then scrolls.
+    // [0.6.0 B15.1] With four group headings and the search box above, the list scrolls at 1200x800
+    // too, and keeps min-h-0 overflow-y-auto so every section stays reachable.
     expect(classes(list)).toContain("min-h-0");
     expect(classes(list)).toContain("overflow-y-auto");
-    // Every row fits the dialog at the default window size: 17 rows of 32 px, 2 px apart, and
-    // the list's 12 px padding (600 px), inside the 41rem dialog under its 49 px title row
-    // (607 px; the 40rem one leaves 591 px). 41rem is also what an 800 px window leaves.
     expect(classes(list)).toContain("gap-0.5");
     // Wide enough that "Reverse engineering" fits on one line in most fonts.
     expect(classes(list)).toContain("w-48");
     expect(classes(list)).not.toContain("w-44");
-    // The list's row is the part of the dialog that shrinks.
-    const row = list.parentElement as HTMLElement;
+    // The column div holds the search box and list, and its parent row is the part that shrinks.
+    const col = list.parentElement as HTMLElement;
+    expect(classes(col)).toEqual(expect.arrayContaining(["flex", "min-h-0", "flex-col"]));
+    const row = col.parentElement as HTMLElement;
     expect(classes(row)).toEqual(expect.arrayContaining(["flex", "min-h-0", "flex-1"]));
   });
 
-  it("opens on Studio's page, after Endpoints", async () => {
+  it("shows the four headings, hidden from screen readers", async () => {
+    const dialog = await open();
+    const list = within(dialog).getByRole("tablist", { name: "Settings sections" });
+    for (const g of SETTINGS_GROUPS) {
+      const heading = list.querySelector(`[data-settings-group="${g.id}"]`) as HTMLElement;
+      expect(heading).toBeTruthy();
+      expect(heading.textContent).toBe(g.label);
+      expect(heading.getAttribute("aria-hidden")).toBe("true");
+    }
+  });
+
+  it("keeps every tab name", async () => {
+    const dialog = await open();
+    const list = within(dialog).getByRole("tablist", { name: "Settings sections" });
+    expect(within(list).getAllByRole("tab").map((t) => t.textContent)).toEqual(SETTINGS_SECTIONS.map((s) => s.label));
+  });
+
+  it("opens on Studio's page, after Hugging Face", async () => {
     const dialog = await open("studio");
     expect(within(dialog).getByRole("tab", { name: "Studio" }).getAttribute("aria-selected")).toBe("true");
     expect(within(dialog).getByText("studio page")).toBeTruthy();
+    const labels = SETTINGS_SECTIONS.map((s) => s.label);
+    expect(labels.indexOf("Studio")).toBe(labels.indexOf("Hugging Face") + 1);
   });
 
   it("closes when a page opens Studio (Settings → Studio's Get models)", async () => {
@@ -155,6 +168,8 @@ describe("Settings: the section list stays inside the dialog and scrolls", () =>
     const dialog = await open("voice");
     expect(within(dialog).getByRole("tab", { name: "Voice" }).getAttribute("aria-selected")).toBe("true");
     expect(within(dialog).getByText("voice page")).toBeTruthy();
+    const labels = SETTINGS_SECTIONS.map((s) => s.label);
+    expect(labels.indexOf("Voice")).toBe(labels.indexOf("Studio") + 1);
   });
 
   it("Escape in a voice's name box on Voice's page leaves Settings open; elsewhere it closes Settings", async () => {
@@ -176,6 +191,100 @@ describe("Settings: the section list stays inside the dialog and scrolls", () =>
     expect(last.getAttribute("aria-selected")).toBe("true");
     expect(within(dialog).getByText("benchmarks page")).toBeTruthy();
   });
+
+  it("filters the tabs as you type", async () => {
+    const dialog = await open("general");
+    const search = within(dialog).getByRole("searchbox", { name: SETTINGS_NAV_WORDS.search });
+    fireEvent.change(search, { target: { value: "microphone" } });
+    const list = within(dialog).getByRole("tablist", { name: "Settings sections" });
+    expect(within(list).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Voice"]);
+  });
+
+  it("hides a heading with no match left", async () => {
+    const dialog = await open("general");
+    const search = within(dialog).getByRole("searchbox", { name: SETTINGS_NAV_WORDS.search });
+    fireEvent.change(search, { target: { value: "microphone" } });
+    const list = within(dialog).getByRole("tablist", { name: "Settings sections" });
+    expect(list.querySelector('[data-settings-group="models"]')).toBeTruthy();
+    expect(list.querySelector('[data-settings-group="basics"]')).toBeNull();
+    expect(list.querySelector('[data-settings-group="agent"]')).toBeNull();
+    expect(list.querySelector('[data-settings-group="advanced"]')).toBeNull();
+  });
+
+  it("opens the first match on Enter", async () => {
+    const dialog = await open("general");
+    const search = within(dialog).getByRole("searchbox", { name: SETTINGS_NAV_WORDS.search });
+    fireEvent.change(search, { target: { value: "microphone" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(within(dialog).getByText("voice page")).toBeTruthy();
+    expect(within(dialog).getByRole("tab", { name: "Voice" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("says when nothing matches", async () => {
+    const dialog = await open("general");
+    const search = within(dialog).getByRole("searchbox", { name: SETTINGS_NAV_WORDS.search });
+    fireEvent.change(search, { target: { value: "zzznomatch" } });
+    const list = within(dialog).getByRole("tablist", { name: "Settings sections" });
+    expect(within(list).queryAllByRole("tab")).toHaveLength(0);
+    const status = within(dialog).getByRole("status");
+    expect(status.textContent).toBe(SETTINGS_NAV_WORDS.noMatch("zzznomatch"));
+    expect(list.contains(status)).toBe(false);
+  });
+
+  it("clears the search with Escape and stays open", async () => {
+    const onOpenChange = vi.fn();
+    const dialog = await open("general", onOpenChange);
+    const search = within(dialog).getByRole("searchbox", { name: SETTINGS_NAV_WORDS.search }) as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "micro" } });
+    await act(async () => {
+      fireEvent.keyDown(search, { key: "Escape" });
+    });
+    expect(search.value).toBe("");
+    expect(onOpenChange).not.toHaveBeenCalled();
+    // Second Escape closes the dialog.
+    await act(async () => {
+      fireEvent.keyDown(search, { key: "Escape" });
+    });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("offers a section drop-down for a small window", async () => {
+    const dialog = await open("general");
+    const list = within(dialog).getByRole("tablist", { name: "Settings sections" });
+    const pickerWrap = dialog.querySelector("[data-settings-picker]") as HTMLElement;
+    const col = list.parentElement as HTMLElement;
+    const search = within(dialog).getByRole("searchbox", { name: SETTINGS_NAV_WORDS.search });
+    expect(classes(pickerWrap)).toContain("min-[800px]:hidden");
+    expect(classes(list)).toContain("max-[800px]:hidden");
+    expect(classes(col).some((c) => c.endsWith(":hidden"))).toBe(false);
+    expect(classes(search).some((c) => c.endsWith(":hidden"))).toBe(false);
+
+    const combo = within(pickerWrap).getByRole("combobox", { name: SETTINGS_NAV_WORDS.sectionPicker });
+    fireEvent.pointerDown(combo, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    fireEvent.click(screen.getByRole("option", { name: "Voice" }));
+    expect(within(dialog).getByText("voice page")).toBeTruthy();
+  });
+
+  it("searches in a small window too", async () => {
+    const dialog = await open("general");
+    const search = within(dialog).getByRole("searchbox", { name: SETTINGS_NAV_WORDS.search });
+    fireEvent.change(search, { target: { value: "microphone" } });
+    const combo = within(dialog).getByRole("combobox", { name: SETTINGS_NAV_WORDS.sectionPicker });
+    fireEvent.pointerDown(combo, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Voice"]);
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(within(dialog).getByText("voice page")).toBeTruthy();
+  });
+
+  it("lets the dialog use nearly the whole height in a small window", async () => {
+    const dialog = await open("general");
+    const c = classes(dialog);
+    expect(c).toContain("max-[800px]:h-[calc(100vh-1.5rem)]");
+    expect(c).toContain("max-[800px]:max-h-[calc(100vh-1.5rem)]");
+    expect(c).toContain("[@media(max-height:559px)]:h-[calc(100vh-1.5rem)]");
+    expect(c).toContain("[@media(max-height:559px)]:max-h-[calc(100vh-1.5rem)]");
+  });
 });
 
 // jsdom does no layout: a short window is drawn here by hand. The list sits 49 px down the
@@ -188,7 +297,9 @@ const rowTop = (i: number) => 12 + i * 34;
 function layout(el: HTMLElement) {
   const role = el.getAttribute("role");
   if (role === "tab") {
-    const i = [...(el.parentElement?.children ?? [])].indexOf(el);
+    const list = el.closest('[role="tablist"]');
+    const tabs = list ? [...list.querySelectorAll('[role="tab"]')] : [];
+    const i = tabs.indexOf(el);
     return { offsetTop: LIST_TOP + rowTop(i), offsetHeight: ROW, clientHeight: ROW };
   }
   if (role === "tablist") return { offsetTop: LIST_TOP, offsetHeight: SHOWN, clientHeight: SHOWN };

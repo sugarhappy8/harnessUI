@@ -21,11 +21,22 @@ export function SelectField<T extends string>(props: {
   value: T | null;
   placeholder?: string;
   options: { value: T; label: string; hint?: string }[];
+  groups?: { label: string; values: T[] }[];
   onChange(v: T): void;
   disabled?: boolean;
 }) {
   installTrustedTypes();
   const id = useId();
+  const renderOption = (o: { value: T; label: string; hint?: string }) => (
+    <Select.Item key={o.value} value={o.value} className={OPTION}>
+      <Select.ItemText>{o.label}</Select.ItemText>
+      {o.hint && <span className="ml-auto pl-3 text-xs text-fg-muted">{o.hint}</span>}
+      <Select.ItemIndicator className={clsx(!o.hint && "ml-auto")}>
+        <Check className="size-4 text-accent" aria-hidden />
+      </Select.ItemIndicator>
+    </Select.Item>
+  );
+  const byValue = props.groups ? new Map(props.options.map((o) => [o.value, o])) : null;
   return (
     <div className="flex flex-col gap-1">
       {props.labelledBy === undefined && (
@@ -52,15 +63,22 @@ export function SelectField<T extends string>(props: {
             className={clsx(POPUP, "min-w-[var(--radix-select-trigger-width)]")}
           >
             <Select.Viewport>
-              {props.options.map((o) => (
-                <Select.Item key={o.value} value={o.value} className={OPTION}>
-                  <Select.ItemText>{o.label}</Select.ItemText>
-                  {o.hint && <span className="ml-auto pl-3 text-xs text-fg-muted">{o.hint}</span>}
-                  <Select.ItemIndicator className={clsx(!o.hint && "ml-auto")}>
-                    <Check className="size-4 text-accent" aria-hidden />
-                  </Select.ItemIndicator>
-                </Select.Item>
-              ))}
+              {props.groups && byValue
+                ? props.groups.map((g) => {
+                    const items = g.values
+                      .map((v) => byValue.get(v))
+                      .filter((o): o is { value: T; label: string; hint?: string } => o !== undefined);
+                    if (items.length === 0) return null;
+                    return (
+                      <Select.Group key={g.label}>
+                        <Select.Label className="px-2.5 pt-2 pb-1 text-meta font-medium first:pt-1">
+                          {g.label}
+                        </Select.Label>
+                        {items.map(renderOption)}
+                      </Select.Group>
+                    );
+                  })
+                : props.options.map(renderOption)}
             </Select.Viewport>
           </Select.Content>
         </Select.Portal>

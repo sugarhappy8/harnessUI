@@ -170,25 +170,54 @@ class Session:
 
 
 def settings_tab(s, tab: str):
-    """Opens section `tab` of the open Settings dialog and waits until it shows. The tab is
-    found by its text among the dialog's own tabs and given a real pointer click: a button
-    elsewhere can carry the same name (the sidebar's Studio button comes first in the page and
-    sits under the dialog's overlay, where `click_button` would fall back to a DOM click on
-    it)."""
+    """Opens section `tab` of the open Settings dialog and waits until it shows. In wide windows
+    the tab is found among the dialog's own tabs and given a real pointer click; below 800 px
+    (`max-[800px]:hidden`, B15.3) the list gives way to the `Settings section` drop-down, which
+    this helper opens instead."""
 
-    def find():
-        el = s.execute(
-            """
-            return [...document.querySelectorAll(
-              '[role=dialog] [role=tablist][aria-label="Settings sections"] [role=tab]')]
-              .find(t => t.innerText.trim() === arguments[0]) || null;
-            """,
-            tab,
-        )
-        return el or False
+    hidden = s.execute(
+        """
+        const list = document.querySelector('[role=dialog] [role=tablist][aria-label="Settings sections"]');
+        return !list || list.getBoundingClientRect().width < 1;
+        """
+    )
+    if hidden:
+        def find_combo():
+            return s.execute(
+                """
+                return document.querySelector('[role=dialog] [data-settings-picker] [role=combobox]') || null;
+                """
+            ) or False
 
-    el = s.wait_for(find, 10, f"settings tab {tab!r}")
-    s._pointer_click(find, el)
+        combo = s.wait_for(find_combo, 10, "Settings section combobox")
+        s._pointer_click(find_combo, combo)
+
+        def find_option():
+            return s.execute(
+                """
+                return [...document.querySelectorAll('[role=listbox] [role=option]')]
+                  .find(o => o.innerText.trim() === arguments[0]) || null;
+                """,
+                tab,
+            ) or False
+
+        opt = s.wait_for(find_option, 10, f"settings option {tab!r}")
+        s._pointer_click(find_option, opt)
+    else:
+        def find():
+            el = s.execute(
+                """
+                return [...document.querySelectorAll(
+                  '[role=dialog] [role=tablist][aria-label="Settings sections"] [role=tab]')]
+                  .find(t => t.innerText.trim() === arguments[0]) || null;
+                """,
+                tab,
+            )
+            return el or False
+
+        el = s.wait_for(find, 10, f"settings tab {tab!r}")
+        s._pointer_click(find, el)
+
     # The page must really open, or a script would pass without loading it.
     s.wait_for(
         lambda: s.execute(

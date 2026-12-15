@@ -129,6 +129,15 @@ pub struct ModelOptionEntry {
     /// for the header, the sidebar and a reply's byline. `label` stays the file name.
     #[serde(rename = "friendlyName", skip_serializing_if = "Option::is_none")]
     pub friendly_name: Option<String>,
+    /// 0.6.0 (B11): file size in bytes from the installed model row, shown on the menu's second line.
+    #[serde(rename = "sizeBytes", skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
+    /// 0.6.0 (B11): quantisation name from `gguf_summary["quantization"]`, made visible.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quant: Option<String>,
+    /// 0.6.0 (B11): for an endpoint's model: "thisComputer", "localNetwork" or "internet".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<&'static str>,
 }
 
 impl ModelOptionEntry {
@@ -141,6 +150,9 @@ impl ModelOptionEntry {
             cant_open: false,
             cant_open_why: None,
             friendly_name: None,
+            size_bytes: None,
+            quant: None,
+            place: None,
         }
     }
 }
@@ -174,6 +186,48 @@ fn apply_catalog_names_with(
         };
         let rec = crate::hub::Installed::from_record(&rows[i]);
         entry.friendly_name = crate::hub::catalog_name_of(catalog, &rec).map(visible);
+    }
+}
+
+/// [0.6.0 B11] Fills `size_bytes` and `quant` on each local entry from its installed model row,
+/// matched under any spelling of the path ([`row_for`]).
+pub fn apply_model_facts(entries: &mut [ModelOptionEntry], rows: &[store::ModelRecord]) {
+    apply_model_facts_with(entries, rows, PathRule::this_system(), locate);
+}
+
+fn apply_model_facts_with(
+    entries: &mut [ModelOptionEntry],
+    rows: &[store::ModelRecord],
+    rule: PathRule,
+    locate: impl Fn(&str) -> Option<String>,
+) {
+    let paths: Vec<String> = rows.iter().map(|m| m.path.clone()).collect();
+    for entry in entries {
+        let Some(path) = entry.option.reference.strip_prefix("local:") else {
+            continue;
+        };
+        let Some(i) = row_for(path, &paths, rule, &locate) else {
+            continue;
+        };
+        let row = &rows[i];
+        entry.size_bytes = Some(row.size_bytes);
+        entry.quant = row
+            .gguf_summary
+            .get("quantization")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .map(visible);
+    }
+}
+
+/// [0.6.0 B11] Maps an endpoint's base URL to `"thisComputer"`, `"localNetwork"`, or `"internet"`,
+/// using the same offline rule as the Cloud mark (`agent::endpoint_place`).
+pub fn place_word(base_url: &str) -> &'static str {
+    match agent::endpoint_place(base_url) {
+        agent::EndpointPlace::ThisComputer => "thisComputer",
+        agent::EndpointPlace::LocalNetwork => "localNetwork",
+        agent::EndpointPlace::Internet => "internet",
     }
 }
 
@@ -355,6 +409,9 @@ pub fn local_entries(
             cant_open: false,
             cant_open_why: None,
             friendly_name: None,
+            size_bytes: None,
+            quant: None,
+            place: None,
         })
         .collect()
 }
@@ -672,6 +729,83 @@ mod tests {
         e.friendly_name = Some("Sample 7B".into());
         let v = serde_json::to_value(&e).unwrap();
         assert_eq!(v["friendlyName"], "Sample 7B");
+    }
+
+    #[test]
+    fn size_and_quantisation_come_from_the_installed_row() {
+        let row = store::ModelRecord {
+            id: store::ModelId(1),
+            path: "/models/qwen.gguf".into(),
+            repo: None,
+            file_name: "qwen.gguf".into(),
+            size_bytes: 5_200_000_000,
+            sha256: None,
+            gguf_summary: serde_json::json!({ "quantization": "Q4_K_M" }),
+            added_at: 0,
+            source: store::ModelSource::Download,
+        };
+        let mut list = vec![ModelOptionEntry::plain(ModelOptionDto {
+            label: "qwen.gguf".into(),
+            reference: "local:/models/qwen.gguf".into(),
+            source: "local".into(),
+            context_length: None,
+        })];
+        apply_model_facts_with(&mut list, &[row], PathRule::Unix, all_there);
+        assert_eq!(list[0].size_bytes, Some(5_200_000_000));
+        assert_eq!(list[0].quant.as_deref(), Some("Q4_K_M"));
+    }
+
+    #[test]
+    fn a_row_without_quantisation_leaves_it_out() {
+        let row = store::ModelRecord {
+            id: store::ModelId(1),
+            path: "/models/plain.gguf".into(),
+            repo: None,
+            file_name: "plain.gguf".into(),
+            size_bytes: 1_000_000_000,
+            sha256: None,
+            gguf_summary: serde_json::json!({}),
+            added_at: 0,
+            source: store::ModelSource::Import,
+        };
+        let mut list = vec![ModelOptionEntry::plain(ModelOptionDto {
+            label: "plain.gguf".into(),
+            reference: "local:/models/plain.gguf".into(),
+            source: "local".into(),
+            context_length: None,
+        })];
+        apply_model_facts_with(&mut list, &[row], PathRule::Unix, all_there);
+        assert_eq!(list[0].size_bytes, Some(1_000_000_000));
+        assert_eq!(list[0].quant, None);
+    }
+
+    #[test]
+    fn the_wire_keys_are_size_bytes_quant_and_place() {
+        let mut e = ModelOptionEntry::plain(ModelOptionDto {
+            label: "a.gguf".into(),
+            reference: "local:/a.gguf".into(),
+            source: "local".into(),
+            context_length: None,
+        });
+        let v = serde_json::to_value(&e).unwrap();
+        assert!(v.get("sizeBytes").is_none());
+        assert!(v.get("quant").is_none());
+        assert!(v.get("place").is_none());
+        e.size_bytes = Some(42);
+        e.quant = Some("Q4_K_M".into());
+        e.place = Some("localNetwork");
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!(v["sizeBytes"], 42);
+        assert_eq!(v["quant"], "Q4_K_M");
+        assert_eq!(v["place"], "localNetwork");
+    }
+
+    #[test]
+    fn place_word_says_where_an_endpoint_is() {
+        assert_eq!(place_word("http://127.0.0.1:8080"), "thisComputer");
+        assert_eq!(place_word("http://192.168.1.20:11434"), "localNetwork");
+        assert_eq!(place_word("https://api.anthropic.com"), "internet");
+        assert_eq!(place_word("http://mac-mini.local:11434"), "internet");
     }
 
     fn strings(v: &[&str]) -> Vec<String> {

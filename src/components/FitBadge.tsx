@@ -1,11 +1,23 @@
 import type { FitResult, Verdict } from "../lib/types";
 import { FIT_WORDS, fitLine } from "../lib/words";
 
-const COLORS: Record<Verdict, string> = {
+export const FIT_COLORS: Record<Verdict, string> = {
   green: "bg-success",
   yellow: "bg-warning",
   red: "bg-danger",
 };
+
+/**
+ * [0.6.0 B11] A 6 px fit dot with an sr-only fit word (silent when the visible word sits beside it).
+ */
+export function FitPip(props: { verdict: Verdict; silent?: boolean }) {
+  return (
+    <span data-fit-pip={props.verdict} className="inline-flex items-center">
+      <span className={`inline-block size-1.5 shrink-0 rounded-full ${FIT_COLORS[props.verdict]}`} aria-hidden />
+      {!props.silent && <span className="sr-only">{FIT_WORDS[props.verdict]}</span>}
+    </span>
+  );
+}
 
 /**
  * A fit as a colour dot and a word (never colour alone), with one plain line after the word
@@ -14,7 +26,7 @@ const COLORS: Record<Verdict, string> = {
 export function FitDot(props: { verdict: Verdict; word: string; line?: string }) {
   return (
     <p className="mt-0.5 flex items-start gap-1.5 text-xs text-fg-muted">
-      <span className={`mt-1 inline-block h-2 w-2 shrink-0 rounded-full ${COLORS[props.verdict]}`} aria-hidden />
+      <span className={`mt-1 inline-block h-2 w-2 shrink-0 rounded-full ${FIT_COLORS[props.verdict]}`} aria-hidden />
       <span>
         {props.line === undefined ? (
           <span className="font-medium text-fg">{props.word}</span>

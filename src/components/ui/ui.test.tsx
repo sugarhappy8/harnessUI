@@ -50,6 +50,34 @@ describe("shared controls", () => {
     expect(onChange).toHaveBeenCalledWith("b");
   });
 
+  it("draws SelectField options under group labels", () => {
+    const onChange = vi.fn();
+    render(
+      <SelectField
+        label="Section"
+        value={"general" as string}
+        options={[
+          { value: "general", label: "General" },
+          { value: "voice", label: "Voice" },
+          { value: "audit", label: "Audit log" },
+        ]}
+        groups={[
+          { label: "Basics", values: ["general"] },
+          { label: "Models and media", values: ["voice"] },
+          { label: "Advanced", values: ["audit"] },
+        ]}
+        onChange={onChange}
+      />,
+    );
+    const box = screen.getByRole("combobox", { name: "Section" });
+    fireEvent.pointerDown(box, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    expect(screen.getByText("Basics")).toBeTruthy();
+    expect(screen.getByText("Models and media")).toBeTruthy();
+    expect(screen.getByText("Advanced")).toBeTruthy();
+    fireEvent.click(screen.getByRole("option", { name: "Voice" }));
+    expect(onChange).toHaveBeenCalledWith("voice");
+  });
+
   it("SwitchField has role switch with aria-checked, and toggles on click and Space", () => {
     function Host() {
       const [on, setOn] = useState(false);

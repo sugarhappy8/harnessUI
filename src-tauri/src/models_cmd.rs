@@ -525,14 +525,14 @@ pub async fn set_local_model_settings(
     Ok(())
 }
 
-/// Model picker entries (0.0.6 item 8; see `model_options`): the local files used
+/// Model picker entries (0.0.6 item 8; 0.6.0 B11; see `model_options`): the local files used
 /// recently, then cached endpoint models, then every other installed model by name. The
-/// picker shows the local ones as "On this computer" and the endpoints' as "Endpoints".
-/// Each file is listed once, with a folder hint when two files share a name, and the model
-/// loaded now under the spelling it was loaded with. `chat_model` is the model reference of
-/// the chat that asks (none for the Welcome card or a new chat): its own model file is
-/// listed the way it names it (a link, a mapped drive), and no other chat sees that
-/// spelling. Makes no network request.
+/// picker shows the local ones as "On this computer" and endpoint models under "On your network"
+/// or "Online models (need the internet)". Each file is listed once, with a folder hint when two
+/// files share a name, and the model loaded now under the spelling it was loaded with.
+/// `chat_model` is the model reference of the chat that asks (none for the Welcome card or a new
+/// chat): its own model file is listed the way it names it (a link, a mapped drive), and no other
+/// chat sees that spelling. Makes no network request.
 #[tauri::command]
 pub async fn list_model_options(
     app: tauri::AppHandle,
@@ -557,18 +557,20 @@ pub async fn list_model_options(
     let rows = state.store.list_models().await?;
     let catalog = crate::hub::current_catalog(&app).await;
     crate::model_options::apply_catalog_names(&mut local, &rows, &catalog);
+    crate::model_options::apply_model_facts(&mut local, &rows);
     let mut endpoints = Vec::new();
     for p in state.store.list_providers().await? {
+        let place = crate::model_options::place_word(&p.base_url);
         let cached: Vec<ModelOptionDto> = state
             .store
             .get_setting(&settings::provider_models_key(p.id))
             .await?
             .unwrap_or_default();
-        endpoints.extend(
-            cached
-                .into_iter()
-                .map(crate::model_options::ModelOptionEntry::plain),
-        );
+        endpoints.extend(cached.into_iter().map(|opt| {
+            let mut entry = crate::model_options::ModelOptionEntry::plain(opt);
+            entry.place = Some(place);
+            entry
+        }));
     }
     Ok(crate::model_options::arrange(local, endpoints))
 }

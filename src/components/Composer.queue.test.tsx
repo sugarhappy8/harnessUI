@@ -162,4 +162,46 @@ describe("Send while the model loads", () => {
     expect(onSend).toHaveBeenCalledTimes(1);
     expect(queuedLine()).toBeNull();
   });
+
+  it("B6: a held message keeps its sentence as the status and shows the time left under it, outside the live region", async () => {
+    vi.useFakeTimers();
+    const { useApp } = await import("../store/app");
+    try {
+      vi.setSystemTime(new Date(10_000));
+      useApp.setState({
+        runtime: { state: "starting", modelPath: "/m.gguf", progress: 0.05, loadStage: { kind: "readingModel" } } as never,
+      });
+      render(ui({ holdReason: LOADING }));
+      type("Hello");
+      fireEvent.click(send());
+      expect(queuedLine()?.textContent).toBe(COMPOSER_WORDS.queued);
+      expect(document.querySelector("[data-load-left]")).toBeNull();
+
+      // Advance 5 s, progress 0.05 -> 0.25 => 0.04/s => 0.75 left = 18.75s -> rounds to 20s
+      await act(async () => {
+        vi.advanceTimersByTime(5000);
+        useApp.setState({
+          runtime: { state: "starting", modelPath: "/m.gguf", progress: 0.25, loadStage: { kind: "readingModel" } } as never,
+        });
+      });
+      const left = document.querySelector("[data-load-left]") as HTMLElement;
+      expect(left).toBeTruthy();
+      expect(left.textContent).toBe("About 20 seconds left");
+      expect(left.closest("[aria-live]")).toBeNull();
+      expect(queuedLine()?.textContent).toBe(COMPOSER_WORDS.queued);
+
+      // Next progress update changes time left without altering the status node.
+      await act(async () => {
+        vi.advanceTimersByTime(5000);
+        useApp.setState({
+          runtime: { state: "starting", modelPath: "/m.gguf", progress: 0.45, loadStage: { kind: "readingModel" } } as never,
+        });
+      });
+      expect(document.querySelector("[data-load-left]")?.textContent).toBe("About 15 seconds left");
+      expect(queuedLine()?.textContent).toBe(COMPOSER_WORDS.queued);
+    } finally {
+      useApp.setState({ runtime: null });
+      vi.useRealTimers();
+    }
+  });
 });
