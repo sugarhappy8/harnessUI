@@ -260,6 +260,8 @@ where
 }
 
 pub(crate) fn chat_dto(c: &store::Chat) -> ChatDto {
+    let prefs =
+        serde_json::from_value::<crate::turns::ChatTools>(c.tool_prefs.clone()).unwrap_or_default();
     ChatDto {
         id: c.id,
         title: c.title.clone(),
@@ -268,9 +270,11 @@ pub(crate) fn chat_dto(c: &store::Chat) -> ChatDto {
         leaf_message_id: c.leaf_message_id,
         created_at: c.created_at,
         updated_at: c.updated_at,
-        thinking: !serde_json::from_value::<crate::turns::ChatTools>(c.tool_prefs.clone())
-            .unwrap_or_default()
-            .thinking_off,
+        thinking: !prefs.thinking_off,
+        thinking_level: (!prefs.thinking_off)
+            .then_some(prefs.thinking_level)
+            .flatten()
+            .filter(|l| *l != agent::ThinkingLimit::NoLimit),
         working_folder: c.working_folder.clone(),
         // [0.0.7 P5] Filled by `get_chat`, which reads the endpoint.
         cloud_host: None,
@@ -295,6 +299,7 @@ async fn message_dto(state: &AppState, m: &store::Message) -> AppResult<MessageD
         role: m.role.as_str().to_string(),
         text,
         reasoning: m.reasoning.clone(),
+        thinking_ms: m.thinking_ms,
         status,
         model_ref: m.model_ref.clone(),
         prompt_tokens: m.prompt_tokens,

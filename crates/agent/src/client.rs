@@ -503,6 +503,7 @@ impl OpenAiClient {
             if kind != ProviderKind::LlamaServer
                 && let Value::Object(map) = &mut body
             {
+                cloud::apply_thinking_level(kind, &req.model, req.thinking_level, map);
                 cloud::shape_chat_body(kind, map, &fixes, max_output);
             }
             match self

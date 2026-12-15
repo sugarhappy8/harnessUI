@@ -6743,7 +6743,7 @@ const loading = h.querySelector('[data-loading-line]');
 const meter = h.querySelector('[title^="How much it can remember"]');
 // [header-layout r2] Thinking's words, the buttons' row, the Tools label, a failed load's
 // actions, the reply's speed, where the meter's group and the name's row sit, and a note.
-const think = h.querySelector('button[aria-label^="Thinking "]');
+const think = h.querySelector('button[aria-label^="Thinking: "]');
 const controls = h.querySelector('[data-header-controls]');
 const toolsButton = h.querySelector('button[title="Tools for this chat"]');
 const failedBox = h.querySelector('[data-header-state="failed"]');
@@ -6979,12 +6979,10 @@ def p_header_layout(c, notes):
         if r["meter"] is not None:
             need(not r["meter"]["cut"], f"the meter is cut: {r['meter']}")
         if r["thinking"] is not None:
-            # [r2] Its state in words at every width, never by its colour alone, and the long form
-            # in a wide header (from 64rem) while the chat has no meter yet.
-            word = r["thinking"]["label"].split(" ")[-1]
-            need(r["thinking"]["text"] in (word.capitalize(), f"Thinking {word}"), f"Thinking does not say {word}: {r['thinking']}")
-            if r["content"] >= 1024 and r["meter"] is None:
-                need(r["thinking"]["text"] == f"Thinking {word}", f"Thinking is short in a wide header: {r['thinking']}")
+            # [0.6.0 C18] Header Thinking menu button reads "Thinking: <level>" at every width.
+            label = r["thinking"]["label"]
+            need(label.startswith("Thinking: "), f"Thinking label does not start with Thinking:: {r['thinking']}")
+            need(r["thinking"]["text"] == label, f"Thinking text does not match its label: {r['thinking']}")
         if r["prompt"] is not None and r["content"] >= 1024:
             # [r2] System prompt in words if rendered outside More.
             need(r["prompt"] == "System prompt", f"System prompt is not in words: {r['prompt']!r}")

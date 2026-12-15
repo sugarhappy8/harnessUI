@@ -2500,3 +2500,34 @@ describe("[0.5.0 C2] the export words", () => {
     expect(EXPORT_WORDS.saved("/tmp/chat.md")).toBe("Saved to /tmp/chat.md");
   });
 });
+
+describe("[0.6.0 C18.4 / C17] THINKING_HEADER and ANSWER_STYLE words", () => {
+  it("THINKING_HEADER covers every menu level and thinking duration shape", async () => {
+    const { THINKING_HEADER } = await import("./words");
+    expect(THINKING_HEADER.button(THINKING_HEADER.off)).toBe("Thinking: Off");
+    expect(THINKING_HEADER.button(THINKING_HEADER.low)).toBe("Thinking: Low");
+    expect(THINKING_HEADER.button(THINKING_HEADER.short)).toBe("Thinking: Short");
+    expect(THINKING_HEADER.button(THINKING_HEADER.medium)).toBe("Thinking: Medium");
+    expect(THINKING_HEADER.button(THINKING_HEADER.long)).toBe("Thinking: Long");
+    expect(THINKING_HEADER.button(THINKING_HEADER.modelSetting)).toBe("Thinking: Model's setting");
+    expect(THINKING_HEADER.thinking).toBe("Thinking");
+    expect(THINKING_HEADER.thoughtFor(null)).toBe("Thinking");
+    expect(THINKING_HEADER.thoughtFor(400)).toBe("Thought for a moment");
+    expect(THINKING_HEADER.thoughtFor(1_000)).toBe("Thought for 1 second");
+    expect(THINKING_HEADER.thoughtFor(12_000)).toBe("Thought for 12 seconds");
+    expect(THINKING_HEADER.thoughtFor(120_000)).toBe("Thought for 2 min");
+    expect(THINKING_HEADER.thoughtFor(125_000)).toBe("Thought for 2 min 5 s");
+  });
+
+  it("ANSWER_STYLE formats maker, model, profile, and not-set lines", async () => {
+    const { ANSWER_STYLE } = await import("./words");
+    expect(ANSWER_STYLE.heading).toBe("How it answers");
+    expect(ANSWER_STYLE.precise).toBe("Precise");
+    expect(ANSWER_STYLE.creative).toBe("Creative");
+    expect(ANSWER_STYLE.fromMaker(0.6)).toBe("Recommended by the model's maker: 0.6");
+    expect(ANSWER_STYLE.fromModel(0.8)).toBe("Model's own default: 0.8");
+    expect(ANSWER_STYLE.fromProfile(0.7)).toBe("Set by Model check: 0.7");
+    expect(ANSWER_STYLE.notSet).toBe("Not set: the model's own default is used.");
+  });
+});
+

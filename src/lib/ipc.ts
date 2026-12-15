@@ -480,6 +480,8 @@ export const openSkillsFolder = () => invoke<void>("open_skills_folder");
 export const loadedSkills = (chatId: number) => invoke<string[]>("loaded_skills", { chatId });
 export const unloadSkill = (chatId: number, name: string) => invoke<void>("unload_skill", { chatId, name });
 export const setChatThinking = (chatId: number, on: boolean) => invoke<void>("set_chat_thinking", { chatId, on });
+export const setChatThinkingLevel = (chatId: number, level: "off" | "short" | "medium" | "long" | null) =>
+  invoke<void>("set_chat_thinking_level", { chatId, level });
 
 // 0.0.5 Other apps use the loaded model (WP5a; stubs return fixed sample data and change
 // nothing until it lands).

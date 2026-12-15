@@ -191,7 +191,7 @@ pub async fn apply_to_turn(
     apply_to_input(input, profile.defaults.as_ref(), user_chose_thinking(prefs));
 }
 
-fn apply_to_input(
+pub(crate) fn apply_to_input(
     input: &mut agent::turn::TurnInput,
     profile: Option<&Defaults>,
     chose_thinking: bool,

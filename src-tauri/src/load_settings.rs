@@ -180,10 +180,79 @@ impl ThinkingChoice {
     }
 }
 
+/// [0.6.0 C17] "How it answers" for one local model: optional temperature (0.0..=1.5, stored
+/// in tenths so [`ModelLoadSettings`] keeps `Eq` and JSON carries exact `0.6` not float noise)
+/// and optional "Avoid repeating" switch (`repeat_penalty` 1.1 when on, 1.0 when off, untouched
+/// when absent). Left out of the JSON when both are unset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SamplingChoice {
+    #[serde(
+        rename = "temperature",
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "temp_tenths"
+    )]
+    pub temperature_tenths: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avoid_repeating: Option<bool>,
+}
+
+/// Maximum temperature accepted by "How it answers" in tenths (1.5).
+pub const MAX_TEMPERATURE_TENTHS: u8 = 15;
+
+impl SamplingChoice {
+    /// Nothing set: profile or the model's own default applies.
+    pub fn is_default(&self) -> bool {
+        self.temperature_tenths.is_none() && self.avoid_repeating.is_none()
+    }
+
+    /// Chosen temperature as an `f32`, or `None` when not set.
+    pub fn temperature(&self) -> Option<f32> {
+        self.temperature_tenths.map(|t| f32::from(t) / 10.0)
+    }
+
+    /// Builds a choice from a temperature in `0.0..=1.5` (rounded to tenths).
+    #[cfg(test)]
+    pub fn with_temperature(temperature: Option<f32>, avoid_repeating: Option<bool>) -> Self {
+        let temperature_tenths = temperature
+            .filter(|t| t.is_finite() && (0.0..=1.5).contains(t))
+            .map(|t| ((t * 10.0).round() as u8).min(MAX_TEMPERATURE_TENTHS));
+        Self {
+            temperature_tenths,
+            avoid_repeating,
+        }
+    }
+}
+
+mod temp_tenths {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &Option<u8>, s: S) -> Result<S::Ok, S::Error> {
+        match v {
+            Some(t) => s.serialize_f64(f64::from(*t) / 10.0),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u8>, D::Error> {
+        let raw = Option::<f64>::deserialize(d)?;
+        match raw {
+            None => Ok(None),
+            Some(v) if v.is_finite() && (0.0..=1.5).contains(&v) => Ok(Some(
+                ((v * 10.0).round() as u8).min(super::MAX_TEMPERATURE_TENTHS),
+            )),
+            Some(_) => Err(serde::de::Error::custom(
+                "temperature must be between 0.0 and 1.5",
+            )),
+        }
+    }
+}
+
 /// One model's overrides (settings key [`settings_key`]). Every field defaults to
 /// "same as the defaults for all models", so `{}` and a missing key mean the same.
 /// JSON keys: `context`, `gpu`, `saveMemory`, `keepInMemory`, `device`, `thinkingLimit`,
-/// `fasterReplies`.
+/// `fasterReplies`, `fine`, `sampling`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelLoadSettings {
@@ -208,6 +277,11 @@ pub struct ModelLoadSettings {
     /// value is Automatic, so a model without Fine control is stored as before.
     #[serde(default, skip_serializing_if = "FineControl::is_default")]
     pub fine: FineControl,
+    /// [0.6.0 C17] "How it answers" (temperature and Avoid repeating), this model only.
+    /// Read per request like `thinking_limit`; left out of JSON when empty and never part of
+    /// `same_launch`.
+    #[serde(default, skip_serializing_if = "SamplingChoice::is_default")]
+    pub sampling: SamplingChoice,
 }
 
 impl ModelLoadSettings {
@@ -589,6 +663,76 @@ pub struct DeviceOption {
     pub recommended: bool,
 }
 
+/// Where [`RecommendedTemp`] came from (0.6.0 C17).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RecommendedFrom {
+    /// The model's maker, from the catalog entry's `sampling.temperature`.
+    Maker,
+    /// The model file's own default from `/props` while loaded.
+    Model,
+}
+
+/// Recommended temperature shown as advice in "How it answers" (never sent automatically).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecommendedTemp {
+    pub temperature: f64,
+    pub from: RecommendedFrom,
+}
+
+/// Where [`InEffectTemp`] came from when the person has not set a temperature (0.6.0 C17).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InEffectFrom {
+    /// Model check's saved profile for this model.
+    Profile,
+    /// The model file's own default from `/props` while loaded.
+    Model,
+}
+
+/// The temperature in effect when nothing is chosen in "How it answers".
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InEffectTemp {
+    pub temperature: f64,
+    pub from: InEffectFrom,
+}
+
+fn clean_temp(t: f32) -> f64 {
+    (f64::from(t) * 100.0).round() / 100.0
+}
+
+/// [0.6.0 C17] Recommended temperature: maker's value from the catalog first, else the
+/// loaded model's own `/props` default.
+pub fn recommended_temp(maker: Option<f32>, model: Option<f32>) -> Option<RecommendedTemp> {
+    if let Some(t) = maker.filter(|v| v.is_finite()) {
+        return Some(RecommendedTemp {
+            temperature: clean_temp(t),
+            from: RecommendedFrom::Maker,
+        });
+    }
+    model.filter(|v| v.is_finite()).map(|t| RecommendedTemp {
+        temperature: clean_temp(t),
+        from: RecommendedFrom::Model,
+    })
+}
+
+/// [0.6.0 C17] Temperature in effect when the person hasn't chosen one: Model check's profile
+/// first, else the loaded model's own `/props` default.
+pub fn in_effect_temp(profile: Option<f32>, model: Option<f32>) -> Option<InEffectTemp> {
+    if let Some(t) = profile.filter(|v| v.is_finite()) {
+        return Some(InEffectTemp {
+            temperature: clean_temp(t),
+            from: InEffectFrom::Profile,
+        });
+    }
+    model.filter(|v| v.is_finite()).map(|t| InEffectTemp {
+        temperature: clean_temp(t),
+        from: InEffectFrom::Model,
+    })
+}
+
 /// Everything the settings panel shows about one model file (`model_load_info`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -638,6 +782,10 @@ pub struct ModelLoadInfo {
     pub architecture_supported: Option<bool>,
     /// With `architecture_supported` false: why no update would change it.
     pub cant_open_why: Option<models::arch::Why>,
+    /// [0.6.0 C17] Recommended temperature (maker from catalog, else model default while loaded).
+    pub recommended: Option<RecommendedTemp>,
+    /// [0.6.0 C17] Temperature in effect when nothing is chosen (Model check profile, else model default).
+    pub in_effect: Option<InEffectTemp>,
 }
 
 fn most_copies() -> u32 {
@@ -824,10 +972,29 @@ fn overrides_from_stored(stored: Option<serde_json::Value>) -> ModelLoadSettings
         return ModelLoadSettings::default();
     };
     let fine = row.remove("fine");
+    let sampling = row.remove("sampling");
     let mut overrides: ModelLoadSettings =
         serde_json::from_value(serde_json::Value::Object(row)).unwrap_or_default();
     overrides.fine = lenient_fine(fine.as_ref());
+    overrides.sampling = lenient_sampling(sampling.as_ref());
     overrides
+}
+
+/// Stored "How it answers" choices, field by field so an unreadable value never wipes other overrides.
+fn lenient_sampling(stored: Option<&serde_json::Value>) -> SamplingChoice {
+    let Some(serde_json::Value::Object(row)) = stored else {
+        return SamplingChoice::default();
+    };
+    let temperature_tenths = row
+        .get("temperature")
+        .and_then(|v| v.as_f64())
+        .filter(|v| v.is_finite() && (0.0..=1.5).contains(v))
+        .map(|v| ((v * 10.0).round() as u8).min(MAX_TEMPERATURE_TENTHS));
+    let avoid_repeating = row.get("avoidRepeating").and_then(|v| v.as_bool());
+    SamplingChoice {
+        temperature_tenths,
+        avoid_repeating,
+    }
 }
 
 /// Stored Fine control, one field at a time (section 3.2: a program can write the
@@ -898,11 +1065,7 @@ pub fn file_identity(path: &std::path::Path) -> Option<(String, u64)> {
 /// "How long it may think" for the model at `path` (WP3a's per-request limit): its own
 /// choice, else the defaults for all models. Read on every request, so a change applies
 /// to the next reply without a restart.
-pub async fn thinking_for(state: &crate::state::AppState, path: &str) -> ThinkingLimit {
-    thinking_with(&state.store, path).await
-}
-
-async fn thinking_with(store: &store::Store, path: &str) -> ThinkingLimit {
+pub(crate) async fn thinking_with(store: &store::Store, path: &str) -> ThinkingLimit {
     let defaults = read_defaults(store).await.settings;
     match file_identity(std::path::Path::new(path)) {
         Some((name, size)) => read_overrides(store, &name, size)
@@ -910,6 +1073,19 @@ async fn thinking_with(store: &store::Store, path: &str) -> ThinkingLimit {
             .thinking_limit
             .resolve(defaults.thinking_limit),
         None => defaults.thinking_limit,
+    }
+}
+
+/// [0.6.0 C17] "How it answers" for the local model at `path`. Read on every request, so a
+/// change applies to the next reply without a restart.
+pub async fn sampling_for(state: &crate::state::AppState, path: &str) -> SamplingChoice {
+    sampling_with(&state.store, path).await
+}
+
+async fn sampling_with(store: &store::Store, path: &str) -> SamplingChoice {
+    match file_identity(std::path::Path::new(path)) {
+        Some((name, size)) => read_overrides(store, &name, size).await.sampling,
+        None => SamplingChoice::default(),
     }
 }
 
@@ -1797,6 +1973,8 @@ pub fn build_info(
         architecture: None,
         architecture_supported: None,
         cant_open_why: None,
+        recommended: None,
+        in_effect: None,
     }
 }
 
@@ -2022,6 +2200,7 @@ mod tests {
             thinking_limit: ThinkingChoice::Short,
             faster_replies: Toggle::On,
             fine: FineControl::default(),
+            sampling: SamplingChoice::default(),
         };
         let v = serde_json::to_value(&all).unwrap();
         assert_eq!(
@@ -2498,6 +2677,7 @@ mod tests {
             thinking_limit: ThinkingChoice::Short,
             faster_replies: Toggle::On,
             fine: FineControl::default(),
+            sampling: SamplingChoice::default(),
         };
         let r = resolve(&own, &defaults, None, Some(&facts()), &machine);
         assert_eq!(
@@ -3898,6 +4078,74 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn sampling_is_left_out_of_the_json_when_default() {
+        let s = ModelLoadSettings::default();
+        let json = serde_json::to_value(&s).unwrap();
+        assert!(json.get("sampling").is_none());
+        let empty = ModelLoadSettings {
+            sampling: SamplingChoice::default(),
+            ..Default::default()
+        };
+        assert_eq!(serde_json::to_value(&empty).unwrap().get("sampling"), None);
+    }
+
+    #[test]
+    fn sampling_round_trips() {
+        let s = ModelLoadSettings {
+            sampling: SamplingChoice::with_temperature(Some(0.6), Some(true)),
+            ..Default::default()
+        };
+        let raw = serde_json::to_string(&s).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(v["sampling"]["temperature"], serde_json::json!(0.6));
+        assert_eq!(v["sampling"]["avoidRepeating"], serde_json::json!(true));
+        let back: ModelLoadSettings = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back, s);
+        assert_eq!(back.sampling.temperature(), Some(0.6));
+        assert_eq!(back.sampling.avoid_repeating, Some(true));
+    }
+
+    #[test]
+    fn a_sampling_change_needs_no_restart() {
+        let defaults = LocalModelSettings::default();
+        let machine = Machine::default();
+        let base = ModelLoadSettings::default();
+        let changed = ModelLoadSettings {
+            sampling: SamplingChoice::with_temperature(Some(1.2), Some(true)),
+            ..Default::default()
+        };
+        let r1 = resolve(&base, &defaults, None, None, &machine);
+        let r2 = resolve(&changed, &defaults, None, None, &machine);
+        assert!(r1.same_launch(&r2));
+    }
+
+    #[test]
+    fn the_recommended_value_names_the_maker_first() {
+        let both = recommended_temp(Some(0.6), Some(0.8)).unwrap();
+        assert_eq!(both.temperature, 0.6);
+        assert_eq!(both.from, RecommendedFrom::Maker);
+
+        let model_only = recommended_temp(None, Some(0.8)).unwrap();
+        assert_eq!(model_only.temperature, 0.8);
+        assert_eq!(model_only.from, RecommendedFrom::Model);
+
+        assert_eq!(recommended_temp(None, None), None);
+    }
+
+    #[test]
+    fn in_effect_is_the_profile_then_the_models_default() {
+        let both = in_effect_temp(Some(0.7), Some(0.8)).unwrap();
+        assert_eq!(both.temperature, 0.7);
+        assert_eq!(both.from, InEffectFrom::Profile);
+
+        let model_only = in_effect_temp(None, Some(0.8)).unwrap();
+        assert_eq!(model_only.temperature, 0.8);
+        assert_eq!(model_only.from, InEffectFrom::Model);
+
+        assert_eq!(in_effect_temp(None, None), None);
     }
 }
 

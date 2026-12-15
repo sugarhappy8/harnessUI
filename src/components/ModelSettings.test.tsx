@@ -132,7 +132,7 @@ let opened: ModelLoadInfo = sample();
  */
 function answerFor(path: string, overrides: ModelLoadSettings): ModelLoadInfo {
   const launch = (Object.keys(overrides) as (keyof ModelLoadSettings)[]).some(
-    (k) => k !== "thinkingLimit" && overrides[k] !== "default",
+    (k) => k !== "thinkingLimit" && k !== "sampling" && overrides[k] !== "default",
   );
   return { ...sample(path), overrides, loaded: opened.loaded, olderSettingsLoaded: opened.loaded && launch };
 }
@@ -1041,3 +1041,75 @@ describe("ModelSettings: a model this version can't open yet", () => {
     }
   });
 });
+
+describe("ModelSettings: How it answers (0.6.0 C17)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.modelBusy.mockResolvedValue(IDLE);
+    ipcMock.setModelLoadSettings.mockImplementation(async (path, overrides) => answerFor(path, overrides));
+    ipcMock.resetModelLoadSettings.mockImplementation(async (path) => sample(path));
+    ipcMock.previewModelLoadSettings.mockImplementation(async (path, overrides) => answerFor(path, overrides));
+    useApp.setState({ runtime: null, activeChatId: 3, detail: null, error: null });
+  });
+  afterEach(cleanup);
+
+  it("shows the maker's recommended value and starts the slider at the value in use", async () => {
+    await openPanel({
+      ...sample("/models/qwen.gguf"),
+      recommended: { temperature: 0.6, from: "maker" },
+      inEffect: { temperature: 0.9, from: "profile" },
+    });
+    const slider = screen.getByLabelText("Answer style") as HTMLInputElement;
+    expect(slider.value).toBe("0.9");
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("How it answers");
+    expect(text).toContain("Precise");
+    expect(text).toContain("Creative");
+    expect(text).toContain("Recommended by the model's maker: 0.6");
+    expect(text).toContain("Set by Model check: 0.9");
+  });
+
+  it("says the default is used when nothing is known", async () => {
+    await openPanel({ ...sample("/models/plain.gguf"), recommended: null, inEffect: null });
+    const slider = screen.getByLabelText("Answer style") as HTMLInputElement;
+    expect(slider.value).toBe("0.8");
+    expect(document.body.textContent ?? "").toContain("Not set: the model's own default is used.");
+  });
+
+  it("Reset clears the choice", async () => {
+    await openPanel({
+      ...sample("/models/qwen.gguf"),
+      loaded: true,
+      recommended: { temperature: 0.6, from: "maker" },
+      inEffect: { temperature: 0.7, from: "profile" },
+      overrides: { ...DEFAULTS, sampling: { temperature: 1.2, avoidRepeating: true } },
+    });
+    const slider = screen.getByLabelText("Answer style") as HTMLInputElement;
+    expect(slider.value).toBe("1.2");
+    // Open More options so Testing Library sees the Reset button cleanly too.
+    const more = [...document.querySelectorAll("summary")].find((x) => x.textContent === "More options");
+    if (more) fireEvent.click(more);
+    await click("Reset");
+    expect((screen.getByLabelText("Answer style") as HTMLInputElement).value).toBe("0.7");
+    expect(document.body.textContent ?? "").toContain("Set by Model check: 0.7");
+    await click("Save");
+    expect(ipcMock.setModelLoadSettings).toHaveBeenCalledWith("/models/qwen.gguf", DEFAULTS);
+  });
+
+  it("shows no answer group for an endpoint model", async () => {
+    const info = sample("remote:1:gpt-4o");
+    opened = info;
+    ipcMock.modelLoadInfo.mockResolvedValue(info);
+    await act(async () => {
+      render(
+        <>
+          <ModelSettings path={info.path} endpoint onClose={vi.fn()} />
+          <QuestionHost />
+        </>,
+      );
+    });
+    expect(screen.queryByText("How it answers")).toBeNull();
+    expect(screen.queryByLabelText("Answer style")).toBeNull();
+  });
+});
+

@@ -72,7 +72,9 @@ function resolvedFor(overrides: ModelLoadSettings): ResolvedLoad {
 export function modelLoadInfoFor(path: string, overrides?: ModelLoadSettings | null): ModelLoadInfo {
   const choices = overrides ?? saved.get(path) ?? NO_OVERRIDES;
   const loaded = path === RUNTIME.modelPath;
-  const launchChoices = Object.entries(choices).some(([key, value]) => key !== "thinkingLimit" && value !== "default");
+  const launchChoices = Object.entries(choices).some(
+    ([key, value]) => key !== "thinkingLimit" && key !== "sampling" && value !== "default",
+  );
   return {
     architecture: "qwen3",
     architectureSupported: true,
@@ -119,6 +121,8 @@ export function modelLoadInfoFor(path: string, overrides?: ModelLoadSettings | n
     autoCtx: loaded ? 24_576 : null,
     fineFacts: fineFacts({ units: 37 }),
     picture: whereItGoes(),
+    recommended: { temperature: 0.6, from: "maker" },
+    inEffect: loaded ? { temperature: 0.8, from: "model" } : null,
   };
 }
 

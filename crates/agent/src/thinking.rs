@@ -55,6 +55,17 @@ impl ThinkingLimit {
             .map_or(half, |tokens| tokens.min(half))
             .max(MIN_THINKING_TOKENS)
     }
+
+    /// [0.6.0 C18] The reasoning effort word for endpoints that take one (`"low"`, `"medium"`,
+    /// `"high"`); `None` for [`ThinkingLimit::NoLimit`].
+    pub const fn effort(self) -> Option<&'static str> {
+        match self {
+            Self::NoLimit => None,
+            Self::Short => Some("low"),
+            Self::Medium => Some("medium"),
+            Self::Long => Some("high"),
+        }
+    }
 }
 
 #[cfg(test)]

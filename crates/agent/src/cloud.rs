@@ -399,8 +399,8 @@ const ESSENTIAL: &[&str] = &[
 ];
 
 /// OpenAI's reasoning models (o-series, GPT-5 and later) accept only the default sampling
-/// values.
-fn openai_reasoning_model(model: &str) -> bool {
+/// values, and accept `reasoning_effort`.
+pub(crate) fn openai_reasoning_model(model: &str) -> bool {
     let model = model.trim().to_ascii_lowercase();
     let model = model.rsplit('/').next().unwrap_or(&model);
     if let Some(rest) = model.strip_prefix('o') {
@@ -412,6 +412,36 @@ fn openai_reasoning_model(model: &str) -> bool {
         .and_then(|c| c.to_digit(10))
         .is_some_and(|major| major >= 5)
         && !model.contains("-chat")
+}
+
+/// [0.6.0 C18] Maps a chat's thinking level onto `reasoning_effort` for Chat Completions
+/// provider kinds that accept it (OpenAI reasoning models, Ollama, abliteration.ai). Other
+/// kinds are left unchanged; `None` / `NoLimit` leaves the body identical to today.
+pub(crate) fn apply_thinking_level(
+    kind: ProviderKind,
+    model: &str,
+    level: Option<crate::ThinkingLimit>,
+    body: &mut Map<String, Value>,
+) {
+    let Some(effort) = level.and_then(crate::ThinkingLimit::effort) else {
+        return;
+    };
+    if body.contains_key("reasoning_effort") {
+        return;
+    }
+    let supported = match kind {
+        ProviderKind::OpenAi => openai_reasoning_model(model),
+        ProviderKind::Ollama | ProviderKind::Abliteration => true,
+        ProviderKind::LlamaServer
+        | ProviderKind::Anthropic
+        | ProviderKind::OpenRouter
+        | ProviderKind::LmStudio
+        | ProviderKind::Vllm
+        | ProviderKind::Generic => false,
+    };
+    if supported {
+        body.insert("reasoning_effort".into(), Value::String(effort.to_owned()));
+    }
 }
 
 /// Makes a Chat Completions body (from [`crate::types::ChatRequest::to_body`]) one that

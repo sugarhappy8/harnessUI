@@ -1,10 +1,11 @@
 // [0.5.0 B1.1, B2.1] The chat header's More ("…") menu.
 import { useEffect, useRef, type ReactNode } from "react";
 import { DropdownMenu } from "radix-ui";
-import { Brain, Check, Ellipsis, FileText, Folder, PanelRight, Wrench } from "lucide-react";
-import { HEADER } from "../lib/words";
+import { Brain, Check, ChevronRight, Ellipsis, FileText, Folder, PanelRight, Wrench } from "lucide-react";
+import type { ChatThinkingLevel } from "../lib/types";
+import { HEADER, THINKING_HEADER } from "../lib/words";
 import { openToolsPanel, useHeader } from "../store/header";
-import { setThinking } from "./chatThinking";
+import { setThinkingLevel, thinkingLevelWord, type ThinkingMenuKey } from "./chatThinking";
 import { chooseFolder, useChatFolders, useWorkingFolderName } from "./FolderChip";
 import { UsageText } from "./UsageLine";
 import { HEADER_CONTROL } from "./ui/styles";
@@ -17,11 +18,19 @@ export const MORE_MENU_ITEM =
   "flex cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[highlighted]:bg-bg-muted";
 const ITEM = MORE_MENU_ITEM;
 
+export const THINKING_MENU_OPTIONS: readonly { key: ThinkingMenuKey; level: ChatThinkingLevel }[] = [
+  { key: "off", level: "off" },
+  { key: "short", level: "short" },
+  { key: "medium", level: "medium" },
+  { key: "long", level: "long" },
+  { key: "model", level: null },
+];
+
 export function HeaderMoreMenu(props: {
   chatId: number;
   toolsUnsupported: boolean;
   fullAccess: boolean;
-  thinking: { on: boolean; word: "on" | "off" | "low" } | null;
+  thinking: { key: ThinkingMenuKey; lowForOff: boolean } | null;
   onSystemPrompt: () => void;
   panelOpen: boolean;
   onPanel: (open: boolean) => void;
@@ -115,17 +124,40 @@ export function HeaderMoreMenu(props: {
             </DropdownMenu.Item>
           )}
           {shown.has("thinking") && thinking !== null && (
-            <DropdownMenu.CheckboxItem
-              className={ITEM}
-              checked={thinking.on}
-              onCheckedChange={() => setThinking(chatId, !thinking.on)}
-            >
-              <Brain size={14} aria-hidden className="shrink-0 text-fg-muted" />
-              <span className="min-w-0 flex-1 truncate">{HEADER.thinking(thinking.word)}</span>
-              <DropdownMenu.ItemIndicator>
-                <Check size={14} aria-hidden className="text-accent" />
-              </DropdownMenu.ItemIndicator>
-            </DropdownMenu.CheckboxItem>
+            <DropdownMenu.Sub>
+              <DropdownMenu.SubTrigger className={ITEM}>
+                <Brain size={14} aria-hidden className="shrink-0 text-fg-muted" />
+                <span className="min-w-0 flex-1 truncate">
+                  {THINKING_HEADER.button(thinkingLevelWord(thinking.key, thinking.lowForOff))}
+                </span>
+                <ChevronRight size={14} aria-hidden className="shrink-0 text-fg-muted" />
+              </DropdownMenu.SubTrigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.SubContent
+                  sideOffset={4}
+                  className="z-50 min-w-44 rounded-xl border border-border bg-surface p-1.5 text-sm shadow-pop"
+                >
+                  <DropdownMenu.RadioGroup
+                    value={thinking.key}
+                    onValueChange={(val) => {
+                      const opt = THINKING_MENU_OPTIONS.find((o) => o.key === val);
+                      if (opt) setThinkingLevel(chatId, opt.level);
+                    }}
+                  >
+                    {THINKING_MENU_OPTIONS.map((opt) => (
+                      <DropdownMenu.RadioItem key={opt.key} value={opt.key} className={ITEM}>
+                        <span className="min-w-0 flex-1 truncate">
+                          {thinkingLevelWord(opt.key, thinking.lowForOff)}
+                        </span>
+                        <DropdownMenu.ItemIndicator>
+                          <Check size={14} aria-hidden className="text-accent" />
+                        </DropdownMenu.ItemIndicator>
+                      </DropdownMenu.RadioItem>
+                    ))}
+                  </DropdownMenu.RadioGroup>
+                </DropdownMenu.SubContent>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Sub>
           )}
           {shown.has("systemPrompt") && (
             <DropdownMenu.Item

@@ -1,9 +1,18 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
-import { ArrowDown, Brain, ChevronRight, Download, PanelLeft } from "lucide-react";
+import { ArrowDown, Brain, Check, ChevronDown, ChevronRight, Download, PanelLeft } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { isMac } from "../lib/shortcut";
-import { aboutWords, CANT_OPEN, CHAT_WORDS, COMPOSER_WORDS, EXPORT_WORDS, retryCanWork, switchWaitingReason } from "../lib/words";
+import {
+  aboutWords,
+  CANT_OPEN,
+  CHAT_WORDS,
+  COMPOSER_WORDS,
+  EXPORT_WORDS,
+  THINKING_HEADER,
+  retryCanWork,
+  switchWaitingReason,
+} from "../lib/words";
 import { NO_REPLY, useApp, toErrorInfo, turnChatId } from "../store/app";
 import { followReplies } from "../store/readAloud";
 import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
@@ -40,9 +49,9 @@ import type { MessageDto, ModelBusy, ModelOption, ToolResultDto } from "../lib/t
 import { changesToReplace, type Replaced } from "../lib/replyChanges";
 import { useWide } from "../lib/useWide";
 import { useChatMode } from "../lib/approvalMode";
-import { HeaderMoreMenu, MORE_MENU_ITEM } from "./HeaderMoreMenu";
+import { HeaderMoreMenu, MORE_MENU_ITEM, THINKING_MENU_OPTIONS } from "./HeaderMoreMenu";
 import { CHAT_COLUMN } from "./chatStyles";
-import { setThinking } from "./chatThinking";
+import { setThinkingLevel, thinkingLevelWord, thinkingMenuKey } from "./chatThinking";
 import { toolsJustRun, waitLine } from "../lib/waitWords";
 import { AgainDialog, ReplyChangesRow } from "./ReplyChanges";
 
@@ -534,10 +543,12 @@ export function ChatView(
           ? lastAssistant.promptTokens + (lastAssistant.completionTokens ?? 0)
           : null;
   const nCtx = live?.nCtx ?? (loadedHere ? (runtime?.nCtx ?? null) : null);
-  // Thinking on and off: a local model that can think, or [0.0.7 P5] Claude on its endpoint.
+  // Thinking menu: a local model that can think, or [0.0.7 P5] Claude on its endpoint.
   const thinkingSwitch = !!detail && ((loadedHere && !!runtime?.thinking) || !!detail.chat.endpointThinking);
-  // [0.0.7 P5] A model whose thinking cannot stop (Claude Opus 5.5): "off" is "low".
-  const offWord = detail?.chat.endpointThinkingLow ? "low" : "off";
+  // [0.0.7 P5] A model whose thinking cannot stop (Claude Opus 5.5): "Off" reads as "Low".
+  const thinkingLow = !!detail?.chat.endpointThinkingLow;
+  const thinkingKey = detail ? thinkingMenuKey(detail.chat) : "model";
+  const thinkingLabel = THINKING_HEADER.button(thinkingLevelWord(thinkingKey, thinkingLow));
 
   // [0.0.5 memory] The summary the model gets instead of the earlier messages, and the
   // message its line goes under.
@@ -714,9 +725,7 @@ export function ChatView(
                     chatId={detail.chat.id}
                     toolsUnsupported={toolsUnsupported}
                     fullAccess={fullAccess}
-                    thinking={
-                      thinkingSwitch ? { on: detail.chat.thinking, word: detail.chat.thinking ? "on" : offWord } : null
-                    }
+                    thinking={thinkingSwitch ? { key: thinkingKey, lowForOff: thinkingLow } : null}
                     onSystemPrompt={() => setPromptOpen(true)}
                     panelOpen={workbench.open}
                     onPanel={(open) => (open ? openWorkbench() : closeWorkbench())}
@@ -831,25 +840,46 @@ export function ChatView(
           <div data-header-controls className="flex max-w-full flex-wrap items-center gap-1 self-start @3xl:gap-1.5">
             <FolderChip chatId={detail.chat.id} workingFolder={detail.chat.workingFolder ?? null} />
             {thinkingSwitch && (
-              <button
-                type="button"
-                aria-pressed={detail.chat.thinking}
-                aria-label={`Thinking ${detail.chat.thinking ? "on" : offWord}`}
-                title={
-                  detail.chat.thinking
-                    ? "Thinking is on: slower, often better answers"
-                    : offWord === "low"
-                      ? "Thinking is low: this model always thinks a little; faster answers"
-                      : "Thinking is off: faster answers"
-                }
-                onClick={() => setThinking(detail.chat.id, !detail.chat.thinking)}
-                className={THINKING_BUTTON}
-              >
-                <Brain size={15} aria-hidden />
-                {/* [0.4.0] The same words at every width: "Thinking on", "Thinking off" or
-                    "Thinking low"; the header wraps before it cuts anything. */}
-                <span>Thinking {detail.chat.thinking ? "on" : offWord}</span>
-              </button>
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger asChild>
+                  <button
+                    type="button"
+                    aria-label={thinkingLabel}
+                    title={thinkingLabel}
+                    className={THINKING_BUTTON}
+                  >
+                    <Brain size={15} aria-hidden />
+                    <span>{thinkingLabel}</span>
+                    <ChevronDown size={13} aria-hidden className="text-fg-muted" />
+                  </button>
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content
+                    align="end"
+                    sideOffset={4}
+                    className="z-50 min-w-44 rounded-xl border border-border bg-surface p-1.5 text-sm shadow-pop"
+                  >
+                    <DropdownMenu.RadioGroup
+                      value={thinkingKey}
+                      onValueChange={(val) => {
+                        const opt = THINKING_MENU_OPTIONS.find((o) => o.key === val);
+                        if (opt) setThinkingLevel(detail.chat.id, opt.level);
+                      }}
+                    >
+                      {THINKING_MENU_OPTIONS.map((opt) => (
+                        <DropdownMenu.RadioItem key={opt.key} value={opt.key} className={MORE_MENU_ITEM}>
+                          <span className="min-w-0 flex-1 truncate">
+                            {thinkingLevelWord(opt.key, thinkingLow)}
+                          </span>
+                          <DropdownMenu.ItemIndicator>
+                            <Check size={14} aria-hidden className="text-accent" />
+                          </DropdownMenu.ItemIndicator>
+                        </DropdownMenu.RadioItem>
+                      ))}
+                    </DropdownMenu.RadioGroup>
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
             )}
             <ApprovalModeMenu chatId={detail.chat.id} />
             {/* [0.0.7 P6a review] A panel of its own for each chat: nothing it held for the
@@ -866,7 +896,7 @@ export function ChatView(
               items={["systemPrompt", "panel"]}
               toolsUnsupported={toolsUnsupported}
               fullAccess={fullAccess}
-              thinking={thinkingSwitch ? { on: detail.chat.thinking, word: detail.chat.thinking ? "on" : offWord } : null}
+              thinking={thinkingSwitch ? { key: thinkingKey, lowForOff: thinkingLow } : null}
               onSystemPrompt={() => setPromptOpen(true)}
               panelOpen={workbench.open}
               onPanel={(open) => (open ? openWorkbench() : closeWorkbench())}

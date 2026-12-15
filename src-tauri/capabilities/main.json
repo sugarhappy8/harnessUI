@@ -144,6 +144,7 @@
     "allow-loaded-skills",
     "allow-unload-skill",
     "allow-set-chat-thinking",
+    "allow-set-chat-thinking-level",
     "allow-update-status",
     "allow-set-update-auto-check",
     "allow-check-for-update",

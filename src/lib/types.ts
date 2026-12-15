@@ -15,6 +15,9 @@ export interface ChatSummary {
   snippet: string | null;
 }
 
+/** [0.6.0 C18] Per-chat thinking menu value sent to `set_chat_thinking_level`. */
+export type ChatThinkingLevel = "off" | "short" | "medium" | "long" | null;
+
 export interface Chat {
   id: number;
   title: string;
@@ -25,6 +28,8 @@ export interface Chat {
   updatedAt: number;
   /** Thinking is on for this chat (when the model can think). */
   thinking: boolean;
+  /** [0.6.0 C18] Per-chat thinking level (`short`, `medium`, `long`); null/absent means Model's setting (or Off when `thinking` is false). */
+  thinkingLevel?: Exclude<ThinkingLimit, "noLimit"> | null;
   /** The folder relative file paths start from. Null: the first approved folder. */
   workingFolder: string | null;
   /** [0.0.7 P5] The host the chat's messages go to when its model is on an endpoint on the
@@ -45,6 +50,8 @@ export interface MessageDto {
   role: Role;
   text: string;
   reasoning: string | null;
+  /** [0.6.0 C18] How long the model thought before answering, in ms (null/absent for older replies). */
+  thinkingMs?: number | null;
   status: MessageStatus;
   modelRef: string | null;
   promptTokens: number | null;
@@ -1023,6 +1030,24 @@ export type Toggle = "default" | "on" | "off";
 export type DeviceChoice = "default" | "auto" | { named: string };
 export type ThinkingChoice = "default" | ThinkingLimit;
 
+/** [0.6.0 C17] "How it answers" overrides for one local model. Absent when unset. */
+export interface SamplingChoice {
+  temperature?: number;
+  avoidRepeating?: boolean;
+}
+
+/** [0.6.0 C17] Recommended temperature shown as advice (never sent automatically). */
+export interface RecommendedTemp {
+  temperature: number;
+  from: "maker" | "model";
+}
+
+/** [0.6.0 C17] Temperature in effect when nothing is chosen in "How it answers". */
+export interface InEffectTemp {
+  temperature: number;
+  from: "profile" | "model";
+}
+
 /** One model's overrides; every field "default" means "Same as default (…)". */
 export interface ModelLoadSettings {
   context: ContextChoice;
@@ -1035,6 +1060,8 @@ export interface ModelLoadSettings {
   fasterReplies: Toggle;
   /** 0.0.6 item 6: Fine control; absent means every field "auto". */
   fine?: FineControl;
+  /** 0.6.0 C17: "How it answers" (temperature and Avoid repeating); absent means unset. */
+  sampling?: SamplingChoice;
 }
 
 /** Why the loaded context is the size it is (the ready line's reason). */
@@ -1118,6 +1145,10 @@ export interface ModelLoadInfo {
   fineFacts: FineFacts;
   /** 0.0.6 item 6: the instant estimate of where the model goes with these choices. */
   picture: OffloadPreview;
+  /** 0.6.0 C17: maker's recommended temperature (from catalog) or loaded model's default. */
+  recommended?: RecommendedTemp | null;
+  /** 0.6.0 C17: temperature in effect when nothing is chosen (Model check profile, else loaded model's default). */
+  inEffect?: InEffectTemp | null;
 }
 
 /** What is using the local model now (D3). */

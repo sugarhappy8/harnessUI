@@ -303,6 +303,7 @@ pub fn run() {
             mcp_cmd::list_server_tools,
             mcp_cmd::list_tool_titles,
             mcp_cmd::set_chat_thinking,
+            mcp_cmd::set_chat_thinking_level,
             mcp_cmd::set_chat_tools,
             mcp_cmd::set_mcp_tool_pref,
             mcp_cmd::clear_chat_grants,

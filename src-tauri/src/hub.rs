@@ -21,7 +21,9 @@ use crate::state::AppState;
 
 mod compare;
 // 0.3.0 (V9): Voice's search reads its files through the same session cache.
-pub(crate) use compare::{Hub, Installed, LiveHub, catalog_name_of, is_commit, remember_up_to};
+pub(crate) use compare::{
+    Hub, Installed, LiveHub, catalog_name_of, catalog_temperature_of, is_commit, remember_up_to,
+};
 // 0.3.0 (F7): what the runner makes of one file, from the file's own first bytes.
 pub(crate) mod file_check;
 // 0.3.0 (F7): what a repository's page says of its model and its files before a click.
@@ -1932,15 +1934,18 @@ pub(crate) fn check_writable_folder(path: &Path) -> AppResult<()> {
 /// This build's version, which a catalog's `minAppVersion` is compared with (0.5.0).
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub(crate) async fn current_catalog(app: &AppHandle) -> Catalog {
-    let state = app.state::<AppState>();
-    let stored = state
-        .store
+pub(crate) async fn current_catalog_in_store(store: &store::Store) -> Catalog {
+    let stored = store
         .get_setting::<String>(SETTING_CATALOG)
         .await
         .ok()
         .flatten();
     pick_catalog(stored.as_deref(), Catalog::bundled(), APP_VERSION)
+}
+
+pub(crate) async fn current_catalog(app: &AppHandle) -> Catalog {
+    let state = app.state::<AppState>();
+    current_catalog_in_store(&state.store).await
 }
 
 /// The catalog to use: the one a Refresh stored (`stored`) while it reads, is newer than the

@@ -175,6 +175,8 @@ const state = {
   downloads: sameNamedDownloads() as ReturnType<typeof zimageDownload>[],
   /** Thinking as the chat header's button last set it, by chat. */
   thinking: {} as Record<number, boolean>,
+  /** [0.6.0 C18] Per-chat thinking level as the header menu last set it, by chat. */
+  thinkingLevel: {} as Record<number, "short" | "medium" | "long" | null>,
   /** The approval mode the chat header's menu last set, by chat. */
   approval: {} as Record<number, string>,
 };
@@ -1385,11 +1387,38 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "get_chat": {
       const id = Number(a.chatId ?? a.id);
       const detail = chatFor(id);
-      return { ...detail, chat: { ...detail.chat, thinking: state.thinking[id] ?? false, ...(cloudChats ? { cloudHost: "openrouter.ai" } : {}) } };
+      const thinking = state.thinking[id] ?? detail.chat.thinking ?? true;
+      const thinkingLevel =
+        id in state.thinkingLevel ? state.thinkingLevel[id] : (detail.chat.thinkingLevel ?? null);
+      return {
+        ...detail,
+        chat: {
+          ...detail.chat,
+          thinking,
+          thinkingLevel: thinking ? thinkingLevel : null,
+          ...(cloudChats ? { cloudHost: "openrouter.ai" } : {}),
+        },
+      };
     }
     case "set_chat_thinking":
       state.thinking[Number(a.chatId)] = Boolean(a.on);
+      if (!a.on) state.thinkingLevel[Number(a.chatId)] = null;
       return null;
+    case "set_chat_thinking_level": {
+      const id = Number(a.chatId);
+      const level = a.level as "off" | "short" | "medium" | "long" | null;
+      if (level === "off") {
+        state.thinking[id] = false;
+        state.thinkingLevel[id] = null;
+      } else if (level === "short" || level === "medium" || level === "long") {
+        state.thinking[id] = true;
+        state.thinkingLevel[id] = level;
+      } else {
+        state.thinking[id] = true;
+        state.thinkingLevel[id] = null;
+      }
+      return null;
+    }
     // A message sent, or Regenerate: the reply is written piece by piece (mock/chats.ts).
     case "send_message":
       return writeReply(Number(a.chatId), String(a.text ?? ""), a.onEvent);

@@ -276,7 +276,7 @@ pub async fn model_load_info(
             let facts = plan_facts(&plan, &path)?;
             load::validate_for(&plan.overrides, facts, &plan.machine)
                 .map_err(AppError::bad_request)?;
-            Ok(info_from(&state, &path, &plan, facts))
+            Ok(info_from(&state, &path, &plan, facts).await)
         }
     }
 }
@@ -320,10 +320,15 @@ fn plan_facts<'a>(plan: &'a Plan, path: &str) -> AppResult<&'a load::ModelFacts>
 async fn info_for(state: &AppState, path: &str) -> AppResult<ModelLoadInfo> {
     let plan = load::plan(state, path, None).await;
     let facts = plan_facts(&plan, path)?;
-    Ok(info_from(state, path, &plan, facts))
+    Ok(info_from(state, path, &plan, facts).await)
 }
 
-fn info_from(state: &AppState, path: &str, plan: &Plan, facts: &load::ModelFacts) -> ModelLoadInfo {
+async fn info_from(
+    state: &AppState,
+    path: &str,
+    plan: &Plan,
+    facts: &load::ModelFacts,
+) -> ModelLoadInfo {
     let loaded = state.runtime.loaded_choices(path);
     let mut info = load::build_info(
         path,
@@ -342,7 +347,41 @@ fn info_from(state: &AppState, path: &str, plan: &Plan, facts: &load::ModelFacts
     info.architecture = kind.architecture;
     info.architecture_supported = kind.supported;
     info.cant_open_why = kind.why;
+    // [0.6.0 C17] Recommended temperature (maker from catalog, else model default while loaded)
+    // and in-effect temperature (Model check profile, else model default while loaded).
+    let model_default = state.runtime.loaded_default_temperature(path);
+    let maker = maker_temperature(state, path).await;
+    let profile_temp = profile_temperature(state, path, plan).await;
+    info.recommended = load::recommended_temp(maker, model_default);
+    info.in_effect = load::in_effect_temp(profile_temp, model_default);
     info
+}
+
+async fn maker_temperature(state: &AppState, path: &str) -> Option<f32> {
+    let rows = state.store.list_models().await.ok()?;
+    let target = std::fs::canonicalize(path).ok();
+    let row = rows.iter().find(|r| {
+        r.path == path
+            || target
+                .as_ref()
+                .is_some_and(|t| std::fs::canonicalize(&r.path).ok().as_ref() == Some(t))
+    })?;
+    let catalog = crate::hub::current_catalog_in_store(&state.store).await;
+    let rec = crate::hub::Installed::from_record(row);
+    crate::hub::catalog_temperature_of(&catalog, &rec)
+}
+
+async fn profile_temperature(state: &AppState, path: &str, plan: &Plan) -> Option<f32> {
+    let model_ref = format!("local:{path}");
+    if let Some(profile) = crate::evals::profile::for_model(state, &model_ref).await {
+        return profile.defaults.and_then(|d| d.temperature);
+    }
+    let backend = plan.machine.backend?.as_str();
+    let id = crate::evals::profile::local_identity(std::path::Path::new(path), backend)?;
+    crate::evals::profile::load(&state.store, &id)
+        .await
+        .and_then(|p| p.defaults)
+        .and_then(|d| d.temperature)
 }
 
 /// What the file's own header says about whether this version's runner can open it, for the

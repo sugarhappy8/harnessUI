@@ -192,7 +192,8 @@ pub struct Entry {
     pub license: License,
     #[serde(default)]
     pub gated: bool,
-    /// Sampling overrides (temperature, top_p, …) sent with each request.
+    /// [0.6.0 C17] Sampling recommendations from the model card (temperature): shown as the
+    /// maker's recommendation, never sent automatically.
     #[serde(default)]
     pub sampling: BTreeMap<String, serde_json::Value>,
     /// Oldest llama.cpp build known to run the model.
@@ -1535,5 +1536,33 @@ mod tests {
         assert!(version_numbers(THIS_BUILD).is_some(), "{THIS_BUILD}");
         assert!(check_needs(BUNDLED, THIS_BUILD).is_ok());
         assert!(Catalog::bundled().check_app_version(THIS_BUILD).is_ok());
+    }
+
+    #[test]
+    fn every_recommended_temperature_is_between_0_and_1_5() {
+        let cat = Catalog::bundled();
+        let mut count = 0usize;
+        for (id, entry) in &cat.models {
+            if entry.sampling.is_empty() {
+                continue;
+            }
+            assert_eq!(
+                entry.sampling.keys().collect::<Vec<_>>(),
+                vec!["temperature"],
+                "{id} sampling map must hold only temperature"
+            );
+            let t = entry.sampling["temperature"]
+                .as_f64()
+                .expect("temperature must be a number");
+            assert!(
+                (0.0..=1.5).contains(&t),
+                "{id} recommended temperature {t} out of 0.0..=1.5"
+            );
+            count += 1;
+        }
+        assert!(
+            count >= 1,
+            "at least one chat model should carry a recommended temperature"
+        );
     }
 }

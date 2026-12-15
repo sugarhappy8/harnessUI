@@ -645,6 +645,8 @@ impl<'a> Turn<'a> {
             request.thinking = Some(!off);
             if off {
                 disable_thinking(&mut request, self.deps.client.config().kind);
+            } else if self.input.thinking_limit != crate::ThinkingLimit::NoLimit {
+                request.thinking_level = Some(self.input.thinking_limit);
             }
         }
         self.mark_failed_results(&mut request.messages);

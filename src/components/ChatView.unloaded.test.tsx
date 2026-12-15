@@ -342,7 +342,7 @@ describe("the header of a chat whose model is not the one loaded", () => {
 
   it("offers Thinking only when the chat's own loaded model can think", () => {
     show(holding("ready", B), `local:${B}`);
-    expect(screen.getByRole("button", { name: "Thinking on" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Thinking: Model's setting" })).toBeTruthy();
     cleanup();
     show(holding("ready", A), `local:${B}`);
     expect(screen.queryByRole("button", { name: /^Thinking/ })).toBeNull();

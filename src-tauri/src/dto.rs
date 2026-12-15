@@ -41,6 +41,9 @@ pub struct ChatDto {
     pub updated_at: i64,
     /// Thinking is on for this chat (when the model can think).
     pub thinking: bool,
+    /// [0.6.0 C18] Per-chat thinking level (`short`, `medium`, `long`); `None` follows the
+    /// model's own setting (or is Off when `thinking` is false).
+    pub thinking_level: Option<ThinkingLimit>,
     /// The folder the user chose for relative paths; `None` means the first approved
     /// folder. A turn uses it only while it is still approved for the chat.
     pub working_folder: Option<String>,
@@ -64,6 +67,9 @@ pub struct MessageDto {
     pub role: String,
     pub text: String,
     pub reasoning: Option<String>,
+    /// [0.6.0 C18] How long the model thought before answering, in ms (`None` for older
+    /// replies or replies without reasoning).
+    pub thinking_ms: Option<i64>,
     pub status: String,
     pub model_ref: Option<String>,
     pub prompt_tokens: Option<u64>,

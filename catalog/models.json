@@ -72,7 +72,9 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 0.6
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
@@ -170,7 +172,9 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 1.0
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
@@ -216,7 +220,9 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 0.6
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
@@ -260,7 +266,9 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 1.0
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
@@ -355,11 +363,13 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 1.0
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
-      "summary": "Welcome to the gpt-oss series, OpenAI’s open-weight models designed for powerful reasoning, agentic tasks, and versatile developer use cases.",
+      "summary": "Welcome to the gpt-oss series, OpenAI\u2019s open-weight models designed for powerful reasoning, agentic tasks, and versatile developer use cases.",
       "source": "https://huggingface.co/openai/gpt-oss-20b",
       "goodAt": [
         "reasoning",
@@ -395,7 +405,9 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 0.2
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
@@ -450,7 +462,9 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 0.6
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
@@ -490,7 +504,9 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 1.0
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
@@ -592,7 +608,9 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 0.6
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
@@ -634,7 +652,9 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 0.6
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
@@ -674,7 +694,9 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 1.0
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
@@ -1282,9 +1304,9 @@
           "revenueLimitUsd": 5000000,
           "excludedRegions": [],
           "obligations": [
-            "Review the publisher’s conditions for commercial use and distribution."
+            "Review the publisher\u2019s conditions for commercial use and distribution."
           ],
-          "plainWords": "Commercial use is subject to the publisher’s revenue limit and other conditions."
+          "plainWords": "Commercial use is subject to the publisher\u2019s revenue limit and other conditions."
         }
       },
       "defaults": {

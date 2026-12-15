@@ -13,11 +13,13 @@ import type {
   ModelLoadInfo,
   ModelLoadSettings,
   OffloadPreview,
+  SamplingChoice,
   ThinkingChoice,
   Toggle,
   Verdict,
 } from "../lib/types";
 import {
+  ANSWER_STYLE,
   automaticResult,
   busyQuestion,
   customPlacementWords,
@@ -52,6 +54,7 @@ import { FINE_AUTO, FineControl, fineIsAuto, hasCustomPlacement } from "./FineCo
 import { visiblePath } from "./FolderChip";
 import { OffloadPicture } from "./OffloadPicture";
 import { CantOpenBox } from "./models/CantOpen";
+import { SwitchField } from "./ui/SwitchField";
 
 // ---- Shared controls (also used by Settings → Local models) ------------------------------
 
@@ -122,11 +125,18 @@ function onOff(on: boolean): string {
   return on ? "On" : "Off";
 }
 
-/** The choices without a Fine control that is all Automatic (absent means Automatic, item 6). */
+function samplingIsDefault(s: SamplingChoice | undefined): boolean {
+  return !s || (s.temperature === undefined && s.avoidRepeating === undefined);
+}
+
+/** The choices without empty Fine control or empty sampling (absent means default). */
 function tidy(s: ModelLoadSettings): ModelLoadSettings {
-  if (s.fine === undefined || !fineIsAuto(s.fine)) return s;
+  const dropFine = s.fine !== undefined && fineIsAuto(s.fine);
+  const dropSampling = s.sampling !== undefined && samplingIsDefault(s.sampling);
+  if (!dropFine && !dropSampling) return s;
   const next = { ...s };
-  delete next.fine;
+  if (dropFine) delete next.fine;
+  if (dropSampling) delete next.sampling;
   return next;
 }
 
@@ -159,9 +169,12 @@ function gpuOf(g: GpuChoice, fallback: GpuUse): GpuUse {
   return g === "default" ? fallback : g;
 }
 
-/** Whether a setting the model is launched with differs (How long it may think is not one). */
+/** Whether a setting the model is launched with differs (How long it may think and How it answers are per-request). */
 function launchChanged(a: ModelLoadSettings, b: ModelLoadSettings): boolean {
-  return !same({ ...a, thinkingLimit: "default" }, { ...b, thinkingLimit: "default" });
+  return !same(
+    { ...a, thinkingLimit: "default", sampling: undefined },
+    { ...b, thinkingLimit: "default", sampling: undefined },
+  );
 }
 
 const ALL_DEFAULT: ModelLoadSettings = {
@@ -186,8 +199,15 @@ function defaultIsAuto(info: ModelLoadInfo): boolean {
  * its help line and a fit mark per choice. Save keeps them for every later load; Apply and
  * restart (the loaded model) or Load with these settings (another model) uses them now.
  */
-export function ModelSettings(props: { path: string; onClose: () => void; onSaved?: (info: ModelLoadInfo) => void }) {
-  const { path, onClose, onSaved } = props;
+export function ModelSettings(props: {
+  path: string;
+  onClose: () => void;
+  onSaved?: (info: ModelLoadInfo) => void;
+  /** Endpoint models do not get "How it answers" (C17). */
+  endpoint?: boolean;
+}) {
+  const { path, onClose, onSaved, endpoint = false } = props;
+  const isLocal = !endpoint && !path.startsWith("remote:");
   const [info, setInfo] = useState<ModelLoadInfo | null>(null);
   const [draft, setDraft] = useState<ModelLoadSettings | null>(null);
   const [error, setError] = useState<ErrorInfo | null>(null);
@@ -453,6 +473,7 @@ export function ModelSettings(props: { path: string; onClose: () => void; onSave
                 draft={draft}
                 dirty={dirty}
                 apple={apple}
+                local={isLocal}
                 disabled={working !== null}
                 onChange={change}
                 picture={picture}
@@ -548,6 +569,8 @@ function Controls(props: {
   /** The choices on screen are not saved yet. */
   dirty: boolean;
   apple: boolean;
+  /** Local model file (endpoint models do not get "How it answers"). */
+  local: boolean;
   /** While a command runs, nothing can be changed. */
   disabled: boolean;
   onChange: (patch: Partial<ModelLoadSettings>) => void;
@@ -560,7 +583,8 @@ function Controls(props: {
   fineOpen: boolean;
   onFineToggle: (open: boolean) => void;
 }) {
-  const { info, draft, dirty, apple, disabled, onChange, picture, measuring, measuredMark, fineOpen, onFineToggle } = props;
+  const { info, draft, dirty, apple, local, disabled, onChange, picture, measuring, measuredMark, fineOpen, onFineToggle } =
+    props;
   const d = info.defaults;
   // A backend without item 6 sends no `fineFacts`; Fine control then stays hidden.
   const fineFacts = info.fineFacts ?? null;
@@ -658,7 +682,19 @@ function Controls(props: {
     { value: "default", label: sameAs(d.thinkingLimit === "noLimit" ? "no limit" : THINKING_WORDS[d.thinkingLimit]) },
     ...(["noLimit", "short", "medium", "long"] as const).map((t) => ({ value: t, label: THINKING_WORDS[t] })),
   ];
-  const more = showDevice || info.thinking;
+  const more = showDevice || info.thinking || local;
+  const sampling = draft.sampling;
+  const sliderTemp =
+    sampling?.temperature ?? info.inEffect?.temperature ?? info.recommended?.temperature ?? 0.8;
+  const hasSamplingChoice = !samplingIsDefault(sampling);
+  const inUseLine =
+    sampling?.temperature !== undefined
+      ? ANSWER_STYLE.yourChoice(sampling.temperature)
+      : info.inEffect?.from === "profile"
+        ? ANSWER_STYLE.fromProfile(info.inEffect.temperature)
+        : info.inEffect?.from === "model"
+          ? ANSWER_STYLE.fromModel(info.inEffect.temperature)
+          : ANSWER_STYLE.notSet;
 
   return (
     <div className="space-y-4">
@@ -762,6 +798,57 @@ function Controls(props: {
                 onChange={(v) => onChange({ thinkingLimit: v as ThinkingChoice })}
                 help={<p>{HELP.thinking}</p>}
               />
+            )}
+            {local && (
+              <div className="space-y-3 border-t border-border pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium">{ANSWER_STYLE.heading}</span>
+                  <button
+                    type="button"
+                    disabled={disabled || !hasSamplingChoice}
+                    onClick={() => onChange({ sampling: undefined })}
+                    className="text-xs text-fg-muted underline hover:text-fg disabled:no-underline disabled:opacity-40"
+                  >
+                    {ANSWER_STYLE.reset}
+                  </button>
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="model-answer-style" className="sr-only">
+                    {ANSWER_STYLE.sliderLabel}
+                  </label>
+                  <input
+                    id="model-answer-style"
+                    type="range"
+                    min={0}
+                    max={1.5}
+                    step={0.1}
+                    value={sliderTemp}
+                    disabled={disabled}
+                    onChange={(e) => {
+                      const next = Math.round(Number(e.target.value) * 10) / 10;
+                      onChange({ sampling: { ...sampling, temperature: next } });
+                    }}
+                    className="w-full accent-accent disabled:opacity-60"
+                  />
+                  <div className="flex justify-between text-xs text-fg-muted">
+                    <span>{ANSWER_STYLE.precise}</span>
+                    <span>{ANSWER_STYLE.creative}</span>
+                  </div>
+                  <div className="space-y-0.5 text-xs text-fg-muted">
+                    <p>{inUseLine}</p>
+                    {info.recommended?.from === "maker" && (
+                      <p>{ANSWER_STYLE.fromMaker(info.recommended.temperature)}</p>
+                    )}
+                  </div>
+                </div>
+                <SwitchField
+                  label={ANSWER_STYLE.avoidRepeating}
+                  description={ANSWER_STYLE.avoidRepeatingHint}
+                  checked={sampling?.avoidRepeating === true}
+                  disabled={disabled}
+                  onChange={(v) => onChange({ sampling: { ...sampling, avoidRepeating: v } })}
+                />
+              </div>
             )}
           </div>
         </details>

@@ -74,10 +74,10 @@ describe("the chat header's Cloud mark", () => {
     expect(document.querySelector("[data-cloud-mark]")).toBeNull();
   });
 
-  it("offers Thinking on and off for Claude, and not for other endpoints", () => {
+  it("offers Thinking menu for Claude, and not for other endpoints", () => {
     show(detail("remote:3:claude-sonnet-5", { cloudHost: "api.anthropic.com", endpointThinking: true, thinking: false }));
-    const button = screen.getByRole("button", { name: "Thinking off" });
-    expect(button.getAttribute("aria-pressed")).toBe("false");
+    const button = screen.getByRole("button", { name: "Thinking: Off" });
+    expect(button.textContent).toContain("Thinking: Off");
     cleanup();
     show(detail("remote:4:gpt-5", { cloudHost: "api.openai.com", endpointThinking: false }));
     expect(screen.queryByRole("button", { name: /Thinking/ })).toBeNull();
@@ -92,12 +92,10 @@ describe("the chat header's Cloud mark", () => {
         thinking: false,
       }),
     );
-    const button = screen.getByRole("button", { name: "Thinking low" });
-    expect(button.getAttribute("aria-pressed")).toBe("false");
-    expect(button.title).toBe("Thinking is low: this model always thinks a little; faster answers");
-    expect(button.textContent).toBe("Thinking low");
+    const button = screen.getByRole("button", { name: "Thinking: Low" });
+    expect(button.textContent).toContain("Thinking: Low");
     cleanup();
-    // On reads the same for every model.
+    // On with no chat level reads "Model's setting" for every model.
     show(
       detail("remote:3:claude-opus-5-5", {
         cloudHost: "api.anthropic.com",
@@ -106,8 +104,6 @@ describe("the chat header's Cloud mark", () => {
         thinking: true,
       }),
     );
-    expect(screen.getByRole("button", { name: "Thinking on" }).title).toBe(
-      "Thinking is on: slower, often better answers",
-    );
+    expect(screen.getByRole("button", { name: "Thinking: Model's setting" })).toBeTruthy();
   });
 });

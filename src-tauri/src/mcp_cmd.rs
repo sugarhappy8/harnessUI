@@ -1773,6 +1773,66 @@ pub async fn set_chat_thinking(
     .await
 }
 
+/// [0.6.0 C18] Applies the header Thinking menu choice (`"off"`, `"short"`, `"medium"`,
+/// `"long"`, or `None` for Model's setting) to `prefs`.
+pub(crate) fn apply_thinking_level_pref(
+    prefs: &mut crate::turns::ChatTools,
+    level: Option<&str>,
+) -> AppResult<()> {
+    match level {
+        Some("off") => {
+            prefs.thinking_off = true;
+            prefs.thinking_chosen = true;
+            prefs.thinking_level = None;
+        }
+        Some("short") => {
+            prefs.thinking_off = false;
+            prefs.thinking_chosen = true;
+            prefs.thinking_level = Some(agent::ThinkingLimit::Short);
+        }
+        Some("medium") => {
+            prefs.thinking_off = false;
+            prefs.thinking_chosen = true;
+            prefs.thinking_level = Some(agent::ThinkingLimit::Medium);
+        }
+        Some("long") => {
+            prefs.thinking_off = false;
+            prefs.thinking_chosen = true;
+            prefs.thinking_level = Some(agent::ThinkingLimit::Long);
+        }
+        None => {
+            prefs.thinking_off = false;
+            prefs.thinking_chosen = false;
+            prefs.thinking_level = None;
+        }
+        Some(_) => {
+            return Err(AppError::bad_request(
+                "Choose Off, Short, Medium, Long or Model's setting.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// [0.6.0 C18] Sets one chat's thinking level: `"off"`, `"short"`, `"medium"`, `"long"`, or
+/// `None` (Model's setting, which clears Off and returns to the model's setting/profile).
+#[tauri::command]
+pub async fn set_chat_thinking_level(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    chat_id: store::ChatId,
+    level: Option<String>,
+) -> AppResult<()> {
+    crate::commands::only_main_window(window.label())?;
+    // Validate the level before touching the database.
+    let mut check = crate::turns::ChatTools::default();
+    apply_thinking_level_pref(&mut check, level.as_deref())?;
+    change_chat_prefs(&state, chat_id, |prefs| {
+        let _ = apply_thinking_level_pref(prefs, level.as_deref());
+    })
+    .await
+}
+
 /// One server's tools with the user's switches (Settings → MCP servers).
 #[tauri::command]
 pub async fn list_server_tools(
@@ -3708,5 +3768,71 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn set_chat_thinking_level_turns_thinking_on() {
+        let mut prefs = crate::turns::ChatTools {
+            thinking_off: true,
+            thinking_chosen: true,
+            ..Default::default()
+        };
+        apply_thinking_level_pref(&mut prefs, Some("medium")).unwrap();
+        assert!(!prefs.thinking_off);
+        assert!(prefs.thinking_chosen);
+        assert_eq!(prefs.thinking_level, Some(agent::ThinkingLimit::Medium));
+
+        apply_thinking_level_pref(&mut prefs, Some("short")).unwrap();
+        assert!(!prefs.thinking_off);
+        assert_eq!(prefs.thinking_level, Some(agent::ThinkingLimit::Short));
+
+        apply_thinking_level_pref(&mut prefs, Some("long")).unwrap();
+        assert!(!prefs.thinking_off);
+        assert_eq!(prefs.thinking_level, Some(agent::ThinkingLimit::Long));
+
+        assert!(apply_thinking_level_pref(&mut prefs, Some("bogus")).is_err());
+    }
+
+    #[test]
+    fn model_setting_clears_off_and_the_choice() {
+        let mut prefs = crate::turns::ChatTools::default();
+        apply_thinking_level_pref(&mut prefs, Some("off")).unwrap();
+        assert!(prefs.thinking_off);
+        assert!(prefs.thinking_chosen);
+        assert_eq!(prefs.thinking_level, None);
+
+        apply_thinking_level_pref(&mut prefs, None).unwrap();
+        assert!(!prefs.thinking_off);
+        assert!(!prefs.thinking_chosen);
+        assert_eq!(prefs.thinking_level, None);
+    }
+
+    #[test]
+    fn set_chat_thinking_level_refuses_other_windows() {
+        assert!(crate::commands::only_main_window("main").is_ok());
+        assert!(crate::commands::only_main_window("overlay").is_err());
+        assert!(crate::commands::only_main_window("quick-ask").is_err());
+        assert!(
+            include_str!("../capabilities/main.json").contains("\"allow-set-chat-thinking-level\"")
+        );
+        for other in [
+            include_str!("../capabilities/overlay.json"),
+            include_str!("../capabilities/indicator.json"),
+        ] {
+            assert!(!other.contains("set-chat-thinking-level"));
+        }
+        assert!(
+            include_str!("../commands.list")
+                .lines()
+                .any(|l| l.trim() == "set_chat_thinking_level")
+        );
+        assert!(include_str!("lib.rs").contains("mcp_cmd::set_chat_thinking_level,"));
+        let body = include_str!("mcp_cmd.rs")
+            .split_once("pub async fn set_chat_thinking_level(")
+            .unwrap()
+            .1;
+        let body = body.split_once('{').unwrap().1;
+        let first = body.lines().map(str::trim).find(|l| !l.is_empty()).unwrap();
+        assert_eq!(first, "crate::commands::only_main_window(window.label())?;");
     }
 }

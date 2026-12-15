@@ -61,6 +61,8 @@ struct Loaded {
     /// The computer's available memory when its server last became ready, before any
     /// saved copy of a chat (0.0.7 review M1, `Freed::copies_held`).
     ready_ram: Option<u64>,
+    /// The model file's own default temperature from `/props` (0.6.0 C17).
+    default_temp: Option<f32>,
 }
 
 /// How long "Stop and restart" waits for a stopped reply or model check to wind down
@@ -442,6 +444,19 @@ impl RuntimeManager {
             .map(|l| l.resolved.clone())
     }
 
+    /// [0.6.0 C17] The model file's own default temperature from `/props`, while `path` is loaded.
+    pub fn loaded_default_temperature(&self, path: &str) -> Option<f32> {
+        let status = self.status();
+        if status.state != RuntimeStateDto::Ready || status.model_path.as_deref() != Some(path) {
+            return None;
+        }
+        let current = self.current.lock().ok()?;
+        current
+            .as_ref()
+            .filter(|l| l.path.display().to_string() == path)
+            .and_then(|l| l.default_temp)
+    }
+
     /// "Settings changed. Restart the model to use them." (D3).
     pub fn set_settings_changed(&self, changed: bool) {
         if self.status().settings_changed != changed {
@@ -758,6 +773,7 @@ impl RuntimeManager {
                 resolved: settings.clone(),
                 footprint,
                 ready_ram: None,
+                default_temp: None,
             });
         }
         self.forget_report();
@@ -875,6 +891,7 @@ impl RuntimeManager {
                     {
                         loaded.ready_ram =
                             models::hardware::system_memory().map(|m| m.available_bytes);
+                        loaded.default_temp = props.default_temperature();
                     }
                     if let Ok(mut e) = me2.endpoint.lock() {
                         *e = Some(Endpoint {

@@ -51,6 +51,14 @@ pub struct Props {
     pub chat_template_caps: TemplateCaps,
     /// Accepted input kinds.
     pub modalities: Modalities,
+    /// [0.6.0 C17] Default sampling temperature in hundredths (`0.8` -> `80`), from
+    /// `default_generation_settings.params.temperature`. Stored as an integer so `Props` keeps `Eq`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_temp_hundredths: Option<u32>,
+    /// [0.6.0 C17] Default repeat penalty in hundredths (`1.0` -> `100`), from
+    /// `default_generation_settings.params.repeat_penalty`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_repeat_penalty_hundredths: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -70,12 +78,34 @@ struct RawProps {
     /// Present when deserialising a [`Props`] that was serialised by this crate.
     #[serde(default)]
     n_ctx: Option<u32>,
+    #[serde(default)]
+    default_temp_hundredths: Option<u32>,
+    #[serde(default)]
+    default_repeat_penalty_hundredths: Option<u32>,
 }
 
 #[derive(Default, Deserialize)]
 struct RawGenerationSettings {
     #[serde(default)]
     n_ctx: u32,
+    #[serde(default)]
+    params: RawGenerationParams,
+}
+
+#[derive(Default, Deserialize)]
+struct RawGenerationParams {
+    #[serde(default)]
+    temperature: Option<f32>,
+    #[serde(default)]
+    repeat_penalty: Option<f32>,
+}
+
+fn to_hundredths(v: Option<f32>) -> Option<u32> {
+    let f = v?;
+    if !f.is_finite() || f < 0.0 || f > 100.0 {
+        return None;
+    }
+    Some((f * 100.0).round() as u32)
 }
 
 impl From<RawProps> for Props {
@@ -87,6 +117,12 @@ impl From<RawProps> for Props {
             total_slots: raw.total_slots,
             chat_template_caps: raw.chat_template_caps,
             modalities: raw.modalities,
+            default_temp_hundredths: raw
+                .default_temp_hundredths
+                .or_else(|| to_hundredths(raw.default_generation_settings.params.temperature)),
+            default_repeat_penalty_hundredths: raw
+                .default_repeat_penalty_hundredths
+                .or_else(|| to_hundredths(raw.default_generation_settings.params.repeat_penalty)),
         }
     }
 }
@@ -95,6 +131,17 @@ impl Props {
     /// Parses a `/props` response body.
     pub fn parse(json: &str) -> Result<Self, serde_json::Error> {
         serde_json::from_str(json)
+    }
+
+    /// The model's default temperature as reported by `/props`, if finite and non-negative.
+    pub fn default_temperature(&self) -> Option<f32> {
+        self.default_temp_hundredths.map(|h| (h as f32) / 100.0)
+    }
+
+    /// The model's default repeat penalty as reported by `/props`, if finite and non-negative.
+    pub fn default_repeat_penalty(&self) -> Option<f32> {
+        self.default_repeat_penalty_hundredths
+            .map(|h| (h as f32) / 100.0)
     }
 }
 
@@ -125,9 +172,19 @@ mod tests {
             props.modalities,
             Modalities {
                 vision: false,
-                audio: false
+                audio: false,
             }
         );
+    }
+
+    #[test]
+    fn reads_default_generation_params() {
+        let props =
+            Props::parse(include_str!("../../tests/fixtures/props.json")).expect("fixture parses");
+        assert_eq!(props.default_temp_hundredths, Some(80));
+        assert_eq!(props.default_repeat_penalty_hundredths, Some(100));
+        assert_eq!(props.default_temperature(), Some(0.8));
+        assert_eq!(props.default_repeat_penalty(), Some(1.0));
     }
 
     #[test]

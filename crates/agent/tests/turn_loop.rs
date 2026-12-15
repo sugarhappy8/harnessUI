@@ -5648,3 +5648,83 @@ async fn summarise_chat_fails_in_words_when_the_server_fails() {
         other => panic!("{other:?}"),
     }
 }
+
+#[tokio::test]
+async fn a_level_maps_to_reasoning_effort() {
+    use agent::ThinkingLimit;
+    for (kind, model) in [
+        (ProviderKind::OpenAi, "o3-mini"),
+        (ProviderKind::OpenAi, "gpt-5"),
+        (ProviderKind::Ollama, "qwen3:8b"),
+        (ProviderKind::Abliteration, "reasoning-model"),
+    ] {
+        for (level, effort) in [
+            (ThinkingLimit::Short, "low"),
+            (ThinkingLimit::Medium, "medium"),
+            (ThinkingLimit::Long, "high"),
+        ] {
+            let h = Harness::with_kind(vec![reply_text(sse::text("ok"))], kind).await;
+            let mut input = thinking_input("Hi");
+            input.template.model = model.into();
+            input.thinking_limit = level;
+            let outcome = h.run(input).await;
+            assert_eq!(outcome.status, TurnStatus::Completed);
+            let req = &h.chats()[0];
+            assert_eq!(
+                req["reasoning_effort"],
+                json!(effort),
+                "{kind:?} {model} {level:?} -> {req}"
+            );
+        }
+    }
+    // Non-reasoning OpenAI model (gpt-4o) sends no reasoning_effort.
+    let h = Harness::with_kind(vec![reply_text(sse::text("ok"))], ProviderKind::OpenAi).await;
+    let mut input = thinking_input("Hi");
+    input.template.model = "gpt-4o".into();
+    input.thinking_limit = ThinkingLimit::Medium;
+    assert_eq!(h.run(input).await.status, TurnStatus::Completed);
+    assert!(h.chats()[0].get("reasoning_effort").is_none());
+}
+
+#[tokio::test]
+async fn an_unsupported_kind_sends_no_thinking_field() {
+    use agent::ThinkingLimit;
+    for kind in [
+        ProviderKind::OpenRouter,
+        ProviderKind::LmStudio,
+        ProviderKind::Vllm,
+        ProviderKind::Generic,
+    ] {
+        let h = Harness::with_kind(vec![reply_text(sse::text("ok"))], kind).await;
+        let mut input = thinking_input("Hi");
+        input.template.model = "some-model".into();
+        input.thinking_limit = ThinkingLimit::Long;
+        assert_eq!(h.run(input).await.status, TurnStatus::Completed);
+        let req = &h.chats()[0];
+        assert!(req.get("reasoning_effort").is_none(), "{kind:?}: {req}");
+        assert!(
+            req.get("reasoning_budget_tokens").is_none(),
+            "{kind:?}: {req}"
+        );
+        assert!(req.get("thinking_level").is_none(), "{kind:?}: {req}");
+    }
+}
+
+#[tokio::test]
+async fn model_setting_sends_what_is_sent_today() {
+    use agent::ThinkingLimit;
+    for (kind, model) in [
+        (ProviderKind::OpenAi, "gpt-5"),
+        (ProviderKind::Ollama, "qwen3:8b"),
+        (ProviderKind::Abliteration, "reasoning-model"),
+    ] {
+        let h = Harness::with_kind(vec![reply_text(sse::text("ok"))], kind).await;
+        let mut input = thinking_input("Hi");
+        input.template.model = model.into();
+        input.thinking_limit = ThinkingLimit::NoLimit;
+        assert_eq!(h.run(input).await.status, TurnStatus::Completed);
+        let req = &h.chats()[0];
+        assert!(req.get("reasoning_effort").is_none(), "{kind:?}: {req}");
+        assert!(req.get("thinking_level").is_none(), "{kind:?}: {req}");
+    }
+}

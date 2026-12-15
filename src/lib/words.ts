@@ -4407,3 +4407,76 @@ export const EXPORT_WORDS = {
   },
 } as const;
 
+/** [0.6.0 C17] "How it answers" in a local model's settings. */
+export const ANSWER_STYLE = {
+  heading: "How it answers",
+  sliderLabel: "Answer style",
+  precise: "Precise",
+  creative: "Creative",
+  avoidRepeating: "Avoid repeating",
+  avoidRepeatingHint: "Nudges the model away from repeating the same words or phrases.",
+  reset: "Reset",
+  fromMaker: (v: number) => `Recommended by the model's maker: ${v}`,
+  fromModel: (v: number) => `Model's own default: ${v}`,
+  fromProfile: (v: number) => `Set by Model check: ${v}`,
+  notSet: "Not set: the model's own default is used.",
+  yourChoice: (v: number) => `Your choice: ${v}`,
+} as const;
+
+/** [0.6.0 C18] The chat header's Thinking menu and how long a reply thought. */
+export const THINKING_HEADER = {
+  button: (level: string) => `Thinking: ${level}`,
+  off: "Off",
+  low: "Low",
+  short: "Short",
+  medium: "Medium",
+  long: "Long",
+  modelSetting: "Model's setting",
+  thinking: "Thinking",
+  thoughtFor: (ms: number | null | undefined): string => {
+    if (ms === null || ms === undefined || ms < 0) return "Thinking";
+    if (ms < 1000) return "Thought for a moment";
+    const totalSec = Math.round(ms / 1000);
+    if (totalSec < 60) return totalSec === 1 ? "Thought for 1 second" : `Thought for ${totalSec} seconds`;
+    const min = Math.floor(totalSec / 60);
+    const sec = totalSec % 60;
+    return sec === 0 ? `Thought for ${min} min` : `Thought for ${min} min ${sec} s`;
+  },
+} as const;
+
+/** [0.6.0 C16] Editing a selected part of an artifact from its source view. */
+export const ARTIFACT_EDIT = {
+  save: "Save as new version",
+  discard: "Discard changes",
+  keysHint: "Tab indents. Press Escape, then Tab, to leave the box.",
+  barLabel: "Change selected text",
+  changeThis: "Change this…",
+  changePlaceholder: "What should change?",
+  send: "Send",
+  cancel: "Cancel",
+  shorter: "Shorter",
+  simpler: "Simpler",
+  fixMistakes: "Fix mistakes",
+  translateTo: "Translate to…",
+  translatePlaceholder: "Another language",
+  unsaved: "Save or discard your edits first.",
+  noTools: "This model can't change artifacts.",
+  tooLong: "Select less text to change it this way.",
+  busy: "Wait for the reply to finish.",
+  message: {
+    header: (title: string, id: number) => `In artifact "${title}" (id ${id}), change only this selected part:`,
+    lineNotUnique: (n: number) =>
+      `(It starts on line ${n}. The same text appears elsewhere too, so put a little of the text around it in old_text.)`,
+    useUpdateArtifact: "Use update_artifact with old_text so only this part changes.",
+    instruction: {
+      shorter: "Make this part shorter while keeping its meaning.",
+      simpler: "Rewrite this part in simpler, clearer words.",
+      fixMistakes: "Fix any spelling, grammar, or other mistakes in this part.",
+      translate: (language: string) => `Translate this part into ${language}.`,
+    },
+  },
+} as const;
+
+
+
+

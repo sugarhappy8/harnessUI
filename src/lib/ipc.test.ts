@@ -254,3 +254,19 @@ describe("chat export commands (0.5.0 C2.1)", () => {
     expect(heard).toHaveBeenCalledWith({ done: 12, total: 40 });
   });
 });
+
+describe("per-chat thinking level (0.6.0 C18)", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  it("setChatThinkingLevel invokes set_chat_thinking_level with chatId and level", async () => {
+    const { setChatThinkingLevel } = await import("./ipc");
+    core.invoke.mockResolvedValue(undefined);
+    await setChatThinkingLevel(5, "medium");
+    expect(core.invoke).toHaveBeenLastCalledWith("set_chat_thinking_level", { chatId: 5, level: "medium" });
+    await setChatThinkingLevel(5, "off");
+    expect(core.invoke).toHaveBeenLastCalledWith("set_chat_thinking_level", { chatId: 5, level: "off" });
+    await setChatThinkingLevel(5, null);
+    expect(core.invoke).toHaveBeenLastCalledWith("set_chat_thinking_level", { chatId: 5, level: null });
+  });
+});
+

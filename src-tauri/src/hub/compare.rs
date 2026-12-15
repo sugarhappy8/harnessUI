@@ -250,6 +250,19 @@ pub fn catalog_name_of<'a>(catalog: &'a Catalog, rec: &Installed) -> Option<&'a 
         .map(|(_, e)| e.name.as_str())
 }
 
+/// [0.6.0 C17] The maker's recommended temperature for an installed catalog model, from its
+/// `sampling.temperature` field (shown as advice only, never sent automatically).
+pub fn catalog_temperature_of(catalog: &Catalog, rec: &Installed) -> Option<f32> {
+    catalog
+        .models
+        .iter()
+        .find(|(id, e)| installed_is_entry(rec, id, e))
+        .and_then(|(_, e)| e.sampling.get("temperature"))
+        .and_then(|v| v.as_f64())
+        .map(|f| f as f32)
+        .filter(|f| f.is_finite() && (0.0..=1.5).contains(f))
+}
+
 /// The installed model that is exactly this repository file (Compare's rule, [`installed_is`]),
 /// whose files have the SHA-256 values `shas` (empty when not known).
 fn installed_file<'a>(
