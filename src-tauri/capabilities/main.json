@@ -158,6 +158,8 @@
     "allow-download-agent-browser",
     "allow-cancel-agent-browser-download",
     "allow-remove-agent-browser",
+    "allow-set-chat-browser-keep-signins",
+    "allow-clear-browser-signins",
     "allow-computer-status",
     "allow-set-computer-profile",
     "allow-git-info",
@@ -317,6 +319,7 @@
     "allow-export-chat",
     "allow-export-chat-html",
     "allow-export-all-chats",
-    "allow-open-export-in-browser"
+    "allow-open-export-in-browser",
+    "allow-list-network-contacts"
   ]
 }

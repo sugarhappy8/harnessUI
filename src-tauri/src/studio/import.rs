@@ -374,7 +374,7 @@ pub async fn import_model(
     choice: Option<SetupChoice>,
 ) -> AppResult<ImportResultDto> {
     let studio = app.state::<Arc<StudioManager>>();
-    let hf = crate::hub::hf_client(app).await?;
+    let hf = crate::hub::hf_client_for(app, net::Reason::StudioOnThisComputer).await?;
     // Strict: the installed models' files guard what the import writes.
     let deps = app_deps_for_writing(app, &studio, Some(hf)).await?;
     let to = app.clone();

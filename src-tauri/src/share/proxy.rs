@@ -1325,7 +1325,7 @@ pub struct Deps {
 
 struct Shared {
     deps: Deps,
-    client: reqwest::Client,
+    client: net::NetClient,
     /// Requests whose WebP pictures are being turned ([`PICTURES_AT_ONCE`]).
     pictures_at_once: tokio::sync::Semaphore,
 }

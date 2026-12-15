@@ -94,9 +94,10 @@ impl SubmitReason {
 
 /// Labels that usually commit something on the user's behalf. Matched as whole words or
 /// phrases after lower-casing and replacing punctuation with spaces.
-// TODO(M8): English only; labels in other languages are caught only by the submit-control
-// and typed-on-page rules and by the request hold.
+/// Covers English, Spanish, French, German, Portuguese and Italian (0.6.0 E4.4);
+/// other languages still get the submit-control, typed-on-page and request-hold rules.
 const CONSEQUENTIAL: &[&str] = &[
+    // English
     "buy",
     "buy now",
     "pay",
@@ -132,6 +133,178 @@ const CONSEQUENTIAL: &[&str] = &[
     "withdraw",
     "reply",
     "share",
+    // Spanish
+    "comprar",
+    "compra",
+    "comprar ahora",
+    "pagar",
+    "paga",
+    "pagar ahora",
+    "finalizar compra",
+    "realizar pedido",
+    "hacer pedido",
+    "pedir",
+    "enviar",
+    "envía",
+    "entregar",
+    "eliminar",
+    "borrar",
+    "quitar",
+    "confirmar",
+    "confirma",
+    "registrarse",
+    "regístrate",
+    "iniciar sesión",
+    "acceder",
+    "publicar",
+    "transferir",
+    "donar",
+    "suscribirse",
+    "suscríbete",
+    "reservar",
+    "solicitar",
+    "autorizar",
+    "aprobar",
+    "retirar",
+    "responder",
+    "compartir",
+    // French
+    "acheter",
+    "achète",
+    "acheter maintenant",
+    "payer",
+    "paie",
+    "payer maintenant",
+    "commander",
+    "passer commande",
+    "valider la commande",
+    "envoyer",
+    "envoie",
+    "soumettre",
+    "supprimer",
+    "effacer",
+    "retirer",
+    "confirmer",
+    "confirme",
+    "s inscrire",
+    "inscrire",
+    "se connecter",
+    "connexion",
+    "publier",
+    "transférer",
+    "virer",
+    "faire un don",
+    "donner",
+    "s abonner",
+    "abonner",
+    "réserver",
+    "postuler",
+    "autoriser",
+    "approuver",
+    "répondre",
+    "partager",
+    // German
+    "kaufen",
+    "jetzt kaufen",
+    "bezahlen",
+    "zahlen",
+    "jetzt bezahlen",
+    "zur kasse",
+    "bestellen",
+    "bestellung aufgeben",
+    "zahlungspflichtig bestellen",
+    "senden",
+    "absenden",
+    "abschicken",
+    "einreichen",
+    "löschen",
+    "entfernen",
+    "bestätigen",
+    "registrieren",
+    "anmelden",
+    "einloggen",
+    "veröffentlichen",
+    "überweisen",
+    "spenden",
+    "abonnieren",
+    "buchen",
+    "reservieren",
+    "bewerben",
+    "autorisieren",
+    "genehmigen",
+    "abheben",
+    "antworten",
+    "teilen",
+    // Portuguese
+    "compre",
+    "comprar agora",
+    "pague",
+    "pagar agora",
+    "fazer pedido",
+    "encomendar",
+    "envie",
+    "submeter",
+    "excluir",
+    "apagar",
+    "remover",
+    "cadastrar",
+    "cadastre se",
+    "registrar",
+    "entrar",
+    "iniciar sessão",
+    "doar",
+    "assinar",
+    "inscrever se",
+    "candidatar se",
+    "aprovar",
+    "sacar",
+    "compartilhar",
+    // Italian
+    "acquista",
+    "acquistare",
+    "acquista ora",
+    "comprare",
+    "pagare",
+    "paga ora",
+    "completa ordine",
+    "effettua ordine",
+    "ordina",
+    "ordinare",
+    "invia",
+    "inviare",
+    "elimina",
+    "eliminare",
+    "cancella",
+    "cancellare",
+    "rimuovi",
+    "rimuovere",
+    "conferma",
+    "confermare",
+    "registrati",
+    "registrarsi",
+    "iscriviti",
+    "accedi",
+    "accedere",
+    "pubblica",
+    "pubblicare",
+    "trasferisci",
+    "trasferire",
+    "dona",
+    "donare",
+    "abbonati",
+    "abbonarsi",
+    "prenota",
+    "prenotare",
+    "candidati",
+    "autorizza",
+    "autorizzare",
+    "approva",
+    "approvare",
+    "preleva",
+    "prelevare",
+    "rispondi",
+    "condividi",
+    "condividere",
 ];
 
 fn words(text: &str) -> Vec<String> {
@@ -940,6 +1113,194 @@ mod tests {
         ] {
             let s = r.describe();
             assert!(s.ends_with('.'), "{s}");
+        }
+    }
+
+    #[test]
+    fn risky_words_are_caught_in_spanish() {
+        for label in [
+            "Comprar",
+            "Comprar ahora",
+            "Pagar",
+            "Pagar ahora",
+            "Enviar",
+            "Eliminar cuenta",
+            "Confirmar",
+            "Regístrate",
+            "Iniciar sesión",
+            "Realizar pedido",
+            "Donar",
+            "Suscribirse",
+            "Transferir",
+            "Reservar",
+        ] {
+            assert!(
+                consequential_verb(label).is_some(),
+                "expected Spanish label to be caught: {label}"
+            );
+        }
+    }
+
+    #[test]
+    fn risky_words_are_caught_in_french() {
+        for label in [
+            "Acheter",
+            "Acheter maintenant",
+            "Payer",
+            "Payer maintenant",
+            "Envoyer",
+            "Soumettre",
+            "Supprimer le compte",
+            "Confirmer",
+            "S'inscrire",
+            "Se connecter",
+            "Commander",
+            "Passer commande",
+            "Faire un don",
+            "S'abonner",
+            "Transférer",
+            "Réserver",
+        ] {
+            assert!(
+                consequential_verb(label).is_some(),
+                "expected French label to be caught: {label}"
+            );
+        }
+    }
+
+    #[test]
+    fn risky_words_are_caught_in_german() {
+        for label in [
+            "Kaufen",
+            "Jetzt kaufen",
+            "Bezahlen",
+            "Jetzt bezahlen",
+            "Zur Kasse",
+            "Senden",
+            "Absenden",
+            "Einreichen",
+            "Konto löschen",
+            "Bestätigen",
+            "Registrieren",
+            "Anmelden",
+            "Einloggen",
+            "Bestellen",
+            "Zahlungspflichtig bestellen",
+            "Spenden",
+            "Abonnieren",
+            "Überweisen",
+            "Buchen",
+        ] {
+            assert!(
+                consequential_verb(label).is_some(),
+                "expected German label to be caught: {label}"
+            );
+        }
+    }
+
+    #[test]
+    fn risky_words_are_caught_in_portuguese() {
+        for label in [
+            "Comprar",
+            "Comprar agora",
+            "Compre",
+            "Pagar",
+            "Pagar agora",
+            "Pague",
+            "Enviar",
+            "Submeter",
+            "Excluir conta",
+            "Confirmar",
+            "Cadastre-se",
+            "Iniciar sessão",
+            "Entrar",
+            "Fazer pedido",
+            "Doar",
+            "Assinar",
+            "Transferir",
+            "Reservar",
+        ] {
+            assert!(
+                consequential_verb(label).is_some(),
+                "expected Portuguese label to be caught: {label}"
+            );
+        }
+    }
+
+    #[test]
+    fn risky_words_are_caught_in_italian() {
+        for label in [
+            "Acquista",
+            "Acquista ora",
+            "Acquistare",
+            "Pagare",
+            "Paga ora",
+            "Invia",
+            "Elimina account",
+            "Conferma",
+            "Registrati",
+            "Iscriviti",
+            "Accedi",
+            "Ordina",
+            "Completa ordine",
+            "Dona",
+            "Abbonati",
+            "Trasferisci",
+            "Prenota",
+        ] {
+            assert!(
+                consequential_verb(label).is_some(),
+                "expected Italian label to be caught: {label}"
+            );
+        }
+    }
+
+    #[test]
+    fn ordinary_words_in_those_languages_are_not_risky() {
+        for label in [
+            // Spanish
+            "Siguiente",
+            "Buscar",
+            "Detalles de pago",
+            "Comprador",
+            "Confirmación",
+            "Eliminación",
+            // French
+            "Suivant",
+            "Rechercher",
+            "Paiement",
+            "Acheteur",
+            "Confirmation",
+            "Suppression",
+            "Inscription",
+            // German
+            "Weiter",
+            "Suchen",
+            "Bezahlung",
+            "Kaufvertrag",
+            "Bestätigung",
+            "Anmeldung",
+            "Bestellungen",
+            // Portuguese
+            "Próximo",
+            "Pesquisar",
+            "Pagamento",
+            "Confirmação",
+            "Cadastro",
+            "Assinatura",
+            // Italian
+            "Avanti",
+            "Cerca",
+            "Pagamento",
+            "Acquirente",
+            "Prenotazione",
+            "Abbonamento",
+        ] {
+            assert_eq!(
+                consequential_verb(label),
+                None,
+                "ordinary label should not be risky: {label}"
+            );
         }
     }
 }

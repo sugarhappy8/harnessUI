@@ -234,10 +234,8 @@ impl StartError {
 
 /// A builder for the HTTP client used to talk to llama-server: no proxy (a system proxy
 /// would otherwise receive local chat and its key) and no redirects (ARCHITECTURE.md 13.6).
-pub fn loopback_client_builder() -> reqwest::ClientBuilder {
-    reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
+pub fn loopback_client_builder() -> net::NetBuilder {
+    net::loopback()
 }
 
 /// Starts llama-server for `spec` and waits until it is ready.
@@ -469,7 +467,7 @@ fn same_model_file(reported: &str, requested: &Path) -> bool {
         || (reported.file_name().is_some() && reported.file_name() == requested.file_name())
 }
 
-async fn wait_healthy(client: &reqwest::Client, base_url: &str) {
+async fn wait_healthy(client: &net::NetClient, base_url: &str) {
     let url = format!("{base_url}/health");
     loop {
         if let Ok(response) = client.get(&url).send().await
@@ -487,7 +485,7 @@ enum PropsError {
 }
 
 async fn fetch_props(
-    client: &reqwest::Client,
+    client: &net::NetClient,
     base_url: &str,
     api_key: &str,
 ) -> Result<Props, PropsError> {

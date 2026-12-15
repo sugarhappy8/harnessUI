@@ -48,6 +48,37 @@ pub fn only_main_window(label: &str) -> crate::error::AppResult<()> {
     }
 }
 
+/// One row of the in-memory network contact list (`net::contacts()`), for
+/// Settings → What this app contacted (0.6.0 E6.4).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkContactDto {
+    pub at_ms: i64,
+    pub reason: &'static str,
+    pub scheme: String,
+    pub host: String,
+    pub port: u16,
+    pub count: u32,
+}
+
+#[tauri::command]
+pub fn list_network_contacts(
+    window: tauri::WebviewWindow,
+) -> crate::error::AppResult<Vec<NetworkContactDto>> {
+    only_main_window(window.label())?;
+    Ok(net::contacts()
+        .into_iter()
+        .map(|c| NetworkContactDto {
+            at_ms: c.at_ms,
+            reason: c.reason.as_str(),
+            scheme: c.scheme,
+            host: c.host,
+            port: c.port,
+            count: c.count,
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

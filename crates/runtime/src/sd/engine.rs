@@ -203,6 +203,7 @@ pub async fn install(
         keep_all: false,
         vc_runtime_files: &lock.vc_runtime_files,
         vc_runtime_dir: vc_runtime_dir(lock, pack, layout)?,
+        reason: net::Reason::StudioOnThisComputer,
     };
     packs::install_files(&spec, &layout.engines_dir, cancel, progress).await?;
     installed_pack(lock, pack, layout).ok_or_else(|| PackError::Archive {

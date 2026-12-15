@@ -10,6 +10,7 @@
 //! Page content goes back to the model as plain tool output (untrusted data; the agent
 //! loop wraps it).
 
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -35,14 +36,17 @@ use crate::snapshot::budget_chars;
 
 /// Told to the model when a tool needs a page and the browser is not open.
 const NOT_OPEN: &str = "The browser is not open yet. Use browser_navigate to open a page first.";
+/// Told to the model when a page's real network connection went to this computer or a
+/// private network (0.6.0 E4.3).
+pub const REFUSED_ADDRESS: &str = "This page's connection went to this computer or a private network, so its content was not read.";
 /// Told to the model when a control's label became one that always asks (pay, delete,
 /// send…) after the action was described: what runs must be what was shown.
 const LABEL_CHANGED: &str = "Refused: that control now says something that always asks the user (it changed since this was described). Describe the action again.";
 /// Told to the model when a reference is unknown.
 const UNKNOWN_REF: &str = "Unknown element reference. References come from the latest browser_snapshot or browser_find of the current page; take a new snapshot.";
 
-/// The built-in browser server. One browser, started on first use and shared by the
-/// chats that use it; calls run one at a time.
+/// The built-in browser server. One browser process with a browser context per chat
+/// (0.6.0 E4.1); calls run one at a time.
 pub struct BrowserServer {
     inner: Arc<Inner>,
 }
@@ -54,6 +58,10 @@ struct Inner {
     calls: tokio::sync::Mutex<()>,
     dns: Arc<DnsCache>,
     epoch: AtomicU64,
+    /// Chats that have "Keep sign-ins for this chat" on (default false when absent).
+    keep_signins: Mutex<HashMap<i64, bool>>,
+    /// Chats deleted via [`BrowserServer::forget_chat`]; late calls must not recreate them.
+    forgotten: Mutex<HashSet<i64>>,
 }
 
 impl Drop for Inner {
@@ -290,7 +298,48 @@ impl BrowserServer {
                 calls: tokio::sync::Mutex::new(()),
                 dns: Arc::new(dns),
                 epoch: AtomicU64::new(0),
+                keep_signins: Mutex::new(HashMap::new()),
+                forgotten: Mutex::new(HashSet::new()),
             }),
+        }
+    }
+
+    /// Sets whether `chat_id` uses the saved profile on disk (`keep = true`) or its own
+    /// memory-only browser context (`keep = false`, default) (0.6.0 E4.1/E4.2).
+    pub fn set_keep_signins(&self, chat_id: i64, keep: bool) {
+        if let Ok(mut map) = self.inner.keep_signins.lock() {
+            map.insert(chat_id, keep);
+        }
+    }
+
+    fn keep_signins(&self, chat_id: i64) -> bool {
+        self.inner
+            .keep_signins
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&chat_id).copied())
+            .unwrap_or(false)
+    }
+
+    fn is_forgotten(&self, chat_id: i64) -> bool {
+        self.inner
+            .forgotten
+            .lock()
+            .ok()
+            .is_some_and(|s| s.contains(&chat_id))
+    }
+
+    /// Closes all tabs of `chat_id`, disposes its browser context (if isolated), and
+    /// prevents any late call from recreating it (0.6.0 E4.1).
+    pub async fn forget_chat(&self, chat_id: i64) {
+        if let Ok(mut set) = self.inner.forgotten.lock() {
+            set.insert(chat_id);
+        }
+        if let Ok(mut map) = self.inner.keep_signins.lock() {
+            map.remove(&chat_id);
+        }
+        if let Some(b) = self.running().await {
+            b.forget_chat(chat_id).await;
         }
     }
 
@@ -385,6 +434,9 @@ impl BrowserServer {
         )
         .await
         .map_err(|e| format!("The browser could not be started: {e}"))?;
+        if let Ok(forgotten) = self.inner.forgotten.lock() {
+            browser.lock().forgotten.extend(forgotten.iter().copied());
+        }
         *slot = Some(browser.clone());
         Ok(browser)
     }
@@ -398,13 +450,49 @@ impl BrowserServer {
         }
     }
 
-    /// Tests only: the active tab's URL as the browser tracks it.
+    /// Tests only: the active tab's URL as the browser tracks it (for the most recent chat).
     #[cfg(feature = "test-hooks")]
     pub async fn active_url(&self) -> Option<String> {
         let b = self.running().await?;
         let s = b.lock();
-        let tab = s.active.clone()?;
+        let tab = s.active_for(s.chat_id)?;
         s.main_frame(&tab).map(|f| f.url.clone())
+    }
+
+    /// Tests only: the active tab's URL for a specific chat.
+    #[cfg(feature = "test-hooks")]
+    pub async fn active_url_for(&self, chat_id: i64) -> Option<String> {
+        let b = self.running().await?;
+        let s = b.lock();
+        let tab = s.active_for(chat_id)?;
+        s.main_frame(&tab).map(|f| f.url.clone())
+    }
+
+    /// Tests only: the non-default browser contexts currently alive in Chrome.
+    #[cfg(feature = "test-hooks")]
+    pub async fn browser_contexts(&self) -> Vec<String> {
+        let Some(b) = self.running().await else {
+            return Vec::new();
+        };
+        let Ok(r) = b
+            .cdp
+            .call(
+                "Target.getBrowserContexts",
+                json!({}),
+                None,
+                crate::session::CMD,
+            )
+            .await
+        else {
+            return Vec::new();
+        };
+        r.get("browserContextIds")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect()
     }
 
     /// Tests only: how many cross-site frame sessions are attached.
@@ -429,7 +517,7 @@ impl BrowserServer {
         };
         let session = {
             let s = b.lock();
-            s.active
+            s.active_for(s.chat_id)
                 .as_deref()
                 .and_then(|t| s.tab(t))
                 .map(|t| t.session.clone())
@@ -448,12 +536,27 @@ impl BrowserServer {
         }
     }
 
+    /// Tests only: how many tabs are open for one chat.
+    #[cfg(feature = "test-hooks")]
+    pub async fn tab_count_for(&self, chat_id: i64) -> usize {
+        match self.running().await {
+            Some(b) => b
+                .lock()
+                .tabs
+                .iter()
+                .filter(|t| t.chat_id == chat_id)
+                .count(),
+            None => 0,
+        }
+    }
+
     // ----- describe helpers -------------------------------------------------------------
 
-    /// The running browser and its active tab, with the main frame's actual origin.
-    async fn page(&self) -> Result<(Arc<Browser>, String, String, String), String> {
+    /// The running browser and `chat_id`'s active tab, with the main frame's actual origin.
+    async fn page(&self, chat_id: i64) -> Result<(Arc<Browser>, String, String, String), String> {
         let b = self.running().await.ok_or(NOT_OPEN)?;
-        let tab = b.lock().active.clone().ok_or(NOT_OPEN)?;
+        let keep = self.keep_signins(chat_id);
+        let tab = b.lock().active_for_mode(chat_id, keep).ok_or(NOT_OPEN)?;
         let info = b.tab_info(&tab)?;
         let (href, origin) = b.actual_origin(&info.session, &tab).await?;
         Ok((b, tab, href, origin))
@@ -466,7 +569,12 @@ impl BrowserServer {
             .ok_or_else(|| UNKNOWN_REF.to_string())
     }
 
-    async fn describe_navigate(&self, tool: &str, args: &Map<String, Value>) -> Described {
+    async fn describe_navigate(
+        &self,
+        tool: &str,
+        args: &Map<String, Value>,
+        chat_id: i64,
+    ) -> Described {
         let Some(raw) = s(args, "url") else {
             return Described::Invalid("url is required".into());
         };
@@ -491,10 +599,11 @@ impl BrowserServer {
         // Allow all: a navigation within the site the tab is on sends nothing anywhere
         // new; one to another site (or with no page open) can carry data there.
         let mut same_site = false;
+        let keep = self.keep_signins(chat_id);
         if let Some(b) = self.running().await {
             let current = {
                 let st = b.lock();
-                st.active
+                st.active_for_mode(chat_id, keep)
                     .as_deref()
                     .and_then(|t| st.main_frame(t))
                     .map(|f| f.origin.clone())
@@ -520,8 +629,13 @@ impl BrowserServer {
         )
     }
 
-    async fn describe_page_read(&self, tool: &str, args: &Map<String, Value>) -> Described {
-        let (b, tab, href, origin) = match self.page().await {
+    async fn describe_page_read(
+        &self,
+        tool: &str,
+        args: &Map<String, Value>,
+        chat_id: i64,
+    ) -> Described {
+        let (b, tab, href, origin) = match self.page(chat_id).await {
             Ok(p) => p,
             Err(e) => return Described::Invalid(e),
         };
@@ -578,8 +692,13 @@ impl BrowserServer {
         )
     }
 
-    async fn describe_click(&self, tool: &str, args: &Map<String, Value>) -> Described {
-        let (b, tab, href, _) = match self.page().await {
+    async fn describe_click(
+        &self,
+        tool: &str,
+        args: &Map<String, Value>,
+        chat_id: i64,
+    ) -> Described {
+        let (b, tab, href, _) = match self.page(chat_id).await {
             Ok(p) => p,
             Err(e) => return Described::Invalid(e),
         };
@@ -661,8 +780,13 @@ impl BrowserServer {
         )
     }
 
-    async fn describe_type(&self, tool: &str, args: &Map<String, Value>) -> Described {
-        let (b, tab, href, _) = match self.page().await {
+    async fn describe_type(
+        &self,
+        tool: &str,
+        args: &Map<String, Value>,
+        chat_id: i64,
+    ) -> Described {
+        let (b, tab, href, _) = match self.page(chat_id).await {
             Ok(p) => p,
             Err(e) => return Described::Invalid(e),
         };
@@ -739,8 +863,13 @@ impl BrowserServer {
         )
     }
 
-    async fn describe_fill(&self, tool: &str, args: &Map<String, Value>) -> Described {
-        let (b, tab, href, _) = match self.page().await {
+    async fn describe_fill(
+        &self,
+        tool: &str,
+        args: &Map<String, Value>,
+        chat_id: i64,
+    ) -> Described {
+        let (b, tab, href, _) = match self.page(chat_id).await {
             Ok(p) => p,
             Err(e) => return Described::Invalid(e),
         };
@@ -816,8 +945,8 @@ impl BrowserServer {
         )
     }
 
-    async fn describe_key(&self, tool: &str, args: &Map<String, Value>) -> Described {
-        let (b, tab, main_href, main_origin) = match self.page().await {
+    async fn describe_key(&self, tool: &str, args: &Map<String, Value>, chat_id: i64) -> Described {
+        let (b, tab, main_href, main_origin) = match self.page(chat_id).await {
             Ok(p) => p,
             Err(e) => return Described::Invalid(e),
         };
@@ -921,9 +1050,10 @@ impl BrowserServer {
             Err(e) => return Described::Invalid(e),
         };
         let running = self.running().await;
+        let keep = self.keep_signins(chat.chat_id);
         let current = running.as_ref().and_then(|b| {
             let st = b.lock();
-            let tab = st.active.clone()?;
+            let tab = st.active_for_mode(chat.chat_id, keep)?;
             st.main_frame(&tab)
                 .map(|f| (f.url.clone(), f.origin.clone()))
         });
@@ -1013,12 +1143,13 @@ impl BrowserServer {
         })
     }
 
-    async fn describe_back(&self, tool: &str) -> Described {
+    async fn describe_back(&self, tool: &str, chat_id: i64) -> Described {
         let b = match self.running().await {
             Some(b) => b,
             None => return Described::Invalid(NOT_OPEN.into()),
         };
-        let Some(tab) = b.lock().active.clone() else {
+        let keep = self.keep_signins(chat_id);
+        let Some(tab) = b.lock().active_for_mode(chat_id, keep) else {
             return Described::Invalid(NOT_OPEN.into());
         };
         match b.previous_entry(&tab).await {
@@ -1224,6 +1355,11 @@ impl BuiltinServer for BrowserServer {
         // No side effects here (describe may run for a call that is never approved, and
         // for one chat while another chat's call is running): which chat gets the cards
         // for held requests is decided by the calls that actually run.
+        if self.is_forgotten(chat.chat_id) {
+            return Described::Invalid(
+                "This chat was deleted; its browser context is closed.".into(),
+            );
+        }
         if self.running().await.is_none()
             && tool == "browser_navigate"
             && let Err(e) = self.availability()
@@ -1233,16 +1369,17 @@ impl BuiltinServer for BrowserServer {
         if tool == capture::TOOL {
             return self.describe_capture(tool, args, chat).await;
         }
+        let chat_id = chat.chat_id;
         match tool {
-            "browser_navigate" => self.describe_navigate(tool, args).await,
+            "browser_navigate" => self.describe_navigate(tool, args, chat_id).await,
             "browser_snapshot" | "browser_find" | "browser_read_text" | "browser_screenshot" => {
-                self.describe_page_read(tool, args).await
+                self.describe_page_read(tool, args, chat_id).await
             }
-            "browser_click" => self.describe_click(tool, args).await,
-            "browser_type" => self.describe_type(tool, args).await,
-            "browser_fill_form" => self.describe_fill(tool, args).await,
-            "browser_press_key" => self.describe_key(tool, args).await,
-            "browser_back" => self.describe_back(tool).await,
+            "browser_click" => self.describe_click(tool, args, chat_id).await,
+            "browser_type" => self.describe_type(tool, args, chat_id).await,
+            "browser_fill_form" => self.describe_fill(tool, args, chat_id).await,
+            "browser_press_key" => self.describe_key(tool, args, chat_id).await,
+            "browser_back" => self.describe_back(tool, chat_id).await,
             other => Described::Invalid(format!("the browser server has no tool named {other}")),
         }
     }
@@ -1260,6 +1397,10 @@ impl BuiltinServer for BrowserServer {
             guard = self.inner.calls.lock() => guard,
             _ = ctx.cancel.cancelled() => return ToolOutput::error("Stopped by the user."),
         };
+        let chat_id = ctx.chat.chat_id;
+        if self.is_forgotten(chat_id) {
+            return ToolOutput::error("This chat was deleted; its browser context is closed.");
+        }
         let p = &action.payload;
         let browser = if tool == "browser_navigate" || tool == capture::TOOL {
             let started = tokio::select! {
@@ -1281,10 +1422,22 @@ impl BuiltinServer for BrowserServer {
                 None => return ToolOutput::error(NOT_OPEN),
             }
         };
-        browser.set_chat(ctx.chat.chat_id);
+        let keep = self.keep_signins(chat_id);
+        browser.set_chat(chat_id, keep);
         let tab = match payload_str(p, "tab") {
-            Some(t) => t.to_string(),
-            None => match browser.ensure_tab().await {
+            Some(t) => {
+                let belongs = browser
+                    .lock()
+                    .tab(t)
+                    .is_none_or(|tab| tab.chat_id == chat_id);
+                if !belongs {
+                    return ToolOutput::error(
+                        "Refused: that browser tab belongs to another chat. Take a new snapshot.",
+                    );
+                }
+                t.to_string()
+            }
+            None => match browser.ensure_tab(chat_id, keep).await {
                 Ok(t) => t,
                 Err(e) => return ToolOutput::error(e),
             },
@@ -1306,9 +1459,9 @@ impl BuiltinServer for BrowserServer {
         };
         let cancel = ctx.cancel.clone();
         browser.begin_call(
-            ctx.chat.chat_id,
+            chat_id,
             ActiveCall {
-                chat_id: ctx.chat.chat_id,
+                chat_id,
                 tool: tool.to_string(),
                 tab: tab.clone(),
                 intent,
@@ -1324,7 +1477,7 @@ impl BuiltinServer for BrowserServer {
                 _ = cancel.cancelled() => Err(Stopped),
             }
         } else {
-            let work = self.run(&browser, tool, args, action, &tab, budget, &cancel);
+            let work = self.run(&browser, chat_id, tool, args, action, &tab, budget, &cancel);
             tokio::select! {
                 r = work => r,
                 _ = cancel.cancelled() => Err(Stopped),
@@ -1336,16 +1489,16 @@ impl BuiltinServer for BrowserServer {
             Err(Stopped) => {
                 // Stop: fail what is held for this chat (and this tab) and stop loading,
                 // without waiting for the browser.
-                browser.release_held_on_stop(&tab, ctx.chat.chat_id);
-                if let Ok(info) = browser.tab_info(&tab) {
+                browser.release_held_on_stop(&tab, chat_id);
+                if let Ok(session) = browser.tab_session(&tab) {
                     browser
                         .cdp
-                        .send_nowait("Page.stopLoading", json!({}), Some(&info.session));
+                        .send_nowait("Page.stopLoading", json!({}), Some(&session));
                 }
                 ToolOutput::error("Stopped by the user.")
             }
         };
-        let notes = browser.take_notes();
+        let notes = browser.take_notes_for(chat_id);
         if !notes.is_empty() {
             let text = format!(
                 "\nNotes from the browser:\n{}",
@@ -1377,6 +1530,7 @@ impl BrowserServer {
     async fn run(
         &self,
         b: &Arc<Browser>,
+        chat_id: i64,
         tool: &str,
         args: &Map<String, Value>,
         action: &Action,
@@ -1400,7 +1554,7 @@ impl BrowserServer {
                 Ok(())
             }
         };
-        // Navigating reloads a crashed tab; every other tool refuses on one.
+        // Navigating reloads a crashed or refused tab; every other tool refuses on one.
         let main_session = match if tool == "browser_navigate" {
             b.tab_session(tab)
         } else {
@@ -1417,6 +1571,9 @@ impl BrowserServer {
                     // The address may resolve differently now; check again right before.
                     netpolicy::check_url(&url, &self.address_policy(), &self.inner.dns).await?;
                     let note = b.navigate(tab, url.as_str(), cancel).await?;
+                    if b.tab_refused_address(tab).is_some() {
+                        return Err(REFUSED_ADDRESS.into());
+                    }
                     let snap = b.snapshot(tab, false, budget).await?;
                     let mut text = String::new();
                     if let Some(n) = note {
@@ -1495,8 +1652,14 @@ impl BrowserServer {
                     let (nav, stop) = seqs(b, tab);
                     b.click_element(tab, &target, x, y).await?;
                     let navigated = b.settle_after_action(tab, nav, stop, cancel).await?;
-                    self.after_action(b, format!("Clicked the {}.", element_words(&info)), navigated, budget)
-                        .await
+                    self.after_action(
+                        b,
+                        chat_id,
+                        format!("Clicked the {}.", element_words(&info)),
+                        navigated,
+                        budget,
+                    )
+                    .await
                 }
                 "browser_type" => {
                     let target = target_from(p).ok_or("internal error: no field was approved")?;
@@ -1525,7 +1688,7 @@ impl BrowserServer {
                         b.press(tab, &keys::parse_key("Enter")?).await?;
                         let navigated = b.settle_after_action(tab, nav, stop, cancel).await?;
                         msg.push_str(" Pressed Enter.");
-                        return self.after_action(b, msg, navigated, budget).await;
+                        return self.after_action(b, chat_id, msg, navigated, budget).await;
                     }
                     Ok(ToolOutput::text(msg))
                 }
@@ -1606,7 +1769,14 @@ impl BrowserServer {
                         mark_typed(b, tab);
                     }
                     let navigated = b.settle_after_action(tab, nav, stop, cancel).await?;
-                    self.after_action(b, format!("Pressed {}.", one_line(key, 40)), navigated, budget).await
+                    self.after_action(
+                        b,
+                        chat_id,
+                        format!("Pressed {}.", one_line(key, 40)),
+                        navigated,
+                        budget,
+                    )
+                    .await
                 }
                 "browser_back" => {
                     if p.get("close").and_then(Value::as_bool) == Some(true) {
@@ -1625,8 +1795,11 @@ impl BrowserServer {
                         {
                             let mut st = b.lock();
                             if st.tab(&opener).is_some() {
-                                st.active = Some(opener.clone());
+                                st.set_active(chat_id, opener.clone());
                             }
+                        }
+                        if b.tab_refused_address(&opener).is_some() {
+                            return Err(REFUSED_ADDRESS.into());
                         }
                         let snap = b.snapshot(&opener, false, budget).await?;
                         return Ok(ToolOutput::text(format!("Closed the pop-up.\n{snap}")));
@@ -1638,6 +1811,9 @@ impl BrowserServer {
                         _ => return Err("Refused: the tab's history changed since this was approved. Describe browser_back again.".into()),
                     }
                     b.go_to_entry(tab, entry, cancel).await?;
+                    if b.tab_refused_address(tab).is_some() {
+                        return Err(REFUSED_ADDRESS.into());
+                    }
                     let snap = b.snapshot(tab, false, budget).await?;
                     Ok(ToolOutput::text(format!("Went back.\n{snap}")))
                 }
@@ -1784,11 +1960,18 @@ impl BrowserServer {
     async fn after_action(
         &self,
         b: &Arc<Browser>,
+        chat_id: i64,
         mut msg: String,
         navigated: bool,
         budget: usize,
     ) -> Result<ToolOutput, String> {
-        let tab = b.lock().active.clone().ok_or("no browser tab is open")?;
+        let tab = b
+            .lock()
+            .active_for(chat_id)
+            .ok_or("no browser tab is open")?;
+        if b.tab_refused_address(&tab).is_some() {
+            return Err(REFUSED_ADDRESS.into());
+        }
         if navigated {
             let url = b.tab_info(&tab).map(|i| i.url).unwrap_or_default();
             msg.push_str(&format!(

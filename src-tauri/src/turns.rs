@@ -218,6 +218,10 @@ pub struct ChatTools {
     /// last turn started; the next turn shows them when there is room.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub found: Vec<String>,
+    /// [0.6.0 E4.2] Use the saved browser profile on disk for this chat instead of a
+    /// memory-only browser context. Default false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub browser_keep_signins: bool,
 }
 
 /// "Allow for this chat" grants, per chat. They live in memory only: they end when the
@@ -1929,6 +1933,13 @@ pub(crate) async fn assemble(
     input.tool_guide = Some(tool_guide); // [0.0.7] used only when tools are on
     let chat_prefs: ChatTools =
         serde_json::from_value(req.chat.tool_prefs.clone()).unwrap_or_default();
+    // [0.6.0 E4.2] Tell the browser server whether this chat uses the saved profile on
+    // disk or its own memory-only browser context.
+    if turn && let Some(browser) = app.try_state::<crate::browser_cmd::BrowserHandle>() {
+        browser
+            .0
+            .set_keep_signins(chat_id.0, chat_prefs.browser_keep_signins);
+    }
     input.thinking = !chat_prefs.thinking_off;
     // [0.6.0 C18] Per-chat thinking level wins for every model (local or endpoint); without
     // one, a local model uses its own/default setting and an endpoint gets no limit.
@@ -3500,6 +3511,25 @@ mod tests {
                 .await,
             agent::ThinkingLimit::NoLimit
         );
+    }
+
+    #[test]
+    fn chat_tools_without_keep_signins_read_as_false() {
+        let old: ChatTools = serde_json::from_str(r#"{"thinkingOff":true}"#).unwrap();
+        assert!(!old.browser_keep_signins);
+        assert!(old.thinking_off);
+        // When false, it is omitted from serialized JSON so old rows stay clean.
+        let json = serde_json::to_value(&old).unwrap();
+        assert!(json.get("browserKeepSignins").is_none());
+        // When true, it round-trips.
+        let keep = ChatTools {
+            browser_keep_signins: true,
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&keep).unwrap();
+        assert_eq!(v["browserKeepSignins"], serde_json::json!(true));
+        let back: ChatTools = serde_json::from_value(v).unwrap();
+        assert!(back.browser_keep_signins);
     }
 
     #[test]

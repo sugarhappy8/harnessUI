@@ -207,7 +207,7 @@ pub async fn speak(
 }
 
 /// The client for one call: no proxy, no redirects, `timeout` for each request as a whole.
-fn client(timeout: Duration) -> Result<reqwest::Client, TtsError> {
+fn client(timeout: Duration) -> Result<net::NetClient, TtsError> {
     loopback_client_builder()
         .timeout(timeout)
         .build()
@@ -216,7 +216,7 @@ fn client(timeout: Duration) -> Result<reqwest::Client, TtsError> {
 
 /// `GET {base_url}{path}` with the key, as JSON.
 async fn get_json(
-    client: &reqwest::Client,
+    client: &net::NetClient,
     base_url: &str,
     path: &str,
     api_key: &str,

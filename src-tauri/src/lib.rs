@@ -336,6 +336,8 @@ pub fn run() {
             browser_cmd::download_agent_browser,
             browser_cmd::cancel_agent_browser_download,
             browser_cmd::remove_agent_browser,
+            browser_cmd::set_chat_browser_keep_signins,
+            browser_cmd::clear_browser_signins,
             computer_cmd::computer_status,
             computer_cmd::set_computer_profile,
             git_cmd::git_info,
@@ -498,6 +500,7 @@ pub fn run() {
             chat_export::export_chat_html,
             chat_export::export_all_chats,
             chat_export::open_export_in_browser,
+            commands::list_network_contacts,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -577,6 +580,7 @@ pub fn run() {
                             app.package_info().name,
                             app.package_info().version
                         ))
+                        .with_reason(net::Reason::Studio)
                         .with_timeout(Duration::from_secs(600)),
                     )),
                     clock: Arc::new(studio::deps::SystemClock),

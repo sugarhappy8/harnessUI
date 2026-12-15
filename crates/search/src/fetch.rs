@@ -232,6 +232,7 @@ pub struct Fetcher {
     user_agent: String,
     timeout: Duration,
     max_bytes: usize,
+    reason: net::Reason,
     guard: Guard,
     /// Tests only: fixed addresses for host names.
     #[cfg(feature = "test-hooks")]
@@ -245,10 +246,17 @@ impl Fetcher {
             user_agent: user_agent.into(),
             timeout: DEFAULT_TIMEOUT,
             max_bytes: MAX_BODY_BYTES,
+            reason: net::Reason::ReadingSources,
             guard: Guard::new(),
             #[cfg(feature = "test-hooks")]
             test_dns: Vec::new(),
         }
+    }
+
+    /// Sets the network contact reason (defaults to [`net::Reason::ReadingSources`]).
+    pub fn with_reason(mut self, reason: net::Reason) -> Self {
+        self.reason = reason;
+        self
     }
 
     /// Another time limit for one fetch.
@@ -366,16 +374,16 @@ impl Fetcher {
 
     /// The HTTP client of one hop: it can reach the checked addresses of this one host and
     /// nothing else, follows no redirect, uses no proxy and keeps nothing between requests.
-    fn client_for(&self, url: &Url, checked: &[SocketAddr]) -> Result<reqwest::Client, FetchError> {
+    fn client_for(&self, url: &Url, checked: &[SocketAddr]) -> Result<net::NetClient, FetchError> {
         let host = match url.host() {
             Some(url::Host::Domain(domain)) => plain_host(domain),
             // A literal address is connected to as written; no name is ever resolved.
             _ => String::new(),
         };
-        reqwest::Client::builder()
+        net::client(self.reason)
             .user_agent(self.user_agent.as_str())
             .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
+            .redirect(net::Redirect::None)
             .dns_resolver(Arc::new(Pinned {
                 host,
                 addrs: checked.to_vec(),
@@ -722,8 +730,7 @@ mod tests {
                 held.push(stream);
             }
         });
-        let client = reqwest::Client::builder()
-            .no_proxy()
+        let client = net::loopback()
             .timeout(Duration::from_millis(150))
             .build()
             .expect("client");
@@ -742,8 +749,7 @@ mod tests {
         };
         // Windows tries a closed port again for a couple of seconds before it gives up,
         // so this half gets far more time than that.
-        let patient = reqwest::Client::builder()
-            .no_proxy()
+        let patient = net::loopback()
             .timeout(Duration::from_secs(60))
             .build()
             .expect("client");

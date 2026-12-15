@@ -12,6 +12,7 @@ const ipcMock = vi.hoisted(() => ({
   downloadAgentBrowser: vi.fn(async () => undefined),
   cancelAgentBrowserDownload: vi.fn(async () => undefined),
   removeAgentBrowser: vi.fn(async () => undefined),
+  clearBrowserSignins: vi.fn(async () => undefined),
   onAgentBrowserProgress: vi.fn(async (h: (p: AgentBrowserProgress) => void) => {
     onProgress = h;
     return () => undefined;
@@ -434,5 +435,28 @@ describe("BrowserSettings: an out-of-date downloaded browser", () => {
     expect(screen.getByText(/A browser download is not offered on this computer/)).toBeTruthy();
     expect(screen.getAllByRole("button", { name: UPDATE })).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Downloading…" })).toBeNull();
+  });
+
+  it("says each chat has its own browser and offers Clear saved sign-ins", async () => {
+    statusNow = status({ found: "/usr/bin/google-chrome", kind: "Google Chrome", unavailable: null });
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    await show();
+    expect(
+      screen.getByText(/Each chat gets its own browser in memory, so cookies and sign-ins in one chat are never seen in another/),
+    ).toBeTruthy();
+    const clearBtn = screen.getByRole("button", { name: "Clear saved sign-ins" });
+    // Cancelling the confirm dialog does nothing.
+    await act(async () => {
+      fireEvent.click(clearBtn);
+    });
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(ipcMock.clearBrowserSignins).not.toHaveBeenCalled();
+    // Confirming clears saved sign-ins and shows the confirmation note.
+    await act(async () => {
+      fireEvent.click(clearBtn);
+    });
+    expect(confirmSpy).toHaveBeenCalledTimes(2);
+    expect(ipcMock.clearBrowserSignins).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("status").textContent).toContain("Saved sign-ins were cleared.");
   });
 });

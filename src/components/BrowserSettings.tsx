@@ -10,7 +10,7 @@ import type {
   OwnBrowserStatus,
 } from "../lib/types";
 import { formatBytes } from "../lib/format";
-import { OLD_BROWSER } from "../lib/words";
+import { BROWSER_CHATS, OLD_BROWSER } from "../lib/words";
 import { toErrorInfo } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
 import { visiblePath } from "./FolderChip";
@@ -61,6 +61,9 @@ export function BrowserSettings() {
   const [starting, setStarting] = useState(false);
   // The new browser has arrived: said where the old browser's line was.
   const [updated, setUpdated] = useState(false);
+  // [0.6.0 E4.2] Clearing saved sign-ins from the saved browser profile folder.
+  const [clearingSignins, setClearingSignins] = useState(false);
+  const [signinsCleared, setSigninsCleared] = useState(false);
   // Whether the last status showed an older build. When the next one does not and a browser is
   // installed, the new one has come in.
   const wasOld = useRef(false);
@@ -137,6 +140,22 @@ export function BrowserSettings() {
     }
   }
 
+  async function clearSavedSignins() {
+    if (!(await confirmBox(BROWSER_CHATS.clearConfirm))) return;
+    setError(null);
+    setSigninsCleared(false);
+    setClearingSignins(true);
+    try {
+      await ipc.clearBrowserSignins();
+      setSigninsCleared(true);
+      refresh();
+    } catch (e) {
+      setError(toErrorInfo(e));
+    } finally {
+      setClearingSignins(false);
+    }
+  }
+
   async function save(next: Settings) {
     try {
       await ipc.setBrowserSettings(next);
@@ -192,11 +211,7 @@ export function BrowserSettings() {
   return (
     <div className="space-y-4 text-sm">
       <h2 className="text-lg font-medium">Browser</h2>
-      <p className="text-fg-muted">
-        The browser tool drives a browser window of its own (Chrome, Edge, Brave, Vivaldi or Chromium) with a separate
-        profile in the app&apos;s data folder: it never sees your own browser&apos;s cookies, logins or history. Form
-        submissions and leaving a site always ask.
-      </p>
+      <p className="text-fg-muted">{BROWSER_CHATS.settingsLine}</p>
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
       <section className="space-y-1">
         <h3 className="font-medium">Browser used</h3>
@@ -237,6 +252,28 @@ export function BrowserSettings() {
             >
               Use the installed one
             </button>
+          )}
+        </div>
+      </section>
+      <section className="space-y-2 rounded-md border border-border p-3" aria-labelledby="saved-signins-title">
+        <h3 id="saved-signins-title" className="font-medium">
+          {BROWSER_CHATS.savedHeading}
+        </h3>
+        <p className="text-xs text-fg-muted">{BROWSER_CHATS.savedHelp}</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={clearingSignins}
+            onClick={() => void clearSavedSignins()}
+            className="flex items-center gap-1 rounded-md border border-border px-3 py-1 hover:bg-bg-muted disabled:opacity-60"
+          >
+            <Trash2 size={13} aria-hidden />
+            {clearingSignins ? BROWSER_CHATS.clearing : BROWSER_CHATS.clearButton}
+          </button>
+          {signinsCleared && (
+            <p role="status" className="text-xs text-fg-muted">
+              {BROWSER_CHATS.cleared}
+            </p>
           )}
         </div>
       </section>

@@ -640,7 +640,7 @@ pub async fn studio_lora_download(
 ) -> AppResult<String> {
     only_main_window(window.label())?;
     let studio = app.state::<Arc<StudioManager>>();
-    let hf = crate::hub::hf_client(&app).await?;
+    let hf = crate::hub::hf_client_for(&app, net::Reason::StudioOnThisComputer).await?;
     // Strict: what is installed guards what a download writes.
     let deps = app_deps_for_writing(&app, &studio, Some(hf)).await?;
     let in_use = |id: &str| studio.local_uses_lora(id);

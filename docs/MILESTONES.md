@@ -305,12 +305,11 @@ stops a stray `llama-server.exe` running from the install folder before it copie
 4. The first real update, once the version after 0.0.8 is released: install 0.0.8 (on a Mac, drag it into Applications and open it from there), then click *Check now* or wait for the automatic check. The "Update ready" box appears; *What's new* shows that version's changes as plain text; *Later* hides the box until the next start. Click *Restart and update*: harnessUI closes, installs the new version and opens again; *Check now* in *Settings → General → Updates* then says you have the latest version, with the new number. On a Mac, also open a copy from the disk image and check that *Restart and update* says to move it to Applications.
 5. Windows: quit the app, start `llama-server.exe -m <any .gguf>` from the install folder's `llama\main` (by default `%LOCALAPPDATA%\harnessUI\llama\main`) in a terminal, then run the installer again: it stops that server and installs without an "Error opening file for writing" prompt.
 
-**Known issues:** the offline gate sees proxied traffic only (not direct DNS lookups); long
+**Known issues:** the default offline gate sees proxied traffic only, while the Linux
+`--namespace` run (`e2e/m8_offline.py --namespace`) also records direct DNS lookups; long
 chats show their latest 80 messages with a "Show earlier" button rather than a
 virtualised list; Rust types
-are mirrored by hand in `src/lib/types.ts` rather than generated. Outbound HTTP does not
-yet go through one network module with a reason on every request and a lint against other
-clients; each crate makes its own HTTP client.
+are mirrored by hand in `src/lib/types.ts` rather than generated.
 
 **Dependencies:** `tauri-plugin-updater` (listed in section 18; registered only in builds
 that carry the updater key).

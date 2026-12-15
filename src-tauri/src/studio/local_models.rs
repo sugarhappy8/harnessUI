@@ -757,7 +757,7 @@ pub async fn download_weight_file(
     commit: &str,
     file: &str,
 ) -> AppResult<String> {
-    let hf = crate::hub::hf_client(app).await?;
+    let hf = crate::hub::hf_client_for(app, net::Reason::StudioOnThisComputer).await?;
     let detail = hf
         .repo(repo, Some(commit))
         .await
@@ -959,7 +959,9 @@ pub async fn start_local_download(
     let state = app.state::<AppState>();
     let catalog = current_gen_catalog(app).await;
     let hf = match source {
-        LocalSource::Search { .. } => Some(crate::hub::hf_client(app).await?),
+        LocalSource::Search { .. } => {
+            Some(crate::hub::hf_client_for(app, net::Reason::StudioOnThisComputer).await?)
+        }
         LocalSource::Catalog { .. } | LocalSource::Installed { .. } | LocalSource::Disk { .. } => {
             None
         }

@@ -130,6 +130,8 @@ choose_browser_path
 download_agent_browser
 cancel_agent_browser_download
 remove_agent_browser
+set_chat_browser_keep_signins
+clear_browser_signins
 computer_status
 set_computer_profile
 git_info
@@ -290,3 +292,4 @@ export_chat
 export_chat_html
 export_all_chats
 open_export_in_browser
+list_network_contacts

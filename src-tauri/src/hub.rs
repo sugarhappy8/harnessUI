@@ -95,8 +95,9 @@ pub(crate) fn hf_error(e: HfError) -> AppError {
     AppError::new(code, message, next, e.to_string())
 }
 
-/// The Hub client with the user's token (official endpoint only) and mirror setting.
-pub async fn hf_client(app: &AppHandle) -> AppResult<HfClient> {
+/// The Hub client with the user's token (official endpoint only) and mirror setting,
+/// noted in the contact list under `reason`.
+pub async fn hf_client_for(app: &AppHandle, reason: net::Reason) -> AppResult<HfClient> {
     let state = app.state::<AppState>();
     let endpoint: Option<String> = state.store.get_setting(SETTING_HF_ENDPOINT).await?;
     let token = state.secrets.get(HF_TOKEN_KEY).ok().flatten();
@@ -105,8 +106,14 @@ pub async fn hf_client(app: &AppHandle) -> AppResult<HfClient> {
         endpoint: endpoint.unwrap_or_else(|| models::hf::OFFICIAL_ENDPOINT.to_string()),
         token,
         user_agent: format!("{}/{}", info.name, info.version),
+        reason,
     })
     .map_err(hf_error)
+}
+
+/// The Hub client with the user's token (official endpoint only) and mirror setting.
+pub async fn hf_client(app: &AppHandle) -> AppResult<HfClient> {
+    hf_client_for(app, net::Reason::ModelSearchAndDownload).await
 }
 
 /// The models folder: the setting, or `<home>/<app name>/models` (12).
@@ -581,6 +588,7 @@ pub async fn hub_set_token(
         endpoint: models::hf::OFFICIAL_ENDPOINT.into(),
         token: Some(token.clone()),
         user_agent: format!("{}/{}", info.name, info.version),
+        reason: net::Reason::ModelSearchAndDownload,
     })
     .map_err(hf_error)?;
     let account = client.whoami().await.map_err(hf_error)?;
@@ -2098,7 +2106,7 @@ pub async fn refresh_catalog(app: AppHandle, state: State<'_, AppState>) -> AppR
         ));
     };
     let base = "https://github.com/sugarhappy8/harnessUI/releases/latest/download";
-    let client = reqwest::Client::builder()
+    let client = net::client(net::Reason::CatalogRefresh)
         .user_agent(format!(
             "{}/{}",
             app.package_info().name,

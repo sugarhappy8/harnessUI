@@ -9,7 +9,7 @@
 //!   released: continued on approval, failed on Deny, Stop, timeout, crash or shutdown.
 //! - File choosers are cancelled and downloads denied, each with a tool message.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -120,12 +120,23 @@ impl RefTable {
 pub(crate) struct Tab {
     pub target_id: String,
     pub session: String,
+    /// The chat that owns this tab (0.6.0 E4.1).
+    pub chat_id: i64,
+    /// Browser context from `Target.createBrowserContext`, or `None` for the default
+    /// saved-profile context (chats with Keep sign-ins on).
+    pub context_id: Option<String>,
     pub opener: Option<String>,
     /// The site the tab's grant covers: the origin of the last approved navigation.
     pub granted_site: Option<String>,
     /// The agent typed on the document with this loader id.
     pub typed_loader: Option<String>,
     pub crashed: bool,
+    /// Set when `Network.responseReceived` reported a real address refused by policy
+    /// (0.6.0 E4.3). Cleared when a later main-frame document passes.
+    pub refused_address: Option<String>,
+    /// Bumped each time `refused_address` is set, so an in-flight navigation wakes on a
+    /// fresh refusal without mistaking an older one.
+    pub refused_seq: u64,
     pub refs: RefTable,
     /// devicePixelRatio when the last screenshot was taken.
     pub screenshot_dpr: Option<f64>,
@@ -187,18 +198,30 @@ pub(crate) struct ActiveCall {
     pub cancel: CancellationToken,
 }
 
-// TODO(M6): one browser and one profile serve every chat; tabs, cookies and the notes
-// below are shared between chats. A browser context per chat (Target.createBrowserContext)
-// would separate them.
 #[derive(Debug, Default)]
 pub(crate) struct State {
     pub tabs: Vec<Tab>,
-    pub active: Option<String>,
+    /// Per-chat isolated browser contexts (`chat_id` -> `browserContextId`). Chats with
+    /// Keep sign-ins use the default saved profile and have no entry here.
+    pub contexts: HashMap<i64, String>,
+    /// Reverse map (`browserContextId` -> `chat_id`) for matching new targets and pop-ups.
+    pub context_chats: HashMap<String, i64>,
+    /// Active tab per chat (`chat_id` -> `target_id`).
+    pub active_by_chat: HashMap<i64, String>,
+    /// Notes collected per chat (`chat_id` -> lines appended to that chat's next tool output).
+    pub notes_by_chat: HashMap<i64, Vec<String>>,
+    /// Deleted chats whose contexts were disposed; late calls must not bring them back.
+    pub forgotten: HashSet<i64>,
+    /// Chrome's initial `about:blank` keep-alive tab in the default context (owned by no chat).
+    pub startup_tab: Option<String>,
+    /// Chrome's default browser context id observed on the startup tab, if reported.
+    pub default_context_id: Option<String>,
+    /// Chat currently creating a tab in the default (saved profile) context via `ensure_tab`.
+    pub pending_default_chat: Option<i64>,
     pub sessions: HashMap<String, SessionInfo>,
     pub frames: HashMap<String, Frame>,
     frame_order: u64,
     held: HashMap<String, Held>,
-    pub notes: Vec<String>,
     pub call: Option<ActiveCall>,
     pub chat_id: i64,
     form_submissions: Vec<(String, String, Instant)>,
@@ -213,6 +236,23 @@ pub(crate) struct State {
 impl State {
     pub fn tab(&self, id: &str) -> Option<&Tab> {
         self.tabs.iter().find(|t| t.target_id == id)
+    }
+
+    /// The active tab for `chat_id`, if any.
+    pub fn active_for(&self, chat_id: i64) -> Option<String> {
+        self.active_by_chat.get(&chat_id).cloned()
+    }
+
+    /// The active tab for `chat_id` matching `keep_signins` (`true` = default profile
+    /// context, `false` = per-chat isolated context).
+    pub fn active_for_mode(&self, chat_id: i64, keep_signins: bool) -> Option<String> {
+        let id = self.active_by_chat.get(&chat_id)?;
+        let tab = self.tab(id)?;
+        (tab.chat_id == chat_id && tab.context_id.is_none() == keep_signins).then(|| id.clone())
+    }
+
+    pub fn set_active(&mut self, chat_id: i64, tab: String) {
+        self.active_by_chat.insert(chat_id, tab);
     }
 
     /// The tab whose requests come from `session`: its own, or, for a worker a capture
@@ -231,9 +271,34 @@ impl State {
         self.tabs.iter_mut().find(|t| t.target_id == id)
     }
 
-    pub fn note(&mut self, note: String) {
-        if !self.notes.contains(&note) && self.notes.len() < MAX_NOTES {
-            self.notes.push(note);
+    pub fn note_for(&mut self, chat_id: i64, note: String) {
+        let list = self.notes_by_chat.entry(chat_id).or_default();
+        if !list.contains(&note) && list.len() < MAX_NOTES {
+            list.push(note);
+        }
+    }
+
+    pub fn note_for_tab(&mut self, tab: &str, note: String) {
+        let chat_id = self.tab(tab).map(|t| t.chat_id).unwrap_or(self.chat_id);
+        self.note_for(chat_id, note);
+    }
+
+    pub fn note_for_session(&mut self, session: &str, note: String) {
+        if let Some(tab) = self.tab_of(session) {
+            self.note_for_tab(&tab, note);
+        } else {
+            let chat_id = self.chat_id;
+            self.note_for(chat_id, note);
+        }
+    }
+
+    pub fn note_all(&mut self, note: String) {
+        let mut chats: Vec<i64> = self.tabs.iter().map(|t| t.chat_id).collect();
+        chats.push(self.chat_id);
+        chats.sort_unstable();
+        chats.dedup();
+        for chat_id in chats {
+            self.note_for(chat_id, note.clone());
         }
     }
 
@@ -271,12 +336,14 @@ impl State {
         self.held.len()
     }
 
-    /// Who a request held for `tab` belongs to. While a call runs (calls run one at a
-    /// time) every hold goes to that call's chat and is failed by its Stop, whatever tab
-    /// it came from; outside a call it goes to the chat that ran the last call.
+    /// Who a request held for `tab` belongs to (0.6.0 E4.1): always the chat that owns
+    /// `tab`, never another chat that ran a call later. While a call for that same chat
+    /// runs, Stop of the call fails the hold too, and holds on that call's tab or a pop-up
+    /// it opened are attributed to the tool.
     pub(crate) fn hold_owner(&self, tab: &str) -> HoldOwner {
+        let tab_chat = self.tab(tab).map(|t| t.chat_id);
         match &self.call {
-            Some(c) => {
+            Some(c) if tab_chat.is_none_or(|owner| owner == c.chat_id) => {
                 let related = c.tab == tab
                     || self.tab(tab).and_then(|t| t.opener.as_deref()) == Some(c.tab.as_str());
                 HoldOwner {
@@ -285,8 +352,8 @@ impl State {
                     call_cancel: Some(c.cancel.clone()),
                 }
             }
-            None => HoldOwner {
-                chat_id: self.chat_id,
+            _ => HoldOwner {
+                chat_id: tab_chat.unwrap_or(self.chat_id),
                 during_tool: None,
                 call_cancel: None,
             },
@@ -437,10 +504,16 @@ impl Browser {
                 "the browser did not answer on its debugging channel ({e}). {last}"
             ));
         }
-        if browser.ensure_tab().await.is_err() {
-            browser.close().await;
-            return Err("the browser started but opened no tab".into());
-        }
+        // Capture Chrome's initial keep-alive `about:blank` tab (if it opens one) before
+        // returning, so its default browserContextId is known and it is never confused with
+        // a chat's tab.
+        let _ = browser
+            .wait_for(
+                |s| s.startup_tab.is_some(),
+                Instant::now() + Duration::from_secs(5),
+                &CancellationToken::new(),
+            )
+            .await;
         Ok(browser)
     }
 
@@ -452,42 +525,161 @@ impl Browser {
         self.changed.send_modify(|v| *v = v.wrapping_add(1));
     }
 
-    /// The active tab, opening one if none is left.
-    pub async fn ensure_tab(&self) -> Result<String, String> {
-        if let Some(id) = self.lock().active.clone() {
-            return Ok(id);
+    fn has_proxy_arg(&self) -> bool {
+        #[cfg(feature = "test-hooks")]
+        {
+            self.config
+                .test_extra_args
+                .iter()
+                .any(|a| a.starts_with("--proxy-server="))
         }
-        let ready = self
-            .wait_for(
-                |s| s.active.is_some(),
-                Instant::now() + Duration::from_secs(5),
+        #[cfg(not(feature = "test-hooks"))]
+        {
+            false
+        }
+    }
+
+    /// The real-address refusal recorded on `tab`, if any (0.6.0 E4.3).
+    pub fn tab_refused_address(&self, tab: &str) -> Option<String> {
+        self.lock().tab(tab).and_then(|t| t.refused_address.clone())
+    }
+
+    /// The active tab for `chat_id` in the requested mode (`keep_signins` = default saved
+    /// profile; `!keep_signins` = per-chat isolated context), opening a context and tab if
+    /// needed (0.6.0 E4.1). Refuses if `chat_id` was deleted via [`Self::forget_chat`].
+    pub async fn ensure_tab(&self, chat_id: i64, keep_signins: bool) -> Result<String, String> {
+        let existing_ctx = {
+            let mut s = self.lock();
+            if s.forgotten.contains(&chat_id) {
+                return Err("This chat was deleted; its browser context is closed.".into());
+            }
+            if let Some(id) = s.active_for_mode(chat_id, keep_signins) {
+                return Ok(id);
+            }
+            if let Some(id) = s
+                .tabs
+                .iter()
+                .rev()
+                .find(|t| t.chat_id == chat_id && t.context_id.is_none() == keep_signins)
+                .map(|t| t.target_id.clone())
+            {
+                s.set_active(chat_id, id.clone());
+                return Ok(id);
+            }
+            s.contexts.get(&chat_id).cloned()
+        };
+        if !keep_signins {
+            let ctx_id = match existing_ctx {
+                Some(c) => c,
+                None => {
+                    let created = self
+                        .cdp
+                        .call("Target.createBrowserContext", json!({}), None, CMD)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let ctx_id = created
+                        .get("browserContextId")
+                        .and_then(Value::as_str)
+                        .filter(|c| !c.is_empty())
+                        .ok_or("the browser returned no browserContextId")?
+                        .to_string();
+                    // Downloads stay refused in every chat context (0.6.0 E4.1).
+                    if let Err(e) = self
+                        .cdp
+                        .call(
+                            "Browser.setDownloadBehavior",
+                            json!({
+                                "behavior": "deny",
+                                "eventsEnabled": true,
+                                "browserContextId": ctx_id,
+                            }),
+                            None,
+                            CMD,
+                        )
+                        .await
+                    {
+                        let _ = self
+                            .cdp
+                            .call(
+                                "Target.disposeBrowserContext",
+                                json!({"browserContextId": ctx_id}),
+                                None,
+                                CMD,
+                            )
+                            .await;
+                        return Err(format!("could not disable downloads in chat context: {e}"));
+                    }
+                    let forgotten = {
+                        let mut s = self.lock();
+                        if s.forgotten.contains(&chat_id) {
+                            true
+                        } else {
+                            s.contexts.insert(chat_id, ctx_id.clone());
+                            s.context_chats.insert(ctx_id.clone(), chat_id);
+                            false
+                        }
+                    };
+                    if forgotten {
+                        let _ = self
+                            .cdp
+                            .call(
+                                "Target.disposeBrowserContext",
+                                json!({"browserContextId": ctx_id}),
+                                None,
+                                CMD,
+                            )
+                            .await;
+                        return Err("This chat was deleted; its browser context is closed.".into());
+                    }
+                    ctx_id
+                }
+            };
+            self.cdp
+                .call(
+                    "Target.createTarget",
+                    json!({"url": "about:blank", "browserContextId": ctx_id}),
+                    None,
+                    CMD,
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+            self.wait_for(
+                |s| s.active_for_mode(chat_id, false).is_some(),
+                Instant::now() + Duration::from_secs(10),
                 &CancellationToken::new(),
             )
             .await;
-        if ready == Wait::Done
-            && let Some(id) = self.lock().active.clone()
-        {
-            return Ok(id);
-        }
-        self.cdp
-            .call(
-                "Target.createTarget",
-                json!({"url": "about:blank"}),
-                None,
-                CMD,
+            self.lock()
+                .active_for_mode(chat_id, false)
+                .ok_or_else(|| "no browser tab is open".into())
+        } else {
+            self.lock().pending_default_chat = Some(chat_id);
+            let created = self
+                .cdp
+                .call(
+                    "Target.createTarget",
+                    json!({"url": "about:blank"}),
+                    None,
+                    CMD,
+                )
+                .await;
+            if let Err(e) = created {
+                self.lock().pending_default_chat = None;
+                return Err(e.to_string());
+            }
+            self.wait_for(
+                |s| s.active_for_mode(chat_id, true).is_some(),
+                Instant::now() + Duration::from_secs(10),
+                &CancellationToken::new(),
             )
-            .await
-            .map_err(|e| e.to_string())?;
-        self.wait_for(
-            |s| s.active.is_some(),
-            Instant::now() + Duration::from_secs(10),
-            &CancellationToken::new(),
-        )
-        .await;
-        self.lock()
-            .active
-            .clone()
-            .ok_or_else(|| "no browser tab is open".into())
+            .await;
+            let mut s = self.lock();
+            if s.pending_default_chat == Some(chat_id) {
+                s.pending_default_chat = None;
+            }
+            s.active_for_mode(chat_id, true)
+                .ok_or_else(|| "no browser tab is open".into())
+        }
     }
 
     /// Waits until `tab` is set up. A tab is usable for a call only then: a navigation
@@ -557,9 +749,80 @@ impl Browser {
         self.lock().call = None;
     }
 
-    /// Records which chat drives the browser, for holds raised outside a call.
-    pub fn set_chat(&self, chat_id: i64) {
-        self.lock().chat_id = chat_id;
+    /// Records which chat drives the browser and aligns its active tab with `keep_signins`
+    /// (`true` = default saved profile, `false` = isolated context) (0.6.0 E4.1).
+    pub fn set_chat(&self, chat_id: i64, keep_signins: bool) {
+        let mut s = self.lock();
+        s.chat_id = chat_id;
+        if s.active_for_mode(chat_id, keep_signins).is_none() {
+            let matching = s
+                .tabs
+                .iter()
+                .rev()
+                .find(|t| t.chat_id == chat_id && t.context_id.is_none() == keep_signins)
+                .map(|t| t.target_id.clone());
+            match matching {
+                Some(id) => {
+                    s.active_by_chat.insert(chat_id, id);
+                }
+                None => {
+                    s.active_by_chat.remove(&chat_id);
+                }
+            }
+        }
+    }
+
+    /// Closes all tabs of `chat_id`, disposes its isolated browser context (if any), and
+    /// remembers `chat_id` as forgotten so a late call cannot recreate its context
+    /// (0.6.0 E4.1). A keep-sign-ins chat only has its tabs closed.
+    pub async fn forget_chat(&self, chat_id: i64) {
+        let (tabs, ctx_id) = {
+            let mut s = self.lock();
+            s.forgotten.insert(chat_id);
+            let tabs: Vec<String> = s
+                .tabs
+                .iter()
+                .filter(|t| t.chat_id == chat_id)
+                .map(|t| t.target_id.clone())
+                .collect();
+            let ctx_id = s.contexts.remove(&chat_id);
+            if let Some(ref c) = ctx_id {
+                s.context_chats.remove(c);
+            }
+            s.active_by_chat.remove(&chat_id);
+            s.notes_by_chat.remove(&chat_id);
+            s.cancel_holds_on_stop("", chat_id);
+            (tabs, ctx_id)
+        };
+        for target_id in &tabs {
+            let _ = self
+                .cdp
+                .call(
+                    "Target.closeTarget",
+                    json!({"targetId": target_id}),
+                    None,
+                    CMD,
+                )
+                .await;
+        }
+        if let Some(ctx_id) = ctx_id {
+            let _ = self
+                .cdp
+                .call(
+                    "Target.disposeBrowserContext",
+                    json!({"browserContextId": ctx_id}),
+                    None,
+                    CMD,
+                )
+                .await;
+        }
+        {
+            let mut s = self.lock();
+            s.tabs.retain(|t| t.chat_id != chat_id);
+            s.frames.retain(|_, f| !tabs.contains(&f.tab));
+            s.sessions.retain(|_, i| !tabs.contains(&i.tab));
+        }
+        self.bump();
     }
 
     /// Fails every request held for `tab` or for the chat `chat_id` (Stop, 4.2: "fails
@@ -568,9 +831,12 @@ impl Browser {
         self.lock().cancel_holds_on_stop(tab, chat_id);
     }
 
-    /// Takes the notes collected since the last call.
-    pub fn take_notes(&self) -> Vec<String> {
-        std::mem::take(&mut self.lock().notes)
+    /// Takes the notes collected for `chat_id` since its last call.
+    pub fn take_notes_for(&self, chat_id: i64) -> Vec<String> {
+        self.lock()
+            .notes_by_chat
+            .remove(&chat_id)
+            .unwrap_or_default()
     }
 
     // ----- shutdown ----------------------------------------------------------------------
@@ -604,8 +870,15 @@ impl Browser {
             .call("Browser.close", json!({}), None, Duration::from_secs(2))
             .await;
         if let Some(mut child) = self.child.lock().await.take() {
-            let _ = child.start_kill();
-            let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+            // Give Chrome a moment to finish flushing its saved profile (cookies and
+            // sign-ins) after Browser.close before falling back to a forced kill.
+            if tokio::time::timeout(Duration::from_secs(3), child.wait())
+                .await
+                .is_err()
+            {
+                let _ = child.start_kill();
+                let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+            }
         }
     }
 
@@ -641,7 +914,7 @@ impl Browser {
                 for (_, h) in s.held.drain() {
                     h.token.cancel();
                 }
-                s.note(
+                s.note_all(
                     "The browser closed or crashed; it will be restarted on the next browser call."
                         .into(),
                 );
@@ -767,18 +1040,36 @@ impl Browser {
                     .get("suggestedFilename")
                     .and_then(Value::as_str)
                     .unwrap_or("a file");
-                self.lock().note(format!(
+                let msg = format!(
                     "The page tried to download {}; downloads are not supported in this version, so it was blocked.",
                     policy::sanitize::one_line(name, 120)
-                ));
+                );
+                let mut s = self.lock();
+                let tab = params
+                    .get("frameId")
+                    .and_then(Value::as_str)
+                    .and_then(|f| s.frames.get(f).map(|fr| fr.tab.clone()));
+                if let Some(tab) = tab {
+                    s.note_for_tab(&tab, msg);
+                } else {
+                    let chat_id = s.chat_id;
+                    s.note_for(chat_id, msg);
+                }
             }
             "Fetch.requestPaused" => {
                 let this = self.clone();
                 tokio::spawn(async move { this.on_request_paused(session, params).await });
             }
-            // [0.0.7 P7] What each request of a capture's tab became, and the connections
-            // of the tab, its frames and workers that the request checks cannot see.
+            // [0.0.7 P7] Capture network log & socket watcher + [0.6.0 E4.3] real remote
+            // address check on every page and frame session.
             m if m.starts_with("Network.") => {
+                if m == "Network.responseReceived" {
+                    self.on_network_response(&session, &params);
+                } else if m == "Network.requestWillBeSent"
+                    && let Some(resp) = params.get("redirectResponse")
+                {
+                    self.check_response_address(&session, resp, false, "");
+                }
                 let mut s = self.lock();
                 if let Some(log) = s.capture.as_mut() {
                     if log.session == session {
@@ -790,6 +1081,93 @@ impl Browser {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn on_network_response(self: &Arc<Self>, session: &str, params: &Value) {
+        let Some(resp) = params.get("response") else {
+            return;
+        };
+        let is_document = params.get("type").and_then(Value::as_str) == Some("Document");
+        let frame_id = params.get("frameId").and_then(Value::as_str).unwrap_or("");
+        self.check_response_address(session, resp, is_document, frame_id);
+    }
+
+    fn check_response_address(
+        self: &Arc<Self>,
+        session: &str,
+        resp: &Value,
+        is_document: bool,
+        frame_id: &str,
+    ) {
+        let url_str = resp.get("url").and_then(Value::as_str).unwrap_or("");
+        let Ok(url) = Url::parse(url_str) else {
+            return;
+        };
+        if !matches!(url.scheme(), "http" | "https") {
+            return;
+        }
+        let remote_ip = resp
+            .get("remoteIPAddress")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let remote_port = resp
+            .get("remotePort")
+            .and_then(Value::as_u64)
+            .and_then(|p| u16::try_from(p).ok())
+            .unwrap_or(0);
+        let proxied = self.has_proxy_arg() || net::system_proxy_applies(&url);
+        let verdict =
+            netpolicy::remote_address_verdict(&url, remote_ip, remote_port, &self.policy, proxied);
+        match verdict {
+            Err(why) => {
+                let page_session = {
+                    let mut s = self.lock();
+                    let Some(tab) = s.tab_of(session) else {
+                        return;
+                    };
+                    s.record_block(url_str, &why);
+                    if let Some(t) = s.tab_mut(&tab) {
+                        t.refused_address = Some(why);
+                        t.refused_seq += 1;
+                        Some(t.session.clone())
+                    } else {
+                        None
+                    }
+                };
+                self.bump();
+                if let Some(page_session) = page_session {
+                    let cdp = self.cdp.clone();
+                    tokio::spawn(async move {
+                        let _ = cdp
+                            .call(
+                                "Page.navigate",
+                                json!({"url": "about:blank"}),
+                                Some(&page_session),
+                                CMD,
+                            )
+                            .await;
+                    });
+                }
+            }
+            Ok(()) if is_document => {
+                let mut cleared = false;
+                {
+                    let mut s = self.lock();
+                    if let Some(tab) = s.tab_of(session)
+                        && frame_id == tab
+                        && let Some(t) = s.tab_mut(&tab)
+                        && t.refused_address.is_some()
+                    {
+                        t.refused_address = None;
+                        cleared = true;
+                    }
+                }
+                if cleared {
+                    self.bump();
+                }
+            }
+            Ok(()) => {}
         }
     }
 
@@ -831,14 +1209,70 @@ impl Browser {
                 let opener = info
                     .get("openerId")
                     .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
                     .map(str::to_string);
                 let url = info.get("url").and_then(Value::as_str).unwrap_or("");
+                let ctx_id = info
+                    .get("browserContextId")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
                 let mut s = self.lock();
-                let granted = opener
+                // Capture Chrome's initial keep-alive `about:blank` tab without assigning
+                // it to any chat, so closing a chat's tabs never exits Chrome.
+                if s.startup_tab.is_none()
+                    && opener.is_none()
+                    && s.pending_default_chat.is_none()
+                    && (url == "about:blank" || url.is_empty())
+                    && ctx_id
+                        .as_deref()
+                        .is_none_or(|c| !s.context_chats.contains_key(c))
+                {
+                    s.startup_tab = Some(target_id);
+                    s.default_context_id = ctx_id;
+                    drop(s);
+                    self.release_other(parent_session, &session);
+                    self.bump();
+                    return;
+                }
+                let opener_info = opener
                     .as_deref()
                     .and_then(|o| s.tab(o))
-                    .and_then(|t| t.granted_site.clone());
-                let known_opener = opener.as_deref().is_some_and(|o| s.tab(o).is_some());
+                    .map(|t| (t.chat_id, t.context_id.clone(), t.granted_site.clone()));
+                let owner: Option<(i64, Option<String>)> = if let Some(ref c) = ctx_id
+                    && let Some(&chat_id) = s.context_chats.get(c)
+                {
+                    Some((chat_id, Some(c.clone())))
+                } else if let Some((chat_id, ref opener_ctx, _)) = opener_info {
+                    Some((chat_id, opener_ctx.clone()))
+                } else if let Some(chat_id) = s.pending_default_chat
+                    && (ctx_id.is_none() || ctx_id == s.default_context_id)
+                {
+                    s.pending_default_chat = None;
+                    Some((chat_id, None))
+                } else {
+                    None
+                };
+                let Some((chat_id, tab_ctx)) = owner.filter(|(c, _)| !s.forgotten.contains(c))
+                else {
+                    // A target in an unknown context (or for a deleted chat) is closed
+                    // before it runs (0.6.0 E4.1).
+                    drop(s);
+                    let cdp = self.cdp.clone();
+                    tokio::spawn(async move {
+                        let _ = cdp
+                            .call(
+                                "Target.closeTarget",
+                                json!({"targetId": target_id}),
+                                None,
+                                CMD,
+                            )
+                            .await;
+                    });
+                    return;
+                };
+                let known_opener = opener_info.is_some();
+                let granted = opener_info.and_then(|(_, _, g)| g);
                 s.sessions.insert(
                     session.clone(),
                     SessionInfo {
@@ -850,10 +1284,14 @@ impl Browser {
                 s.tabs.push(Tab {
                     target_id: target_id.clone(),
                     session: session.clone(),
+                    chat_id,
+                    context_id: tab_ctx,
                     opener: opener.clone(),
                     granted_site: granted,
                     typed_loader: None,
                     crashed: false,
+                    refused_address: None,
+                    refused_seq: 0,
                     refs: RefTable::default(),
                     screenshot_dpr: None,
                     nav_seq: 0,
@@ -878,10 +1316,13 @@ impl Browser {
                     },
                 );
                 if known_opener {
-                    s.active = Some(target_id.clone());
-                    s.note("A new tab (pop-up) opened and is now the active tab; browser_back closes it and returns to the previous tab.".into());
-                } else if s.active.is_none() {
-                    s.active = Some(target_id.clone());
+                    s.set_active(chat_id, target_id.clone());
+                    s.note_for(
+                        chat_id,
+                        "A new tab (pop-up) opened and is now the active tab; browser_back closes it and returns to the previous tab.".into(),
+                    );
+                } else if s.active_for(chat_id).is_none() {
+                    s.set_active(chat_id, target_id.clone());
                 }
                 drop(s);
                 let this = self.clone();
@@ -1138,7 +1579,7 @@ impl Browser {
     /// capture, when it is next needed.
     pub(crate) async fn unwatch_capture(
         &self,
-        watched: Vec<String>,
+        _watched: Vec<String>,
         workers: Vec<String>,
         held: Vec<String>,
     ) {
@@ -1162,12 +1603,8 @@ impl Browser {
                 )
                 .await;
         }
-        for session in watched {
-            let _ = self
-                .cdp
-                .call("Network.disable", json!({}), Some(&session), CMD)
-                .await;
-        }
+        // Page and frame sessions keep `Network.enable` on permanently so the real
+        // remote-address check (0.6.0 E4.3) stays active after capture ends.
     }
 
     /// Workers and other targets: let them run and detach; their requests are not
@@ -1306,8 +1743,11 @@ impl Browser {
         // A target waiting for the debugger answers some of these only once it runs, so
         // they are all sent in order, with the resume last, and awaited together. Fetch is
         // already on, so the target's first request is checked whatever happens here.
+        // `Network.enable` is on for every page and out-of-process frame session so
+        // `Network.responseReceived` checks the real remote address (0.6.0 E4.3).
         let mut steps = vec![
             ("Page.enable", json!({})),
+            ("Network.enable", json!({})),
             ("Page.setLifecycleEventsEnabled", json!({"enabled": true})),
             (
                 "Page.setInterceptFileChooserDialog",
@@ -1320,8 +1760,7 @@ impl Browser {
             ),
             ("Page.getFrameTree", json!({})),
         ];
-        // [0.0.7 P7] A frame of a tab being captured reports its network events, so a
-        // WebSocket it opens is seen.
+        // [0.0.7 P7] A frame of a tab being captured is recorded in the capture's watch set.
         if kind == TargetKind::Frame {
             let mut st = self.lock();
             let tab = st.sessions.get(&session).map(|i| i.tab.clone());
@@ -1329,7 +1768,6 @@ impl Browser {
                 && log.tab == tab
             {
                 log.watch.insert(session.clone());
-                steps.push(("Network.enable", json!({})));
             }
         }
         steps.push(("Runtime.runIfWaitingForDebugger", json!({})));
@@ -1418,13 +1856,30 @@ impl Browser {
         });
         if info.kind == TargetKind::Page {
             let tab = info.tab;
-            let opener = s.tab(&tab).and_then(|t| t.opener.clone());
+            let (chat_id, opener) = s
+                .tab(&tab)
+                .map(|t| (t.chat_id, t.opener.clone()))
+                .unwrap_or((s.chat_id, None));
             s.tabs.retain(|t| t.target_id != tab);
             s.frames.retain(|_, f| f.tab != tab);
-            if s.active.as_deref() == Some(tab.as_str()) {
-                s.active = opener
-                    .filter(|o| s.tab(o).is_some())
-                    .or_else(|| s.tabs.last().map(|t| t.target_id.clone()));
+            if s.active_by_chat.get(&chat_id).map(String::as_str) == Some(tab.as_str()) {
+                let next = opener
+                    .filter(|o| s.tab(o).is_some_and(|t| t.chat_id == chat_id))
+                    .or_else(|| {
+                        s.tabs
+                            .iter()
+                            .rev()
+                            .find(|t| t.chat_id == chat_id)
+                            .map(|t| t.target_id.clone())
+                    });
+                match next {
+                    Some(id) => {
+                        s.active_by_chat.insert(chat_id, id);
+                    }
+                    None => {
+                        s.active_by_chat.remove(&chat_id);
+                    }
+                }
             }
             s.sessions.retain(|_, i| i.tab != tab);
         }
@@ -1445,7 +1900,10 @@ impl Browser {
         if let Some(t) = s.tab_mut(&tab) {
             t.crashed = true;
         }
-        s.note("The page crashed. Navigate again to reload it.".into());
+        s.note_for_tab(
+            &tab,
+            "The page crashed. Navigate again to reload it.".into(),
+        );
         drop(s);
         self.bump();
     }
@@ -1522,10 +1980,13 @@ impl Browser {
             t.crashed = false;
         }
         if let Some(why) = &blocked {
-            s.note(format!(
-                "A frame showed {} and was blocked: {why}.",
-                policy::sanitize::one_line(&url, 120)
-            ));
+            s.note_for_tab(
+                &tab,
+                format!(
+                    "A frame showed {} and was blocked: {why}.",
+                    policy::sanitize::one_line(&url, 120)
+                ),
+            );
         }
         drop(s);
         if is_main && blocked.is_some() {
@@ -1555,11 +2016,14 @@ impl Browser {
         // Leaving a page and plain alerts are accepted; confirm and prompt are dismissed,
         // so a page cannot get a "yes" out of the agent through a dialog.
         let accept = matches!(kind.as_str(), "alert" | "beforeunload");
-        self.lock().note(format!(
-            "The page showed a {kind} dialog (\"{}\"); it was {}.",
-            crate::snapshot::clean_text(message, 200),
-            if accept { "accepted" } else { "dismissed" }
-        ));
+        self.lock().note_for_session(
+            session,
+            format!(
+                "The page showed a {kind} dialog (\"{}\"); it was {}.",
+                crate::snapshot::clean_text(message, 200),
+                if accept { "accepted" } else { "dismissed" }
+            ),
+        );
         let cdp = self.cdp.clone();
         let session = session.to_string();
         tokio::spawn(async move {
@@ -1575,7 +2039,8 @@ impl Browser {
     }
 
     fn on_file_chooser(&self, session: &str, params: &Value) {
-        self.lock().note(
+        self.lock().note_for_session(
+            session,
             "The page opened a file chooser; uploads are not supported in this version, so it was cancelled."
                 .into(),
         );
@@ -1923,10 +2388,13 @@ impl Browser {
             if let Some(log) = s.capture.as_mut() {
                 log.note_blocked(url, why);
             }
-            s.note(format!(
-                "Blocked a request to {}: {why}",
-                policy::sanitize::one_line(url, 200)
-            ));
+            s.note_for_session(
+                session,
+                format!(
+                    "Blocked a request to {}: {why}",
+                    policy::sanitize::one_line(url, 200)
+                ),
+            );
         }
         if let Err(e) = self
             .cdp
@@ -2026,20 +2494,29 @@ impl Browser {
                     }
                     Outcome::Denied => {
                         s.record_block(a.url.as_str(), "the user did not allow it");
-                        s.note(format!(
-                            "The user did not allow the request to {shown}; it was blocked."
-                        ));
+                        s.note_for(
+                            chat_id,
+                            format!(
+                                "The user did not allow the request to {shown}; it was blocked."
+                            ),
+                        );
                     }
                     Outcome::TimedOut => {
                         s.record_block(a.url.as_str(), "nobody answered the approval in time");
-                        s.note(format!(
-                            "Nobody answered the approval for {shown} within {} s; it was blocked.",
-                            timeout.as_secs()
-                        ));
+                        s.note_for(
+                            chat_id,
+                            format!(
+                                "Nobody answered the approval for {shown} within {} s; it was blocked.",
+                                timeout.as_secs()
+                            ),
+                        );
                     }
                     Outcome::Cancelled => {
                         s.record_block(a.url.as_str(), "stopped");
-                        s.note(format!("The held request to {shown} was cancelled."));
+                        s.note_for(
+                            chat_id,
+                            format!("The held request to {shown} was cancelled."),
+                        );
                     }
                 }
             }
@@ -2199,10 +2676,14 @@ mod tests {
         s.tabs.push(Tab {
             target_id: "T".into(),
             session: "S".into(),
+            chat_id: 1,
+            context_id: Some("C1".into()),
             opener: None,
             granted_site: None,
             typed_loader: Some("L1".into()),
             crashed: false,
+            refused_address: None,
+            refused_seq: 0,
             refs: RefTable::default(),
             screenshot_dpr: None,
             nav_seq: 0,
@@ -2230,14 +2711,18 @@ mod tests {
         assert!(!s.typed_on("missing"));
     }
 
-    fn tab(id: &str, opener: Option<&str>) -> Tab {
+    fn tab(id: &str, chat_id: i64, opener: Option<&str>) -> Tab {
         Tab {
             target_id: id.into(),
             session: format!("S-{id}"),
+            chat_id,
+            context_id: Some(format!("C-{chat_id}")),
             opener: opener.map(str::to_string),
             granted_site: None,
             typed_loader: None,
             crashed: false,
+            refused_address: None,
+            refused_seq: 0,
             refs: RefTable::default(),
             screenshot_dpr: None,
             nav_seq: 0,
@@ -2249,18 +2734,24 @@ mod tests {
     }
 
     #[test]
-    fn holds_belong_to_the_call_in_progress_and_its_chat() {
+    fn holds_belong_to_the_tabs_owning_chat() {
         let mut s = State {
             chat_id: 3,
             ..Default::default()
         };
-        s.tabs.push(tab("T", None));
-        s.tabs.push(tab("P", Some("T")));
-        s.tabs.push(tab("U", None));
-        // No call: the chat that ran the last call, nothing to cancel it.
+        s.tabs.push(tab("T", 1, None));
+        s.tabs.push(tab("P", 1, Some("T")));
+        s.tabs.push(tab("U", 1, None));
+        s.tabs.push(tab("OTHER", 2, None));
+        // No call: a tab's hold goes to the chat that owns the tab, not the last caller (3).
         let owner = s.hold_owner("U");
-        assert_eq!(owner.chat_id, 3);
+        assert_eq!(owner.chat_id, 1);
         assert!(owner.during_tool.is_none() && owner.call_cancel.is_none());
+        let owner = s.hold_owner("OTHER");
+        assert_eq!(owner.chat_id, 2);
+        // Unknown tab falls back to the last caller.
+        assert_eq!(s.hold_owner("MISSING").chat_id, 3);
+
         let cancel = CancellationToken::new();
         s.call = Some(ActiveCall {
             chat_id: 1,
@@ -2276,11 +2767,17 @@ mod tests {
             assert_eq!(owner.during_tool.as_deref(), Some("browser_click"), "{t}");
             assert!(owner.call_cancel.is_some(), "{t}");
         }
-        // Another tab during the call: the call's chat, and its Stop fails it, but it is
-        // not attributed to the tool.
+        // Another tab of the same chat during the call: the call's chat, and its Stop
+        // fails it, but it is not attributed to the tool.
         let owner = s.hold_owner("U");
         assert_eq!(owner.chat_id, 1);
         assert!(owner.during_tool.is_none());
+        // A tab owned by another chat (chat 2) during chat 1's call still goes to chat 2
+        // and is not cancelled by chat 1's Stop.
+        let other_owner = s.hold_owner("OTHER");
+        assert_eq!(other_owner.chat_id, 2);
+        assert!(other_owner.during_tool.is_none());
+        assert!(other_owner.call_cancel.is_none());
         cancel.cancel();
         assert!(owner.call_cancel.unwrap().is_cancelled());
     }
@@ -2313,15 +2810,21 @@ mod tests {
     }
 
     #[test]
-    fn notes_are_deduplicated_and_bounded() {
+    fn notes_are_per_chat_deduplicated_and_bounded() {
         let mut s = State::default();
-        s.note("a".into());
-        s.note("a".into());
+        s.note_for(1, "a".into());
+        s.note_for(1, "a".into());
+        s.note_for(2, "chat-two".into());
         for i in 0..50 {
-            s.note(format!("n{i}"));
+            s.note_for(1, format!("n{i}"));
         }
-        assert_eq!(s.notes.len(), MAX_NOTES);
-        assert_eq!(s.notes.iter().filter(|n| *n == "a").count(), 1);
+        let one = s.notes_by_chat.get(&1).unwrap();
+        assert_eq!(one.len(), MAX_NOTES);
+        assert_eq!(one.iter().filter(|n| *n == "a").count(), 1);
+        assert_eq!(
+            s.notes_by_chat.get(&2).unwrap(),
+            &vec!["chat-two".to_string()]
+        );
     }
 
     #[test]

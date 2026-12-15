@@ -2,7 +2,7 @@
 
 A local-first desktop app that gives AI models running on your own hardware the agentic features of the big desktop assistants: chat, tools, skills and MCP; Studio for pictures and short videos, made on this computer or with a cloud model; and Voice, which turns text into speech on this computer. Windows 10 and 11 (x64) and macOS 13.3 or later, on Apple silicon and Intel Macs.
 
-- Works offline once a model is downloaded. Network use happens only when you start it, apart from the check for updates: shortly after it starts and every 6 hours, harnessUI asks github.com whether a newer version is out. *Settings → General → Updates* turns that off.
+- Works offline once a model is downloaded. Network use happens only when you start it, apart from the check for updates: shortly after it starts and every 6 hours, harnessUI asks github.com whether a newer version is out. *Settings → General → Updates* turns that off, and *Settings → What this app contacted* shows every server harnessUI tried to reach since it started.
 - No account, no telemetry, no remote crash reporting. Logs stay on disk.
 - Chats, settings and the audit log are stored locally.
 

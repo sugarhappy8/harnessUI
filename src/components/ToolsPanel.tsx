@@ -7,7 +7,7 @@ import type { ApprovedFolder, CodingAppsStatus, ToolDto } from "../lib/types";
 import { useApp, toErrorInfo } from "../store/app";
 import { useHeader } from "../store/header";
 import { useChatMode } from "../lib/approvalMode";
-import { HEADER } from "../lib/words";
+import { BROWSER_CHATS, HEADER } from "../lib/words";
 import { visiblePath } from "./FolderChip";
 import { HEADER_CONTROL } from "./ui/styles";
 
@@ -140,6 +140,8 @@ export function ToolsPanel(props: {
   unsupported?: boolean;
   /** The chat's stored working folder (null: the first approved folder). */
   workingFolder?: string | null;
+  /** [0.6.0 E4.2] Whether this chat keeps browser sign-ins in the saved profile on disk. */
+  browserKeepSignins?: boolean;
   /** [0.5.0 B1.1] Compact header: draws no trigger, anchors to its parent (More's wrapper). */
   compact?: boolean;
 }) {
@@ -156,6 +158,12 @@ export function ToolsPanel(props: {
   const [gitFallback, setGitFallback] = useState<string | null>(null);
   // "Choose tools for each task automatically" (a setting for every chat). On until read.
   const [auto, setAuto] = useState(true);
+  // [0.6.0 E4.2] Per-chat Keep sign-ins optimistic override keyed by chatId.
+  const [keepOverride, setKeepOverride] = useState<{ chatId: number; keep: boolean } | null>(null);
+  const keepSignins =
+    keepOverride !== null && keepOverride.chatId === props.chatId
+      ? keepOverride.keep
+      : (props.browserKeepSignins ?? false);
   // Coding apps (0.0.6): what was found when the group was last switched on.
   const [coding, setCoding] = useState<CodingAppsStatus | null>(null);
   const [finding, setFinding] = useState(false);
@@ -317,6 +325,17 @@ export function ToolsPanel(props: {
       setAuto(next.auto);
       refresh();
     } catch (e) {
+      showError(toErrorInfo(e));
+    }
+  }
+
+  async function toggleKeepSignins(keep: boolean) {
+    setKeepOverride({ chatId: props.chatId, keep });
+    try {
+      await ipc.setChatBrowserKeepSignins(props.chatId, keep);
+      if (useApp.getState().activeChatId === props.chatId) await openChat(props.chatId);
+    } catch (e) {
+      setKeepOverride(null);
       showError(toErrorInfo(e));
     }
   }
@@ -556,6 +575,22 @@ export function ToolsPanel(props: {
                     </li>
                   ))}
                 </ul>
+                {server === "browser" && (
+                  <div className="mt-2 ml-6 rounded-md bg-bg-subtle px-2.5 py-2">
+                    <label className="flex items-start gap-2">
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        className="mt-0.5 shrink-0"
+                        checked={keepSignins}
+                        disabled={props.unsupported || noBrowser}
+                        onChange={(e) => void toggleKeepSignins(e.target.checked)}
+                      />
+                      <span className="min-w-0 font-medium">{BROWSER_CHATS.keepLabel}</span>
+                    </label>
+                    <p className="mt-0.5 pl-6 text-xs text-fg-muted">{BROWSER_CHATS.keepHelp}</p>
+                  </div>
+                )}
               </section>
             );
           })}

@@ -16,6 +16,7 @@ describe("settings sections (0.6.0 B15)", () => {
     }
     expect(values[0]).toBe("general");
     expect(values[values.length - 1]).toBe("diagnostics");
+    expect(values.indexOf("network")).toBe(values.indexOf("audit") + 1);
   });
 
   it("finds the pages the plan names", () => {
@@ -23,6 +24,8 @@ describe("settings sections (0.6.0 B15)", () => {
     expect(matchSections("hotkey")).toEqual(["permissions"]);
     expect(matchSections("dark")).toEqual(["general"]);
     expect(matchSections("notifications")).toEqual(["general"]);
+    expect(matchSections("contacted")).toEqual(["network"]);
+    expect(matchSections("privacy")).toEqual(["network"]);
     const tokenMatches = matchSections("token");
     expect(tokenMatches).toEqual(expect.arrayContaining(["runtime", "endpoints", "huggingface"]));
   });

@@ -101,6 +101,8 @@ pub struct ClientConfig {
     /// for each conversation and sent back only within it, also in its later turns. `None`
     /// keeps it for this client only (one turn).
     pub conversation: Option<String>,
+    /// Why this client contacts another computer, for the network contact list (E6.2d).
+    pub reason: net::Reason,
 }
 
 impl fmt::Debug for ClientConfig {
@@ -113,6 +115,7 @@ impl fmt::Debug for ClientConfig {
             .field("connect_timeout", &self.connect_timeout)
             .field("request_timeout", &self.request_timeout)
             .field("conversation", &self.conversation)
+            .field("reason", &self.reason)
             .finish()
     }
 }
@@ -131,6 +134,7 @@ impl ClientConfig {
             connect_timeout: Duration::from_secs(10),
             request_timeout: Some(Duration::from_secs(300)),
             conversation: None,
+            reason: net::Reason::RemoteEndpoint,
         }
     }
 
@@ -145,6 +149,7 @@ impl ClientConfig {
             connect_timeout: Duration::from_secs(5),
             request_timeout: None,
             conversation: None,
+            reason: net::Reason::RemoteEndpoint,
         }
     }
 }
@@ -312,7 +317,7 @@ impl WireDecoder {
 /// [`ProviderKind::Anthropic`].
 #[derive(Debug, Clone)]
 pub struct OpenAiClient {
-    http: reqwest::Client,
+    http: net::NetClient,
     config: ClientConfig,
     /// The OpenAI API root, ending in a version segment (`.../v1`).
     api: Url,
@@ -329,13 +334,13 @@ pub struct OpenAiClient {
 /// (reqwest drops `Authorization` on a redirect to another host, but not a key in a header of
 /// the API's own, such as Anthropic's `x-api-key`). A redirect elsewhere ends the request with
 /// the redirect's own status.
-pub(crate) fn same_origin_redirects() -> reqwest::redirect::Policy {
-    reqwest::redirect::Policy::custom(|attempt| {
-        let home = attempt.previous().first().map(origin);
-        if home == Some(origin(attempt.url())) && attempt.previous().len() <= 10 {
-            attempt.follow()
+pub(crate) fn same_origin_redirects() -> net::Redirect {
+    net::Redirect::custom(|hop| {
+        let home = hop.previous().first().map(origin);
+        if home == Some(origin(hop.url())) && hop.previous().len() <= 10 {
+            net::HopDecision::Follow
         } else {
-            attempt.stop()
+            net::HopDecision::Stop
         }
     })
 }
@@ -358,11 +363,9 @@ impl OpenAiClient {
     /// [`ProviderError::Network`] if the HTTP client cannot be built (for example no TLS
     /// backend).
     pub fn new(config: ClientConfig) -> Result<Self, ProviderError> {
-        let mut builder = reqwest::Client::builder().connect_timeout(config.connect_timeout);
+        let mut builder = net::client(config.reason).connect_timeout(config.connect_timeout);
         if config.loopback {
-            builder = builder
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none());
+            builder = builder.no_proxy().redirect(net::Redirect::None);
         } else {
             builder = builder.redirect(same_origin_redirects());
             // [0.0.7 P5] A server at a local network address is reached directly: a system
@@ -385,7 +388,7 @@ impl OpenAiClient {
     /// that would travel over plain `http://` to a server on the internet.
     pub fn with_http_client(
         config: ClientConfig,
-        http: reqwest::Client,
+        http: net::NetClient,
     ) -> Result<Self, ProviderError> {
         let (api, root) = parse_base(&config.base_url).map_err(ProviderError::InvalidRequest)?;
         if config

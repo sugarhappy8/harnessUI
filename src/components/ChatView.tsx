@@ -740,6 +740,7 @@ export function ChatView(
                     chatId={detail.chat.id}
                     nCtx={nCtx}
                     workingFolder={detail.chat.workingFolder ?? null}
+                    browserKeepSignins={detail.chat.browserKeepSignins ?? false}
                     unsupported={toolsUnsupported}
                     compact
                   />
@@ -889,6 +890,7 @@ export function ChatView(
               chatId={detail.chat.id}
               nCtx={nCtx}
               workingFolder={detail.chat.workingFolder ?? null}
+              browserKeepSignins={detail.chat.browserKeepSignins ?? false}
               unsupported={toolsUnsupported}
             />
             <HeaderMoreMenu

@@ -270,3 +270,27 @@ describe("per-chat thinking level (0.6.0 C18)", () => {
   });
 });
 
+describe("network contacts (0.6.0 E6.4)", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  it("listNetworkContacts invokes list_network_contacts", async () => {
+    const { listNetworkContacts } = await import("./ipc");
+    core.invoke.mockResolvedValue([]);
+    await expect(listNetworkContacts()).resolves.toEqual([]);
+    expect(core.invoke).toHaveBeenLastCalledWith("list_network_contacts");
+  });
+});
+
+describe("browser sign-ins (0.6.0 E4.2)", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  it("setChatBrowserKeepSignins and clearBrowserSignins invoke their commands", async () => {
+    const { setChatBrowserKeepSignins, clearBrowserSignins } = await import("./ipc");
+    core.invoke.mockResolvedValue(undefined);
+    await setChatBrowserKeepSignins(9, true);
+    expect(core.invoke).toHaveBeenLastCalledWith("set_chat_browser_keep_signins", { chatId: 9, keep: true });
+    await clearBrowserSignins();
+    expect(core.invoke).toHaveBeenLastCalledWith("clear_browser_signins");
+  });
+});
+

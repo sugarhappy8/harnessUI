@@ -36,6 +36,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn(async () => undefined) }));
 vi.mock("./PermissionsSettings", () => ({ PermissionsSettings: () => <p>permissions page</p>, AuditLogView: () => <p>audit page</p> }));
+vi.mock("./NetworkContacts", () => ({ NetworkContacts: () => <p>network page</p> }));
 vi.mock("./McpSettings", () => ({ McpSettings: () => <p>mcp page</p> }));
 vi.mock("./SkillsSettings", () => ({ SkillsSettings: () => <p>skills page</p> }));
 vi.mock("./BrowserSettings", () => ({ BrowserSettings: () => <p>browser page</p> }));

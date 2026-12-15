@@ -4477,6 +4477,69 @@ export const ARTIFACT_EDIT = {
   },
 } as const;
 
+/** [0.6.0 E6.4] Settings → What this app contacted. */
+export const NETWORK_CONTACTS = {
+  tab: "What this app contacted",
+  title: "What this app contacted",
+  intro:
+    "Every time harnessUI tried to reach another computer since it started. Only the time, reason and server address are kept, in memory only — never what was sent, never paths or keys, and cleared when you quit.",
+  columns: {
+    when: "When",
+    why: "Why",
+    address: "Address",
+  },
+  refresh: "Refresh",
+  empty: "Nothing has left this computer since harnessUI started.",
+  outside:
+    "Not in this list: the agent's browser, git commands, the update download, external MCP server programs, and terminal commands.",
+  reason: {
+    ModelSearchAndDownload: "Searching for or downloading a model",
+    BackendDownload: "Downloading a graphics engine",
+    CatalogRefresh: "Refreshing the model list",
+    UpdateCheck: "Checking for updates",
+    RemoteEndpoint: "Chatting with an endpoint",
+    RemoteMcpServer: "Talking to a remote MCP server",
+    LocalEndpointProbe: "Looking for Ollama or LM Studio",
+    WebSearch: "Web search",
+    ReadingSources: "Reading a web page or documentation",
+    Studio: "Studio with a cloud endpoint",
+    StudioOnThisComputer: "Studio, getting a model or its engine",
+    Voice: "Voice, getting a voice model",
+    SpeechModel: "Getting the speech model",
+    ReverseEngineeringDownload: "Downloading reverse-engineering tools",
+    AgentBrowserDownload: "Downloading the agent's browser",
+  } as Record<string, string>,
+  relative: (atMs: number, nowMs: number = Date.now()): string => {
+    const diffSec = Math.max(0, Math.round((nowMs - atMs) / 1000));
+    if (diffSec < 45) return "Just now";
+    const diffMin = Math.round(diffSec / 60);
+    if (diffMin === 1) return "1 minute ago";
+    if (diffMin < 60) return `${diffMin} minutes ago`;
+    const diffHr = Math.round(diffMin / 60);
+    if (diffHr === 1) return "1 hour ago";
+    if (diffHr < 24) return `${diffHr} hours ago`;
+    const diffDays = Math.round(diffHr / 24);
+    return diffDays === 1 ? "1 day ago" : `${diffDays} days ago`;
+  },
+} as const;
+
+/** [0.6.0 E4.2] Per-chat browser isolation, Keep sign-ins, and Clear saved sign-ins. */
+export const BROWSER_CHATS = {
+  settingsLine:
+    "Each chat gets its own browser in memory, so cookies and sign-ins in one chat are never seen in another and are forgotten when the chat is deleted, the browser restarts or the app quits. It never sees your own browser's cookies, logins or history. Form submissions and leaving a site always ask.",
+  keepLabel: "Keep sign-ins for this chat",
+  keepHelp:
+    "Off by default: this chat's browser forgets cookies and sign-ins when the chat is deleted, the browser restarts or the app quits. Turn on to use the saved profile on disk (shared only with other chats that turn this on).",
+  savedHeading: "Saved sign-ins",
+  savedHelp:
+    "Only chats with Keep sign-ins for this chat turned on use the saved profile on disk. Clearing it signs those chats out and deletes only the app's own browser profile folder.",
+  clearButton: "Clear saved sign-ins",
+  clearing: "Clearing…",
+  clearConfirm:
+    "Clear saved sign-ins? This stops the agent's browser if it is running and deletes the app's saved browser profile folder (cookies and sign-ins kept by chats with Keep sign-ins on). Your own browser is not touched.",
+  cleared: "Saved sign-ins were cleared.",
+} as const;
+
 
 
 

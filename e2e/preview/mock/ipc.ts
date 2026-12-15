@@ -177,6 +177,7 @@ const state = {
   thinking: {} as Record<number, boolean>,
   /** [0.6.0 C18] Per-chat thinking level as the header menu last set it, by chat. */
   thinkingLevel: {} as Record<number, "short" | "medium" | "long" | null>,
+  browserKeepSignins: {} as Record<number, boolean>,
   /** The approval mode the chat header's menu last set, by chat. */
   approval: {} as Record<number, string>,
 };
@@ -1396,6 +1397,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
           ...detail.chat,
           thinking,
           thinkingLevel: thinking ? thinkingLevel : null,
+          browserKeepSignins: Boolean(state.browserKeepSignins[id]),
           ...(cloudChats ? { cloudHost: "openrouter.ai" } : {}),
         },
       };
@@ -1519,6 +1521,11 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return null;
     case "remove_agent_browser":
       agentBrowser.installed = null;
+      return null;
+    case "set_chat_browser_keep_signins":
+      state.browserKeepSignins[Number(a.chatId)] = Boolean(a.keep);
+      return null;
+    case "clear_browser_signins":
       return null;
     case "set_browser_settings":
       agentBrowser.settings = { ...agentBrowser.settings, ...a.settings };
@@ -1936,6 +1943,36 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return modelSettingsOn ? saveModelOverrides(String(args?.path), args?.overrides as ModelLoadSettings) : null;
     case "reset_model_load_settings":
       return modelSettingsOn ? resetModelOverrides(String(args?.path)) : null;
+    case "list_network_contacts": {
+      if (new URLSearchParams(location.search).get("contacts") === "empty") return [];
+      const now = Date.now();
+      return [
+        {
+          atMs: now - 120_000,
+          reason: "ModelSearchAndDownload",
+          scheme: "https",
+          host: "huggingface.co",
+          port: 443,
+          count: 3,
+        },
+        {
+          atMs: now - 540_000,
+          reason: "UpdateCheck",
+          scheme: "https",
+          host: "github.com",
+          port: 443,
+          count: 1,
+        },
+        {
+          atMs: now - 900_000,
+          reason: "ReadingSources",
+          scheme: "https",
+          host: "docs.example-very-long-documentation-host-name.org",
+          port: 443,
+          count: 2,
+        },
+      ];
+    }
     case "plugin:event|listen":
     case "plugin:event|unlisten":
     case "plugin:event|emit":

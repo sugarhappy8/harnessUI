@@ -230,7 +230,7 @@ struct Inner {
     client_info: Implementation,
     events: broadcast::Sender<HostEvent>,
     registry: Mutex<Registry>,
-    http: OnceLock<Result<reqwest::Client, HostError>>,
+    http: OnceLock<Result<crate::http::NotingHttpClient, HostError>>,
     shutting_down: AtomicBool,
     order: AtomicU64,
 }
@@ -1038,7 +1038,7 @@ impl Host {
         }
     }
 
-    fn http_client(&self) -> Result<reqwest::Client, HostError> {
+    fn http_client(&self) -> Result<crate::http::NotingHttpClient, HostError> {
         self.inner
             .http
             .get_or_init(|| {

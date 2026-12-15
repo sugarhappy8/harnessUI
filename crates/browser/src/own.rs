@@ -561,13 +561,20 @@ pub async fn install(
     tokio::fs::create_dir_all(downloads_dir(root)).await?;
     let part = part_path(root, &build.file);
     let total = build.file.size;
-    runtime::packs::download_verified(&build.file, &part, DOWNLOAD_HOSTS, cancel, &|done| {
-        progress(OwnProgress {
-            done,
-            total,
-            unpacking: false,
-        })
-    })
+    runtime::packs::download_verified(
+        net::Reason::AgentBrowserDownload,
+        &build.file,
+        &part,
+        DOWNLOAD_HOSTS,
+        cancel,
+        &|done| {
+            progress(OwnProgress {
+                done,
+                total,
+                unpacking: false,
+            })
+        },
+    )
     .await?;
     progress(OwnProgress {
         done: total,

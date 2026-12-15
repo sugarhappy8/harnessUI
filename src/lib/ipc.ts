@@ -520,6 +520,9 @@ export const chooseBrowserPath = (clear: boolean) => invoke<string | null>("choo
 export const downloadAgentBrowser = () => invoke<void>("download_agent_browser");
 export const cancelAgentBrowserDownload = () => invoke<void>("cancel_agent_browser_download");
 export const removeAgentBrowser = () => invoke<void>("remove_agent_browser");
+export const setChatBrowserKeepSignins = (chatId: number, keep: boolean) =>
+  invoke<void>("set_chat_browser_keep_signins", { chatId, keep });
+export const clearBrowserSignins = () => invoke<void>("clear_browser_signins");
 export function onAgentBrowserProgress(handler: (p: AgentBrowserProgress) => void): Promise<UnlistenFn> {
   return listen<AgentBrowserProgress>("agent-browser-progress", (e) => handler(e.payload));
 }
@@ -621,3 +624,6 @@ type Offload = import("./types").OffloadPreview;
 export const offloadMeasure = (path: string, overrides: ModelLoadSettings) =>
   invoke<Offload>("offload_measure", { path, overrides });
 export const usageNow = () => invoke<import("./types").UsageNow>("usage_now");
+
+// 0.6.0 (E6.4): Settings → What this app contacted.
+export const listNetworkContacts = () => invoke<import("./types").NetworkContactDto[]>("list_network_contacts");

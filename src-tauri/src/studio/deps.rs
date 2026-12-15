@@ -31,7 +31,7 @@ use crate::dto::RunDto;
 use crate::error::AppResult;
 use crate::gpu_lease::{GpuLease, Grant, LeaseWait, Refused, StudioNeed};
 use crate::hub::HardwareDto;
-use crate::providers::{client_from, keychain_error, kind_of, secret_key};
+use crate::providers::{client_from_with_reason, keychain_error, kind_of, secret_key};
 use crate::state::AppState;
 
 /// The webview event that carries a run's new state.
@@ -355,8 +355,12 @@ impl ProviderSource for StoreProviders {
             .get(&secret_key(id))
             .map_err(keychain_error)?
             .ok_or_else(|| errors::no_key(&provider.name))?;
-        let media =
-            media_provider(client_from(&provider, Some(key))?).ok_or_else(errors::no_endpoint)?;
+        let media = media_provider(client_from_with_reason(
+            &provider,
+            Some(key),
+            net::Reason::Studio,
+        )?)
+        .ok_or_else(errors::no_endpoint)?;
         let endpoint = Endpoint {
             id: Some(id),
             name: provider.name.clone(),

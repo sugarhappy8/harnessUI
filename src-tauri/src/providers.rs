@@ -320,8 +320,18 @@ pub(crate) fn client_from(
     provider: &store::Provider,
     key: Option<String>,
 ) -> AppResult<OpenAiClient> {
+    client_from_with_reason(provider, key, net::Reason::RemoteEndpoint)
+}
+
+/// Like [`client_from`], noting contacts under `reason` (for Studio's cloud providers).
+pub(crate) fn client_from_with_reason(
+    provider: &store::Provider,
+    key: Option<String>,
+    reason: net::Reason,
+) -> AppResult<OpenAiClient> {
     let mut config = ClientConfig::new(provider.base_url.clone(), kind_of(&provider.kind));
     config.api_key = key;
+    config.reason = reason;
     OpenAiClient::new(config).map_err(AppError::from)
 }
 

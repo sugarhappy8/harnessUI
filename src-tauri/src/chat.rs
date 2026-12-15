@@ -6,7 +6,7 @@
 use agent::OpenAiClient;
 use serde_json::json;
 use tauri::ipc::Channel;
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 use tokio_util::sync::CancellationToken;
 
 use crate::dto::{ChatDetailDto, ChatDto, ChatSummaryDto, MessageDto};
@@ -280,6 +280,7 @@ pub(crate) fn chat_dto(c: &store::Chat) -> ChatDto {
         cloud_host: None,
         endpoint_thinking: false,
         endpoint_thinking_low: false,
+        browser_keep_signins: prefs.browser_keep_signins,
     }
 }
 
@@ -584,6 +585,11 @@ pub async fn delete_chat(
         }
     }
     state.store.delete_chat(chat_id).await?;
+    // [0.6.0 E4.1] Close the deleted chat's browser tabs and dispose its browser context.
+    // Runs only after the store delete succeeded so a failed delete forgets nothing.
+    if let Some(browser) = app.try_state::<crate::browser_cmd::BrowserHandle>() {
+        browser.0.forget_chat(chat_id.0).await;
+    }
     // [0.4.0 B1] The copies kept for undoing its file changes go with it.
     let cp = state.checkpoints.clone();
     let _ = tokio::task::spawn_blocking(move || cp.delete_chat(chat_id.0)).await;

@@ -77,7 +77,7 @@ async fn app_server(bin: &Path, gguf: &Path) -> RunningServer {
     }
 }
 
-fn client() -> reqwest::Client {
+fn client() -> net::NetClient {
     loopback_client_builder().build().expect("client")
 }
 

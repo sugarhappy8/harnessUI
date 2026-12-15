@@ -18,6 +18,7 @@ import { ErrorBanner } from "./ErrorBanner";
 import { ExportChatDialog } from "./ExportChatDialog";
 import { visibleLines, visiblePath } from "./FolderChip";
 import { AuditLogView, PermissionsSettings } from "./PermissionsSettings";
+import { NetworkContacts } from "./NetworkContacts";
 import { McpSettings } from "./McpSettings";
 import { SkillsSettings } from "./SkillsSettings";
 import { BrowserSettings } from "./BrowserSettings";
@@ -908,6 +909,7 @@ function SettingsBody(props: {
         <Tabs.Content value="reverse"><Page><Reverse /></Page></Tabs.Content>
         <Tabs.Content value="otherApps"><Page><OtherApps /></Page></Tabs.Content>
         <Tabs.Content value="audit"><Page><AuditLogView /></Page></Tabs.Content>
+        <Tabs.Content value="network"><Page><NetworkContacts /></Page></Tabs.Content>
         <Tabs.Content value="diagnostics"><Page><Diagnostics /><Benchmarks /></Page></Tabs.Content>
       </div>
     </Tabs.Root>

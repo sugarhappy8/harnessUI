@@ -174,23 +174,26 @@ fn host_allowed_in(url: &reqwest::Url, hosts: &[&str]) -> bool {
     url.scheme() == "https" && url.host_str().is_some_and(|h| hosts.contains(&h))
 }
 
-fn client() -> Result<reqwest::Client, PackError> {
-    client_for(ALLOWED_HOSTS)
+fn client(reason: net::Reason) -> Result<net::NetClient, PackError> {
+    client_for(reason, ALLOWED_HOSTS)
 }
 
 /// A client whose redirects stay on `hosts`.
-fn client_for(hosts: &'static [&'static str]) -> Result<reqwest::Client, PackError> {
-    reqwest::Client::builder()
+fn client_for(
+    reason: net::Reason,
+    hosts: &'static [&'static str],
+) -> Result<net::NetClient, PackError> {
+    net::client(reason)
         .user_agent(concat!("app-backend-download/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(60))
-        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-            if attempt.previous().len() > 5 {
-                attempt.error("too many redirects")
-            } else if host_allowed_in(attempt.url(), hosts) {
-                attempt.follow()
+        .redirect(net::Redirect::custom(move |hop| {
+            if hop.previous().len() > 5 {
+                net::HopDecision::Error("too many redirects".into())
+            } else if host_allowed_in(hop.url(), hosts) {
+                net::HopDecision::Follow
             } else {
-                attempt.stop()
+                net::HopDecision::Stop
             }
         }))
         .build()
@@ -202,13 +205,14 @@ fn client_for(hosts: &'static [&'static str]) -> Result<reqwest::Client, PackErr
 /// `hosts`. For pinned downloads that are not llama.cpp backends (the agent's own
 /// browser); backends go through [`install`].
 pub async fn download_verified(
+    reason: net::Reason,
     f: &PackFile,
     dest: &Path,
     hosts: &'static [&'static str],
     cancel: &CancellationToken,
     on_bytes: &(dyn Fn(u64) + Send + Sync),
 ) -> Result<(), PackError> {
-    let client = client_for(hosts)?;
+    let client = client_for(reason, hosts)?;
     fetch(&client, f, dest, hosts, cancel, on_bytes).await
 }
 
@@ -227,7 +231,7 @@ async fn pause(attempt: u32, cancel: &CancellationToken) -> Result<(), PackError
 }
 
 async fn fetch(
-    client: &reqwest::Client,
+    client: &net::NetClient,
     f: &PackFile,
     dest: &Path,
     hosts: &[&str],
@@ -494,6 +498,8 @@ pub struct InstallSpec<'a> {
     /// The folder holding the Visual C++ runtime DLLs (llama.cpp's installed folder on
     /// Windows); `None` copies nothing.
     pub vc_runtime_dir: Option<&'a Path>,
+    /// Why this pack is downloaded, for the network contact list.
+    pub reason: net::Reason,
 }
 
 /// Installs `pack` into `packs_dir`, copying the VC++ runtime DLLs from `vc_runtime_dir`
@@ -528,6 +534,7 @@ pub async fn install(
         keep_all: pack.keep_all,
         vc_runtime_files: &lock.vc_runtime_files,
         vc_runtime_dir,
+        reason: net::Reason::BackendDownload,
     };
     install_files(&spec, packs_dir, cancel, progress).await
 }
@@ -548,7 +555,7 @@ pub async fn install_files(
     let downloads = downloads_dir(root);
     tokio::fs::create_dir_all(&downloads).await?;
     let total: u64 = spec.files.iter().map(|f| f.size).sum();
-    let client = client()?;
+    let client = client(spec.reason)?;
     let mut finished_before = 0u64;
     for f in spec.files {
         let dest = downloads.join(part_name(f));
@@ -761,6 +768,7 @@ mod tests {
             sha256: "0".repeat(64),
         };
         let err = download_verified(
+            net::Reason::AgentBrowserDownload,
             &f,
             &dir.path().join("x.part"),
             &["storage.googleapis.com"],
@@ -905,6 +913,7 @@ mod tests {
             keep_all: false,
             vc_runtime_files: &lock.vc_runtime_files,
             vc_runtime_dir: Some(&f.vc),
+            reason: net::Reason::StudioOnThisComputer,
         }
     }
 

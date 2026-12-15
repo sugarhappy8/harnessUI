@@ -2347,7 +2347,25 @@ impl DownloadManager {
             .get_setting(&meta_key(group))
             .await?
             .ok_or_else(|| AppError::internal("download group without metadata"))?;
-        let client = crate::hub::hf_client(app).await?;
+        let catalog = crate::hub::current_catalog(app).await;
+        let reason = if meta.generator.is_some() || meta.lora.is_some() {
+            net::Reason::StudioOnThisComputer
+        } else if meta.voice.is_some() {
+            net::Reason::Voice
+        } else if meta.file_only {
+            if models::dictate::dictate_catalog(&catalog)
+                .entries
+                .iter()
+                .any(|e| e.repo == meta.repo)
+            {
+                net::Reason::SpeechModel
+            } else {
+                net::Reason::StudioOnThisComputer
+            }
+        } else {
+            net::Reason::ModelSearchAndDownload
+        };
+        let client = crate::hub::hf_client_for(app, reason).await?;
         let rows = state.store.list_downloads(Some(group.to_string())).await?;
         for row in rows {
             if file_done(&row, file_whole(Path::new(&row.dest_path), row.size_bytes)) {

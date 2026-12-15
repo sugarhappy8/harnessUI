@@ -1388,7 +1388,7 @@ fn user_switches(
 static PREFS_WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Reads a chat's stored tool choices, changes them and writes them back, as one step.
-async fn change_chat_prefs(
+pub(crate) async fn change_chat_prefs(
     state: &AppState,
     chat_id: store::ChatId,
     change: impl FnOnce(&mut crate::turns::ChatTools),

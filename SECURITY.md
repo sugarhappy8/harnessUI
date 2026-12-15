@@ -263,6 +263,34 @@ can check what a model then does with the copy.
   still reach the page and the copy, as it reaches the screen in normal browsing. A stopped
   capture can leave a partly saved folder.
 
+## The agent's browser (0.6.0)
+
+- **A browser per chat.** By default, each chat opens its browser tabs in its own memory-only
+  browser context (`Target.createBrowserContext`). Cookies, sign-ins and cached pages in one chat
+  are never seen by another, and are forgotten when the chat is deleted, when the agent's browser
+  restarts or when the app quits. Downloads remain refused in every context (`Browser.setDownloadBehavior`
+  with `deny`).
+- **Keeping sign-ins.** A chat can turn on **Keep sign-ins for this chat** in the Tools panel to
+  use the app's saved browser profile on disk instead; only chats with that switch on share that
+  profile, while still seeing only their own tabs. **Clear saved sign-ins** in Settings → Browser
+  stops the agent's browser, waits for it to exit and removes only the app's own `browser-profile`
+  folder inside the app's data folder (it checks the path against the app's own folder and never
+  follows a symbolic link).
+- **The address the browser really reached.** In addition to checking every document URL before
+  the request goes out, the app enables `Network` events on every page and out-of-process frame
+  session and checks `response.remoteIPAddress` and `remotePort` on `Network.responseReceived`
+  (and redirect responses). If the browser actually connected to a loopback or private-network
+  address that the chat's policy refuses (for example through DNS rebinding), the tab is marked
+  refused, navigated to `about:blank`, and every page tool for that tab returns a refusal until a
+  later navigation passes.
+  - **Limits.** A script on the page may already have read the response before the tab is blanked;
+    requests made by web workers are not watched outside website capture; behind a system proxy
+    (or a proxy chosen by PAC or WPAD on its own port) the check is skipped; a proxy on your own
+    network that listens on the page's own port can cause a page to be refused (turn on private
+    networks for that chat if you need to reach it).
+- **Risky-button words.** The form-submission intent gate checks button labels against whole-word
+  risky verbs in English, Spanish, French, German, Portuguese and Italian.
+
 ## The terminal is not a sandbox
 
 There is no operating-system sandbox in version 1. An approved terminal command or an
@@ -511,7 +539,9 @@ GitHub, on Linux, Windows and macOS.
   checked again, with its endpoint's key sent to that endpoint only. A newer version it finds
   is downloaded and its signature checked against the key built into the app, and it is
   installed only when you click *Restart and update*. Every network use is listed in
-  ARCHITECTURE.md 13.6. 0.0.6 adds two of its own, both only when you ask: Compare looks
+  ARCHITECTURE.md 13.6. *Settings → What this app contacted* shows every time harnessUI tried to
+  reach another computer since it started (when, why, scheme, host and port, kept in memory only,
+  never what was sent, never paths or keys, and cleared when the app quits). 0.0.6 adds two of its own, both only when you ask: Compare looks
   up the models you add on Hugging Face, and Settings → Reverse engineering downloads what
   you click. 0.0.7 adds one more, also only when you ask: Models → Installed offers a
   model's image file from the file list saved when you downloaded the model, without asking

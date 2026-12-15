@@ -1,5 +1,5 @@
 // [0.6.0 B15] Single list of Settings pages, their groups, display order, and search keywords.
-import { SETTINGS_NAV_WORDS, STUDIO_NAV, VOICE_NAV } from "../../lib/words";
+import { NETWORK_CONTACTS, SETTINGS_NAV_WORDS, STUDIO_NAV, VOICE_NAV } from "../../lib/words";
 
 export type SettingsGroup = "basics" | "models" | "agent" | "advanced";
 
@@ -20,6 +20,7 @@ export type SettingsSection =
   | "reverse"
   | "otherApps"
   | "audit"
+  | "network"
   | "diagnostics";
 
 export interface SectionInfo {
@@ -178,6 +179,12 @@ export const SETTINGS_SECTIONS: readonly SectionInfo[] = [
     label: "Audit log",
     group: "advanced",
     keywords: ["log", "history", "record"],
+  },
+  {
+    value: "network",
+    label: NETWORK_CONTACTS.tab,
+    group: "advanced",
+    keywords: ["network", "contacts", "internet", "offline", "privacy", "connections", "hosts"],
   },
   {
     value: "diagnostics",

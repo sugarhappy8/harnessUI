@@ -170,6 +170,9 @@ impl Browser {
         if t.crashed {
             return Err("The page crashed. Navigate again to reload it.".into());
         }
+        if t.refused_address.is_some() {
+            return Err(crate::server::REFUSED_ADDRESS.into());
+        }
         let url = s.main_frame(tab).map(|f| f.url.clone()).unwrap_or_default();
         Ok(TabInfo {
             session: t.session.clone(),
@@ -1312,7 +1315,11 @@ impl Browser {
     ) -> Result<Option<String>, String> {
         let session = self.tab_session(tab)?;
         let started = Instant::now();
-        let stop_before = self.lock().tab(tab).map(|t| t.stop_seq).unwrap_or(0);
+        let (stop_before, refused_before) = self
+            .lock()
+            .tab(tab)
+            .map(|t| (t.stop_seq, t.refused_seq))
+            .unwrap_or((0, 0));
         let budget = self.config.navigation_timeout + self.config.approval_timeout;
         let r = self
             .cdp
@@ -1325,6 +1332,13 @@ impl Browser {
             )
             .await
             .map_err(cdp_err)?;
+        if self
+            .lock()
+            .tab(tab)
+            .is_some_and(|t| t.refused_seq > refused_before)
+        {
+            return Err(crate::server::REFUSED_ADDRESS.into());
+        }
         if let Some(error) = r
             .get("errorText")
             .and_then(Value::as_str)
@@ -1337,6 +1351,9 @@ impl Browser {
             .and_then(Value::as_str)
             .map(str::to_string)
         else {
+            if self.tab_refused_address(tab).is_some() {
+                return Err(crate::server::REFUSED_ADDRESS.into());
+            }
             return Ok(None);
         };
         let tab_id = tab.to_string();
@@ -1345,13 +1362,17 @@ impl Browser {
                 tab,
                 move |s| {
                     s.tab(&tab_id).is_some_and(|t| {
-                        t.loaded_loader.as_deref() == Some(loader.as_str())
+                        t.refused_seq > refused_before
+                            || t.loaded_loader.as_deref() == Some(loader.as_str())
                             || t.stop_seq > stop_before
                     })
                 },
                 cancel,
             )
             .await;
+        if self.tab_refused_address(tab).is_some() {
+            return Err(crate::server::REFUSED_ADDRESS.into());
+        }
         match done {
             Wait::Done => Ok(None),
             Wait::Timeout => Ok(Some(format!(

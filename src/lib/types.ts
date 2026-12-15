@@ -39,6 +39,8 @@ export interface Chat {
   endpointThinking?: boolean;
   /** [0.0.7 P5] ...but its thinking cannot stop: "off" asks it to think little ("Low"). */
   endpointThinkingLow?: boolean;
+  /** [0.6.0 E4.2] Whether this chat uses the saved browser profile instead of its own memory-only browser context. */
+  browserKeepSignins?: boolean;
 }
 
 export type Role = "system" | "user" | "assistant" | "tool";
@@ -1620,4 +1622,15 @@ export interface ExportAllReport {
 export interface ExportProgress {
   done: number;
   total: number;
+}
+
+// ---- Network contact list (0.6.0 E6.4) --------------------------------------
+
+export interface NetworkContactDto {
+  atMs: number;
+  reason: string;
+  scheme: string;
+  host: string;
+  port: number;
+  count: number;
 }

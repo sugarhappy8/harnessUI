@@ -133,7 +133,8 @@ async fn restore(b: &Browser, session: &str, log: Option<CaptureLog>) {
         ),
         ("Network.setCacheDisabled", json!({"cacheDisabled": false})),
         ("Network.setBypassServiceWorker", json!({"bypass": false})),
-        ("Network.disable", json!({})),
+        // Reset buffer sizes to defaults without disabling Network events (0.6.0 E4.3).
+        ("Network.enable", json!({})),
     ] {
         let _ = b.cdp.call(method, params, Some(session), CMD).await;
     }
@@ -636,6 +637,9 @@ async fn work(
         notes.push(note);
     }
     quiet(b, Duration::from_millis(600), Duration::from_secs(5)).await;
+    if b.tab_refused_address(tab).is_some() {
+        return Err(crate::server::REFUSED_ADDRESS.into());
+    }
     let world = crate::session::isolated_world(&b.cdp, session, tab)
         .await
         .map_err(|e| format!("could not read the page ({})", cdp_text(e)))?;

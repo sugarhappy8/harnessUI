@@ -57,6 +57,9 @@ pub struct ChatDto {
     /// [0.0.7 P5] ...but the model's thinking cannot stop, so "off" asks it to think little
     /// (the header says "Low").
     pub endpoint_thinking_low: bool,
+    /// [0.6.0 E4.2] Whether this chat uses the saved browser profile instead of its own
+    /// memory-only browser context.
+    pub browser_keep_signins: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
